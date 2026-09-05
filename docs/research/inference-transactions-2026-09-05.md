@@ -161,9 +161,36 @@ it claims no project-graph, runtime, performance or cross-platform equivalence. 
 parent independently reviewed final source, input, output and log identities before
 integration. No broader M1 or public-launch gate is declared held.
 
-The remaining G-022 boundaries are the probe/recovery owner and one pattern owner for
-its helpers and continuations. Conservative recovery binding is distinct from ordinary
-pattern binding; wildcard hole-shape matching is distinct from finite overlap
-unification. User-declared interface obligations remain G-046 under ADR-0133. These are
-implementation boundaries within the existing roadmap, not new syntax or an additional
-acceptance program.
+Checkpoint `d77e508ef8f2fbda79ffa7e744e349696a9b6c5c` gives candidate probing and
+recovered observations one owner. `Probes` owns candidate state, recovery journals and
+observed-use history behind one composed transaction snapshot. Operation-local
+`Recovery` returns an ordered source/declaration report without importing the checker
+or continuation driver. Its [archive](artifacts/inference-probes-d77e508/README.md)
+retains 1,492 passing Rust tests and exact before/after table equality across 956 cases.
+The additional report buffer has no allocation or performance parity claim.
+
+Checkpoint `056b71c70a6c3a9e16afa5b1300d569c4a00b884` gives ordinary pattern binding
+one operation-local owner for binder mode, nominal helpers and continuation work.
+Its separately reviewed repair checks both added and missing alternative names and
+preserves inherited binding slots through nested alternatives. The
+[pattern archive](artifacts/inference-patterns-056b71c/README.md) separates the mechanical
+extraction's 1,489-pass gate from the final 1,496-pass gate. It retains both original
+fixture-filename captures and corrected canonical-name captures; no old evidence is
+silently replaced.
+
+The [combined checkpoint](artifacts/inference-owner-combined-1294c4d/README.md) applies
+both reviewed changes to preparation base `1294c4d`. Its independently reviewed
+composition passes formatting, all-target Clippy and 1,503 Rust tests, with three
+existing ignored tests. All 956 canonical cases match the accepted pattern-final
+payload exactly, including 1,918 module/prelude table references and syntax diagnostics.
+Against the canonical baseline, only the existing mismatched-name fixture gains its
+missing-binding diagnostic. Compiler input maps remain stable through the gate and
+the temporary comparison harness is removed afterward.
+
+G-022's existing ownership decomposition is implemented and locally tested in that
+combined source. Conservative recovery binding remains distinct from ordinary pattern
+binding; unifier type marking remains distinct from source/probe observations; wildcard
+hole-shape matching remains distinct from finite overlap unification. User-declared
+interface obligations are G-046 under ADR-0133. G-020's required platform evidence and
+G-023 through G-028 remain open. The local Windows GNU evidence does not open the
+surface batch or declare M1, Foundation or public-launch acceptance held.

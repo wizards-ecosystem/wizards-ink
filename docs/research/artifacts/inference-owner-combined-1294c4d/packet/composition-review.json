@@ -1,0 +1,20 @@
+{
+  "reviewer": "Hubble independent composition review, reported to root",
+  "base": "1294c4d000eef72a2d086804d766b4f98b5752cb",
+  "combinedPatchSha256": "025923a5484ec42cc66013c37ee628a54d6d491436a37709c8084413c8005007",
+  "changedPaths": 21,
+  "unchangedAcceptedPathResults": 18,
+  "mergedPaths": [
+    "crates/wizc/src/check/infer.rs",
+    "crates/wizc/src/check/infer/walk.rs",
+    "crates/wizc/src/check/infer_tests.rs"
+  ],
+  "conclusion": "No integration blocker found. All 21 staged paths match accepted changes: 18 match an owner commit exactly, including both deletions; three shared files contain precisely the accepted combined edits.",
+  "resolution": [
+    "One probes: Probes => Probed state declaration and Probes::default() initializer remain. Ambient binder state is removed.",
+    "Walk retains probe event routing, removes the old pattern module/re-export and makes run_empty test-only.",
+    "Aggregate transaction tests retain probe-owner mutations and remove only ambient binder mutation.",
+    "Transaction implementation matches d77e508; no old external candidate/recovery access, production run_empty call, unresolved index conflict or staged whitespace error remains."
+  ],
+  "scope": "Read-only source composition review. Combined tests and canonical parity are separate root evidence."
+}

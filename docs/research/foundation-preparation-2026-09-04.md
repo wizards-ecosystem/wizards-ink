@@ -221,6 +221,24 @@ separately: the inspected packaging, security, Windows and site-build jobs again
 zero steps because of the account billing/spending gate. Local passes do not supply
 the missing hosted platform evidence.
 
+The next [combined checker checkpoint](artifacts/inference-owner-combined-1294c4d/README.md)
+integrates the independently reviewed probe/recovery and pattern owners. Formatting,
+all-target Clippy and 1,503 Rust tests pass, with three existing ignored tests. Its
+956-case canonical comparison matches the reviewed pattern-final tables exactly.
+The [ownership record](inference-transactions-2026-09-05.md#module-ownership-after-the-transaction-repair)
+now records G-022's implemented decomposition and the remaining acceptance boundaries.
+The [complete algorithm follow-up](../../evals/leetcode/results/owners-combined-reviewed82-2026-09-05.json)
+passes all 82 files and 390 blocks on each backend at 120 seconds per subprocess.
+Its 1,540 compiler inputs match the combined Rust gate; the
+[readback](../../evals/leetcode/results/owners-combined-readback-2026-09-05.json) retains
+the exact preparation overlay and stable executable identity.
+
+The M1 roadmap sequence is reconciled with ADR-0133's existing migration rule:
+G-020/G-021 open the compiler repairs; G-020 through G-028 must hold before interfaces
+land first in the corpus-driven surface batch. This corrects the dependency record
+without changing an ADR, adding a feature or promoting a gate. The other hardening
+rows include unfinished source work as well as missing hosted evidence.
+
 Repository-wide compiler validation belongs to the implementation change and its retained
 gate evidence. These documentation results neither declare M0 held nor close G-020 or
 G-021.

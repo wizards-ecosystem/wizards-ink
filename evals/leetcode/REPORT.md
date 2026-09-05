@@ -10,6 +10,19 @@ needed for the final assessment.
 
 ## Latest complete preparation run
 
+The [combined-owner run](results/owners-combined-reviewed82-2026-09-05.json) passes all
+82 files and 390 test blocks on each backend at 120 seconds per subprocess. Its 1,540
+compiler inputs match the combined 1,503-pass Rust gate. The build uses preparation
+base `1294c4d` with the reviewed probe/recovery and pattern-owner changes; the
+[readback](results/owners-combined-readback-2026-09-05.json) binds that exact source map,
+executable and [dated manifest](results/owners-combined-1294c4d-manifest.json).
+No source drift, failure, panic, timeout or backend disagreement was recorded. All 82
+source reviews remain current, and 68 catalog implementations remain absent. This
+validates the recorded preparation source without closing the original-contract,
+comparative or broader Foundation gates.
+
+## Earlier canonical-source preparation run
+
 The [82-file run](results/preparation-0bdc012-reviewed82-2026-09-05.json) passes all 390 test
 blocks on each backend with a 120-second limit for each process. No failure, panic or
 timeout was recorded; source files, compiler inputs and the executable stayed stable.

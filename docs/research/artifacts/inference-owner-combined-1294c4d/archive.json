@@ -1,0 +1,226 @@
+{
+  "schemaVersion": 1,
+  "baseCommit": "1294c4d000eef72a2d086804d766b4f98b5752cb",
+  "scope": "Exact combined-owner packet plus three merged sources and two accepted inventory copies; no fresh82 release observation or invented combined commit/tool/post-map attestation.",
+  "files": {
+    "README.md": {
+      "bytes": 5446,
+      "sha256": "8e84d44ff6a1865ac77520a7cb03b451b163f0ee5d4a1b7ea124a33f541cf2a0",
+      "encoding": "identity",
+      "rawPath": "README.md",
+      "rawBytes": 5446,
+      "rawSha256": "8e84d44ff6a1865ac77520a7cb03b451b163f0ee5d4a1b7ea124a33f541cf2a0",
+      "origin": "Archive support written after the recorded compiler gate."
+    },
+    "accepted/patterns-archive.json": {
+      "bytes": 30340,
+      "sha256": "64ab183c47d8645e3aa27bb67a716c16f9b0813da59e20be7b04e4add988bee0",
+      "encoding": "identity",
+      "rawPath": "accepted/patterns-archive.json",
+      "rawBytes": 30340,
+      "rawSha256": "64ab183c47d8645e3aa27bb67a716c16f9b0813da59e20be7b04e4add988bee0",
+      "origin": "docs/research/artifacts/inference-patterns-056b71c/archive.json"
+    },
+    "accepted/probes-archive.json": {
+      "bytes": 25823,
+      "sha256": "93179cb689f051c3ccb7470b47f0f071a8027fa481c4c14918a7b5f61c0d3e3f",
+      "encoding": "identity",
+      "rawPath": "accepted/probes-archive.json",
+      "rawBytes": 25823,
+      "rawSha256": "93179cb689f051c3ccb7470b47f0f071a8027fa481c4c14918a7b5f61c0d3e3f",
+      "origin": "docs/research/artifacts/inference-probes-d77e508/archive.json"
+    },
+    "merged/crates/wizc/src/check/infer.rs": {
+      "bytes": 100979,
+      "sha256": "d2884a99d2af2f3d9e4929457cf7b14b63caeb3b4523de07424d12676500c60f",
+      "encoding": "identity",
+      "rawPath": "merged/crates/wizc/src/check/infer.rs",
+      "rawBytes": 100979,
+      "rawSha256": "d2884a99d2af2f3d9e4929457cf7b14b63caeb3b4523de07424d12676500c60f",
+      "origin": {
+        "path": "crates/wizc/src/check/infer.rs",
+        "capture": "Post-gate and post-capture; exact hash agrees with both retained source maps."
+      }
+    },
+    "merged/crates/wizc/src/check/infer/walk.rs": {
+      "bytes": 4562,
+      "sha256": "c9729c73dbdfc17adab75402571e98865f3acd1ae148566ebeb5d2de4bf68616",
+      "encoding": "identity",
+      "rawPath": "merged/crates/wizc/src/check/infer/walk.rs",
+      "rawBytes": 4562,
+      "rawSha256": "c9729c73dbdfc17adab75402571e98865f3acd1ae148566ebeb5d2de4bf68616",
+      "origin": {
+        "path": "crates/wizc/src/check/infer/walk.rs",
+        "capture": "Post-gate and post-capture; exact hash agrees with both retained source maps."
+      }
+    },
+    "merged/crates/wizc/src/check/infer_tests.rs": {
+      "bytes": 13337,
+      "sha256": "945b98a4170a5859c57d517de2a312bca6dd328674db4f0940c9c82e664ba9f8",
+      "encoding": "identity",
+      "rawPath": "merged/crates/wizc/src/check/infer_tests.rs",
+      "rawBytes": 13337,
+      "rawSha256": "945b98a4170a5859c57d517de2a312bca6dd328674db4f0940c9c82e664ba9f8",
+      "origin": {
+        "path": "crates/wizc/src/check/infer_tests.rs",
+        "capture": "Post-gate and post-capture; exact hash agrees with both retained source maps."
+      }
+    },
+    "packet/canonical/capture.py": {
+      "bytes": 2364,
+      "sha256": "82e066aa9dd9f3fecc733508a53c8ab706b9a7b1d30af7a908c684f3dfb4d90e",
+      "encoding": "identity",
+      "rawPath": "packet/canonical/capture.py",
+      "rawBytes": 2364,
+      "rawSha256": "82e066aa9dd9f3fecc733508a53c8ab706b9a7b1d30af7a908c684f3dfb4d90e",
+      "origin": "target/inference-owner-combined-1294c4d/canonical/capture.py"
+    },
+    "packet/canonical/combined-capture.json.gz": {
+      "bytes": 77982,
+      "sha256": "3ae735c4d0e96eebd5fefbb8952a95001212f37de8db91d8853200c05b8ce464",
+      "encoding": "gzip",
+      "rawPath": "packet/canonical/combined-capture.json",
+      "rawBytes": 235364,
+      "rawSha256": "20b96148feebe22370bca5abdb5a1cdc8b65a71bf47b96abeb80f8fe693d7bb8",
+      "origin": "target/inference-owner-combined-1294c4d/canonical/combined-capture.json"
+    },
+    "packet/canonical/combined.json.gz": {
+      "bytes": 198578,
+      "sha256": "72a7ccd1d2e999bcb5001896e52ad9b9060f3022883eddf6037bfe09f3909aeb",
+      "encoding": "gzip",
+      "rawPath": "packet/canonical/combined.json",
+      "rawBytes": 2196349,
+      "rawSha256": "fa89b344c94daf406d64825bb9c6ea4a4abe0e0bfecd321c6d5bab65b97c6764",
+      "origin": "target/inference-owner-combined-1294c4d/canonical/combined.json"
+    },
+    "packet/canonical/combined.log": {
+      "bytes": 387,
+      "sha256": "a8491555e85c6ba4fa49d1a20aa2974c31b7c2e8f8ac3efc66c50a3847f5b19a",
+      "encoding": "identity",
+      "rawPath": "packet/canonical/combined.log",
+      "rawBytes": 387,
+      "rawSha256": "a8491555e85c6ba4fa49d1a20aa2974c31b7c2e8f8ac3efc66c50a3847f5b19a",
+      "origin": "target/inference-owner-combined-1294c4d/canonical/combined.log"
+    },
+    "packet/canonical/comparison.json": {
+      "bytes": 816,
+      "sha256": "1eebbe0349602c3bea502ed6d707ae0f7e1be5a720c43a6f64bf0fe8eb873e5f",
+      "encoding": "identity",
+      "rawPath": "packet/canonical/comparison.json",
+      "rawBytes": 816,
+      "rawSha256": "1eebbe0349602c3bea502ed6d707ae0f7e1be5a720c43a6f64bf0fe8eb873e5f",
+      "origin": "target/inference-owner-combined-1294c4d/canonical/comparison.json"
+    },
+    "packet/canonical/harness.rs": {
+      "bytes": 3706,
+      "sha256": "d8ff6e1bbf88f8b1660532f951a87fab2af52ab880a761d862d4e5ba8d5bdad5",
+      "encoding": "identity",
+      "rawPath": "packet/canonical/harness.rs",
+      "rawBytes": 3706,
+      "rawSha256": "d8ff6e1bbf88f8b1660532f951a87fab2af52ab880a761d862d4e5ba8d5bdad5",
+      "origin": "target/inference-owner-combined-1294c4d/canonical/harness.rs"
+    },
+    "packet/canonical/inputs.json.gz": {
+      "bytes": 111222,
+      "sha256": "f6a0dfb7293221128ba46ee41ab4c126024f8439fb17d9dd06ddf2e9ecebbf73",
+      "encoding": "gzip",
+      "rawPath": "packet/canonical/inputs.json",
+      "rawBytes": 654552,
+      "rawSha256": "192835cae532f7a9cbd574acbf926ff8038be0eb705db15bc2772e48f8596c5d",
+      "origin": "target/inference-owner-combined-1294c4d/canonical/inputs.json"
+    },
+    "packet/canonical/population.json.gz": {
+      "bytes": 53306,
+      "sha256": "4d1c327189cdef7bb68ed96ae714be147f91c0f996a743f8b5e39240a82c20a1",
+      "encoding": "gzip",
+      "rawPath": "packet/canonical/population.json",
+      "rawBytes": 167191,
+      "rawSha256": "29421f646eb52ac9a31dcab3f4f5ee80ccf152474b35e0e45a4a6ae72d7fb729",
+      "origin": "target/inference-owner-combined-1294c4d/canonical/population.json"
+    },
+    "packet/clippy.log": {
+      "bytes": 222,
+      "sha256": "c3c82563e83e493ac15a519ac3019aa9d686e1321ba53c675a879803c40976ee",
+      "encoding": "identity",
+      "rawPath": "packet/clippy.log",
+      "rawBytes": 222,
+      "rawSha256": "c3c82563e83e493ac15a519ac3019aa9d686e1321ba53c675a879803c40976ee",
+      "origin": "target/inference-owner-combined-1294c4d/clippy.log"
+    },
+    "packet/combined.patch.gz": {
+      "bytes": 27930,
+      "sha256": "6f2bede76fd4bfad93931609e9a2f9e31e365786c5a67ded0b6444bee8567a0f",
+      "encoding": "gzip",
+      "rawPath": "packet/combined.patch",
+      "rawBytes": 152852,
+      "rawSha256": "025923a5484ec42cc66013c37ee628a54d6d491436a37709c8084413c8005007",
+      "origin": "target/inference-owner-combined-1294c4d/combined.patch"
+    },
+    "packet/compiler-inputs-before.json.gz": {
+      "bytes": 82820,
+      "sha256": "71ab8a3809cfa140a9807999c12795256ec82cd9436e71fa73314c437cb3eda1",
+      "encoding": "gzip",
+      "rawPath": "packet/compiler-inputs-before.json",
+      "rawBytes": 309729,
+      "rawSha256": "b2f1c9ed8113f3657b9f1d76f6e1791184c5056f2e53dc113cef2c614022e131",
+      "origin": "target/inference-owner-combined-1294c4d/compiler-inputs-before.json"
+    },
+    "packet/composition-review.json": {
+      "bytes": 1317,
+      "sha256": "8643900ecccd49020dd62af7e02b9e39c8e3aee503b577b9a651cf69f41df648",
+      "encoding": "identity",
+      "rawPath": "packet/composition-review.json",
+      "rawBytes": 1317,
+      "rawSha256": "8643900ecccd49020dd62af7e02b9e39c8e3aee503b577b9a651cf69f41df648",
+      "origin": "target/inference-owner-combined-1294c4d/composition-review.json"
+    },
+    "packet/fmt.log": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "encoding": "identity",
+      "rawPath": "packet/fmt.log",
+      "rawBytes": 0,
+      "rawSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "origin": "target/inference-owner-combined-1294c4d/fmt.log"
+    },
+    "packet/gate.json": {
+      "bytes": 1337,
+      "sha256": "8ec9ecb4abb7dc87f2e88895cd744a3b776af9a996a2f27db9796c6032b238e5",
+      "encoding": "identity",
+      "rawPath": "packet/gate.json",
+      "rawBytes": 1337,
+      "rawSha256": "8ec9ecb4abb7dc87f2e88895cd744a3b776af9a996a2f27db9796c6032b238e5",
+      "origin": "target/inference-owner-combined-1294c4d/gate.json"
+    },
+    "packet/test.log.gz": {
+      "bytes": 28472,
+      "sha256": "e547c5c9fe0daf63ed69063e5efe590324957f1f1c084e79ff9b59c64c4c494a",
+      "encoding": "gzip",
+      "rawPath": "packet/test.log",
+      "rawBytes": 110461,
+      "rawSha256": "60a9348ec099c957c09689570fd10dd2d0e887e7ce53f50512225b70b1dcfd12",
+      "origin": "target/inference-owner-combined-1294c4d/test.log"
+    },
+    "source-readback.json": {
+      "bytes": 11241,
+      "sha256": "f3fe50e8fa282f40f766c885043d360f3a891fa11b84dff4929eb78d4120b136",
+      "encoding": "identity",
+      "rawPath": "source-readback.json",
+      "rawBytes": 11241,
+      "rawSha256": "f3fe50e8fa282f40f766c885043d360f3a891fa11b84dff4929eb78d4120b136",
+      "origin": "target/inference-owner-combined-1294c4d-source-readback.json"
+    },
+    "verify_archive.py": {
+      "bytes": 9242,
+      "sha256": "326bf06ada05e22e5ebaea624838b4d856c516ea0a8f55e595227a93e0c55ee9",
+      "encoding": "identity",
+      "rawPath": "verify_archive.py",
+      "rawBytes": 9242,
+      "rawSha256": "326bf06ada05e22e5ebaea624838b4d856c516ea0a8f55e595227a93e0c55ee9",
+      "origin": "Archive support written after the recorded compiler gate."
+    }
+  },
+  "storedBytes": 791429,
+  "rawBytes": 4037617,
+  "payloadInventorySha256": "33e485d76a5543896074399cd5003e3cdd2a3a44d2bc424c60829321c9804297"
+}

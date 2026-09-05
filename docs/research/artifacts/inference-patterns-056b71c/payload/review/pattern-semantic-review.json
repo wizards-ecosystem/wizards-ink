@@ -1,0 +1,39 @@
+{
+  "reviewer": "root independent semantic delta review",
+  "phase": "Binding-set repair after frozen mechanical Patterns extraction",
+  "base": "4304c3d8e593e76b7ab1c9238d0c062f1ed5cba8",
+  "finalPatchSha256": "ef24751e1ea41f43fb843e2209c7afaded762a03e95e777a613163da0f7df555",
+  "finalGateSha256": "97d4d34ee43f361b1de4209b92289b08ebf9700f1840b7451803ad9693eb67ef",
+  "sourceHashes": {
+    "crates/wizc/src/check/infer.rs": "79b30d05cc8f295624f0235b8f491aa604cb5a6615f1c46a825992e773a67b2c",
+    "crates/wizc/src/check/infer_tests.rs": "686a85b38724f671490e6f9193c86ef81db9e41f8be798f461f35fd30f8c7b67",
+    "crates/wizc/src/check/infer/walk.rs": "83bf406778504fb3dc275f65fabbed6d4c48ed7d80413916fff17d78ae455e32",
+    "crates/wizc/src/check/infer/patterns.rs": "60e6ffe39f2171da9042a5c8ad171dee942df36c47f49f20689d883af2fee0a6",
+    "crates/wizc/src/check/infer/patterns/nominal.rs": "2b85357d8809184a5e61fb8971e46b1239d0dc6dc1021596e9139133b8ecc5c6",
+    "crates/wizc/src/check/infer/patterns/tests.rs": "698d85b0dc8ff5f9d80b0b9a45c280c3b5a0b3735f62945c8e23710b87ad9ee5",
+    "crates/wizc/src/check/infer/patterns/alternatives.rs": "363a6ad0e53a06cfa291b52f60eaa74790f810cb4de1b3a90b0bfca29288d3bc",
+    "crates/wizc/tests/fixtures/embedded/programs/pattern_owner/field_diagnostics-01.wzi": "4efbfa3445af9f1e7d5ac242be118807e7b5054025e41108dc5a05f31972d986",
+    "crates/wizc/tests/fixtures/embedded/programs/pattern_owner/mismatched_bindings-01.wzi": "acb3af2f8eb1696f0947d27bc08772190df54136779abc42db239d616882c961",
+    "crates/wizc/tests/fixtures/embedded/programs/pattern_owner/nested_bindings-01.wzi": "b29e0c8e1e8ac1741ce3466621aebcdb477822284f7cedb55c24a087525c3ee5"
+  },
+  "deletedSources": [
+    "crates/wizc/src/check/infer/walk/patterns.rs"
+  ],
+  "law": "docs/spec/06-pattern-matching.md: alternatives must bind identical names",
+  "staticReview": [
+    "Read all semantic changes against the immutable phase 1 source, complete alternatives.rs, pattern dispatcher/binder and every new test/fixture. Nominal helpers, Checker adapters and inference driver are unchanged between the two phases.",
+    "Name observations record both newly allocated and inherited reused slots. The first alternative establishes the name set and available slots; later alternatives compare added and missing names separately. Later bindings still unify against canonical slot types.",
+    "The nearest active frame owns observations. Completing an inner Or contributes its first-alternative observations once to its parent, preserving inherited slot identity and avoiding updates through every ancestor for each leaf.",
+    "Pending alternative completion remains below all child work on the explicit stack. Completed frames advance one alternative at a time in source order. Frame state is local to the pattern operation; all semantic writes remain in the surrounding inference journal.",
+    "No exact allocation or performance parity claimed. Ordered vectors preserve diagnostic order but name membership and shared-slot lookup can be quadratic in bindings per alternative. The design removes old full-scope before/after copying and retains a linear frame stack for deep single-binding Or chains.",
+    "Post-repair tests cover all 64 pairs of three-name subsets, omitted/added/substituted sets, nested slot identity on both backends, type compatibility, transaction interruption at partial alternative progress, struct diagnostic order and 8,192 nested alternatives on an ordinary thread."
+  ],
+  "gate": {
+    "passed": 1496,
+    "failed": 0,
+    "ignored": 3,
+    "groups": 65,
+    "logsAndSourceHashesVerified": true
+  },
+  "assessment": "No blocker found in the semantic repair as frozen. Final canonical-filename parity supplement remains pending; original noisy captures remain historical only."
+}

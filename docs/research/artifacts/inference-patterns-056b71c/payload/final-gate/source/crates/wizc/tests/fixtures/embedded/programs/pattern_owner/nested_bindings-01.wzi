@@ -1,0 +1,30 @@
+enum Inner {
+    First(Int)
+    Second(Int)
+}
+
+enum Outer {
+    Direct(Int)
+    Nested(Inner)
+}
+
+fn nested_right(value: Outer) -> Int {
+    match value {
+        Outer.Direct(n) | Outer.Nested(Inner.First(n) | Inner.Second(n)) => n
+    }
+}
+
+fn nested_left(value: Outer) -> Int {
+    match value {
+        Outer.Nested(Inner.First(n) | Inner.Second(n)) | Outer.Direct(n) => n
+    }
+}
+
+fn main() {
+    assert nested_right(Outer.Direct(11)) == 11
+    assert nested_right(Outer.Nested(Inner.First(22))) == 22
+    assert nested_right(Outer.Nested(Inner.Second(33))) == 33
+    assert nested_left(Outer.Direct(44)) == 44
+    assert nested_left(Outer.Nested(Inner.First(55))) == 55
+    assert nested_left(Outer.Nested(Inner.Second(66))) == 66
+}

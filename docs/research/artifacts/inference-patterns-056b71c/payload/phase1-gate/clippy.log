@@ -1,0 +1,31 @@
+    Checking windows-sys v0.61.2
+    Checking wizrt v0.0.1 (C:\Users\isaac\Documents\wizards-ink-g022-patterns\crates\wizrt)
+   Compiling syn v3.0.4
+    Checking anstyle v1.0.14
+    Checking utf8parse v0.2.2
+    Checking once_cell_polyfill v1.70.2
+    Checking is_terminal_polyfill v1.70.2
+    Checking colorchoice v1.0.5
+   Compiling getrandom v0.4.3
+    Checking clap_lex v1.1.0
+    Checking strsim v0.11.1
+    Checking anstyle-parse v1.0.0
+    Checking wizrun v0.0.1 (C:\Users\isaac\Documents\wizards-ink-g022-patterns\crates\wizrun)
+    Checking wasmtime-internal-jit-icache-coherence v48.0.1
+    Checking cap-primitives v4.0.3
+    Checking anstyle-wincon v3.0.11
+    Checking anstyle-query v1.1.5
+    Checking winapi-util v0.1.11
+    Checking cranelift-jit v0.135.1
+    Checking anstream v1.0.0
+    Checking same-file v1.0.6
+    Checking cap-std v4.0.3
+    Checking clap_builder v4.6.6
+    Checking cranelift v0.135.1
+   Compiling serde_derive v1.0.229
+   Compiling clap_derive v4.6.4
+    Checking clap v4.6.6
+    Checking serde v1.0.229
+    Checking wizc v0.0.1 (C:\Users\isaac\Documents\wizards-ink-g022-patterns\crates\wizc)
+    Checking wzi v0.0.1 (C:\Users\isaac\Documents\wizards-ink-g022-patterns\crates\wzi)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 16.22s

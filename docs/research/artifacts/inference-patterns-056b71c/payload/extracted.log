@@ -1,0 +1,19 @@
+   Compiling wizc v0.0.1 (C:\Users\isaac\Documents\wizards-ink-g022-patterns\crates\wizc)
+error[E0308]: mismatched types
+   --> crates\wizc\src\check\infer\patterns.rs:456:23
+    |
+456 |         Patterns::new(self, Mode::Match).current_scope_bindings()
+    |         ------------- ^^^^ types differ in mutability
+    |         |
+    |         arguments to this function are incorrect
+    |
+    = note: expected mutable reference `&mut infer::Checker<'_>`
+                       found reference `&infer::Checker<'_>`
+note: associated function defined here
+   --> crates\wizc\src\check\infer\patterns.rs:65:8
+    |
+ 65 |     fn new(checker: &'c mut Checker<'a>, mode: Mode) -> Self {
+    |        ^^^ ----------------------------
+
+For more information about this error, try `rustc --explain E0308`.
+error: could not compile `wizc` (lib test) due to 1 previous error

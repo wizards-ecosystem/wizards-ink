@@ -1,0 +1,239 @@
+{
+  "schemaVersion": 1,
+  "base": "1294c4d000eef72a2d086804d766b4f98b5752cb",
+  "sourceCapture": "Post-gate/post-capture archive assembly from current source bytes; each copied merged source matches both previously recorded maps. No pre-command tool version or missing post-command map is invented.",
+  "compilerInputs": {
+    "files": 1540,
+    "sha256": "d6d0eec12a41e5c3f9e1a9d56c20a90d0a8d7ff27a6f70f77f9ad4b13b6948f6",
+    "allCurrentBytesMatch": true,
+    "unchangedBaseInputs": 1521,
+    "differentBaseInputs": 19
+  },
+  "captureInputMap": {
+    "files": 1440,
+    "allAgreeWithGateInputMap": true
+  },
+  "combinedPatchSha256": "025923a5484ec42cc66013c37ee628a54d6d491436a37709c8084413c8005007",
+  "acceptedArchives": {
+    "patterns": {
+      "path": "docs/research/artifacts/inference-patterns-056b71c/archive.json",
+      "sha256": "64ab183c47d8645e3aa27bb67a716c16f9b0813da59e20be7b04e4add988bee0",
+      "bytes": 30340,
+      "copy": "accepted/patterns-archive.json",
+      "sourceCommit": "056b71c70a6c3a9e16afa5b1300d569c4a00b884"
+    },
+    "probes": {
+      "path": "docs/research/artifacts/inference-probes-d77e508/archive.json",
+      "sha256": "93179cb689f051c3ccb7470b47f0f071a8027fa481c4c14918a7b5f61c0d3e3f",
+      "bytes": 25823,
+      "copy": "accepted/probes-archive.json",
+      "sourceCommit": "d77e508ef8f2fbda79ffa7e744e349696a9b6c5c"
+    }
+  },
+  "bindings": [
+    {
+      "path": "crates/wizc/src/check/infer.rs",
+      "kind": "merged",
+      "sha256": "d2884a99d2af2f3d9e4929457cf7b14b63caeb3b4523de07424d12676500c60f",
+      "bytes": 100979,
+      "storage": "merged/crates/wizc/src/check/infer.rs"
+    },
+    {
+      "path": "crates/wizc/src/check/infer/obligations/tests.rs",
+      "kind": "accepted",
+      "acceptedOwner": "probes",
+      "acceptedCommit": "d77e508ef8f2fbda79ffa7e744e349696a9b6c5c",
+      "entry": "evidence/source/crates/wizc/src/check/infer/obligations/tests.rs",
+      "acceptedStorage": "evidence/source/crates/wizc/src/check/infer/obligations/tests.rs",
+      "sha256": "e70b3c70108b200def3e45824f2293b883b3c062e56b3d5c6de30d7f2861a8c9",
+      "bytes": 15246
+    },
+    {
+      "path": "crates/wizc/src/check/infer/patterns.rs",
+      "kind": "accepted",
+      "acceptedOwner": "patterns",
+      "acceptedCommit": "056b71c70a6c3a9e16afa5b1300d569c4a00b884",
+      "entry": "final-gate/source/crates/wizc/src/check/infer/patterns.rs",
+      "acceptedStorage": "payload/final-gate/source/crates/wizc/src/check/infer/patterns.rs",
+      "sha256": "60e6ffe39f2171da9042a5c8ad171dee942df36c47f49f20689d883af2fee0a6",
+      "bytes": 14783
+    },
+    {
+      "path": "crates/wizc/src/check/infer/patterns/alternatives.rs",
+      "kind": "accepted",
+      "acceptedOwner": "patterns",
+      "acceptedCommit": "056b71c70a6c3a9e16afa5b1300d569c4a00b884",
+      "entry": "final-gate/source/crates/wizc/src/check/infer/patterns/alternatives.rs",
+      "acceptedStorage": "payload/final-gate/source/crates/wizc/src/check/infer/patterns/alternatives.rs",
+      "sha256": "363a6ad0e53a06cfa291b52f60eaa74790f810cb4de1b3a90b0bfca29288d3bc",
+      "bytes": 3451
+    },
+    {
+      "path": "crates/wizc/src/check/infer/patterns/nominal.rs",
+      "kind": "accepted",
+      "acceptedOwner": "patterns",
+      "acceptedCommit": "056b71c70a6c3a9e16afa5b1300d569c4a00b884",
+      "entry": "final-gate/source/crates/wizc/src/check/infer/patterns/nominal.rs",
+      "acceptedStorage": "payload/final-gate/source/crates/wizc/src/check/infer/patterns/nominal.rs",
+      "sha256": "2b85357d8809184a5e61fb8971e46b1239d0dc6dc1021596e9139133b8ecc5c6",
+      "bytes": 18908
+    },
+    {
+      "path": "crates/wizc/src/check/infer/patterns/tests.rs",
+      "kind": "accepted",
+      "acceptedOwner": "patterns",
+      "acceptedCommit": "056b71c70a6c3a9e16afa5b1300d569c4a00b884",
+      "entry": "final-gate/source/crates/wizc/src/check/infer/patterns/tests.rs",
+      "acceptedStorage": "payload/final-gate/source/crates/wizc/src/check/infer/patterns/tests.rs",
+      "sha256": "698d85b0dc8ff5f9d80b0b9a45c280c3b5a0b3735f62945c8e23710b87ad9ee5",
+      "bytes": 15473
+    },
+    {
+      "path": "crates/wizc/src/check/infer/probes.rs",
+      "kind": "accepted",
+      "acceptedOwner": "probes",
+      "acceptedCommit": "d77e508ef8f2fbda79ffa7e744e349696a9b6c5c",
+      "entry": "evidence/source/crates/wizc/src/check/infer/probes.rs",
+      "acceptedStorage": "evidence/source/crates/wizc/src/check/infer/probes.rs",
+      "sha256": "3f8b428816505fc7bdc9ff9683d5c4bca3eb4a4ad6f67d974007d93ece0868d1",
+      "bytes": 11512
+    },
+    {
+      "path": "crates/wizc/src/check/infer/probes/tests.rs",
+      "kind": "accepted",
+      "acceptedOwner": "probes",
+      "acceptedCommit": "d77e508ef8f2fbda79ffa7e744e349696a9b6c5c",
+      "entry": "evidence/source/crates/wizc/src/check/infer/probes/tests.rs",
+      "acceptedStorage": "evidence/source/crates/wizc/src/check/infer/probes/tests.rs",
+      "sha256": "6909ccbe67c362b60d6fd6b5709b6e68d23e888e0a149998a97f236f6fc412e9",
+      "bytes": 8004
+    },
+    {
+      "path": "crates/wizc/src/check/infer/recovery.rs",
+      "kind": "accepted",
+      "acceptedOwner": "probes",
+      "acceptedCommit": "d77e508ef8f2fbda79ffa7e744e349696a9b6c5c",
+      "entry": "evidence/source/crates/wizc/src/check/infer/recovery.rs",
+      "acceptedStorage": "evidence/source/crates/wizc/src/check/infer/recovery.rs",
+      "sha256": "01e677c3afd46bad500cb9c171164e0b4e4310f1a5a3cddf0cc9de0df612ee98",
+      "bytes": 12388
+    },
+    {
+      "path": "crates/wizc/src/check/infer/recovery/tests.rs",
+      "kind": "accepted",
+      "acceptedOwner": "probes",
+      "acceptedCommit": "d77e508ef8f2fbda79ffa7e744e349696a9b6c5c",
+      "entry": "evidence/source/crates/wizc/src/check/infer/recovery/tests.rs",
+      "acceptedStorage": "evidence/source/crates/wizc/src/check/infer/recovery/tests.rs",
+      "sha256": "f9937d06ceff5455fb86e62706523789a9ed359227b3be92f330b674a0766927",
+      "bytes": 7993
+    },
+    {
+      "path": "crates/wizc/src/check/infer/source.rs",
+      "kind": "deleted",
+      "acceptedOwner": "probes",
+      "acceptedCommit": "d77e508ef8f2fbda79ffa7e744e349696a9b6c5c"
+    },
+    {
+      "path": "crates/wizc/src/check/infer/transactions.rs",
+      "kind": "accepted",
+      "acceptedOwner": "probes",
+      "acceptedCommit": "d77e508ef8f2fbda79ffa7e744e349696a9b6c5c",
+      "entry": "evidence/source/crates/wizc/src/check/infer/transactions.rs",
+      "acceptedStorage": "evidence/source/crates/wizc/src/check/infer/transactions.rs",
+      "sha256": "916e1584bf3a068974a968dc2ad09e065590650b585135bc76c6eab94c995ce0",
+      "bytes": 2609
+    },
+    {
+      "path": "crates/wizc/src/check/infer/walk.rs",
+      "kind": "merged",
+      "sha256": "c9729c73dbdfc17adab75402571e98865f3acd1ae148566ebeb5d2de4bf68616",
+      "bytes": 4562,
+      "storage": "merged/crates/wizc/src/check/infer/walk.rs"
+    },
+    {
+      "path": "crates/wizc/src/check/infer/walk/expr.rs",
+      "kind": "accepted",
+      "acceptedOwner": "probes",
+      "acceptedCommit": "d77e508ef8f2fbda79ffa7e744e349696a9b6c5c",
+      "entry": "evidence/source/crates/wizc/src/check/infer/walk/expr.rs",
+      "acceptedStorage": "evidence/source/crates/wizc/src/check/infer/walk/expr.rs",
+      "sha256": "26f41c5280161a258a0a2bdd9b707ff7055db6ef017b8eeb65c6c15ade63c9ba",
+      "bytes": 15822
+    },
+    {
+      "path": "crates/wizc/src/check/infer/walk/methods.rs",
+      "kind": "accepted",
+      "acceptedOwner": "probes",
+      "acceptedCommit": "d77e508ef8f2fbda79ffa7e744e349696a9b6c5c",
+      "entry": "evidence/source/crates/wizc/src/check/infer/walk/methods.rs",
+      "acceptedStorage": "evidence/source/crates/wizc/src/check/infer/walk/methods.rs",
+      "sha256": "7e8fd15b6f6eca770f6d70e05e62f5fa20c91478ea6587238fed33259c2e1a16",
+      "bytes": 19364
+    },
+    {
+      "path": "crates/wizc/src/check/infer/walk/patterns.rs",
+      "kind": "deleted",
+      "acceptedOwner": "patterns",
+      "acceptedCommit": "056b71c70a6c3a9e16afa5b1300d569c4a00b884"
+    },
+    {
+      "path": "crates/wizc/src/check/infer/walk/tests.rs",
+      "kind": "accepted",
+      "acceptedOwner": "probes",
+      "acceptedCommit": "d77e508ef8f2fbda79ffa7e744e349696a9b6c5c",
+      "entry": "evidence/source/crates/wizc/src/check/infer/walk/tests.rs",
+      "acceptedStorage": "evidence/source/crates/wizc/src/check/infer/walk/tests.rs",
+      "sha256": "3d1a33965a2ac7ad720f927f90acfc5729ef5b68a5682b6012c5fc18dcbda7d1",
+      "bytes": 18525
+    },
+    {
+      "path": "crates/wizc/src/check/infer_tests.rs",
+      "kind": "merged",
+      "sha256": "945b98a4170a5859c57d517de2a312bca6dd328674db4f0940c9c82e664ba9f8",
+      "bytes": 13337,
+      "storage": "merged/crates/wizc/src/check/infer_tests.rs"
+    },
+    {
+      "path": "crates/wizc/tests/fixtures/embedded/programs/pattern_owner/field_diagnostics-01.wzi",
+      "kind": "accepted",
+      "acceptedOwner": "patterns",
+      "acceptedCommit": "056b71c70a6c3a9e16afa5b1300d569c4a00b884",
+      "entry": "final-gate/source/crates/wizc/tests/fixtures/embedded/programs/pattern_owner/field_diagnostics-01.wzi",
+      "acceptedStorage": "payload/final-gate/source/crates/wizc/tests/fixtures/embedded/programs/pattern_owner/field_diagnostics-01.wzi",
+      "sha256": "4efbfa3445af9f1e7d5ac242be118807e7b5054025e41108dc5a05f31972d986",
+      "bytes": 169
+    },
+    {
+      "path": "crates/wizc/tests/fixtures/embedded/programs/pattern_owner/mismatched_bindings-01.wzi",
+      "kind": "accepted",
+      "acceptedOwner": "patterns",
+      "acceptedCommit": "056b71c70a6c3a9e16afa5b1300d569c4a00b884",
+      "entry": "final-gate/source/crates/wizc/tests/fixtures/embedded/programs/pattern_owner/mismatched_bindings-01.wzi",
+      "acceptedStorage": "payload/final-gate/source/crates/wizc/tests/fixtures/embedded/programs/pattern_owner/mismatched_bindings-01.wzi",
+      "sha256": "acb3af2f8eb1696f0947d27bc08772190df54136779abc42db239d616882c961",
+      "bytes": 593
+    },
+    {
+      "path": "crates/wizc/tests/fixtures/embedded/programs/pattern_owner/nested_bindings-01.wzi",
+      "kind": "accepted",
+      "acceptedOwner": "patterns",
+      "acceptedCommit": "056b71c70a6c3a9e16afa5b1300d569c4a00b884",
+      "entry": "final-gate/source/crates/wizc/tests/fixtures/embedded/programs/pattern_owner/nested_bindings-01.wzi",
+      "acceptedStorage": "payload/final-gate/source/crates/wizc/tests/fixtures/embedded/programs/pattern_owner/nested_bindings-01.wzi",
+      "sha256": "b29e0c8e1e8ac1741ce3466621aebcdb477822284f7cedb55c24a087525c3ee5",
+      "bytes": 737
+    }
+  ],
+  "canonical": {
+    "cases": 956,
+    "moduleTableReferences": 1918,
+    "deduplicatedTables": 875,
+    "sha256": "fa89b344c94daf406d64825bb9c6ea4a4abe0e0bfecd321c6d5bab65b97c6764",
+    "bytes": 2196349,
+    "acceptedOwner": "patterns",
+    "acceptedEntry": "canonical/final.json",
+    "acceptedStorage": "payload/shared/fa89b344c94daf406d64825bb9c6ea4a4abe0e0bfecd321c6d5bab65b97c6764.json.gz",
+    "directRawByteEquality": true
+  }
+}

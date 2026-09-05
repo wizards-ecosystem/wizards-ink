@@ -1,0 +1,16 @@
+{
+  "reviewer": "root independent source/artifact verification",
+  "artifactPayloadsVerified": 44,
+  "baseGitSourceFilesVerified": 10,
+  "currentSourceFilesVerified": 12,
+  "deletedSourceFilesVerified": 1,
+  "testGroups": 65,
+  "testTotals": {
+    "passed": 1492,
+    "failed": 0,
+    "ignored": 3
+  },
+  "summarySha256": "36926c07541eb4126167d95c79b6d110aa7df1cb20b218b28a735a2d5d13e92c",
+  "patchSha256": "debb52442df216222d3ba63df120a988aaff57a34c67b79f0307ee78e304091b",
+  "limitation": "Original 956-case captures use fixture paths as logical names. Corrected canonical-filename supplement is pending; no canonical parity credit granted by this readback."
+}

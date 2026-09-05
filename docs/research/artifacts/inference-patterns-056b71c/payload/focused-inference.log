@@ -1,0 +1,49 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s
+     Running unittests src\lib.rs (target\debug\deps\wizc-7a51afb830db052e.exe)
+
+running 42 tests
+test check::infer::exclusivity::tests::paths_resolve_storage_at_the_base_name_and_keep_projection_order ... ok
+test check::infer::exclusivity::tests::access_order_is_maximal_path_then_indices_from_the_base_outward ... ok
+test check::infer::exclusivity::tests::path_overlap_requires_a_distinct_corresponding_field ... ok
+test check::infer::exclusivity::tests::storage_identity_includes_body_and_slot_instead_of_source_spelling ... ok
+test check::infer::exclusivity::tests::iteration_preserves_disjoint_siblings_and_reports_held_name_at_body_span ... ok
+test check::infer::exclusivity::tests::calls_preserve_pair_order_read_order_and_per_expression_storage_deduplication ... ok
+test check::infer::exclusivity::tests::own_path_exemption_does_not_exempt_another_arguments_index_read ... ok
+test check::infer::patterns::tests::destructuring_preserves_reserved_parameter_slots_and_binding_order ... ok
+test check::infer::patterns::tests::alternatives_share_new_slots_and_preserve_outer_bindings ... ok
+test check::infer::obligations::tests::missing_and_potential_inputs_keep_their_existing_precedence ... ok
+test check::infer::patterns::tests::binder_mode_is_local_to_each_pattern_operation ... ok
+test check::infer::exclusivity::tests::exclusivity_diagnostics_rollback_with_candidates_and_nested_transactions ... ok
+test check::infer::patterns::tests::equal_name_sets_still_require_compatible_binding_types ... ok
+test check::infer::obligations::tests::finalization_keeps_phase_order_and_order_within_each_phase ... ok
+test check::infer::obligations::tests::a_probe_checks_its_own_obligations_and_restores_inferred_types ... ok
+test check::infer::patterns::tests::nested_alternative_progress_stays_inside_the_enclosing_transaction ... ok
+test check::infer::patterns::tests::partial_pattern_work_rolls_back_on_exit_and_unwind ... ok
+test check::infer::tests::an_inner_rollback_preserves_the_committed_parent ... ok
+test check::infer::tests::a_rejected_probe_cannot_suppress_the_real_type_size_diagnostic ... ok
+test check::infer::tests::every_early_exit_restores_every_checker_field ... ok
+test check::infer::tests::nested_commits_remain_owned_by_the_outer_transaction ... ok
+test check::infer::tests::unwinding_a_transaction_restores_open_bodies_and_scopes ... ok
+test check::infer::obligations::tests::deferred_requirements_agree_inside_and_outside_a_probe ... ok
+test check::infer::tests::nested_transactions_retain_the_enclosing_candidate_history_without_copying ... ok
+test check::infer::tests::nested_candidate_probes_restore_the_enclosing_probe ... ok
+test check::infer::obligations::tests::call_lookup_preserves_mixed_obligations_and_discards_only_its_new_bounds ... ok
+test check::infer::patterns::tests::struct_field_diagnostics_follow_child_then_field_then_completion_order ... ok
+test check::infer::patterns::tests::omitted_added_and_substituted_bindings_are_rejected ... ok
+test check::infer::walk::tests::suspended_transactions_restore_all_state_after_early_completion_and_unwind ... ok
+test check::infer::patterns::tests::nested_alternatives_reuse_inherited_slots_on_both_backends ... ok
+test check::infer::tests::deep_recovery_walks_keep_source_order_on_a_default_thread ... ok
+test check::infer::exclusivity::tests::deep_access_and_projection_paths_use_an_ordinary_thread ... ok
+test check::infer::walk::tests::deep_suspended_candidate_scopes_restore_history_on_a_default_thread ... ok
+test check::infer::patterns::tests::each_alternative_has_exactly_the_same_name_set ... ok
+test check::infer::walk::tests::deep_pattern_alternatives_share_bindings_and_marked_paths_keep_order ... ok
+test check::infer::patterns::tests::deep_right_nested_alternatives_keep_inherited_slots_on_an_ordinary_thread ... ok
+test check::infer::obligations::tests::inferred_inputs_record_the_same_requirements_when_probed_and_committed ... ok
+test check::infer::tests::nested_closure_bodies_use_the_expression_worklist_on_a_default_thread ... ok
+test check::infer::walk::tests::deep_function_value_and_method_calls_use_one_driver_on_a_default_thread ... ok
+test check::infer::walk::tests::seeded_candidate_orders_match_a_checker_that_never_probed ... ok
+test check::infer::walk::tests::deep_nominal_constructors_and_payload_patterns_use_continuations ... ok
+test check::infer::tests::deep_expression_continuations_restore_context_on_a_default_thread ... ok
+
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 371 filtered out; finished in 0.34s
+

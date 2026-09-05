@@ -1,4 +1,100 @@
-use super::*;
+use std::collections::{HashMap, HashSet};
+
+use crate::ast::{self, ExprId, ExprKind, PatId};
+use crate::check::types::ModuleId;
+use crate::check::world::World;
+use crate::span::Span;
+
+#[cfg(test)]
+mod tests;
+
+pub(super) struct Recovered {
+    pub(super) missing: bool,
+    pub(super) inputs: Vec<(ExprId, bool)>,
+    pub(super) uses: HashSet<Span>,
+}
+
+pub(super) struct Recovery<'a> {
+    world: &'a World,
+    ast: &'a ast::Module,
+    module_id: ModuleId,
+    inputs: Vec<(ExprId, bool)>,
+}
+
+impl<'a> Recovery<'a> {
+    pub(super) fn new(world: &'a World, module_id: ModuleId, ast: &'a ast::Module) -> Self {
+        Self {
+            world,
+            ast,
+            module_id,
+            inputs: Vec::new(),
+        }
+    }
+
+    pub(super) fn call(
+        mut self,
+        expr: ExprId,
+        args: &[ast::Arg],
+        mut bindings: Bindings,
+    ) -> Recovered {
+        let mut uses = HashSet::new();
+        let mut missing = false;
+        for arg in args {
+            missing |= self.input_expr(arg.value, &mut bindings, &mut uses);
+        }
+        self.inputs.push((expr, missing));
+        Recovered {
+            missing,
+            inputs: self.inputs,
+            uses,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Bindings {
+    active: HashMap<String, Vec<Vec<Span>>>,
+    scopes: Vec<Vec<String>>,
+}
+
+impl Bindings {
+    pub(super) fn push_scope(&mut self) {
+        self.scopes.push(Vec::new());
+    }
+
+    fn pop_scope(&mut self) {
+        for name in self
+            .scopes
+            .pop()
+            .expect("a recovery scope")
+            .into_iter()
+            .rev()
+        {
+            let entries = self.active.get_mut(&name).expect("a recovery binding");
+            entries.pop();
+            if entries.is_empty() {
+                self.active.remove(&name);
+            }
+        }
+    }
+
+    pub(super) fn bind(&mut self, name: String, mut declarations: Vec<Span>) {
+        declarations.sort_unstable_by_key(|span| (span.start, span.end));
+        declarations.dedup();
+        self.active
+            .entry(name.clone())
+            .or_default()
+            .push(declarations);
+        self.scopes.last_mut().expect("a recovery scope").push(name);
+    }
+
+    fn resolve(&self, name: &str) -> Option<&[Span]> {
+        self.active
+            .get(name)
+            .and_then(|entries| entries.last())
+            .map(Vec::as_slice)
+    }
+}
 
 #[derive(Clone, Copy)]
 enum PatternRole {
@@ -17,11 +113,11 @@ enum Step<'a> {
     RecordMethod(ExprId, usize),
 }
 
-impl Checker<'_> {
-    pub(super) fn recover_input_expr(
+impl Recovery<'_> {
+    fn input_expr(
         &mut self,
         expr: ExprId,
-        bindings: &mut RecoveryBindings,
+        bindings: &mut Bindings,
         uses: &mut HashSet<Span>,
     ) -> bool {
         let ast = self.ast;
@@ -49,8 +145,7 @@ impl Checker<'_> {
                     continue;
                 }
                 Step::RecordMethod(expr, before) => {
-                    self.recovered_inputs
-                        .insert(|inputs| inputs, expr, missing > before);
+                    self.inputs.push((expr, missing > before));
                     continue;
                 }
                 Step::Stmt(stmt) => {
@@ -75,12 +170,8 @@ impl Checker<'_> {
                             pending.push(Step::Scope);
                             pending.push(Step::Expr(*iterable));
                         }
-                        _ => pending.extend(
-                            source::statement_children(stmt)
-                                .into_iter()
-                                .rev()
-                                .map(Step::Expr),
-                        ),
+                        _ => pending
+                            .extend(stmt.expression_children().into_iter().rev().map(Step::Expr)),
                     }
                     continue;
                 }
@@ -110,7 +201,7 @@ impl Checker<'_> {
                         missing += usize::from(self.recovery_type_missing(ty));
                     }
                     pending.extend(
-                        source::children(ast, expr)
+                        ast.expression_children(expr)
                             .into_iter()
                             .rev()
                             .map(Step::Expr),
@@ -148,7 +239,7 @@ impl Checker<'_> {
                     pending.push(Step::Expr(*body));
                 }
                 _ => pending.extend(
-                    source::children(ast, expr)
+                    ast.expression_children(expr)
                         .into_iter()
                         .rev()
                         .map(Step::Expr),
@@ -158,12 +249,7 @@ impl Checker<'_> {
         missing != 0
     }
 
-    fn bind_recovery_pattern(
-        &self,
-        pat: PatId,
-        role: PatternRole,
-        bindings: &mut RecoveryBindings,
-    ) {
+    fn bind_recovery_pattern(&self, pat: PatId, role: PatternRole, bindings: &mut Bindings) {
         let mut pending = vec![(pat, role)];
         while let Some((pat, role)) = pending.pop() {
             match &self.ast.pat(pat).kind {
@@ -240,5 +326,21 @@ impl Checker<'_> {
             }
         }
         false
+    }
+}
+
+pub(super) fn collect_recovery_marks(
+    ast: &ast::Module,
+    expr: ExprId,
+    holes: &mut Vec<ExprId>,
+    missing: &mut bool,
+) {
+    let mut pending = vec![expr];
+    while let Some(expr) = pending.pop() {
+        match &ast.expr(expr).kind {
+            ExprKind::Hole => holes.push(expr),
+            ExprKind::Missing => *missing = true,
+            _ => pending.extend(ast.expression_children(expr).into_iter().rev()),
+        }
     }
 }

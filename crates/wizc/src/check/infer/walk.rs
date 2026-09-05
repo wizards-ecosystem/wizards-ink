@@ -9,13 +9,11 @@ mod method_choice;
 mod method_probes;
 mod methods;
 mod overloads;
-mod patterns;
 mod places;
 mod probes;
 #[cfg(test)]
 mod tests;
 use super::transactions::Transaction;
-pub(super) use patterns::StructPattern;
 
 type Action<'a> = Box<dyn FnOnce(&mut Checker<'a>, &mut Walk<'a>) + 'a>;
 
@@ -46,6 +44,7 @@ impl<'a> Walk<'a> {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn run_empty(checker: &mut Checker<'a>, enter: impl FnOnce(&mut Self)) {
         Self::run_with(checker, enter, |walk| assert!(walk.values.is_empty()));
     }
@@ -91,10 +90,7 @@ impl<'a> Walk<'a> {
 
     pub(super) fn infer(&mut self, expr: ExprId, expected: Option<Ty>) {
         self.next(move |checker, walk| {
-            let potential_events = checker
-                .candidate_probe
-                .as_ref()
-                .map_or(0, |probe| probe.potential_events);
+            let potential_events = checker.probes.potential_events();
             let span = checker.ast.expr(expr).span;
             let outer = std::mem::replace(&mut checker.span_hint, span);
             let finish_expected = expected.clone();
@@ -116,21 +112,13 @@ impl<'a> Walk<'a> {
         checker.audit.push((span, ty.clone()));
         let expr_ty = checker.expr_tys.len();
         checker.expr_tys.push((expr, ty.clone()));
-        if let Some(probe) = &mut checker.candidate_probe
-            && probe.potential_events > potential_events
-        {
-            probe.tainted_audit.push(audit);
-            probe.tainted_expr_tys.push(expr_ty);
-        }
+        checker.probes.record(audit, expr_ty, potential_events);
     }
 
     pub(super) fn argument(&mut self, expr: ExprId, expected: Option<Ty>, nonescaping: bool) {
         self.next(move |checker, walk| {
             if matches!(checker.ast.expr(expr).kind, ExprKind::Closure { .. }) {
-                let potential_events = checker
-                    .candidate_probe
-                    .as_ref()
-                    .map_or(0, |probe| probe.potential_events);
+                let potential_events = checker.probes.potential_events();
                 let finish_expected = expected.clone();
                 walk.next(move |checker, walk| {
                     let ty = walk.take();

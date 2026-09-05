@@ -1,0 +1,24 @@
+{
+  "population": {
+    "standalonePrograms": 951,
+    "originalProjectGraphs": 5,
+    "cases": 956,
+    "inputModuleOccurrences": 962
+  },
+  "beforeAfterByteEqual": true,
+  "payloadSha256": "4101244f47deb53656c9357efb2486fca4b45f60b5a3b69063cf5e730a9a0717",
+  "payloadBytes": 2196177,
+  "originalEvidencePayloadsUnchanged": 44,
+  "legacyToCanonical": {
+    "before": {
+      "expandedCaseCount": 956,
+      "removedFilenameDiagnosticOccurrences": 962,
+      "allOtherExpandedTableFieldsAndSyntaxDiagnosticsEqual": true
+    },
+    "after": {
+      "expandedCaseCount": 956,
+      "removedFilenameDiagnosticOccurrences": 962,
+      "allOtherExpandedTableFieldsAndSyntaxDiagnosticsEqual": true
+    }
+  }
+}

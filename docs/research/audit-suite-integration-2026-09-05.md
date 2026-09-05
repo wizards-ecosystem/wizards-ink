@@ -164,6 +164,16 @@ maximum-size workloads pass without reduced bounds. The
 records 82 matching reviews and passes, with 68 absent implementations. This preserves
 all earlier checkpoints and leaves original task-fidelity gaps and comparison grades open.
 
+The combined probe/recovery and pattern owners also pass a fresh
+[82-file run](../../evals/leetcode/results/owners-combined-reviewed82-2026-09-05.json),
+with 390 blocks per backend at the same 120-second budget. Its 1,540 compiler input
+hashes match the combined Rust gate on base `1294c4d` with the reviewed owner changes.
+The [readback](../../evals/leetcode/results/owners-combined-readback-2026-09-05.json)
+retains the executable and source identities, and the
+[dated reconciliation](../../evals/leetcode/results/owners-combined-1294c4d-reconciliation.md)
+records 82 passes and 68 absent implementations. Current verification was invalidated
+when the compiler changed and re-established by this complete source-bound run.
+
 ## Ownership in the existing program
 
 | Evidence or unfinished work | Owning roadmap work | Completion evidence |

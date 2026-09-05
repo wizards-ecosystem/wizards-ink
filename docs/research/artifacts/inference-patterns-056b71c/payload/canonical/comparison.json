@@ -1,0 +1,93 @@
+{
+  "cases": 956,
+  "extractionIdenticalCases": 956,
+  "repairIdenticalCases": 955,
+  "changedCases": [
+    {
+      "id": "crates/wizc/tests/fixtures/embedded/programs/check/or_patterns_bind_consistently-02.wzi",
+      "differences": [
+        {
+          "module": 0,
+          "fields": [
+            "diagnostics"
+          ],
+          "beforeDiagnostics": [
+            {
+              "code": "or-pattern-bindings",
+              "fixits": [],
+              "labels": [],
+              "message": "`m` is not bound by every alternative of this or-pattern",
+              "severity": "error",
+              "span": {
+                "end": 92,
+                "start": 91
+              }
+            },
+            {
+              "code": "unused-binding",
+              "fixits": [],
+              "labels": [],
+              "message": "`n` is never used — write `_` if that is deliberate",
+              "severity": "warning",
+              "span": {
+                "end": 85,
+                "start": 84
+              }
+            }
+          ],
+          "afterDiagnostics": [
+            {
+              "code": "or-pattern-bindings",
+              "fixits": [],
+              "labels": [],
+              "message": "`m` is not bound by every alternative of this or-pattern",
+              "severity": "error",
+              "span": {
+                "end": 92,
+                "start": 91
+              }
+            },
+            {
+              "code": "or-pattern-bindings",
+              "fixits": [],
+              "labels": [],
+              "message": "`n` is not bound by every alternative of this or-pattern",
+              "severity": "error",
+              "span": {
+                "end": 93,
+                "start": 89
+              }
+            },
+            {
+              "code": "unused-binding",
+              "fixits": [],
+              "labels": [],
+              "message": "`n` is never used — write `_` if that is deliberate",
+              "severity": "warning",
+              "span": {
+                "end": 85,
+                "start": 84
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "removedUnrelatedFilenameDiagnostics": 962,
+  "payloads": {
+    "before.json": {
+      "sha256": "4101244f47deb53656c9357efb2486fca4b45f60b5a3b69063cf5e730a9a0717",
+      "bytes": 2196177
+    },
+    "phase1.json": {
+      "sha256": "4101244f47deb53656c9357efb2486fca4b45f60b5a3b69063cf5e730a9a0717",
+      "bytes": 2196177
+    },
+    "final.json": {
+      "sha256": "fa89b344c94daf406d64825bb9c6ea4a4abe0e0bfecd321c6d5bab65b97c6764",
+      "bytes": 2196349
+    }
+  },
+  "scope": "All ModuleTables fields, exhaustive BodyInfo and ClosureInfo, all module and prelude tables, and syntax diagnostics. Each standalone module is main.wzi; graph paths match declared module names. Source bytes and provenance are retained separately. New regression inputs were run only after repair and are outside this frozen population."
+}

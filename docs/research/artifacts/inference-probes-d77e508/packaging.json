@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "command": [
+    "py",
+    "target/pack_probe_archive.py"
+  ],
+  "cwd": "C:\\Users\\isaac\\Documents\\wizards-ink-g022-probes",
+  "frozenEvidenceDirectory": "C:\\Users\\isaac\\Documents\\wizards-ink-g022-probes\\target\\probe-owner",
+  "rootReadbacksDirectory": "C:\\Users\\isaac\\Documents\\wizards-ink\\target\\preparation-checkpoint-0bdc012",
+  "frozenEvidenceFiles": 60,
+  "frozenEvidenceRawBytes": 12765610,
+  "compressedFiles": 14,
+  "compression": "gzip level9 mtime0 for JSON/log payloads of at least65536 bytes; all original bytes recoverable",
+  "existingEvidenceModified": false,
+  "sourceCommit": "d77e508ef8f2fbda79ffa7e744e349696a9b6c5c"
+}

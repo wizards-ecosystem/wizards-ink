@@ -16,9 +16,7 @@ impl<'a> Walk<'a> {
         }
         match kind {
             ExprKind::Missing => {
-                if let Some(probe) = &mut checker.candidate_probe {
-                    probe.missing = true;
-                }
+                checker.probes.missing();
                 self.result(Ty::Error);
             }
             ExprKind::Break | ExprKind::Continue => {

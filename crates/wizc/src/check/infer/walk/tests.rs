@@ -37,7 +37,12 @@ fn nested_probe<'a>(walk: &mut Walk<'a>, depth: usize) {
     if depth == 0 {
         walk.next(|checker, _| {
             checker.mark_used(0, 0);
-            checker.candidate_probe.as_mut().unwrap().missing = true;
+            checker
+                .probes
+                .test_candidate_mut()
+                .as_mut()
+                .unwrap()
+                .missing = true;
         });
     } else {
         walk.probe(
@@ -59,13 +64,13 @@ fn deep_suspended_candidate_scopes_restore_history_on_a_default_thread() {
                 walk.probe(
                     |walk| {
                         walk.next(|checker, walk| {
-                            let probe = checker.candidate_probe.as_mut().unwrap();
+                            let probe = checker.probes.test_candidate_mut().as_mut().unwrap();
                             probe.tainted_audit.extend(0..4096);
                             probe.tainted_expr_tys.extend(0..4096);
                             let audit = probe.tainted_audit.as_ptr();
                             let types = probe.tainted_expr_tys.as_ptr();
                             walk.next(move |checker, _| {
-                                let probe = checker.candidate_probe.as_ref().unwrap();
+                                let probe = checker.probes.test_candidate().as_ref().unwrap();
                                 assert_eq!(probe.tainted_audit.as_ptr(), audit);
                                 assert_eq!(probe.tainted_expr_tys.as_ptr(), types);
                                 assert!(!probe.missing);

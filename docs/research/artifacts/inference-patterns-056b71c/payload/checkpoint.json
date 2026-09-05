@@ -1,0 +1,8 @@
+{
+  "baseCommit": "4304c3d8e593e76b7ab1c9238d0c062f1ed5cba8",
+  "implementationCommit": "056b71c70a6c3a9e16afa5b1300d569c4a00b884",
+  "branch": "codex/g022-patterns",
+  "stagedBlobVerification": "All 10 live source blobs matched final-gate SHA-256 values before commit; exact 11-path staged set included one deletion and no temporary harness.",
+  "publication": "No push or publication performed by this task.",
+  "finalPatchSha256": "ef24751e1ea41f43fb843e2209c7afaded762a03e95e777a613163da0f7df555"
+}

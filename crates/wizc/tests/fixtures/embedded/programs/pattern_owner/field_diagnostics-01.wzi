@@ -1,0 +1,11 @@
+struct Item {
+    first: Int
+    second: Bool
+    third: Int
+}
+
+fn inspect(item: Item) {
+    let Item(first: true, unknown: absent, first: again) = item
+}
+
+fn main() {}

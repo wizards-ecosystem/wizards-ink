@@ -1,0 +1,12 @@
+{
+  "reviewer": "root independent canonical supplement verification",
+  "artifactPayloads": 59,
+  "cases": 956,
+  "beforeAfterIdentical": true,
+  "payloadSha256": "4101244f47deb53656c9357efb2486fca4b45f60b5a3b69063cf5e730a9a0717",
+  "payloadBytes": 2196177,
+  "inputAndHarnessMatchIndependentlyVerifiedPatternsPopulation": true,
+  "capturesSuccessfulAndSourceStable": true,
+  "sourceCommitBase": "4304c3d8e593e76b7ab1c9238d0c062f1ed5cba8",
+  "sourceReview": "No blocker found in the previously reviewed 13-path probe/recovery owner extraction. Unordered table containers are normalized only by the reviewed complete-table harness. Additional ordered recovery report allocation is acknowledged; no cost parity claim."
+}
