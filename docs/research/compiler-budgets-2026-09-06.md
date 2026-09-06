@@ -176,8 +176,14 @@ gate before this work was merged, with 1,595 tests passing and three ignored.
 - Stress-CI ceilings: no hosted job records a memory ceiling, and hosted jobs are still
   refused by the account's billing settings.
 - The fuzzed diagnostic matrix across nesting, generics, candidate sets, imports,
-  literals, marks, framing and resolver graphs is not written; the budget is exercised
-  by unit metering tests and by the existing stress corpus.
+  literals, marks, framing and resolver graphs is not written. The budget is exercised
+  by unit metering tests, by the existing stress corpus, and by one property over the
+  generated differential corpus (`declared_limits_refuse_exactly_and_deterministically_on_generated_programs`
+  in `crates/wizc/tests/differential.rs`): the smallest work limit under which a program
+  checks is found by search, one unit below it refuses with the typed outcome and
+  nothing else, the answer under it equals the unbounded answer, the limit is the same
+  when measured again, and a cancellation from another thread ends in the answer or
+  the typed cancellation with nothing published.
 - `V1` is a first calibration. Its `work` and `storage` ceilings cannot check a source
   near the `source_bytes` ceiling: analysis charges about one unit of work per byte and
   checking several times that, so the limits refuse a 128 MiB module long before its

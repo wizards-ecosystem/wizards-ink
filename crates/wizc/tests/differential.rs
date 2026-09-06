@@ -17,8 +17,11 @@
 
 mod shrink;
 
+use wizc::RootDatabase;
+use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
 use wizc::interp::{self, ModuleUnit};
-use wizc::project;
+use wizc::project::{self, ModuleData};
+use wizc::span::Span;
 use wizc::vm;
 
 /// splitmix64, so a failure reproduces from its seed and nothing else.
@@ -852,4 +855,107 @@ fn shrinking_will_not_break_the_program_it_is_shrinking() {
     assert_eq!(smallest.matches("print(").count(), 1, "{smallest}");
     assert!(smallest.contains("let v0 = 6 * 7"), "{smallest}");
     assert!(outcome(&smallest).is_ok(), "{smallest}");
+}
+
+/// The diagnostics a check produced, in a form two checks can be compared by.
+type Answer = Vec<(&'static str, Span, String)>;
+
+/// Checks the analyzed program under a declared work limit.
+fn check_under(modules: &[ModuleData], work: u64) -> Result<Answer, CompilerError> {
+    let limits = CompilerLimits {
+        work,
+        ..CompilerLimits::V1
+    };
+    let request = CompilerRequest::new(limits.validate().expect("a limit within V1"));
+    let db = RootDatabase::default();
+    let checked = project::check_modules_with_request(&request, &db, modules, 0)?;
+    request.try_publish()?;
+    Ok(checked
+        .module_tables()
+        .iter()
+        .flat_map(|tables| &tables.diagnostics)
+        .map(|diagnostic| (diagnostic.code, diagnostic.span, diagnostic.message.clone()))
+        .collect())
+}
+
+/// The smallest work limit under which the program checks.
+fn work_needed(modules: &[ModuleData]) -> u64 {
+    let (mut low, mut high) = (0u64, 1 << 22);
+    assert!(
+        check_under(modules, high).is_ok(),
+        "a generated program checks within the search range"
+    );
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if check_under(modules, middle).is_ok() {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    low
+}
+
+/// Declared limits are exact and deterministic: one unit of work short of what
+/// a program needs refuses with the typed outcome and nothing else, the answer
+/// under the need is the answer without a limit, and the need is the same the
+/// next time it is measured. A cancellation from another thread ends in the
+/// answer or in the typed cancellation, and a cancelled request publishes
+/// nothing.
+#[test]
+fn declared_limits_refuse_exactly_and_deterministically_on_generated_programs() {
+    let mut measured = 0;
+    for &seed in SEEDS {
+        let mut rng = Rng(seed ^ 0x4255_4447_4554);
+        let statements = program(&mut rng);
+        let source = assemble(&statements);
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source.clone()).unwrap(),
+        ])
+        .unwrap();
+        let unbounded = check_under(&modules, CompilerLimits::V1.work)
+            .unwrap_or_else(|error| panic!("seed {seed}: {error}\n{source}"));
+        let need = work_needed(&modules);
+        assert!(need > 0, "seed {seed}: checking is not free");
+        assert!(
+            matches!(
+                check_under(&modules, need - 1),
+                Err(CompilerError::BudgetExceeded { .. })
+            ),
+            "seed {seed}: one unit short refuses\n{source}"
+        );
+        assert_eq!(
+            check_under(&modules, need).as_ref(),
+            Ok(&unbounded),
+            "seed {seed}: the answer under the need is the unbounded answer\n{source}"
+        );
+        if seed < 5 {
+            assert_eq!(
+                work_needed(&modules),
+                need,
+                "seed {seed}: the need is deterministic\n{source}"
+            );
+        }
+
+        let request = CompilerRequest::new(CompilerLimits::V1.validate().unwrap());
+        let handle = request.cancel_handle();
+        let delay = std::time::Duration::from_micros(seed * 137 % 3000);
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            handle.cancel()
+        });
+        let db = RootDatabase::default();
+        let outcome = project::check_modules_with_request(&request, &db, &modules, 0);
+        let signalled = canceller.join().expect("the canceller finishes");
+        match outcome {
+            Ok(_) => assert!(request.try_publish().is_ok() || signalled),
+            Err(CompilerError::Cancelled) => {
+                assert!(signalled, "seed {seed}: only a signal cancels");
+                assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
+            }
+            Err(other) => panic!("seed {seed}: a cancellation race ended in {other:?}"),
+        }
+        measured += 1;
+    }
+    assert_eq!(measured, SEEDS.len());
 }

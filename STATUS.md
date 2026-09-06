@@ -67,7 +67,9 @@ of account payment/spending restrictions; current platform qualification remains
   superlinear paths, a parser event insertion and a trait table solved per question,
   and both are repaired. The profile is the default `V1` in every frontend today: no CLI,
   LSP or MCP control sets another. The language server honors `$/cancelRequest`
-  for the request in flight or one still queued; no stress-CI ceiling is recorded
+  for the request in flight or one still queued. A property over the generated
+  differential corpus pins exact typed refusal one unit of work short of the need,
+  deterministic accounting and clean cancellation; no stress-CI ceiling is recorded
   ([implementation record](docs/research/compiler-budgets-2026-09-06.md)). The
   ceilings were recalibrated on 2026-09-06 so the [scale measurement](benchmarks/scale/RESULTS.md)
   admits its 1M-line target; that measurement also shows an edit, a completion or a
