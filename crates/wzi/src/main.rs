@@ -187,7 +187,7 @@ enum Command {
         /// How to render the diagnostics [default: human]
         #[arg(long, value_enum)]
         format: Option<Format>,
-        /// Fail on warnings too — a `???` left in the code is not done
+        /// Fail on warnings too: a `???` left in the code is not done
         #[arg(long)]
         deny_warnings: bool,
     },
@@ -231,7 +231,7 @@ enum Command {
         #[arg(long, short)]
         output: PathBuf,
     },
-    /// Run test blocks — of one file, or of the whole project
+    /// Run test blocks: of one file, or of the whole project
     Test {
         /// Seed every `std.random` draw
         #[arg(long)]
@@ -259,7 +259,7 @@ enum Command {
     },
     /// Scaffold a new Wizzy project
     New { name: String },
-    /// Apply the compiler's machine-applicable fixes — above all, `uses` clauses
+    /// Apply the compiler's machine-applicable fixes: above all, `uses` clauses
     Fix {
         /// Entry file, or a whole project when omitted
         file: Option<PathBuf>,
@@ -369,7 +369,7 @@ fn main() -> ExitCode {
         } => {
             // `--json` is the twin every answering command has; `--format`
             // additionally names the SARIF emitter. An explicit `--format` is
-            // what the caller actually asked for — which is why it has no
+            // what the caller actually asked for, which is why it has no
             // default: a defaulted `human` used to be indistinguishable from a
             // written one, so `--json --format human` gave JSON.
             check(
@@ -448,7 +448,7 @@ fn main() -> ExitCode {
                 Err(error) => return fail(Format::Human, error),
             };
             match wizc::repl::Repl::with_grants_and_profile(&allow, deny_all, profile) {
-                Ok(repl) => stdio(|input, out| wizc::repl::run(repl, input, out)),
+                Ok(repl) => stdio(|mut input, out| wizc::repl::run(repl, &mut input, out)),
                 Err(wizc::repl::ReplError::Allowance(error)) => {
                     eprintln!("{}", allowance_error(&error));
                     ExitCode::FAILURE
@@ -460,21 +460,21 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Command::Serve => stdio(serve::run),
+        Command::Serve => stdio(|mut input, out| serve::run(&mut input, out)),
         Command::Lsp => stdio(lsp::run),
-        Command::Mcp { root } => stdio(|input, out| mcp::run(&root, input, out)),
+        Command::Mcp { root } => stdio(|mut input, out| mcp::run(&root, &mut input, out)),
     }
 }
 
-/// Runs one of the stdio frontends until its client hangs up.
+/// Runs one of the stdio frontends until its client hangs up. The input is
+/// handed over whole, so a frontend may read it from a thread of its own.
 fn stdio(
-    run: impl FnOnce(&mut dyn std::io::BufRead, &mut dyn std::io::Write) -> std::io::Result<()>,
+    run: impl FnOnce(std::io::BufReader<std::io::Stdin>, &mut dyn std::io::Write) -> std::io::Result<()>,
 ) -> ExitCode {
-    let stdin = std::io::stdin();
-    let mut input = stdin.lock();
+    let input = std::io::BufReader::new(std::io::stdin());
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
-    match run(&mut input, &mut out) {
+    match run(input, &mut out) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");
@@ -626,7 +626,7 @@ fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCod
             }
         }
         // Declining is not the same as doing nothing. Git marks the path
-        // unmerged and then leaves whatever the driver wrote — so a driver
+        // unmerged and then leaves whatever the driver wrote, so a driver
         // that writes nothing hands back a clean-looking file with the other
         // branch's work missing from it. A file the fallback resolves is a
         // success, so the reason for declining is said only when it is left.
@@ -638,7 +638,7 @@ fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCod
             if clean {
                 ExitCode::SUCCESS
             } else {
-                eprintln!("wzi merge: {why} — left for you to resolve");
+                eprintln!("wzi merge: {why}. Left for you to resolve");
                 ExitCode::FAILURE
             }
         }
@@ -747,9 +747,7 @@ fn explain(code: Option<&str>, list: bool, json: bool) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let Some(code) = code else {
-        eprintln!(
-            "error: which code? — `wzi explain --list` shows the ones with a long-form answer"
-        );
+        eprintln!("error: which code? `wzi explain --list` shows the ones with a long-form answer");
         return ExitCode::FAILURE;
     };
     if json {
@@ -774,7 +772,7 @@ fn explain(code: Option<&str>, list: bool, json: bool) -> ExitCode {
         }
         None => {
             eprintln!(
-                "error: no long-form explanation for `{code}` yet — `wzi explain --list` shows the codes that have one"
+                "error: no long-form explanation for `{code}` yet: `wzi explain --list` shows the codes that have one"
             );
             ExitCode::FAILURE
         }
@@ -831,7 +829,7 @@ fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<La
 ///
 /// The caller picks the stream, because the answer differs: a command whose
 /// product *is* the report writes it to stdout, and one that produces something
-/// else — a tree, a page — keeps diagnostics off it so the product can be
+/// else (a tree, a page) keeps diagnostics off it so the product can be
 /// redirected. The rendering itself was written out three times.
 ///
 /// One prepared source per file, not per diagnostic: preparing one is the
@@ -919,7 +917,7 @@ fn check(file: Option<&Path>, format: Format, deny_warnings: bool) -> ExitCode {
     };
     let json = format == Format::Json;
     let clean = report(&analyzed, json);
-    // A warning is worth printing and not worth stopping for — unless the
+    // A warning is worth printing and not worth stopping for, unless the
     // caller says otherwise, which is what CI says about a `???`.
     let clean = clean && !(deny_warnings && !analyzed.session_diagnostics().is_empty());
     if clean {
@@ -960,7 +958,7 @@ fn capabilities(file: Option<&Path>, json: bool) -> ExitCode {
     let show = |title: &str, requirements: &[wizc::authority::Requirement]| {
         println!("{title}");
         if requirements.is_empty() {
-            println!("  nothing — no compiler-reported authority");
+            println!("  nothing: no compiler-reported authority");
             return;
         }
         for requirement in requirements {
@@ -1037,7 +1035,7 @@ fn run(
         None => ".".to_string(),
     };
     if analyzed.checked.main_fn().is_none() {
-        eprintln!("error: `{what}` has no `fn main()` — `wzi test` runs a file's test blocks");
+        eprintln!("error: `{what}` has no `fn main()`: `wzi test` runs a file's test blocks");
         return ExitCode::FAILURE;
     }
     let mut program_args = vec![what];
@@ -1139,12 +1137,12 @@ fn allowance_error(error: &wizc::authority::AllowanceError) -> String {
             let whole = grant.split(':').next().unwrap_or(grant.as_str());
             format!(
                 "error: `--allow {grant}` narrows an effect to one target, and narrowing is an \
-                 attenuation of the root capability rather than a flag — the root exists, but \
+                 attenuation of the root capability rather than a flag: the root exists, but \
                  nothing narrows it yet. Grant the whole effect: `--allow {whole}`"
             )
         }
         AllowanceError::Unknown(grant) => format!(
-            "error: no effect named `{grant}` — `wzi effects` lists what this program declares"
+            "error: no effect named `{grant}`: `wzi effects` lists what this program declares"
         ),
     }
 }
@@ -1219,7 +1217,7 @@ fn test(file: Option<&Path>, run: &TestRun) -> ExitCode {
         Err(error) => return fail(Format::of(json), error),
     };
     // Under `--json` the answer is the results array, so the diagnostics are a
-    // document of their own only when there will be no results — one JSON
+    // document of their own only when there will be no results: one JSON
     // document on stdout either way, never two.
     let found = analyzed.session_diagnostics();
     let refusing = found
@@ -1243,8 +1241,8 @@ fn test(file: Option<&Path>, run: &TestRun) -> ExitCode {
     let total = analyzed.checked.world().tests.len();
     let selected = wizc::interp::selected(&analyzed.checked, filter);
     let running = selected.len();
-    // A filter nothing matches would otherwise report a clean run of no tests
-    // — a green result that proved nothing, which is the one answer a test
+    // A filter nothing matches would otherwise report a clean run of no tests,
+    // a green result that proved nothing, which is the one answer a test
     // command must never give.
     if let Some(text) = filter
         && running == 0
@@ -1254,7 +1252,7 @@ fn test(file: Option<&Path>, run: &TestRun) -> ExitCode {
             Failure::Message {
                 code: "no-test-matches",
                 message: format!(
-                    "no test matches `{text}` — there {} {total} here",
+                    "no test matches `{text}`: there {} {total} here",
                     if total == 1 { "is" } else { "are" }
                 ),
             },
@@ -1367,7 +1365,7 @@ fn test(file: Option<&Path>, run: &TestRun) -> ExitCode {
 const FIX_ROUNDS: usize = 8;
 
 /// Applies every `MachineApplicable` fix-it, then re-formats what changed.
-/// Anything less certain is left for a human — that is what applicability is for.
+/// Anything less certain is left for a human: that is what applicability is for.
 fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
     let format = Format::of(json);
     let request = CompilerRequest::new(CompilerProfile::default());
@@ -1558,7 +1556,7 @@ fn settle_machine_fixes(
             // once it parses.
             //
             // What that must not hide is a fix-it that breaks a file which was
-            // fine — the fallback would write the wreckage and report success.
+            // fine: the fallback would write the wreckage and report success.
             // The test is whether this patch made things worse, not whether the
             // result is perfect.
             let patched = match wizc::fmt::format_file_with_request(
@@ -1581,7 +1579,7 @@ fn settle_machine_fixes(
                                 code: "fix-broke-the-file",
                                 message: format!(
                                     "a fix applied to {} left source `wzi fmt` refuses, and the file \
-                                     parsed before it — the fix-it is wrong. Nothing was written.",
+                                     parsed before it: the fix-it is wrong. Nothing was written.",
                                     module.path
                                 ),
                             });
@@ -1608,7 +1606,7 @@ fn settle_machine_fixes(
         return Err(Failure::Message {
             code: "fixes-do-not-settle",
             message: format!(
-                "still finding fixes after {FIX_ROUNDS} rounds — two of them may be \
+                "still finding fixes after {FIX_ROUNDS} rounds: two of them may be \
                  undoing each other. Nothing was written."
             ),
         });
@@ -1752,7 +1750,7 @@ fn effects(file: Option<&Path>, json: bool) -> ExitCode {
         if !row.reserved.is_empty() {
             shown.push_str(&format!(" (reserves {})", row.reserved.join(", ")));
         }
-        println!("  {} — {shown}", row.function);
+        println!("  {}: {shown}", row.function);
     }
     if rows.is_empty() {
         println!("no functions");
@@ -1777,7 +1775,7 @@ fn wzi_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Failure> {
     if roots.is_empty() {
         return Err(Failure::Message {
             code: "no-sources",
-            message: "no .wzi source files found — pass files or directories to format".into(),
+            message: "no .wzi source files found: pass files or directories to format".into(),
         });
     }
     let mut out = Vec::new();
@@ -1819,7 +1817,7 @@ fn wzi_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Failure> {
     if out.is_empty() {
         Err(Failure::Message {
             code: "no-sources",
-            message: "no .wzi source files found — pass files or directories to format".into(),
+            message: "no .wzi source files found: pass files or directories to format".into(),
         })
     } else {
         Ok(out)
@@ -1961,7 +1959,7 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
 ///
 /// The name is three things at once: a directory, the `name` in `wzi.toml`,
 /// and what the project is called. Anything that is not an identifier breaks at
-/// least one of them — `wzi new ""` scaffolded into the working directory and
+/// least one of them: `wzi new ""` scaffolded into the working directory and
 /// overwrote the `src/main.wzi` that was already there, `wzi new ../x` wrote
 /// outside it, and a backslash in the name produced a `wzi.toml` that is not
 /// TOML. Checking the shape once, before anything is written, answers all of
@@ -1971,7 +1969,7 @@ fn project_name(name: &str) -> Result<(), Failure> {
         Err(Failure::Message {
             code: "bad-project-name",
             message: format!(
-                "`{name}` is not a project name — {why}. A project name is a Wizzy \
+                "`{name}` is not a project name: {why}. A project name is a Wizzy \
                  identifier: a letter, then letters, digits or `_`."
             ),
         })

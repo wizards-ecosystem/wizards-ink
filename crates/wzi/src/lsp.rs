@@ -1,4 +1,4 @@
-//! `wzi lsp` — the Language Server Protocol over the same queries.
+//! `wzi lsp`: the Language Server Protocol over the same queries.
 //!
 //! LSP is a shape, not a source of truth: every answer below is one call into
 //! [`crate::queries`], translated into what an editor expects. Nothing here
@@ -13,10 +13,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
+use std::sync::{Arc, Mutex, mpsc};
 
 use serde_json::{Value, json};
 use wizc::api::{FileDiagnostic, SourcePositions};
-use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use wizc::compiler_control::{CancellationHandle, CompilerError, CompilerProfile, CompilerRequest};
 use wizc::diagnostics::Severity;
 
 use crate::queries::{QueryError, Service, WorkspaceView};
@@ -25,7 +26,7 @@ use crate::wire::{DetailedLine, LineEnding, MAX_MESSAGE_BYTES};
 const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 
-pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
+pub fn run(input: impl BufRead + Send + 'static, out: &mut dyn Write) -> std::io::Result<()> {
     #[cfg(feature = "stack-profile")]
     wizc::stack_profile::sample("service.lsp");
     let mut service = Service::new();
@@ -36,21 +37,23 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
     let mut initialized = false;
     let mut client_initialized = false;
     let mut shutting_down = false;
+    let cancellations = Arc::new(Cancellations::default());
+    let frames = read_frames(input, Arc::clone(&cancellations))?;
     loop {
-        let message = match read_message(input) {
-            Frame::Message(message) => message,
-            Frame::Eof => return Ok(()),
+        let message = match frames.recv() {
+            Ok(Frame::Message(message)) => message,
+            Ok(Frame::Eof) | Err(mpsc::RecvError) => return Ok(()),
             // A bad frame is not a reason to vanish: an editor cannot tell a
             // crashed server from a quiet one.
-            Frame::Malformed(why) => {
+            Ok(Frame::Malformed(why)) => {
                 error(out, Value::Null, -32700, &why)?;
                 continue;
             }
-            Frame::Unrecoverable(why) => {
+            Ok(Frame::Unrecoverable(why)) => {
                 error(out, Value::Null, -32700, &why)?;
                 return Ok(());
             }
-            Frame::Io(error) => return Err(error),
+            Ok(Frame::Io(error)) => return Err(error),
         };
         let MessageParts { id, method, params } = match message_parts(message) {
             Ok(parts) => parts,
@@ -59,6 +62,12 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                 continue;
             }
         };
+        if let Some(id) = &id
+            && cancellations.dequeue(id)
+        {
+            error(out, id.clone(), -32800, "the request was cancelled")?;
+            continue;
+        }
 
         let known_notification = notification_method(&method);
         let known_request = request_method(&method);
@@ -125,7 +134,11 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
         }
 
         let request = CompilerRequest::new(CompilerProfile::default());
+        let _in_flight = id
+            .as_ref()
+            .map(|id| cancellations.begin(id, request.cancel_handle()));
         match method.as_str() {
+            "$/cancelRequest" => {}
             "initialize" => {
                 if initialized {
                     if let Some(id) = id {
@@ -543,7 +556,7 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                     }
                 };
                 // Away from a dot, the compiler already knows what belongs
-                // here — a cursor is a hole — so what would fit sorts first.
+                // here (a cursor is a hole) so what would fit sorts first.
                 let ranked = if is_member_context {
                     Vec::new()
                 } else {
@@ -845,7 +858,7 @@ fn formatted_edit(service: &Service, path: &str, value: &Value) -> Result<Option
 ///
 /// `fits` ranks by what already has the type and then by what would have it
 /// after a call, and drops anything the enclosing `uses` clause would not
-/// allow — so completion inherits all three for nothing.
+/// allow, so completion inherits all three for nothing.
 fn fitting(
     request: &CompilerRequest,
     service: &Service,
@@ -1402,11 +1415,110 @@ struct MessageError {
     message: &'static str,
 }
 
+/// Reads frames on their own thread so a `$/cancelRequest` reaches the request
+/// being answered instead of waiting behind it. The thread ends with the
+/// input; a server that leaves on `exit` leaves it blocked on stdin.
+fn read_frames(
+    mut input: impl BufRead + Send + 'static,
+    cancellations: Arc<Cancellations>,
+) -> std::io::Result<mpsc::Receiver<Frame>> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("wzi-lsp-reader".into())
+        .spawn(move || {
+            loop {
+                let frame = read_message(&mut input);
+                let last = !matches!(frame, Frame::Message(_) | Frame::Malformed(_));
+                if let Frame::Message(message) = &frame {
+                    cancellations.observe(message);
+                }
+                if sender.send(frame).is_err() || last {
+                    return;
+                }
+            }
+        })?;
+    Ok(receiver)
+}
+
+/// Cancellations, applied by the reader thread to the request the main loop is
+/// answering or remembered for one it has not reached yet. A cancellation for
+/// a request that already finished, or that never arrived, is ignored.
+#[derive(Default)]
+struct Cancellations {
+    state: Mutex<CancellationState>,
+}
+
+#[derive(Default)]
+struct CancellationState {
+    /// Requests handed to the main loop and not begun, with whether a
+    /// cancellation has already arrived for each.
+    queued: HashMap<String, bool>,
+    in_flight: Option<(String, CancellationHandle)>,
+}
+
+impl Cancellations {
+    fn observe(&self, message: &Value) {
+        let Ok(parts) = message_parts(message.clone()) else {
+            return;
+        };
+        let mut state = self.state.lock().expect("cancellation state");
+        if parts.method == "$/cancelRequest" {
+            let Some(key) = parts.params.get("id").map(Value::to_string) else {
+                return;
+            };
+            match &state.in_flight {
+                Some((current, handle)) if *current == key => {
+                    handle.cancel();
+                }
+                _ => {
+                    if let Some(cancelled) = state.queued.get_mut(&key) {
+                        *cancelled = true;
+                    }
+                }
+            }
+        } else if let Some(id) = parts.id {
+            state.queued.insert(id.to_string(), false);
+        }
+    }
+
+    /// Takes a request out of the queue as the main loop reaches it and says
+    /// whether a cancellation already arrived for it.
+    fn dequeue(&self, id: &Value) -> bool {
+        let mut state = self.state.lock().expect("cancellation state");
+        state.queued.remove(&id.to_string()) == Some(true)
+    }
+
+    fn begin(&self, id: &Value, handle: CancellationHandle) -> InFlight<'_> {
+        let mut state = self.state.lock().expect("cancellation state");
+        state.in_flight = Some((id.to_string(), handle));
+        InFlight {
+            cancellations: self,
+        }
+    }
+}
+
+/// The request the main loop is answering; dropping it ends its cancellation
+/// window.
+struct InFlight<'a> {
+    cancellations: &'a Cancellations,
+}
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.cancellations
+            .state
+            .lock()
+            .expect("cancellation state")
+            .in_flight = None;
+    }
+}
+
 fn notification_method(method: &str) -> bool {
     matches!(
         method,
         "initialized"
             | "exit"
+            | "$/cancelRequest"
             | "textDocument/didOpen"
             | "textDocument/didChange"
             | "textDocument/didSave"
@@ -2136,11 +2248,21 @@ fn request_failed<E: serde::Serialize + std::fmt::Display + ?Sized>(
 ) -> std::io::Result<()> {
     let Some(id) = id else { return Ok(()) };
     let data = serde_json::to_value(failure).map_err(std::io::Error::other)?;
-    let mut error = json!({"code": -32803, "message": failure.to_string()});
+    let mut error = json!({"code": failure_code(&data, -32803), "message": failure.to_string()});
     if data.is_object() {
         error["data"] = data;
     }
     write_message(out, &json!({"jsonrpc": "2.0", "id": id, "error": error}))
+}
+
+/// A request the client cancelled answers with the code LSP reserves for it,
+/// whatever the caller would have said otherwise.
+fn failure_code(data: &Value, code: i32) -> i32 {
+    if data.get("code").and_then(Value::as_str) == Some(CompilerError::Cancelled.code()) {
+        -32800
+    } else {
+        code
+    }
 }
 
 fn publish_failure<E: serde::Serialize + std::fmt::Display + ?Sized>(
@@ -2155,7 +2277,8 @@ fn publish_failure<E: serde::Serialize + std::fmt::Display + ?Sized>(
         request.poll()?;
         let data = serde_json::to_value(failure)
             .map_err(|error| format!("cannot encode request failure: {error}"))?;
-        let mut error = json!({ "code": code, "message": failure.to_string() });
+        let mut error =
+            json!({ "code": failure_code(&data, code), "message": failure.to_string() });
         if data.is_object() {
             error["data"] = data;
         }
@@ -2220,11 +2343,14 @@ mod tests {
 
     use serde_json::{Value, json};
 
+    use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+
+    use crate::queries::QueryError;
     use crate::serve::tests::{PROGRAM, scratch};
 
     use super::{
-        ClientCapabilities, LspPosition, completion_items, definition_location,
-        diagnostic_publications, hover_text, query_column, to_uri, workspace_edit,
+        Cancellations, ClientCapabilities, LspPosition, completion_items, definition_location,
+        diagnostic_publications, hover_text, query_column, request_failed, to_uri, workspace_edit,
     };
 
     #[test]
@@ -2512,7 +2638,7 @@ mod tests {
 
     fn talk_raw(input: &[u8]) -> (Vec<Value>, bool) {
         let mut out = Vec::new();
-        let ok = super::run(&mut Cursor::new(input.to_vec()), &mut out).is_ok();
+        let ok = super::run(Cursor::new(input.to_vec()), &mut out).is_ok();
         (unframe(&out), ok)
     }
 
@@ -2610,6 +2736,82 @@ mod tests {
     }
 
     const BROKEN: &str = "fn main() {\n    print(\"hi\")\n}\n";
+
+    #[test]
+    fn a_cancellation_notification_is_accepted_without_a_reply() {
+        let out = talk(&script(&[
+            &[
+                json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+                json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+                json!({ "jsonrpc": "2.0", "method": "$/cancelRequest", "params": { "id": 1234 } }),
+                json!({ "jsonrpc": "2.0", "id": 2, "method": "$/cancelRequest", "params": { "id": 1234 } }),
+            ],
+            &bye(),
+        ]));
+        assert!(reply(&out, 1)["result"].is_object());
+        assert_eq!(reply(&out, 2)["error"]["code"], -32600);
+        assert!(reply(&out, 99)["result"].is_null());
+        assert!(out.iter().all(|message| message["id"] != json!(1234)));
+    }
+
+    #[test]
+    fn a_cancellation_reaches_a_queued_request_or_the_one_in_flight() {
+        let cancellations = Cancellations::default();
+        let request =
+            |id: i32| json!({ "jsonrpc": "2.0", "id": id, "method": "shutdown", "params": {} });
+        let cancel = |id: i32| json!({ "jsonrpc": "2.0", "method": "$/cancelRequest", "params": { "id": id } });
+
+        cancellations.observe(&request(7));
+        cancellations.observe(&cancel(7));
+        assert!(cancellations.dequeue(&json!(7)));
+        assert!(!cancellations.dequeue(&json!(7)));
+
+        cancellations.observe(&request(8));
+        assert!(!cancellations.dequeue(&json!(8)));
+        let compiler = CompilerRequest::new(CompilerProfile::default());
+        let in_flight = cancellations.begin(&json!(8), compiler.cancel_handle());
+        cancellations.observe(&cancel(9));
+        assert_eq!(compiler.poll(), Ok(()));
+        cancellations.observe(&cancel(8));
+        assert_eq!(compiler.poll(), Err(CompilerError::Cancelled));
+        drop(in_flight);
+
+        // A string id is a different request from the number it spells.
+        let later = CompilerRequest::new(CompilerProfile::default());
+        let _in_flight = cancellations.begin(&json!(8), later.cancel_handle());
+        cancellations.observe(&cancel_with(json!("8")));
+        assert_eq!(later.poll(), Ok(()));
+        cancellations.observe(&cancel(8));
+        assert_eq!(later.poll(), Err(CompilerError::Cancelled));
+    }
+
+    fn cancel_with(id: Value) -> Value {
+        json!({ "jsonrpc": "2.0", "method": "$/cancelRequest", "params": { "id": id } })
+    }
+
+    #[test]
+    fn a_cancelled_answer_carries_the_request_cancelled_code() {
+        let mut out = Vec::new();
+        request_failed(
+            &mut out,
+            Some(json!(4)),
+            &QueryError::Compiler(CompilerError::Cancelled),
+        )
+        .unwrap();
+        request_failed(
+            &mut out,
+            Some(json!(5)),
+            &QueryError::Request("no such position".into()),
+        )
+        .unwrap();
+        let out = unframe(&out);
+        assert_eq!(reply(&out, 4)["error"]["code"], -32800);
+        assert_eq!(
+            reply(&out, 4)["error"]["data"]["code"],
+            json!("compiler-cancelled")
+        );
+        assert_eq!(reply(&out, 5)["error"]["code"], -32803);
+    }
 
     #[test]
     fn initialize_announces_what_the_server_can_do() {
@@ -4529,7 +4731,7 @@ mod tests {
     #[test]
     fn completion_puts_what_would_fit_first() {
         // A cursor is a hole, so completion knows the type that belongs here
-        // and offers what already has it before anything else — and the file
+        // and offers what already has it before anything else, and the file
         // does not have to parse for that to work.
         const HALF: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn label() -> String {\n    \"x\"\n}\n\nfn main() uses io {\n    let n = 3\n    let s = \"y\"\n    let total: Int = \n    print(\"{total}{s}{label()}\")\n}\n";
         let path = scratch("lsp_fits.wzi", HALF);

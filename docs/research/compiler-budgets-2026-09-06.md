@@ -53,8 +53,11 @@ policies through `Materializer`: `Controlled` charges a budget and `Ordinary` ch
 nothing, so the ordinary public API and the metered API cannot diverge in behavior.
 
 Every frontend constructs `CompilerRequest::new(CompilerProfile::default())`. No CLI
-flag, LSP option or MCP parameter selects another profile, and the LSP does not yet
-connect `$/cancelRequest` to a `CancellationHandle`. Those are the open frontend items.
+flag, LSP option or MCP parameter selects another profile. The language server reads
+its frames on a thread of its own, so a `$/cancelRequest` reaches the request being
+answered through its `CancellationHandle`, or marks a request the loop has not reached
+yet, and a cancelled answer carries the protocol code `-32800`. The CLI and MCP run
+every request to completion; those are the open frontend items.
 
 ## Completing the interrupted change set
 
@@ -141,8 +144,8 @@ gate before this work was merged, with 1,595 tests passing and three ignored.
 
 ## What remains open for G-024
 
-- Frontend controls: no CLI, LSP or MCP surface selects a profile, reports usage or
-  cancels through the `CancellationHandle`.
+- Frontend controls: no CLI, LSP or MCP surface selects a profile or reports usage,
+  and only the language server cancels through the `CancellationHandle`.
 - Stress-CI ceilings: no hosted job records a memory ceiling, and hosted jobs are still
   refused by the account's billing settings.
 - The fuzzed diagnostic matrix across nesting, generics, candidate sets, imports,

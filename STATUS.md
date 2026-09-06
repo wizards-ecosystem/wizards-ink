@@ -38,7 +38,7 @@ than a maturity claim ([tooling](docs/design/tooling.md)).
 | Concurrency | Green tasks, scopes, channels, cancellation, deterministic simulation | One host thread; no shared mutable state; VM only |
 | Collections | Insertion-ordered maps and sets over one tombstoned representation | Maps never reach the native tier by design |
 | Tooling | Every command in the [CLI reference](site/src/content/docs/reference/cli.md); `wzi --help` at the same revision is the fact | No released editor integration |
-| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); every query now runs under [declared compiler limits](docs/research/compiler-budgets-2026-09-06.md), and frontend cancellation wiring remains open |
+| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); every query now runs under [declared compiler limits](docs/research/compiler-budgets-2026-09-06.md), and the language server cancels a request its client withdraws; the CLI and MCP still run every request to completion |
 | Portable bytecode | A verified, budgeted scalar contract and a detached runner | A closed subset, not the whole language |
 
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
@@ -66,7 +66,8 @@ of account payment/spending restrictions; current platform qualification remains
   or `compiler-allocation-failed` outcome instead of an abort. The accounting exposed two
   superlinear paths, a parser event insertion and a trait table solved per question,
   and both are repaired. The profile is the default `V1` in every frontend today: no CLI,
-  LSP or MCP control sets another, and no stress-CI ceiling is recorded
+  LSP or MCP control sets another. The language server honors `$/cancelRequest`
+  for the request in flight or one still queued; no stress-CI ceiling is recorded
   ([implementation record](docs/research/compiler-budgets-2026-09-06.md)).
 
 - **Guest-call budget.** G-027 now implements validated
