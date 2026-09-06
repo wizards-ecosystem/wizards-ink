@@ -512,6 +512,38 @@ fn raw_rust_strings_cannot_hide_wizzy_programs() {
 }
 
 #[test]
+fn resource_headers_are_distinct_from_diagnostic_text() {
+    for source in [
+        ["resource", " Ledger {\n    name: String\n}\n"].concat(),
+        ["pub resource", " Ledger<T> {\n    value: T\n}\n"].concat(),
+        [
+            "// owner\n",
+            "resource",
+            " /* name */ Ledger /* body */ {\n",
+        ]
+        .concat(),
+        ["pub /* visibility */ resource", " Ledger\n"].concat(),
+        ["resource", " Ledger\n"].concat(),
+        ["resource", " Ledger<\n"].concat(),
+    ] {
+        let rust = format!("const SOURCE: &str = {source:?};");
+        assert_eq!(
+            embedded_program_offsets(&rust),
+            vec![rust.find('"').unwrap()],
+            "{source:?}"
+        );
+    }
+    for source in [
+        "resource limit reached: guest-call-depth (limit 4000, attempted 4001)\n",
+        "resource Ledger diagnostics follow\n",
+        "pub resource usage summary\n",
+    ] {
+        let rust = format!("const MESSAGE: &str = {source:?};");
+        assert!(embedded_program_offsets(&rust).is_empty(), "{source:?}");
+    }
+}
+
+#[test]
 fn only_real_include_str_macros_reference_fixtures() {
     let fixture = ["fixtures/embedded/programs/", "not_a_real_fixture-01.wzi"].concat();
     let comment = format!("// include_str!(\"{fixture}\")\n");
@@ -820,12 +852,43 @@ fn looks_like_wizzy(value: &str) -> bool {
     if source.starts_with('@') {
         return true;
     }
+    if (source.starts_with("resource") || source.starts_with("pub"))
+        && let Some(is_header) = resource_header(source)
+    {
+        return is_header;
+    }
     let mut words = source.split_whitespace();
     let first = words.next().unwrap_or("");
     if first == "pub" {
         return words.next().is_some_and(wizzy_declaration);
     }
     wizzy_declaration(first)
+}
+
+fn resource_header(source: &str) -> Option<bool> {
+    use wizc::syntax::token::TokenKind;
+
+    let lexed = lexer::lex(source);
+    let mut kinds = lexed.tokens.iter().map(|token| token.kind).filter(|kind| {
+        !matches!(
+            kind,
+            TokenKind::Whitespace | TokenKind::Newline | TokenKind::Comment | TokenKind::DocComment
+        )
+    });
+    let mut first = kinds.next();
+    if first == Some(TokenKind::Pub) {
+        first = kinds.next();
+    }
+    if first != Some(TokenKind::Resource) {
+        return None;
+    }
+    Some(
+        kinds.next() == Some(TokenKind::Ident)
+            && matches!(
+                kinds.next(),
+                Some(TokenKind::LBrace | TokenKind::Lt | TokenKind::Eof)
+            ),
+    )
 }
 
 fn wizzy_declaration(word: &str) -> bool {

@@ -34,6 +34,7 @@ fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) ->
             result_scalar: None,
             resource_masks: vec![vec![true; registers as usize]],
             resource_states: vec![0; length],
+            pending_call_drops: vec![None; length],
             reuse_capacity: length as u32,
             cells: Vec::new(),
             spans: (0..length)

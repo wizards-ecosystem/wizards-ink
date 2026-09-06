@@ -197,6 +197,8 @@ pub struct ModuleTables {
     pub drops: linear::Drops,
     /// What a panic at each expression leaves live in its current frame.
     pub unwind_drops: linear::Drops,
+    /// Caller ownership after explicit argument evaluation, before transfer.
+    pub pre_call_drops: HashMap<ast::ExprId, Vec<linear::Drop>>,
     /// Every binding the module introduces, with the range it is visible
     /// over — what a query needs to answer "what is in scope here".
     pub bindings: Vec<Binding>,

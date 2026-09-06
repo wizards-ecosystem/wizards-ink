@@ -1,0 +1,25 @@
+resource Ledger {
+    name: String
+}
+
+fn close(value: Ledger) uses io {
+    match value {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn take(value: Ledger, borrowed: inout Ledger) uses io {
+    print("entered")
+    borrowed.name = "changed"
+}
+
+fn own(first: Ledger, second: Ledger) uses io {
+    print("owned body")
+}
+
+fn main() uses io {
+    let outer = Ledger(name: "outer")
+    var borrowed = Ledger(name: "borrowed")
+    take(Ledger(name: "value"), &borrowed)
+    print("after")
+}

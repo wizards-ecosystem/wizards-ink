@@ -31,12 +31,12 @@ data, bugs end a fault domain, and cleanup uses the one structural unwind.
 | FD-16 | Scheduler failure | The runtime process ends; scheduler integrity is process authority | Best effort only; guest cleanup is not promised after scheduler corruption | Runtime failure with scheduler attribution when available | Never automatic | Not catchable or restartable inside the failed runtime |
 
 Rows FD-01 through FD-06, FD-09, and FD-10 describe implemented behavior at the current
-scope, except the explicitly accepted G-027 extension to child resource-limit propagation.
-FD-08 is implemented for portable artifacts and bounded compiler protocols but not yet as
-one whole-language execution budget. [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)
-specifies guest depth, default 65,536 and per-task accounting, but the runtime still has
-fixed-4,000 panic admission. Independent small-budget acceptance is pending. FD-04/05
-shielding and first-primary precedence remain: termination zero with a non-cancellation
+scope. The [G-027 runtime](../research/guest-depth-runtime-2026-09-05.md) adds
+typed child resource-limit propagation and the declared per-task guest-depth budget to
+FD-08; this does not combine the separate compiler, artifact or allocation budgets.
+The independent reference and transition controls and combined Windows Rust gate pass;
+the runtime record scopes current validation. Platform qualification and final integration
+remain open. FD-04/05 shielding and first-primary precedence remain: termination zero with a non-cancellation
 cleanup failure becomes status 1, including a suppressed resource limit; a primary nonzero
 termination keeps its status. FD-07 allocation failure still limits what host cleanup can
 execute, and FD-09 promises remaining cleanup processing, not arbitrary helper success.

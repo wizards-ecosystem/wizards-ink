@@ -68,7 +68,7 @@ impl<'a> Compiler<'a> {
             ExprKind::Call { callee, args, .. } => {
                 let target = self.tables(module).call_res.get(&expr).map(|r| r.target);
                 if let Some(CallTarget::Value) = target {
-                    return self.call_value(callee, args, dst, span);
+                    return self.call_value(expr, callee, args, dst, span);
                 }
                 // `a.f(b)` parses as a call of a field expression; the checker
                 // says which is the receiver.

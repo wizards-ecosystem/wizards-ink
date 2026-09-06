@@ -1135,7 +1135,7 @@ impl dyn Host + '_ {
                 })?;
                 self.driver().request_exit(code);
                 let mut reason = self.panic_at(module, span, format!("exit({code})"));
-                reason.termination = Some(code);
+                reason.cause = crate::execution::FailureCause::Termination(code);
                 Err(reason)
             }
         }

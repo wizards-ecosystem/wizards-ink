@@ -99,10 +99,8 @@ pub fn execute_with_limits<P: Platform>(
     platform: &mut P,
     limits: ExecutionLimits,
 ) -> Result<Outcome, ExecutionError<P::Error>> {
-    if limits.max_frames == 0 {
-        return Err(ExecutionError::Trap(Trap::CallDepthExceeded));
-    }
     let entry = image.entry();
+    admit_call(limits, 0, entry, None)?;
     let entry_registers = image
         .bodies()
         .get(entry as usize)
@@ -464,9 +462,22 @@ fn call_body<E>(
     count: u32,
     budget: &mut ExecutionBudget,
 ) -> Result<(), ExecutionError<E>> {
-    if frames.len() >= budget.limits.max_frames {
-        return Err(ExecutionError::Trap(Trap::CallDepthExceeded));
-    }
+    let caller = frames
+        .last()
+        .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
+    let pc = caller
+        .pc
+        .checked_sub(1)
+        .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
+    admit_call(
+        budget.limits,
+        frames.len(),
+        body,
+        Some(CallSite {
+            body: caller.body,
+            pc,
+        }),
+    )?;
     let target = image
         .bodies()
         .get(body as usize)
@@ -474,9 +485,6 @@ fn call_body<E>(
     if target.params() != count {
         return Err(ExecutionError::Trap(Trap::InvalidState));
     }
-    let caller = frames
-        .last()
-        .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
     let end = arguments
         .checked_add(count)
         .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
@@ -506,6 +514,27 @@ fn call_body<E>(
         return_to: Some(dst),
     });
     budget.live_registers = new_live_registers;
+    Ok(())
+}
+
+fn admit_call<E>(
+    limits: ExecutionLimits,
+    depth: usize,
+    callee: u32,
+    site: Option<CallSite>,
+) -> Result<(), ExecutionError<E>> {
+    if depth >= limits.max_frames {
+        let attempted = u64::try_from(depth)
+            .ok()
+            .and_then(|depth| depth.checked_add(1))
+            .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
+        return Err(ExecutionError::ResourceLimit(ResourceLimit {
+            limit: limits.max_frames,
+            attempted,
+            site,
+            callee,
+        }));
+    }
     Ok(())
 }
 
@@ -596,6 +625,48 @@ struct Frame {
     return_to: Option<u32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallSite {
+    pub body: u32,
+    pub pc: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResourceLimit {
+    pub limit: usize,
+    pub attempted: u64,
+    pub site: Option<CallSite>,
+    pub callee: u32,
+}
+
+impl ResourceLimit {
+    pub const fn budget(&self) -> &'static str {
+        "guest-call-depth"
+    }
+}
+
+impl fmt::Display for ResourceLimit {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "resource limit reached: {} (limit {}, attempted {})",
+            self.budget(),
+            self.limit,
+            self.attempted,
+        )?;
+        match self.site {
+            Some(site) => write!(
+                formatter,
+                "\n  at body {}, pc {} (callee body {})",
+                site.body, site.pc, self.callee,
+            ),
+            None => write!(formatter, "\n  at host entry (callee body {})", self.callee),
+        }
+    }
+}
+
+impl core::error::Error for ResourceLimit {}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trap {
     InvalidImage,
@@ -606,7 +677,6 @@ pub enum Trap {
     ArithmeticOverflow,
     DivisionByZero,
     StepLimitExceeded,
-    CallDepthExceeded,
     LiveRegisterLimitExceeded,
     OutputLimitExceeded,
     EntryReturnedValue,
@@ -628,9 +698,6 @@ impl fmt::Display for Trap {
             Self::StepLimitExceeded => {
                 formatter.write_str("artifact exceeded the instruction-step bound")
             }
-            Self::CallDepthExceeded => {
-                formatter.write_str("artifact exceeded the call-depth bound")
-            }
             Self::LiveRegisterLimitExceeded => {
                 formatter.write_str("artifact exceeded the live-register bound")
             }
@@ -650,6 +717,7 @@ impl core::error::Error for Trap {}
 #[derive(Debug)]
 pub enum ExecutionError<E> {
     Decode(DecodeError),
+    ResourceLimit(ResourceLimit),
     Trap(Trap),
     Platform(E),
 }
@@ -658,6 +726,7 @@ impl<E: fmt::Display> fmt::Display for ExecutionError<E> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Decode(error) => write!(formatter, "cannot decode artifact: {error}"),
+            Self::ResourceLimit(error) => error.fmt(formatter),
             Self::Trap(error) => write!(formatter, "runtime trap: {error}"),
             Self::Platform(error) => write!(formatter, "platform operation failed: {error}"),
         }

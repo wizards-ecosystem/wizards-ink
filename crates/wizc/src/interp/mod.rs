@@ -2,6 +2,7 @@ pub mod builtins;
 pub mod eval;
 pub mod value;
 
+mod failure;
 pub(crate) mod heap;
 mod key;
 
@@ -11,12 +12,17 @@ use crate::ast;
 use crate::authority::Launch;
 use crate::check::types::ModuleId;
 use crate::check::{Checked, MainAbi, MainEntry};
+pub(crate) use crate::execution::CallAdmission;
+use crate::execution::{
+    ConfigurationError, ExecutionProfile, FailureCause, FailureSite, ResourceLimit,
+};
 use crate::span::Span;
 use eval::{Interp, Signal};
 use value::{Value, WzList};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExecutionError {
+    Configuration(ConfigurationError),
     NotAssembled,
     UnitCount {
         expected: usize,
@@ -43,6 +49,7 @@ pub enum ExecutionError {
 impl std::fmt::Display for ExecutionError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Configuration(error) => write!(formatter, "{error}"),
             Self::NotAssembled => formatter.write_str(
                 "the checked program is not bound to loaded modules; assemble it with `project::check_modules`",
             ),
@@ -80,6 +87,12 @@ impl std::fmt::Display for ExecutionError {
 }
 
 impl std::error::Error for ExecutionError {}
+
+impl From<ConfigurationError> for ExecutionError {
+    fn from(error: ConfigurationError) -> Self {
+        Self::Configuration(error)
+    }
+}
 
 /// What the tree-walker says when it meets something only the VM implements.
 /// The tree-walker is the v0.1 reference backend and is frozen there; green
@@ -165,26 +178,39 @@ pub(crate) fn validate_execution(
     Ok(())
 }
 
+#[derive(Clone, Debug)]
 pub struct Panic {
     pub message: String,
+    pub cause: FailureCause,
     pub module: ModuleId,
     pub span: Span,
     pub stack: Vec<StackEntry>,
     pub suppressed: Vec<Panic>,
     pub(crate) unwind_module: ModuleId,
     pub(crate) unwind_span: Span,
-    pub(crate) cancellation: bool,
-    pub(crate) termination: Option<u8>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CallAdmission {
-    Guest,
-    /// Cleanup must remain callable when guest admission is saturated.
-    Cleanup,
+impl Panic {
+    pub(crate) fn resource_limit(
+        limit: ResourceLimit,
+        module: ModuleId,
+        span: Span,
+        stack: Vec<StackEntry>,
+    ) -> Self {
+        Self {
+            message: limit.to_string(),
+            cause: FailureCause::ResourceLimit(limit),
+            module,
+            span,
+            stack,
+            suppressed: Vec::new(),
+            unwind_module: module,
+            unwind_span: span,
+        }
+    }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StackEntry {
     pub name: String,
     pub module: ModuleId,
@@ -202,6 +228,20 @@ pub struct RunOutcome {
     /// A recoverable error returned by the entry point, rendered for its host.
     pub entry_error: Option<String>,
     pub failure: Option<String>,
+    pub failure_detail: Option<Panic>,
+    pub configuration_error: Option<ConfigurationError>,
+}
+
+impl RunOutcome {
+    pub fn configuration_refusal(error: ConfigurationError) -> Self {
+        Self {
+            code: 1,
+            entry_error: None,
+            failure: Some(format!("error: {error}")),
+            failure_detail: None,
+            configuration_error: Some(error),
+        }
+    }
 }
 
 impl TestOutcome {
@@ -227,6 +267,7 @@ pub struct TestRun {
     pub output: String,
     /// The rendered panic, when it failed.
     pub failure: Option<String>,
+    pub failure_detail: Option<Panic>,
 }
 
 /// Runs `fn main()` of the entry module, writing guest stdout to `out`.
@@ -285,12 +326,24 @@ pub fn run_main_with_driver(
     launch: &Launch,
     driver: &mut dyn crate::runtime::RuntimeDriver,
 ) -> RunOutcome {
+    run_main_with_profile(checked, units, launch, driver, ExecutionProfile::default())
+}
+
+pub fn run_main_with_profile(
+    checked: &Checked,
+    units: &[ModuleUnit],
+    launch: &Launch,
+    driver: &mut dyn crate::runtime::RuntimeDriver,
+    profile: ExecutionProfile,
+) -> RunOutcome {
     if let Err(error) = validate_execution(checked, units) {
         driver.finish();
         return RunOutcome {
             code: 1,
             entry_error: None,
             failure: Some(format!("error: {error}")),
+            failure_detail: None,
+            configuration_error: None,
         };
     }
     let entry = checked.entry;
@@ -303,12 +356,26 @@ pub fn run_main_with_driver(
                 "error: `{}` has no `fn main()`",
                 unit_of(units, entry).path
             )),
+            failure_detail: None,
+            configuration_error: None,
         };
     };
-    let args = entry_args(checked, main, launch);
     let result = {
-        let mut interp = Interp::new(checked, units, driver);
-        interp.call_named_fn_with(main.function, args)
+        match Interp::with_profile(checked, units, driver, profile) {
+            Ok(mut interp) => {
+                let args = entry_args(checked, main, launch);
+                Ok(interp.call_named_fn_with(main.function, args))
+            }
+            Err(error) => Err(error),
+        }
+    };
+    let result = match result {
+        Ok(result) => result,
+        Err(ExecutionError::Configuration(error)) => {
+            driver.finish();
+            return RunOutcome::configuration_refusal(error);
+        }
+        Err(_) => unreachable!("the interpreter constructor only validates the driver profile"),
     }
     .map_err(|signal| match *signal {
         Signal::Panic(panic) => Box::new(panic),
@@ -334,20 +401,24 @@ pub(crate) fn main_outcome(
                 code: 1,
                 entry_error: Some(text),
                 failure: None,
+                failure_detail: None,
+                configuration_error: None,
             }
         }
         Ok(_) => RunOutcome {
             code: 0,
             entry_error: None,
             failure: None,
+            failure_detail: None,
+            configuration_error: None,
         },
-        Err(panic) => match panic.termination {
+        Err(panic) => match panic.cause.termination() {
             Some(requested) => {
-                let cleanup_failed = panic
-                    .suppressed
-                    .iter()
-                    .any(|failure| failure.termination.is_none() && !failure.cancellation);
-                let has_suppressed = panic.suppressed.iter().any(|failure| !failure.cancellation);
+                let cleanup_failed = suppressed_causes(&panic).any(|failure| {
+                    failure.cause.termination().is_none() && !failure.cause.is_cancellation()
+                });
+                let has_suppressed =
+                    suppressed_causes(&panic).any(|failure| !failure.cause.is_cancellation());
                 let code = if requested == 0 && cleanup_failed {
                     1
                 } else {
@@ -358,12 +429,16 @@ pub(crate) fn main_outcome(
                     code,
                     entry_error: None,
                     failure,
+                    failure_detail: Some(*panic),
+                    configuration_error: None,
                 }
             }
             None => RunOutcome {
                 code: 1,
                 entry_error: None,
                 failure: Some(render_panic(&panic, units)),
+                failure_detail: Some(*panic),
+                configuration_error: None,
             },
         },
     };
@@ -392,6 +467,16 @@ pub fn run_tests(
     seed: u64,
     filter: Option<&str>,
 ) -> Result<TestOutcome, ExecutionError> {
+    run_tests_with_profile(checked, units, seed, filter, ExecutionProfile::default())
+}
+
+pub fn run_tests_with_profile(
+    checked: &Checked,
+    units: &[ModuleUnit],
+    seed: u64,
+    filter: Option<&str>,
+    profile: ExecutionProfile,
+) -> Result<TestOutcome, ExecutionError> {
     validate_execution(checked, units)?;
     let mut tests = Vec::new();
     for index in selected(checked, filter) {
@@ -400,18 +485,27 @@ pub fn run_tests(
         let mut stderr = Vec::new();
         let mut driver =
             crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
-        let mut interp = Interp::new(checked, units, &mut driver);
-        let failure = match interp.call_test(index) {
+        let result = match Interp::with_profile(checked, units, &mut driver, profile) {
+            Ok(mut interp) => Ok(interp.call_test(index)),
+            Err(error) => Err(error),
+        };
+        crate::runtime::RuntimeDriver::finish(&mut driver);
+        drop(driver);
+        let failure_detail = match result? {
             Ok(()) => None,
             Err(signal) => match *signal {
-                Signal::Panic(panic) => Some(render_panic(&panic, units)),
+                Signal::Panic(panic) => Some(panic),
                 _ => unreachable!("only panics escape a test"),
             },
         };
+        let failure = failure_detail
+            .as_ref()
+            .map(|panic| render_panic(panic, units));
         tests.push(TestRun {
             name,
             output: String::from_utf8_lossy(&captured).into_owned(),
             failure,
+            failure_detail,
         });
     }
     Ok(TestOutcome { tests })
@@ -427,11 +521,11 @@ fn unit_of<'a>(units: &'a [ModuleUnit<'a>], module: ModuleId) -> &'a ModuleUnit<
 }
 
 pub fn render_panic(panic: &Panic, units: &[ModuleUnit]) -> String {
-    let mut out = format!("panic: {}\n", panic.message);
-    out.push_str(&format!(
-        "  --> {}\n",
-        locate(units, panic.module, panic.span)
-    ));
+    let mut out = match &panic.cause {
+        FailureCause::ResourceLimit(limit) => format!("{limit}\n"),
+        _ => format!("panic: {}\n", panic.message),
+    };
+    out.push_str(&format!("  --> {}\n", failure_location(panic, units)));
     // A runaway recursion has thousands of identical frames, and the ones
     // worth reading are at the two ends: where it stopped, and how it got
     // started. The middle is counted rather than printed.
@@ -459,33 +553,52 @@ pub fn render_panic(panic: &Panic, units: &[ModuleUnit]) -> String {
             frame(entry, &mut out);
         }
     }
-    for suppressed in &panic.suppressed {
-        out.push_str(&format!(
-            "suppressed panic: {}\n  --> {}\n",
-            suppressed.message,
-            locate(units, suppressed.module, suppressed.span)
-        ));
+    for suppressed in suppressed_causes(panic) {
+        render_one_suppressed(suppressed, units, &mut out);
     }
     out
 }
 
 fn render_suppressed(panic: &Panic, units: &[ModuleUnit]) -> String {
     let mut out = String::new();
-    for suppressed in &panic.suppressed {
-        if let Some(code) = suppressed.termination {
+    for suppressed in suppressed_causes(panic) {
+        if let Some(code) = suppressed.cause.termination() {
             out.push_str(&format!(
                 "suppressed exit({code})\n  --> {}\n",
                 locate(units, suppressed.module, suppressed.span)
             ));
-        } else if !suppressed.cancellation {
-            out.push_str(&format!(
-                "suppressed panic: {}\n  --> {}\n",
-                suppressed.message,
-                locate(units, suppressed.module, suppressed.span)
-            ));
+        } else if !suppressed.cause.is_cancellation() {
+            render_one_suppressed(suppressed, units, &mut out);
         }
     }
     out
+}
+
+fn suppressed_causes(panic: &Panic) -> impl Iterator<Item = &Panic> {
+    let mut pending = panic.suppressed.iter().rev().collect::<Vec<_>>();
+    std::iter::from_fn(move || {
+        let failure = pending.pop()?;
+        pending.extend(failure.suppressed.iter().rev());
+        Some(failure)
+    })
+}
+
+fn render_one_suppressed(panic: &Panic, units: &[ModuleUnit], out: &mut String) {
+    match &panic.cause {
+        FailureCause::ResourceLimit(limit) => out.push_str(&format!("suppressed {limit}\n")),
+        _ => out.push_str(&format!("suppressed panic: {}\n", panic.message)),
+    }
+    out.push_str(&format!("  --> {}\n", failure_location(panic, units)));
+}
+
+fn failure_location(panic: &Panic, units: &[ModuleUnit]) -> String {
+    match &panic.cause {
+        FailureCause::ResourceLimit(limit) => match limit.site {
+            FailureSite::HostEntry => "host entry (source caller unavailable)".to_string(),
+            FailureSite::Source { module, span } => locate(units, module, span),
+        },
+        _ => locate(units, panic.module, panic.span),
+    }
 }
 
 /// How many frames to print at each end of a long stack trace.

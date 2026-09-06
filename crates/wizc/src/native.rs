@@ -5,7 +5,6 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use cranelift::codegen::ir::{FuncRef, MemFlagsData, UserFuncName};
-use cranelift::codegen::isa::CallConv;
 use cranelift::frontend::{Switch, Variable};
 use cranelift::jit::{JITBuilder, JITModule};
 use cranelift::module::{Linkage, Module, default_libcall_names};
@@ -14,6 +13,10 @@ use cranelift::prelude::*;
 use crate::ast::ClosureId;
 use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::Builtin;
+use crate::execution::{
+    CallDepth, CallOwnership, CallableIdentity, ExecutionProfile, FailureSite, ResourceLimit,
+    TaskKey,
+};
 use crate::interp::value::{
     Capture, ClosureValue, Heap, MapKey, NativeIntList, TaskResult, Value as GuestValue, WzList,
     WzMap, take_field,
@@ -21,7 +24,11 @@ use crate::interp::value::{
 use crate::vm::Program;
 use crate::vm::code::{Body, BodyId, Callee, CaptureSrc, Op, Proj, Reg, Root, ScalarType};
 
+mod calls;
+mod continuation;
 mod preparation;
+use calls::emit_call_request;
+
 use preparation::{
     borrowed_list_origin, nonnegative_at, nonnegative_remainder_bound, scalar_kind_at,
 };
@@ -35,6 +42,11 @@ const EXIT_FUEL: i32 = std::mem::offset_of!(NativeExit, fuel) as i32;
 const EXIT_STATUS: i32 = std::mem::offset_of!(NativeExit, status) as i32;
 const EXIT_KIND: i32 = std::mem::offset_of!(NativeExit, kind) as i32;
 const EXIT_TRAP_BODY: i32 = std::mem::offset_of!(NativeExit, trap_body) as i32;
+
+const EXIT_TARGET: i32 = std::mem::offset_of!(NativeExit, target) as i32;
+const EXIT_DST: i32 = std::mem::offset_of!(NativeExit, dst) as i32;
+const EXIT_START: i32 = std::mem::offset_of!(NativeExit, start) as i32;
+const EXIT_COUNT: i32 = std::mem::offset_of!(NativeExit, count) as i32;
 
 const SLOT_UNINIT: i64 = 0;
 const SLOT_INT: i64 = 1;
@@ -76,18 +88,16 @@ const MAP_WRITE_HELPER: &str = "wizzy_native_map_write";
 const IS_VARIANT_HELPER: &str = "wizzy_native_is_variant";
 const RELEASE_HELPER: &str = "wizzy_native_release";
 const CLOSURE_HELPER: &str = "wizzy_native_closure";
-const SPAWN_HELPER: &str = "wizzy_native_spawn";
 const ITER_LEN_HELPER: &str = "wizzy_native_iter_len";
 const ITER_ELEM_HELPER: &str = "wizzy_native_iter_elem";
 const TASK_JOIN_HELPER: &str = "wizzy_native_task_join";
-const SUSPEND_CALL_HELPER: &str = "wizzy_native_suspend_call";
-const RECORD_TRAP_HELPER: &str = "wizzy_native_record_trap";
 const TREE_CONSTRUCT_HELPER: &str = "wizzy_native_tree_construct";
 const STATUS_FINISHED: u32 = 0;
 const STATUS_YIELDED: u32 = 1;
 const STATUS_INVALID_PC: u32 = 2;
 const STATUS_VM_FALLBACK: u32 = 3;
-const NATIVE_MACHINE_DEPTH: u32 = 256;
+const STATUS_CALL: u32 = 4;
+const STATUS_SPAWN: u32 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -103,7 +113,6 @@ pub enum NativeTrapKind {
     FloatSubOverflow,
     FloatMulOverflow,
     FloatDivOverflow,
-    CallDepth,
 }
 
 impl NativeTrapKind {
@@ -120,7 +129,6 @@ impl NativeTrapKind {
             9 => Self::FloatSubOverflow,
             10 => Self::FloatMulOverflow,
             11 => Self::FloatDivOverflow,
-            12 => Self::CallDepth,
             _ => return None,
         })
     }
@@ -138,7 +146,6 @@ impl NativeTrapKind {
             Self::FloatSubOverflow => "Float overflow in `-`",
             Self::FloatMulOverflow => "Float overflow in `*`",
             Self::FloatDivOverflow => "Float overflow in `/`",
-            Self::CallDepth => "call depth limit reached",
         }
     }
 }
@@ -150,10 +157,11 @@ pub struct NativeTrap {
     pub kind: NativeTrapKind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum NativeOutcome {
     Returned(NativeValue),
     Trapped(NativeTrap),
+    ResourceLimit(ResourceLimit),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -194,6 +202,10 @@ struct NativeExit {
     status: u32,
     kind: u32,
     trap_body: u32,
+    target: u32,
+    dst: u32,
+    start: u32,
+    count: u32,
 }
 
 #[repr(C)]
@@ -1316,13 +1328,6 @@ pub(crate) enum NativePendingHandle {
     Compact(NativeScalarTask),
 }
 
-pub(crate) struct NativePendingTask {
-    pub body: BodyId,
-    pub captures: Vec<NativeValue>,
-    pub handle: NativePendingHandle,
-    pub pc: u32,
-}
-
 #[derive(Clone)]
 pub(crate) enum NativeObject {
     Guest(GuestValue),
@@ -1341,6 +1346,44 @@ pub(crate) enum NativeOwned {
     Object(NativeObject),
 }
 
+pub(crate) struct NativeContinuation {
+    pub frames: Vec<NativeContinuationFrame>,
+}
+
+pub(crate) struct NativeContinuationFrame {
+    pub body: BodyId,
+    pub pc: u32,
+    pub ownership: Option<CallOwnership>,
+    pub caller: Option<NativeCaller>,
+    pub slots: Vec<NativeSlot>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct NativeCaller {
+    pub body: BodyId,
+    pub call_pc: u32,
+    pub pc: u32,
+    pub dst: Reg,
+    pub arg_start: Reg,
+    pub arg_count: u32,
+}
+
+pub(crate) enum NativeSlot {
+    Uninit,
+    Opaque,
+    Scalar(NativeValue),
+    Owned(NativeObject),
+    Borrowed { frame: usize, reg: Reg },
+}
+
+pub(crate) struct NativeSpawn {
+    pub body: BodyId,
+    pub captures: Vec<NativeValue>,
+    pub caller_body: BodyId,
+    pub pc: u32,
+    pub dst: Reg,
+}
+
 struct NativeCallFrame {
     body: BodyId,
     registers: Vec<i64>,
@@ -1349,18 +1392,7 @@ struct NativeCallFrame {
     dst: Reg,
     arg_start: Reg,
     arg_count: u32,
-}
-
-struct SuspendedCall {
-    body: BodyId,
-    registers: Vec<i64>,
-    pc: u32,
-}
-
-pub(crate) struct NativeTrapFrame {
-    pub body: BodyId,
-    pub caller: BodyId,
-    pub call_pc: u32,
+    ownership: Option<CallOwnership>,
 }
 
 impl NativeObject {
@@ -1644,19 +1676,14 @@ pub(crate) struct NativeState {
     body: BodyId,
     closure_plans: Rc<HashMap<(u32, u32), Rc<ScalarClosurePlan>>>,
     call_frames: Vec<NativeCallFrame>,
+    ownership: Option<CallOwnership>,
+    summary: Option<(i64, i64)>,
     register_pool: Vec<Vec<i64>>,
-    suspend_insert: usize,
-    suspending: bool,
-    suspended_call: Option<SuspendedCall>,
-    trap_frames: Vec<NativeTrapFrame>,
     task_arena: Rc<RefCell<NativeTaskArena>>,
     tree_schemas: Rc<[TreeSchema]>,
     tree_schema_tags: Rc<[Vec<u8>]>,
     tree_storage: Rc<RefCell<TreeStorage>>,
     tree_view: Box<TreeView>,
-    _machine_registers: Vec<i64>,
-    machine_base: *mut i64,
-    machine_end: *mut i64,
     registers: Vec<i64>,
     objects: Vec<Option<NativeObject>>,
     /// Stable addresses for list pointers held by generated code.
@@ -1664,7 +1691,6 @@ pub(crate) struct NativeState {
     views: Vec<Box<NativeView>>,
     free_objects: Vec<usize>,
     materialize_elided_allocations: bool,
-    pending_tasks: Vec<NativePendingTask>,
     pc: u32,
 }
 
@@ -1674,8 +1700,6 @@ const VIEW_CAPACITY: i32 = std::mem::offset_of!(NativeView, capacity) as i32;
 const VIEW_DIRTY: i32 = std::mem::offset_of!(NativeView, dirty) as i32;
 const VIEW_ROOT: i32 = std::mem::offset_of!(NativeView, root) as i32;
 const STATE_TREE_VIEW: i32 = std::mem::offset_of!(NativeState, tree_view) as i32;
-const STATE_MACHINE_BASE: i32 = std::mem::offset_of!(NativeState, machine_base) as i32;
-const STATE_MACHINE_END: i32 = std::mem::offset_of!(NativeState, machine_end) as i32;
 const TREE_FIELDS: i32 = std::mem::offset_of!(TreeView, fields) as i32;
 const TREE_FIELD_LEN: i32 = std::mem::offset_of!(TreeView, field_len) as i32;
 const TREE_FIELD_CAPACITY: i32 = std::mem::offset_of!(TreeView, field_capacity) as i32;
@@ -1695,24 +1719,15 @@ impl NativeState {
         tree_schemas: Rc<[TreeSchema]>,
         tree_schema_tags: Rc<[Vec<u8>]>,
         tree_field_pool: &Rc<RefCell<TreeFieldPool>>,
-        machine_stride: u32,
     ) -> Self {
-        let machine_len = (machine_stride as usize)
-            .checked_mul(NATIVE_MACHINE_DEPTH as usize + 1)
-            .expect("native machine register storage fits the host");
-        let mut machine_registers = vec![0_i64; machine_len];
-        let machine_base = machine_registers.as_mut_ptr();
-        let machine_end = unsafe { machine_base.add(machine_registers.len()) };
         let mut state = Self {
             root_body: body,
             body,
             closure_plans,
             call_frames: Vec::new(),
+            ownership: None,
+            summary: None,
             register_pool: Vec::new(),
-            suspend_insert: 0,
-            suspending: false,
-            suspended_call: None,
-            trap_frames: Vec::new(),
             task_arena: Rc::new(RefCell::new(NativeTaskArena::default())),
             tree_schemas: tree_schemas.clone(),
             tree_schema_tags,
@@ -1725,9 +1740,6 @@ impl NativeState {
                 schema_len: tree_schemas.len() as u64,
                 enabled: u64::from(!crate::interp::heap::tracking()),
             }),
-            _machine_registers: machine_registers,
-            machine_base,
-            machine_end,
             registers: vec![
                 0_i64;
                 (registers as usize)
@@ -1738,15 +1750,10 @@ impl NativeState {
             views: Vec::new(),
             free_objects: Vec::new(),
             materialize_elided_allocations: crate::interp::heap::tracking(),
-            pending_tasks: Vec::new(),
             pc: 0,
         };
         state.refresh_tree_view();
         state
-    }
-
-    pub(crate) fn root_body(&self) -> BodyId {
-        self.root_body
     }
 
     fn register_window_len(&self, registers: *const i64, count: u32) -> Option<usize> {
@@ -1762,18 +1769,7 @@ impl NativeState {
             base.checked_add(std::mem::size_of_val(storage))
                 .is_some_and(|limit| start >= base && end <= limit)
         };
-        (contained(&self.registers) || contained(&self._machine_registers)).then_some(len)
-    }
-
-    unsafe fn snapshot_register_window(&mut self, registers: *const i64, len: usize) -> Vec<i64> {
-        let mut snapshot = self.register_pool.pop().unwrap_or_default();
-        snapshot.clear();
-        snapshot.extend_from_slice(unsafe { std::slice::from_raw_parts(registers, len) });
-        snapshot
-    }
-
-    pub(crate) fn take_pending_tasks(&mut self) -> Vec<NativePendingTask> {
-        std::mem::take(&mut self.pending_tasks)
+        contained(&self.registers).then_some(len)
     }
 
     pub(crate) fn pc(&self) -> u32 {
@@ -1826,10 +1822,6 @@ impl NativeState {
         }) || unary_aggregate(value)
     }
 
-    pub(crate) fn opaque(&self, reg: Reg) -> bool {
-        self.registers[reg as usize * 2 + 1] == SLOT_OPAQUE
-    }
-
     pub(crate) fn owned(&self, reg: Reg) -> bool {
         matches!(
             self.registers[reg as usize * 2 + 1],
@@ -1856,30 +1848,6 @@ impl NativeState {
                 | SLOT_SHARED_PACKED_BORROWED
                 | SLOT_TREE_BORROWED
         )
-    }
-
-    pub(crate) fn borrow_owner(&self, reg: Reg) -> Option<Reg> {
-        if !self.borrowed(reg) {
-            return None;
-        }
-        let at = reg as usize * 2;
-        let handle = self.registers[at];
-        let owner_tag = match self.registers[at + 1] {
-            SLOT_BORROWED => SLOT_OBJECT,
-            SLOT_INT_LIST_BORROWED => SLOT_INT_LIST_OBJECT,
-            SLOT_SHARED_INT_LIST_BORROWED => SLOT_SHARED_INT_LIST_OBJECT,
-            SLOT_INT_MAP_BORROWED => SLOT_INT_MAP_OBJECT,
-            SLOT_SHARED_INT_MAP_BORROWED => SLOT_SHARED_INT_MAP_OBJECT,
-            SLOT_PACKED_BORROWED => SLOT_PACKED_OBJECT,
-            SLOT_SHARED_PACKED_BORROWED => SLOT_SHARED_PACKED_OBJECT,
-            SLOT_TREE_BORROWED => SLOT_TREE_OBJECT,
-            _ => return None,
-        };
-        let (slots, _) = self.registers.as_chunks::<2>();
-        slots
-            .iter()
-            .position(|slot| slot[0] == handle && slot[1] == owner_tag)
-            .map(|reg| reg as Reg)
     }
 
     pub(crate) fn mark_opaque(&mut self, reg: Reg) {
@@ -1921,15 +1889,9 @@ impl NativeState {
     }
 
     pub(crate) fn clear_all(&mut self) {
-        while let Some(frame) = self.call_frames.pop() {
-            let child = std::mem::replace(&mut self.registers, frame.registers);
-            self.register_pool.push(child);
-        }
+        assert!(self.call_frames.is_empty() && self.ownership.is_none());
         self.body = self.root_body;
-        self.suspend_insert = 0;
-        self.suspending = false;
-        self.suspended_call = None;
-        self.trap_frames.clear();
+        self.summary = None;
         self.objects.clear();
         self.views.clear();
         self.free_objects.clear();
@@ -2200,9 +2162,6 @@ impl NativeState {
         for frame in &mut self.call_frames {
             retag(&mut frame.registers);
         }
-        if let Some(suspended) = &mut self.suspended_call {
-            retag(&mut suspended.registers);
-        }
     }
 
     fn clone_object(&mut self, dst: Reg, src: Reg) -> bool {
@@ -2392,169 +2351,6 @@ impl NativeState {
             tree.fields.set_len(len);
         }
     }
-
-    fn finish_call(&mut self, value: i64, tag: i64) -> bool {
-        let Some(frame) = self.call_frames.pop() else {
-            return false;
-        };
-        let (slots, _) = self.registers.as_chunks_mut::<2>();
-        if let Some(slot) = slots
-            .iter_mut()
-            .find(|slot| slot[0] == value && slot[1] == tag)
-        {
-            slot[1] = SLOT_UNINIT;
-        }
-        let (slots, _) = self.registers.as_chunks::<2>();
-        if slots.iter().any(|slot| slot[1] != SLOT_UNINIT) {
-            for reg in 0..self.register_count() as Reg {
-                self.clear_register(reg);
-            }
-        }
-        let child = std::mem::replace(&mut self.registers, frame.registers);
-        self.register_pool.push(child);
-        self.body = frame.body;
-        self.pc = frame.pc;
-        let arg_end = frame.arg_start + frame.arg_count;
-        for reg in frame.arg_start..arg_end {
-            self.registers[reg as usize * 2 + 1] = SLOT_UNINIT;
-        }
-        if !(frame.arg_start..arg_end).contains(&frame.dst) {
-            self.discard_object(frame.dst);
-        }
-        let at = frame.dst as usize * 2;
-        self.registers[at] = value;
-        self.registers[at + 1] = tag;
-        true
-    }
-
-    fn abandon_calls_for_vm_fallback(&mut self) {
-        self.suspending = false;
-        self.suspend_insert = 0;
-        if let Some(suspended) = self.suspended_call.take() {
-            self.register_pool.push(suspended.registers);
-        }
-        let mut frames = std::mem::take(&mut self.call_frames).into_iter();
-        let Some(root) = frames.next() else {
-            return;
-        };
-        let active = std::mem::replace(&mut self.registers, root.registers);
-        self.register_pool.push(active);
-        self.register_pool
-            .extend(frames.map(|frame| frame.registers));
-        self.body = root.body;
-        self.pc = root.call_pc;
-    }
-
-    fn prepare_trap_frames(&mut self) {
-        let active = self.body;
-        let mut suspended = self
-            .call_frames
-            .iter()
-            .enumerate()
-            .map(|(index, frame)| NativeTrapFrame {
-                body: self
-                    .call_frames
-                    .get(index + 1)
-                    .map_or(active, |next| next.body),
-                caller: frame.body,
-                call_pc: frame.call_pc,
-            })
-            .collect::<Vec<_>>();
-        suspended.append(&mut self.trap_frames);
-        self.trap_frames = suspended;
-    }
-
-    pub(crate) fn take_trap_frames(&mut self) -> Vec<NativeTrapFrame> {
-        std::mem::take(&mut self.trap_frames)
-    }
-}
-
-unsafe extern "C" fn suspend_direct_call(
-    state: *mut NativeState,
-    parent_registers: *const i64,
-    child_registers: *const i64,
-    parent_register_count: u32,
-    child_register_count: u32,
-    parent_body: u32,
-    child_body: u32,
-    child_pc: u32,
-    dst: u32,
-    continuation: u32,
-    arg_start: u32,
-    arg_count: u32,
-) -> i32 {
-    let Some(state) = (unsafe { state.as_mut() }) else {
-        return HELPER_FALLBACK;
-    };
-    if state.call_frames.len() >= crate::interp::eval::MAX_CALL_DEPTH {
-        return HELPER_FALLBACK;
-    }
-    if state.suspend_insert > state.call_frames.len() {
-        return HELPER_FALLBACK;
-    }
-    let Some(parent_len) = state.register_window_len(parent_registers, parent_register_count)
-    else {
-        return HELPER_FALLBACK;
-    };
-    let Some(arg_end) = arg_start.checked_add(arg_count) else {
-        return HELPER_FALLBACK;
-    };
-    if dst >= parent_register_count || arg_end > parent_register_count {
-        return HELPER_FALLBACK;
-    }
-    let child_len = if state.suspending {
-        None
-    } else {
-        match state.register_window_len(child_registers, child_register_count) {
-            Some(len) => Some(len),
-            None => {
-                return HELPER_FALLBACK;
-            }
-        }
-    };
-    let parent = unsafe { state.snapshot_register_window(parent_registers, parent_len) };
-    if let Some(child_len) = child_len {
-        let child = unsafe { state.snapshot_register_window(child_registers, child_len) };
-        state.suspended_call = Some(SuspendedCall {
-            body: BodyId(child_body),
-            registers: child,
-            pc: child_pc,
-        });
-        state.suspending = true;
-    }
-    state.call_frames.insert(
-        state.suspend_insert,
-        NativeCallFrame {
-            body: BodyId(parent_body),
-            registers: parent,
-            call_pc: continuation.saturating_sub(1),
-            pc: continuation,
-            dst,
-            arg_start,
-            arg_count,
-        },
-    );
-    HELPER_SUCCESS
-}
-
-unsafe extern "C" fn record_direct_trap(
-    state: *mut NativeState,
-    parent_body: u32,
-    child_body: u32,
-    call_pc: u32,
-) -> i32 {
-    let Some(state) = (unsafe { state.as_mut() }) else {
-        return HELPER_FALLBACK;
-    };
-    state.trap_frames.insert(
-        0,
-        NativeTrapFrame {
-            body: BodyId(child_body),
-            caller: BodyId(parent_body),
-            call_pc,
-        },
-    );
-    HELPER_SUCCESS
 }
 
 fn take_materialized_slot(
@@ -3624,51 +3420,6 @@ unsafe extern "C" fn construct_closure(
     HELPER_SUCCESS
 }
 
-unsafe extern "C" fn spawn_task(state: *mut NativeState, dst: u32, src: u32, pc: u32) -> i32 {
-    let Some(state) = (unsafe { state.as_mut() }) else {
-        return HELPER_FALLBACK;
-    };
-    if [dst, src]
-        .into_iter()
-        .any(|reg| reg as usize >= state.register_count())
-    {
-        return HELPER_FALLBACK;
-    }
-    if !state
-        .object_handle(src)
-        .and_then(|handle| state.objects[handle].as_ref())
-        .is_some_and(|object| matches!(object, NativeObject::ScalarClosure(_)))
-    {
-        return HELPER_FALLBACK;
-    }
-    if state.materialize_elided_allocations {
-        let handle = Heap::new(RefCell::new(TaskResult::Cancelled));
-        let Some(NativeObject::ScalarClosure(closure)) = state.take_native_object(src) else {
-            unreachable!("validated scalar closure")
-        };
-        state.pending_tasks.push(NativePendingTask {
-            body: closure.plan.body,
-            captures: closure.captures,
-            handle: NativePendingHandle::Heap(handle.clone()),
-            pc,
-        });
-        state.write_object(dst, GuestValue::Task(handle));
-        return HELPER_SUCCESS;
-    }
-    let task = NativeScalarTask::new(state.task_arena.clone());
-    let Some(NativeObject::ScalarClosure(closure)) = state.take_native_object(src) else {
-        unreachable!("validated scalar closure")
-    };
-    state.pending_tasks.push(NativePendingTask {
-        body: closure.plan.body,
-        captures: closure.captures,
-        handle: NativePendingHandle::Compact(task.clone()),
-        pc,
-    });
-    state.write_native_object(dst, NativeObject::ScalarTask(task));
-    HELPER_SUCCESS
-}
-
 unsafe extern "C" fn iter_len(state: *mut NativeState, dst: u32, src: u32) -> i32 {
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
@@ -3811,8 +3562,10 @@ fn native_value(value: NativeValue) -> GuestValue {
 pub(crate) enum NativeChunk {
     Returned(NativeValue),
     Trapped(NativeTrap),
+    ResourceLimit(ResourceLimit),
     Yielded,
     VmFallback,
+    Spawn { dst: Reg, src: Reg },
 }
 
 struct CompiledBody {
@@ -3844,12 +3597,9 @@ struct NativeHelpers {
     is_variant: cranelift::module::FuncId,
     release: cranelift::module::FuncId,
     closure: cranelift::module::FuncId,
-    spawn: cranelift::module::FuncId,
     iter_len: cranelift::module::FuncId,
     iter_elem: cranelift::module::FuncId,
     task_join: cranelift::module::FuncId,
-    suspend_call: cranelift::module::FuncId,
-    record_trap: cranelift::module::FuncId,
     tree_construct: cranelift::module::FuncId,
 }
 
@@ -3871,12 +3621,9 @@ struct NativeHelperRefs {
     is_variant: FuncRef,
     release: FuncRef,
     closure: FuncRef,
-    spawn: FuncRef,
     iter_len: FuncRef,
     iter_elem: FuncRef,
     task_join: FuncRef,
-    suspend_call: FuncRef,
-    record_trap: FuncRef,
     tree_construct: FuncRef,
 }
 
@@ -3885,8 +3632,6 @@ struct EmitContext<'a> {
     state: Value,
     regs: &'a NativeRegisters,
     exit: Value,
-    body_id: BodyId,
-    machine_registers: Option<Value>,
     tree_fields: Option<Value>,
     helpers: NativeHelperRefs,
     body: &'a Body,
@@ -3896,8 +3641,6 @@ struct EmitContext<'a> {
     tree_schemas: &'a [TreeSchema],
     tree_schema_tags: &'a [Vec<u8>],
     direct_parameter_kinds: &'a [Vec<DirectParameterKind>],
-    direct_aggregate_states: &'a [Vec<Option<Vec<bool>>>],
-    machine_stride: u32,
     guarded_returns: &'a [Vec<DirectGuardedReturn>],
     kinds: &'a [Option<ScalarKind>],
     spill_at: &'a [Vec<bool>],
@@ -3995,102 +3738,56 @@ struct NativeRegisters {
     tags: Vec<Variable>,
     fuel: Variable,
     body_id: BodyId,
-    specialized_direct: bool,
 }
 
-struct NativeRegisterInit<'a> {
+struct NativeRegisterInit {
     base: Value,
     exit: Value,
     body_id: BodyId,
     count: u32,
-    params: u32,
-    specialized_direct: bool,
-    direct_fuel: Option<Value>,
-    direct_parameters: &'a [Value],
-    parameter_kinds: &'a [DirectParameterKind],
 }
 
 impl NativeRegisters {
-    fn new(builder: &mut FunctionBuilder<'_>, init: NativeRegisterInit<'_>) -> Self {
+    fn new(builder: &mut FunctionBuilder<'_>, init: NativeRegisterInit) -> Self {
         let NativeRegisterInit {
             base,
             exit,
             body_id,
             count,
-            params,
-            specialized_direct,
-            direct_fuel,
-            direct_parameters,
-            parameter_kinds,
         } = init;
         let mut values = Vec::with_capacity(count as usize);
         let mut tags = Vec::with_capacity(count as usize);
-        for _ in 0..count {
-            values.push(builder.declare_var(types::I64));
-            tags.push(builder.declare_var(types::I64));
+        for reg in 0..count {
+            let value_var = builder.declare_var(types::I64);
+            let tag_var = builder.declare_var(types::I64);
+            let value = builder.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                base,
+                register_offset(reg),
+            );
+            let tag = builder.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                base,
+                initialized_offset(reg),
+            );
+            builder.def_var(value_var, value);
+            builder.def_var(tag_var, tag);
+            values.push(value_var);
+            tags.push(tag_var);
         }
         let fuel = builder.declare_var(types::I32);
-        let initialize = |builder: &mut FunctionBuilder<'_>| {
-            let mut direct_parameter = 0;
-            for reg in 0..count {
-                let (value, tag) = if specialized_direct {
-                    if reg < params {
-                        let value = direct_parameters[direct_parameter];
-                        direct_parameter += 1;
-                        let tag = match parameter_kinds[reg as usize] {
-                            DirectParameterKind::Scalar(kind) => {
-                                builder.ins().iconst(types::I64, kind.tag())
-                            }
-                            DirectParameterKind::Tree => {
-                                builder.ins().iconst(types::I64, SLOT_TREE_OBJECT)
-                            }
-                            DirectParameterKind::Tagged => {
-                                let tag = direct_parameters[direct_parameter];
-                                direct_parameter += 1;
-                                tag
-                            }
-                        };
-                        (value, tag)
-                    } else {
-                        (
-                            builder.ins().iconst(types::I64, 0),
-                            builder.ins().iconst(types::I64, SLOT_UNINIT),
-                        )
-                    }
-                } else {
-                    (
-                        builder.ins().load(
-                            types::I64,
-                            MemFlagsData::trusted(),
-                            base,
-                            register_offset(reg),
-                        ),
-                        builder.ins().load(
-                            types::I64,
-                            MemFlagsData::trusted(),
-                            base,
-                            initialized_offset(reg),
-                        ),
-                    )
-                };
-                builder.def_var(values[reg as usize], value);
-                builder.def_var(tags[reg as usize], tag);
-            }
-            let initial_fuel = direct_fuel.unwrap_or_else(|| {
-                builder
-                    .ins()
-                    .load(types::I32, MemFlagsData::trusted(), exit, EXIT_FUEL)
-            });
-            builder.def_var(fuel, initial_fuel);
-        };
-        initialize(builder);
+        let initial_fuel = builder
+            .ins()
+            .load(types::I32, MemFlagsData::trusted(), exit, EXIT_FUEL);
+        builder.def_var(fuel, initial_fuel);
         Self {
             base,
             values,
             tags,
             fuel,
             body_id,
-            specialized_direct,
         }
     }
 
@@ -4157,31 +3854,13 @@ impl NativeRegisters {
     }
 
     fn spill_return(&self, builder: &mut FunctionBuilder<'_>, live: &[bool], params: u32) {
-        if self.specialized_direct {
-            return;
-        }
         let mut retained = live.to_vec();
         retained[..params as usize].fill(true);
         self.spill_live(builder, &retained);
     }
 
     fn return_control(&self, builder: &mut FunctionBuilder<'_>) {
-        if self.specialized_direct {
-            let value = builder.ins().iconst(types::I64, 0);
-            let sentinel = builder.ins().iconst(types::I64, SLOT_OPAQUE);
-            builder.ins().return_(&[value, sentinel]);
-        } else {
-            builder.ins().return_(&[]);
-        }
-    }
-
-    fn return_value(&self, builder: &mut FunctionBuilder<'_>, value: Value, tag: Value) {
-        debug_assert!(self.specialized_direct);
-        let fuel = self.fuel(builder);
-        let fuel = builder.ins().uextend(types::I64, fuel);
-        let fuel = builder.ins().ishl_imm_u(fuel, 32);
-        let metadata = builder.ins().bor(tag, fuel);
-        builder.ins().return_(&[value, metadata]);
+        builder.ins().return_(&[]);
     }
 
     fn store_trap_body(&self, builder: &mut FunctionBuilder<'_>, exit: Value) {
@@ -4220,10 +3899,6 @@ impl NativeRegisters {
         builder.def_var(self.fuel, value);
     }
 
-    fn specialized_direct(&self) -> bool {
-        self.specialized_direct
-    }
-
     fn spill_fuel(&self, builder: &mut FunctionBuilder<'_>, exit: Value) {
         let fuel = self.fuel(builder);
         store_exit(builder, exit, EXIT_FUEL, fuel);
@@ -4233,13 +3908,14 @@ impl NativeRegisters {
 pub struct NativeProgram {
     _module: JITModule,
     bodies: Vec<Option<CompiledBody>>,
+    identities: Vec<CallableIdentity>,
+    spans: Vec<Vec<crate::span::Span>>,
     hot_loop_complete: Vec<bool>,
     direct_bodies: Vec<bool>,
     closure_plans: Rc<HashMap<(u32, u32), Rc<ScalarClosurePlan>>>,
     tree_schemas: Rc<[TreeSchema]>,
     tree_schema_tags: Rc<[Vec<u8>]>,
     tree_field_pool: Rc<RefCell<TreeFieldPool>>,
-    machine_stride: u32,
     program_identity: Arc<()>,
 }
 
@@ -4278,12 +3954,9 @@ impl NativeProgram {
         jit.symbol(IS_VARIANT_HELPER, is_variant as *const u8);
         jit.symbol(RELEASE_HELPER, release_object as *const u8);
         jit.symbol(CLOSURE_HELPER, construct_closure as *const u8);
-        jit.symbol(SPAWN_HELPER, spawn_task as *const u8);
         jit.symbol(ITER_LEN_HELPER, iter_len as *const u8);
         jit.symbol(ITER_ELEM_HELPER, iter_elem as *const u8);
         jit.symbol(TASK_JOIN_HELPER, task_join as *const u8);
-        jit.symbol(SUSPEND_CALL_HELPER, suspend_direct_call as *const u8);
-        jit.symbol(RECORD_TRAP_HELPER, record_direct_trap as *const u8);
         jit.symbol(TREE_CONSTRUCT_HELPER, construct_tree_at as *const u8);
         let mut module = JITModule::new(jit);
         let helpers = declare_helpers(&mut module)?;
@@ -4321,18 +3994,8 @@ impl NativeProgram {
         let direct_tree_read_only = direct_tree_read_only(program, &direct_bodies);
         let DirectParameterAnalysis {
             kinds: direct_parameter_kinds,
-            aggregate_states: direct_aggregate_states,
+            ..
         } = direct_parameter_analysis(program, &direct_bodies);
-        let machine_stride = program
-            .bodies
-            .iter()
-            .zip(&direct_bodies)
-            .filter_map(|(body, direct)| direct.then_some(body.registers))
-            .max()
-            .unwrap_or(1)
-            .max(1)
-            .checked_mul(2)
-            .expect("native machine register stride fits in u32");
 
         for (index, body) in program.bodies.iter().enumerate() {
             let kinds = regional_kinds(body);
@@ -4385,9 +4048,22 @@ impl NativeProgram {
             if complete || closure_complete || direct_bodies[index] {
                 entries[0] = true;
             }
+            if closure_complete {
+                let prefix = capture_preloads
+                    .as_ref()
+                    .expect("complete closure preloads")
+                    .len();
+                let entry = entries.get_mut(prefix).ok_or_else(|| {
+                    format!("body {index} has no instruction after its native capture preloads")
+                })?;
+                *entry = true;
+            }
             for (pc, op) in body.code.iter().enumerate() {
-                if native[pc] && matches!(op, Op::Call(_, Callee::Fn(_), _, _, 0)) {
+                if native[pc] && matches!(op, Op::Call(_, Callee::Fn(_), _, _, 0) | Op::Spawn(..)) {
                     entries[pc] = true;
+                    if let Some(resume) = entries.get_mut(pc + 1) {
+                        *resume = true;
+                    }
                 }
             }
             if !entries.iter().any(|entry| *entry) {
@@ -4411,7 +4087,6 @@ impl NativeProgram {
         signature.params.push(AbiParam::new(pointer));
         signature.params.push(AbiParam::new(pointer));
         let mut functions = Vec::with_capacity(prepared.len());
-        let mut direct_functions = Vec::with_capacity(prepared.len());
         for (index, body) in prepared.iter().enumerate() {
             let function = if body.is_some() {
                 Some(
@@ -4427,39 +4102,13 @@ impl NativeProgram {
                 None
             };
             functions.push(function);
-
-            let direct_function = if body
-                .as_ref()
-                .is_some_and(|(_, _, _, direct, _, _, _, _)| *direct)
-            {
-                let mut direct_signature = module.make_signature();
-                direct_signature.params.push(AbiParam::new(pointer));
-                direct_signature.params.push(AbiParam::new(pointer));
-                direct_signature.params.push(AbiParam::new(pointer));
-                direct_signature.params.push(AbiParam::new(types::I32));
-                for kind in &direct_parameter_kinds[index] {
-                    direct_signature.params.push(AbiParam::new(types::I64));
-                    if *kind == DirectParameterKind::Tagged {
-                        direct_signature.params.push(AbiParam::new(types::I64));
-                    }
-                }
-                direct_signature.returns.push(AbiParam::new(types::I64));
-                direct_signature.returns.push(AbiParam::new(types::I64));
-                direct_signature.call_conv = CallConv::Fast;
-                Some(
-                    module
-                        .declare_function(
-                            &format!("wizzy_direct_{index}"),
-                            Linkage::Local,
-                            &direct_signature,
-                        )
-                        .map_err(|error| error.to_string())?,
-                )
-            } else {
-                None
-            };
-            direct_functions.push(direct_function);
         }
+        let call_targets = functions
+            .iter()
+            .copied()
+            .zip(&direct_bodies)
+            .map(|(function, direct)| if *direct { function } else { None })
+            .collect::<Vec<_>>();
         for (index, plan) in prepared.iter().enumerate() {
             let Some((kinds, native, _, direct, _, _, _, entries)) = plan else {
                 continue;
@@ -4470,49 +4119,20 @@ impl NativeProgram {
                 BodyCompile {
                     id: BodyId(index as u32),
                     function: functions[index].expect("prepared body has a function"),
-                    functions: &direct_functions,
+                    functions: &call_targets,
                     body: &program.bodies[index],
                     program,
                     tree_schemas: &tree_schemas,
                     tree_schema_tags: &tree_schema_tags,
                     direct_parameter_kinds: &direct_parameter_kinds,
-                    direct_aggregate_states: &direct_aggregate_states,
-                    machine_stride,
                     guarded_returns: &guarded_returns,
                     kinds,
                     native,
                     entries,
                     direct: *direct,
-                    specialized_direct: false,
                     tree_read_only: direct_tree_read_only[index],
                 },
             )?;
-            if *direct {
-                compile_body(
-                    &mut module,
-                    &helpers,
-                    BodyCompile {
-                        id: BodyId(index as u32),
-                        function: direct_functions[index]
-                            .expect("a direct body has a specialized function"),
-                        functions: &direct_functions,
-                        body: &program.bodies[index],
-                        program,
-                        tree_schemas: &tree_schemas,
-                        tree_schema_tags: &tree_schema_tags,
-                        direct_parameter_kinds: &direct_parameter_kinds,
-                        direct_aggregate_states: &direct_aggregate_states,
-                        machine_stride,
-                        guarded_returns: &guarded_returns,
-                        kinds,
-                        native,
-                        entries,
-                        direct: true,
-                        specialized_direct: true,
-                        tree_read_only: direct_tree_read_only[index],
-                    },
-                )?;
-            }
         }
         module
             .finalize_definitions()
@@ -4567,13 +4187,26 @@ impl NativeProgram {
         Ok(Self {
             _module: module,
             bodies,
+            identities: program
+                .bodies
+                .iter()
+                .map(|body| CallableIdentity {
+                    module: body.module,
+                    span: body.span,
+                    name: body.name.clone(),
+                })
+                .collect(),
+            spans: program
+                .bodies
+                .iter()
+                .map(|body| body.spans.clone())
+                .collect(),
             hot_loop_complete,
             direct_bodies,
             closure_plans,
             tree_schemas,
             tree_schema_tags,
             tree_field_pool: Rc::new(RefCell::new(TreeFieldPool::default())),
-            machine_stride,
             program_identity: Arc::clone(&program.identity),
         })
     }
@@ -4665,66 +4298,79 @@ impl NativeProgram {
             self.tree_schemas.clone(),
             self.tree_schema_tags.clone(),
             &self.tree_field_pool,
-            self.machine_stride,
         ))
     }
 
-    pub(crate) fn run_closure_state(
+    pub(crate) fn start_closure(
         &self,
-        state: &mut NativeState,
+        body: BodyId,
         captures: Vec<NativeValue>,
-    ) -> Result<NativeOutcome, String> {
-        let body = state.body;
+    ) -> Result<NativeState, String> {
         if !self.supports_closure(body, &captures) {
             return Err(format!("body {} has no native closure lowering", body.0));
         }
-        state.clear_all();
-        state.pc = 0;
-        for &(dst, capture) in &self.compiled(body)?.capture_preloads {
+        let mut state = self.start_closure_state(body)?;
+        let preloads = &self.compiled(body)?.capture_preloads;
+        for &(dst, capture) in preloads {
             state.write(dst, captures[capture]);
         }
-        loop {
-            let (chunk, _) = self.run_chunk(state, u32::MAX)?;
-            match chunk {
-                NativeChunk::Returned(value) => return Ok(NativeOutcome::Returned(value)),
-                NativeChunk::Trapped(trap) => return Ok(NativeOutcome::Trapped(trap)),
-                NativeChunk::Yielded => {}
-                NativeChunk::VmFallback => {
-                    return Err(format!(
-                        "body {} exited an allegedly complete native closure lowering",
-                        body.0
-                    ));
-                }
-            }
-        }
+        state.pc = preloads.len() as u32;
+        Ok(state)
     }
 
     pub fn supports_region(&self, body: BodyId, pc: usize) -> bool {
         self.bodies
             .get(body.0 as usize)
             .and_then(Option::as_ref)
-            .filter(|body| !body.closure_complete)
+            .filter(|body| !body.closure_complete || pc >= body.capture_preloads.len())
             .and_then(|body| body.entries.get(pc))
             .copied()
             .unwrap_or(false)
     }
 
     pub fn run_scalar(&self, body: BodyId, args: &[NativeValue]) -> Result<NativeOutcome, String> {
+        self.run_scalar_with_profile(body, args, ExecutionProfile::default())
+    }
+
+    pub fn run_scalar_with_profile(
+        &self,
+        body: BodyId,
+        args: &[NativeValue],
+        profile: ExecutionProfile,
+    ) -> Result<NativeOutcome, String> {
         let mut state = self.start(body, args)?;
-        loop {
-            let (chunk, _) = self.run_chunk(&mut state, u32::MAX)?;
-            match chunk {
-                NativeChunk::Returned(value) => return Ok(NativeOutcome::Returned(value)),
-                NativeChunk::Trapped(trap) => return Ok(NativeOutcome::Trapped(trap)),
-                NativeChunk::Yielded => {}
-                NativeChunk::VmFallback => {
-                    return Err(format!(
+        let mut depth = CallDepth::new(profile);
+        let root = match depth.admit() {
+            Ok(owner) => owner,
+            Err(refusal) => {
+                return Ok(NativeOutcome::ResourceLimit(refusal.at(
+                    TaskKey::ROOT,
+                    FailureSite::HostEntry,
+                    self.identities[body.0 as usize].clone(),
+                )));
+            }
+        };
+        let mut fuel = u32::MAX - 1;
+        let result = loop {
+            match self.run_chunk(&mut state, &mut depth, TaskKey::ROOT, fuel) {
+                Ok((NativeChunk::Returned(value), _)) => break Ok(NativeOutcome::Returned(value)),
+                Ok((NativeChunk::Trapped(trap), _)) => break Ok(NativeOutcome::Trapped(trap)),
+                Ok((NativeChunk::ResourceLimit(limit), _)) => {
+                    break Ok(NativeOutcome::ResourceLimit(limit));
+                }
+                Ok((NativeChunk::Yielded, _)) => fuel = u32::MAX,
+                Ok((NativeChunk::VmFallback | NativeChunk::Spawn { .. }, _)) => {
+                    break Err(format!(
                         "body {} exited an allegedly complete native lowering",
                         body.0
                     ));
                 }
+                Err(error) => break Err(error),
             }
-        }
+        };
+        state.retire_calls(&mut depth);
+        depth.retire(root);
+        result
     }
 
     pub(crate) fn start(&self, body: BodyId, args: &[NativeValue]) -> Result<NativeState, String> {
@@ -4762,7 +4408,6 @@ impl NativeProgram {
             self.tree_schemas.clone(),
             self.tree_schema_tags.clone(),
             &self.tree_field_pool,
-            self.machine_stride,
         );
         for (reg, value) in args.iter().copied().enumerate() {
             state.write(reg as Reg, value);
@@ -4779,97 +4424,7 @@ impl NativeProgram {
             self.tree_schemas.clone(),
             self.tree_schema_tags.clone(),
             &self.tree_field_pool,
-            self.machine_stride,
         ))
-    }
-
-    pub(crate) fn run_chunk(
-        &self,
-        state: &mut NativeState,
-        fuel: u32,
-    ) -> Result<(NativeChunk, u32), String> {
-        if fuel == 0 {
-            return Ok((NativeChunk::Yielded, 0));
-        }
-        let mut remaining = fuel;
-        loop {
-            let active = state.body;
-            let compiled = self.compiled(active)?;
-            let mut exit = NativeExit {
-                pc: state.pc,
-                fuel: remaining,
-                ..NativeExit::default()
-            };
-            let registers = state.registers.as_mut_ptr();
-            let state_ptr = std::ptr::from_mut(&mut *state);
-            state.suspend_insert = state.call_frames.len();
-            state.suspending = false;
-            debug_assert!(state.suspended_call.is_none());
-            unsafe { (compiled.entry)(state_ptr, registers, &mut exit) };
-            if state.suspending && exit.status == STATUS_YIELDED {
-                let suspended = state
-                    .suspended_call
-                    .take()
-                    .expect("a suspended native call keeps its active registers");
-                state.body = suspended.body;
-                let parent = std::mem::replace(&mut state.registers, suspended.registers);
-                state.register_pool.push(parent);
-                state.pc = suspended.pc;
-            } else {
-                state.pc = exit.pc;
-            }
-            remaining = exit.fuel;
-            match exit.status {
-                STATUS_YIELDED => return Ok((NativeChunk::Yielded, remaining)),
-                STATUS_VM_FALLBACK => {
-                    state.abandon_calls_for_vm_fallback();
-                    return Ok((NativeChunk::VmFallback, remaining));
-                }
-                STATUS_INVALID_PC => {
-                    return Err(format!(
-                        "body {} resumed at invalid native instruction {}",
-                        active.0, exit.pc
-                    ));
-                }
-                STATUS_FINISHED => {}
-                status => {
-                    return Err(format!(
-                        "body {} returned unknown native status {status}",
-                        active.0
-                    ));
-                }
-            }
-            if let Some(kind) = NativeTrapKind::from_raw(exit.trap) {
-                state.prepare_trap_frames();
-                return Ok((
-                    NativeChunk::Trapped(NativeTrap {
-                        body: BodyId(exit.trap_body),
-                        pc: exit.pc,
-                        kind,
-                    }),
-                    remaining,
-                ));
-            }
-            if exit.trap != 0 {
-                return Err(format!(
-                    "body {} returned unknown native trap {}",
-                    active.0, exit.trap
-                ));
-            }
-            if state.finish_call(exit.value, exit.kind as i64) {
-                continue;
-            }
-            let Some(kind) = ScalarKind::from_tag(exit.kind as i64) else {
-                return Ok((NativeChunk::VmFallback, remaining));
-            };
-            if compiled.result.is_some_and(|expected| expected != kind) {
-                return Err(format!(
-                    "body {} returned a different native scalar kind",
-                    active.0
-                ));
-            }
-            return Ok((NativeChunk::Returned(kind.decode(exit.value)), remaining));
-        }
     }
 
     fn compiled(&self, body: BodyId) -> Result<&CompiledBody, String> {
@@ -5179,7 +4734,6 @@ fn direct_tree_read_only(program: &Program, direct_bodies: &[bool]) -> Vec<bool>
 
 struct DirectParameterAnalysis {
     kinds: Vec<Vec<DirectParameterKind>>,
-    aggregate_states: Vec<Vec<Option<Vec<bool>>>>,
 }
 
 fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> DirectParameterAnalysis {
@@ -5413,16 +4967,7 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
             }
         }
         if !changed {
-            let relaxed = program
-                .bodies
-                .iter()
-                .enumerate()
-                .map(|(body, _)| states(BodyId(body as u32), program, &parameters, &results, true))
-                .collect();
-            return DirectParameterAnalysis {
-                kinds: parameters,
-                aggregate_states: relaxed,
-            };
+            return DirectParameterAnalysis { kinds: parameters };
         }
     }
 }
@@ -5534,7 +5079,6 @@ fn op_is_native(
         }
         Op::Call(dst, Callee::Builtin(id), start, 2, writebacks) => {
             local(dst)
-                && local(start)
                 && start.checked_add(1).is_some_and(local)
                 && program.builtins.get(id.0 as usize) == Some(&Builtin::ListPush)
                 && list_push_writeback(program, writebacks).is_some_and(local)
@@ -5658,6 +5202,14 @@ fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         }
         Op::Call(dst, Callee::Variant(_, _), start, count, 0) => {
             std::iter::once(dst).chain(start..start + count).collect()
+        }
+        Op::Call(dst, Callee::Builtin(id), start, 2, writebacks)
+            if program.builtins.get(id.0 as usize) == Some(&Builtin::ListPush) =>
+        {
+            std::iter::once(dst)
+                .chain(start.checked_add(1))
+                .chain(list_push_writeback(program, writebacks))
+                .collect()
         }
         Op::Call(dst, Callee::Builtin(_), start, count, writebacks) => std::iter::once(dst)
             .chain(start..start + count)
@@ -6647,22 +6199,6 @@ fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
     new_object.params.push(AbiParam::new(types::I32));
     new_object.returns.push(AbiParam::new(types::I32));
 
-    let mut suspend = module.make_signature();
-    suspend.params.push(AbiParam::new(pointer));
-    suspend.params.push(AbiParam::new(pointer));
-    suspend.params.push(AbiParam::new(pointer));
-    for _ in 0..9 {
-        suspend.params.push(AbiParam::new(types::I32));
-    }
-    suspend.returns.push(AbiParam::new(types::I32));
-
-    let mut record_trap = module.make_signature();
-    record_trap.params.push(AbiParam::new(pointer));
-    for _ in 0..3 {
-        record_trap.params.push(AbiParam::new(types::I32));
-    }
-    record_trap.returns.push(AbiParam::new(types::I32));
-
     let mut tree_construct = module.make_signature();
     tree_construct.params.push(AbiParam::new(pointer));
     tree_construct.params.push(AbiParam::new(pointer));
@@ -6720,9 +6256,6 @@ fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
         closure: module
             .declare_function(CLOSURE_HELPER, Linkage::Import, &take_project)
             .map_err(|error| error.to_string())?,
-        spawn: module
-            .declare_function(SPAWN_HELPER, Linkage::Import, &take_project)
-            .map_err(|error| error.to_string())?,
         iter_len: module
             .declare_function(ITER_LEN_HELPER, Linkage::Import, &clone_object)
             .map_err(|error| error.to_string())?,
@@ -6731,12 +6264,6 @@ fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
             .map_err(|error| error.to_string())?,
         task_join: module
             .declare_function(TASK_JOIN_HELPER, Linkage::Import, &clone_object)
-            .map_err(|error| error.to_string())?,
-        suspend_call: module
-            .declare_function(SUSPEND_CALL_HELPER, Linkage::Import, &suspend)
-            .map_err(|error| error.to_string())?,
-        record_trap: module
-            .declare_function(RECORD_TRAP_HELPER, Linkage::Import, &record_trap)
             .map_err(|error| error.to_string())?,
         tree_construct: module
             .declare_function(TREE_CONSTRUCT_HELPER, Linkage::Import, &tree_construct)
@@ -6753,14 +6280,11 @@ struct BodyCompile<'a> {
     tree_schemas: &'a [TreeSchema],
     tree_schema_tags: &'a [Vec<u8>],
     direct_parameter_kinds: &'a [Vec<DirectParameterKind>],
-    direct_aggregate_states: &'a [Vec<Option<Vec<bool>>>],
-    machine_stride: u32,
     guarded_returns: &'a [Vec<DirectGuardedReturn>],
     kinds: &'a [Option<ScalarKind>],
     native: &'a [bool],
     entries: &'a [bool],
     direct: bool,
-    specialized_direct: bool,
     tree_read_only: bool,
 }
 
@@ -6778,14 +6302,11 @@ fn compile_body(
         tree_schemas,
         tree_schema_tags,
         direct_parameter_kinds,
-        direct_aggregate_states,
-        machine_stride,
         guarded_returns,
         kinds,
         native,
         entries,
         direct,
-        specialized_direct,
         tree_read_only,
     } = plan;
     let (list_guards, guarded_lists, guarded_borrows) = native_list_guards(body, program, entries);
@@ -6808,41 +6329,21 @@ fn compile_body(
         .collect();
     let live_in = crate::vm::memory::live_in(program, body);
     let preserved = preserved_registers(body, program);
-    let compact_direct = specialized_direct
-        && direct_static_tree_body(body_id, direct_parameter_kinds, guarded_returns);
-    let spill_at: Vec<Vec<bool>> = if compact_direct {
-        live_in
-    } else {
-        live_in
-            .iter()
-            .zip(&preserved)
-            .map(|(live, preserved)| {
-                live.iter()
-                    .zip(preserved)
-                    .map(|(live, preserved)| *live || *preserved)
-                    .collect()
-            })
-            .collect()
-    };
+    let spill_at: Vec<Vec<bool>> = live_in
+        .iter()
+        .zip(&preserved)
+        .map(|(live, preserved)| {
+            live.iter()
+                .zip(preserved)
+                .map(|(live, preserved)| *live || *preserved)
+                .collect()
+        })
+        .collect();
     let pointer = module.target_config().pointer_type();
     let mut signature = module.make_signature();
     signature.params.push(AbiParam::new(pointer));
     signature.params.push(AbiParam::new(pointer));
-    if specialized_direct {
-        signature.params.push(AbiParam::new(pointer));
-        signature.params.push(AbiParam::new(types::I32));
-        for kind in &direct_parameter_kinds[body_id.0 as usize] {
-            signature.params.push(AbiParam::new(types::I64));
-            if *kind == DirectParameterKind::Tagged {
-                signature.params.push(AbiParam::new(types::I64));
-            }
-        }
-        signature.returns.push(AbiParam::new(types::I64));
-        signature.returns.push(AbiParam::new(types::I64));
-        signature.call_conv = CallConv::Fast;
-    } else {
-        signature.params.push(AbiParam::new(pointer));
-    }
+    signature.params.push(AbiParam::new(pointer));
     let mut context = module.make_context();
     context.func.signature = signature;
     context.func.name = UserFuncName::user(0, id.as_u32());
@@ -6873,7 +6374,7 @@ fn compile_body(
                         *leader = true;
                     }
                 }
-                Op::Call(_, Callee::Fn(_), _, _, 0) => {
+                Op::Call(_, Callee::Fn(_), _, _, 0) | Op::Spawn(..) => {
                     if let Some(leader) = leaders.get_mut(pc + 1) {
                         *leader = true;
                     }
@@ -6907,7 +6408,7 @@ fn compile_body(
         let mut resumable = entries.to_vec();
         for (pc, op) in body.code.iter().enumerate() {
             if native[pc]
-                && matches!(op, Op::Call(_, Callee::Fn(_), _, _, 0))
+                && matches!(op, Op::Call(_, Callee::Fn(_), _, _, 0) | Op::Spawn(..))
                 && let Some(continuation) = resumable.get_mut(pc + 1)
             {
                 *continuation = true;
@@ -6927,10 +6428,7 @@ fn compile_body(
         builder.switch_to_block(entry);
         builder.append_block_params_for_function_params(entry);
         let state = builder.block_params(entry)[0];
-        let tree_fields = if specialized_direct
-            && tree_read_only
-            && direct_static_tree_body(body_id, direct_parameter_kinds, guarded_returns)
-        {
+        let tree_fields = if direct && tree_read_only {
             let view = builder
                 .ins()
                 .load(pointer, IMMUTABLE_MEMORY, state, STATE_TREE_VIEW);
@@ -6942,27 +6440,8 @@ fn compile_body(
         } else {
             None
         };
-        let (register_base, exit, direct_parameters, machine_registers, direct_fuel) =
-            if specialized_direct {
-                let exit = builder.block_params(entry)[1];
-                let registers = builder.block_params(entry)[2];
-                let fuel = builder.block_params(entry)[3];
-                (
-                    registers,
-                    exit,
-                    builder.block_params(entry)[4..].to_vec(),
-                    Some(registers),
-                    Some(fuel),
-                )
-            } else {
-                (
-                    builder.block_params(entry)[1],
-                    builder.block_params(entry)[2],
-                    Vec::new(),
-                    None,
-                    None,
-                )
-            };
+        let register_base = builder.block_params(entry)[1];
+        let exit = builder.block_params(entry)[2];
         let regs = NativeRegisters::new(
             &mut builder,
             NativeRegisterInit {
@@ -6970,11 +6449,6 @@ fn compile_body(
                 exit,
                 body_id,
                 count: body.registers,
-                params: body.params,
-                specialized_direct,
-                direct_fuel,
-                direct_parameters: &direct_parameters,
-                parameter_kinds: &direct_parameter_kinds[body_id.0 as usize],
             },
         );
         let helper_refs = NativeHelperRefs {
@@ -6994,12 +6468,9 @@ fn compile_body(
             is_variant: module.declare_func_in_func(helpers.is_variant, builder.func),
             release: module.declare_func_in_func(helpers.release, builder.func),
             closure: module.declare_func_in_func(helpers.closure, builder.func),
-            spawn: module.declare_func_in_func(helpers.spawn, builder.func),
             iter_len: module.declare_func_in_func(helpers.iter_len, builder.func),
             iter_elem: module.declare_func_in_func(helpers.iter_elem, builder.func),
             task_join: module.declare_func_in_func(helpers.task_join, builder.func),
-            suspend_call: module.declare_func_in_func(helpers.suspend_call, builder.func),
-            record_trap: module.declare_func_in_func(helpers.record_trap, builder.func),
             tree_construct: module.declare_func_in_func(helpers.tree_construct, builder.func),
         };
         let body_functions = functions
@@ -7013,8 +6484,6 @@ fn compile_body(
             state,
             regs: &regs,
             exit,
-            body_id,
-            machine_registers,
             tree_fields,
             helpers: helper_refs,
             body,
@@ -7024,8 +6493,6 @@ fn compile_body(
             tree_schemas,
             tree_schema_tags,
             direct_parameter_kinds,
-            direct_aggregate_states,
-            machine_stride,
             guarded_returns,
             kinds,
             spill_at: &spill_at,
@@ -7038,20 +6505,16 @@ fn compile_body(
         if blocks.is_empty() {
             return Err(format!("body {} has no instructions", body_id.0));
         }
-        if specialized_direct {
-            builder.ins().jump(blocks[0], &[]);
-        } else {
-            let pc = builder
-                .ins()
-                .load(types::I32, MemFlagsData::trusted(), exit, EXIT_PC);
-            let mut dispatch = Switch::new();
-            for (pc, resume) in resume_blocks.iter().copied().enumerate() {
-                if let Some(resume) = resume {
-                    dispatch.set_entry(pc as u128, resume);
-                }
+        let pc = builder
+            .ins()
+            .load(types::I32, MemFlagsData::trusted(), exit, EXIT_PC);
+        let mut dispatch = Switch::new();
+        for (pc, resume) in resume_blocks.iter().copied().enumerate() {
+            if let Some(resume) = resume {
+                dispatch.set_entry(pc as u128, resume);
             }
-            dispatch.emit(&mut builder, pc, invalid);
         }
+        dispatch.emit(&mut builder, pc, invalid);
 
         builder.switch_to_block(invalid);
         let status = builder.ins().iconst(types::I32, STATUS_INVALID_PC as i64);
@@ -7327,9 +6790,7 @@ fn emit_op(
             next(builder)?;
         }
         Op::Release(reg) => {
-            if direct_aggregate_at(context, pc, reg)
-                || direct_scalar_kind_at(context, pc, reg).is_some()
-            {
+            if direct_scalar_kind_at(context, pc, reg).is_some() {
                 clear_reg(builder, regs, reg);
                 next(builder)?;
                 return Ok(());
@@ -7462,14 +6923,19 @@ fn emit_op(
             next(builder)?;
         }
         Op::Spawn(dst, src) => {
-            let args = [
-                state,
-                builder.ins().iconst(types::I32, dst as i64),
-                builder.ins().iconst(types::I32, src as i64),
-                builder.ins().iconst(types::I32, pc as i64),
-            ];
-            emit_helper_call(builder, regs, &[dst, src], helpers.spawn, &args, exit, pc);
-            next(builder)?;
+            regs.spill_live(builder, &context.spill_at[pc]);
+            regs.spill_fuel(builder, exit);
+            for (offset, value) in [
+                (EXIT_PC, pc as i64),
+                (EXIT_DST, dst as i64),
+                (EXIT_START, src as i64),
+                (EXIT_STATUS, STATUS_SPAWN as i64),
+            ] {
+                let value = builder.ins().iconst(types::I32, value);
+                store_exit(builder, exit, offset, value);
+            }
+            regs.return_control(builder);
+            return Ok(());
         }
         Op::IterLen(dst, src) => {
             let args = [
@@ -7511,27 +6977,15 @@ fn emit_op(
                 .fns
                 .get(id.0 as usize)
                 .ok_or_else(|| format!("instruction {pc} has an invalid function"))?;
-            let target = context.body_functions[body.0 as usize]
+            context.body_functions[body.0 as usize]
                 .ok_or_else(|| format!("instruction {pc} lost its native target"))?;
-            let target_body = program.body(*body);
-            if target_body.params != count {
+            if program.body(*body).params != count {
                 return Err(format!("instruction {pc} has an invalid argument run"));
             }
-            let continuation = *blocks
-                .get(pc + 1)
-                .ok_or_else(|| format!("instruction {pc} falls off the end of its body"))?;
-            emit_machine_call(
-                builder,
-                context,
-                pc,
-                dst,
-                start,
-                count,
-                target,
-                *body,
-                target_body.registers,
-                continuation,
-            );
+            if pc + 1 >= blocks.len() {
+                return Err(format!("instruction {pc} falls off the end of its body"));
+            }
+            emit_call_request(builder, context, pc, dst, start, count, *body);
             return Ok(());
         }
         Op::Call(dst, Callee::Struct(id), start, count, 0) => {
@@ -7646,7 +7100,7 @@ fn emit_op(
                 exit,
                 pc,
                 dst,
-                start,
+                writeback,
                 value,
                 writeback,
                 kinds[value as usize] == Some(ScalarKind::Int),
@@ -7681,11 +7135,6 @@ fn emit_op(
             next(builder)?;
         }
         Op::TakeProject(dst, src, field) => {
-            if direct_aggregate_at(context, pc, src) {
-                emit_tree_take_project(builder, context, pc, dst, src, field);
-                next(builder)?;
-                return Ok(());
-            }
             let source_tag = load_tag(builder, regs, src);
             let tree = builder
                 .ins()
@@ -7721,11 +7170,6 @@ fn emit_op(
             next(builder)?;
         }
         Op::IsVariant(dst, src, id, variant) => {
-            if direct_aggregate_at(context, pc, src) {
-                emit_tree_is_variant(builder, context, dst, src, id, variant);
-                next(builder)?;
-                return Ok(());
-            }
             let source_tag = load_tag(builder, regs, src);
             let owned = builder
                 .ins()
@@ -7974,16 +7418,7 @@ fn emit_op(
             let fallthrough = *blocks
                 .get(pc + 1)
                 .ok_or_else(|| format!("branch {pc} falls off the end of its body"))?;
-            if let Some(value) = forced_direct_condition(context, pc) {
-                let taken = if matches!(op, Op::JumpIfTrue(..)) {
-                    value
-                } else {
-                    !value
-                };
-                builder
-                    .ins()
-                    .jump(if taken { target } else { fallthrough }, &[]);
-            } else {
+            {
                 let value = load_reg(builder, regs, reg);
                 let condition = if matches!(op, Op::JumpIfTrue(..)) {
                     IntCC::NotEqual
@@ -8022,11 +7457,7 @@ fn emit_op(
         }
         Op::Return(reg) => {
             let value = load_reg(builder, regs, reg);
-            if regs.specialized_direct() {
-                let tag = load_tag(builder, regs, reg);
-                regs.return_value(builder, value, tag);
-                return Ok(());
-            }
+
             regs.spill_return(builder, &context.spill_at[pc], context.body.params);
             regs.spill_fuel(builder, exit);
             store_exit(builder, exit, EXIT_VALUE, value);
@@ -8086,19 +7517,6 @@ fn tree_schema_pointer(builder: &mut FunctionBuilder<'_>, state: Value, handle: 
     builder.ins().iadd(schemas, offset)
 }
 
-fn direct_aggregate_at(context: EmitContext<'_>, pc: usize, reg: Reg) -> bool {
-    context.regs.specialized_direct()
-        && direct_static_tree_body(
-            context.body_id,
-            context.direct_parameter_kinds,
-            context.guarded_returns,
-        )
-        && context.direct_aggregate_states[context.body_id.0 as usize]
-            .get(pc)
-            .and_then(Option::as_ref)
-            .is_some_and(|state| state[reg as usize])
-}
-
 fn direct_scalar_kind_at(
     context: EmitContext<'_>,
     mut before: usize,
@@ -8153,76 +7571,6 @@ fn direct_static_tree_body(
         || guarded_returns[body.0 as usize]
             .iter()
             .any(|summary| matches!(summary.result, DirectConstant::EmptyTree(_)))
-}
-
-fn forced_direct_condition(context: EmitContext<'_>, pc: usize) -> Option<bool> {
-    if !context.regs.specialized_direct()
-        || !direct_static_tree_body(
-            context.body_id,
-            context.direct_parameter_kinds,
-            context.guarded_returns,
-        )
-    {
-        return None;
-    }
-    let [summary] = context
-        .guarded_returns
-        .get(context.body_id.0 as usize)?
-        .as_slice()
-    else {
-        return None;
-    };
-    let [guard] = summary.conditions.as_slice() else {
-        return None;
-    };
-    let path = summary
-        .path_conditions
-        .iter()
-        .find(|condition| condition.branch == pc)?;
-    if path.predicate == guard.predicate {
-        return Some(!guard.expected);
-    }
-    let (
-        DirectPredicate::Variant {
-            param: guard_param,
-            id: guard_id,
-            variant: guard_variant,
-        },
-        DirectPredicate::Variant {
-            param: path_param,
-            id: path_id,
-            variant: path_variant,
-        },
-    ) = (guard.predicate, path.predicate)
-    else {
-        return None;
-    };
-    if !guard.expected
-        || guard_param != path_param
-        || guard_id != path_id
-        || guard_variant == path_variant
-    {
-        return None;
-    }
-    let mut saw_guard = false;
-    let mut saw_path = false;
-    for schema in context
-        .tree_schemas
-        .iter()
-        .filter(|schema| matches!(schema.kind(), PackedKind::Enum(id, _) if id == guard_id))
-    {
-        let PackedKind::Enum(_, variant) = schema.kind() else {
-            unreachable!()
-        };
-        if variant == guard_variant {
-            saw_guard = true;
-        } else if variant == path_variant {
-            saw_path = true;
-        } else {
-            return None;
-        }
-    }
-    (saw_guard && saw_path).then_some(!path.expected)
 }
 
 fn emit_tree_take_project(
@@ -8422,19 +7770,10 @@ fn emit_tree_construct_schema(
         view,
         TREE_FIELD_CAPACITY,
     );
-    let enabled = if regs.specialized_direct()
-        && direct_static_tree_body(
-            context.body_id,
-            context.direct_parameter_kinds,
-            context.guarded_returns,
-        ) {
-        builder.ins().iconst(types::I8, 1)
-    } else {
-        let enabled = builder
-            .ins()
-            .load(types::I64, IMMUTABLE_MEMORY, view, TREE_ENABLED);
-        builder.ins().icmp_imm_s(IntCC::NotEqual, enabled, 0)
-    };
+    let enabled = builder
+        .ins()
+        .load(types::I64, IMMUTABLE_MEMORY, view, TREE_ENABLED);
+    let enabled = builder.ins().icmp_imm_s(IntCC::NotEqual, enabled, 0);
     let next_field_len = builder.ins().iadd_imm_s(field_len, count as i64);
     let field_room = builder.ins().icmp(
         IntCC::UnsignedLessThanOrEqual,
@@ -8554,398 +7893,19 @@ fn emit_direct_predicate(
         }
         DirectPredicate::Variant { param, id, variant } => {
             let source = start + param;
-            let tree = if direct_aggregate_at(context, pc, source) {
-                builder.ins().iconst(types::I8, 1)
-            } else {
-                let tag = load_tag(builder, regs, source);
-                builder
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT)
-            };
+            let tag = load_tag(builder, regs, source);
+            let owned = builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
+            let borrowed = builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_BORROWED);
+            let tree = builder.ins().bor(owned, borrowed);
             let handle = load_reg(builder, regs, source);
             let matches = emit_tree_variant_match(builder, context, handle, id, variant);
             builder.ins().band(tree, matches)
         }
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn emit_machine_call(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    dst: Reg,
-    start: Reg,
-    count: u32,
-    target: FuncRef,
-    target_body: BodyId,
-    target_registers: u32,
-    continuation: Block,
-) {
-    let EmitContext {
-        state,
-        regs,
-        exit,
-        body_id,
-        machine_registers,
-        machine_stride,
-        body,
-        helpers,
-        ..
-    } = context;
-    let pointer = builder.func.dfg.value_type(state);
-    let child_exit = exit;
-
-    let mut direct_arguments = None;
-    for offset in 0..count {
-        let source = start + offset;
-        let valid = match context.direct_parameter_kinds[target_body.0 as usize][offset as usize] {
-            DirectParameterKind::Scalar(kind)
-                if direct_scalar_kind_at(context, pc, source) != Some(kind) =>
-            {
-                let tag = load_tag(builder, regs, source);
-                builder.ins().icmp_imm_s(IntCC::Equal, tag, kind.tag())
-            }
-            DirectParameterKind::Tree if !direct_aggregate_at(context, pc, source) => {
-                let tag = load_tag(builder, regs, source);
-                let owned = builder
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
-                let borrowed = builder
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_BORROWED);
-                builder.ins().bor(owned, borrowed)
-            }
-            DirectParameterKind::Scalar(_)
-            | DirectParameterKind::Tree
-            | DirectParameterKind::Tagged => continue,
-        };
-        direct_arguments = Some(match direct_arguments {
-            Some(previous) => builder.ins().band(previous, valid),
-            None => valid,
-        });
-    }
-    if let Some(valid) = direct_arguments {
-        let invalid = builder.ins().icmp_imm_s(IntCC::Equal, valid, 0);
-        fallback_if(builder, regs, invalid, exit, pc);
-    }
-
-    if direct_static_tree_body(
-        target_body,
-        context.direct_parameter_kinds,
-        context.guarded_returns,
-    ) && !(regs.specialized_direct()
-        && direct_static_tree_body(
-            body_id,
-            context.direct_parameter_kinds,
-            context.guarded_returns,
-        ))
-    {
-        let view = builder
-            .ins()
-            .load(pointer, IMMUTABLE_MEMORY, state, STATE_TREE_VIEW);
-        let enabled = builder
-            .ins()
-            .load(types::I64, IMMUTABLE_MEMORY, view, TREE_ENABLED);
-        let enabled = builder.ins().icmp_imm_s(IntCC::NotEqual, enabled, 0);
-        let tree_enabled = builder.create_block();
-        let tree_disabled = builder.create_block();
-        builder.set_cold_block(tree_disabled);
-        builder
-            .ins()
-            .brif(enabled, tree_enabled, &[], tree_disabled, &[]);
-        builder.switch_to_block(tree_disabled);
-        emit_vm_fallback(builder, regs, exit, pc);
-        builder.switch_to_block(tree_enabled);
-    }
-
-    let fuel = regs.fuel(builder);
-    let remaining = builder.ins().iadd_imm_s(fuel, -1);
-    let has_fuel = builder.ins().icmp_imm_s(IntCC::NotEqual, remaining, 0);
-    let invoke = builder.create_block();
-    let yielded = builder.create_block();
-    builder.set_cold_block(yielded);
-    builder.ins().brif(has_fuel, invoke, &[], yielded, &[]);
-
-    builder.switch_to_block(yielded);
-    regs.spill_live(builder, &context.spill_at[pc]);
-    let zero32 = builder.ins().iconst(types::I32, 0);
-    store_exit(builder, exit, EXIT_TRAP, zero32);
-    store_exit(builder, exit, EXIT_FUEL, remaining);
-    let call_pc = builder.ins().iconst(types::I32, pc as i64);
-    store_exit(builder, exit, EXIT_PC, call_pc);
-    let status = builder.ins().iconst(types::I32, STATUS_YIELDED as i64);
-    store_exit(builder, exit, EXIT_STATUS, status);
-    regs.return_control(builder);
-
-    builder.switch_to_block(invoke);
-    for summary in context
-        .guarded_returns
-        .get(target_body.0 as usize)
-        .into_iter()
-        .flatten()
-    {
-        let returned = builder.create_block();
-        let next_summary = builder.create_block();
-        for condition in &summary.conditions {
-            let actual = emit_direct_predicate(builder, context, pc, start, condition.predicate);
-            let matches = if condition.expected {
-                actual
-            } else {
-                builder.ins().icmp_imm_s(IntCC::Equal, actual, 0)
-            };
-            let next_condition = builder.create_block();
-            builder
-                .ins()
-                .brif(matches, next_condition, &[], next_summary, &[]);
-            builder.switch_to_block(next_condition);
-        }
-        if matches!(summary.result, DirectConstant::EmptyTree(_))
-            && !(regs.specialized_direct()
-                && direct_static_tree_body(
-                    body_id,
-                    context.direct_parameter_kinds,
-                    context.guarded_returns,
-                ))
-        {
-            let view = builder
-                .ins()
-                .load(pointer, IMMUTABLE_MEMORY, state, STATE_TREE_VIEW);
-            let enabled = builder
-                .ins()
-                .load(types::I64, IMMUTABLE_MEMORY, view, TREE_ENABLED);
-            let enabled = builder.ins().icmp_imm_s(IntCC::NotEqual, enabled, 0);
-            builder
-                .ins()
-                .brif(enabled, returned, &[], next_summary, &[]);
-        } else {
-            builder.ins().jump(returned, &[]);
-        }
-        builder.switch_to_block(returned);
-        let (value, tag) = match summary.result {
-            DirectConstant::Scalar(value) => (
-                builder.ins().iconst(types::I64, value.bits()),
-                builder.ins().iconst(types::I64, value.kind().tag()),
-            ),
-            DirectConstant::EmptyTree(schema) => (
-                builder
-                    .ins()
-                    .iconst(types::I64, TreeAggregate::encode_handle(u32::MAX, schema)),
-                builder.ins().iconst(types::I64, SLOT_TREE_OBJECT),
-            ),
-        };
-        for reg in start..start + count {
-            clear_reg(builder, regs, reg);
-        }
-        store_tagged(builder, regs, dst, value, tag);
-        regs.set_fuel(builder, remaining);
-        builder.ins().jump(continuation, &[]);
-        builder.switch_to_block(next_summary);
-    }
-    let child_registers = match machine_registers {
-        Some(registers) => builder.ins().iadd_imm_s(
-            registers,
-            i64::from(machine_stride) * size_of::<i64>() as i64,
-        ),
-        None => {
-            let registers =
-                builder
-                    .ins()
-                    .load(pointer, IMMUTABLE_MEMORY, state, STATE_MACHINE_BASE);
-            builder.ins().iadd_imm_s(
-                registers,
-                i64::from(machine_stride) * size_of::<i64>() as i64,
-            )
-        }
-    };
-    let machine_end = builder
-        .ins()
-        .load(pointer, IMMUTABLE_MEMORY, state, STATE_MACHINE_END);
-    let within_depth = builder
-        .ins()
-        .icmp(IntCC::UnsignedLessThan, child_registers, machine_end);
-    let call_child = builder.create_block();
-    let depth_fallback = builder.create_block();
-    builder.set_cold_block(depth_fallback);
-    builder
-        .ins()
-        .brif(within_depth, call_child, &[], depth_fallback, &[]);
-    builder.switch_to_block(depth_fallback);
-    emit_vm_fallback_live(builder, regs, exit, pc, &context.spill_at[pc]);
-    builder.switch_to_block(call_child);
-
-    let mut call_args = vec![state, child_exit, child_registers, remaining];
-    for offset in 0..count {
-        let source = start + offset;
-        call_args.push(load_reg(builder, regs, source));
-        if context.direct_parameter_kinds[target_body.0 as usize][offset as usize]
-            == DirectParameterKind::Tagged
-        {
-            call_args.push(load_tag(builder, regs, source));
-        }
-    }
-    let call = builder.ins().call(target, &call_args);
-    let results = builder.inst_results(call);
-    let value = results[0];
-    let metadata = results[1];
-    let kind = builder.ins().band_imm_u(metadata, u32::MAX as i64);
-    let child_fuel = builder.ins().ushr_imm_u(metadata, 32);
-    let child_fuel = builder.ins().ireduce(types::I32, child_fuel);
-    let returned = if let Some(expected) = context.program.body(target_body).result_scalar {
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, kind, ScalarKind::from(expected).tag())
-    } else {
-        let mut owned = builder.ins().icmp_imm_s(IntCC::Equal, kind, SLOT_OBJECT);
-        for tag in [
-            SLOT_INT_LIST_OBJECT,
-            SLOT_SHARED_INT_LIST_OBJECT,
-            SLOT_INT_MAP_OBJECT,
-            SLOT_SHARED_INT_MAP_OBJECT,
-            SLOT_PACKED_OBJECT,
-            SLOT_SHARED_PACKED_OBJECT,
-            SLOT_TREE_OBJECT,
-        ] {
-            let matches = builder.ins().icmp_imm_s(IntCC::Equal, kind, tag);
-            owned = builder.ins().bor(owned, matches);
-        }
-        owned
-    };
-    let success = builder.create_block();
-    let propagate = builder.create_block();
-    builder.set_cold_block(propagate);
-    builder.ins().brif(returned, success, &[], propagate, &[]);
-
-    builder.switch_to_block(propagate);
-    let continuation_live = context
-        .spill_at
-        .get(pc + 1)
-        .unwrap_or(&context.spill_at[pc]);
-    let propagate_live = context.spill_at[pc]
-        .iter()
-        .zip(continuation_live)
-        .map(|(call, continuation)| *call || *continuation)
-        .collect::<Vec<_>>();
-    regs.spill_live(builder, &propagate_live);
-    let child_status =
-        builder
-            .ins()
-            .load(types::I32, MemFlagsData::trusted(), child_exit, EXIT_STATUS);
-    let child_trap = builder
-        .ins()
-        .load(types::I32, MemFlagsData::trusted(), child_exit, EXIT_TRAP);
-    let child_pc = builder
-        .ins()
-        .load(types::I32, MemFlagsData::trusted(), child_exit, EXIT_PC);
-    let child_fallback =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, child_status, STATUS_VM_FALLBACK as i64);
-    let child_finished =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, child_status, STATUS_FINISHED as i64);
-    let child_untrapped = builder.ins().icmp_imm_s(IntCC::Equal, child_trap, 0);
-    let invalid_result = builder.ins().band(child_finished, child_untrapped);
-    let fallback = builder.ins().bor(child_fallback, invalid_result);
-    let fallback_status = builder.ins().iconst(types::I32, STATUS_VM_FALLBACK as i64);
-    let propagated_status = builder
-        .ins()
-        .select(fallback, fallback_status, child_status);
-    store_exit(builder, exit, EXIT_STATUS, propagated_status);
-    let child_exit_fuel =
-        builder
-            .ins()
-            .load(types::I32, MemFlagsData::trusted(), child_exit, EXIT_FUEL);
-    let propagated_fuel = builder.ins().select(fallback, fuel, child_exit_fuel);
-    store_exit(builder, exit, EXIT_FUEL, propagated_fuel);
-    let is_yielded = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, child_status, STATUS_YIELDED as i64);
-    let suspend = builder.create_block();
-    let propagated = builder.create_block();
-    builder.set_cold_block(suspend);
-    builder.set_cold_block(propagated);
-    builder
-        .ins()
-        .brif(is_yielded, suspend, &[], propagated, &[]);
-
-    builder.switch_to_block(suspend);
-    let suspended_child_registers = if machine_registers.is_some() {
-        builder.ins().iadd_imm_s(
-            regs.base,
-            i64::from(machine_stride) * size_of::<i64>() as i64,
-        )
-    } else {
-        let machine_base = builder
-            .ins()
-            .load(pointer, IMMUTABLE_MEMORY, state, STATE_MACHINE_BASE);
-        builder.ins().iadd_imm_s(
-            machine_base,
-            i64::from(machine_stride) * size_of::<i64>() as i64,
-        )
-    };
-    let suspend_args = [
-        state,
-        regs.base,
-        suspended_child_registers,
-        builder.ins().iconst(types::I32, body.registers as i64),
-        builder.ins().iconst(types::I32, target_registers as i64),
-        builder.ins().iconst(types::I32, body_id.0 as i64),
-        builder.ins().iconst(types::I32, target_body.0 as i64),
-        child_pc,
-        builder.ins().iconst(types::I32, dst as i64),
-        builder.ins().iconst(types::I32, (pc + 1) as i64),
-        builder.ins().iconst(types::I32, start as i64),
-        builder.ins().iconst(types::I32, count as i64),
-    ];
-    let suspension = builder.ins().call(helpers.suspend_call, &suspend_args);
-    let suspension = builder.inst_results(suspension)[0];
-    let suspension_failed =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::NotEqual, suspension, HELPER_SUCCESS as i64);
-    fallback_if(builder, regs, suspension_failed, exit, pc);
-    builder.ins().jump(propagated, &[]);
-
-    builder.switch_to_block(propagated);
-    let trapped = builder.ins().icmp_imm_s(IntCC::NotEqual, child_trap, 0);
-    let record_trap = builder.create_block();
-    let resume = builder.create_block();
-    builder.set_cold_block(record_trap);
-    builder.set_cold_block(resume);
-    builder.ins().brif(trapped, record_trap, &[], resume, &[]);
-    builder.switch_to_block(record_trap);
-    let record_args = [
-        state,
-        builder.ins().iconst(types::I32, body_id.0 as i64),
-        builder.ins().iconst(types::I32, target_body.0 as i64),
-        builder.ins().iconst(types::I32, pc as i64),
-    ];
-    builder.ins().call(helpers.record_trap, &record_args);
-    builder.ins().jump(resume, &[]);
-    builder.switch_to_block(resume);
-    let call_pc = builder.ins().iconst(types::I32, pc as i64);
-    let resume_pc = builder.ins().select(trapped, child_pc, call_pc);
-    store_exit(builder, exit, EXIT_PC, resume_pc);
-    regs.return_control(builder);
-
-    builder.switch_to_block(success);
-    for reg in start..start + count {
-        clear_reg(builder, regs, reg);
-    }
-    let kind = context
-        .program
-        .body(target_body)
-        .result_scalar
-        .map_or(kind, |kind| {
-            builder
-                .ins()
-                .iconst(types::I64, ScalarKind::from(kind).tag())
-        });
-    store_tagged(builder, regs, dst, value, kind);
-    regs.set_fuel(builder, child_fuel);
-    builder.ins().jump(continuation, &[]);
 }
 
 fn emit_vm_fallback(
@@ -8992,11 +7952,6 @@ fn emit_helper_call(
     exit: Value,
     pc: usize,
 ) {
-    if regs.specialized_direct() {
-        let unsupported = builder.ins().iconst(types::I8, 1);
-        fallback_if(builder, regs, unsupported, exit, pc);
-        return;
-    }
     emit_register_helper_call(builder, regs, affected, helper, args, exit, pc);
 }
 
@@ -10110,6 +9065,7 @@ fn trap_if(
     let continued = builder.create_block();
     builder.ins().brif(condition, trapped, &[], continued, &[]);
     builder.switch_to_block(trapped);
+    regs.spill_all(builder);
     regs.spill_fuel(builder, exit);
     regs.store_trap_body(builder, exit);
     let kind = builder.ins().iconst(types::I32, kind as i64);
@@ -10146,15 +9102,7 @@ fn copy_reg(
     take: bool,
 ) {
     let EmitContext { regs, exit, .. } = context;
-    if direct_aggregate_at(context, pc, src) {
-        let value = load_reg(builder, regs, src);
-        let tag = load_tag(builder, regs, src);
-        if take {
-            clear_reg(builder, regs, src);
-        }
-        store_tagged(builder, regs, dst, value, tag);
-        return;
-    }
+
     let kind = direct_scalar_kind_at(context, pc, src);
     if kind.is_none() && !take {
         let cloned = builder.create_block();
@@ -10363,7 +9311,6 @@ mod tests {
             schemas,
             schema_tags,
             &pool,
-            2,
         );
         state.materialize_elided_allocations = true;
         state
@@ -10380,12 +9327,18 @@ mod tests {
             0,
             NativeObject::Guest(GuestValue::List(WzList::new(vec![GuestValue::Unit]))),
         );
+        state.tree_storage.borrow_mut().fields.push(9);
+        state.refresh_tree_view();
         state.registers[2] = 0;
         state.registers[3] = SLOT_TREE_OBJECT;
 
         assert!(state.write_borrowed(2, 1));
         assert_eq!(state.registers[5], SLOT_TREE_BORROWED);
-        assert_eq!(state.borrow_owner(2), Some(1));
+        let frames = state.into_continuation().frames;
+        assert!(matches!(
+            frames[0].slots[2],
+            NativeSlot::Borrowed { frame: 0, reg: 1 }
+        ));
     }
 
     #[test]
@@ -10496,7 +9449,6 @@ mod tests {
             schemas,
             schema_tags,
             &pool,
-            2,
         );
         state.materialize_elided_allocations = false;
         state.write(0, NativeValue::Int(7));
@@ -10578,20 +9530,13 @@ mod tests {
     }
 
     #[test]
-    fn invalid_suspend_insertion_is_side_effect_free() {
+    fn unsupported_spawn_keeps_the_source_owner() {
         let mut state = materialized_tree_state();
-        state.suspend_insert = 1;
-        let registers = state.registers.as_ptr();
-        let state_ptr = std::ptr::from_mut(&mut state);
-
-        assert_eq!(
-            unsafe {
-                suspend_direct_call(state_ptr, registers, registers, 2, 2, 0, 1, 0, 0, 1, 0, 1)
-            },
-            HELPER_FALLBACK
-        );
-        assert!(!state.suspending);
-        assert!(state.suspended_call.is_none());
+        state.write(0, NativeValue::Int(41));
+        let before = state.registers.clone();
+        assert!(state.take_spawn(1, 0).is_none());
+        assert!(state.take_spawn(2, 0).is_none());
+        assert_eq!(state.registers, before);
         assert!(state.call_frames.is_empty());
     }
 
@@ -10613,6 +9558,7 @@ mod tests {
             dst: 1,
             arg_start: 1,
             arg_count: 1,
+            ownership: None,
         });
 
         assert!(state.clone_object(1, 0));
@@ -10622,7 +9568,7 @@ mod tests {
     }
 
     #[test]
-    fn suspended_calls_consume_arguments_and_reuse_register_snapshots() {
+    fn native_calls_transfer_arguments_and_reuse_heap_windows() {
         let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
         let mut state = NativeState::new(
             BodyId(0),
@@ -10631,64 +9577,75 @@ mod tests {
             Vec::<TreeSchema>::new().into(),
             Vec::<Vec<u8>>::new().into(),
             &pool,
-            3,
         );
-
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
         for value in 0..10_000 {
             state.write(0, NativeValue::Int(value));
-            state._machine_registers[0] = value + 1;
-            state._machine_registers[1] = SLOT_INT;
-            let parent = state.registers.as_ptr();
-            let child = state.machine_base;
-            let state_ptr = std::ptr::from_mut(&mut state);
-            assert_eq!(
-                unsafe { suspend_direct_call(state_ptr, parent, child, 3, 1, 0, 1, 4, 2, 7, 0, 1) },
-                HELPER_SUCCESS
+            state.enter_call(
+                &NativeExit {
+                    pc: 6,
+                    dst: 2,
+                    start: 0,
+                    count: 1,
+                    target: 1,
+                    ..NativeExit::default()
+                },
+                1,
             );
-            let suspended = state.suspended_call.take().expect("suspended child");
-            state.body = suspended.body;
-            let parent = std::mem::replace(&mut state.registers, suspended.registers);
-            state.register_pool.push(parent);
-            state.pc = suspended.pc;
-            assert!(state.finish_call(value + 1, SLOT_INT));
+            state.ownership = Some(CallOwnership::Guest(
+                depth.admit().expect("child admission"),
+            ));
+            assert_eq!(state.call_frames[0].registers[1], SLOT_UNINIT);
+            assert_eq!(state.read(0), Some(NativeValue::Int(value)));
+            state.write(0, NativeValue::Int(value + 1));
+            assert!(state.finish_call(value + 1, SLOT_INT, &mut depth));
+            assert_eq!(depth.active(), 1);
+            assert_eq!(state.pc, 7);
             assert_eq!(state.registers[1], SLOT_UNINIT);
             assert_eq!(state.read(2), Some(NativeValue::Int(value + 1)));
-            assert_eq!(state.register_pool.len(), 2);
-            state.suspending = false;
+            assert_eq!(state.register_pool.len(), 1);
         }
+        depth.retire(root);
     }
 
     #[test]
-    fn abandoning_a_partial_suspension_discards_staged_state() {
+    fn exporting_a_call_keeps_the_active_callee_and_moves_its_permit() {
         let mut state = materialized_tree_state();
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
         state.write(0, NativeValue::Int(41));
-        state._machine_registers[0] = 42;
-        state._machine_registers[1] = SLOT_INT;
-        let before = state.registers.clone();
-        let parent = state.registers.as_ptr();
-        let child = state.machine_base;
-        let state_ptr = std::ptr::from_mut(&mut state);
-        assert_eq!(
-            unsafe { suspend_direct_call(state_ptr, parent, child, 2, 1, 0, 1, 4, 1, 1, 0, 1) },
-            HELPER_SUCCESS
+        state.enter_call(
+            &NativeExit {
+                pc: 3,
+                dst: 1,
+                start: 0,
+                count: 1,
+                target: 1,
+                ..NativeExit::default()
+            },
+            1,
         );
-
-        let parent = state.registers.as_ptr();
-        let state_ptr = std::ptr::from_mut(&mut state);
-        assert_eq!(
-            unsafe { suspend_direct_call(state_ptr, parent, child, 2, 1, 0, 2, 5, 2, 1, 0, 1) },
-            HELPER_FALLBACK
-        );
-        state.abandon_calls_for_vm_fallback();
-
-        assert!(!state.suspending);
-        assert_eq!(state.suspend_insert, 0);
-        assert!(state.suspended_call.is_none());
-        assert!(state.call_frames.is_empty());
-        assert_eq!(state.body, BodyId(0));
-        assert_eq!(state.pc, 0);
-        assert_eq!(state.registers, before);
-        assert_eq!(state.register_pool.len(), 2);
+        state.ownership = Some(CallOwnership::Guest(
+            depth.admit().expect("child admission"),
+        ));
+        state.write(0, NativeValue::Int(42));
+        state.pc = 5;
+        let mut frames = state.into_continuation().frames;
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].pc, 4);
+        assert!(matches!(frames[0].slots[0], NativeSlot::Uninit));
+        let child = frames.pop().expect("active child");
+        assert_eq!(child.body, BodyId(1));
+        assert_eq!(child.pc, 5);
+        assert!(matches!(
+            child.slots[0],
+            NativeSlot::Scalar(NativeValue::Int(42))
+        ));
+        assert_eq!(child.caller.expect("caller").call_pc, 3);
+        assert_eq!(depth.active(), 2);
+        child.ownership.expect("moved ownership").retire(&mut depth);
+        depth.retire(root);
     }
 
     #[test]
@@ -10713,7 +9670,6 @@ mod tests {
             schemas,
             schema_tags,
             &pool,
-            3,
         );
         state.write_native_object(
             0,
@@ -10748,7 +9704,6 @@ mod tests {
             Vec::<TreeSchema>::new().into(),
             Vec::<Vec<u8>>::new().into(),
             &pool,
-            2,
         );
         state.write(0, NativeValue::Int(9));
 
@@ -10777,6 +9732,8 @@ mod tests {
 
     #[test]
     fn fused_packed_wrappers_preserve_an_interior_logical_root() {
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
         let code = vec![
             Op::Call(1, Callee::Struct(StructId(12)), 0, 1, 0),
             Op::Move(2, 1),
@@ -10799,6 +9756,7 @@ mod tests {
                 result_scalar: None,
                 resource_masks: vec![Vec::new()],
                 resource_states: vec![0; code.len()],
+                pending_call_drops: vec![None; code.len()],
                 reuse_capacity: 0,
                 cells: Vec::new(),
                 spans: vec![Span::new(0, 0); code.len()],
@@ -10824,7 +9782,7 @@ mod tests {
         state.write(4, NativeValue::Bool(true));
 
         let (chunk, _) = native
-            .run_chunk(&mut state, 32)
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 32)
             .expect("run fused packed wrappers");
         assert!(matches!(chunk, NativeChunk::VmFallback));
         let value = state
@@ -10853,10 +9811,15 @@ mod tests {
             [StructId(13), StructId(12), StructId(10)],
             "the discarded StructId(11) wrapper must stay unreachable"
         );
+
+        state.retire_calls(&mut depth);
+        depth.retire(root);
     }
 
     #[test]
     fn aggregate_equality_never_compares_native_handles() {
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
         let code = vec![
             Op::Int(0, 7),
             Op::Call(1, Callee::Struct(StructId(77)), 0, 1, 0),
@@ -10892,6 +9855,7 @@ mod tests {
                 result_scalar: Some(ScalarType::Bool),
                 resource_masks: vec![Vec::new()],
                 resource_states: vec![0; code.len()],
+                pending_call_drops: vec![None; code.len()],
                 reuse_capacity: 0,
                 cells: Vec::new(),
                 spans: vec![Span::new(0, 0); code.len()],
@@ -10906,10 +9870,13 @@ mod tests {
             .expect("start aggregate equality");
 
         let (chunk, _) = native
-            .run_chunk(&mut state, 32)
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 32)
             .expect("run aggregate equality");
         assert!(matches!(chunk, NativeChunk::VmFallback));
         assert_eq!(state.pc(), 4);
+
+        state.retire_calls(&mut depth);
+        depth.retire(root);
     }
 
     #[test]
@@ -11111,6 +10078,7 @@ mod tests {
                 result_scalar: Some(ScalarType::Int),
                 resource_masks: vec![Vec::new()],
                 resource_states: vec![0; code.len()],
+                pending_call_drops: vec![None; code.len()],
                 reuse_capacity: 0,
                 cells: Vec::new(),
                 spans: vec![Span::new(0, 0); code.len()],
@@ -11118,6 +10086,155 @@ mod tests {
             }],
             ..Program::default()
         }
+    }
+
+    #[test]
+    fn atomic_list_push_uses_the_writeback_root_and_preserves_fallback_inputs() {
+        let mut program = program(
+            vec![
+                Op::Call(
+                    3,
+                    Callee::Builtin(crate::check::types::BuiltinId(0)),
+                    1,
+                    2,
+                    1,
+                ),
+                Op::JumpIfTrue(4, 0),
+                Op::IterLen(5, 0),
+                Op::Return(5),
+            ],
+            6,
+        );
+        let body = &mut program.bodies[0];
+        body.scalar = vec![false, false, false, true, true, true];
+        body.scalar_types = vec![
+            None,
+            None,
+            None,
+            Some(ScalarType::Unit),
+            Some(ScalarType::Bool),
+            Some(ScalarType::Int),
+        ];
+        body.scalar_results = vec![Some(ScalarType::Unit), None, Some(ScalarType::Int), None];
+        program.builtins.push(Builtin::ListPush);
+        program.paths.push(Vec::new());
+        program.writebacks = vec![
+            Vec::new(),
+            vec![crate::vm::code::Writeback {
+                param: 0,
+                root: Root::Local(0),
+                path: 0,
+                span: Span::new(0, 0),
+            }],
+        ];
+        assert_eq!(native_regs(program.bodies[0].code[0], &program), [3, 2, 0]);
+        let native = NativeProgram::compile(&program).expect("compile atomic list push");
+        native
+            .require_native_hot_paths(&program, BodyId(0))
+            .expect("the list push and its loop branch stay native");
+        for capacity in [1, 8] {
+            for shared in [false, true] {
+                let mut values = Vec::with_capacity(capacity);
+                values.push(GuestValue::Int(3));
+                let values = WzList::new(values);
+                let alias = shared.then(|| values.clone());
+                let mut state = native.start_region(BodyId(0)).expect("native push region");
+                state.write_object(0, GuestValue::List(values));
+                state.write(2, NativeValue::Int(7));
+                state.write(4, NativeValue::Bool(false));
+                let mut depth = CallDepth::new(ExecutionProfile::default());
+                let root = depth.admit().expect("root admission");
+                let (chunk, _) = native
+                    .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 32)
+                    .expect("native append completes");
+                assert!(
+                    if shared {
+                        matches!(chunk, NativeChunk::VmFallback)
+                    } else {
+                        matches!(chunk, NativeChunk::Returned(NativeValue::Int(2)))
+                    },
+                    "chunk={}, pc={}, capacity={capacity}, shared={shared}",
+                    match &chunk {
+                        NativeChunk::Returned(value) => format!("Returned({value:?})"),
+                        NativeChunk::Trapped(_) => "Trapped".to_owned(),
+                        NativeChunk::ResourceLimit(_) => "ResourceLimit".to_owned(),
+                        NativeChunk::Yielded => "Yielded".to_owned(),
+                        NativeChunk::VmFallback => "VmFallback".to_owned(),
+                        NativeChunk::Spawn { .. } => "Spawn".to_owned(),
+                    },
+                    state.pc(),
+                );
+                assert_eq!(state.registers[3], SLOT_UNINIT);
+                let GuestValue::List(values) = state.take_owned(0).expect("updated root") else {
+                    panic!("push preserves the list root")
+                };
+                if shared {
+                    assert_eq!(state.pc(), 0);
+                    assert_eq!(state.read(2), Some(NativeValue::Int(7)));
+                    assert!(matches!(values.as_slice(), [GuestValue::Int(3)]));
+                } else {
+                    assert!(matches!(
+                        values.as_slice(),
+                        [GuestValue::Int(3), GuestValue::Int(7)]
+                    ));
+                }
+                if let Some(alias) = alias {
+                    assert!(matches!(alias.as_slice(), [GuestValue::Int(3)]));
+                }
+                depth.retire(root);
+            }
+        }
+
+        let mut state = native.start_region(BodyId(0)).expect("native push region");
+        state.materialize_elided_allocations = false;
+        state.write_object(0, GuestValue::List(WzList::new(Vec::new())));
+        let task = NativeScalarTask::new(state.task_arena.clone());
+        task.set_done(NativeValue::Int(9));
+        state.write_native_object(2, NativeObject::ScalarTask(task));
+        state.write(4, NativeValue::Bool(false));
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
+        let (chunk, _) = native
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 32)
+            .expect("native task-list append completes");
+        assert!(matches!(chunk, NativeChunk::Returned(NativeValue::Int(1))));
+        assert_eq!(state.registers[3], SLOT_UNINIT);
+        let NativeObject::TaskList(tasks) = state.take_native_object(0).expect("native task list")
+        else {
+            panic!("the compact task-list representation is retained")
+        };
+        let tasks = tasks.into_list();
+        let GuestValue::Task(task) = &tasks.as_slice()[0] else {
+            panic!("the list owns the completed task")
+        };
+        assert!(matches!(
+            &*task.borrow(),
+            TaskResult::Done(GuestValue::Int(9))
+        ));
+        depth.retire(root);
+
+        let mut state = native.start_region(BodyId(0)).expect("native push region");
+        state.write_object(
+            0,
+            GuestValue::List(WzList::new(vec![GuestValue::Float(1.5)])),
+        );
+        state.write(2, NativeValue::Float(2.5));
+        state.write(4, NativeValue::Bool(false));
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
+        let (chunk, _) = native
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 32)
+            .expect("unsupported native list shape returns to the VM");
+        assert!(matches!(chunk, NativeChunk::VmFallback));
+        assert_eq!(state.pc(), 0);
+        assert_eq!(state.registers[3], SLOT_UNINIT);
+        assert_eq!(state.read(2), Some(NativeValue::Float(2.5)));
+        let GuestValue::List(values) = state.take_owned(0).expect("fallback retains the root")
+        else {
+            panic!("fallback preserves the list root")
+        };
+        assert!(matches!(values.as_slice(), [GuestValue::Float(value)] if *value == 1.5));
+        depth.retire(root);
     }
 
     #[test]
@@ -11304,7 +10421,9 @@ mod tests {
     }
 
     #[test]
-    fn direct_helper_fallback_restores_fuel_and_parent_ownership() {
+    fn direct_helpers_return_without_replaying_the_parent_call() {
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
         let mut target = program(vec![Op::Dup(1, 0), Op::Return(1)], 2)
             .bodies
             .pop()
@@ -11354,23 +10473,30 @@ mod tests {
         );
 
         let (chunk, fuel) = native
-            .run_chunk(&mut state, 17)
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 17)
             .expect("run fallback boundary");
         assert!(matches!(chunk, NativeChunk::VmFallback));
-        assert_eq!(fuel, 17);
-        assert_eq!(state.pc(), 0);
+        assert_eq!(fuel, 16);
+        assert_eq!(state.pc(), 1);
+        assert_eq!(state.registers[1], SLOT_UNINIT);
+        assert_eq!(depth.active(), 1);
         let owner = state
-            .take_owned(0)
-            .expect("fallback keeps the parent owner");
+            .take_owned(1)
+            .expect("the completed call delivers its returned owner");
         let GuestValue::Struct { id, fields } = owner else {
-            panic!("the parent still owns its struct")
+            panic!("the returned value is the struct")
         };
         assert_eq!(id, StructId(77));
         assert!(matches!(fields.as_slice(), [GuestValue::Int(9)]));
+
+        state.retire_calls(&mut depth);
+        depth.retire(root);
     }
 
     #[test]
     fn direct_tree_parameters_guard_a_vm_imported_representation() {
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
         let mut target = program(vec![Op::Release(0), Op::Int(1, 7), Op::Return(1)], 2)
             .bodies
             .pop()
@@ -11436,16 +10562,21 @@ mod tests {
         );
 
         let (chunk, fuel) = native
-            .run_chunk(&mut state, 17)
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 17)
             .expect("run tree guard region");
         assert!(matches!(chunk, NativeChunk::VmFallback));
         assert_eq!(fuel, 17);
         assert_eq!(state.pc(), 4);
         assert!(state.take_owned(3).is_some());
+
+        state.retire_calls(&mut depth);
+        depth.retire(root);
     }
 
     #[test]
     fn borrowing_a_packed_aggregate_does_not_steal_its_owner() {
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
         let mut program = program(
             vec![Op::Borrow(1, Root::Local(0)), Op::Release(1), Op::Jump(0)],
             2,
@@ -11470,7 +10601,7 @@ mod tests {
         assert_eq!(state.registers[1], SLOT_PACKED_OBJECT);
 
         let (chunk, _) = native
-            .run_chunk(&mut state, 1)
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 1)
             .expect("run native borrow region");
         assert!(matches!(chunk, NativeChunk::Yielded));
         let owner = state.take_owned(0).expect("borrow keeps its owner");
@@ -11479,10 +10610,15 @@ mod tests {
         };
         assert_eq!(id, StructId(77));
         assert!(fields.is_empty());
+
+        state.retire_calls(&mut depth);
+        depth.retire(root);
     }
 
     #[test]
     fn yields_and_resumes_an_integer_loop_at_exact_backedge_budgets() {
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
         let program = program(
             vec![
                 Op::Int(0, 0),
@@ -11499,7 +10635,9 @@ mod tests {
         let mut state = native.start(BodyId(0), &[]).expect("start native body");
         let mut yields = 0;
         loop {
-            let (chunk, fuel) = native.run_chunk(&mut state, 2).expect("run native chunk");
+            let (chunk, fuel) = native
+                .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 2)
+                .expect("run native chunk");
             match chunk {
                 NativeChunk::Yielded => {
                     yields += 1;
@@ -11513,9 +10651,14 @@ mod tests {
                 }
                 NativeChunk::Trapped(trap) => panic!("unexpected native trap: {trap:?}"),
                 NativeChunk::VmFallback => panic!("a complete scalar loop cannot fall back"),
+                NativeChunk::ResourceLimit(limit) => panic!("unexpected limit: {limit:?}"),
+                NativeChunk::Spawn { .. } => panic!("a scalar loop cannot spawn"),
             }
         }
         assert_eq!(yields, 5);
+
+        state.retire_calls(&mut depth);
+        depth.retire(root);
     }
 
     #[test]
@@ -11556,16 +10699,21 @@ mod tests {
 
     #[test]
     fn rejects_an_invalid_resume_pc() {
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
         let program = program(vec![Op::Int(0, 1), Op::Return(0)], 1);
         let native = NativeProgram::compile(&program).expect("compile native body");
         let mut state = native.start(BodyId(0), &[]).expect("start native body");
         state.pc = 99;
-        match native.run_chunk(&mut state, 1) {
+        match native.run_chunk(&mut state, &mut depth, TaskKey::ROOT, 1) {
             Err(error) => {
                 assert_eq!(error, "body 0 resumed at invalid native instruction 99")
             }
             Ok(_) => panic!("an invalid native PC must not run"),
         }
+
+        state.retire_calls(&mut depth);
+        depth.retire(root);
     }
 
     #[test]

@@ -55,11 +55,29 @@ pub fn run_main_with_driver(
     launch: &crate::authority::Launch,
     driver: &mut dyn crate::runtime::RuntimeDriver,
 ) -> crate::interp::RunOutcome {
+    run_main_with_profile(
+        checked,
+        units,
+        launch,
+        driver,
+        crate::execution::ExecutionProfile::default(),
+    )
+}
+
+pub fn run_main_with_profile(
+    checked: &Checked,
+    units: &[ModuleUnit],
+    launch: &crate::authority::Launch,
+    driver: &mut dyn crate::runtime::RuntimeDriver,
+    profile: crate::execution::ExecutionProfile,
+) -> crate::interp::RunOutcome {
     if let Err(error) = crate::interp::validate_execution(checked, units) {
         driver.finish();
         return crate::interp::RunOutcome {
             code: 1,
             entry_error: None,
+            failure_detail: None,
+            configuration_error: None,
             failure: Some(format!("error: {error}")),
         };
     }
@@ -69,13 +87,14 @@ pub fn run_main_with_driver(
         return crate::interp::RunOutcome {
             code: 1,
             entry_error: None,
+            failure_detail: None,
+            configuration_error: None,
             failure: Some(format!(
                 "error: `{}` has no `fn main()`",
                 units[entry.0 as usize - crate::check::world::STD_MODULES].path
             )),
         };
     };
-    let args = crate::interp::entry_args(checked, main, launch);
     let program = match compile(checked, units) {
         Ok(program) => program,
         Err(error) => {
@@ -83,15 +102,36 @@ pub fn run_main_with_driver(
             return crate::interp::RunOutcome {
                 code: 1,
                 entry_error: None,
+                failure_detail: None,
+                configuration_error: None,
                 failure: Some(format!("error: {error}")),
             };
         }
     };
-    let result = {
-        let mut vm = Vm::new_validated(&program, checked, driver);
-        vm.call_named_fn_with(main.function, args)
+    let prepared = {
+        Vm::new_with_profile(&program, checked, driver, profile).map(|mut vm| {
+            let args = crate::interp::entry_args(checked, main, launch);
+            vm.call_named_fn_with(main.function, args)
+        })
     };
-    crate::interp::main_outcome(result, checked, units, driver)
+    match prepared {
+        Ok(result) => crate::interp::main_outcome(result, checked, units, driver),
+        Err(error) => {
+            driver.finish();
+            match error {
+                crate::interp::ExecutionError::Configuration(error) => {
+                    crate::interp::RunOutcome::configuration_refusal(error)
+                }
+                error => crate::interp::RunOutcome {
+                    code: 1,
+                    entry_error: None,
+                    failure: Some(format!("error: {error}")),
+                    failure_detail: None,
+                    configuration_error: None,
+                },
+            }
+        }
+    }
 }
 
 /// Runs the selected `test` blocks on the VM.
@@ -101,6 +141,22 @@ pub fn run_tests(
     seed: u64,
     filter: Option<&str>,
 ) -> Result<TestOutcome, crate::interp::ExecutionError> {
+    run_tests_with_profile(
+        checked,
+        units,
+        seed,
+        filter,
+        crate::execution::ExecutionProfile::default(),
+    )
+}
+
+pub fn run_tests_with_profile(
+    checked: &Checked,
+    units: &[ModuleUnit],
+    seed: u64,
+    filter: Option<&str>,
+    profile: crate::execution::ExecutionProfile,
+) -> Result<TestOutcome, crate::interp::ExecutionError> {
     let program = compile(checked, units)?;
     let mut tests = Vec::new();
     for index in crate::interp::selected(checked, filter) {
@@ -109,18 +165,21 @@ pub fn run_tests(
         let mut stderr = Vec::new();
         let mut driver =
             crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
-        let failure = {
-            let mut vm = Vm::new(&program, checked, &mut driver)?;
-            match vm.call_test(index) {
-                Ok(()) => None,
-                Err(panic) => Some(render_panic(&panic, units)),
-            }
+        let prepared = {
+            Vm::new_with_profile(&program, checked, &mut driver, profile)
+                .map(|mut vm| vm.call_test(index).err().map(|failure| *failure))
         };
+        crate::runtime::RuntimeDriver::finish(&mut driver);
         drop(driver);
+        let failure_detail = prepared?;
+        let failure = failure_detail
+            .as_ref()
+            .map(|failure| render_panic(failure, units));
         tests.push(crate::interp::TestRun {
             name,
             output: String::from_utf8_lossy(&captured).into_owned(),
             failure,
+            failure_detail,
         });
     }
     Ok(TestOutcome { tests })

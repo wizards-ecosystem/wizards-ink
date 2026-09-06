@@ -15,6 +15,7 @@ use edit::{CommitChange, commit_changes};
 use wizc::api::Session;
 use wizc::authority::Launch;
 use wizc::check::Checked;
+use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 
@@ -68,6 +69,39 @@ impl From<wizc::api::RenameFailure> for Failure {
             message: error.message,
         }
     }
+}
+
+impl From<ConfigurationError> for Failure {
+    fn from(error: ConfigurationError) -> Failure {
+        Failure {
+            code: "execution-configuration",
+            message: error.to_string(),
+        }
+    }
+}
+
+#[derive(clap::Args)]
+struct ExecutionArgs {
+    /// Maximum simultaneous guest calls per task
+    #[arg(long, default_value_t = ExecutionOptions::DEFAULT_MAX_CALL_DEPTH, value_parser = parse_call_depth)]
+    max_call_depth: u32,
+}
+
+impl ExecutionArgs {
+    fn profile(&self) -> Result<ExecutionProfile, ConfigurationError> {
+        ExecutionOptions {
+            max_call_depth: self.max_call_depth,
+        }
+        .validate()
+    }
+}
+
+fn parse_call_depth(text: &str) -> Result<u32, String> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err("max-call-depth must be a nonnegative decimal u32".to_string());
+    }
+    text.parse()
+        .map_err(|_| "max-call-depth must be a nonnegative decimal u32".to_string())
 }
 
 fn unreadable(path: &Path, error: &std::io::Error) -> Failure {
@@ -125,6 +159,8 @@ enum Command {
         /// Seed every `std.random` draw
         #[arg(long)]
         seed: Option<u64>,
+        #[command(flatten)]
+        execution: ExecutionArgs,
         /// Shrink what the program may do: `--allow io --allow fs.read`.
         /// A grant is a namespace, so `--allow fs` covers both halves of it.
         #[arg(long)]
@@ -154,6 +190,8 @@ enum Command {
         /// Seed every `std.random` draw
         #[arg(long)]
         seed: Option<u64>,
+        #[command(flatten)]
+        execution: ExecutionArgs,
         file: Option<PathBuf>,
         /// Shrink what the tests may do, exactly as for `run`: a test that
         /// needs more than the grant stops the run before any test starts
@@ -242,6 +280,8 @@ enum Command {
     },
     /// An interactive session on the bytecode VM
     Repl {
+        #[command(flatten)]
+        execution: ExecutionArgs,
         /// Shrink what the session may do, exactly as for `run`: an entry
         /// that would need more than the grant is refused before it runs
         #[arg(long)]
@@ -299,7 +339,16 @@ fn main() -> ExitCode {
             deny_all,
             tree_walk,
             args,
-        } => run(file.as_deref(), args, tree_walk, &allow, deny_all, seed),
+            execution,
+        } => run(
+            file.as_deref(),
+            args,
+            tree_walk,
+            &allow,
+            deny_all,
+            seed,
+            execution,
+        ),
         Command::Build { file, output } => build(file.as_deref(), &output),
         Command::Capabilities { file, json } => capabilities(file.as_deref(), json),
         Command::Test {
@@ -311,6 +360,7 @@ fn main() -> ExitCode {
             filter,
             nocapture,
             json,
+            execution,
         } => test(
             file.as_deref(),
             &TestRun {
@@ -321,6 +371,7 @@ fn main() -> ExitCode {
                 seed,
                 allow,
                 deny_all,
+                execution,
             },
         ),
         Command::New { name } => new_project(&name),
@@ -341,8 +392,16 @@ fn main() -> ExitCode {
             out,
         } => merge(&base, &ours, &theirs, out.as_deref()),
         Command::Explain { code, list, json } => explain(code.as_deref(), list, json),
-        Command::Repl { allow, deny_all } => {
-            match wizc::repl::Repl::with_grants(&allow, deny_all) {
+        Command::Repl {
+            allow,
+            deny_all,
+            execution,
+        } => {
+            let profile = match execution.profile() {
+                Ok(profile) => profile,
+                Err(error) => return fail(Format::Human, error),
+            };
+            match wizc::repl::Repl::with_grants_and_profile(&allow, deny_all, profile) {
                 Ok(repl) => stdio(|input, out| wizc::repl::run(repl, input, out)),
                 Err(error) => {
                     eprintln!("{}", allowance_error(&error));
@@ -886,7 +945,12 @@ fn run(
     allow: &[String],
     deny_all: bool,
     seed: Option<u64>,
+    execution: ExecutionArgs,
 ) -> ExitCode {
+    let profile = match execution.profile() {
+        Ok(profile) => profile,
+        Err(error) => return fail(Format::Human, error),
+    };
     // Every run has a seed. Picking one is how a failure is reproduced; not
     // picking one is how a fleet of runs explores
     // ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
@@ -926,9 +990,15 @@ fn run(
         let mut driver =
             wizc::runtime::ProductionDriver::new(program_args, seed, &mut stdout, &mut stderr);
         if tree_walk {
-            interp::run_main_with_driver(&analyzed.checked, &units, &launch, &mut driver)
+            interp::run_main_with_profile(&analyzed.checked, &units, &launch, &mut driver, profile)
         } else {
-            wizc::vm::run_main_with_driver(&analyzed.checked, &units, &launch, &mut driver)
+            wizc::vm::run_main_with_profile(
+                &analyzed.checked,
+                &units,
+                &launch,
+                &mut driver,
+                profile,
+            )
         }
     };
     if let Some(error) = &outcome.entry_error {
@@ -1067,9 +1137,14 @@ struct TestRun {
     seed: Option<u64>,
     allow: Vec<String>,
     deny_all: bool,
+    execution: ExecutionArgs,
 }
 
 fn test(file: Option<&Path>, run: &TestRun) -> ExitCode {
+    let profile = match run.execution.profile() {
+        Ok(profile) => profile,
+        Err(error) => return fail(Format::of(run.json), error),
+    };
     let TestRun {
         tree_walk,
         nocapture,
@@ -1136,9 +1211,9 @@ fn test(file: Option<&Path>, run: &TestRun) -> ExitCode {
         );
     }
     let outcome = if tree_walk {
-        interp::run_tests(&analyzed.checked, &units, seed, filter)
+        interp::run_tests_with_profile(&analyzed.checked, &units, seed, filter, profile)
     } else {
-        wizc::vm::run_tests(&analyzed.checked, &units, seed, filter)
+        wizc::vm::run_tests_with_profile(&analyzed.checked, &units, seed, filter, profile)
     };
     let outcome = match outcome {
         Ok(outcome) => outcome,
@@ -1163,6 +1238,7 @@ fn test(file: Option<&Path>, run: &TestRun) -> ExitCode {
                     "passed": test.failure.is_none(),
                     "output": test.output,
                     "report": test.failure,
+                    "failure_detail": test.failure_detail.as_ref().map(interp::Panic::to_json),
                 })
             })
             .collect();

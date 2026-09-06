@@ -2,6 +2,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Write};
 
+use crate::execution::{ConfigurationError, ExecutionProfile};
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EffectEvent {
     pub index: u64,
@@ -40,6 +42,13 @@ pub struct Recording {
     pub seed: u64,
     pub decisions: Vec<usize>,
     pub effects: Vec<EffectEvent>,
+    profile: ExecutionProfile,
+}
+
+impl Recording {
+    pub fn profile(&self) -> ExecutionProfile {
+        self.profile
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +86,10 @@ pub enum ScheduleStrategy {
 }
 
 pub trait RuntimeDriver {
+    fn begin_execution(&mut self, _profile: ExecutionProfile) -> Result<(), ConfigurationError> {
+        Ok(())
+    }
+
     fn stdout(&mut self, text: &str) -> io::Result<()>;
     fn stderr(&mut self, text: &str) -> io::Result<()>;
     fn read_line(&mut self) -> io::Result<Option<String>>;
@@ -269,6 +282,8 @@ pub struct SimulationDriver {
     pub now_ms: i64,
     pub strategy: ScheduleStrategy,
     seed: u64,
+    profile: ExecutionProfile,
+    admission_refused: bool,
     entropy_rng: u64,
     schedule_rng: u64,
     trace: Vec<EffectEvent>,
@@ -287,6 +302,10 @@ pub struct SimulationDriver {
 
 impl SimulationDriver {
     pub fn new(seed: u64) -> Self {
+        Self::with_profile(seed, ExecutionProfile::default())
+    }
+
+    pub fn with_profile(seed: u64, profile: ExecutionProfile) -> Self {
         Self {
             args: Vec::new(),
             env: BTreeMap::new(),
@@ -298,6 +317,8 @@ impl SimulationDriver {
             now_ms: 0,
             strategy: ScheduleStrategy::Seeded,
             seed,
+            profile,
+            admission_refused: false,
             entropy_rng: seed ^ 0xA076_1D64_78BD_642F,
             schedule_rng: seed ^ 0xE703_7ED1_A0B4_28DB,
             trace: Vec::new(),
@@ -316,7 +337,7 @@ impl SimulationDriver {
     }
 
     pub fn replay(recording: Recording) -> Self {
-        let mut driver = Self::new(recording.seed);
+        let mut driver = Self::with_profile(recording.seed, recording.profile);
         driver.strategy = ScheduleStrategy::Replay(recording.decisions);
         driver.expected_effects = Some(recording.effects);
         driver
@@ -327,7 +348,12 @@ impl SimulationDriver {
             seed: self.seed,
             decisions: self.decisions.clone(),
             effects: self.trace.clone(),
+            profile: self.profile,
         }
+    }
+
+    pub fn profile(&self) -> ExecutionProfile {
+        self.profile
     }
 
     pub fn script_fault(&mut self, fault: ScriptedFault) {
@@ -437,6 +463,26 @@ impl SimulationDriver {
 }
 
 impl RuntimeDriver for SimulationDriver {
+    fn begin_execution(&mut self, profile: ExecutionProfile) -> Result<(), ConfigurationError> {
+        self.admission_refused = self.profile != profile;
+        if self.profile == profile {
+            return Ok(());
+        }
+        let configured = self.profile.max_call_depth();
+        let requested = profile.max_call_depth();
+        if self.expected_effects.is_some() || matches!(self.strategy, ScheduleStrategy::Replay(_)) {
+            Err(ConfigurationError::ReplayCallDepth {
+                recorded: configured,
+                requested,
+            })
+        } else {
+            Err(ConfigurationError::DriverCallDepth {
+                configured,
+                requested,
+            })
+        }
+    }
+
     fn stdout(&mut self, text: &str) -> io::Result<()> {
         let request = format!("stdout:{text:?}");
         let result = match self.fault(&request) {
@@ -640,6 +686,9 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn finish(&mut self) {
+        if self.admission_refused {
+            return;
+        }
         if self.divergence.is_some() {
             return;
         }
@@ -820,6 +869,87 @@ mod tests {
         let _ = changed.env_var("MODE");
         assert!(
             changed
+                .divergence()
+                .is_some_and(|message| message.contains("event 1"))
+        );
+    }
+
+    #[test]
+    fn default_simulation_profile_preserves_seeded_events_and_recording_identity() {
+        let mut default = SimulationDriver::new(42);
+        let mut explicit = SimulationDriver::with_profile(42, ExecutionProfile::default());
+        assert_eq!(default.profile().max_call_depth(), 65_536);
+        assert_eq!(default.recording().profile(), ExecutionProfile::default());
+        assert_eq!(default.entropy(), explicit.entropy());
+        assert_eq!(
+            default.choose_task(&[2, 7], 0),
+            explicit.choose_task(&[2, 7], 0)
+        );
+        assert_eq!(default.recording(), explicit.recording());
+    }
+
+    #[test]
+    fn an_observed_recording_cannot_be_restamped_by_execution_admission() {
+        let profile = crate::execution::ExecutionOptions { max_call_depth: 2 }
+            .validate()
+            .unwrap();
+        let changed = crate::execution::ExecutionOptions { max_call_depth: 1 }
+            .validate()
+            .unwrap();
+        let mut recorded = SimulationDriver::with_profile(7, profile);
+        recorded.stdout("before").unwrap();
+        let before = recorded.recording();
+        assert_eq!(before.profile(), profile);
+        assert_eq!(
+            recorded.begin_execution(changed),
+            Err(ConfigurationError::DriverCallDepth {
+                configured: 2,
+                requested: 1,
+            })
+        );
+        assert_eq!(recorded.recording(), before);
+        assert_eq!(recorded.stdout, "before");
+
+        let mut replay = SimulationDriver::replay(before.clone());
+        assert_eq!(replay.profile(), profile);
+        assert_eq!(
+            replay.begin_execution(changed),
+            Err(ConfigurationError::ReplayCallDepth {
+                recorded: 2,
+                requested: 1,
+            })
+        );
+        replay.finish();
+        assert!(replay.effect_trace().is_empty());
+        assert!(replay.decisions().is_empty());
+        assert!(replay.stdout.is_empty());
+        assert_eq!(replay.divergence(), None);
+        assert_eq!(replay.recording().profile(), profile);
+
+        replay.begin_execution(profile).unwrap();
+        replay.stdout("before").unwrap();
+        replay.finish();
+        assert_eq!(replay.divergence(), None);
+        assert_eq!(replay.recording(), before);
+    }
+
+    #[test]
+    fn an_admitted_replay_still_requires_every_recorded_event() {
+        let profile = crate::execution::ExecutionOptions { max_call_depth: 1 }
+            .validate()
+            .unwrap();
+        let mut recorded = SimulationDriver::with_profile(9, profile);
+        recorded.stdout("one").unwrap();
+        recorded.stdout("two").unwrap();
+        let mut replay = SimulationDriver::replay(recorded.recording());
+        assert!(replay.begin_execution(ExecutionProfile::default()).is_err());
+        replay.finish();
+        assert_eq!(replay.divergence(), None);
+        replay.begin_execution(profile).unwrap();
+        replay.stdout("one").unwrap();
+        replay.finish();
+        assert!(
+            replay
                 .divergence()
                 .is_some_and(|message| message.contains("event 1"))
         );

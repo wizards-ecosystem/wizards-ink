@@ -22,7 +22,7 @@ fn function_plans(
     walk.leave_block(flow, ast.expr(body).span, Some(body));
     let (diagnostics, plans) = walk.finish();
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    plans
+    (plans.0, plans.1)
 }
 
 #[test]
@@ -170,7 +170,7 @@ fn deep_branch_loop_and_closure_contexts_use_the_default_stack() {
         assert!(walk.blocks.is_empty());
         assert!(walk.loop_floors.is_empty());
         assert!(walk.break_states.is_empty());
-        let (diagnostics, (drops, unwind)) = walk.finish();
+        let (diagnostics, (drops, unwind, _)) = walk.finish();
         assert!(diagnostics.is_empty());
         assert!(drops.is_empty());
         assert!(unwind.is_empty());

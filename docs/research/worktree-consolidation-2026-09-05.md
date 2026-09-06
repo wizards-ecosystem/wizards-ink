@@ -78,3 +78,42 @@ retained archive verification remains available.
 The three isolated implementation commits named above still require reachable pushed
 history before their refs can be retired. This retention step removes no worktree and
 does not certify the final branch, PR or directory cleanup.
+
+## Subsequent G-027 runtime worktree
+
+The accepted-law checkpoint `03bca09aee95b72016fd1c1475e0625a6cf99fe7` is the base
+of `wizards-ink-g027-runtime`, branch `codex/g027-runtime`. This additional shared
+implementation checkout brings the observed registered total to **19 sibling worktrees
+plus the main directory: 20**. The earlier 16- and 19-directory inventories retain their
+original dates and populations.
+
+The [G-027 implementation record](guest-depth-runtime-2026-09-05.md) describes its active
+runtime, CLI, replay, native-continuation and acceptance work. Its uncommitted source and
+development evidence must remain available until the final source is independently
+reviewed, validated, integrated and retained. Scoped passing tests do not complete that
+handoff. This update removes no folder, merges no branch, retires no reference and changes
+none of the preservation obligations above.
+
+## Live inventory after the runtime controls
+
+A read-only inventory on 2026-09-05, with main still at `03bca09`, matches all
+19 sibling directories to Git's 20 registered worktrees. The active runtime
+checkout has the pending implementation. The other accepted source work is
+integrated or superseded, including the editor/Salsa and G-027 law work that was
+still pending in the original table. The detached pattern, probe-baseline and
+Core-sensitivity directories remain comparison evidence, with no final source
+merge to perform.
+
+Only the original Ty, pattern and probe branches have commits absent from main's
+ancestry: one each, at the three exact commit IDs above. Their accepted source
+already exists in main; history reconciliation must retain those original objects
+without restoring their older trees. Dirty entries in older directories include
+retained source overlays and evidence helpers, so a dirty count alone does not
+identify unfinished implementation.
+
+`target/g027-worktree-readback-2026-09-05/inventory.json` retains each path, branch,
+HEAD, ahead/behind counts and status at this observation. The main checkout's
+untracked `ecosystem_todo.md` is owner work and remains untouched. The final cleanup
+still requires verified runtime integration, durable retention of uncovered
+evidence, reachable pushed history, and a fresh local/remote ref and PR review.
+No folder or ref is removed by this inventory.

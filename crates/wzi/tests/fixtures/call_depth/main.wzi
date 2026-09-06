@@ -1,0 +1,18 @@
+fn leaf() uses io {
+    print("leaf")
+}
+
+fn main() uses io {
+    leaf()
+    leaf()
+}
+
+test "first" {
+    leaf()
+    leaf()
+}
+
+test "second" {
+    leaf()
+    leaf()
+}

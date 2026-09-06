@@ -41,16 +41,21 @@ An `if`/`else if`/`else` chain is one layout group: all single-expression branch
 inline only when the complete chain fits; otherwise every branch is multiline
 ([ADR-0108](../decisions/0108-a-conditional-has-one-layout.md)).
 
-## Accepted execution profile, pending G-027
+## Declared execution profile
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) specifies one
 host field, `max_call_depth: u32`, on explicit run/test/native entrypoints and
 `--max-call-depth N` on run, test, simulation/replay and REPL. It is a nonnegative decimal
 `u32`; invalid or unsupported settings are host configuration refusals before execution.
-Check, format and compile do not consume it. Existing convenience entrypoints will select
+Check, format and compile do not consume it. Existing convenience entrypoints select
 65,536, exactly like an explicit default. Every value from 0 through 65,536 must be
 supported; larger values may be supported, without clamping, environment overrides or
-backend-dependent defaults. **These interfaces are specified, not yet implemented.**
+backend-dependent defaults. The [G-027 implementation](../research/guest-depth-runtime-2026-09-05.md)
+supports exactly 0 through 65,536, with typed host profiles and the CLI option on current
+`run`, `test` and `repl` commands. Simulation/replay uses its host API; no simulation or
+replay CLI command is implemented. The independent reference and transition controls and
+combined Windows Rust gate pass; the runtime record scopes current validation. Platform
+qualification and final integration remain open.
 
 Each selected test is a fresh execution. A REPL entry charges one root while active;
 saved locals hold no permit between entries. Failure cannot resume a partially executed

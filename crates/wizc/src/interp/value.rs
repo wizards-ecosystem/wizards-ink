@@ -691,11 +691,7 @@ pub(crate) fn byte_slice_string(
     Ok(Value::str(&text[start..end]))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TaskKey {
-    pub(crate) slot: u32,
-    pub(crate) generation: u64,
-}
+pub use crate::execution::TaskKey;
 
 /// What a `Task<T>` handle holds. `Running` names one logical use of a
 /// scheduler slot; once the thread is done the slot is gone and the answer

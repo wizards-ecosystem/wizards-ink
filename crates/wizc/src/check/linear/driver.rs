@@ -38,7 +38,8 @@ pub(super) enum Frame {
     Drops(Span),
     Maybe(ExprId),
     Rejoin(HashMap<u32, Status>),
-    Arguments(Vec<ast::Arg>),
+    Arguments(ExprId, Vec<ast::Arg>),
+    PreCall(ExprId),
     Method {
         expr: ExprId,
         base: ExprId,
@@ -147,12 +148,17 @@ impl Walk<'_> {
                     Frame::Rejoin(self.state.clone()),
                 ]),
                 Frame::Rejoin(entry) => self.rejoin(entry),
-                Frame::Arguments(args) => {
+                Frame::PreCall(expr) => {
+                    self.pre_call_drops
+                        .insert(expr, self.live_drops(&HashSet::new()));
+                }
+                Frame::Arguments(expr, args) => {
                     for arg in args.iter().rev() {
                         if !arg.is_ref {
                             work.push(Frame::Consume(arg.value));
                         }
                     }
+                    work.push(Frame::PreCall(expr));
                     for arg in args.into_iter().rev() {
                         work.push(Frame::Expr(
                             arg.value,
@@ -175,7 +181,7 @@ impl Walk<'_> {
                     if optional {
                         work.push(Frame::Rejoin(self.state.clone()));
                     }
-                    work.push(Frame::Arguments(args));
+                    work.push(Frame::Arguments(expr, args));
                 }
                 Frame::IfThen {
                     then_branch,

@@ -1,0 +1,11 @@
+let base = 2 + 3
+
+fn leaf(value: Int = base) -> Int {
+    value
+}
+
+fn main() uses io {
+    let omitted = leaf()
+    let explicit = leaf(5)
+    print("{omitted + explicit}")
+}

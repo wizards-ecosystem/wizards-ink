@@ -42,7 +42,15 @@ pub(crate) fn optimize(program: &mut Program, unwinding: &[Vec<Reg>]) {
     let writebacks = &program.writebacks;
 
     for (index, body) in program.bodies.iter_mut().enumerate() {
-        let unwound: &[Reg] = unwinding.get(index).map_or(&[], Vec::as_slice);
+        let mut unwound = unwinding.get(index).cloned().unwrap_or_default();
+        unwound.extend(
+            body.pending_call_drops
+                .iter()
+                .flatten()
+                .flat_map(|plan| cleanups[*plan as usize].iter().map(|drop| drop.slot)),
+        );
+        unwound.sort_unstable();
+        unwound.dedup();
         let flows: Vec<Flow> = body
             .code
             .iter()
@@ -103,7 +111,7 @@ pub(crate) fn optimize(program: &mut Program, unwinding: &[Vec<Reg>]) {
         }
 
         borrow_projection_bases(body, paths, captures, cleanups, writebacks);
-        insert_releases(body, paths, captures, cleanups, writebacks, unwound);
+        insert_releases(body, paths, captures, cleanups, writebacks, &unwound);
     }
 }
 
@@ -275,13 +283,16 @@ fn insert_releases(
     let old_spans = std::mem::take(&mut body.spans);
     let old_resource_states = std::mem::take(&mut body.resource_states);
     let old_scalar_results = std::mem::take(&mut body.scalar_results);
+    let old_pending_call_drops = std::mem::take(&mut body.pending_call_drops);
     debug_assert_eq!(old_code.len(), old_spans.len());
     debug_assert_eq!(old_code.len(), old_resource_states.len());
     debug_assert_eq!(old_code.len(), old_scalar_results.len());
+    debug_assert_eq!(old_code.len(), old_pending_call_drops.len());
     body.code.reserve(end as usize);
     body.spans.reserve(end as usize);
     body.resource_states.reserve(end as usize);
     body.scalar_results.reserve(end as usize);
+    body.pending_call_drops.reserve(end as usize);
     for (pc, (op, span)) in old_code
         .iter()
         .copied()
@@ -292,11 +303,14 @@ fn insert_releases(
         body.spans.push(span);
         body.resource_states.push(old_resource_states[pc]);
         body.scalar_results.push(old_scalar_results[pc]);
+        body.pending_call_drops.push(old_pending_call_drops[pc]);
         for &reg in &after[pc] {
             body.code.push(Op::Release(reg));
             body.spans.push(span);
             body.resource_states.push(old_resource_states[pc]);
             body.scalar_results.push(None);
+            body.pending_call_drops
+                .push(old_pending_call_drops.get(pc + 1).copied().flatten());
         }
     }
     for pc in 0..old_code.len() {
@@ -304,27 +318,34 @@ fn insert_releases(
             continue;
         }
         let span = old_spans[pc];
-        for &reg in &target_edges[pc] {
-            body.code.push(Op::Release(reg));
-            body.spans.push(span);
-            body.resource_states.push(old_resource_states[pc]);
-            body.scalar_results.push(None);
-        }
         let target = match old_code[pc] {
             Op::JumpIfFalse(_, target)
             | Op::JumpIfTrue(_, target)
             | Op::JumpIfIntGe(_, _, target) => target,
             _ => unreachable!("only a conditional has a split target edge"),
         };
+        let pending = old_pending_call_drops
+            .get(target as usize)
+            .copied()
+            .flatten();
+        for &reg in &target_edges[pc] {
+            body.code.push(Op::Release(reg));
+            body.spans.push(span);
+            body.resource_states.push(old_resource_states[pc]);
+            body.scalar_results.push(None);
+            body.pending_call_drops.push(pending);
+        }
         body.code
             .push(Op::Jump(remap_target(target, &mapping, end)));
         body.spans.push(span);
         body.resource_states.push(old_resource_states[pc]);
         body.scalar_results.push(None);
+        body.pending_call_drops.push(pending);
     }
     debug_assert_eq!(body.code.len(), body.spans.len());
     debug_assert_eq!(body.code.len(), body.resource_states.len());
     debug_assert_eq!(body.code.len(), body.scalar_results.len());
+    debug_assert_eq!(body.code.len(), body.pending_call_drops.len());
     debug_assert_eq!(body.code.len(), end as usize);
 }
 
@@ -672,10 +693,13 @@ fn flow(
             if let Callee::Value(reg) = callee {
                 use_reg(reg);
             }
-            for reg in start..start + count {
-                use_reg(reg);
+            let writebacks = &writebacks[writeback as usize];
+            for param in 0..count {
+                if !writebacks.iter().any(|writeback| writeback.param == param) {
+                    use_reg(start + param);
+                }
             }
-            for writeback in &writebacks[writeback as usize] {
+            for writeback in writebacks {
                 if let Some(reg) = root_local(writeback.root) {
                     use_reg(reg);
                     def_reg(reg);
@@ -768,6 +792,7 @@ mod tests {
             result_scalar: None,
             resource_masks: vec![Vec::new()],
             resource_states: vec![0; code.len()],
+            pending_call_drops: vec![None; code.len()],
             reuse_capacity: code.len() as u32,
             cells: Vec::new(),
             spans: vec![Span::new(0, 0); code.len()],

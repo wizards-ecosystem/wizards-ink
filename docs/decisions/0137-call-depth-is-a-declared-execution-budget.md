@@ -13,10 +13,13 @@
   and [ADR-0130](0130-a-bug-kills-a-fault-domain-and-a-supervisor-reports-it.md) (FD-08 and
   child propagation, not supervision)
 
-**Implementation status:** accepted and specified; G-027 runtime integration and the
-fourteen independent small-budget acceptance cases are pending. The current compiler
-still implements its fixed 4,000-call panic policy and native representation guards.
-This record does not declare G-027, a Foundation baseline, or publication held.
+**Implementation status, 2026-09-05 follow-up:** the independent reference and transition
+controls and combined Windows Rust gate pass. Current implementation, validation and
+separate portable-depth evidence are recorded in the
+[runtime record](../research/guest-depth-runtime-2026-09-05.md); platform qualification
+and final integration remain open. Pending labels below belong to the accepted-law
+checkpoint. This status update changes no decision below and declares no G-027, Foundation
+or publication gate held.
 
 ## Problem
 

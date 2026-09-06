@@ -32,6 +32,11 @@ There is no current `add`, `audit`, package-install, native-output, component-ou
 Wasm-output command. The compiler itself is checked for a Wasm target in CI; that is not a
 Wasm backend.
 
+## Guest-call depth
+
+See [Declared execution profile](../tooling/#declared-execution-profile) for
+guest-call limits, configuration failures and typed reports.
+
 ## Common verification path
 
 ```sh

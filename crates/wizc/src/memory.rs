@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::api::{Location, Session};
 use crate::interp::ModuleUnit;
-use crate::vm::code::{Body, Callee, Op, Proj};
+use crate::vm::code::{Callee, Op, Proj};
 
 pub use crate::interp::heap::RuntimeCounters;
 
@@ -65,34 +65,38 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, crate::interp::Execut
         let Some(index) = session.index_of_module(body.module) else {
             continue;
         };
-        let decisions: Vec<Decision> = body
-            .code
-            .iter()
-            .zip(&body.spans)
-            .enumerate()
-            .filter_map(|(at, (op, span))| {
-                let (kind, path) = match op {
-                    Op::TakePlace(_, _, path) => ("threaded", *path),
-                    Op::WritePath(_, path, _)
-                    | Op::TakeWritePath(_, path, _)
-                    | Op::TupleWrite(_, path, _, _) => ("written", *path),
-                    _ => return None,
-                };
-                let hops = program.paths[path as usize]
+        let mut decisions = Vec::new();
+        let mut add = |kind, path: u32, span, callee| {
+            decisions.push(Decision {
+                kind,
+                place: session.text_of(index, span),
+                hops: program.paths[path as usize]
                     .iter()
                     .filter(|proj| !matches!(proj, Proj::Slice(..)))
-                    .count();
-                Some(Decision {
-                    kind,
-                    place: session.text_of(index, *span),
-                    hops,
-                    callee: (kind == "threaded")
-                        .then(|| callee_after(session, body, at))
-                        .flatten(),
-                    at: session.location_of(index, *span),
-                })
-            })
-            .collect();
+                    .count(),
+                callee,
+                at: session.location_of(index, span),
+            });
+        };
+        for (op, span) in body.code.iter().zip(&body.spans) {
+            match op {
+                Op::Call(_, callee, _, _, writebacks) => {
+                    let callee = match callee {
+                        Callee::Fn(id) => Some(world.fn_info(*id).name.clone()),
+                        Callee::Builtin(id) => Some(world.builtin(*id).name.to_string()),
+                        _ => None,
+                    };
+                    for writeback in &program.writebacks[*writebacks as usize] {
+                        add("threaded", writeback.path, writeback.span, callee.clone());
+                    }
+                }
+                Op::TakePlace(_, _, path) => add("threaded", *path, *span, None),
+                Op::WritePath(_, path, _)
+                | Op::TakeWritePath(_, path, _)
+                | Op::TupleWrite(_, path, _, _) => add("written", *path, *span, None),
+                _ => {}
+            }
+        }
         if decisions.is_empty() {
             continue;
         }
@@ -155,23 +159,6 @@ pub fn render(report: &[FnMemory]) -> String {
          available through `wizc::memory::runtime_counters`.\n",
     );
     text
-}
-
-/// What the call that a take was made for is calling.
-///
-/// A take is emitted immediately before its call, so the next `Call` in the
-/// code is the one it was made for.
-fn callee_after(session: &Session, body: &Body, from: usize) -> Option<String> {
-    let world = &session.checked.world;
-    body.code[from..]
-        .iter()
-        .find_map(|op| match op {
-            Op::Call(_, Callee::Fn(id), ..) => Some(world.fn_info(*id).name.clone()),
-            Op::Call(_, Callee::Builtin(id), ..) => Some(world.builtin(*id).name.to_string()),
-            Op::Call(..) => Some(String::new()),
-            _ => None,
-        })
-        .filter(|name| !name.is_empty())
 }
 
 fn short(at: &Location) -> String {

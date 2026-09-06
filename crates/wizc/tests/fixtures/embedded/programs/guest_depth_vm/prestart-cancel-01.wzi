@@ -1,0 +1,7 @@
+fn main() uses io {
+    let saved = [3, 4]
+    scope {
+        let _ = spawn print("{saved}")
+        panic("stop before child entry")
+    }
+}

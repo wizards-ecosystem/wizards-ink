@@ -10,6 +10,15 @@ pub(super) fn evaluate(interp: &mut Interp<'_>, frame: &mut Frame, expr: ExprId)
     result
 }
 
+pub(super) fn refuse(interp: &mut Interp<'_>, frame: &mut Frame, panic: Panic) -> Flow<Value> {
+    let placeholder = interp.const_frame(frame.module);
+    let root = std::mem::replace(frame, placeholder);
+    let (result, root) =
+        Machine::new(interp, root).run_action(Action::Signal(Signal::Panic(panic)));
+    *frame = root;
+    result
+}
+
 enum Action {
     Eval(ExprId),
     EvalBorrow(ExprId),
@@ -135,7 +144,7 @@ impl From<Drop> for OwnedDrop {
 }
 
 impl OwnedDrop {
-    fn parameters(count: u32) -> Vec<Self> {
+    pub(super) fn parameters(count: u32) -> Vec<Self> {
         (0..count)
             .rev()
             .map(|slot| Self {
@@ -187,6 +196,7 @@ struct Abandon {
     module: ModuleId,
     span: Span,
     after: AfterCleanup,
+    retire: Option<CallOwnership>,
 }
 
 enum AfterCleanup {
@@ -198,6 +208,7 @@ struct CallBoundary {
     writebacks: Vec<(usize, Place)>,
     module: ModuleId,
     span: Span,
+    ownership: CallOwnership,
 }
 
 enum Cont {
@@ -359,6 +370,7 @@ enum Cont {
     ArgValue(ResolvedCall),
     ArgPlace(ResolvedCall),
     DefaultFrame(ResolvedCall),
+    DefaultUnwind(ResolvedCall),
     Wrap {
         module: ModuleId,
         expr: ExprId,
@@ -384,7 +396,11 @@ impl<'i, 'a> Machine<'i, 'a> {
     }
 
     fn run(mut self, expr: ExprId) -> (Flow<Value>, Frame) {
-        let mut action = self.scoped_expr(expr);
+        let action = self.scoped_expr(expr);
+        self.run_action(action)
+    }
+
+    fn run_action(mut self, mut action: Action) -> (Flow<Value>, Frame) {
         let result = loop {
             action = match action {
                 Action::Eval(expr) => self.begin_expr(expr, true),
@@ -403,7 +419,7 @@ impl<'i, 'a> Machine<'i, 'a> {
                 },
                 Action::Signal(signal) => match self.unwind(signal) {
                     Ok(next) => next,
-                    Err(signal) => break Err(Box::new(signal)),
+                    Err(signal) => break Err(signal),
                 },
             };
         };
@@ -758,14 +774,14 @@ impl Machine<'_, '_> {
         }
     }
 
-    fn unwind(&mut self, mut signal: Signal) -> Result<Action, Signal> {
+    fn unwind(&mut self, mut signal: Signal) -> Flow<Action> {
         loop {
             let Some(cont) = self.conts.pop() else {
                 if matches!(signal, Signal::Panic(_)) {
                     self.conts.push(Cont::UnwindFrame(None));
                     return Ok(self.start_unwind_cleanup(signal));
                 }
-                return Err(signal);
+                return Err(Box::new(signal));
             };
             match cont {
                 Cont::LoopBody(state) => match &signal {
@@ -805,12 +821,13 @@ impl Machine<'_, '_> {
                         unreachable!("only a panic unwinds a frame")
                     };
                     let Some(boundary) = boundary else {
-                        return Err(signal);
+                        return Err(Box::new(signal));
                     };
                     self.frames.pop().expect("panicking frame");
                     self.interp.stack.pop().expect("panicking stack entry");
                     panic.unwind_module = boundary.module;
                     panic.unwind_span = boundary.span;
+                    boundary.ownership.retire(&mut self.interp.depth);
                 }
                 Cont::Abandon(mut state) => {
                     if let Signal::Panic(failure) = signal {
@@ -835,8 +852,42 @@ impl Machine<'_, '_> {
                         return Ok(self.next_abandon(state));
                     }
                 }
-                Cont::DefaultFrame(_) => {
+                Cont::DefaultFrame(state) => {
+                    self.conts.push(Cont::DefaultUnwind(state));
+                    return Ok(self.start_unwind_cleanup(signal));
+                }
+                Cont::DefaultUnwind(mut state) => {
                     self.frames.pop().expect("default frame");
+                    let module = self.module();
+                    let Signal::Panic(panic) = &mut signal else {
+                        unreachable!("a default expression can only fail with a panic")
+                    };
+                    panic.unwind_module = module;
+                    panic.unwind_span = state.span;
+                    let drops = self
+                        .interp
+                        .tables(module)
+                        .pre_call_drops
+                        .get(&state.expr)
+                        .into_iter()
+                        .flatten()
+                        .cloned()
+                        .map(OwnedDrop::from)
+                        .collect();
+                    self.frames.last_mut().expect("caller frame").entry_drops = Some(drops);
+                    let defaults = state
+                        .params
+                        .iter_mut()
+                        .zip(&state.res.args)
+                        .filter(|(_, source)| matches!(source, ArgSource::Default(_)))
+                        .map(|(value, _)| std::mem::replace(value, Value::unit()))
+                        .collect();
+                    return Ok(self.start_owned_values(
+                        defaults,
+                        module,
+                        state.span,
+                        AfterCleanup::Signal(signal),
+                    ));
                 }
                 _ => {}
             }
@@ -1303,6 +1354,10 @@ impl Machine<'_, '_> {
                 self.next_arg(state)
             }
             Cont::DefaultFrame(mut state) => {
+                let ArgSource::Default(default) = state.res.args[state.next_param - 1] else {
+                    unreachable!("a default continuation belongs to a default parameter")
+                };
+                self.forget_expr(default);
                 self.frames.pop().expect("default frame");
                 state.params.push(value);
                 self.next_param(state)
@@ -1312,7 +1367,9 @@ impl Machine<'_, '_> {
             }
             Cont::Call(call) => self.finish_call(call, value),
             Cont::Abandon(state) => self.next_abandon(state),
-            Cont::UnwindFrame(_) => unreachable!("frame unwind received a value"),
+            Cont::UnwindFrame(_) | Cont::DefaultUnwind(_) => {
+                unreachable!("frame unwind received a value")
+            }
             Cont::AssignPlace { .. }
             | Cont::TupleAssignPlace { .. }
             | Cont::ReceiverPlace(_)
@@ -1554,6 +1611,7 @@ impl Machine<'_, '_> {
             module,
             span,
             after,
+            retire: None,
         })
     }
 
@@ -1572,6 +1630,7 @@ impl Machine<'_, '_> {
             module,
             span,
             after,
+            retire: None,
         })
     }
 
@@ -1593,6 +1652,7 @@ impl Machine<'_, '_> {
             module,
             span,
             after: AfterCleanup::Signal(signal),
+            retire: None,
         })
     }
 
@@ -1640,6 +1700,7 @@ impl Machine<'_, '_> {
             module,
             span: panic.unwind_span,
             after: AfterCleanup::Signal(signal),
+            retire: None,
         })
     }
 
@@ -1671,6 +1732,9 @@ impl Machine<'_, '_> {
                         span,
                         CallAdmission::Cleanup,
                     );
+                }
+                if let Some(ownership) = state.retire {
+                    ownership.retire(&mut self.interp.depth);
                 }
                 return match state.after {
                     AfterCleanup::Signal(signal) => Action::Signal(signal),
@@ -1937,15 +2001,11 @@ impl Machine<'_, '_> {
                     }
                 }
                 ArgSource::Default(default) => {
-                    let (module, bounds_key) = match state.res.target {
-                        CallTarget::Fn(id) => {
-                            let info = self.interp.world().fn_info(id);
-                            (info.module, Some(info.body))
-                        }
-                        _ => (self.module(), None),
+                    let module = match state.res.target {
+                        CallTarget::Fn(id) => self.interp.world().fn_info(id).module,
+                        _ => unreachable!("only named functions have default parameters"),
                     };
-                    let mut frame = self.interp.const_frame(module);
-                    frame.bounds_key = bounds_key;
+                    let frame = self.interp.new_frame(module, default);
                     self.frames.push(frame);
                     self.conts.push(Cont::DefaultFrame(state));
                     return Action::Eval(default);
@@ -1961,8 +2021,8 @@ impl Machine<'_, '_> {
         {
             self.forget_expr(receiver);
         }
-        for (index, arg) in state.args.iter().enumerate() {
-            if state.given_values[index].is_some() {
+        for arg in &state.args {
+            if !arg.is_ref {
                 self.forget_expr(arg.value);
             }
         }
@@ -2104,28 +2164,34 @@ impl Machine<'_, '_> {
         admission: CallAdmission,
     ) -> Action {
         let info = self.interp.world().fn_info(id);
-        let (module, body, name, patterns) = (
+        let (module, body, callee, patterns) = (
             info.module,
             info.body,
-            info.name.clone(),
+            CallableIdentity {
+                module: info.module,
+                span: info.span,
+                name: info.name.clone(),
+            },
             info.params
                 .iter()
                 .map(|param| param.pattern)
                 .collect::<Vec<_>>(),
         );
         self.interp.stack.push(StackEntry {
-            name,
+            name: callee.name.clone(),
             module: caller_module,
             span,
         });
-        let over_depth =
-            admission == CallAdmission::Guest && self.interp.stack.len() > MAX_CALL_DEPTH;
         let params = args.len();
         let mut frame = self.interp.new_frame(module, body);
         for (index, value) in args.into_iter().enumerate() {
             self.interp.write_slot(&mut frame, index as u32, value);
         }
-        if over_depth {
+        let (ownership, refusal) = match self.interp.depth.enter(admission) {
+            Ok(ownership) => (ownership, None),
+            Err(refusal) => (CallOwnership::Refused, Some(refusal)),
+        };
+        if refusal.is_some() {
             frame.entry_drops = Some(OwnedDrop::parameters(params as u32));
         } else {
             for (index, pattern) in patterns.into_iter().enumerate() {
@@ -2138,17 +2204,25 @@ impl Machine<'_, '_> {
             writebacks,
             module: caller_module,
             span,
+            ownership,
         }));
-        if over_depth {
-            let mut signal = *self
-                .interp
-                .panic_at(caller_module, span, "call depth limit reached");
-            let Signal::Panic(panic) = &mut signal else {
-                unreachable!("call depth is a panic")
-            };
+        if let Some(refusal) = refusal {
+            let mut panic = Panic::resource_limit(
+                refusal.at(
+                    TaskKey::ROOT,
+                    FailureSite::Source {
+                        module: caller_module,
+                        span,
+                    },
+                    callee,
+                ),
+                caller_module,
+                span,
+                self.interp.stack.clone(),
+            );
             panic.unwind_module = module;
             panic.unwind_span = self.interp.ast(module).expr(body).span;
-            return Action::Signal(signal);
+            return Action::Signal(Signal::Panic(panic));
         }
         self.scoped_expr(body)
     }
@@ -2165,7 +2239,6 @@ impl Machine<'_, '_> {
             module: caller_module,
             span,
         });
-        let over_depth = self.interp.stack.len() > MAX_CALL_DEPTH;
         let expr = self.interp.ast(closure.module).closure_expr(closure.site);
         let mut frame = self.interp.new_frame(closure.module, expr);
         frame.captures = closure.captures.clone();
@@ -2178,7 +2251,11 @@ impl Machine<'_, '_> {
         else {
             unreachable!("closure value points at a closure expression")
         };
-        if over_depth {
+        let (ownership, refusal) = match self.interp.depth.enter(CallAdmission::Guest) {
+            Ok(ownership) => (ownership, None),
+            Err(refusal) => (CallOwnership::Refused, Some(refusal)),
+        };
+        if refusal.is_some() {
             frame.entry_drops = Some(OwnedDrop::parameters(param_count));
         } else {
             for (index, param) in params.into_iter().enumerate() {
@@ -2192,17 +2269,29 @@ impl Machine<'_, '_> {
             writebacks: Vec::new(),
             module: caller_module,
             span,
+            ownership,
         }));
-        if over_depth {
-            let mut signal = *self
-                .interp
-                .panic_at(caller_module, span, "call depth limit reached");
-            let Signal::Panic(panic) = &mut signal else {
-                unreachable!("call depth is a panic")
-            };
+        if let Some(refusal) = refusal {
+            let mut panic = Panic::resource_limit(
+                refusal.at(
+                    TaskKey::ROOT,
+                    FailureSite::Source {
+                        module: caller_module,
+                        span,
+                    },
+                    CallableIdentity {
+                        module: closure.module,
+                        span: self.interp.ast(closure.module).expr(expr).span,
+                        name: "fn(..)".to_string(),
+                    },
+                ),
+                caller_module,
+                span,
+                self.interp.stack.clone(),
+            );
             panic.unwind_module = closure.module;
             panic.unwind_span = self.interp.ast(closure.module).expr(body).span;
-            return Action::Signal(signal);
+            return Action::Signal(Signal::Panic(panic));
         }
         self.scoped_expr(body)
     }
@@ -2222,15 +2311,19 @@ impl Machine<'_, '_> {
             if let Err((signal, final_value)) = self.write_place(&place, final_value) {
                 let mut owned = vec![final_value];
                 owned.extend(finals.map(|(_, value)| value));
-                return self.start_failed_values(
-                    owned,
-                    Some(value),
-                    call.module,
-                    call.span,
-                    *signal,
-                );
+                return self.next_abandon(Abandon {
+                    drops: Vec::new(),
+                    next: 0,
+                    leaves: cleanup_values(owned, self.interp.world()),
+                    tail: cleanup_plan(value, self.interp.world(), &[]),
+                    module: call.module,
+                    span: call.span,
+                    after: AfterCleanup::Signal(*signal),
+                    retire: Some(call.ownership),
+                });
             }
         }
+        call.ownership.retire(&mut self.interp.depth);
         Action::Value(value)
     }
 }

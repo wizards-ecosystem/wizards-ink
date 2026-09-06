@@ -24,10 +24,12 @@ proof track needs.
 
 **Accepted extension, 2026-09-05:**
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) specifies
-declared guest-call depth and resource-limit transitions in Core. G-027 runtime integration
-and its independent small-budget oracle are pending. The historical relation gate and
-existing arithmetic/inout conformance do not establish those transitions; the index records
-the missing coverage explicitly. No Foundation milestone or new proof is declared here.
+declared guest-call depth and resource-limit transitions in Core. The
+[runtime record](../research/guest-depth-runtime-2026-09-05.md) records passing independent
+reference and transition controls and the combined Windows Rust gate. Platform qualification
+and final integration remain open. The historical relation gate and existing arithmetic/inout
+conformance do not establish those transitions; the new evidence has its own bounded scope.
+No Foundation milestone or new proof is declared here.
 
 ## Evidence classes
 
@@ -59,7 +61,8 @@ proved it for Wizzy.
 ## Wizzy Core
 
 **[formal/core.md](../formal/core.md).** The pre-extension relation gate is held. It covers
-the following shipped behavior plus the explicitly pending ADR-0137 budget amendment:
+the following behavior; the ADR-0137 budget amendment has separate scoped conformance
+evidence above, with platform qualification and final integration still open:
 
 - values, `let`/`var`, blocks, nominal data, generics, patterns, and derived operations;
 - by-value and `inout` parameters, second-class places, exclusivity, and COW values;

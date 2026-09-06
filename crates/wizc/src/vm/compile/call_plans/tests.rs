@@ -1,0 +1,139 @@
+use super::*;
+
+#[test]
+fn defaults_and_named_arguments_keep_source_acquisition_order() {
+    let source = include_str!(
+        "../../../../tests/fixtures/embedded/programs/guest_depth_calls/metadata-defaults-01.wzi"
+    );
+    let modules = crate::project::with_prelude(vec![crate::project::analyze_source(
+        "main",
+        "main.wzi",
+        source.into(),
+    )]);
+    let checked = crate::project::check_modules(&modules, 0);
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let tables = &checked.module_tables()[0];
+    let (expr, target) = tables
+        .call_res
+        .iter()
+        .find_map(|(&expr, call)| {
+            let CallTarget::Fn(id) = call.target else {
+                return None;
+            };
+            (checked.world.fn_info(id).name == "take").then_some((expr, id))
+        })
+        .expect("checked named call");
+    let ExprKind::Call { args, .. } = &modules[0].ast().expr(expr).kind else {
+        panic!("direct call")
+    };
+    let before = &tables.pre_call_drops[&expr];
+    assert_eq!(before.len(), 3);
+    assert_eq!(before[0].slot, tables.linear_temps[&args[1].value]);
+    assert_eq!(before[1].slot, tables.linear_temps[&args[0].value]);
+    let outer = before[2].slot;
+    let post = &tables.unwind_drops[&modules[0].ast().expr(expr).span];
+    assert_eq!(
+        post.iter().map(|drop| drop.slot).collect::<Vec<_>>(),
+        [outer]
+    );
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = compile(&checked, &units).expect("structurally verified bytecode");
+    let body = program
+        .bodies
+        .iter()
+        .find(|body| body.name == "main")
+        .unwrap();
+    let (call_pc, start) = body
+        .code
+        .iter()
+        .enumerate()
+        .find_map(|(pc, op)| match op {
+            Op::Call(_, Callee::Fn(id), start, 4, _) if *id == target => Some((pc, *start)),
+            _ => None,
+        })
+        .unwrap();
+    let slots = |pc: usize| {
+        program.cleanups[body.pending_call_drops[pc].expect("pending owner plan") as usize]
+            .iter()
+            .map(|drop| drop.slot)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        slots(call_pc),
+        [start + 3, start + 2, start, start + 1, outer]
+    );
+    let defaults: Vec<_> = body
+        .code
+        .iter()
+        .enumerate()
+        .filter_map(|(pc, op)| match op {
+            Op::CallDefault(dst, default) => Some((pc, *dst, *default)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(defaults.len(), 2);
+    assert_eq!(slots(defaults[0].0), [start, start + 1, outer]);
+    assert_eq!(slots(defaults[1].0), [start + 2, start, start + 1, outer]);
+    for (_, _, default) in defaults {
+        let body = program.body(default);
+        assert_eq!(body.params, 0);
+        assert!(body.registers > 0);
+    }
+    for param in &checked.world.fn_info(target).params[2..] {
+        let default = param.default.unwrap();
+        let layout = &tables.bodies[&default];
+        assert!(!tables.closures.contains_key(&default));
+        assert!(layout.slots > 0);
+        assert_eq!(
+            layout.param_bounds,
+            tables.bodies[&checked.world.fn_info(target).body].param_bounds
+        );
+        assert!(tables.linear_temps[&default] < layout.slots);
+    }
+}
+
+#[test]
+fn inout_arguments_stay_in_their_source_places_until_call() {
+    let source = include_str!(
+        "../../../../tests/fixtures/embedded/programs/guest_depth_tree/transferred-01.wzi"
+    );
+    let modules = crate::project::with_prelude(vec![crate::project::analyze_source(
+        "main",
+        "main.wzi",
+        source.into(),
+    )]);
+    let checked = crate::project::check_modules(&modules, 0);
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = compile(&checked, &units).unwrap();
+    let body = program
+        .bodies
+        .iter()
+        .find(|body| body.name == "main")
+        .unwrap();
+    assert!(!body.code.iter().any(|op| matches!(op, Op::TakePlace(..))));
+    let (pc, start, writeback) = body
+        .code
+        .iter()
+        .enumerate()
+        .find_map(|(pc, op)| match op {
+            Op::Call(_, Callee::Fn(id), start, 2, table)
+                if checked.world.fn_info(*id).name == "take" =>
+            {
+                Some((pc, *start, *table))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let writebacks = &program.writebacks[writeback as usize];
+    assert_eq!(writebacks.len(), 1);
+    let Root::Local(borrowed) = writebacks[0].root else {
+        panic!("local owner")
+    };
+    assert_eq!(writebacks[0].param, 1);
+    let plan = &program.cleanups[body.pending_call_drops[pc].unwrap() as usize];
+    assert_eq!(plan.len(), 3);
+    assert_eq!(plan[0].slot, start);
+    assert_eq!(plan[1].slot, borrowed);
+    assert!(!plan.iter().any(|drop| drop.slot == start + 1));
+}

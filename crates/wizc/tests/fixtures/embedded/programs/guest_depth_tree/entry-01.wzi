@@ -1,0 +1,11 @@
+fn main() uses io {
+    print("body")
+}
+
+test "first entry" {
+    print("first")
+}
+
+test "second entry" {
+    print("second")
+}

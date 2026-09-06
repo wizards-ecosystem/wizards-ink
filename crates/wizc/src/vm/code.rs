@@ -327,6 +327,8 @@ pub struct Body {
     pub resource_masks: Vec<Vec<bool>>,
     /// Resource-mask index for each instruction.
     pub resource_states: Vec<u32>,
+    /// Pre-instruction caller cleanup during argument seating and defaults.
+    pub pending_call_drops: Vec<Option<u32>>,
     /// Maximum dead heap cells this activation may retain for same-frame reuse.
     pub reuse_capacity: u32,
     /// Slots that a non-escaping closure shares, so they live in cells.

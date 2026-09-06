@@ -10,6 +10,7 @@
 //! source order, then defaults in parameter order. Two backends that disagree
 //! about order would disagree about output.
 
+mod call_plans;
 mod calls;
 mod expr;
 mod loops;
@@ -141,6 +142,11 @@ fn compile_validated(
                 .flatten()
                 .map(|drop| drop.slot)
                 .collect();
+            slots.extend(body.pending_call_drops.iter().flatten().flat_map(|index| {
+                compiler.program.cleanups[*index as usize]
+                    .iter()
+                    .map(|drop| drop.slot)
+            }));
             slots.sort_unstable();
             slots.dedup();
             slots
@@ -229,6 +235,7 @@ struct FrameBuilder {
     resources: Vec<bool>,
     resource_masks: HashMap<Vec<bool>, u32>,
     resource_states: Vec<u32>,
+    pending_call_drops: Vec<Option<u32>>,
     loops: Vec<LoopCtx>,
     scopes: u32,
 }
@@ -268,6 +275,7 @@ impl<'a> Compiler<'a> {
             result_scalar: None,
             resource_masks: Vec::new(),
             resource_states: Vec::new(),
+            pending_call_drops: Vec::new(),
             reuse_capacity: 0,
             cells: Vec::new(),
             code: Vec::new(),
@@ -461,6 +469,7 @@ impl<'a> Compiler<'a> {
         frame.code.push(op);
         frame.spans.push(span);
         frame.resource_states.push(state);
+        frame.pending_call_drops.push(None);
         frame.scalar_results.push(scalar_result);
         frame.code.len() - 1
     }
@@ -756,6 +765,7 @@ impl<'a> Compiler<'a> {
                 .unwrap_or_default(),
             resource_masks: HashMap::new(),
             resource_states: Vec::new(),
+            pending_call_drops: Vec::new(),
             loops: Vec::new(),
             scopes: 0,
             param_bounds,
@@ -799,6 +809,7 @@ impl<'a> Compiler<'a> {
             target.resource_masks[state as usize] = resources;
         }
         target.resource_states = frame.resource_states;
+        target.pending_call_drops = frame.pending_call_drops;
         target.reuse_capacity = frame.code.len() as u32;
         target.cells = cells;
         target.code = frame.code;

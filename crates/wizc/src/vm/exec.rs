@@ -6,14 +6,16 @@
 //! will work without any assembly ([docs/design/concurrency.md]).
 
 use std::cell::RefCell;
-#[cfg(not(target_family = "wasm"))]
-use std::collections::HashMap;
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::rc::Rc;
 
 use crate::ast::BinOp;
 use crate::check::types::{ConstId, FnId, ModuleId};
 use crate::check::{Checked, world};
+use crate::execution::{
+    CallDepth, CallOwnership, CallableIdentity, DepthRefusal, ExecutionProfile, FailureCause,
+    FailureSite,
+};
 use crate::interp::builtins::{Host, RetainMask};
 use crate::interp::heap::{self, FrameContext, TaskContext};
 use crate::interp::value::{
@@ -35,6 +37,9 @@ const DEFERRED_DROP_BUDGET: usize = 256;
 
 const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
 
+#[cfg(test)]
+mod depth_tests;
+
 fn chan_of(handle: &Value) -> Heap<RefCell<ChanState>> {
     match handle {
         Value::Chan(state) => state.clone(),
@@ -49,6 +54,15 @@ type Trap<T> = Result<T, Box<Panic>>;
 struct Site {
     module: ModuleId,
     span: Span,
+}
+
+impl From<Site> for FailureSite {
+    fn from(site: Site) -> Self {
+        Self::Source {
+            module: site.module,
+            span: site.span,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -138,6 +152,7 @@ pub(crate) struct MainState {
 
 struct Frame {
     heap: FrameContext,
+    ownership: CallOwnership,
     body: BodyId,
     base: usize,
     pc: usize,
@@ -156,8 +171,9 @@ struct Frame {
     persistent_slots: Option<usize>,
     cleanup: Option<Cleanup>,
     deferred: Option<Box<Panic>>,
-    /// Complete parameters owned by a rejected call, newest first.
-    entry_drops: Option<Vec<CleanupDrop>>,
+    /// Raw parameter window owned until the first instruction begins.
+    entry_params: Option<usize>,
+    pending_call: Option<PendingCall>,
     call_site: Site,
     #[cfg(not(target_family = "wasm"))]
     native: Option<crate::native::NativeState>,
@@ -165,6 +181,11 @@ struct Frame {
     native_resident: bool,
     #[cfg(not(target_family = "wasm"))]
     native_suppressed_pc: Option<usize>,
+}
+
+struct PendingCall {
+    drops: u32,
+    taken: Vec<Reg>,
 }
 
 struct Cleanup {
@@ -183,7 +204,11 @@ struct WriteFailure {
 
 enum CleanupAfter {
     Instruction,
-    Delivery { dst: Reg, value: Option<Value> },
+    Delivery {
+        dst: Reg,
+        value: Option<Value>,
+        ownership: CallOwnership,
+    },
 }
 
 struct Unwind {
@@ -309,6 +334,8 @@ enum TaskExit {
 
 struct Task {
     key: TaskKey,
+    depth: CallDepth,
+    entry: Option<CallOwnership>,
     heap: Option<TaskContext>,
     state: TaskState,
     /// The scope that waits for it. `main` is the one task without one.
@@ -325,6 +352,12 @@ struct Task {
     handle: SchedulerTaskHandle,
     cancelling: bool,
     global_cancel: bool,
+}
+
+struct PreparedTask {
+    key: TaskKey,
+    depth: CallDepth,
+    ownership: CallOwnership,
 }
 
 enum SchedulerTaskHandle {
@@ -418,8 +451,6 @@ pub struct Vm<'a> {
     global_suppressed: Vec<Panic>,
     #[cfg(not(target_family = "wasm"))]
     native: Option<&'a crate::native::NativeProgram>,
-    #[cfg(not(target_family = "wasm"))]
-    native_task_states: HashMap<BodyId, crate::native::NativeState>,
 }
 
 impl Drop for Vm<'_> {
@@ -442,16 +473,29 @@ impl<'a> Vm<'a> {
         checked: &'a Checked,
         driver: &'a mut dyn crate::runtime::RuntimeDriver,
     ) -> Result<Self, crate::interp::ExecutionError> {
-        if !program.belongs_to(checked) {
-            return Err(crate::interp::ExecutionError::ProgramMismatch);
-        }
-        Ok(Self::new_validated(program, checked, driver))
+        Self::new_with_profile(program, checked, driver, ExecutionProfile::default())
     }
 
-    pub(crate) fn new_validated(
+    pub fn new_with_profile(
         program: &'a Program,
         checked: &'a Checked,
         driver: &'a mut dyn crate::runtime::RuntimeDriver,
+        profile: ExecutionProfile,
+    ) -> Result<Self, crate::interp::ExecutionError> {
+        if !program.belongs_to(checked) {
+            return Err(crate::interp::ExecutionError::ProgramMismatch);
+        }
+        driver.begin_execution(profile)?;
+        Ok(Self::new_validated_with_profile(
+            program, checked, driver, profile,
+        ))
+    }
+
+    fn new_validated_with_profile(
+        program: &'a Program,
+        checked: &'a Checked,
+        driver: &'a mut dyn crate::runtime::RuntimeDriver,
+        profile: ExecutionProfile,
     ) -> Self {
         let root_heap = TaskContext::new(true);
         Vm {
@@ -463,6 +507,8 @@ impl<'a> Vm<'a> {
             frames: Vec::new(),
             regs: Vec::new(),
             tasks: vec![Some(Task {
+                depth: CallDepth::new(profile),
+                entry: None,
                 key: TaskKey {
                     slot: 0,
                     generation: 0,
@@ -503,8 +549,6 @@ impl<'a> Vm<'a> {
             global_suppressed: Vec::new(),
             #[cfg(not(target_family = "wasm"))]
             native: None,
-            #[cfg(not(target_family = "wasm"))]
-            native_task_states: HashMap::new(),
         }
     }
 
@@ -515,10 +559,27 @@ impl<'a> Vm<'a> {
         driver: &'a mut dyn crate::runtime::RuntimeDriver,
         native: &'a crate::native::NativeProgram,
     ) -> Result<Self, crate::interp::ExecutionError> {
+        Self::new_native_with_profile(
+            program,
+            checked,
+            driver,
+            native,
+            ExecutionProfile::default(),
+        )
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn new_native_with_profile(
+        program: &'a Program,
+        checked: &'a Checked,
+        driver: &'a mut dyn crate::runtime::RuntimeDriver,
+        native: &'a crate::native::NativeProgram,
+        profile: ExecutionProfile,
+    ) -> Result<Self, crate::interp::ExecutionError> {
         if !native.belongs_to(program) {
             return Err(crate::interp::ExecutionError::ProgramMismatch);
         }
-        let mut vm = Self::new(program, checked, driver)?;
+        let mut vm = Self::new_with_profile(program, checked, driver, profile)?;
         vm.native = Some(native);
         Ok(vm)
     }
@@ -566,6 +627,20 @@ impl<'a> Vm<'a> {
         );
         Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
 
+        let ownership = match self
+            .task_mut(self.current)
+            .depth
+            .enter(CallAdmission::Guest)
+        {
+            Ok(ownership) => ownership,
+            Err(refusal) => {
+                let failure =
+                    self.depth_failure(refusal, self.current_key(), body, FailureSite::HostEntry);
+                Rc::make_mut(&mut self.stack).pop();
+                return Err(failure);
+            }
+        };
+        self.fuel = self.fuel.saturating_sub(1);
         self.regs = state
             .slots
             .iter()
@@ -599,6 +674,7 @@ impl<'a> Vm<'a> {
         }
         self.frames.push(Frame {
             heap: FrameContext::new(self.program.body(body).reuse_capacity as usize),
+            ownership,
             body,
             base: 0,
             pc: from,
@@ -612,7 +688,8 @@ impl<'a> Vm<'a> {
             cells,
             cleanup: None,
             deferred: None,
-            entry_drops: None,
+            entry_params: None,
+            pending_call: None,
             call_site: Site { module, span },
             #[cfg(not(target_family = "wasm"))]
             native: None,
@@ -636,9 +713,9 @@ impl<'a> Vm<'a> {
         let name = format!("test \"{}\"", info.name);
         let body = self.program.tests[index];
         Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
-        self.run_root(body, Vec::new())?;
+        let result = self.run_root(body, Vec::new());
         Rc::make_mut(&mut self.stack).pop();
-        Ok(())
+        result.map(|_| ())
     }
 
     // ---- frames ----
@@ -665,9 +742,34 @@ impl<'a> Vm<'a> {
         site: Site,
         admission: CallAdmission,
     ) -> Trap<()> {
-        let over_depth = admission == CallAdmission::Guest
-            && self.stack.len() > crate::interp::eval::MAX_CALL_DEPTH;
-        let param_count = args.len();
+        let failure_site = if ret.caller_base == usize::MAX {
+            FailureSite::HostEntry
+        } else {
+            site.into()
+        };
+        let (ownership, refusal) = match self.task_mut(self.current).depth.enter(admission) {
+            Ok(ownership) => (ownership, None),
+            Err(refusal) => (CallOwnership::Refused, Some(refusal)),
+        };
+        if refusal.is_none() {
+            self.fuel = self.fuel.saturating_sub(1);
+        }
+        self.push_owned_frame(body, args, captures, ret, site, ownership);
+        if let Some(refusal) = refusal {
+            return Err(self.depth_failure(refusal, self.current_key(), body, failure_site));
+        }
+        Ok(())
+    }
+
+    fn push_owned_frame(
+        &mut self,
+        body: BodyId,
+        args: Vec<Slot>,
+        captures: Vec<Capture>,
+        ret: Ret,
+        site: Site,
+        ownership: CallOwnership,
+    ) {
         let Ret {
             dst,
             caller_base,
@@ -675,9 +777,9 @@ impl<'a> Vm<'a> {
             named,
             cache_const,
         } = ret;
-        self.fuel = self.fuel.saturating_sub(1);
         let info = self.program.body(body);
         let base = self.regs.len();
+        let entry_params = Some(args.len());
         let cells: HashSet<u32> = info.cells.iter().copied().collect();
         for _ in 0..info.registers {
             self.regs.push(Slot::Uninit);
@@ -687,6 +789,7 @@ impl<'a> Vm<'a> {
         }
         self.frames.push(Frame {
             heap: FrameContext::new(info.reuse_capacity as usize),
+            ownership,
             body,
             base,
             pc: 0,
@@ -700,7 +803,8 @@ impl<'a> Vm<'a> {
             persistent_slots: None,
             cleanup: None,
             deferred: None,
-            entry_drops: None,
+            entry_params,
+            pending_call: None,
             call_site: site,
             #[cfg(not(target_family = "wasm"))]
             native: None,
@@ -724,19 +828,34 @@ impl<'a> Vm<'a> {
                 self.regs[base + index as usize] = slot;
             }
         }
-        if over_depth {
-            self.frames.last_mut().expect("rejected frame").entry_drops =
-                Some(parameter_drops(&self.regs[base..base + param_count]));
-            let mut panic = self.raise_boxed(
-                site.module,
-                site.span,
-                "call depth limit reached".to_string(),
-            );
-            panic.unwind_module = info.module;
-            panic.unwind_span = info.span;
-            return Err(panic);
-        }
-        Ok(())
+    }
+
+    fn depth_failure(
+        &self,
+        refusal: DepthRefusal,
+        task: TaskKey,
+        body: BodyId,
+        site: FailureSite,
+    ) -> Box<Panic> {
+        let info = self.program.body(body);
+        let cause = refusal.at(
+            task,
+            site,
+            CallableIdentity {
+                module: info.module,
+                span: info.span,
+                name: info.name.clone(),
+            },
+        );
+        let (module, span) = match site {
+            FailureSite::Source { module, span } => (module, span),
+            FailureSite::HostEntry => (info.module, info.span),
+        };
+        let mut failure = self.raise_boxed(module, span, cause.to_string());
+        failure.cause = FailureCause::ResourceLimit(cause);
+        failure.unwind_module = info.module;
+        failure.unwind_span = info.span;
+        failure
     }
 
     fn write_slot(&mut self, base: usize, slot: u32, value: Value) {
@@ -1063,7 +1182,7 @@ impl<'a> Vm<'a> {
             info.params as usize,
             "the root frame takes exactly the parameters its body declares"
         );
-        self.push_frame(
+        let entry = self.push_frame(
             body,
             args,
             Vec::new(),
@@ -1076,7 +1195,10 @@ impl<'a> Vm<'a> {
             },
             Site { module, span },
             CallAdmission::Guest,
-        )?;
+        );
+        if let Err(failure) = entry {
+            self.begin_unwind(failure);
+        }
         self.run_scheduled(Site { module, span })
     }
 
@@ -1104,7 +1226,9 @@ impl<'a> Vm<'a> {
                         module: panic.module,
                         span: panic.span,
                     };
-                    if panic.termination.is_some() && self.termination_owner == Some(self.current) {
+                    if panic.cause.termination().is_some()
+                        && self.termination_owner == Some(self.current)
+                    {
                         self.start_global_exit(panic);
                         if let Some(panic) = self.root_failure.take() {
                             return Err(panic);
@@ -1178,12 +1302,15 @@ impl<'a> Vm<'a> {
 
     fn unwind_frames(&mut self) {
         while !self.frames.is_empty() {
-            self.pop_frame();
+            let frame = self.pop_frame();
+            frame
+                .ownership
+                .retire(&mut self.task_mut(self.current).depth);
         }
     }
 
     fn begin_unwind(&mut self, panic: Box<Panic>) {
-        if panic.termination.is_some() && !self.terminating {
+        if panic.cause.termination().is_some() && !self.terminating {
             self.terminating = true;
             self.termination_owner = Some(self.current);
             self.cancel_machine(self.current);
@@ -1212,20 +1339,7 @@ impl<'a> Vm<'a> {
             }
             None => (panic, 0, UnwindResume::Escape),
         };
-        let cursor = match self
-            .frames
-            .last_mut()
-            .and_then(|frame| frame.entry_drops.take())
-        {
-            Some(drops) => FrameUnwind {
-                site,
-                drops,
-                next: 0,
-                leaves: VecDeque::new(),
-                arg: 0,
-            },
-            None => self.unwind_cursor(site),
-        };
+        let cursor = self.entry_unwind_cursor(site);
         self.unwind = Some(Unwind {
             primary,
             contexts: vec![UnwindContext {
@@ -1238,26 +1352,63 @@ impl<'a> Vm<'a> {
         });
     }
 
-    fn unwind_cursor(&self, site: Site) -> FrameUnwind {
-        let drops = self
-            .checked
-            .tables(site.module)
-            .unwind_drops
-            .get(&site.span)
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|drop| CleanupDrop {
-                slot: drop.slot,
-                moved: drop.moved,
-            })
-            .collect();
+    fn unwind_cursor(&mut self, site: Site) -> FrameUnwind {
+        let pending = self
+            .frames
+            .last_mut()
+            .and_then(|frame| frame.pending_call.take());
+        let drops = match pending {
+            Some(pending) => pending
+                .taken
+                .into_iter()
+                .rev()
+                .map(|slot| CleanupDrop {
+                    slot,
+                    moved: Vec::new(),
+                })
+                .chain(
+                    self.program.cleanups[pending.drops as usize]
+                        .iter()
+                        .cloned(),
+                )
+                .collect(),
+            None => self
+                .checked
+                .tables(site.module)
+                .unwind_drops
+                .get(&site.span)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|drop| CleanupDrop {
+                    slot: drop.slot,
+                    moved: drop.moved,
+                })
+                .collect(),
+        };
         FrameUnwind {
             site,
             drops,
             next: 0,
             leaves: VecDeque::new(),
             arg: 0,
+        }
+    }
+
+    fn entry_unwind_cursor(&mut self, site: Site) -> FrameUnwind {
+        match self
+            .frames
+            .last_mut()
+            .and_then(|frame| frame.entry_params.take().map(|count| (frame.base, count)))
+        {
+            Some((base, count)) => FrameUnwind {
+                site,
+                drops: parameter_drops(&self.regs[base..base + count]),
+                next: 0,
+                leaves: VecDeque::new(),
+                arg: 0,
+            },
+            None => self.unwind_cursor(site),
         }
     }
 
@@ -1272,7 +1423,7 @@ impl<'a> Vm<'a> {
             .primary
             .suppressed
             .push(failure);
-        let cursor = self.unwind_cursor(site);
+        let cursor = self.entry_unwind_cursor(site);
         let unwind = self.unwind.as_mut().expect("active unwind");
         unwind.contexts.push(UnwindContext {
             target_depth,
@@ -1393,6 +1544,9 @@ impl<'a> Vm<'a> {
                 (context.target_depth, context.resume)
             };
             let frame = self.pop_frame();
+            frame
+                .ownership
+                .retire(&mut self.task_mut(self.current).depth);
             if self.frames.len() > target_depth {
                 let cursor = self.unwind_cursor(frame.call_site);
                 self.unwind
@@ -1488,6 +1642,9 @@ impl<'a> Vm<'a> {
             .take()
             .expect("active frame cleanup");
         if let Some(panic) = self.frames[index].deferred.take() {
+            if let CleanupAfter::Delivery { ownership, .. } = cleanup.after {
+                ownership.retire(&mut self.task_mut(self.current).depth);
+            }
             return Err(panic);
         }
         match cleanup.after {
@@ -1495,9 +1652,11 @@ impl<'a> Vm<'a> {
             CleanupAfter::Delivery {
                 dst,
                 value: Some(value),
+                ownership,
             } => {
                 let base = self.frames[index].base;
                 self.set_reg(base, dst, value);
+                ownership.retire(&mut self.task_mut(self.current).depth);
                 Ok(None)
             }
             CleanupAfter::Delivery { value: None, .. } => {
@@ -1529,6 +1688,17 @@ impl<'a> Vm<'a> {
         let info = self.program.body(body);
         let span = info.spans.get(pc).copied().unwrap_or(info.span);
         let module = info.module;
+        let delivering = self.frames[index]
+            .cleanup
+            .as_ref()
+            .is_some_and(|cleanup| matches!(&cleanup.after, CleanupAfter::Delivery { .. }));
+        if !delivering {
+            self.frames[index].pending_call =
+                info.pending_call_drops[pc].map(|drops| PendingCall {
+                    drops,
+                    taken: Vec::new(),
+                });
+        }
         if self.fuel == 0 {
             self.fuel = FUEL;
             // The scheduler's turn, and the point where a scope that lost a
@@ -1541,27 +1711,24 @@ impl<'a> Vm<'a> {
                 return Ok(None);
             }
         }
-        if self.frames[index]
-            .cleanup
-            .as_ref()
-            .is_some_and(|cleanup| matches!(&cleanup.after, CleanupAfter::Delivery { .. }))
-        {
+        if delivering {
             return self.drive_frame_cleanup(index);
         }
         #[cfg(not(target_family = "wasm"))]
         if let Some(native) = self.native {
+            if self.frames[index].native_resident {
+                self.frames[index].pending_call = None;
+                return self.step_native(index);
+            }
             let suppressed = self.frames[index].native_suppressed_pc.take() == Some(pc);
             let supported = native.supports_region(body, pc);
-            if self.frames[index].native_resident && !supported {
-                self.export_native(index);
-            }
             if supported && !suppressed {
-                if !self.frames[index].native_resident {
-                    self.import_native(index);
-                }
+                self.frames[index].pending_call = None;
+                self.import_native(index);
                 return self.step_native(index);
             }
         }
+        self.frames[index].entry_params = None;
         let op = info.code[pc];
         self.frames[index].pc += 1;
 
@@ -1629,11 +1796,7 @@ impl<'a> Vm<'a> {
                     self.set_reg(base, dst, value.clone());
                 } else {
                     let body = self.program.consts[id.0 as usize];
-                    let info = self.program.body(body);
-                    let site = Site {
-                        module: info.module,
-                        span: info.span,
-                    };
+                    let site = Site { module, span };
                     self.push_frame(
                         body,
                         Vec::new(),
@@ -1646,7 +1809,7 @@ impl<'a> Vm<'a> {
                             cache_const: Some(id),
                         },
                         site,
-                        CallAdmission::Guest,
+                        CallAdmission::Synthetic,
                     )?;
                 }
             }
@@ -1906,6 +2069,7 @@ impl<'a> Vm<'a> {
                     displaced,
                     Some(Value::Map(Heap::new(map))),
                     None,
+                    CallOwnership::Synthetic,
                 );
             }
             Op::Closure(dst, body, captures) => {
@@ -2027,6 +2191,24 @@ impl<'a> Vm<'a> {
             }
 
             Op::Call(dst, callee, start, argc, writebacks) => {
+                for writeback in &self.program.writebacks[writebacks as usize] {
+                    let Writeback {
+                        param,
+                        root,
+                        path,
+                        span,
+                    } = *writeback;
+                    let mut target = self.take_root(index, root);
+                    let projs = self.program.paths[path as usize].clone();
+                    let taken =
+                        self.take_projected(&mut target, &projs, base, Site { module, span });
+                    self.write_root(root, target);
+                    self.set_reg(base, start + param, taken?);
+                    if let Some(pending) = &mut self.frames[index].pending_call {
+                        pending.taken.push(start + param);
+                    }
+                }
+                self.frames[index].pending_call = None;
                 return self.call(
                     index,
                     base,
@@ -2042,8 +2224,6 @@ impl<'a> Vm<'a> {
                 );
             }
             Op::CallDefault(dst, body) => {
-                let info = self.program.body(body);
-                let (module, span) = (info.module, info.span);
                 self.push_frame(
                     body,
                     Vec::new(),
@@ -2056,7 +2236,7 @@ impl<'a> Vm<'a> {
                         cache_const: None,
                     },
                     Site { module, span },
-                    CallAdmission::Guest,
+                    CallAdmission::Synthetic,
                 )?;
             }
 
@@ -2183,36 +2363,57 @@ impl<'a> Vm<'a> {
         let mut state = self.frames[index]
             .native
             .take()
-            .expect("a native frame has resumable state");
-        let (chunk, fuel) = self
-            .native
-            .expect("a native frame requires a native program")
-            .run_chunk(&mut state, self.fuel)
+            .expect("a native continuation");
+        let native = self.native.expect("a native program");
+        let key = self.current_key();
+        let fuel = self.fuel;
+        let (chunk, fuel) = native
+            .run_chunk(
+                &mut state,
+                &mut self.task_mut(self.current).depth,
+                key,
+                fuel,
+            )
             .expect("native eligibility and saved state agree");
         self.fuel = fuel;
-        if let Err(panic) = self.flush_native_tasks(&mut state) {
-            let frame = &mut self.frames[index];
-            frame.pc = state.pc() as usize;
-            frame.native = Some(state);
-            frame.native_resident = true;
-            return Err(panic);
-        }
         match chunk {
+            NativeChunk::Spawn { dst, src } => {
+                let Some(spawn) = state.take_spawn(dst, src) else {
+                    self.frames[index].native = Some(state);
+                    let active = self.export_native(index);
+                    self.frames[active].native_suppressed_pc = Some(self.frames[active].pc);
+                    return Ok(None);
+                };
+                let caller = self.program.body(spawn.caller_body);
+                let site = Site {
+                    module: caller.module,
+                    span: caller.spans[spawn.pc as usize],
+                };
+                let prepared = match self.prepare_task(spawn.body, site) {
+                    Ok(prepared) => prepared,
+                    Err(mut failure) => {
+                        self.frames[index].native = Some(state);
+                        self.export_native(index);
+                        failure.stack = self.stack.as_ref().clone();
+                        return Err(failure);
+                    }
+                };
+                let handle = state.publish_spawn(spawn.dst);
+                state.resume_spawn(spawn.pc + 1);
+                self.frames[index].native = Some(state);
+                self.export_native(index);
+                self.register_native_task(prepared, spawn.body, spawn.captures, handle, site);
+                Ok(None)
+            }
             NativeChunk::Yielded => {
-                let frame = &mut self.frames[index];
-                frame.pc = state.pc() as usize;
-                frame.native = Some(state);
-                frame.native_resident = true;
+                self.frames[index].native = Some(state);
+                self.export_native(index);
                 Ok(None)
             }
             NativeChunk::VmFallback => {
-                let pc = state.pc() as usize;
-                let frame = &mut self.frames[index];
-                frame.pc = pc;
-                frame.native = Some(state);
-                frame.native_resident = true;
-                self.export_native(index);
-                self.frames[index].native_suppressed_pc = Some(pc);
+                self.frames[index].native = Some(state);
+                let active = self.export_native(index);
+                self.frames[active].native_suppressed_pc = Some(self.frames[active].pc);
                 Ok(None)
             }
             NativeChunk::Returned(value) => {
@@ -2222,47 +2423,47 @@ impl<'a> Vm<'a> {
                     NativeValue::Bool(value) => Value::Bool(value),
                     NativeValue::Unit => Value::Unit,
                 };
-                let frame = &mut self.frames[index];
-                frame.pc = state.pc() as usize;
-                frame.native = Some(state);
-                frame.native_resident = true;
-                self.export_native(index);
+                self.frames[index].native = Some(state);
+                let active = self.export_native(index);
+                assert_eq!(
+                    active, index,
+                    "nested native calls retire before the root returns"
+                );
                 Ok(Some(self.finish_frame(value)?))
             }
             NativeChunk::Trapped(trap) => {
-                let stack_depth = self.stack.len();
-                for frame in state.take_trap_frames() {
-                    let callee = self.program.body(frame.body);
-                    let caller = self.program.body(frame.caller);
-                    Rc::make_mut(&mut self.stack).push(StackEntry {
-                        name: callee.name.clone(),
-                        module: caller.module,
-                        span: caller.spans[frame.call_pc as usize],
-                    });
-                }
+                self.frames[index].native = Some(state);
+                self.export_native(index);
                 let body = self.program.body(trap.body);
-                let panic = self.raise_boxed(
+                Err(self.raise_boxed(
                     body.module,
                     body.spans[trap.pc as usize],
                     trap.kind.message().to_string(),
+                ))
+            }
+            NativeChunk::ResourceLimit(cause) => {
+                self.frames[index].native = Some(state);
+                let active = self.export_native(index);
+                let frame = &self.frames[active];
+                let info = self.program.body(frame.body);
+                assert!(
+                    frame.entry_params.is_some(),
+                    "an unstarted callee owns its parameters"
                 );
-                Rc::make_mut(&mut self.stack).truncate(stack_depth);
-                Err(panic)
+                let site = match cause.site {
+                    FailureSite::Source { module, span } => Site { module, span },
+                    FailureSite::HostEntry => Site {
+                        module: info.module,
+                        span: info.span,
+                    },
+                };
+                let mut failure = self.raise_boxed(site.module, site.span, cause.to_string());
+                failure.unwind_module = info.module;
+                failure.unwind_span = info.span;
+                failure.cause = FailureCause::ResourceLimit(cause);
+                Err(failure)
             }
         }
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    fn flush_native_tasks(&mut self, state: &mut crate::native::NativeState) -> Trap<()> {
-        let body = self.program.body(state.root_body());
-        for task in state.take_pending_tasks() {
-            let site = Site {
-                module: body.module,
-                span: body.spans[task.pc as usize],
-            };
-            self.register_native_task(task.body, task.captures, task.handle, site)?;
-        }
-        Ok(())
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -2364,62 +2565,125 @@ impl<'a> Vm<'a> {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    fn export_native(&mut self, index: usize) {
-        let (body, base, pc) = {
-            let frame = &self.frames[index];
-            (frame.body, frame.base, frame.pc)
-        };
-        let body_info = self.program.body(body);
-        let registers = body_info.registers as usize;
-        self.regs.resize_with(base + registers, || Slot::Uninit);
-        let borrow_owners: Vec<_> = {
-            let state = self.frames[index]
-                .native
-                .as_ref()
-                .expect("resident native registers have state");
-            (0..registers)
-                .map(|reg| {
-                    state
-                        .borrowed(reg as Reg)
-                        .then(|| state.borrow_owner(reg as Reg))
-                        .flatten()
-                })
-                .collect()
-        };
-        for reg in 0..registers {
-            let reg = reg as Reg;
-            if body_info.holds_resource(pc, reg) {
-                continue;
-            }
-            let state = self.frames[index]
-                .native
-                .as_mut()
-                .expect("resident native registers have state");
-            if state.opaque(reg) {
-                continue;
-            }
-            self.regs[base + reg as usize] = if state.borrowed(reg) {
-                Slot::Borrowed(
-                    base + borrow_owners[reg as usize].expect("a native borrow keeps its owner")
-                        as usize,
-                )
-            } else if state.owned(reg) {
-                Slot::Native(
-                    state
-                        .take_native_object(reg)
-                        .expect("a native object register owns its arena value"),
-                )
+    fn export_native(&mut self, index: usize) -> usize {
+        use crate::native::{NativeSlot, NativeValue};
+
+        assert_eq!(
+            index + 1,
+            self.frames.len(),
+            "the native owner is the active VM frame"
+        );
+        let state = self.frames[index]
+            .native
+            .take()
+            .expect("a native continuation");
+        let continuation = state.into_continuation();
+        let mut next_base = self.frames[index].base;
+        let bases: Vec<_> = continuation
+            .frames
+            .iter()
+            .map(|frame| {
+                let base = next_base;
+                next_base += self.program.body(frame.body).registers as usize;
+                base
+            })
+            .collect();
+        for (offset, frame) in continuation.frames.into_iter().enumerate() {
+            let at = index + offset;
+            if offset == 0 {
+                assert_eq!(
+                    frame.body, self.frames[index].body,
+                    "handoff preserves the root body"
+                );
+                assert!(frame.ownership.is_none() && frame.caller.is_none());
             } else {
-                match state.read(reg) {
-                    Some(crate::native::NativeValue::Int(value)) => Slot::Int(value),
-                    Some(crate::native::NativeValue::Float(value)) => Slot::Float(value),
-                    Some(crate::native::NativeValue::Bool(value)) => Slot::Bool(value),
-                    Some(crate::native::NativeValue::Unit) => Slot::Unit,
-                    None => Slot::Uninit,
-                }
-            };
+                let caller = frame
+                    .caller
+                    .expect("a nested continuation retains its caller");
+                let parent = &self.frames[at - 1];
+                assert_eq!(parent.body, caller.body);
+                assert_eq!(parent.pc, caller.pc as usize);
+                let caller_info = self.program.body(caller.body);
+                assert!(
+                    matches!(caller_info.code[caller.call_pc as usize],
+                    Op::Call(dst, Callee::Fn(_), start, count, 0)
+                    if dst == caller.dst && start == caller.arg_start && count == caller.arg_count),
+                    "handoff retains the original call delivery"
+                );
+                let site = Site {
+                    module: caller_info.module,
+                    span: caller_info.spans[caller.call_pc as usize],
+                };
+                let callee = self.program.body(frame.body);
+                Rc::make_mut(&mut self.stack).push(StackEntry {
+                    name: callee.name.clone(),
+                    module: site.module,
+                    span: site.span,
+                });
+                let ret = Ret {
+                    dst: caller.dst,
+                    caller_base: parent.base,
+                    writebacks: 0,
+                    named: true,
+                    cache_const: None,
+                };
+                self.push_owned_frame(
+                    frame.body,
+                    Vec::new(),
+                    Vec::new(),
+                    ret,
+                    site,
+                    frame
+                        .ownership
+                        .expect("a nested continuation owns its admission"),
+                );
+            }
+            let base = self.frames[at].base;
+            assert_eq!(base, bases[offset]);
+            assert_eq!(
+                frame.slots.len(),
+                self.program.body(frame.body).registers as usize
+            );
+            for (reg, slot) in frame.slots.into_iter().enumerate() {
+                let value = match slot {
+                    NativeSlot::Opaque => {
+                        assert_eq!(offset, 0, "opaque values retain their original VM owner");
+                        continue;
+                    }
+                    NativeSlot::Uninit => Slot::Uninit,
+                    NativeSlot::Scalar(NativeValue::Int(value)) => Slot::Int(value),
+                    NativeSlot::Scalar(NativeValue::Float(value)) => Slot::Float(value),
+                    NativeSlot::Scalar(NativeValue::Bool(value)) => Slot::Bool(value),
+                    NativeSlot::Scalar(NativeValue::Unit) => Slot::Unit,
+                    NativeSlot::Owned(value) => Slot::Native(value),
+                    NativeSlot::Borrowed { frame, reg } => {
+                        Slot::Borrowed(bases[frame] + reg as usize)
+                    }
+                };
+                self.regs[base + reg] = value;
+            }
+            self.frames[at].pc = frame.pc as usize;
+            self.frames[at].native_resident = false;
+            if frame.pc != 0 {
+                self.frames[at].entry_params = None;
+            } else if offset != 0 {
+                let params = self.program.body(frame.body).params as usize;
+                self.frames[at].entry_params = Some(params);
+            }
         }
-        self.frames[index].native_resident = false;
+        let active = self.frames.last_mut().expect("an exported continuation");
+        active.pending_call = self
+            .program
+            .body(active.body)
+            .pending_call_drops
+            .get(active.pc)
+            .copied()
+            .flatten()
+            .map(|drops| PendingCall {
+                drops,
+                taken: Vec::new(),
+            });
+        self.frames.len() - 1
     }
 
     /// Pops the returning frame, copies inout parameters back, and hands the
@@ -2443,12 +2707,16 @@ impl<'a> Vm<'a> {
             .into_iter()
             .map(|w| (w.root, w.path, w.span, self.take_cleanup_reg(base, w.param)))
             .collect();
-        self.pop_frame();
+        let retired = self.pop_frame();
         if let Some(id) = cache_const {
             self.consts[id.0 as usize] = Some(self.slot_value(&value));
         }
         if caller_base == usize::MAX {
-            return Ok(self.materialize(value));
+            let value = self.materialize(value);
+            retired
+                .ownership
+                .retire(&mut self.task_mut(self.current).depth);
+            return Ok(value);
         }
         let mut finals = finals.into_iter();
         while let Some((root, path, at, final_value)) = finals.next() {
@@ -2480,12 +2748,16 @@ impl<'a> Vm<'a> {
                     owned,
                     Some(pending),
                     Some(failure.panic),
+                    retired.ownership,
                 )?;
                 debug_assert!(cleanup.is_none(), "a failed delivery has no value");
                 return Ok(Value::Unit);
             }
         }
         self.set_slot(caller_base, dst, value);
+        retired
+            .ownership
+            .retire(&mut self.task_mut(self.current).depth);
         Ok(Value::Unit)
     }
 
@@ -3154,6 +3426,7 @@ impl<'a> Vm<'a> {
             owned.into_iter().map(|owned| owned.value).collect(),
             value,
             primary,
+            CallOwnership::Synthetic,
         )
     }
 
@@ -3163,6 +3436,7 @@ impl<'a> Vm<'a> {
         owned: Vec<Value>,
         mut value: Option<Value>,
         mut primary: Option<Box<Panic>>,
+        ownership: CallOwnership,
     ) -> Trap<Option<Value>> {
         let mut leaves = cleanup_values(owned, &self.checked.world);
         if primary.is_some()
@@ -3172,6 +3446,7 @@ impl<'a> Vm<'a> {
         }
         if leaves.is_empty() {
             if let Some(panic) = primary {
+                ownership.retire(&mut self.task_mut(self.current).depth);
                 return Err(panic);
             }
             self.set_reg(
@@ -3179,6 +3454,7 @@ impl<'a> Vm<'a> {
                 target.dst,
                 value.expect("a successful builtin has a value"),
             );
+            ownership.retire(&mut self.task_mut(self.current).depth);
             return Ok(None);
         }
         let shield_depth = self.task(self.current).open.len();
@@ -3191,6 +3467,7 @@ impl<'a> Vm<'a> {
             after: CleanupAfter::Delivery {
                 dst: target.dst,
                 value,
+                ownership,
             },
         });
         self.frames[target.frame].deferred = primary.take();
@@ -3217,14 +3494,6 @@ impl<'a> Vm<'a> {
             Callee::Fn(id) => {
                 let body = self.program.fns[id.0 as usize];
                 let name = self.checked.world.fn_info(id).name.clone();
-                #[cfg(not(target_family = "wasm"))]
-                if admission == CallAdmission::Guest
-                    && writebacks == 0
-                    && self.native.is_some_and(|native| native.supports(body))
-                {
-                    let args = self.collect_slots(base, start, count);
-                    return self.call_native(body, args, dst, base, site, name);
-                }
                 let args = self.collect_slots(base, start, count);
                 Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
                 self.push_frame_slots(
@@ -3307,78 +3576,6 @@ impl<'a> Vm<'a> {
                 Ok(None)
             }
         }
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    fn call_native(
-        &mut self,
-        body: BodyId,
-        args: Vec<Slot>,
-        dst: Reg,
-        base: usize,
-        site: Site,
-        name: String,
-    ) -> Trap<Option<Value>> {
-        use crate::native::NativeValue;
-
-        let args: Vec<_> = args
-            .into_iter()
-            .map(|slot| match self.materialize(slot) {
-                Value::Int(value) => NativeValue::Int(value),
-                Value::Float(value) => NativeValue::Float(value),
-                Value::Bool(value) => NativeValue::Bool(value),
-                Value::Unit => NativeValue::Unit,
-                value => unreachable!("a native scalar parameter received {value:?}"),
-            })
-            .collect();
-        if self.stack.len() >= crate::interp::eval::MAX_CALL_DEPTH {
-            Rc::make_mut(&mut self.stack).push(StackEntry {
-                name,
-                module: site.module,
-                span: site.span,
-            });
-            let panic = self.raise_boxed(
-                site.module,
-                site.span,
-                "call depth limit reached".to_string(),
-            );
-            Rc::make_mut(&mut self.stack).pop();
-            return Err(panic);
-        }
-        let state = self
-            .native
-            .expect("native call requires a native program")
-            .start(body, &args)
-            .expect("native eligibility and checked arguments agree");
-        self.fuel = self.fuel.saturating_sub(1);
-        Rc::make_mut(&mut self.stack).push(StackEntry {
-            name,
-            module: site.module,
-            span: site.span,
-        });
-        let info = self.program.body(body);
-        self.frames.push(Frame {
-            heap: FrameContext::new(info.reuse_capacity as usize),
-            body,
-            base: self.regs.len(),
-            pc: state.pc() as usize,
-            dst,
-            caller_base: base,
-            captures: Vec::new(),
-            cells: HashSet::new(),
-            writebacks: 0,
-            named: true,
-            cache_const: None,
-            persistent_slots: None,
-            cleanup: None,
-            deferred: None,
-            entry_drops: None,
-            call_site: site,
-            native: Some(state),
-            native_resident: true,
-            native_suppressed_pc: None,
-        });
-        Ok(None)
     }
 
     /// Calls whatever a function value turns out to be. `Some(value)` means it
@@ -3597,12 +3794,8 @@ impl<'a> Vm<'a> {
         self.schedule(site)
     }
 
-    #[cfg_attr(target_family = "wasm", allow(clippy::never_loop))]
     fn schedule(&mut self, site: Site) -> Trap<()> {
-        loop {
-            if self.ready.is_empty() {
-                break;
-            }
+        if !self.ready.is_empty() {
             let choice = self
                 .driver
                 .choose_queued_task(&self.ready, self.schedule_event);
@@ -3626,53 +3819,33 @@ impl<'a> Vm<'a> {
                         .activate();
                     self.stack = pending.stack;
                     self.fuel = FUEL;
-                    self.enter_task(pending.body, pending.captures, pending.site)?;
+                    self.enter_task(pending.body, pending.captures, pending.site);
                 }
                 #[cfg(not(target_family = "wasm"))]
                 TaskState::ReadyNative(pending) => {
-                    if let Some(heap) = &self.task(id).heap {
-                        heap.activate();
-                    }
+                    self.task(id)
+                        .heap
+                        .as_ref()
+                        .expect("a task has a heap context")
+                        .activate();
                     self.stack = pending.stack;
                     self.fuel = FUEL;
                     let native = self
                         .native
                         .expect("a native task requires a native program");
-                    if !cancelling && native.supports_closure(pending.body, &pending.captures) {
-                        let mut state = self
-                            .native_task_states
-                            .remove(&pending.body)
-                            .unwrap_or_else(|| {
-                                native
-                                    .start_closure_state(pending.body)
-                                    .expect("a supported native closure has state")
-                            });
-                        let outcome = native
-                            .run_closure_state(&mut state, pending.captures)
-                            .expect("native closure eligibility and execution agree");
-                        self.native_task_states.insert(pending.body, state);
-                        match outcome {
-                            crate::native::NativeOutcome::Returned(value) => {
-                                let value = match value {
-                                    crate::native::NativeValue::Int(value) => Value::Int(value),
-                                    crate::native::NativeValue::Float(value) => Value::Float(value),
-                                    crate::native::NativeValue::Bool(value) => Value::Bool(value),
-                                    crate::native::NativeValue::Unit => Value::Unit,
-                                };
-                                self.complete_task(value);
-                                continue;
-                            }
-                            crate::native::NativeOutcome::Trapped(trap) => {
-                                let body = self.program.body(trap.body);
-                                let panic = self.raise_boxed(
-                                    body.module,
-                                    body.spans[trap.pc as usize],
-                                    trap.kind.message().to_string(),
-                                );
-                                return self.fail_task(panic);
-                            }
-                        }
-                    }
+                    let state = if !cancelling
+                        && native.supports_closure(pending.body, &pending.captures)
+                    {
+                        Some(
+                            native
+                                .start_closure(pending.body, pending.captures.clone())
+                                .expect(
+                                    "native closure eligibility and capture initialization agree",
+                                ),
+                        )
+                    } else {
+                        None
+                    };
                     let captures = pending
                         .captures
                         .into_iter()
@@ -3685,7 +3858,16 @@ impl<'a> Vm<'a> {
                             })
                         })
                         .collect();
-                    self.enter_task(pending.body, captures, pending.site)?;
+                    self.enter_task(pending.body, captures, pending.site);
+                    if let Some(state) = state {
+                        let frame = self.frames.last_mut().expect("the admitted child root");
+                        frame.pc = state.pc() as usize;
+                        if frame.pc != 0 {
+                            frame.entry_params = None;
+                        }
+                        frame.native = Some(state);
+                        frame.native_resident = true;
+                    }
                 }
                 _ => unreachable!("the ready queue contains only ready tasks"),
             }
@@ -3791,68 +3973,42 @@ impl<'a> Vm<'a> {
         handle: Heap<RefCell<TaskResult>>,
         site: Site,
     ) -> Trap<()> {
+        let prepared = self.prepare_task(body, site)?;
         let state = TaskState::ReadyStart(PendingTask {
             body,
             captures,
             site,
             stack: self.stack.clone(),
         });
-        self.register_task_state(state, SchedulerTaskHandle::Heap(handle), site, true)
+        self.register_task_state(prepared, state, SchedulerTaskHandle::Heap(handle));
+        Ok(())
     }
 
     #[cfg(not(target_family = "wasm"))]
     fn register_native_task(
         &mut self,
+        prepared: PreparedTask,
         body: BodyId,
         captures: Vec<crate::native::NativeValue>,
         handle: crate::native::NativePendingHandle,
         site: Site,
-    ) -> Trap<()> {
+    ) {
         let state = TaskState::ReadyNative(PendingNativeTask {
             body,
             captures,
             site,
             stack: self.stack.clone(),
         });
-        let needs_heap = !self
-            .native
-            .expect("a native task requires a native program")
-            .supports_closure(
-                body,
-                match &state {
-                    TaskState::ReadyNative(pending) => &pending.captures,
-                    _ => unreachable!(),
-                },
-            );
         let handle = match handle {
             crate::native::NativePendingHandle::Heap(handle) => SchedulerTaskHandle::Heap(handle),
             crate::native::NativePendingHandle::Compact(handle) => {
                 SchedulerTaskHandle::Compact(handle)
             }
         };
-        self.register_task_state(state, handle, site, needs_heap)
+        self.register_task_state(prepared, state, handle);
     }
 
-    fn register_task_state(
-        &mut self,
-        state: TaskState,
-        handle: SchedulerTaskHandle,
-        site: Site,
-        needs_heap: bool,
-    ) -> Trap<()> {
-        if self.stack.len() > crate::interp::eval::MAX_CALL_DEPTH {
-            return Err(self.raise_boxed(
-                site.module,
-                site.span,
-                "call depth limit reached".to_string(),
-            ));
-        }
-        let parent = self.current;
-        let scope = *self
-            .task(parent)
-            .open
-            .last()
-            .expect("the checker requires an enclosing scope");
+    fn prepare_task(&mut self, body: BodyId, site: Site) -> Trap<PreparedTask> {
         let (id, generation) = match self.free_tasks.pop_first() {
             Some(id) => {
                 let generation = self.task_generations[id]
@@ -3872,10 +4028,47 @@ impl<'a> Vm<'a> {
             slot: u32::try_from(id).expect("the scheduler supports at most u32::MAX task slots"),
             generation,
         };
+        let mut depth = CallDepth::new(self.task(self.current).depth.profile());
+        match depth.admit() {
+            Ok(permit) => Ok(PreparedTask {
+                key,
+                depth,
+                ownership: CallOwnership::Guest(permit),
+            }),
+            Err(refusal) => {
+                self.free_tasks.insert(id);
+                let mut failure = self.depth_failure(refusal, key, body, site.into());
+                failure.unwind_module = site.module;
+                failure.unwind_span = site.span;
+                Err(failure)
+            }
+        }
+    }
+
+    fn register_task_state(
+        &mut self,
+        prepared: PreparedTask,
+        state: TaskState,
+        handle: SchedulerTaskHandle,
+    ) {
+        let PreparedTask {
+            key,
+            depth,
+            ownership,
+        } = prepared;
+        let id = key.slot as usize;
+        let parent = self.current;
+        let scope = *self
+            .task(parent)
+            .open
+            .last()
+            .expect("the checker requires an enclosing scope");
         handle.set_running(key);
         self.tasks[id] = Some(Task {
             key,
-            heap: needs_heap.then(|| TaskContext::new(false)),
+            depth,
+            entry: Some(ownership),
+            heap: Some(TaskContext::new(false)),
             state,
             scope: Some(scope),
             open: Vec::new(),
@@ -3893,11 +4086,10 @@ impl<'a> Vm<'a> {
         self.task_mut(id).child_slot = slot;
         debug_assert_eq!(self.current, parent);
         self.enqueue_ready(id);
-        Ok(())
     }
 
     /// Pushes a spawned thunk's frame as the root of a fresh green thread.
-    fn enter_task(&mut self, body: BodyId, captures: Vec<Capture>, site: Site) -> Trap<()> {
+    fn enter_task(&mut self, body: BodyId, captures: Vec<Capture>, site: Site) {
         let ret = Ret {
             dst: 0,
             caller_base: usize::MAX,
@@ -3905,7 +4097,13 @@ impl<'a> Vm<'a> {
             named: false,
             cache_const: None,
         };
-        self.push_frame(body, Vec::new(), captures, ret, site, CallAdmission::Guest)
+        let ownership = self
+            .task_mut(self.current)
+            .entry
+            .take()
+            .expect("a child reserves its root before publication");
+        self.fuel = self.fuel.saturating_sub(1);
+        self.push_owned_frame(body, Vec::new(), captures, ret, site, ownership);
     }
 
     fn open_scope(&mut self) {
@@ -3937,6 +4135,11 @@ impl<'a> Vm<'a> {
     fn free_task(&mut self, id: usize) {
         debug_assert!(!self.ready_queued[id]);
         let mut task = self.tasks[id].take().expect("a live task");
+        assert!(
+            task.entry.is_none(),
+            "a pending root is cleaned before task retirement"
+        );
+        assert_eq!(task.depth.active(), 0, "a retired task has no live calls");
         if let Some(heap) = &mut task.heap {
             heap.finish();
         }
@@ -4000,7 +4203,11 @@ impl<'a> Vm<'a> {
         }
         let current = self.current;
         self.task_mut(current).open.truncate(hit);
-        let panic = self.scope_mut(open[hit]).failure.take();
+        let panic = self.scope_mut(open[hit]).failure.take().map(|mut failure| {
+            failure.unwind_module = site.module;
+            failure.unwind_span = site.span;
+            failure
+        });
         for scope in &open[hit..] {
             self.free_scope(*scope);
         }
@@ -4082,7 +4289,7 @@ impl<'a> Vm<'a> {
         self.regs.clear();
         self.stack = Rc::new(Vec::new());
         let scope = self.task(id).scope.expect("a spawned task has a scope");
-        if panic.cancellation {
+        if panic.cause.is_cancellation() {
             for failure in panic.suppressed {
                 Self::append_failure(&mut self.scope_mut(scope).failure, Box::new(failure));
             }
@@ -4198,7 +4405,7 @@ impl<'a> Vm<'a> {
     }
 
     fn absorb_global_signal(&mut self, panic: Panic) {
-        if panic.cancellation {
+        if panic.cause.is_cancellation() {
             for failure in panic.suppressed {
                 self.suppress_global(failure);
             }
@@ -4593,14 +4800,13 @@ impl<'a> Vm<'a> {
             suppressed: Vec::new(),
             unwind_module: module,
             unwind_span: span,
-            cancellation: false,
-            termination: None,
+            cause: FailureCause::Panic,
         })
     }
 
     fn cancellation(&self, site: Site) -> Box<Panic> {
         let mut panic = self.raise_boxed(site.module, site.span, "task cancelled".to_string());
-        panic.cancellation = true;
+        panic.cause = FailureCause::Cancellation;
         panic
     }
 }
@@ -4886,6 +5092,8 @@ mod tests {
             }));
             vm.tasks.push(Some(Task {
                 key: child_key,
+                depth: CallDepth::new(ExecutionProfile::default()),
+                entry: None,
                 heap: None,
                 state: TaskState::Running,
                 scope: Some(owner),

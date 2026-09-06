@@ -8,8 +8,8 @@ mod image;
 
 pub use codec::{DecodeError, EncodeError, decode, encode};
 pub use execute::{
-    ExecutionError, ExecutionLimits, Outcome, Platform, Trap, execute, execute_with_limits, run,
-    run_with_limits,
+    CallSite, ExecutionError, ExecutionLimits, Outcome, Platform, ResourceLimit, Trap, execute,
+    execute_with_limits, run, run_with_limits,
 };
 pub use image::{
     Body, Builtin, Callee, Image, ImportSet, Instruction, MAX_ARTIFACT_BYTES, ValidationError,

@@ -80,9 +80,11 @@ scope {
 
 ## Failure and cancellation
 
-A task that panics does not just kill itself. The accepted G-027 resource-limit outcome
-uses this same propagation rule; its runtime integration is pending
-([chapter 7](07-errors.md#guest-call-depth-budget)):
+A task that panics does not just kill itself. The G-027 resource-limit outcome uses this
+same propagation rule ([chapter 7](07-errors.md#guest-call-depth-budget)); the
+[runtime record](../research/guest-depth-runtime-2026-09-05.md) records passing independent
+reference and transition controls and the combined Windows Rust gate. Platform qualification
+and final integration remain open. The propagation rule is:
 
 1. Its scope records the failure.
 2. Every sibling in that scope, and everything they started, is **cancelled**.
@@ -101,8 +103,8 @@ and cancels nobody.
 
 ## Declared depth and task roots
 
-[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md), accepted and
-specified but not implemented, gives each task its own guest-call count under one immutable
+[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)
+gives each task its own guest-call count under one immutable
 execution limit. A child inherits that limit, not parent occupancy or the inherited spawn
 trace. Its thunk root is admitted atomically before runnable publication; a pending child
 owns that permit even if cancelled before start. Task retirement releases its own permits
@@ -117,8 +119,9 @@ inside it consume the task's remaining allowance, with no fresh cleanup budget.
 
 Simulation/replay records the declared limit and refuses a different-limit replay before
 execution. Successful deterministic runs with equal limits retain schedule independence;
-different legal schedules need not choose the same first failure. These accepted transitions
-do not imply new small-budget tests have passed or that the current fixed-4,000 policy changed.
+different legal schedules need not choose the same first failure. The runtime record
+retains the executed small-budget and child-replay observations with their own scopes
+beside the passing independent transition reference.
 
 ## Preemption
 
@@ -175,8 +178,10 @@ Abnormal outcomes retain structured-failure behavior and are outside this determ
 contract; since cancellation is delivered at suspension points, cleanup of a value whose life never crosses one is
 panic-only and outside the scope's facts, while cleanup reachable from cancellation or
 `exit` stays inside them. The checker, production/simulation/replay driver, and relation
-are implemented for the current surface; the G-027 depth extension and its oracle remain
-pending. The contract is `specified` by [Core D-CONTRACT](../formal/core.md#7-deterministic-scopes), not proved.
+are implemented for the current surface. The G-027 depth extension has passing independent
+reference and transition controls; the runtime record scopes current validation and remaining
+qualification. The contract is `specified` by
+[Core D-CONTRACT](../formal/core.md#7-deterministic-scopes), not proved.
 
 ## `Channel<T>`
 

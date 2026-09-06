@@ -76,7 +76,7 @@ impl Walk<'_> {
             ]),
             ExprKind::Call { callee, args, .. } => work.schedule([
                 Frame::Expr(callee, Use::Borrow),
-                Frame::Arguments(args),
+                Frame::Arguments(expr, args),
                 Frame::Discard(callee, span),
                 Frame::Flow(Flow::Normal),
             ]),

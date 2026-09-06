@@ -10,6 +10,7 @@
 //! boundary; capability-valued sources remain the next phase.
 
 use wizc::authority::Launch;
+use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile, FailureCause};
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{RuntimeDriver, ScheduleStrategy, ScriptedFault, SimulationDriver};
@@ -420,6 +421,7 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
         wizc::vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked), &mut seeded);
     assert_eq!(outcome.code, 0);
     let recording = seeded.recording();
+    assert_eq!(recording.profile(), ExecutionProfile::default());
     assert!(!recording.decisions.is_empty());
 
     let mut replay = SimulationDriver::replay(recording);
@@ -435,6 +437,161 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
         wizc::vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked), &mut fifo);
     assert_eq!(fifo_outcome.code, 0);
     assert_eq!(fifo.stdout, seeded.stdout);
+}
+
+#[test]
+fn call_depth_profile_is_part_of_recording_and_replay_admission() {
+    let source = include_str!("fixtures/g027/profile_replay.wzi");
+    let modules = project::with_prelude(vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        source.to_string(),
+    )]);
+    assert!(modules[0].syntax_diagnostics().is_empty());
+    let checked = project::check_modules(&modules, 0);
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units = units(&modules);
+    let launch = Launch::unflagged(&checked);
+
+    for tree in [false, true] {
+        let run = |driver: &mut dyn RuntimeDriver, profile| {
+            if tree {
+                interp::run_main_with_profile(&checked, &units, &launch, driver, profile)
+            } else {
+                wizc::vm::run_main_with_profile(&checked, &units, &launch, driver, profile)
+            }
+        };
+        for maximum in 0..=2 {
+            let profile = ExecutionOptions {
+                max_call_depth: maximum,
+            }
+            .validate()
+            .unwrap();
+            let mut recorded = SimulationDriver::with_profile(1234, profile);
+            let outcome = run(&mut recorded, profile);
+            assert_eq!(outcome.configuration_error, None);
+            assert_eq!(outcome.entry_error, None);
+            if maximum == 2 {
+                assert_eq!(outcome.code, 0);
+                assert!(outcome.failure_detail.is_none());
+                assert_eq!(recorded.stdout, "leaf\nleaf\n");
+            } else {
+                assert_eq!(outcome.code, 1);
+                let failure = outcome.failure_detail.as_ref().unwrap();
+                assert!(matches!(
+                    &failure.cause,
+                    FailureCause::ResourceLimit(limit)
+                        if limit.limit == maximum && limit.attempted == u64::from(maximum) + 1
+                ));
+                assert!(recorded.stdout.is_empty());
+            }
+            let recording = recorded.recording();
+            assert_eq!(recording.profile(), profile);
+            assert_eq!(recording.seed, 1234);
+
+            let mut replay = SimulationDriver::replay(recording.clone());
+            let replayed = run(&mut replay, profile);
+            assert_eq!(replayed, outcome);
+            assert_eq!(replay.stdout, recorded.stdout);
+            assert_eq!(replay.stderr, recorded.stderr);
+            assert_eq!(replay.divergence(), None);
+            assert_eq!(replay.recording(), recording);
+
+            let requested = (maximum + 1) % 3;
+            let changed = ExecutionOptions {
+                max_call_depth: requested,
+            }
+            .validate()
+            .unwrap();
+            let mut refused = SimulationDriver::replay(recording);
+            let outcome = run(&mut refused, changed);
+            assert_eq!(outcome.code, 1);
+            assert_eq!(
+                outcome.configuration_error,
+                Some(ConfigurationError::ReplayCallDepth {
+                    recorded: maximum,
+                    requested,
+                })
+            );
+            assert_eq!(outcome.entry_error, None);
+            assert!(outcome.failure_detail.is_none());
+            assert!(refused.stdout.is_empty());
+            assert!(refused.stderr.is_empty());
+            assert!(refused.effect_trace().is_empty());
+            assert!(refused.decisions().is_empty());
+            assert_eq!(refused.divergence(), None);
+            assert_eq!(refused.recording().profile(), profile);
+        }
+    }
+}
+
+#[test]
+fn budgeted_children_replay_their_typed_failure_and_quiescent_cleanup() {
+    let source = include_str!("fixtures/g027/child_profile_replay.wzi");
+    let modules = project::with_prelude(vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        source.to_string(),
+    )]);
+    assert!(
+        modules
+            .iter()
+            .all(|module| module.syntax_diagnostics().is_empty())
+    );
+    let checked = project::check_modules(&modules, 0);
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units = units(&modules);
+    let launch = Launch::unflagged(&checked);
+
+    for maximum in [1, 2] {
+        let profile = ExecutionOptions {
+            max_call_depth: maximum,
+        }
+        .validate()
+        .unwrap();
+        for seed in [41, 1234] {
+            let mut recorded = SimulationDriver::with_profile(seed, profile);
+            let outcome =
+                wizc::vm::run_main_with_profile(&checked, &units, &launch, &mut recorded, profile);
+            assert!(outcome.configuration_error.is_none());
+            assert!(outcome.entry_error.is_none());
+            assert!(recorded.stderr.is_empty());
+            if maximum == 1 {
+                assert_eq!(outcome.code, 1);
+                let failure = outcome
+                    .failure_detail
+                    .as_ref()
+                    .expect("typed child refusal");
+                let FailureCause::ResourceLimit(limit) = &failure.cause else {
+                    panic!("the child's leaf exceeds its own allowance")
+                };
+                assert_eq!((limit.limit, limit.attempted), (1, 2));
+                assert_ne!(limit.task, wizc::execution::TaskKey::ROOT);
+                assert_eq!(limit.callee.name, "leaf");
+                assert!(failure.suppressed.is_empty());
+                assert_eq!(recorded.stdout, "closed child\nclosed root\n");
+            } else {
+                assert_eq!(outcome.code, 0);
+                assert!(outcome.failure_detail.is_none());
+                assert!(outcome.failure.is_none());
+                assert_eq!(
+                    recorded.stdout,
+                    "closed child\n7\nclosed child\n7\nclosed root\n"
+                );
+            }
+            let recording = recorded.recording();
+            assert_eq!(recording.profile(), profile);
+            assert!(!recording.decisions.is_empty());
+            let mut replay = SimulationDriver::replay(recording.clone());
+            let replayed =
+                wizc::vm::run_main_with_profile(&checked, &units, &launch, &mut replay, profile);
+            assert_eq!(replayed, outcome);
+            assert_eq!(replay.stdout, recorded.stdout);
+            assert_eq!(replay.stderr, recorded.stderr);
+            assert_eq!(replay.recording(), recording);
+            assert_eq!(replay.divergence(), None);
+        }
+    }
 }
 
 #[test]

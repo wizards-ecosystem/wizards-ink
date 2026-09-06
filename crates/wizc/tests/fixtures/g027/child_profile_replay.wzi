@@ -1,0 +1,26 @@
+resource Marker {
+    name: String
+}
+
+fn close(value: Marker) uses io {
+    match value {
+        Marker(name: name) => print("closed {name}")
+    }
+}
+
+fn leaf() -> Int {
+    7
+}
+
+fn main() uses io {
+    let root = Marker(name: "root")
+    for _ in 0..2 {
+        scope {
+            let child = spawn {
+                let owned = Marker(name: "child")
+                leaf()
+            }
+            print("{child.join()}")
+        }
+    }
+}

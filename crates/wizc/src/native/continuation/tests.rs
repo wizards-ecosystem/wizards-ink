@@ -1,0 +1,404 @@
+use super::*;
+use crate::check::types::FnId;
+use crate::execution::ExecutionOptions;
+use crate::native::tests::program as scalar_program;
+use crate::span::Span;
+
+fn profile(limit: u32) -> ExecutionProfile {
+    ExecutionOptions {
+        max_call_depth: limit,
+    }
+    .validate()
+    .expect("portable profile")
+}
+
+fn constant_call() -> Program {
+    let mut caller = scalar_program(
+        vec![Op::Call(0, Callee::Fn(FnId(0)), 0, 0, 0), Op::Return(0)],
+        1,
+    );
+    caller.bodies[0].name = "caller".into();
+    caller.bodies[0].spans[0] = Span::new(11, 17);
+    let mut target = scalar_program(vec![Op::Int(0, 42), Op::Return(0)], 1)
+        .bodies
+        .remove(0);
+    target.name = "answer".into();
+    caller.bodies.push(target);
+    caller.fns.push(BodyId(1));
+    caller.writebacks.push(Vec::new());
+    caller
+}
+
+#[test]
+fn native_summary_admits_before_entry_fuel_yield_and_retires_after_delivery() {
+    let program = constant_call();
+    let native = NativeProgram::compile(&program).expect("native program");
+    let mut state = native.start(BodyId(0), &[]).expect("root state");
+    let mut depth = CallDepth::new(profile(2));
+    let root = depth.admit().expect("root admission");
+    let (chunk, fuel) = native
+        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 1)
+        .expect("call request");
+    assert!(matches!(chunk, NativeChunk::Yielded));
+    assert_eq!(fuel, 0);
+    assert_eq!(depth.active(), 2);
+    assert_eq!(state.body, BodyId(1));
+    assert_eq!(state.pc, 0);
+    assert_eq!(state.summary, Some((42, SLOT_INT)));
+    let (chunk, fuel) = native
+        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
+        .expect("resume admitted summary");
+    assert!(matches!(chunk, NativeChunk::Returned(NativeValue::Int(42))));
+    assert_eq!(fuel, 8);
+    assert_eq!(depth.active(), 1);
+    depth.retire(root);
+    assert_eq!(depth.active(), 0);
+}
+
+#[test]
+fn native_summary_refusal_keeps_exact_callee_owner_without_spending_fuel() {
+    let program = constant_call();
+    let native = NativeProgram::compile(&program).expect("native program");
+    let mut state = native.start(BodyId(0), &[]).expect("root state");
+    let mut depth = CallDepth::new(profile(1));
+    let root = depth.admit().expect("root admission");
+    let (chunk, fuel) = native
+        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 1)
+        .expect("refused request");
+    let NativeChunk::ResourceLimit(limit) = chunk else {
+        panic!("summary must be admitted")
+    };
+    assert_eq!((limit.limit, limit.attempted), (1, 2));
+    assert_eq!(limit.task, TaskKey::ROOT);
+    assert_eq!(limit.callee.name, "answer");
+    assert_eq!(
+        limit.site,
+        FailureSite::Source {
+            module: program.bodies[0].module,
+            span: Span::new(11, 17)
+        }
+    );
+    assert_eq!(fuel, 1);
+    assert_eq!(depth.active(), 1);
+    let mut frames = state.into_continuation().frames;
+    assert_eq!(frames.len(), 2);
+    let refused = frames.pop().expect("refused callee");
+    assert_eq!(refused.body, BodyId(1));
+    assert_eq!(refused.pc, 0);
+    assert!(matches!(refused.ownership, Some(CallOwnership::Refused)));
+    refused.ownership.expect("refusal owner").retire(&mut depth);
+    depth.retire(root);
+}
+
+#[test]
+fn native_small_recursive_calls_share_the_public_profile() {
+    let mut program = scalar_program(
+        vec![
+            Op::Int(1, 0),
+            Op::Eq(4, 0, 1),
+            Op::JumpIfTrue(4, 7),
+            Op::SubIntImm(1, 0, 1),
+            Op::Call(2, Callee::Fn(FnId(0)), 1, 1, 0),
+            Op::AddIntImm(3, 2, 1),
+            Op::Return(3),
+            Op::Int(1, 0),
+            Op::Return(1),
+        ],
+        5,
+    );
+    program.bodies[0].params = 1;
+    program.bodies[0].name = "count".into();
+    program.bodies[0].scalar_types[4] = Some(ScalarType::Bool);
+    program.bodies[0].scalar_results[1] = Some(ScalarType::Bool);
+    program.fns.push(BodyId(0));
+    program.writebacks.push(Vec::new());
+    let native = NativeProgram::compile(&program).expect("native recursion");
+    assert!(native.supports(BodyId(0)));
+    assert_eq!(
+        native.run_scalar_with_profile(BodyId(0), &[NativeValue::Int(3)], profile(4)),
+        Ok(NativeOutcome::Returned(NativeValue::Int(3)))
+    );
+    let result = native
+        .run_scalar_with_profile(BodyId(0), &[NativeValue::Int(3)], profile(3))
+        .expect("typed refusal");
+    let NativeOutcome::ResourceLimit(limit) = result else {
+        panic!("four live semantic calls require four permits")
+    };
+    assert_eq!((limit.limit, limit.attempted), (3, 4));
+    assert_eq!(limit.callee.name, "count");
+}
+
+#[test]
+fn native_zero_profile_refuses_root_before_arithmetic() {
+    let program = scalar_program(
+        vec![Op::Int(0, 1), Op::DivIntImm(1, 0, 0), Op::Return(1)],
+        2,
+    );
+    let native = NativeProgram::compile(&program).expect("native arithmetic");
+    let result = native
+        .run_scalar_with_profile(BodyId(0), &[], profile(0))
+        .expect("typed root refusal");
+    let NativeOutcome::ResourceLimit(limit) = result else {
+        panic!("root is refused before body arithmetic")
+    };
+    assert_eq!((limit.limit, limit.attempted), (0, 1));
+    assert_eq!(limit.site, FailureSite::HostEntry);
+    assert!(matches!(
+        native.run_scalar_with_profile(BodyId(0), &[], profile(1)),
+        Ok(NativeOutcome::Trapped(NativeTrap {
+            kind: NativeTrapKind::DivByZero,
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn native_traps_export_current_register_ownership() {
+    let mut program = scalar_program(
+        vec![
+            Op::Move(1, 0),
+            Op::Int(2, 7),
+            Op::DivIntImm(3, 2, 0),
+            Op::Return(3),
+        ],
+        4,
+    );
+    let body = &mut program.bodies[0];
+    body.params = 1;
+    body.scalar[..2].fill(false);
+    body.scalar_types[..2].fill(None);
+    body.scalar_results[0] = None;
+    let native = NativeProgram::compile(&program).expect("native move and arithmetic");
+    assert!(native.supports_region(BodyId(0), 0));
+    let mut state = native.start_region(BodyId(0)).expect("native region");
+    let value = WzList::new(vec![GuestValue::Int(11)]);
+    let storage = value.as_slice().as_ptr();
+    state.write_native_object(0, NativeObject::Guest(GuestValue::List(value)));
+    state.write(2, NativeValue::Int(3));
+    state.write(3, NativeValue::Int(99));
+    let mut depth = CallDepth::new(profile(1));
+    let root = depth.admit().expect("root admission");
+    let (chunk, _) = native
+        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
+        .expect("compiled arithmetic trap");
+    assert!(matches!(
+        chunk,
+        NativeChunk::Trapped(NativeTrap {
+            body: BodyId(0),
+            pc: 2,
+            kind: NativeTrapKind::DivByZero,
+        })
+    ));
+    let mut frames = state.into_continuation().frames;
+    assert_eq!(frames.len(), 1);
+    let frame = frames.pop().expect("current native frame");
+    assert_eq!((frame.body, frame.pc), (BodyId(0), 2));
+    assert!(frame.ownership.is_none());
+    assert!(matches!(frame.slots[0], NativeSlot::Uninit));
+    let NativeSlot::Owned(NativeObject::Guest(GuestValue::List(value))) = &frame.slots[1] else {
+        panic!("the moved destination retains the original object")
+    };
+    assert_eq!(value.as_slice().as_ptr(), storage);
+    assert!(matches!(value.as_slice(), [GuestValue::Int(11)]));
+    assert!(matches!(
+        frame.slots[2],
+        NativeSlot::Scalar(NativeValue::Int(7))
+    ));
+    assert!(matches!(
+        frame.slots[3],
+        NativeSlot::Scalar(NativeValue::Int(99))
+    ));
+    depth.retire(root);
+    assert_eq!(depth.active(), 0);
+}
+
+#[test]
+fn native_sequential_calls_retire_before_the_next_admission() {
+    let mut program = constant_call();
+    let mut caller = scalar_program(
+        vec![
+            Op::Call(0, Callee::Fn(FnId(0)), 0, 0, 0),
+            Op::Call(1, Callee::Fn(FnId(0)), 0, 0, 0),
+            Op::AddInt(2, 0, 1),
+            Op::Return(2),
+        ],
+        3,
+    )
+    .bodies
+    .remove(0);
+    caller.name = "sequential".into();
+    program.bodies[0] = caller;
+    let native = NativeProgram::compile(&program).expect("sequential native calls");
+    assert_eq!(
+        native.run_scalar_with_profile(BodyId(0), &[], profile(2)),
+        Ok(NativeOutcome::Returned(NativeValue::Int(84)))
+    );
+}
+
+#[test]
+fn native_export_preserves_cross_window_borrow_origins_before_taking_owners() {
+    let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
+    let mut state = NativeState::new(
+        BodyId(0),
+        3,
+        Rc::new(HashMap::new()),
+        Vec::<TreeSchema>::new().into(),
+        Vec::<Vec<u8>>::new().into(),
+        &pool,
+    );
+    state.write_native_object(
+        0,
+        NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(77)))),
+    );
+    assert!(state.write_borrowed(1, 0));
+    let mut depth = CallDepth::new(profile(2));
+    let root = depth.admit().expect("root admission");
+    state.enter_call(
+        &NativeExit {
+            pc: 2,
+            dst: 2,
+            start: 1,
+            count: 1,
+            target: 1,
+            ..NativeExit::default()
+        },
+        2,
+    );
+    state.ownership = Some(CallOwnership::Guest(
+        depth.admit().expect("child admission"),
+    ));
+    assert!(state.clone_object(1, 0));
+    assert_eq!(state.call_frames[0].registers[1], SLOT_SHARED_PACKED_OBJECT);
+    let mut frames = state.into_continuation().frames;
+    assert!(matches!(
+        frames[0].slots[0],
+        NativeSlot::Owned(NativeObject::Packed(_))
+    ));
+    assert!(matches!(frames[0].slots[1], NativeSlot::Uninit));
+    let child = frames.pop().expect("child continuation");
+    assert!(matches!(
+        child.slots[0],
+        NativeSlot::Borrowed { frame: 0, reg: 0 }
+    ));
+    assert!(matches!(
+        child.slots[1],
+        NativeSlot::Owned(NativeObject::Packed(_))
+    ));
+    child.ownership.expect("child ownership").retire(&mut depth);
+    depth.retire(root);
+}
+
+#[test]
+fn native_borrowed_return_delivers_an_owner_before_retiring_the_callee() {
+    let mut target = scalar_program(vec![Op::Return(0)], 1).bodies.remove(0);
+    target.params = 1;
+    target.name = "identity".into();
+    target.scalar.fill(false);
+    target.scalar_types.fill(None);
+    target.scalar_results.fill(None);
+    target.result_scalar = None;
+    let mut caller = scalar_program(
+        vec![
+            Op::Borrow(1, Root::Local(0)),
+            Op::Call(2, Callee::Fn(FnId(0)), 1, 1, 0),
+            Op::Str(3, 0),
+            Op::Return(3),
+        ],
+        4,
+    )
+    .bodies
+    .remove(0);
+    caller.params = 1;
+    caller.scalar.fill(false);
+    caller.scalar_types.fill(None);
+    caller.scalar_results.fill(None);
+    caller.result_scalar = None;
+    let program = Program {
+        bodies: vec![caller, target],
+        fns: vec![BodyId(1)],
+        strings: vec!["boundary".into()],
+        writebacks: vec![Vec::new()],
+        ..Program::default()
+    };
+    let native = NativeProgram::compile(&program).expect("native borrowed call");
+    let mut state = native.start_region(BodyId(0)).expect("caller region");
+    state.write_native_object(
+        0,
+        NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(77)))),
+    );
+    assert!(state.write_borrowed(1, 0));
+    state.set_pc(1);
+    let mut depth = CallDepth::new(profile(2));
+    let root = depth.admit().expect("root admission");
+    let (chunk, fuel) = native
+        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 3)
+        .expect("borrowed identity return");
+    assert!(matches!(chunk, NativeChunk::VmFallback));
+    assert_eq!(fuel, 2);
+    assert_eq!(state.body, BodyId(0));
+    assert_eq!(state.pc, 2);
+    assert_eq!(depth.active(), 1);
+    let frames = state.into_continuation().frames;
+    assert!(matches!(
+        frames[0].slots[0],
+        NativeSlot::Owned(NativeObject::Packed(_))
+    ));
+    assert!(matches!(frames[0].slots[1], NativeSlot::Uninit));
+    assert!(matches!(
+        frames[0].slots[2],
+        NativeSlot::Owned(NativeObject::Packed(_))
+    ));
+    depth.retire(root);
+}
+
+#[test]
+fn native_closure_handoff_resumes_compiled_state_without_replaying_capture_preloads() {
+    let program = scalar_program(
+        vec![
+            Op::Load(0, Root::Capture(0)),
+            Op::Int(1, 0),
+            Op::Int(2, 3),
+            Op::JumpIfIntGe(1, 2, 6),
+            Op::AddIntImm(0, 0, 1),
+            Op::IncrementInt(1, 3),
+            Op::Return(0),
+        ],
+        3,
+    );
+    let native = NativeProgram::compile(&program).expect("native scalar closure");
+    assert!(!native.supports_region(BodyId(0), 0));
+    assert!(native.supports_region(BodyId(0), 1));
+    let mut state = native
+        .start_closure(BodyId(0), vec![NativeValue::Int(7)])
+        .expect("seated captures");
+    assert_eq!(state.pc, 1);
+    let mut depth = CallDepth::new(profile(1));
+    let root = depth.admit().expect("reserved child root");
+    let (chunk, fuel) = native
+        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 1)
+        .expect("compiled closure yield");
+    assert!(matches!(chunk, NativeChunk::Yielded));
+    assert_eq!(fuel, 0);
+    let mut frames = state.into_continuation().frames;
+    assert_eq!(frames.len(), 1);
+    let frame = frames.pop().expect("exported closure");
+    assert_eq!(frame.pc, 3);
+    assert!(frame.ownership.is_none());
+    assert!(native.supports_region(frame.body, frame.pc as usize));
+    let mut state = native.start_region(frame.body).expect("resume storage");
+    state.set_pc(frame.pc as usize);
+    for (reg, slot) in frame.slots.into_iter().enumerate() {
+        match slot {
+            NativeSlot::Uninit => {}
+            NativeSlot::Scalar(value) => state.write(reg as Reg, value),
+            _ => panic!("scalar closure keeps scalar slots"),
+        }
+    }
+    let (chunk, fuel) = native
+        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 4)
+        .expect("compiled closure continuation");
+    assert!(matches!(chunk, NativeChunk::Returned(NativeValue::Int(10))));
+    assert_eq!(fuel, 2);
+    assert_eq!(depth.active(), 1);
+    depth.retire(root);
+}

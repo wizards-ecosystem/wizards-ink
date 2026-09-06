@@ -6,7 +6,7 @@ missing or wrong. Accepted decisions in [docs/decisions/](docs/decisions/) and t
 normative [spec](docs/spec/) remain law over both.
 
 <!-- status:start -->
-Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The workspace version is `0.0.1`, the repository is private, and there are no released artifacts, installable crates, or published site.
+Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The workspace version is `0.0.1`, the repository is private, and there are no released toolchain artifacts or published site.
 
 | Fact | State | Evidence |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 | Multicore | One host thread; the scheduler is single-threaded and schedule-deterministic, which is a property of this scheduler, not a language guarantee | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
 | Graph domains | Accepted and unbuilt; the ordinary heap stays acyclic and there is no cycle collector | [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md) |
 | Proofs | T1 through T7 are `specified`; none is `argued` or `mechanized` | [formal design](docs/design/formal.md) |
-| Release | Nothing published: no tag, no release, no crates.io reservation, no deployed site | [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
+| Release | No toolchain release or deployed site; `wzi` and `wizc` have `0.0.0` name reservations | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
 <!-- status:end -->
 
 A crate version, when one is spent, names the completed gate it corresponds to rather
@@ -43,7 +43,7 @@ than a maturity claim ([tooling](docs/design/tooling.md)).
 
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
 Ubuntu CLI check and a nightly differential/rehearsal soak. The
-[latest local preparation](docs/research/editor-publication-2026-09-05.md#combined-validation)
+[latest local preparation](docs/research/guest-depth-runtime-2026-09-05.md#combined-windows-rust-gate)
 passes on Windows GNU. Inspected hosted jobs were refused before any step ran because
 of account payment/spending restrictions; current platform qualification remains open.
 
@@ -60,16 +60,17 @@ of account payment/spending restrictions; current platform qualification remains
   returns a list, so a position that is no member access and one whose receiver admits
   nothing both answer empty, while LSP keeps that distinction.
 
-## Specified but not implemented
+- **Guest-call budget.** G-027 now implements validated
+  default/explicit profiles, per-task admission, typed host failures, CLI controls,
+  profile-bound replay and native continuations. Scoped tests pass, including one fixed
+  lawful countdown through 65,536 simultaneous calls on eight backend/profile paths on
+  Windows. [The implementation record](docs/research/guest-depth-runtime-2026-09-05.md)
+  records the independent reference comparisons, call-transfer controls and passing
+  combined Windows Rust gate. Feature/MSRV/target checks, fresh CLI corpus and site
+  examples, and local package verification also pass. Hosted platform qualification
+  and final integration remain open. G-027 is not declared held.
 
-**G-027's guest-call budget is accepted and specified, not implemented.**
-[ADR-0137](docs/decisions/0137-call-depth-is-a-declared-execution-budget.md) defines
-default 65,536, explicit portable configurations 0 through 65,536, independent task counts,
-typed FD-08 failure, exempt implicit-close entry and native continuation support. Current
-runtime admission still uses the fixed 4,000-call panic policy and native representation
-guards. The host/CLI profile, typed report alignment and fourteen independent small-budget
-controls remain pending; neither existing Core oracle results nor abstract configuration
-support establish backend deep execution. See the [accepted record](docs/research/guest-depth-budget-2026-09-05.md).
+## Specified but not implemented
 
 Capability attenuation below the root, package resolution and install-time approval, OS
 sandboxing, effect rows in stored function types, `Json` as a derived trait, and the
@@ -172,8 +173,12 @@ nothing about variance across machines. Full method and every retained run are i
 
 ## Release readiness
 
-Nothing is published: no tag, no release, no crates.io reservation, no deployed site, no
-released editor integration. Publication waits on
+The `wzi` and `wizc` names were reserved on crates.io as version `0.0.0` on 2026-08-29
+by `limbwizard`. These placeholder reservations are not released toolchains; the
+[official wzi record](https://crates.io/api/v1/crates/wzi) and
+[official wizc record](https://crates.io/api/v1/crates/wizc) were checked on 2026-09-05.
+There is no toolchain release, deployed site or released editor integration.
+Publication waits on
 [Gate 2, the public preview](docs/launch/readiness.md#gate-2-public-preview), which comes
 after Gate 1 (the Foundation and Bootstrap Baseline) and after the v0.4 self-hosting fixed
 point; every Gate 2 blocker passes at one immutable candidate SHA before anything is

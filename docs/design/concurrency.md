@@ -34,8 +34,10 @@ does not expose the concurrency surface.
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) and
 [spec/07](../spec/07-errors.md#guest-call-depth-budget) define the accepted per-task
-guest-call budget. **G-027 implementation and independent acceptance remain pending;**
-the current runtime uses fixed-4,000 admission. The shared semantic owner sits below
+guest-call budget. The [runtime implementation](../research/guest-depth-runtime-2026-09-05.md)
+records passing task, cleanup and replay controls, the independent transition reference
+and the combined Windows Rust gate. Platform qualification and final integration remain
+open. The shared semantic owner sits below
 backend representations, outside `RuntimeDriver` and capability grants.
 
 The immutable limit defaults to 65,536; each child inherits configuration and starts its

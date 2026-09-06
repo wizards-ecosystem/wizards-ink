@@ -10,17 +10,21 @@ a proof.
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends the
 relation with declared guest-call depth and typed resource-limit propagation. The
 [fourteen-case independent acceptance plan](../research/guest-depth-budget-2026-09-05.md#acceptance-plan)
-is specified and **not yet implemented or executed**. Existing fixtures below cover their
-pre-extension rule families; they do not establish configurable limits, independent child
-depth, exempt implicit-close helper accounting, typed FD-08, or native permit transfer.
-The current fixed-4,000 panic assertions are legacy observations, not that new oracle.
+remains the required acceptance scope. The
+[runtime record](../research/guest-depth-runtime-2026-09-05.md) maps all fourteen controls
+to the passing independent transition reference and separately scoped production controls.
+The combined Windows Rust gate passes. Current validation and adapter limitations are
+recorded there; platform qualification and final integration remain open. Neither
+production-owner tests nor legacy fixed-4,000 observations substitute for the independent
+reference. Existing fixture rows below retain their pre-extension scope.
 
-G-027 must add the independently derived small-budget oracle and classified fixtures to
-the affected rows when they exist: `G-SIGNAL`, `G-MACHINE`, `P-DRIVER`, `R-CONTROL`,
-`R-FOR-INOUT`, `R-CALL`, `R-CONST`, `R-CLEAN`, `R-UNWIND`, `R-SCHEDULE`, `R-SPAWN`,
-`R-CHILD-FAIL`, `R-TERMINATE`, `R-MAIN` and `D-CONTRACT`. T1 and T7 remain `specified`,
-without new conformance or proof credit for that extension. Profile/abstract-owner support
-at 65,536 does not substitute for supported-backend deep-execution evidence.
+Final index reconciliation must attach the bounded oracle and classified fixtures to the
+affected families: `G-SIGNAL`, `G-MACHINE`, `P-DRIVER`, `R-CONTROL`, `R-FOR-INOUT`,
+`R-CALL`, `R-CONST`, `R-CLEAN`, `R-UNWIND`, `R-SCHEDULE`, `R-SPAWN`, `R-CHILD-FAIL`,
+`R-TERMINATE`, `R-MAIN` and `D-CONTRACT`. T1 and T7 remain `specified`; scoped conformance
+does not prove either proposition. The executed fixed countdown supplies a separate
+Windows observation at 65,536 calls; it does not establish all program shapes, aggregate
+memory bounds or other target platforms.
 
 ## Rules
 

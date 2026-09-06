@@ -1,0 +1,26 @@
+resource Ledger {
+    name: String
+}
+
+fn close(value: Ledger) uses io {
+    match value {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+struct Pair {
+    head: Ledger
+    tail: Ledger
+}
+
+fn take(first: Ledger, borrowed: inout Ledger, last: Ledger) uses io {
+    print("entered")
+    borrowed.name = "changed"
+}
+
+fn main() uses io {
+    let outer = Ledger(name: "outer")
+    var pair = Pair(head: Ledger(name: "borrowed"), tail: Ledger(name: "sibling"))
+    take(last: Ledger(name: "last"), borrowed: &pair.head, first: Ledger(name: "first"))
+    print("after")
+}

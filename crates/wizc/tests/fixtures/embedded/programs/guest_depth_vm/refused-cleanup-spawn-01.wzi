@@ -1,0 +1,23 @@
+resource Marker {
+    name: String
+    spawn_child: Bool
+}
+
+fn close(value: Marker) uses io {
+    match value {
+        Marker(name: name, spawn_child: spawn_child) => {
+            print("closed {name}")
+            if spawn_child {
+                scope {
+                    let _ = spawn print("child body")
+                }
+            }
+        }
+    }
+}
+
+fn own(first: Marker, second: Marker) uses io {
+    print("host body")
+}
+
+fn main() {}

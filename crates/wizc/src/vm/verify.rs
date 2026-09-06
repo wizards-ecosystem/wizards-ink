@@ -111,7 +111,8 @@ impl BodyVerifier<'_> {
         self.site.require(
             body.code.len() == body.spans.len()
                 && body.code.len() == body.scalar_results.len()
-                && body.code.len() == body.resource_states.len(),
+                && body.code.len() == body.resource_states.len()
+                && body.code.len() == body.pending_call_drops.len(),
             "instruction metadata aligns with code",
         )?;
         for mask in &body.resource_masks {
@@ -130,6 +131,16 @@ impl BodyVerifier<'_> {
                 state,
                 "a resource state names an existing mask",
             )?;
+        }
+        for &plan in body.pending_call_drops.iter().flatten() {
+            let drops = self.site.get(
+                &self.program.cleanups,
+                plan,
+                "a pending call names an existing cleanup plan",
+            )?;
+            for drop in drops {
+                self.reg(drop.slot)?;
+            }
         }
         for &cell in &body.cells {
             self.reg(cell)?;

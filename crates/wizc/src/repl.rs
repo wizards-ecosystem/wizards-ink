@@ -20,7 +20,8 @@ use std::io::Write;
 use crate::authority::{Allowance, AllowanceError};
 use crate::check::world::ValueDef;
 use crate::diagnostics::Severity;
-use crate::interp::{ModuleUnit, render_panic};
+use crate::execution::ExecutionProfile;
+use crate::interp::{ModuleUnit, Panic, render_panic};
 use crate::project::{self, ModuleData};
 use crate::vm::{self, exec::MainState};
 
@@ -41,6 +42,8 @@ pub struct Repl {
     seed: u64,
     /// The launch attenuation `run` applies to `main`, applied to every entry.
     allowance: Allowance,
+    profile: ExecutionProfile,
+    last_failure: Option<Panic>,
 }
 
 /// Why an entry was refused: the code the session decides on, and the prose a
@@ -100,6 +103,10 @@ pub enum Answer {
 
 impl Repl {
     pub fn new() -> Repl {
+        Self::with_profile(ExecutionProfile::default())
+    }
+
+    pub fn with_profile(profile: ExecutionProfile) -> Repl {
         Repl {
             items: Vec::new(),
             statements: Vec::new(),
@@ -108,13 +115,23 @@ impl Repl {
             clause: String::new(),
             seed: crate::interp::eval::fresh_seed(),
             allowance: Allowance::default(),
+            profile,
+            last_failure: None,
         }
     }
 
     /// A session that may do only what `--allow` granted. Grant names are
     /// checked against the effects the empty session knows, which is all of them.
     pub fn with_grants(allow: &[String], deny_all: bool) -> Result<Repl, AllowanceError> {
-        let mut repl = Repl::new();
+        Self::with_grants_and_profile(allow, deny_all, ExecutionProfile::default())
+    }
+
+    pub fn with_grants_and_profile(
+        allow: &[String],
+        deny_all: bool,
+        profile: ExecutionProfile,
+    ) -> Result<Repl, AllowanceError> {
+        let mut repl = Repl::with_profile(profile);
         let built = repl
             .compile()
             .unwrap_or_else(|why| panic!("the empty session compiles: {why}"));
@@ -122,9 +139,14 @@ impl Repl {
         Ok(repl)
     }
 
+    pub fn last_failure(&self) -> Option<&Panic> {
+        self.last_failure.as_ref()
+    }
+
     /// Feeds one entry — one line, or a block that took several — to the
     /// session.
     pub fn feed(&mut self, entry: &str) -> Answer {
+        self.last_failure = None;
         let entry = entry.trim_end();
         if entry.trim().is_empty() {
             return Answer::Quiet;
@@ -276,13 +298,22 @@ impl Repl {
                 &mut out,
                 &mut stderr,
             );
-            let mut machine = match vm::Vm::new(&program, &checked, &mut driver) {
-                Ok(machine) => machine,
-                Err(error) => return Answer::Rejected(Rejection::bare(format!("error: {error}"))),
-            };
             // Hydration gives the entry its own runtime cells: a failed one leaves
             // the session exactly as it was, bindings included.
-            machine.resume_main(main, from, &self.state)
+            let outcome =
+                match vm::Vm::new_with_profile(&program, &checked, &mut driver, self.profile) {
+                    Ok(mut machine) => Ok(machine.resume_main(main, from, &self.state)),
+                    Err(error) => Err(error),
+                };
+            crate::runtime::RuntimeDriver::finish(&mut driver);
+            outcome
+        };
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                self.statements.truncate(before);
+                return Answer::Rejected(Rejection::bare(format!("error: {error}")));
+            }
         };
         let printed = String::from_utf8_lossy(&out).into_owned();
         match outcome {
@@ -298,7 +329,9 @@ impl Repl {
             Err(panic) => {
                 // A failed entry leaves the session exactly as it was.
                 self.statements.truncate(before);
-                Answer::Panicked(format!("{printed}{}", render_panic(&panic, &units)))
+                let report = format!("{printed}{}", render_panic(&panic, &units));
+                self.last_failure = Some(*panic);
+                Answer::Panicked(report)
             }
         }
     }
@@ -718,6 +751,51 @@ fn returns_from_main(module: &crate::ast::Module) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn entry_profiles_refuse_then_allow_fresh_sessions_and_preserve_saved_locals() {
+        let entries =
+            include_str!("../tests/fixtures/embedded/templates/guest_depth_repl/session-01.wzi")
+                .lines()
+                .collect::<Vec<_>>();
+        let profile = |max_call_depth| {
+            crate::execution::ExecutionOptions { max_call_depth }
+                .validate()
+                .expect("supported profile")
+        };
+        let mut zero = Repl::with_profile(profile(0));
+        assert!(matches!(zero.feed(entries[0]), Answer::Quiet));
+        assert!(matches!(zero.feed(entries[1]), Answer::Panicked(_)));
+        let crate::execution::FailureCause::ResourceLimit(limit) =
+            &zero.last_failure().expect("typed root refusal").cause
+        else {
+            panic!("expected a resource limit");
+        };
+        assert_eq!((limit.limit, limit.attempted), (0, 1));
+        assert!(!zero.source().contains("let saved"));
+
+        let mut one = Repl::with_profile(profile(1));
+        printed(&mut one, entries[0]);
+        printed(&mut one, entries[1]);
+        assert!(matches!(one.feed(entries[2]), Answer::Panicked(_)));
+        let crate::execution::FailureCause::ResourceLimit(limit) =
+            &one.last_failure().expect("typed callee refusal").cause
+        else {
+            panic!("expected a resource limit");
+        };
+        assert_eq!((limit.limit, limit.attempted), (1, 2));
+        assert_eq!(limit.callee.name, "leaf");
+        assert_eq!(printed(&mut one, entries[3]), "1\n");
+        assert!(one.last_failure().is_none());
+
+        let mut two = Repl::with_profile(profile(2));
+        printed(&mut two, entries[0]);
+        printed(&mut two, entries[1]);
+        for _ in 0..3 {
+            assert_eq!(printed(&mut two, entries[2]), "9\n");
+        }
+        assert_eq!(printed(&mut two, entries[3]), "1\n");
+    }
+
     fn printed(repl: &mut Repl, entry: &str) -> String {
         match repl.feed(entry) {
             Answer::Printed(text) => text,
@@ -883,35 +961,58 @@ mod tests {
 
     #[test]
     fn a_stored_main_function_does_not_retarget_to_a_later_item() {
-        let mut repl = Repl::new();
+        let mut repl = recursive_repl();
         printed(&mut repl, "let saved = main");
         printed(&mut repl, "fn dummy() { panic(\"retargeted\") }");
         let report = panicked(&mut repl, "saved()");
         assert!(!report.contains("retargeted"), "{report}");
-        assert!(report.contains("call depth"), "{report}");
+        assert_recursion_limit(&repl, &report);
     }
 
     #[test]
     fn nested_stored_main_functions_keep_their_source_identity() {
-        let mut repl = Repl::new();
+        let mut repl = recursive_repl();
         printed(&mut repl, "let saved = [main]");
         printed(&mut repl, "let invoke = fn() { saved[0]() }");
         printed(&mut repl, "fn dummy() { panic(\"retargeted\") }");
         let report = panicked(&mut repl, "invoke()");
         assert!(!report.contains("retargeted"), "{report}");
-        assert!(report.contains("call depth"), "{report}");
+        assert_recursion_limit(&repl, &report);
     }
 
     #[test]
     fn a_rejected_item_does_not_rekey_a_stored_main_function() {
-        let mut repl = Repl::new();
+        let mut repl = recursive_repl();
         printed(&mut repl, "let saved = main");
         let report = rejected(&mut repl, "fn broken() { nowhere }");
         assert!(report.contains("unknown-name"), "{report}");
         printed(&mut repl, "fn dummy() { panic(\"retargeted\") }");
         let report = panicked(&mut repl, "saved()");
         assert!(!report.contains("retargeted"), "{report}");
-        assert!(report.contains("call depth"), "{report}");
+        assert_recursion_limit(&repl, &report);
+    }
+
+    fn recursive_repl() -> Repl {
+        Repl::with_profile(
+            crate::execution::ExecutionOptions {
+                max_call_depth: 4000,
+            }
+            .validate()
+            .expect("supported profile"),
+        )
+    }
+
+    fn assert_recursion_limit(repl: &Repl, report: &str) {
+        let crate::execution::FailureCause::ResourceLimit(limit) =
+            &repl.last_failure().expect("typed recursion refusal").cause
+        else {
+            panic!("expected a resource limit");
+        };
+        assert_eq!((limit.limit, limit.attempted), (4000, 4001));
+        assert_eq!(
+            report.lines().next(),
+            Some("resource limit reached: guest-call-depth (limit 4000, attempted 4001)")
+        );
     }
 
     #[test]

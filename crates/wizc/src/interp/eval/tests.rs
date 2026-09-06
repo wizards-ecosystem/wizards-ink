@@ -1,0 +1,526 @@
+use super::*;
+use crate::execution::{ExecutionOptions, ResourceLimit};
+use crate::project::{self, ModuleData};
+use crate::runtime::RuntimeDriver;
+
+mod driver;
+
+const ENTRY: &str =
+    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/entry-01.wzi");
+const CHAIN: &str =
+    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/chain-01.wzi");
+const VALUES: &str =
+    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/values-01.wzi");
+const SEQUENTIAL: &str =
+    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/sequential-01.wzi");
+const CLEANUP: &str =
+    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/cleanup-01.wzi");
+const TRANSFERRED: &str =
+    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/transferred-01.wzi");
+const TERMINATION_CLEANUP: &str = include_str!(
+    "../../../tests/fixtures/embedded/programs/guest_depth_tree/termination-cleanup-01.wzi"
+);
+const NESTED_TERMINATION_CLEANUP: &str = include_str!(
+    "../../../tests/fixtures/embedded/programs/guest_depth_tree/nested-termination-cleanup-01.wzi"
+);
+
+fn profile(max_call_depth: u32) -> ExecutionProfile {
+    ExecutionOptions { max_call_depth }
+        .validate()
+        .expect("supported limit")
+}
+
+fn load(source: &str) -> (Vec<ModuleData>, Checked) {
+    let modules = project::with_prelude(vec![project::analyze_source(
+        "main",
+        "main.wzi",
+        source.to_string(),
+    )]);
+    for module in &modules {
+        assert!(
+            module.syntax_diagnostics().is_empty(),
+            "{:?}",
+            module.syntax_diagnostics()
+        );
+    }
+    let checked = project::check_modules(&modules, 0);
+    assert!(
+        !checked.has_errors(),
+        "{:?}",
+        checked.module_tables()[0].diagnostics
+    );
+    (modules, checked)
+}
+
+fn named(checked: &Checked, name: &str) -> FnId {
+    let index = checked
+        .world
+        .fns
+        .iter()
+        .position(|function| function.module == checked.entry && function.name == name)
+        .expect("fixture entry exists");
+    FnId(index as u32)
+}
+
+fn run(source: &str, limit: u32, name: &str) -> (String, Flow<Value>) {
+    let (modules, checked) = load(source);
+    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let result = {
+        let mut driver =
+            crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+        let mut interp = Interp::with_profile(&checked, &units, &mut driver, profile(limit))
+            .expect("matching driver profile");
+        let result = interp.call_named_fn(named(&checked, name));
+        assert_eq!(
+            interp.depth.active(),
+            0,
+            "entry cleanup retires all guest permits"
+        );
+        assert!(interp.stack.is_empty());
+        result
+    };
+    assert!(err.is_empty());
+    (String::from_utf8(out).expect("text output"), result)
+}
+
+fn failure(result: Flow<Value>) -> Panic {
+    match result {
+        Err(signal) => match *signal {
+            Signal::Panic(panic) => panic,
+            _ => panic!("only abnormal failure escapes the entry"),
+        },
+        Ok(_) => panic!("expected a refused call"),
+    }
+}
+
+fn resource_limit<'a>(
+    panic: &'a Panic,
+    limit: u32,
+    attempted: u64,
+    callee: &str,
+) -> &'a ResourceLimit {
+    let FailureCause::ResourceLimit(detail) = &panic.cause else {
+        panic!("expected a resource limit: {panic:?}");
+    };
+    assert_eq!(detail.limit, limit);
+    assert_eq!(detail.attempted, attempted);
+    assert_eq!(detail.task, TaskKey::ROOT);
+    assert_eq!(detail.callee.name, callee);
+    assert_eq!(
+        panic.message,
+        format!("resource limit reached: guest-call-depth (limit {limit}, attempted {attempted})")
+    );
+    detail
+}
+
+#[test]
+fn entry_zero_refuses_the_body_and_one_admits_it() {
+    let (out, result) = run(ENTRY, 0, "main");
+    assert!(out.is_empty());
+    let panic = failure(result);
+    assert_eq!(
+        resource_limit(&panic, 0, 1, "main").site,
+        FailureSite::HostEntry
+    );
+    let (out, result) = run(ENTRY, 1, "main");
+    assert!(result.is_ok());
+    assert_eq!(out, "body\n");
+}
+
+#[test]
+fn each_selected_test_has_a_fresh_root_budget_and_typed_result() {
+    let (modules, checked) = load(ENTRY);
+    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+    let refused =
+        crate::interp::run_tests_with_profile(&checked, &units, TEST_SEED, None, profile(0))
+            .expect("checked tests");
+    assert_eq!(refused.failed(), 2);
+    for test in refused.tests {
+        assert!(test.output.is_empty());
+        let detail = test.failure_detail.expect("typed refusal");
+        resource_limit(&detail, 0, 1, &format!("test \"{}\"", test.name));
+        assert!(
+            test.failure
+                .expect("rendered refusal")
+                .contains("host entry (source caller unavailable)")
+        );
+    }
+    let admitted =
+        crate::interp::run_tests_with_profile(&checked, &units, TEST_SEED, None, profile(1))
+            .expect("checked tests");
+    assert_eq!(admitted.passed(), 2);
+    assert_eq!(admitted.tests[0].output, "first\n");
+    assert_eq!(admitted.tests[1].output, "second\n");
+    assert!(
+        admitted
+            .tests
+            .iter()
+            .all(|test| test.failure_detail.is_none())
+    );
+}
+
+#[test]
+fn four_named_frames_use_exact_logical_admission() {
+    let (out, result) = run(CHAIN, 3, "main");
+    assert!(out.is_empty());
+    let panic = failure(result);
+    assert!(matches!(
+        resource_limit(&panic, 3, 4, "leaf").site,
+        FailureSite::Source { .. }
+    ));
+    assert_eq!(
+        panic
+            .stack
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>(),
+        ["main", "first", "second", "leaf"]
+    );
+    let (out, result) = run(CHAIN, 4, "main");
+    assert!(result.is_ok());
+    assert_eq!(out, "7\n");
+}
+
+#[test]
+fn closure_and_function_value_calls_share_the_same_counter() {
+    let (_, result) = run(VALUES, 2, "main");
+    resource_limit(&failure(result), 2, 3, "increment");
+    let (out, result) = run(VALUES, 3, "main");
+    assert!(result.is_ok());
+    assert_eq!(out, "2 3\n");
+}
+
+#[test]
+fn loops_defaults_and_sequential_returns_do_not_accumulate_depth() {
+    let (_, result) = run(SEQUENTIAL, 1, "loop_only");
+    assert!(matches!(result, Ok(Value::Int(100))));
+    let (_, result) = run(SEQUENTIAL, 1, "main");
+    resource_limit(&failure(result), 1, 2, "leaf");
+    let (out, result) = run(SEQUENTIAL, 2, "main");
+    assert!(result.is_ok());
+    assert_eq!(out, "100\n");
+}
+
+#[test]
+fn implicit_close_is_exempt_and_its_helper_is_an_ordinary_call() {
+    let (out, result) = run(CLEANUP, 1, "main");
+    assert_eq!(out, "closed implicit\n");
+    resource_limit(&failure(result), 1, 2, "helper");
+    let (out, result) = run(CLEANUP, 2, "main");
+    assert!(result.is_ok());
+    assert_eq!(out, "closed implicit\nhelper\n");
+    let (out, result) = run(CLEANUP, 2, "explicit_entry");
+    assert_eq!(out, "closed explicit\n");
+    resource_limit(&failure(result), 2, 3, "helper");
+}
+
+#[test]
+fn refused_transferred_resource_parameters_close_before_the_caller() {
+    let (out, result) = run(TRANSFERRED, 1, "main");
+    resource_limit(&failure(result), 1, 2, "take");
+    assert_eq!(out, "closed borrowed\nclosed value\nclosed outer\n");
+}
+
+#[test]
+fn zero_host_entry_closes_owned_arguments_without_entering_the_body() {
+    let (modules, checked) = load(TRANSFERRED);
+    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+    let id = crate::check::types::StructId(
+        checked
+            .world
+            .structs
+            .iter()
+            .position(|info| info.module == checked.entry && info.name == "Ledger")
+            .expect("resource fixture") as u32,
+    );
+    let args = ["first", "second"]
+        .into_iter()
+        .map(|name| Value::Struct {
+            id,
+            fields: Heap::new(vec![Value::str(name)]),
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let result = {
+        let mut driver =
+            crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+        let mut interp = Interp::with_profile(&checked, &units, &mut driver, profile(0))
+            .expect("matching driver profile");
+        let result = interp.call_named_fn_with(named(&checked, "own"), args);
+        assert_eq!(interp.depth.active(), 0);
+        assert!(interp.stack.is_empty());
+        result
+    };
+    let panic = failure(result);
+    assert_eq!(
+        resource_limit(&panic, 0, 1, "own").site,
+        FailureSite::HostEntry
+    );
+    assert!(panic.suppressed.is_empty());
+    assert_eq!(
+        String::from_utf8(out).expect("text"),
+        "closed second\nclosed first\n"
+    );
+    assert!(err.is_empty());
+}
+
+#[test]
+fn termination_keeps_its_primary_and_continues_cleanup_after_depth_refusals() {
+    let (modules, checked) = load(TERMINATION_CLEANUP);
+    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+    let launch = crate::authority::Launch::unflagged(&checked);
+    for use_vm in [false, true] {
+        for requested in [0, 4] {
+            for budget in [1, 2] {
+                let mut output = Vec::new();
+                let mut stderr = Vec::new();
+                let outcome = {
+                    let args = vec!["argument".to_string(); requested as usize];
+                    let inner = crate::runtime::ProductionDriver::new(
+                        args,
+                        TEST_SEED,
+                        &mut output,
+                        &mut stderr,
+                    );
+                    let mut driver = driver::FinishSpy::new(inner, profile(budget));
+                    let outcome = if use_vm {
+                        crate::vm::run_main_with_profile(
+                            &checked,
+                            &units,
+                            &launch,
+                            &mut driver,
+                            profile(budget),
+                        )
+                    } else {
+                        crate::interp::run_main_with_profile(
+                            &checked,
+                            &units,
+                            &launch,
+                            &mut driver,
+                            profile(budget),
+                        )
+                    };
+                    assert_eq!((driver.begins, driver.finishes), (1, 1));
+                    assert_eq!(driver.requested_exits(), [requested]);
+                    outcome
+                };
+                assert!(outcome.entry_error.is_none() && outcome.configuration_error.is_none());
+                let failure = outcome
+                    .failure_detail
+                    .expect("termination remains typed even for exit zero");
+                assert_eq!(failure.cause, FailureCause::Termination(requested));
+                assert_eq!(
+                    outcome.code,
+                    if requested == 0 && budget == 1 {
+                        1
+                    } else {
+                        requested
+                    }
+                );
+                if budget == 1 {
+                    assert_eq!(failure.suppressed.len(), 2);
+                    for suppressed in &failure.suppressed {
+                        resource_limit(suppressed, 1, 2, "helper");
+                        assert!(suppressed.suppressed.is_empty());
+                    }
+                    let rendered = outcome.failure.expect("cleanup failures are rendered");
+                    assert_eq!(rendered.matches("suppressed resource limit reached: guest-call-depth (limit 1, attempted 2)").count(), 2);
+                    assert_eq!(
+                        String::from_utf8(output).expect("text"),
+                        "closed second\nclosed first\n"
+                    );
+                } else {
+                    assert!(failure.suppressed.is_empty());
+                    assert!(outcome.failure.is_none());
+                    assert_eq!(
+                        String::from_utf8(output).expect("text"),
+                        "closed second\nhelper\nclosed first\nhelper\n"
+                    );
+                }
+                assert!(stderr.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn nested_cleanup_limits_remain_visible_beneath_later_exit_requests() {
+    let (modules, checked) = load(NESTED_TERMINATION_CLEANUP);
+    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+    let launch = crate::authority::Launch::unflagged(&checked);
+    for use_vm in [false, true] {
+        for requested in [0, 7] {
+            for budget in [1, 2] {
+                let mut output = Vec::new();
+                let mut stderr = Vec::new();
+                let outcome = {
+                    let inner = crate::runtime::ProductionDriver::new(
+                        vec!["argument".to_string(); requested as usize],
+                        TEST_SEED,
+                        &mut output,
+                        &mut stderr,
+                    );
+                    let mut driver = driver::FinishSpy::new(inner, profile(budget));
+                    let outcome = if use_vm {
+                        crate::vm::run_main_with_profile(
+                            &checked,
+                            &units,
+                            &launch,
+                            &mut driver,
+                            profile(budget),
+                        )
+                    } else {
+                        crate::interp::run_main_with_profile(
+                            &checked,
+                            &units,
+                            &launch,
+                            &mut driver,
+                            profile(budget),
+                        )
+                    };
+                    assert_eq!((driver.begins, driver.finishes), (1, 1));
+                    assert_eq!(driver.requested_exits(), [requested, 4]);
+                    outcome
+                };
+                assert!(outcome.entry_error.is_none() && outcome.configuration_error.is_none());
+                assert_eq!(
+                    outcome.code,
+                    if requested == 0 && budget == 1 {
+                        1
+                    } else {
+                        requested
+                    }
+                );
+                let failure = outcome.failure_detail.expect("typed termination");
+                assert_eq!(failure.cause, FailureCause::Termination(requested));
+                let later_exit = &failure.suppressed[0];
+                assert_eq!(later_exit.cause, FailureCause::Termination(4));
+                let nested = if use_vm {
+                    assert!(later_exit.suppressed.is_empty());
+                    failure.suppressed.get(1)
+                } else {
+                    assert_eq!(failure.suppressed.len(), 1);
+                    later_exit.suppressed.first()
+                };
+                assert_eq!(
+                    failure.suppressed.len() + later_exit.suppressed.len(),
+                    if budget == 1 { 2 } else { 1 }
+                );
+                let mut expected_headlines = vec!["suppressed exit(4)"];
+                let mut expected_panic_headlines = vec!["suppressed panic: exit(4)"];
+                if budget == 1 {
+                    let nested = nested.expect("the cleanup helper is refused");
+                    resource_limit(nested, 1, 2, "helper");
+                    assert!(nested.suppressed.is_empty());
+                    let message = "suppressed resource limit reached: guest-call-depth (limit 1, attempted 2)";
+                    expected_headlines.push(message);
+                    expected_panic_headlines.push(message);
+                } else {
+                    assert!(nested.is_none());
+                }
+                let rendered = outcome.failure.expect("the later exit is rendered");
+                let headlines = |text: &str| {
+                    text.lines()
+                        .filter(|line| line.starts_with("suppressed "))
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(headlines(&rendered), expected_headlines);
+                assert_eq!(
+                    headlines(&crate::interp::render_panic(&failure, &units)),
+                    expected_panic_headlines
+                );
+                assert_eq!(
+                    String::from_utf8(output).expect("text"),
+                    if budget == 1 {
+                        "closed outer\nclosed inner\nclosed remaining\n"
+                    } else {
+                        "closed outer\nclosed inner\nhelper\nclosed remaining\n"
+                    }
+                );
+                assert!(stderr.is_empty());
+            }
+        }
+    }
+}
+
+#[test]
+fn drivers_finish_once_after_success_root_refusal_and_configuration_refusal() {
+    let (modules, checked) = load(ENTRY);
+    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+    let launch = crate::authority::Launch::unflagged(&checked);
+    for use_vm in [false, true] {
+        for (configured, requested) in [(1, 1), (0, 0), (2, 1)] {
+            let mut output = Vec::new();
+            let mut stderr = Vec::new();
+            let outcome = {
+                let inner = crate::runtime::ProductionDriver::new(
+                    Vec::new(),
+                    TEST_SEED,
+                    &mut output,
+                    &mut stderr,
+                );
+                let mut driver = driver::FinishSpy::new(inner, profile(configured));
+                let outcome = if use_vm {
+                    crate::vm::run_main_with_profile(
+                        &checked,
+                        &units,
+                        &launch,
+                        &mut driver,
+                        profile(requested),
+                    )
+                } else {
+                    crate::interp::run_main_with_profile(
+                        &checked,
+                        &units,
+                        &launch,
+                        &mut driver,
+                        profile(requested),
+                    )
+                };
+                assert_eq!((driver.begins, driver.finishes), (1, 1));
+                assert!(driver.requested_exits().is_empty());
+                if configured != requested || requested == 0 {
+                    assert!(driver.effect_trace().is_empty());
+                }
+                outcome
+            };
+            assert!(stderr.is_empty());
+            assert!(outcome.entry_error.is_none());
+            if configured != requested {
+                assert_eq!(outcome.code, 1);
+                assert!(outcome.failure_detail.is_none());
+                assert_eq!(
+                    outcome.configuration_error,
+                    Some(crate::execution::ConfigurationError::DriverCallDepth {
+                        configured,
+                        requested
+                    })
+                );
+                assert_eq!(
+                    outcome.failure.as_deref(),
+                    Some("error: driver max-call-depth differs: configured 2, requested 1")
+                );
+                assert!(output.is_empty());
+            } else if requested == 0 {
+                assert_eq!(outcome.code, 1);
+                assert!(outcome.configuration_error.is_none());
+                resource_limit(
+                    &outcome.failure_detail.expect("typed root refusal"),
+                    0,
+                    1,
+                    "main",
+                );
+                assert!(output.is_empty());
+            } else {
+                assert_eq!(outcome.code, 0);
+                assert!(outcome.failure.is_none() && outcome.failure_detail.is_none());
+                assert!(outcome.configuration_error.is_none());
+                assert_eq!(String::from_utf8(output).expect("text"), "body\n");
+            }
+        }
+    }
+}

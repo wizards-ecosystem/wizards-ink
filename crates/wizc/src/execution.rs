@@ -1,0 +1,192 @@
+//! Execution profiles and abnormal outcomes shared by the execution backends.
+
+mod depth;
+
+pub(crate) use depth::{CallDepth, CallOwnership, DepthRefusal};
+
+use std::fmt;
+
+use crate::check::types::ModuleId;
+use crate::span::Span;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExecutionOptions {
+    pub max_call_depth: u32,
+}
+
+impl ExecutionOptions {
+    pub const DEFAULT_MAX_CALL_DEPTH: u32 = 65_536;
+    pub const MAX_SUPPORTED_CALL_DEPTH: u32 = 65_536;
+
+    pub fn validate(self) -> Result<ExecutionProfile, ConfigurationError> {
+        if self.max_call_depth > Self::MAX_SUPPORTED_CALL_DEPTH {
+            return Err(ConfigurationError::UnsupportedCallDepth {
+                requested: self.max_call_depth,
+                supported: Self::MAX_SUPPORTED_CALL_DEPTH,
+            });
+        }
+        Ok(ExecutionProfile {
+            max_call_depth: self.max_call_depth,
+        })
+    }
+}
+
+impl Default for ExecutionOptions {
+    fn default() -> Self {
+        Self {
+            max_call_depth: Self::DEFAULT_MAX_CALL_DEPTH,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExecutionProfile {
+    max_call_depth: u32,
+}
+
+impl ExecutionProfile {
+    pub const fn max_call_depth(self) -> u32 {
+        self.max_call_depth
+    }
+}
+
+impl Default for ExecutionProfile {
+    fn default() -> Self {
+        Self {
+            max_call_depth: ExecutionOptions::DEFAULT_MAX_CALL_DEPTH,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConfigurationError {
+    UnsupportedCallDepth { requested: u32, supported: u32 },
+    ReplayCallDepth { recorded: u32, requested: u32 },
+    DriverCallDepth { configured: u32, requested: u32 },
+}
+
+impl fmt::Display for ConfigurationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedCallDepth {
+                requested,
+                supported,
+            } => write!(
+                f,
+                "unsupported max-call-depth {requested}: supported range is 0 through {supported}"
+            ),
+            Self::ReplayCallDepth {
+                recorded,
+                requested,
+            } => write!(
+                f,
+                "replay max-call-depth differs: recorded {recorded}, requested {requested}"
+            ),
+            Self::DriverCallDepth {
+                configured,
+                requested,
+            } => write!(
+                f,
+                "driver max-call-depth differs: configured {configured}, requested {requested}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ConfigurationError {}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TaskKey {
+    pub(crate) slot: u32,
+    pub(crate) generation: u64,
+}
+
+impl TaskKey {
+    pub const ROOT: Self = Self {
+        slot: 0,
+        generation: 0,
+    };
+
+    pub const fn slot(self) -> u32 {
+        self.slot
+    }
+
+    pub const fn generation(self) -> u64 {
+        self.generation
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallableIdentity {
+    pub module: ModuleId,
+    pub span: Span,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailureSite {
+    Source { module: ModuleId, span: Span },
+    HostEntry,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceLimit {
+    pub limit: u32,
+    pub attempted: u64,
+    pub task: TaskKey,
+    pub site: FailureSite,
+    pub callee: CallableIdentity,
+}
+
+impl ResourceLimit {
+    pub const BUDGET: &'static str = "guest-call-depth";
+}
+
+impl fmt::Display for ResourceLimit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "resource limit reached: {} (limit {}, attempted {})",
+            Self::BUDGET,
+            self.limit,
+            self.attempted
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FailureCause {
+    Panic,
+    Cancellation,
+    Termination(u8),
+    ResourceLimit(ResourceLimit),
+}
+
+impl FailureCause {
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::Panic => "panic",
+            Self::Cancellation => "cancellation",
+            Self::Termination(_) => "termination",
+            Self::ResourceLimit(_) => "resource-limit",
+        }
+    }
+
+    pub const fn termination(&self) -> Option<u8> {
+        match self {
+            Self::Termination(code) => Some(*code),
+            _ => None,
+        }
+    }
+
+    pub const fn is_cancellation(&self) -> bool {
+        matches!(self, Self::Cancellation)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CallAdmission {
+    Guest,
+    Cleanup,
+    Synthetic,
+}

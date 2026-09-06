@@ -1,0 +1,32 @@
+resource Ledger {
+    name: String
+}
+
+struct Package {
+    held: Ledger
+    divisor: Int
+}
+
+fn close(value: Ledger) uses io {
+    match value {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn take(
+    supplied: Ledger,
+    borrowed: inout Ledger,
+    made: Package = Package(held: Ledger(name: "partial"), divisor: 1 / 0),
+)
+    uses io
+{
+    print("entered")
+    borrowed.name = "changed"
+}
+
+fn main() uses io {
+    let outer = Ledger(name: "outer")
+    var borrowed = Ledger(name: "borrowed")
+    take(Ledger(name: "supplied"), &borrowed)
+    print("after")
+}

@@ -1,0 +1,24 @@
+resource Marker {
+    name: String
+}
+
+fn helper() uses io {
+    print("helper body")
+}
+
+fn close(value: Marker) uses io {
+    match value {
+        Marker(name: name) => print("closed {name}")
+    }
+    helper()
+}
+
+fn transfer(value: inout Marker) -> Marker uses io {
+    Marker(name: "result")
+}
+
+fn main() uses io {
+    var values = [Marker(name: "argument")]
+    let result = transfer(&values[0])
+    print("after delivery")
+}

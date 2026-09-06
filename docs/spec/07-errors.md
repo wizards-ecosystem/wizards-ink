@@ -90,9 +90,11 @@ not one character where the caller can count characters first.
 ## Guest call-depth budget
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) replaces the
-fixed 4,000-call panic with a declared execution budget. **Accepted and specified;
-implementation pending at G-027.** The current runtime still uses the old fixed policy.
-The following is the accepted contract, not an available configuration or a passed gate.
+fixed 4,000-call panic with a declared execution budget. The
+[G-027 runtime](../research/guest-depth-runtime-2026-09-05.md) implements the
+profile and admission paths. Independent reference and transition controls and the combined
+Windows Rust gate pass; the runtime record scopes current validation. Platform qualification
+and final integration remain open. The following contract does not itself declare a gate held.
 
 An execution declares one immutable maximum of simultaneous logical guest calls **per
 task**, default **65,536**. Implementations must support explicit configurations from 0
@@ -188,7 +190,9 @@ depth arithmetic cannot wrap; host allocation failure remains FD-07.
 The accepted host field is `max_call_depth: u32`; explicit run/test/native entrypoints
 carry it. The accepted CLI option is `--max-call-depth N` on guest execution commands
 (run, test, simulation/replay and REPL), parsed as nonnegative decimal `u32`. It does not
-apply to check, format or compile. These interfaces remain unimplemented until G-027.
+apply to check, format or compile. The implementation exposes the profile through
+host entrypoints and `--max-call-depth` on current run/test/REPL commands. Simulation/replay
+uses the host API; this does not introduce new CLI commands.
 Detached `wizrt` keeps its existing image format and other execution budgets; its depth
 payload aligns to this contract with body/PC attribution where source is absent. Its
 existing `usize` setter need not narrow.

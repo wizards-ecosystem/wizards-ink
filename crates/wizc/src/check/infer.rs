@@ -82,9 +82,11 @@ pub fn check_fn_body(
     }
     for param in &info.params {
         if let Some(default) = param.default {
+            checker.push_body(default, param.ty.clone(), false);
             checker.const_mode = true;
             checker.infer_expr(default, Some(&param.ty));
             checker.const_mode = false;
+            checker.pop_body();
         }
     }
     let body_ty = checker.infer_expr(info.body, None);
@@ -721,7 +723,9 @@ impl<'a> Checker<'a> {
                 cells: body.cells,
             },
         );
-        if !self.bodies.is_empty() {
+        if !self.bodies.is_empty()
+            && matches!(self.ast.expr(body.key).kind, ast::ExprKind::Closure { .. })
+        {
             self.insert_closure_info(
                 body.key,
                 ClosureInfo {

@@ -6,11 +6,13 @@ Decision: [ADR-0015 §resources](../decisions/0015-object-model.md), refined by
 partial moves, consuming iteration, and the unified unwind machine are held. The normative
 surface is [spec/12](../spec/12-resources.md).
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) adds typed
-resource-limit propagation through that same unwind. Its runtime integration is pending:
-implicit close admission is exempt, explicit close and ordinary helpers stay budgeted,
-and there is no fresh cleanup allowance. Transferred arguments of a refused call remain
-owned for reverse cleanup with no body or inout copy-out. Current fixed-4,000 observations
-do not establish the independent small-budget acceptance or changed helper accounting.
+resource-limit propagation through that same unwind. Implicit close admission is exempt,
+explicit close and ordinary helpers stay budgeted, and there is no fresh cleanup allowance.
+Transferred arguments of a refused call remain owned for reverse cleanup with no body or
+inout copy-out. The [runtime](../research/guest-depth-runtime-2026-09-05.md) has
+passing independent reference and transition controls for these boundaries, including
+nested failure projection. The record scopes current validation, including the passing
+combined Windows Rust gate; platform qualification and final integration remain open.
 
 Wizzy has two systems that reason about uniqueness. The original draft brief never said
 where one ends and the other begins; that boundary is the entire content of this design:

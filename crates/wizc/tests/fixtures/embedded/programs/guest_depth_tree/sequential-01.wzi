@@ -1,0 +1,21 @@
+let base = 2 + 3
+
+fn leaf(value: Int = base) -> Int {
+    value
+}
+
+fn loop_only() -> Int {
+    var sum = 0
+    for _ in 0..20 {
+        sum += base
+    }
+    sum
+}
+
+fn main() uses io {
+    var sum = 0
+    for _ in 0..20 {
+        sum += leaf()
+    }
+    print("{sum}")
+}

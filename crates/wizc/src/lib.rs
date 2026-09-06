@@ -9,6 +9,7 @@ pub mod authority;
 pub mod check;
 pub mod diagnostics;
 pub mod docgen;
+pub mod execution;
 pub mod explain;
 pub mod fmt;
 pub mod interp;

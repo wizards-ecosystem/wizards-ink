@@ -13,7 +13,6 @@ struct CallState {
     span: Span,
     writebacks: Vec<Writeback>,
     filled: Vec<bool>,
-    takes: Vec<(Reg, Root, u32, Span)>,
     receiver_reg: Option<Reg>,
     none_jump: Option<usize>,
     given: Vec<Reg>,
@@ -30,7 +29,14 @@ impl CallState {
 }
 
 impl<'a> Compiler<'a> {
-    pub(super) fn call_value(&mut self, callee: ExprId, args: Vec<ast::Arg>, dst: Reg, span: Span) {
+    pub(super) fn call_value(
+        &mut self,
+        expr: ExprId,
+        callee: ExprId,
+        args: Vec<ast::Arg>,
+        dst: Reg,
+        span: Span,
+    ) {
         let mark = self.mark();
         self.after_temp(callee, move |this, callee_reg| {
             let count = args.len() as u32;
@@ -40,12 +46,14 @@ impl<'a> Compiler<'a> {
                 Vec::new(),
                 Box::new(move |this, values| {
                     let start = this.temps(count);
+                    let mut pending = this.call_plan(expr);
                     for (index, value) in values.into_iter().enumerate() {
-                        this.move_into(start + index as u32, value, span);
+                        this.seat_call_arg(&mut pending, start + index as u32, value, true, span);
                     }
-                    this.emit(
+                    this.emit_pending(
                         Op::Call(dst, Callee::Value(callee_reg), start, count, 0),
                         span,
+                        &pending,
                     );
                     this.release(mark);
                 }),
@@ -84,10 +92,15 @@ impl<'a> Compiler<'a> {
                 Vec::new(),
                 Box::new(move |this, values| {
                     let start = this.temps(count);
+                    let mut pending = this.call_plan(expr);
                     for (index, value) in values.into_iter().enumerate() {
-                        this.move_into(start + index as u32, value, span);
+                        this.seat_call_arg(&mut pending, start + index as u32, value, true, span);
                     }
-                    this.emit(Op::Call(dst, Callee::Value(callee), start, count, 0), span);
+                    this.emit_pending(
+                        Op::Call(dst, Callee::Value(callee), start, count, 0),
+                        span,
+                        &pending,
+                    );
                     if optional {
                         this.rewrap_optional(expr, dst, span);
                         let to_end = this.emit(Op::Jump(0), span);
@@ -148,7 +161,6 @@ impl<'a> Compiler<'a> {
             span,
             writebacks: Vec::new(),
             filled,
-            takes: Vec::new(),
             receiver_reg: None,
             none_jump: None,
             given,
@@ -160,9 +172,8 @@ impl<'a> Compiler<'a> {
                 self.place_of(
                     base,
                     Box::new(move |this, (root, path)| {
-                        let (slot, param) = seat.expect("an inout receiver is a parameter");
+                        let (_, param) = seat.expect("an inout receiver is a parameter");
                         this.emit(Op::CheckPlace(root, path), at);
-                        state.takes.push((slot, root, path, at));
                         state.filled[param as usize] = true;
                         state.writebacks.push(Writeback {
                             param,
@@ -204,7 +215,6 @@ impl<'a> Compiler<'a> {
                             .seat(&|source| matches!(source, ArgSource::Given(i) if *i == index))
                             .expect("a ref argument is a parameter");
                         this.emit(Op::CheckPlace(root, path), at);
-                        state.takes.push((slot, root, path, at));
                         state.filled[param as usize] = true;
                         state.writebacks.push(Writeback {
                             param,
@@ -255,12 +265,12 @@ impl<'a> Compiler<'a> {
             span,
             writebacks,
             filled,
-            takes,
             receiver_reg,
             none_jump,
             given,
             ..
         } = state;
+        let mut pending = self.call_plan(expr);
         for (param, source) in res.args.iter().enumerate() {
             let slot = window + param as u32;
             if filled[param] {
@@ -268,10 +278,16 @@ impl<'a> Compiler<'a> {
             }
             match source {
                 ArgSource::Receiver => {
-                    self.emit(Op::Dup(slot, receiver_reg.expect("receiver")), span);
+                    self.seat_call_arg(
+                        &mut pending,
+                        slot,
+                        receiver_reg.expect("receiver"),
+                        false,
+                        span,
+                    );
                 }
                 ArgSource::Given(index) => {
-                    self.emit(Op::Dup(slot, given[*index as usize]), span);
+                    self.seat_call_arg(&mut pending, slot, given[*index as usize], false, span);
                 }
                 ArgSource::Default(default) => {
                     let (callee_module, bounds_key) = match res.target {
@@ -291,13 +307,18 @@ impl<'a> Compiler<'a> {
                             self.checked.world.holds_resource_with_bounds(ty, bounds)
                         });
                     self.note_resource(slot, resource);
-                    self.emit(Op::CallDefault(slot, body), span);
+                    self.emit_pending(Op::CallDefault(slot, body), span, &pending);
+                    if resource {
+                        pending.insert(
+                            0,
+                            CleanupDrop {
+                                slot,
+                                moved: Vec::new(),
+                            },
+                        );
+                    }
                 }
             }
-        }
-
-        for (slot, root, path, at) in takes {
-            self.emit(Op::TakePlace(slot, root, path), at);
         }
 
         let callee = match res.target {
@@ -308,9 +329,10 @@ impl<'a> Compiler<'a> {
             CallTarget::Value => unreachable!("value calls are compiled separately"),
         };
         let table = self.program.intern_writebacks(writebacks);
-        self.emit(
+        self.emit_pending(
             Op::Call(dst, callee, window, res.args.len() as u32, table),
             span,
+            &pending,
         );
 
         if optional {

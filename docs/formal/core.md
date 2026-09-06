@@ -19,11 +19,14 @@ states propositions and does not claim proofs.
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends this
 relation with declared guest-call depth and resource-limit propagation. That extension is
-accepted and specified, **not yet implemented**: G-027 and its independent small-budget
-oracle remain open. Current fixed-4,000 behavior is an implementation limitation. The
-existing fixtures indexed below do not establish the new budget transitions.
+accepted and specified. The [runtime](../research/guest-depth-runtime-2026-09-05.md)
+records passing independent reference and transition controls and the combined Windows
+Rust gate, with their bounded evidence scopes. Platform qualification and final integration
+remain open. Internal pending-acceptance labels below belong to the accepted-law checkpoint;
+current execution and validation are recorded in the runtime record. Existing pre-extension
+fixtures do not establish these transitions.
 
-Apart from that explicitly pending extension, the relation covers the shipped compiler:
+The relation covers the shipped compiler:
 modules, nominal data, generics and derived traits, values and mutation, functions and `inout`, constants, effects and marks,
 resources, scopes, tasks, channels, cancellation, panic, resource-limit outcomes, driver
 effects, and process termination. Future capability values, `Shared`, components,

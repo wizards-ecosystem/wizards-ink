@@ -84,6 +84,13 @@ fn desc_is_structural_like_every_other_enum() {
 /// Runs a program on both backends and returns what they printed, having
 /// checked they agree.
 fn run_both(body: &str) -> (String, String) {
+    run_both_with_profile(body, None)
+}
+
+fn run_both_with_profile(
+    body: &str,
+    profile: Option<wizc::execution::ExecutionProfile>,
+) -> (String, String) {
     let source = format!("{LEDGER}{body}");
     let modules = project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
     let checked = project::check_modules(&modules, 0);
@@ -93,26 +100,58 @@ fn run_both(body: &str) -> (String, String) {
         checked.module_tables()[0].diagnostics
     );
     let units = units(&modules);
+    let execute = |use_vm: bool, output: &mut Vec<u8>| {
+        let Some(profile) = profile else {
+            return if use_vm {
+                vm::run_main(
+                    &checked,
+                    &units,
+                    vec!["main.wzi".to_string()],
+                    interp::eval::TEST_SEED,
+                    output,
+                )
+            } else {
+                interp::run_main(
+                    &checked,
+                    &units,
+                    vec!["main.wzi".to_string()],
+                    interp::eval::TEST_SEED,
+                    output,
+                )
+            }
+            .err()
+            .unwrap_or_default();
+        };
+        let mut stderr = Vec::new();
+        let launch = wizc::authority::Launch::unflagged(&checked);
+        let outcome = {
+            let mut driver = wizc::runtime::ProductionDriver::new(
+                vec!["main.wzi".to_string()],
+                interp::eval::TEST_SEED,
+                output,
+                &mut stderr,
+            );
+            if use_vm {
+                vm::run_main_with_profile(&checked, &units, &launch, &mut driver, profile)
+            } else {
+                interp::run_main_with_profile(&checked, &units, &launch, &mut driver, profile)
+            }
+        };
+        assert!(stderr.is_empty());
+        assert!(outcome.entry_error.is_none() && outcome.configuration_error.is_none());
+        let failure = outcome
+            .failure_detail
+            .expect("the recorded depth case refuses a call");
+        let wizc::execution::FailureCause::ResourceLimit(limit) = failure.cause else {
+            panic!("unexpected failure: {failure:?}");
+        };
+        assert_eq!((limit.limit, limit.attempted), (4_000, 4_001));
+        outcome.failure.expect("rendered resource limit")
+    };
     let mut walked = Vec::new();
-    let walk_panic = interp::run_main(
-        &checked,
-        &units,
-        vec!["main.wzi".to_string()],
-        wizc::interp::eval::TEST_SEED,
-        &mut walked,
-    )
-    .err()
-    .unwrap_or_default();
+    let walk_panic = execute(false, &mut walked);
     let mut compiled = Vec::new();
-    let vm_panic = vm::run_main(
-        &checked,
-        &units,
-        vec!["main.wzi".to_string()],
-        wizc::interp::eval::TEST_SEED,
-        &mut compiled,
-    )
-    .err()
-    .unwrap_or_default();
+    let vm_panic = execute(true, &mut compiled);
     let walked = String::from_utf8(walked).expect("utf-8");
     let compiled = String::from_utf8(compiled).expect("utf-8");
     assert_eq!(walked, compiled, "the backends disagreed");
@@ -1070,24 +1109,45 @@ fn cancellation_closes_an_inflight_mutating_iteration_element() {
 
 #[test]
 fn a_call_depth_panic_closes_transferred_arguments() {
-    let (out, panic) = run_both(include_str!(
-        "fixtures/embedded/programs/resources/a_call_depth_panic_closes_transferred_arguments-01.wzi"
-    ));
+    let profile = wizc::execution::ExecutionOptions {
+        max_call_depth: 4_000,
+    }
+    .validate()
+    .expect("the original regression budget is supported");
+    let (out, panic) = run_both_with_profile(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_call_depth_panic_closes_transferred_arguments-01.wzi"
+        ),
+        Some(profile),
+    );
     assert_eq!(out, "closed right\nclosed left\n");
-    assert!(panic.contains("call depth limit reached"), "{panic}");
+    assert!(
+        panic.contains("resource limit reached: guest-call-depth (limit 4000, attempted 4001)"),
+        "{panic}"
+    );
 
-    let (out, panic) = run_both(include_str!(
-        "fixtures/embedded/programs/resources/a_call_depth_panic_closes_transferred_arguments-02.wzi"
-    ));
+    let (out, panic) = run_both_with_profile(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_call_depth_panic_closes_transferred_arguments-02.wzi"
+        ),
+        Some(profile),
+    );
     assert_eq!(out, "closed closure\n");
-    assert!(panic.contains("call depth limit reached"), "{panic}");
+    assert!(
+        panic.contains("resource limit reached: guest-call-depth (limit 4000, attempted 4001)"),
+        "{panic}"
+    );
 
-    let (out, panic) = run_both(include_str!(
-        "fixtures/embedded/programs/resources/a_call_depth_panic_closes_transferred_arguments-03.wzi"
-    ));
+    let (out, panic) = run_both_with_profile(
+        include_str!(
+            "fixtures/embedded/programs/resources/a_call_depth_panic_closes_transferred_arguments-03.wzi"
+        ),
+        Some(profile),
+    );
     assert_eq!(out, "closing right\nclosing left\n");
     assert!(
-        panic.starts_with("panic: call depth limit reached\n"),
+        panic
+            .starts_with("resource limit reached: guest-call-depth (limit 4000, attempted 4001)\n"),
         "{panic}"
     );
     assert!(panic.contains("suppressed panic: close failed"), "{panic}");

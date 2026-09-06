@@ -1,0 +1,22 @@
+import std.env as env
+
+resource Marker {
+    name: String
+}
+
+fn helper() uses io {
+    print("helper")
+}
+
+fn close(value: Marker) uses io {
+    match value {
+        Marker(name: name) => print("closed {name}")
+    }
+    helper()
+}
+
+fn main() uses env, io, proc {
+    let first = Marker(name: "first")
+    let second = Marker(name: "second")
+    exit(env.args().len())
+}

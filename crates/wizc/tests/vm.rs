@@ -27,6 +27,15 @@ fn run(
     args: Vec<String>,
     walk: bool,
 ) -> ((String, String), (String, String)) {
+    run_with_profile(sources, args, walk, None)
+}
+
+fn run_with_profile(
+    sources: Vec<(String, String)>,
+    args: Vec<String>,
+    walk: bool,
+    profile: Option<wizc::execution::ExecutionProfile>,
+) -> ((String, String), (String, String)) {
     std::thread::spawn(move || {
         let modules: Vec<ModuleData> = sources
             .iter()
@@ -50,30 +59,62 @@ fn run(
         }
         let units = units(&modules);
 
+        let execute = |use_vm: bool, output: &mut Vec<u8>| {
+            let Some(profile) = profile else {
+                return if use_vm {
+                    vm::run_main(
+                        &checked,
+                        &units,
+                        args.clone(),
+                        interp::eval::TEST_SEED,
+                        output,
+                    )
+                } else {
+                    interp::run_main(
+                        &checked,
+                        &units,
+                        args.clone(),
+                        interp::eval::TEST_SEED,
+                        output,
+                    )
+                }
+                .err()
+                .unwrap_or_default();
+            };
+            let mut stderr = Vec::new();
+            let launch = wizc::authority::Launch::unflagged(&checked);
+            let outcome = {
+                let mut driver = wizc::runtime::ProductionDriver::new(
+                    args.clone(),
+                    interp::eval::TEST_SEED,
+                    output,
+                    &mut stderr,
+                );
+                if use_vm {
+                    vm::run_main_with_profile(&checked, &units, &launch, &mut driver, profile)
+                } else {
+                    interp::run_main_with_profile(&checked, &units, &launch, &mut driver, profile)
+                }
+            };
+            assert!(stderr.is_empty());
+            assert!(outcome.entry_error.is_none() && outcome.configuration_error.is_none());
+            let failure = outcome
+                .failure_detail
+                .expect("the recorded depth case refuses a call");
+            let wizc::execution::FailureCause::ResourceLimit(limit) = failure.cause else {
+                panic!("unexpected failure: {failure:?}");
+            };
+            assert_eq!((limit.limit, limit.attempted), (4_000, 4_001));
+            outcome.failure.expect("rendered resource limit")
+        };
         let mut walked = Vec::new();
         let walk_panic = if walk {
-            interp::run_main(
-                &checked,
-                &units,
-                args.clone(),
-                wizc::interp::eval::TEST_SEED,
-                &mut walked,
-            )
-            .err()
-            .unwrap_or_default()
+            execute(false, &mut walked)
         } else {
             String::new()
         };
         let mut compiled = Vec::new();
-        let vm_panic = vm::run_main(
-            &checked,
-            &units,
-            args,
-            wizc::interp::eval::TEST_SEED,
-            &mut compiled,
-        )
-        .err()
-        .unwrap_or_default();
+        let vm_panic = execute(true, &mut compiled);
 
         (
             (String::from_utf8(walked).expect("utf-8"), walk_panic),
@@ -82,6 +123,14 @@ fn run(
     })
     .join()
     .expect("no overflow")
+}
+
+fn recorded_depth_profile() -> wizc::execution::ExecutionProfile {
+    wizc::execution::ExecutionOptions {
+        max_call_depth: 4_000,
+    }
+    .validate()
+    .expect("the original regression budget is supported")
 }
 
 /// Asserts both backends agree, and returns what they printed.
@@ -624,7 +673,7 @@ fn native_recursive_calls_preserve_scheduler_turns() {
 
 #[cfg(not(target_family = "wasm"))]
 #[test]
-fn native_recursive_calls_fall_back_safely_at_machine_depth() {
+fn native_recursive_calls_continue_through_heap_frames() {
     let source = include_str!(
         "fixtures/embedded/programs/vm/native_recursive_calls_fall_back_safely_at_machine_depth-01.wzi"
     );
@@ -1909,9 +1958,13 @@ fn audited_divergences_stay_fixed() {
         ),
     ];
     for (label, source) in cases {
-        let (walked, compiled) = both(
+        let profile =
+            (label == "call depth is one limit with one message").then(recorded_depth_profile);
+        let (walked, compiled) = run_with_profile(
             vec![("main".to_string(), source.to_string())],
             vec!["main".to_string()],
+            true,
+            profile,
         );
         assert_eq!(
             walked.0, compiled.0,
@@ -2024,7 +2077,7 @@ fn a_runaway_stack_trace_counts_its_middle() {
     // A recursion that runs away has thousands of identical frames. What is
     // worth reading is where it stopped and how it started; the rest is a
     // number. Both backends print the same thing, elision included.
-    let (walked, compiled) = both(
+    let (walked, compiled) = run_with_profile(
         vec![(
             "main".to_string(),
             include_str!(
@@ -2033,10 +2086,15 @@ fn a_runaway_stack_trace_counts_its_middle() {
             .to_string(),
         )],
         vec!["main".to_string()],
+        true,
+        Some(recorded_depth_profile()),
     );
     assert_eq!(walked.1, compiled.1, "the two backends diverged");
     let trace = compiled.1;
-    assert!(trace.contains("call depth limit reached"), "{trace}");
+    assert!(
+        trace.contains("resource limit reached: guest-call-depth (limit 4000, attempted 4001)"),
+        "{trace}"
+    );
     assert!(trace.contains("more frames ..."), "{trace}");
     assert!(trace.contains("in main at"), "{trace}");
     assert!(

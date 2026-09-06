@@ -629,6 +629,7 @@ mod tests {
             result_scalar: Some(ScalarType::Unit),
             resource_masks: Vec::new(),
             resource_states: vec![0; code.len()],
+            pending_call_drops: vec![None; code.len()],
             reuse_capacity: 0,
             cells: Vec::new(),
             spans: vec![Span::new(0, 0); code.len()],

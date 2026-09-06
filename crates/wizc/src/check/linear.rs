@@ -34,6 +34,9 @@ pub struct Drop {
 /// What every scope exit cleans, keyed by the expression that leaves it.
 pub type Drops = HashMap<Span, Vec<Drop>>;
 
+type CallDrops = HashMap<ExprId, Vec<Drop>>;
+type Plans = (Drops, Drops, CallDrops);
+
 #[derive(Clone, Debug)]
 struct Status {
     name: Span,
@@ -116,6 +119,19 @@ pub fn check(world: &World, modules: &[(String, &ast::Module)], tables: &mut [Mo
         table.diagnostics.extend(found);
         table.drops.extend(drops.0);
         table.unwind_drops.extend(drops.1);
+        table.pre_call_drops.extend(drops.2);
+        for default in info.params.iter().filter_map(|param| param.default) {
+            let mut walk = Walk::new(world, ast, tables_of(tables, info.module));
+            walk.open_block();
+            let flow = walk.expr(default);
+            walk.leave_block(flow, ast.expr(default).span, Some(default));
+            let (found, drops) = walk.finish();
+            let table = tables_mut(tables, info.module);
+            table.diagnostics.extend(found);
+            table.drops.extend(drops.0);
+            table.unwind_drops.extend(drops.1);
+            table.pre_call_drops.extend(drops.2);
+        }
     }
     for info in &world.tests {
         let ast = module_ast(modules, info.module);
@@ -128,6 +144,7 @@ pub fn check(world: &World, modules: &[(String, &ast::Module)], tables: &mut [Mo
         table.diagnostics.extend(found);
         table.drops.extend(drops.0);
         table.unwind_drops.extend(drops.1);
+        table.pre_call_drops.extend(drops.2);
     }
 }
 
@@ -135,6 +152,9 @@ fn allocate_temps(world: &World, modules: &[(String, &ast::Module)], tables: &mu
     for info in &world.fns {
         let ast = module_ast(modules, info.module);
         collect::allocate_body_temps(ast, tables_mut(tables, info.module), info.body, info.body);
+        for default in info.params.iter().filter_map(|param| param.default) {
+            collect::allocate_body_temps(ast, tables_mut(tables, info.module), default, default);
+        }
     }
     for info in &world.tests {
         let ast = module_ast(modules, info.module);
@@ -164,6 +184,7 @@ struct Walk<'a> {
     blocks: Vec<Vec<u32>>,
     drops: Drops,
     unwind_drops: Drops,
+    pre_call_drops: CallDrops,
     /// The resource this body is the `close` of, so it cannot abandon its own
     /// argument to itself.
     closing: Option<StructId>,
@@ -191,6 +212,7 @@ impl<'a> Walk<'a> {
             blocks: Vec::new(),
             drops: HashMap::new(),
             unwind_drops: HashMap::new(),
+            pre_call_drops: HashMap::new(),
             closing: None,
             loop_floors: Vec::new(),
             break_states: Vec::new(),
@@ -199,8 +221,11 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn finish(self) -> (Vec<Diagnostic>, (Drops, Drops)) {
-        (self.diagnostics, (self.drops, self.unwind_drops))
+    fn finish(self) -> (Vec<Diagnostic>, Plans) {
+        (
+            self.diagnostics,
+            (self.drops, self.unwind_drops, self.pre_call_drops),
+        )
     }
 
     /// A function's parameters live in the body's own scope: taking a resource
@@ -435,7 +460,7 @@ impl<'a> Walk<'a> {
         self.record_unwind_except(at, &HashSet::new());
     }
 
-    fn record_unwind_except(&mut self, at: Span, excluded: &HashSet<u32>) {
+    fn live_drops(&self, excluded: &HashSet<u32>) -> Vec<Drop> {
         let mut live = Vec::new();
         for block in &self.blocks {
             for slot in block {
@@ -462,6 +487,11 @@ impl<'a> Walk<'a> {
             }
         }
         live.reverse();
+        live
+    }
+
+    fn record_unwind_except(&mut self, at: Span, excluded: &HashSet<u32>) {
+        let live = self.live_drops(excluded);
         if live.is_empty() {
             self.unwind_drops.remove(&at);
         } else {

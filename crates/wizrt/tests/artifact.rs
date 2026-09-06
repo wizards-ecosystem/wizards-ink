@@ -549,7 +549,12 @@ fn execution_is_bounded_by_steps_depth_live_registers_and_output() {
             &mut Capture::default(),
             ExecutionLimits::new(100, 4, 100)
         ),
-        Err(ExecutionError::Trap(Trap::CallDepthExceeded))
+        Err(ExecutionError::ResourceLimit(wizrt::ResourceLimit {
+            limit: 4,
+            attempted: 5,
+            site: Some(wizrt::CallSite { body: 0, pc: 0 }),
+            callee: 0,
+        }))
     ));
     assert!(matches!(
         execute_with_limits(

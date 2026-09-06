@@ -8,6 +8,10 @@ use crate::check::{
     ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, ModuleTables, NameRes,
     PatRes,
 };
+use crate::execution::{
+    CallDepth, CallOwnership, CallableIdentity, ExecutionProfile, FailureCause, FailureSite,
+    TaskKey,
+};
 use crate::interp::value::{
     Capture, ClosureValue, Heap, MapKey, Value, WzList, WzMap, checked_float, cleanup_plan,
     cleanup_values, compare_values, float_binary, format_value, iter_advance, iter_element,
@@ -18,6 +22,9 @@ use crate::span::Span;
 
 mod machine;
 
+#[cfg(test)]
+mod tests;
+
 pub enum Signal {
     Return(Value),
     Break,
@@ -27,9 +34,6 @@ pub enum Signal {
 
 pub type Flow<T> = Result<T, Box<Signal>>;
 
-/// Maximum simultaneous Wizzy call frames on every backend.
-pub const MAX_CALL_DEPTH: usize = 4000;
-
 pub struct Interp<'a> {
     checked: &'a Checked,
     units: &'a [ModuleUnit<'a>],
@@ -37,6 +41,7 @@ pub struct Interp<'a> {
     const_failures: Vec<Option<ConstFailure>>,
     driving_const: bool,
     stack: Vec<StackEntry>,
+    depth: CallDepth,
     driver: &'a mut dyn crate::runtime::RuntimeDriver,
 }
 
@@ -54,7 +59,7 @@ struct Frame {
     temps: Vec<u32>,
     cells: HashSet<u32>,
     captures: Vec<Capture>,
-    /// Complete parameters owned by a rejected call, newest first.
+    /// Explicit frame unwind owners before body entry or call transfer.
     entry_drops: Option<Vec<machine::OwnedDrop>>,
 }
 
@@ -80,20 +85,23 @@ struct Place {
 }
 
 impl<'a> Interp<'a> {
-    pub(crate) fn new(
+    pub(crate) fn with_profile(
         checked: &'a Checked,
         units: &'a [ModuleUnit<'a>],
         driver: &'a mut dyn crate::runtime::RuntimeDriver,
-    ) -> Self {
-        Interp {
+        profile: ExecutionProfile,
+    ) -> Result<Self, crate::interp::ExecutionError> {
+        driver.begin_execution(profile)?;
+        Ok(Interp {
             checked,
             units,
             consts: vec![None; checked.world.consts.len()],
             const_failures: vec![None; checked.world.consts.len()],
             driving_const: false,
             stack: Vec::new(),
+            depth: CallDepth::new(profile),
             driver,
-        }
+        })
     }
 
     pub(crate) fn world(&self) -> &'a crate::check::world::World {
@@ -129,14 +137,13 @@ impl<'a> Interp<'a> {
     ) -> Box<Signal> {
         Box::new(Signal::Panic(Panic {
             message: message.into(),
+            cause: FailureCause::Panic,
             module,
             span,
             stack: self.stack.clone(),
             suppressed: Vec::new(),
             unwind_module: module,
             unwind_span: span,
-            cancellation: false,
-            termination: None,
         }))
     }
 
@@ -148,32 +155,76 @@ impl<'a> Interp<'a> {
 
     pub(crate) fn call_named_fn_with(&mut self, id: FnId, args: Vec<Value>) -> Flow<Value> {
         let info = self.world().fn_info(id);
-        let span = info.span;
-        let module = info.module;
-        self.call_fn(id, args, module, span)
+        let (module, body) = (info.module, info.body);
+        let callee = CallableIdentity {
+            module,
+            span: info.span,
+            name: info.name.clone(),
+        };
+        let patterns = info
+            .params
+            .iter()
+            .map(|param| param.pattern)
+            .collect::<Vec<_>>();
+        let mut frame = self.new_frame(module, body);
+        for (index, value) in args.into_iter().enumerate() {
+            self.write_slot(&mut frame, index as u32, value);
+        }
+        self.eval_entry(&mut frame, body, callee, &patterns)
     }
 
     pub fn call_test(&mut self, index: usize) -> Flow<()> {
         let test = &self.world().tests[index];
         let (module, body, span) = (test.module, test.body, test.span);
         let mut frame = self.new_frame(module, body);
-        self.stack.push(StackEntry {
-            name: format!("test \"{}\"", self.world().tests[index].name),
+        let callee = CallableIdentity {
+            name: format!("test \"{}\"", test.name),
             module,
             span,
+        };
+        self.eval_entry(&mut frame, body, callee, &[]).map(|_| ())
+    }
+
+    fn eval_entry(
+        &mut self,
+        frame: &mut Frame,
+        body: ExprId,
+        callee: CallableIdentity,
+        patterns: &[PatId],
+    ) -> Flow<Value> {
+        self.stack.push(StackEntry {
+            name: callee.name.clone(),
+            module: callee.module,
+            span: callee.span,
         });
-        match self.eval_expr(&mut frame, body) {
-            Ok(_) => {
-                self.stack.pop();
-                Ok(())
-            }
-            Err(signal) => match *signal {
-                Signal::Return(_) => {
-                    self.stack.pop();
-                    Ok(())
+        let (ownership, result) = match self.depth.enter(CallAdmission::Guest) {
+            Ok(ownership) => {
+                for (index, pattern) in patterns.iter().copied().enumerate() {
+                    let value = self.read_slot(frame, index as u32);
+                    self.bind_irrefutable(frame, pattern, value);
                 }
+                (ownership, self.eval_expr(frame, body))
+            }
+            Err(refusal) => {
+                frame.entry_drops = Some(machine::OwnedDrop::parameters(patterns.len() as u32));
+                let body_span = self.ast(frame.module).expr(body).span;
+                let panic = Panic::resource_limit(
+                    refusal.at(TaskKey::ROOT, FailureSite::HostEntry, callee),
+                    frame.module,
+                    body_span,
+                    self.stack.clone(),
+                );
+                (CallOwnership::Refused, machine::refuse(self, frame, panic))
+            }
+        };
+        ownership.retire(&mut self.depth);
+        self.stack.pop().expect("entry stack frame");
+        match result {
+            Err(signal) => match *signal {
+                Signal::Return(value) => Ok(value),
                 other => Err(Box::new(other)),
             },
+            value => value,
         }
     }
 
@@ -265,6 +316,7 @@ impl<'a> Interp<'a> {
         if let Some(failure) = &self.const_failures[id.0 as usize] {
             return Err(Box::new(Signal::Panic(Panic {
                 message: failure.message.clone(),
+                cause: FailureCause::Panic,
                 module: failure.module,
                 span: failure.span,
                 stack: if self.driving_const {
@@ -275,8 +327,6 @@ impl<'a> Interp<'a> {
                 suppressed: Vec::new(),
                 unwind_module: failure.module,
                 unwind_span: failure.span,
-                cancellation: false,
-                termination: None,
             })));
         }
         if self.driving_const {
@@ -303,7 +353,7 @@ impl<'a> Interp<'a> {
                     self.consts[current.0 as usize] = Some(value);
                 }
                 Err(signal) => match *signal {
-                    Signal::Panic(panic) => {
+                    Signal::Panic(panic) if panic.cause == FailureCause::Panic => {
                         // Cache the deterministic core; only a surfaced demand
                         // attaches its current stack.
                         let failure = ConstFailure {
@@ -314,14 +364,13 @@ impl<'a> Interp<'a> {
                         if current == id {
                             let surfaced = Panic {
                                 message: failure.message.clone(),
+                                cause: FailureCause::Panic,
                                 module: failure.module,
                                 span: failure.span,
                                 stack: self.stack.clone(),
                                 suppressed: Vec::new(),
                                 unwind_module: failure.module,
                                 unwind_span: failure.span,
-                                cancellation: false,
-                                termination: None,
                             };
                             self.const_failures[current.0 as usize] = Some(failure);
                             return Err(Box::new(Signal::Panic(surfaced)));
@@ -376,55 +425,6 @@ impl<'a> Interp<'a> {
     }
 
     // ---- calls ----
-
-    /// Runs a user function; returns its value and the final parameter slots
-    /// (for inout copy-out).
-    fn call_fn_with_writeback(
-        &mut self,
-        id: FnId,
-        params: Vec<Value>,
-    ) -> Flow<(Value, Vec<Value>)> {
-        let info = self.world().fn_info(id);
-        let (module, body) = (info.module, info.body);
-        if self.stack.len() > MAX_CALL_DEPTH {
-            let entry = self.stack.last().expect("the call that overflowed");
-            let (at, site) = (entry.module, entry.span);
-            return Err(self.panic_at(at, site, "call depth limit reached"));
-        }
-        let param_count = params.len();
-        let mut frame = self.new_frame(module, body);
-        for (i, value) in params.into_iter().enumerate() {
-            self.write_slot(&mut frame, i as u32, value);
-        }
-        let result = match self.eval_expr(&mut frame, body) {
-            Ok(value) => value,
-            Err(signal) => match *signal {
-                Signal::Return(value) => value,
-                other => return Err(Box::new(other)),
-            },
-        };
-        let finals = (0..param_count)
-            .map(|i| self.read_slot(&frame, i as u32))
-            .collect();
-        Ok((result, finals))
-    }
-
-    fn call_fn(
-        &mut self,
-        id: FnId,
-        params: Vec<Value>,
-        caller_module: ModuleId,
-        call_span: Span,
-    ) -> Flow<Value> {
-        self.stack.push(StackEntry {
-            name: self.world().fn_info(id).name.clone(),
-            module: caller_module,
-            span: call_span,
-        });
-        let (result, _) = self.call_fn_with_writeback(id, params)?;
-        self.stack.pop();
-        Ok(result)
-    }
 
     /// Calls a function value: closure, named function, constructor, builtin.
     fn make_closure(&mut self, frame: &Frame, expr: ExprId) -> Value {
@@ -1001,14 +1001,13 @@ impl<'a> crate::interp::builtins::Host for Interp<'a> {
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
         Box::new(Panic {
             message,
+            cause: FailureCause::Panic,
             module,
             span,
             stack: self.stack.clone(),
             suppressed: Vec::new(),
             unwind_module: module,
             unwind_span: span,
-            cancellation: false,
-            termination: None,
         })
     }
 }
