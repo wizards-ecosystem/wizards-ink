@@ -21,6 +21,7 @@ required-features = ["stack-profile"]
 [dependencies]
 wizc.workspace = true
 clap.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 getrandom.workspace = true
 same-file.workspace = true

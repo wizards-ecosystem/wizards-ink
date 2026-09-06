@@ -1,22 +1,38 @@
+mod bootstrap;
+mod declarations;
+mod effect_resources;
+mod functions;
+mod imports;
 mod overlap;
+mod policy;
+mod receiver;
+mod register;
+mod resources;
+mod storage;
 #[cfg(test)]
 mod tests;
 mod type_lowering;
 
+pub use declarations::key_of;
+pub use functions::FunctionSet;
 use overlap::overlaps;
+use resources::ResourceShapes;
+use storage::{ModuleStorage, WorldStorage};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::ast;
 use std::collections::BTreeSet;
 
 use crate::check::effects::{self, EffectSet, Effects};
-use crate::check::traits::{self, Trait};
+use crate::check::traits::{self, Trait, TraitSet};
+use crate::check::transaction::retire::Retirement;
 use crate::check::types::*;
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::{Applicability, Diagnostic};
 use crate::span::Span;
 
-#[derive(Debug)]
 pub struct World {
     pub effects: Effects,
     pub modules: Vec<ModuleInfo>,
@@ -33,7 +49,7 @@ pub struct World {
     /// functions, and a name could one day be both — no name is today, so
     /// merging them would mean inventing a variant for a case that does not
     /// exist.
-    pub prelude_fns: HashMap<String, Vec<FnId>>,
+    pub prelude_fns: HashMap<String, FunctionSet>,
     /// The prelude's own module, which is part of every program and part of
     /// nobody's program: tools report on what was written, not on this.
     pub prelude_module: Option<ModuleId>,
@@ -45,165 +61,10 @@ pub struct World {
     pub fs_error: EnumId,
     pub desc: EnumId,
     resource_shapes: ResourceShapes,
+    trait_tables: traits::TableCache,
+    storage: WorldStorage,
 }
 
-#[derive(Clone, Default, PartialEq, Eq, Debug)]
-struct ResourceFormula {
-    always: bool,
-    params: BTreeSet<u32>,
-}
-
-impl ResourceFormula {
-    fn param(index: u32) -> ResourceFormula {
-        ResourceFormula {
-            always: false,
-            params: BTreeSet::from([index]),
-        }
-    }
-
-    fn always() -> ResourceFormula {
-        ResourceFormula {
-            always: true,
-            params: BTreeSet::new(),
-        }
-    }
-
-    fn or(mut self, other: ResourceFormula) -> ResourceFormula {
-        self.always |= other.always;
-        self.params.extend(other.params);
-        self
-    }
-}
-
-#[derive(Debug, Default)]
-struct ResourceShapes {
-    structs: Vec<ResourceFormula>,
-    enums: Vec<ResourceFormula>,
-}
-
-enum ResourceStep<'a> {
-    Visit(&'a Ty),
-    Merge(usize),
-}
-
-impl ResourceShapes {
-    fn solve(world: &World) -> ResourceShapes {
-        let mut shapes = ResourceShapes {
-            structs: vec![ResourceFormula::default(); world.structs.len()],
-            enums: vec![ResourceFormula::default(); world.enums.len()],
-        };
-        loop {
-            let mut changed = false;
-            for index in 0..shapes.structs.len() {
-                let info = &world.structs[index];
-                let next = if info.is_resource {
-                    ResourceFormula::always()
-                } else {
-                    info.fields
-                        .iter()
-                        .fold(ResourceFormula::default(), |result, (_, ty)| {
-                            result.or(shapes.of(world, ty))
-                        })
-                };
-                if shapes.structs[index] != next {
-                    shapes.structs[index] = next;
-                    changed = true;
-                }
-            }
-            for index in 0..shapes.enums.len() {
-                let next = world.enums[index]
-                    .variants
-                    .iter()
-                    .flat_map(|(_, payload)| payload)
-                    .fold(ResourceFormula::default(), |result, ty| {
-                        result.or(shapes.of(world, ty))
-                    });
-                if shapes.enums[index] != next {
-                    shapes.enums[index] = next;
-                    changed = true;
-                }
-            }
-            if !changed {
-                return shapes;
-            }
-        }
-    }
-
-    fn of(&self, world: &World, ty: &Ty) -> ResourceFormula {
-        let mut steps = vec![ResourceStep::Visit(ty)];
-        let mut values = Vec::new();
-        while let Some(step) = steps.pop() {
-            match step {
-                ResourceStep::Merge(count) => {
-                    let start = values.len() - count;
-                    let merged = values
-                        .split_off(start)
-                        .into_iter()
-                        .fold(ResourceFormula::default(), ResourceFormula::or);
-                    values.push(merged);
-                }
-                ResourceStep::Visit(ty) => match ty {
-                    Ty::Error
-                    | Ty::Never
-                    | Ty::Int
-                    | Ty::Float
-                    | Ty::Bool
-                    | Ty::Str
-                    | Ty::Var(_) => values.push(ResourceFormula::default()),
-                    Ty::Param(index) => values.push(ResourceFormula::param(*index)),
-                    Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
-                        steps.push(ResourceStep::Visit(inner))
-                    }
-                    Ty::Task(_) | Ty::Chan(_) | Ty::Fn(..) => {
-                        values.push(ResourceFormula::default())
-                    }
-                    Ty::Map(key, value) => {
-                        steps.push(ResourceStep::Merge(2));
-                        steps.push(ResourceStep::Visit(value));
-                        steps.push(ResourceStep::Visit(key));
-                    }
-                    Ty::Tuple(parts) => {
-                        steps.push(ResourceStep::Merge(parts.len()));
-                        steps.extend(parts.iter().rev().map(ResourceStep::Visit));
-                    }
-                    Ty::Struct(id, args) => {
-                        if world.struct_info(*id).is_resource {
-                            values.push(ResourceFormula::always());
-                            continue;
-                        }
-                        self.expand(&self.structs[id.0 as usize], args, &mut steps, &mut values);
-                    }
-                    Ty::Enum(id, args) => {
-                        self.expand(&self.enums[id.0 as usize], args, &mut steps, &mut values);
-                    }
-                },
-            }
-        }
-        values.pop().unwrap_or_default()
-    }
-
-    fn expand<'a>(
-        &self,
-        formula: &ResourceFormula,
-        args: &'a [Ty],
-        steps: &mut Vec<ResourceStep<'a>>,
-        values: &mut Vec<ResourceFormula>,
-    ) {
-        let selected: Vec<&Ty> = formula
-            .params
-            .iter()
-            .filter_map(|index| args.get(*index as usize))
-            .collect();
-        let direct = usize::from(formula.always);
-        steps.push(ResourceStep::Merge(selected.len() + direct));
-        steps.extend(selected.into_iter().rev().map(ResourceStep::Visit));
-        if formula.always {
-            values.push(ResourceFormula::always());
-        }
-    }
-}
-
-#[derive(Debug)]
 pub struct ModuleInfo {
     pub name: String,
     pub types: HashMap<String, TypeDef>,
@@ -213,11 +74,49 @@ pub struct ModuleInfo {
     /// Names an invalid import would have bound, kept apart so nothing reading
     /// `imports` can mistake one for a binding ([ADR-0119]).
     pub marked_imports: HashMap<String, Option<ModuleId>>,
+    storage: ModuleStorage,
 }
 
-enum ImportTarget {
-    Module(ModuleId),
-    Type(TypeDef),
+impl std::fmt::Debug for World {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output
+            .debug_struct("World")
+            .field("effects", &self.effects)
+            .field("modules", &self.modules)
+            .field("structs", &self.structs)
+            .field("enums", &self.enums)
+            .field("fns", &self.fns)
+            .field("fn_sites", &self.fn_sites)
+            .field("consts", &self.consts)
+            .field("tests", &self.tests)
+            .field("builtins", &self.builtins)
+            .field("prelude_values", &self.prelude_values)
+            .field("prelude_fns", &self.prelude_fns)
+            .field("prelude_module", &self.prelude_module)
+            .field("range", &self.range)
+            .field("caps", &self.caps)
+            .field("option", &self.option)
+            .field("result", &self.result)
+            .field("parse_error", &self.parse_error)
+            .field("fs_error", &self.fs_error)
+            .field("desc", &self.desc)
+            .field("resource_shapes", &self.resource_shapes)
+            .finish()
+    }
+}
+
+impl std::fmt::Debug for ModuleInfo {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output
+            .debug_struct("ModuleInfo")
+            .field("name", &self.name)
+            .field("types", &self.types)
+            .field("values", &self.values)
+            .field("variants", &self.variants)
+            .field("imports", &self.imports)
+            .field("marked_imports", &self.marked_imports)
+            .finish()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -230,7 +129,7 @@ pub enum TypeDef {
 pub enum ValueDef {
     /// One name, one or more functions — resolved on the first argument's
     /// type ([ADR-0037](../../../../docs/decisions/0037-surface-forks.md) §2).
-    Fns(Vec<FnId>),
+    Fns(FunctionSet),
     Const(ConstId),
     Builtins(Vec<BuiltinId>),
     Variant(EnumId, u32),
@@ -268,7 +167,7 @@ pub struct StructInfo {
     pub generic_names: Vec<String>,
     /// One entry per type parameter: the traits it is bounded by, closed under
     /// implication.
-    pub bounds: Vec<BTreeSet<Trait>>,
+    pub bounds: Vec<TraitSet>,
     pub fields: Vec<(String, Ty)>,
     pub is_pub: bool,
     pub is_opaque: bool,
@@ -291,7 +190,7 @@ pub struct EnumInfo {
     pub docs: String,
     pub generics: u32,
     pub generic_names: Vec<String>,
-    pub bounds: Vec<BTreeSet<Trait>>,
+    pub bounds: Vec<TraitSet>,
     pub variants: Vec<(String, Vec<Ty>)>,
     pub is_pub: bool,
     pub is_opaque: bool,
@@ -320,7 +219,7 @@ pub struct FnInfo {
     /// What the author called them, in order — the IR uses indices, and a
     /// diagnostic that says `T0` is one the author cannot read.
     pub generic_names: Vec<String>,
-    pub bounds: Vec<BTreeSet<Trait>>,
+    pub bounds: Vec<TraitSet>,
     pub params: Vec<ParamSig>,
     pub ret: Ty,
     /// What the `uses` clause claims, resolved. A bare signature claims nothing.
@@ -375,20 +274,20 @@ pub struct TestInfo {
 pub(crate) enum SignatureTypeCheck {
     MapKey {
         key: Ty,
-        bounds: Vec<BTreeSet<Trait>>,
+        bounds: Vec<TraitSet>,
         names: Vec<String>,
         span: Span,
     },
     SetElement {
         element: Ty,
-        bounds: Vec<BTreeSet<Trait>>,
+        bounds: Vec<TraitSet>,
         names: Vec<String>,
         span: Span,
     },
     Bound {
         arg: Ty,
         wanted: Trait,
-        outer: Vec<BTreeSet<Trait>>,
+        outer: Vec<TraitSet>,
         owner: String,
         span: Span,
     },
@@ -404,13 +303,13 @@ struct TypeLoweringScope<'a> {
     module_id: ModuleId,
     module: &'a ast::Module,
     generics: &'a [String],
-    bounds: &'a [BTreeSet<Trait>],
+    bounds: &'a [TraitSet],
 }
 
 #[derive(Clone, Copy)]
 struct TypeBoundScope<'a> {
     module_id: ModuleId,
-    bounds: &'a [BTreeSet<Trait>],
+    bounds: &'a [TraitSet],
 }
 
 #[derive(Debug)]
@@ -461,20 +360,6 @@ impl UfcsCandidates {
         self
     }
 
-    pub(super) fn just_function(id: FnId) -> Self {
-        Self {
-            functions: vec![id],
-            ..Self::default()
-        }
-    }
-
-    pub(super) fn just_builtin(id: BuiltinId) -> Self {
-        Self {
-            builtins: vec![id],
-            ..Self::default()
-        }
-    }
-
     fn has_receiver_match(&self) -> bool {
         !self.functions.is_empty()
             || !self.builtins.is_empty()
@@ -494,53 +379,6 @@ enum ReceiverViability {
 enum ReceiverCandidateScope {
     Direct,
     Dot,
-}
-
-fn remap_inference_vars(ty: &Ty, probe: &mut Unifier, remapped: &mut HashMap<u32, Ty>) -> Ty {
-    match ty {
-        Ty::Var(var) => remapped
-            .entry(*var)
-            .or_insert_with(|| probe.fresh())
-            .clone(),
-        Ty::Tuple(parts) => Ty::Tuple(
-            parts
-                .iter()
-                .map(|part| remap_inference_vars(part, probe, remapped))
-                .collect(),
-        ),
-        Ty::List(inner) => Ty::List(Box::new(remap_inference_vars(inner, probe, remapped))),
-        Ty::Map(key, value) => Ty::Map(
-            Box::new(remap_inference_vars(key, probe, remapped)),
-            Box::new(remap_inference_vars(value, probe, remapped)),
-        ),
-        Ty::Set(inner) => Ty::Set(Box::new(remap_inference_vars(inner, probe, remapped))),
-        Ty::Deque(inner) => Ty::Deque(Box::new(remap_inference_vars(inner, probe, remapped))),
-        Ty::Heap(inner) => Ty::Heap(Box::new(remap_inference_vars(inner, probe, remapped))),
-        Ty::Fn(params, result) => Ty::Fn(
-            params
-                .iter()
-                .map(|param| remap_inference_vars(param, probe, remapped))
-                .collect(),
-            Box::new(remap_inference_vars(result, probe, remapped)),
-        ),
-        Ty::Task(inner) => Ty::Task(Box::new(remap_inference_vars(inner, probe, remapped))),
-        Ty::Chan(inner) => Ty::Chan(Box::new(remap_inference_vars(inner, probe, remapped))),
-        Ty::Struct(id, args) => Ty::Struct(
-            *id,
-            args.iter()
-                .map(|arg| remap_inference_vars(arg, probe, remapped))
-                .collect(),
-        ),
-        Ty::Enum(id, args) => Ty::Enum(
-            *id,
-            args.iter()
-                .map(|arg| remap_inference_vars(arg, probe, remapped))
-                .collect(),
-        ),
-        Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Never | Ty::Error | Ty::Param(_) => {
-            ty.clone()
-        }
-    }
 }
 
 /// Interpreter dispatch tag — one per builtin implementation.
@@ -953,39 +791,6 @@ pub fn builtin_normal_cleanup_params(kind: Builtin) -> &'static [u32] {
     builtin_metadata(kind).normal_cleanup_params
 }
 
-/// Every effect some primitive can actually perform.
-///
-/// An effect reaches a function through a builtin and nowhere else, so an
-/// effect no builtin carries cannot be performed by any Wizzy program —
-/// a `uses` clause naming one is not a mistake about the body, it is a clause
-/// waiting on something the language does not have yet.
-impl World {
-    /// Whether an effect belongs to a builtin deterministic scopes forbid.
-    pub fn deterministically_forbidden(&self, path: &str) -> bool {
-        self.builtins.iter().any(|sig| {
-            builtin_determinism(sig.kind) == DeterminismRequirement::Forbidden
-                && builtin_effects(sig.kind).iter().any(|owned| {
-                    path == *owned
-                        || path
-                            .strip_prefix(owned)
-                            .is_some_and(|rest| rest.starts_with('.'))
-                })
-        })
-    }
-
-    pub fn carriable_effects(&self) -> Vec<&'static str> {
-        let mut out: Vec<&'static str> = self
-            .builtins
-            .iter()
-            .flat_map(|sig| builtin_effects(sig.kind))
-            .copied()
-            .collect();
-        out.sort_unstable();
-        out.dedup();
-        out
-    }
-}
-
 /// Bounds a builtin's type parameters carry: `sort` needs an order, `contains`
 /// needs equality. Everything else is what every type supports.
 pub fn builtin_bounds(kind: Builtin) -> &'static [(u32, Trait)] {
@@ -1061,10 +866,6 @@ impl Default for World {
 }
 
 impl World {
-    pub(crate) fn refresh_resource_shapes(&mut self) {
-        self.resource_shapes = ResourceShapes::solve(self);
-    }
-
     /// Whether this type is a resource: linear, non-copyable, must be
     /// consumed ([crate::check::linear]).
     pub fn is_resource(&self, ty: &Ty) -> bool {
@@ -1079,83 +880,29 @@ impl World {
         }
     }
 
-    /// Whether a nominal resource may occur anywhere in this type.
-    pub fn holds_resource(&self, ty: &Ty) -> bool {
-        self.holds_resource_with_bounds(ty, &[])
+    pub fn is_linear(&self, from: ModuleId, ty: &Ty, bounds: &[TraitSet]) -> bool {
+        !traits::holds_from_ordinary(self, from, ty, Trait::Copy, bounds)
     }
 
-    /// Uses the closed bounds of the type's lexical owner.
-    pub fn holds_resource_with_bounds(&self, ty: &Ty, bounds: &[BTreeSet<Trait>]) -> bool {
-        let formula = self.resource_shapes.of(self, ty);
-        formula.always
-            || formula.params.iter().any(|index| {
-                !bounds
-                    .get(*index as usize)
-                    .is_some_and(|bounds| bounds.contains(&Trait::Copy))
-            })
+    pub(in crate::check) fn trait_tables(&self) -> &traits::TableCache {
+        &self.trait_tables
     }
 
-    pub fn is_linear(&self, from: ModuleId, ty: &Ty, bounds: &[BTreeSet<Trait>]) -> bool {
-        !traits::holds_from(self, from, ty, Trait::Copy, bounds)
-    }
-
-    /// Every nominal resource leaf a value of this type may contain.
-    pub fn cleanup_fns(&self, ty: &Ty) -> Vec<FnId> {
-        let mut found = BTreeSet::new();
-        let mut seen_structs = HashSet::new();
-        let mut seen_enums = HashSet::new();
-        let mut work = vec![ty.clone()];
-        while let Some(mut ty) = work.pop() {
-            match &mut ty {
-                Ty::Tuple(parts) => work.extend(std::mem::take(parts)),
-                Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
-                    work.push(inner.take())
-                }
-                Ty::Map(key, value) => {
-                    work.push(key.take());
-                    work.push(value.take());
-                }
-                Ty::Struct(id, args) => {
-                    work.extend(args.iter().cloned());
-                    let info = self.struct_info(*id);
-                    if info.is_resource {
-                        if let Some(close) = info.close {
-                            found.insert(close);
-                        }
-                    } else if seen_structs.insert(*id) {
-                        work.extend(info.fields.iter().map(|(_, ty)| ty.instantiate(args)));
-                    }
-                }
-                Ty::Enum(id, args) => {
-                    work.extend(args.iter().cloned());
-                    if seen_enums.insert(*id) {
-                        work.extend(
-                            self.enum_info(*id)
-                                .variants
-                                .iter()
-                                .flat_map(|(_, payload)| payload)
-                                .map(|ty| ty.instantiate(args)),
-                        );
-                    }
-                }
-                Ty::Int
-                | Ty::Float
-                | Ty::Bool
-                | Ty::Str
-                | Ty::Never
-                | Ty::Error
-                | Ty::Fn(..)
-                | Ty::Task(_)
-                | Ty::Chan(_)
-                | Ty::Param(_)
-                | Ty::Var(_) => {}
-            }
-        }
-        found.into_iter().collect()
-    }
-
-    pub fn cleanup_params(&self, ty: &Ty) -> BTreeSet<u32> {
-        self.resource_shapes.of(self, ty).params
+    pub(crate) fn is_linear_in(
+        &self,
+        budget: &dyn Budget,
+        from: ModuleId,
+        ty: &Ty,
+        bounds: &[TraitSet],
+    ) -> Result<bool, CompilerError> {
+        Ok(!traits::holds_from_in(
+            budget,
+            self,
+            from,
+            ty,
+            Trait::Copy,
+            bounds,
+        )?)
     }
 
     pub fn struct_info(&self, id: StructId) -> &StructInfo {
@@ -1211,15 +958,6 @@ impl World {
         &self.modules[id.0 as usize]
     }
 
-    pub fn declared_type(&self, module: ModuleId, name: &str) -> Option<TypeDef> {
-        let def = self.module(module).types.get(name).copied()?;
-        let owner = match def {
-            TypeDef::Struct(id) => self.struct_info(id).module,
-            TypeDef::Enum(id) => self.enum_info(id).module,
-        };
-        (owner == module).then_some(def)
-    }
-
     /// Searches only the compiler-owned block: this answers on every
     /// `Name.member`. `fs.Error` is in that block but belongs to `fs`.
     pub fn prelude_enum(&self, name: &str) -> Option<EnumId> {
@@ -1258,318 +996,9 @@ impl World {
             .then_some(def)
     }
 
-    /// The callable a dot-call or first-argument overload can reach.
-    ///
-    /// A fitting definition in the current module shadows the receiver type's
-    /// public home-module definitions and the prelude. Functions shadow
-    /// builtins only when one actually fits.
-    pub fn ufcs_candidates(
-        &self,
-        module: ModuleId,
-        name: &str,
-        receiver: &Ty,
-        caller_bounds: &[BTreeSet<Trait>],
-    ) -> UfcsCandidates {
-        self.receiver_candidates(
-            module,
-            name,
-            receiver,
-            caller_bounds,
-            ReceiverCandidateScope::Dot,
-        )
-    }
-
-    pub fn direct_receiver_candidates(
-        &self,
-        module: ModuleId,
-        name: &str,
-        receiver: &Ty,
-        caller_bounds: &[BTreeSet<Trait>],
-    ) -> UfcsCandidates {
-        self.receiver_candidates(
-            module,
-            name,
-            receiver,
-            caller_bounds,
-            ReceiverCandidateScope::Direct,
-        )
-    }
-
-    fn receiver_candidates(
-        &self,
-        module: ModuleId,
-        name: &str,
-        receiver: &Ty,
-        caller_bounds: &[BTreeSet<Trait>],
-        scope: ReceiverCandidateScope,
-    ) -> UfcsCandidates {
-        self.receiver_candidate_tiers(module, name, receiver, caller_bounds, scope)
-            .into_iter()
-            .find(UfcsCandidates::has_receiver_match)
-            .unwrap_or_default()
-    }
-
-    /// Every tier a receiver sees, nearest first: this module, then the receiver
-    /// type's home module with the prelude's functions, then the prelude's builtins.
-    fn receiver_candidate_tiers(
-        &self,
-        module: ModuleId,
-        name: &str,
-        receiver: &Ty,
-        caller_bounds: &[BTreeSet<Trait>],
-        scope: ReceiverCandidateScope,
-    ) -> Vec<UfcsCandidates> {
-        if matches!(receiver, Ty::Error) {
-            return Vec::new();
-        }
-        let local = self
-            .module(module)
-            .values
-            .get(name)
-            .map(ValueDef::fns)
-            .map(|set| self.function_candidates(module, set, receiver, caller_bounds))
-            .unwrap_or_default();
-
-        let mut outer = if scope == ReceiverCandidateScope::Dot {
-            self.receiver_home_module(receiver)
-                .filter(|home| *home != module)
-                .and_then(|home| self.module(home).values.get(name))
-                .map(ValueDef::fns)
-                .unwrap_or_default()
-                .iter()
-                .copied()
-                .filter(|id| self.fn_info(*id).is_pub)
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-        if let Some(prelude) = self.prelude_fns.get(name) {
-            for id in prelude {
-                if !outer.contains(id) {
-                    outer.push(*id);
-                }
-            }
-        }
-        let outer = self.function_candidates(module, &outer, receiver, caller_bounds);
-
-        let mut builtins = UfcsCandidates::default();
-        if let Some(ValueDef::Builtins(set)) = self.prelude_values.get(name) {
-            for id in set.iter().copied() {
-                let sig = self.builtin(id);
-                let Some(first) = sig.params.first() else {
-                    continue;
-                };
-                match self.receiver_viability(
-                    module,
-                    receiver,
-                    first,
-                    &self.builtin_param_bounds(id),
-                    caller_bounds,
-                ) {
-                    ReceiverViability::Mismatch => {}
-                    ReceiverViability::MissingBound => builtins.rejected_builtins.push(id),
-                    ReceiverViability::Viable => builtins.builtins.push(id),
-                }
-            }
-        }
-        vec![local, outer, builtins]
-    }
-
-    /// The tiers a nearer one shadowed, for a call the winner cannot accept
-    /// ([ADR-0120]).
-    pub fn shadowed_dot_candidates(
-        &self,
-        module: ModuleId,
-        name: &str,
-        receiver: &Ty,
-        receiver_use: ReceiverUse,
-        caller_bounds: &[BTreeSet<Trait>],
-    ) -> UfcsCandidates {
-        self.shadowed_candidates(
-            module,
-            name,
-            receiver,
-            receiver_use,
-            caller_bounds,
-            ReceiverCandidateScope::Dot,
-        )
-    }
-
-    pub fn shadowed_direct_candidates(
-        &self,
-        module: ModuleId,
-        name: &str,
-        receiver: &Ty,
-        caller_bounds: &[BTreeSet<Trait>],
-    ) -> UfcsCandidates {
-        self.shadowed_candidates(
-            module,
-            name,
-            receiver,
-            ReceiverUse::Any,
-            caller_bounds,
-            ReceiverCandidateScope::Direct,
-        )
-    }
-
-    fn shadowed_candidates(
-        &self,
-        module: ModuleId,
-        name: &str,
-        receiver: &Ty,
-        receiver_use: ReceiverUse,
-        caller_bounds: &[BTreeSet<Trait>],
-        scope: ReceiverCandidateScope,
-    ) -> UfcsCandidates {
-        let tiers = self.receiver_candidate_tiers(module, name, receiver, caller_bounds, scope);
-        let mut winner: Option<UfcsCandidates> = None;
-        let mut shadowed = UfcsCandidates::default();
-        for tier in tiers {
-            let matched = tier.has_receiver_match();
-            match (&winner, matched) {
-                (None, true) => winner = Some(tier),
-                (Some(_), _) => {
-                    shadowed.functions.extend(tier.functions);
-                    shadowed.builtins.extend(tier.builtins);
-                    shadowed.rejected_functions.extend(tier.rejected_functions);
-                    shadowed.rejected_builtins.extend(tier.rejected_builtins);
-                }
-                (None, false) => {}
-            }
-        }
-        // A tier that won on a bound-rejected candidate keeps the name, so the
-        // answer stays `missing-bound` rather than a silent fall-through.
-        winner
-            .filter(|tier| !tier.is_empty())
-            .map(|_| self.restrict_to_use(shadowed, receiver_use))
-            .unwrap_or_default()
-    }
-
-    pub fn ufcs_candidates_for_use(
-        &self,
-        module: ModuleId,
-        name: &str,
-        receiver: &Ty,
-        receiver_use: ReceiverUse,
-        caller_bounds: &[BTreeSet<Trait>],
-    ) -> UfcsCandidates {
-        let found = self.ufcs_candidates(module, name, receiver, caller_bounds);
-        self.restrict_to_use(found, receiver_use)
-    }
-
-    fn restrict_to_use(
-        &self,
-        mut found: UfcsCandidates,
-        receiver_use: ReceiverUse,
-    ) -> UfcsCandidates {
-        let takes_place = |id: &FnId| {
-            receiver_use.accepts(
-                self.fn_info(*id)
-                    .params
-                    .first()
-                    .is_some_and(|param| param.inout),
-            )
-        };
-        found.functions.retain(takes_place);
-        found.rejected_functions.retain(takes_place);
-        found
-            .builtins
-            .retain(|id| receiver_use.accepts(self.builtin(*id).first_inout));
-        found
-            .rejected_builtins
-            .retain(|id| receiver_use.accepts(self.builtin(*id).first_inout));
-        found
-    }
-
-    pub fn ufcs_candidate_pool(&self, module: ModuleId, name: &str) -> UfcsCandidates {
-        let mut found = UfcsCandidates::default();
-        for info in &self.modules {
-            let Some(definition) = info.values.get(name) else {
-                continue;
-            };
-            for id in definition.fns() {
-                let function = self.fn_info(*id);
-                if (function.module == module || function.is_pub) && !found.functions.contains(id) {
-                    found.functions.push(*id);
-                }
-            }
-        }
-        if let Some(prelude) = self.prelude_fns.get(name) {
-            for id in prelude {
-                if !found.functions.contains(id) {
-                    found.functions.push(*id);
-                }
-            }
-        }
-        if let Some(ValueDef::Builtins(builtins)) = self.prelude_values.get(name) {
-            found.builtins.extend(builtins.iter().copied());
-        }
-        found
-    }
-
-    pub fn function_candidates(
-        &self,
-        module: ModuleId,
-        set: &[FnId],
-        receiver: &Ty,
-        caller_bounds: &[BTreeSet<Trait>],
-    ) -> UfcsCandidates {
-        let mut out = UfcsCandidates::default();
-        if matches!(receiver, Ty::Error) {
-            return out;
-        }
-        for id in set.iter().copied() {
-            let info = self.fn_info(id);
-            let Some(first) = info.params.first() else {
-                continue;
-            };
-            match self.receiver_viability(module, receiver, &first.ty, &info.bounds, caller_bounds)
-            {
-                ReceiverViability::Mismatch => {}
-                ReceiverViability::MissingBound if !out.rejected_functions.contains(&id) => {
-                    out.rejected_functions.push(id);
-                }
-                ReceiverViability::Viable if !out.functions.contains(&id) => {
-                    out.functions.push(id);
-                }
-                ReceiverViability::MissingBound | ReceiverViability::Viable => {}
-            }
-        }
-        out
-    }
-
-    fn receiver_viability(
-        &self,
-        module: ModuleId,
-        receiver: &Ty,
-        candidate: &Ty,
-        bounds: &[BTreeSet<Trait>],
-        caller_bounds: &[BTreeSet<Trait>],
-    ) -> ReceiverViability {
-        let mut probe = Unifier::default();
-        let args = probe.fresh_many(bounds.len());
-        let receiver = remap_inference_vars(receiver, &mut probe, &mut HashMap::new());
-        if probe
-            .unify(&receiver, &candidate.instantiate(&args))
-            .is_err()
-        {
-            return ReceiverViability::Mismatch;
-        }
-        for (arg, wanted) in args.iter().zip(bounds) {
-            let arg = probe.known(arg);
-            if wanted
-                .iter()
-                .any(|wanted| !traits::holds_from(self, module, &arg, *wanted, caller_bounds))
-            {
-                return ReceiverViability::MissingBound;
-            }
-        }
-        ReceiverViability::Viable
-    }
-
-    pub fn builtin_param_bounds(&self, id: BuiltinId) -> Vec<BTreeSet<Trait>> {
+    pub fn builtin_param_bounds(&self, id: BuiltinId) -> Vec<TraitSet> {
         let sig = self.builtin(id);
-        let mut out = vec![BTreeSet::new(); sig.generics as usize];
+        let mut out = vec![TraitSet::new(); sig.generics as usize];
         for &(index, wanted) in builtin_bounds(sig.kind) {
             if let Some(slot) = out.get_mut(index as usize) {
                 slot.extend(traits::close([wanted]));
@@ -1616,14 +1045,6 @@ impl World {
         }
     }
 
-    /// Whether a type may be named outside the module that declares it.
-    pub fn type_is_pub(&self, def: TypeDef) -> bool {
-        match def {
-            TypeDef::Struct(id) => self.struct_info(id).is_pub,
-            TypeDef::Enum(id) => self.enum_info(id).is_pub,
-        }
-    }
-
     pub fn bare_variants(&self, module: ModuleId, name: &str) -> Vec<(EnumId, u32)> {
         let mut found = self.modules[module.0 as usize]
             .variants
@@ -1664,1088 +1085,6 @@ impl World {
 
     pub fn result_of(&self, ok: Ty, err: Ty) -> Ty {
         Ty::Enum(self.result, vec![ok, err])
-    }
-
-    pub fn new() -> World {
-        use Builtin as B;
-        use Ty::{Bool, Float, Int, Param, Str};
-
-        let list = |t: Ty| Ty::List(Box::new(t));
-        let map = |k: Ty, v: Ty| Ty::Map(Box::new(k), Box::new(v));
-        let set = |t: Ty| Ty::Set(Box::new(t));
-        let deque = |t: Ty| Ty::Deque(Box::new(t));
-        let heap = |t: Ty| Ty::Heap(Box::new(t));
-        let unit = Ty::unit();
-
-        let option = EnumId(0);
-        let result = EnumId(1);
-        let parse_error = EnumId(2);
-        let fs_error = EnumId(3);
-        let desc = EnumId(4);
-        let range = StructId(0);
-        let caps = StructId(1);
-        let opt = |t: Ty| Ty::Enum(option, vec![t]);
-        let task = |t: Ty| Ty::Task(Box::new(t));
-        let chan = |t: Ty| Ty::Chan(Box::new(t));
-        let res = |t: Ty, e: Ty| Ty::Enum(result, vec![t, e]);
-
-        let structs = vec![
-            StructInfo {
-                module: ModuleId(0),
-                name: "Range".into(),
-                name_span: Span::new(0, 0),
-                docs: "An Int range produced by `a..b` or `a..=b`.".into(),
-                generics: 0,
-                generic_names: Vec::new(),
-                bounds: Vec::new(),
-                fields: vec![
-                    ("start".into(), Int),
-                    ("end".into(), Int),
-                    ("inclusive".into(), Bool),
-                ],
-                is_pub: true,
-                is_opaque: false,
-                is_resource: false,
-                close: None,
-                span: Span::new(0, 0),
-            },
-            StructInfo {
-                module: ModuleId(0),
-                name: "Caps".into(),
-                name_span: Span::new(0, 0),
-                docs: "The root capability a launch hands to `fn main(caps: Caps)`.".into(),
-                generics: 0,
-                generic_names: Vec::new(),
-                bounds: Vec::new(),
-                fields: vec![("granted".into(), list(Str))],
-                is_pub: true,
-                is_opaque: true,
-                is_resource: false,
-                close: None,
-                span: Span::new(0, 0),
-            },
-        ];
-
-        let enums = vec![
-            EnumInfo {
-                module: ModuleId(0),
-                name: "Option".into(),
-                name_span: Span::new(0, 0),
-                docs: "A value that may be absent. `Some(v)` or `None`.".into(),
-                generics: 1,
-                generic_names: vec!["T".into()],
-                bounds: vec![BTreeSet::new()],
-                span: Span::new(0, 0),
-                variants: vec![("Some".into(), vec![Param(0)]), ("None".into(), vec![])],
-                is_pub: true,
-                is_opaque: false,
-            },
-            EnumInfo {
-                module: ModuleId(0),
-                name: "Result".into(),
-                name_span: Span::new(0, 0),
-                docs: "A value or a failure. `Ok(v)` or `Err(e)`.".into(),
-                generics: 2,
-                generic_names: vec!["T".into(), "E".into()],
-                bounds: vec![BTreeSet::new(), BTreeSet::new()],
-                span: Span::new(0, 0),
-                variants: vec![
-                    ("Ok".into(), vec![Param(0)]),
-                    ("Err".into(), vec![Param(1)]),
-                ],
-                is_pub: true,
-                is_opaque: false,
-            },
-            EnumInfo {
-                module: ModuleId(0),
-                name: "ParseError".into(),
-                name_span: Span::new(0, 0),
-                docs: "Why a `parse_int` or `parse_float` did not work.".into(),
-                generics: 0,
-                generic_names: Vec::new(),
-                bounds: Vec::new(),
-                span: Span::new(0, 0),
-                variants: vec![("Invalid".into(), vec![Str])],
-                is_pub: true,
-                is_opaque: false,
-            },
-            EnumInfo {
-                module: ModuleId(1),
-                name: "Error".into(),
-                name_span: Span::new(0, 0),
-                docs: "Why a filesystem call did not work.".into(),
-                generics: 0,
-                generic_names: Vec::new(),
-                bounds: Vec::new(),
-                span: Span::new(0, 0),
-                variants: vec![
-                    ("NotFound".into(), vec![Str]),
-                    ("PermissionDenied".into(), vec![Str]),
-                    ("Other".into(), vec![Str]),
-                ],
-                is_pub: true,
-                is_opaque: false,
-            },
-            EnumInfo {
-                module: ModuleId(0),
-                name: "Desc".into(),
-                name_span: Span::new(0, 0),
-                docs: "An ordering key whose derived order is reversed.".into(),
-                generics: 1,
-                generic_names: vec!["T".into()],
-                bounds: vec![BTreeSet::new()],
-                span: Span::new(0, 0),
-                variants: vec![("Desc".into(), vec![Param(0)])],
-                is_pub: true,
-                is_opaque: false,
-            },
-        ];
-
-        let sig =
-            |name: &'static str, generics: u32, params: Vec<Ty>, ret: Ty, kind: B| BuiltinSig {
-                name,
-                generics,
-                params,
-                ret,
-                first_inout: false,
-                kind,
-            };
-        let sig_inout =
-            |name: &'static str, generics: u32, params: Vec<Ty>, ret: Ty, kind: B| BuiltinSig {
-                name,
-                generics,
-                params,
-                ret,
-                first_inout: true,
-                kind,
-            };
-
-        let builtins = vec![
-            sig("List", 1, vec![], list(Param(0)), B::ListNew),
-            sig("Map", 2, vec![], map(Param(0), Param(1)), B::MapNew),
-            sig("Set", 1, vec![], set(Param(0)), B::SetNew),
-            sig("Deque", 1, vec![], deque(Param(0)), B::DequeNew),
-            sig("print", 0, vec![Str], unit.clone(), B::Print),
-            sig("panic", 0, vec![Str], Ty::Never, B::Panic),
-            sig("sqrt", 0, vec![Float], Float, B::Sqrt),
-            sig("abs", 0, vec![Int], Int, B::AbsInt),
-            sig("abs", 0, vec![Float], Float, B::AbsFloat),
-            sig("min", 0, vec![Int, Int], Int, B::MinInt),
-            sig("min", 0, vec![Float, Float], Float, B::MinFloat),
-            sig("max", 0, vec![Int, Int], Int, B::MaxInt),
-            sig("max", 0, vec![Float, Float], Float, B::MaxFloat),
-            sig("Float", 0, vec![Int], Float, B::FloatOf),
-            sig("Int", 0, vec![Float], Int, B::IntOf),
-            sig("bit_and", 0, vec![Int, Int], Int, B::BitAnd),
-            sig("bit_or", 0, vec![Int, Int], Int, B::BitOr),
-            sig("bit_xor", 0, vec![Int, Int], Int, B::BitXor),
-            sig("bit_not", 0, vec![Int], Int, B::BitNot),
-            sig("shl", 0, vec![Int, Int], Int, B::Shl),
-            sig("shr", 0, vec![Int, Int], Int, B::Shr),
-            sig("checked_add", 0, vec![Int, Int], opt(Int), B::CheckedAddInt),
-            sig(
-                "checked_add",
-                0,
-                vec![Float, Float],
-                opt(Float),
-                B::CheckedAddFloat,
-            ),
-            sig("checked_sub", 0, vec![Int, Int], opt(Int), B::CheckedSubInt),
-            sig(
-                "checked_sub",
-                0,
-                vec![Float, Float],
-                opt(Float),
-                B::CheckedSubFloat,
-            ),
-            sig("checked_mul", 0, vec![Int, Int], opt(Int), B::CheckedMulInt),
-            sig(
-                "checked_mul",
-                0,
-                vec![Float, Float],
-                opt(Float),
-                B::CheckedMulFloat,
-            ),
-            sig("checked_div", 0, vec![Int, Int], opt(Int), B::CheckedDivInt),
-            sig(
-                "checked_div",
-                0,
-                vec![Float, Float],
-                opt(Float),
-                B::CheckedDivFloat,
-            ),
-            sig("checked_rem", 0, vec![Int, Int], opt(Int), B::CheckedRemInt),
-            sig(
-                "checked_rem",
-                0,
-                vec![Float, Float],
-                opt(Float),
-                B::CheckedRemFloat,
-            ),
-            sig("checked_neg", 0, vec![Int], opt(Int), B::CheckedNegInt),
-            sig("checked_abs", 0, vec![Int], opt(Int), B::CheckedAbsInt),
-            sig("checked_shl", 0, vec![Int, Int], opt(Int), B::CheckedShl),
-            sig("checked_shr", 0, vec![Int, Int], opt(Int), B::CheckedShr),
-            sig("checked_sqrt", 0, vec![Float], opt(Float), B::CheckedSqrt),
-            sig("checked_int", 0, vec![Float], opt(Int), B::CheckedIntOf),
-            sig_inout(
-                "push",
-                1,
-                vec![list(Param(0)), Param(0)],
-                unit.clone(),
-                B::ListPush,
-            ),
-            sig_inout("pop", 1, vec![list(Param(0))], opt(Param(0)), B::ListPop),
-            sig("len", 1, vec![list(Param(0))], Int, B::ListLen),
-            sig(
-                "contains",
-                1,
-                vec![list(Param(0)), Param(0)],
-                Bool,
-                B::ListContains,
-            ),
-            sig_inout(
-                "swap",
-                1,
-                vec![list(Param(0)), Int, Int],
-                unit.clone(),
-                B::ListSwap,
-            ),
-            sig(
-                "get",
-                1,
-                vec![list(Param(0)), Int],
-                opt(Param(0)),
-                B::ListGet,
-            ),
-            sig_inout("sort", 1, vec![list(Param(0))], unit.clone(), B::ListSort),
-            sig("join", 0, vec![list(Str), Str], Str, B::ListJoin),
-            sig(
-                "concat",
-                1,
-                vec![list(Param(0)), list(Param(0))],
-                list(Param(0)),
-                B::ListConcat,
-            ),
-            sig(
-                "index_of",
-                1,
-                vec![list(Param(0)), Param(0)],
-                opt(Int),
-                B::ListIndexOf,
-            ),
-            sig(
-                "insertion_point",
-                1,
-                vec![list(Param(0)), Param(0)],
-                Int,
-                B::ListInsertionPoint,
-            ),
-            sig(
-                "sorted",
-                1,
-                vec![list(Param(0))],
-                list(Param(0)),
-                B::ListSorted,
-            ),
-            sig("min", 1, vec![list(Param(0))], opt(Param(0)), B::ListMin),
-            sig("max", 1, vec![list(Param(0))], opt(Param(0)), B::ListMax),
-            sig("len", 2, vec![map(Param(0), Param(1))], Int, B::MapLen),
-            sig(
-                "contains_key",
-                2,
-                vec![map(Param(0), Param(1)), Param(0)],
-                Bool,
-                B::MapContainsKey,
-            ),
-            sig_inout(
-                "remove",
-                2,
-                vec![map(Param(0), Param(1)), Param(0)],
-                opt(Param(1)),
-                B::MapRemove,
-            ),
-            sig(
-                "keys",
-                2,
-                vec![map(Param(0), Param(1))],
-                list(Param(0)),
-                B::MapKeys,
-            ),
-            sig(
-                "values",
-                2,
-                vec![map(Param(0), Param(1))],
-                list(Param(1)),
-                B::MapValues,
-            ),
-            sig(
-                "first_entry",
-                2,
-                vec![map(Param(0), Param(1))],
-                opt(Ty::Tuple(vec![Param(0), Param(1)])),
-                B::MapFirst,
-            ),
-            sig_inout(
-                "add",
-                1,
-                vec![set(Param(0)), Param(0)],
-                unit.clone(),
-                B::SetAdd,
-            ),
-            sig_inout(
-                "remove",
-                1,
-                vec![set(Param(0)), Param(0)],
-                Bool,
-                B::SetRemove,
-            ),
-            sig("len", 1, vec![set(Param(0))], Int, B::SetLen),
-            sig(
-                "contains",
-                1,
-                vec![set(Param(0)), Param(0)],
-                Bool,
-                B::SetContains,
-            ),
-            sig(
-                "union",
-                1,
-                vec![set(Param(0)), set(Param(0))],
-                set(Param(0)),
-                B::SetUnion,
-            ),
-            sig(
-                "intersect",
-                1,
-                vec![set(Param(0)), set(Param(0))],
-                set(Param(0)),
-                B::SetIntersect,
-            ),
-            sig(
-                "difference",
-                1,
-                vec![set(Param(0)), set(Param(0))],
-                set(Param(0)),
-                B::SetDifference,
-            ),
-            sig_inout(
-                "push_front",
-                1,
-                vec![deque(Param(0)), Param(0)],
-                unit.clone(),
-                B::DequePushFront,
-            ),
-            sig_inout(
-                "push_back",
-                1,
-                vec![deque(Param(0)), Param(0)],
-                unit.clone(),
-                B::DequePushBack,
-            ),
-            sig_inout(
-                "pop_front",
-                1,
-                vec![deque(Param(0))],
-                opt(Param(0)),
-                B::DequePopFront,
-            ),
-            sig_inout(
-                "pop_back",
-                1,
-                vec![deque(Param(0))],
-                opt(Param(0)),
-                B::DequePopBack,
-            ),
-            sig(
-                "front",
-                1,
-                vec![deque(Param(0))],
-                opt(Param(0)),
-                B::DequeFront,
-            ),
-            sig(
-                "back",
-                1,
-                vec![deque(Param(0))],
-                opt(Param(0)),
-                B::DequeBack,
-            ),
-            sig("len", 1, vec![deque(Param(0))], Int, B::DequeLen),
-            sig("Heap", 1, vec![], heap(Param(0)), B::HeapNew),
-            sig_inout(
-                "push",
-                1,
-                vec![heap(Param(0)), Param(0)],
-                unit.clone(),
-                B::HeapPush,
-            ),
-            sig_inout("pop", 1, vec![heap(Param(0))], opt(Param(0)), B::HeapPop),
-            sig("peek", 1, vec![heap(Param(0))], opt(Param(0)), B::HeapPeek),
-            sig("len", 1, vec![heap(Param(0))], Int, B::HeapLen),
-            sig("len", 0, vec![Str], Int, B::StrLen),
-            sig("byte_count", 0, vec![Str], Int, B::StrByteCount),
-            sig(
-                "slice",
-                0,
-                vec![Str, Ty::Struct(range, Vec::new())],
-                Str,
-                B::StrSlice,
-            ),
-            sig(
-                "byte_slice",
-                0,
-                vec![Str, Ty::Struct(range, Vec::new())],
-                Str,
-                B::StrByteSlice,
-            ),
-            sig("chars", 0, vec![Str], list(Str), B::StrChars),
-            sig("code_point", 0, vec![Str], Int, B::StrCodePoint),
-            sig("character", 0, vec![Int], opt(Str), B::IntCharacter),
-            sig("repeat", 0, vec![Str, Int], Str, B::StrRepeat),
-            sig("is_ascii_digit", 0, vec![Str], Bool, B::StrIsAsciiDigit),
-            sig("is_ascii_alpha", 0, vec![Str], Bool, B::StrIsAsciiAlpha),
-            sig(
-                "is_ascii_alphanumeric",
-                0,
-                vec![Str],
-                Bool,
-                B::StrIsAsciiAlphanumeric,
-            ),
-            sig("is_ascii_space", 0, vec![Str], Bool, B::StrIsAsciiSpace),
-            sig("lines", 0, vec![Str], list(Str), B::StrLines),
-            sig("split", 0, vec![Str, Str], list(Str), B::StrSplit),
-            sig("trim", 0, vec![Str], Str, B::StrTrim),
-            sig("contains", 0, vec![Str, Str], Bool, B::StrContains),
-            sig("starts_with", 0, vec![Str, Str], Bool, B::StrStartsWith),
-            sig("ends_with", 0, vec![Str, Str], Bool, B::StrEndsWith),
-            sig("replace", 0, vec![Str, Str, Str], Str, B::StrReplace),
-            sig("to_upper", 0, vec![Str], Str, B::StrToUpper),
-            sig("to_lower", 0, vec![Str], Str, B::StrToLower),
-            sig(
-                "parse_int",
-                0,
-                vec![Str],
-                res(Int, Ty::Enum(parse_error, vec![])),
-                B::StrParseInt,
-            ),
-            sig(
-                "parse_float",
-                0,
-                vec![Str],
-                res(Float, Ty::Enum(parse_error, vec![])),
-                B::StrParseFloat,
-            ),
-            sig("unwrap", 1, vec![opt(Param(0))], Param(0), B::OptUnwrap),
-            sig(
-                "unwrap_or",
-                1,
-                vec![opt(Param(0)), Param(0)],
-                Param(0),
-                B::OptUnwrapOr,
-            ),
-            sig("is_some", 1, vec![opt(Param(0))], Bool, B::OptIsSome),
-            sig("is_none", 1, vec![opt(Param(0))], Bool, B::OptIsNone),
-            sig(
-                "unwrap",
-                2,
-                vec![res(Param(0), Param(1))],
-                Param(0),
-                B::ResUnwrap,
-            ),
-            sig(
-                "unwrap_or",
-                2,
-                vec![res(Param(0), Param(1)), Param(0)],
-                Param(0),
-                B::ResUnwrapOr,
-            ),
-            sig("is_ok", 2, vec![res(Param(0), Param(1))], Bool, B::ResIsOk),
-            sig(
-                "is_err",
-                2,
-                vec![res(Param(0), Param(1))],
-                Bool,
-                B::ResIsErr,
-            ),
-            sig(
-                "read_text",
-                0,
-                vec![Str],
-                res(Str, Ty::Enum(fs_error, vec![])),
-                B::FsReadText,
-            ),
-            sig(
-                "write_text",
-                0,
-                vec![Str, Str],
-                res(unit.clone(), Ty::Enum(fs_error, vec![])),
-                B::FsWriteText,
-            ),
-            sig("exists", 0, vec![Str], Bool, B::FsExists),
-            sig(
-                "list_dir",
-                0,
-                vec![Str],
-                res(list(Str), Ty::Enum(fs_error, vec![])),
-                B::FsListDir,
-            ),
-            sig("args", 0, vec![], list(Str), B::EnvArgs),
-            sig("var", 0, vec![Str], opt(Str), B::EnvVar),
-            sig("read_line", 0, vec![], opt(Str), B::IoReadLine),
-            sig("eprint", 0, vec![Str], unit.clone(), B::IoEprint),
-            sig("now_ms", 0, vec![], Int, B::TimeNowMs),
-            sig("sleep_ms", 0, vec![Int], unit.clone(), B::TimeSleepMs),
-            sig("int", 0, vec![Int, Int], Int, B::RandomInt),
-            sig("float", 0, vec![], Float, B::RandomFloat),
-            sig("exit", 0, vec![Int], Ty::Never, B::Exit),
-            sig("join", 1, vec![task(Param(0))], Param(0), B::TaskJoin),
-            sig("channel", 1, vec![Int], chan(Param(0)), B::ChanNew),
-            sig(
-                "send",
-                1,
-                vec![chan(Param(0)), Param(0)],
-                unit.clone(),
-                B::ChanSend,
-            ),
-            sig(
-                "receive",
-                1,
-                vec![chan(Param(0))],
-                opt(Param(0)),
-                B::ChanReceive,
-            ),
-            sig("close", 1, vec![chan(Param(0))], unit.clone(), B::ChanClose),
-        ];
-
-        let id_of = |kind: B| {
-            BuiltinId(
-                builtins
-                    .iter()
-                    .position(|b| b.kind == kind)
-                    .expect("builtin registered") as u32,
-            )
-        };
-        let ids_of = |name: &str, in_std: bool| {
-            builtins
-                .iter()
-                .enumerate()
-                .filter(|(_, b)| b.name == name && is_std_builtin(b.kind) == in_std)
-                .map(|(i, _)| BuiltinId(i as u32))
-                .collect::<Vec<_>>()
-        };
-
-        let mut prelude_values: HashMap<String, ValueDef> = HashMap::new();
-        for name in [
-            "print",
-            "List",
-            "Map",
-            "Set",
-            "Deque",
-            "panic",
-            "sqrt",
-            "abs",
-            "min",
-            "max",
-            "Float",
-            "Int",
-            "bit_and",
-            "bit_or",
-            "bit_xor",
-            "bit_not",
-            "shl",
-            "shr",
-            "checked_add",
-            "checked_sub",
-            "checked_mul",
-            "checked_div",
-            "checked_rem",
-            "checked_neg",
-            "checked_abs",
-            "checked_shl",
-            "checked_shr",
-            "checked_sqrt",
-            "checked_int",
-            "push",
-            "pop",
-            "len",
-            "contains",
-            "map",
-            "filter",
-            "swap",
-            "sort",
-            "get",
-            "join",
-            "contains_key",
-            "remove",
-            "keys",
-            "values",
-            "add",
-            "union",
-            "intersect",
-            "difference",
-            "push_front",
-            "push_back",
-            "pop_front",
-            "pop_back",
-            "front",
-            "back",
-            "Heap",
-            "peek",
-            "first_entry",
-            "byte_count",
-            "slice",
-            "byte_slice",
-            "chars",
-            "code_point",
-            "character",
-            "concat",
-            "index_of",
-            "insertion_point",
-            "sorted",
-            "min",
-            "max",
-            "repeat",
-            "is_ascii_digit",
-            "is_ascii_alpha",
-            "is_ascii_alphanumeric",
-            "is_ascii_space",
-            "lines",
-            "split",
-            "trim",
-            "starts_with",
-            "ends_with",
-            "replace",
-            "to_upper",
-            "to_lower",
-            "parse_int",
-            "parse_float",
-            "unwrap",
-            "unwrap_or",
-            "is_some",
-            "is_none",
-            "is_ok",
-            "is_err",
-            "channel",
-            "send",
-            "receive",
-            "close",
-            "exit",
-        ] {
-            // A name whose builtins have all moved into the Wizzy prelude is
-            // not a builtin name any more.
-            let ids = ids_of(name, false);
-            if !ids.is_empty() {
-                prelude_values.insert(name.to_string(), ValueDef::Builtins(ids));
-            }
-        }
-        prelude_values.insert("Some".to_string(), ValueDef::Variant(option, 0));
-        prelude_values.insert("None".to_string(), ValueDef::Variant(option, 1));
-        prelude_values.insert("Ok".to_string(), ValueDef::Variant(result, 0));
-        prelude_values.insert("Err".to_string(), ValueDef::Variant(result, 1));
-        prelude_values.insert("Desc".to_string(), ValueDef::Variant(desc, 0));
-
-        let std_module = |name: &str, fns: &[B], types: &[(&str, TypeDef)]| ModuleInfo {
-            name: name.to_string(),
-            types: types.iter().map(|(n, d)| (n.to_string(), *d)).collect(),
-            values: fns
-                .iter()
-                .map(|k| {
-                    let id = id_of(*k);
-                    (
-                        builtins[id.0 as usize].name.to_string(),
-                        ValueDef::Builtins(vec![id]),
-                    )
-                })
-                .collect(),
-            variants: HashMap::new(),
-            imports: HashMap::new(),
-            marked_imports: HashMap::new(),
-        };
-
-        let modules = vec![
-            ModuleInfo {
-                name: "std".into(),
-                types: HashMap::new(),
-                values: HashMap::new(),
-                variants: HashMap::new(),
-                imports: HashMap::new(),
-                marked_imports: HashMap::new(),
-            },
-            std_module(
-                "fs",
-                &[B::FsReadText, B::FsWriteText, B::FsExists, B::FsListDir],
-                &[("Error", TypeDef::Enum(fs_error))],
-            ),
-            std_module("env", &[B::EnvArgs, B::EnvVar], &[]),
-            std_module("io", &[B::IoReadLine, B::IoEprint], &[]),
-            std_module("time", &[B::TimeNowMs, B::TimeSleepMs], &[]),
-            std_module("random", &[B::RandomInt, B::RandomFloat], &[]),
-        ];
-        debug_assert_eq!(modules.len(), STD_MODULES);
-        // `prelude_enum` slices this block, in release too.
-        assert_eq!(enums.len(), PRELUDE_ENUMS);
-
-        let mut effects = Effects::default();
-        for path in STD_EFFECTS {
-            effects.declare(path);
-        }
-
-        let mut world = World {
-            effects,
-            modules,
-            structs,
-            enums,
-            fns: Vec::new(),
-            fn_sites: HashMap::new(),
-            consts: Vec::new(),
-            tests: Vec::new(),
-            builtins,
-            prelude_values,
-            prelude_fns: HashMap::new(),
-            prelude_module: None,
-            range,
-            caps,
-            option,
-            result,
-            parse_error,
-            fs_error,
-            desc,
-            resource_shapes: ResourceShapes::default(),
-        };
-        world.refresh_resource_shapes();
-        world
-    }
-
-    pub fn std_module_id(&self, name: &str) -> Option<ModuleId> {
-        self.modules[..STD_MODULES]
-            .iter()
-            .position(|m| m.name == name && name != "std")
-            .map(|i| ModuleId(i as u32))
-    }
-
-    /// Registers one user module's item names (pass 1: types and value names).
-    pub fn register_module(
-        &mut self,
-        name: &str,
-        module: &ast::Module,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) -> ModuleId {
-        let module_id = ModuleId(self.modules.len() as u32);
-        let mut info = ModuleInfo {
-            name: name.to_string(),
-            types: HashMap::new(),
-            values: HashMap::new(),
-            variants: HashMap::new(),
-            imports: HashMap::new(),
-            marked_imports: HashMap::new(),
-        };
-
-        for item in &module.items {
-            match item {
-                ast::Item::Struct(def) => {
-                    if !self.check_type_name(&def.name, &info, diagnostics) {
-                        continue;
-                    }
-                    let id = StructId(self.structs.len() as u32);
-                    self.structs.push(StructInfo {
-                        module: module_id,
-                        name: def.name.text.clone(),
-                        name_span: def.name.span,
-                        docs: def.docs.clone(),
-                        generics: def.generics.len() as u32,
-                        generic_names: def.generics.iter().map(|g| g.name.text.clone()).collect(),
-                        bounds: resolve_bounds(&def.generics, diagnostics),
-                        fields: Vec::new(),
-                        is_pub: def.is_pub,
-                        is_opaque: def.is_opaque,
-                        is_resource: def.is_resource,
-                        close: None,
-                        span: def.span,
-                    });
-                    info.types.insert(key_of(&def.name), TypeDef::Struct(id));
-                }
-                ast::Item::Enum(def) => {
-                    if !self.check_type_name(&def.name, &info, diagnostics) {
-                        continue;
-                    }
-                    let id = EnumId(self.enums.len() as u32);
-                    self.enums.push(EnumInfo {
-                        module: module_id,
-                        name: def.name.text.clone(),
-                        name_span: def.name.span,
-                        docs: def.docs.clone(),
-                        generics: def.generics.len() as u32,
-                        generic_names: def.generics.iter().map(|g| g.name.text.clone()).collect(),
-                        bounds: resolve_bounds(&def.generics, diagnostics),
-                        variants: Vec::new(),
-                        is_pub: def.is_pub,
-                        is_opaque: def.is_opaque,
-                        span: def.span,
-                    });
-                    info.types.insert(key_of(&def.name), TypeDef::Enum(id));
-                }
-                ast::Item::Fn(def) => {
-                    // A name may carry several functions; whether they can be
-                    // told apart is a question about their first parameters,
-                    // and those are not lowered yet. `check_overloads` asks it
-                    // once signatures exist.
-                    if info
-                        .values
-                        .get(&key_of(&def.name))
-                        .is_some_and(|def| !matches!(def, ValueDef::Fns(_)))
-                    {
-                        diagnostics.push(Diagnostic::error(
-                            "duplicate-name",
-                            def.name.span,
-                            format!(
-                                "`{}` is already defined in this module, and not as a function",
-                                def.name.text
-                            ),
-                        ));
-                        continue;
-                    }
-                    let id = FnId(self.fns.len() as u32);
-                    self.fns.push(FnInfo {
-                        module: module_id,
-                        site: def.site,
-                        name: def.name.text.clone(),
-                        name_span: def.name.span,
-                        docs: def.docs.clone(),
-                        generics: def.generics.len() as u32,
-                        generic_names: def.generics.iter().map(|g| g.name.text.clone()).collect(),
-                        bounds: resolve_bounds(&def.generics, diagnostics),
-                        params: Vec::new(),
-                        ret: Ty::unit(),
-                        declared_effects: EffectSet::new(),
-                        uses_span: def.uses.as_ref().map(|clause| clause.span),
-                        sig_end: def.sig_end,
-                        effect_params: Vec::new(),
-                        body: def.body,
-                        is_pub: def.is_pub,
-                        span: def.span,
-                    });
-                    assert!(self.fn_sites.insert((module_id, def.site), id).is_none());
-                    match info.values.get_mut(&key_of(&def.name)) {
-                        Some(ValueDef::Fns(set)) => set.push(id),
-                        _ => {
-                            info.values
-                                .insert(key_of(&def.name), ValueDef::Fns(vec![id]));
-                        }
-                    }
-                }
-                ast::Item::Const(def) => {
-                    if info.values.contains_key(&key_of(&def.name)) {
-                        diagnostics.push(Diagnostic::error(
-                            "duplicate-name",
-                            def.name.span,
-                            format!("`{}` is already defined in this module", def.name.text),
-                        ));
-                        continue;
-                    }
-                    let id = ConstId(self.consts.len() as u32);
-                    self.consts.push(ConstInfo {
-                        module: module_id,
-                        name: def.name.text.clone(),
-                        name_span: def.name.span,
-                        docs: def.docs.clone(),
-                        annotation: None,
-                        value: def.value,
-                        is_pub: def.is_pub,
-                        span: def.span,
-                    });
-                    info.values.insert(key_of(&def.name), ValueDef::Const(id));
-                }
-                ast::Item::Effect(def) => {
-                    let path: Vec<&str> = def.path.iter().map(|n| n.text.as_str()).collect();
-                    if path.is_empty() {
-                        continue;
-                    }
-                    let path = path.join(".");
-                    if let Err(problem) = self.effects.declare_in(&path, module_id, def.is_pub) {
-                        let message = match problem {
-                            effects::DeclareError::Duplicate => {
-                                format!("effect `{path}` is already declared")
-                            }
-                        };
-                        diagnostics.push(Diagnostic::error("duplicate-effect", def.span, message));
-                    }
-                }
-                ast::Item::Test(def) => {
-                    self.tests.push(TestInfo {
-                        module: module_id,
-                        name: def.name.clone(),
-                        body: def.body,
-                        span: def.span,
-                    });
-                }
-                ast::Item::Import(_) => {}
-            }
-        }
-
-        self.modules.push(info);
-        module_id
-    }
-
-    fn check_type_name(
-        &self,
-        name: &ast::Name,
-        info: &ModuleInfo,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) -> bool {
-        if RESERVED_TYPE_NAMES.contains(&name.text.as_str()) {
-            diagnostics.push(Diagnostic::error(
-                "reserved-type-name",
-                name.span,
-                format!("`{}` is a built-in type name", name.text),
-            ));
-            return false;
-        }
-        if info.types.contains_key(&name.text) {
-            diagnostics.push(Diagnostic::error(
-                "duplicate-name",
-                name.span,
-                format!("type `{}` is already defined in this module", name.text),
-            ));
-            return false;
-        }
-        true
-    }
-
-    /// Resolves one module's imports (pass 2).
-    pub fn resolve_imports(
-        &mut self,
-        module_id: ModuleId,
-        module: &ast::Module,
-        user_modules: &HashMap<String, ModuleId>,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) {
-        let mut declared = HashSet::new();
-        for item in &module.items {
-            let ast::Item::Import(import) = item else {
-                continue;
-            };
-            // A rejected import answers under the name its fix-it would insert,
-            // and binds nothing ([ADR-0119]).
-            let marked = import.bound_name().is_none();
-            let Some(binding) = import.bound_name().or_else(|| import.recovered_name()) else {
-                continue;
-            };
-            let alias = binding.text.clone();
-            if !marked && !declared.insert(alias.clone()) {
-                diagnostics.push(Diagnostic::error(
-                    "duplicate-name",
-                    binding.span,
-                    format!("import binding `{alias}` is already declared in this module"),
-                ));
-                continue;
-            }
-            let module_info = &self.modules[module_id.0 as usize];
-            if module_info.values.contains_key(&alias) || module_info.types.contains_key(&alias) {
-                if !marked {
-                    diagnostics.push(Diagnostic::error(
-                        "duplicate-name",
-                        binding.span,
-                        format!("`{alias}` is already defined in this module"),
-                    ));
-                }
-                continue;
-            }
-            let target = self.import_target(import, user_modules, diagnostics);
-            let module_info = &mut self.modules[module_id.0 as usize];
-            match (marked, target) {
-                (true, Some(ImportTarget::Module(id))) => {
-                    module_info.marked_imports.insert(alias, Some(id));
-                }
-                (true, _) => {
-                    module_info.marked_imports.insert(alias, None);
-                }
-                (false, Some(ImportTarget::Module(id))) => {
-                    assert!(
-                        module_info.imports.insert(alias, id).is_none(),
-                        "an import binding was overwritten"
-                    );
-                }
-                (false, Some(ImportTarget::Type(def))) => {
-                    module_info.types.insert(alias, def);
-                }
-                (false, None) => {}
-            }
-        }
-    }
-
-    /// What an import path names: a module, or a `pub` type inside one ([ADR-0093]).
-    fn import_target(
-        &self,
-        import: &ast::Import,
-        user_modules: &HashMap<String, ModuleId>,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) -> Option<ImportTarget> {
-        let segments: Vec<&str> = import.path.iter().map(|n| n.text.as_str()).collect();
-        let (module_path, type_name) = match segments.split_last() {
-            Some((last, prefix))
-                if !prefix.is_empty()
-                    && crate::naming::is_canonical(last, crate::naming::NameClass::UpperCamel) =>
-            {
-                (prefix.to_vec(), Some(*last))
-            }
-            _ => (segments.clone(), None),
-        };
-        let id = match module_path.as_slice() {
-            ["std", name] => match self.std_module_id(name) {
-                Some(id) => id,
-                None => {
-                    diagnostics.push(Diagnostic::error(
-                        "unknown-module",
-                        import.span,
-                        format!(
-                            "`std.{name}` does not exist yet — std has fs, env, io, time, random"
-                        ),
-                    ));
-                    return None;
-                }
-            },
-            [name] => {
-                match user_modules.get(*name) {
-                    Some(id) => *id,
-                    None => {
-                        diagnostics.push(Diagnostic::error(
-                        "unknown-module",
-                        import.span,
-                        format!("cannot find module `{name}` — expected `{name}.wzi` in this project"),
-                    ));
-                        return None;
-                    }
-                }
-            }
-            _ => {
-                diagnostics.push(Diagnostic::error(
-                    "unknown-module",
-                    import.span,
-                    "imports are `import std.<module> as <name>`, `import <project_module> as <name>`, or either followed by `.<Type>`",
-                ));
-                return None;
-            }
-        };
-        let Some(type_name) = type_name else {
-            return Some(ImportTarget::Module(id));
-        };
-        let found = self.declared_type(id, type_name);
-        match found.filter(|def| self.type_is_pub(*def)) {
-            Some(def) => Some(ImportTarget::Type(def)),
-            None => {
-                let module_name = &self.modules[id.0 as usize].name;
-                diagnostics.push(Diagnostic::error(
-                    "unknown-type",
-                    import.span,
-                    match found {
-                        Some(_) => format!("`{type_name}` is not `pub` in `{module_name}`"),
-                        None => format!("`{module_name}` has no type `{type_name}`"),
-                    },
-                ));
-                None
-            }
-        }
     }
 
     /// Lowers signatures (pass 3): field types, variant payloads, fn params and returns.
@@ -2863,7 +1202,7 @@ impl World {
             }
             let args = (0..info.generics).map(Ty::Param).collect();
             let ty = Ty::Struct(StructId(index as u32), args);
-            if !traits::holds_from(self, info.module, &ty, Trait::Copy, &info.bounds) {
+            if !traits::holds_from_ordinary(self, info.module, &ty, Trait::Copy, &info.bounds) {
                 report(info.module, info.name_span, &info.name);
             }
         }
@@ -2873,7 +1212,7 @@ impl World {
             }
             let args = (0..info.generics).map(Ty::Param).collect();
             let ty = Ty::Enum(EnumId(index as u32), args);
-            if !traits::holds_from(self, info.module, &ty, Trait::Copy, &info.bounds) {
+            if !traits::holds_from_ordinary(self, info.module, &ty, Trait::Copy, &info.bounds) {
                 report(info.module, info.name_span, &info.name);
             }
         }
@@ -3065,11 +1404,13 @@ impl World {
 
     pub(crate) fn lower_signatures(
         &mut self,
+        budget: &dyn Budget,
         module_id: ModuleId,
         module: &ast::Module,
         diagnostics: &mut Vec<Diagnostic>,
-    ) -> Vec<SignatureTypeCheck> {
+    ) -> Result<Vec<SignatureTypeCheck>, CompilerError> {
         let mut checks = Vec::new();
+        self.trait_tables.unsettle();
         for item in &module.items {
             match item {
                 ast::Item::Struct(def) => {
@@ -3180,7 +1521,7 @@ impl World {
                         generics: &generics,
                         bounds: &bounds,
                     };
-                    let nonescaping = super::escape::nonescaping_params(module, def);
+                    let nonescaping = super::escape::nonescaping_params_in(budget, module, def)?;
                     let mut params = Vec::new();
                     for (index, param) in def.params.iter().enumerate() {
                         let ty =
@@ -3203,6 +1544,9 @@ impl World {
                             nonescaping: nonescaping[index],
                         });
                     }
+                    let retirement = nonescaping.retirement_work_in(budget)?;
+                    budget.work(retirement)?;
+                    drop(nonescaping);
                     let ret = match def.ret {
                         Some(t) => self.lower_signature_type(scope, t, diagnostics, &mut checks),
                         None => Ty::unit(),
@@ -3250,7 +1594,7 @@ impl World {
                 _ => {}
             }
         }
-        checks
+        Ok(checks)
     }
 
     pub(crate) fn validate_signature_types(
@@ -3306,19 +1650,19 @@ impl World {
         &self,
         from: ModuleId,
         key: &Ty,
-        bounds: &[BTreeSet<Trait>],
+        bounds: &[TraitSet],
         names: &[String],
         span: Span,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
         let missing = [Trait::Hash, Trait::Copy]
             .into_iter()
-            .find(|wanted| !traits::holds_from(self, from, key, *wanted, bounds));
+            .find(|wanted| !traits::holds_from_ordinary(self, from, key, *wanted, bounds));
         let Some(missing) = missing else {
             return;
         };
-        let culprit =
-            traits::blame_from(self, from, key, missing, bounds).unwrap_or_else(|| key.clone());
+        let culprit = traits::blame_from_ordinary(self, from, key, missing, bounds)
+            .unwrap_or_else(|| key.clone());
         // A type parameter is an index in the IR and a name in the source; the
         // author has to be able to recognise the one being complained about.
         let named = crate::check::types::WithParams {
@@ -3345,18 +1689,18 @@ impl World {
         &self,
         from: ModuleId,
         element: &Ty,
-        bounds: &[BTreeSet<Trait>],
+        bounds: &[TraitSet],
         names: &[String],
         span: Span,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
         let missing = [Trait::Hash, Trait::Copy]
             .into_iter()
-            .find(|wanted| !traits::holds_from(self, from, element, *wanted, bounds));
+            .find(|wanted| !traits::holds_from_ordinary(self, from, element, *wanted, bounds));
         let Some(missing) = missing else {
             return;
         };
-        let culprit = traits::blame_from(self, from, element, missing, bounds)
+        let culprit = traits::blame_from_ordinary(self, from, element, missing, bounds)
             .unwrap_or_else(|| element.clone());
         let named = crate::check::types::WithParams {
             names: self,
@@ -3458,7 +1802,7 @@ impl World {
         module_id: ModuleId,
         module: &ast::Module,
         generics: &[String],
-        bounds: &[BTreeSet<Trait>],
+        bounds: &[TraitSet],
         ty: ast::TypeId,
         diagnostics: &mut Vec<Diagnostic>,
     ) -> Ty {
@@ -3851,7 +2195,7 @@ impl World {
         span: Span,
         diagnostics: &mut Vec<Diagnostic>,
     ) {
-        if traits::holds_from(self, scope.module_id, arg, wanted, scope.bounds) {
+        if traits::holds_from_ordinary(self, scope.module_id, arg, wanted, scope.bounds) {
             return;
         }
         let shown = display(arg, self);
@@ -3877,51 +2221,6 @@ fn is_std_builtin(kind: Builtin) -> bool {
             | Builtin::IoReadLine
             | Builtin::IoEprint
     )
-}
-
-fn resolve_bounds(
-    generics: &[ast::GenericParam],
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Vec<BTreeSet<Trait>> {
-    generics
-        .iter()
-        .map(|param| {
-            let mut named = Vec::new();
-            for bound in &param.bounds {
-                match Trait::parse(&bound.text) {
-                    Some(t) => named.push(t),
-                    None => diagnostics.push(Diagnostic::error(
-                        "unknown-trait",
-                        bound.span,
-                        format!(
-                            "no trait `{}` — v0.2 derives Show, Eq, Ord, Hash, and Data structurally",
-                            bound.text
-                        ),
-                    )),
-                }
-            }
-            traits::close(named)
-        })
-        .collect()
-}
-
-/// The key an item is registered under.
-///
-/// Normally its name. An item whose name the parser could not read still has a
-/// body, and that body still has mistakes in it worth reporting — ADR-0029 says
-/// the tree elaborates — so it is registered too, under a key no identifier can
-/// spell. Nothing resolves to it, and two of them are not duplicates of each
-/// other, because the key is where the missing name would have been.
-///
-/// Dropping the item instead meant `fn (a: Int) { let b = zzz }` reported only
-/// the missing name: the body was never checked at all, which is the common
-/// case while someone is typing.
-pub fn key_of(name: &ast::Name) -> String {
-    if name.text.is_empty() {
-        format!("\0{}", name.span.start)
-    } else {
-        name.text.clone()
-    }
 }
 
 /// Whether a key is one [key_of] invented, rather than one somebody wrote.

@@ -44,11 +44,10 @@ fn render(case: &Case, spelling: Spelling) -> String {
 }
 
 fn execute(source: &str) -> [String; 2] {
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_owned(),
-    )]);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+    ])
+    .unwrap();
     for module in &modules {
         assert!(
             module.syntax_diagnostics().is_empty(),
@@ -56,7 +55,7 @@ fn execute(source: &str) -> [String; 2] {
             module.syntax_diagnostics()
         );
     }
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     for table in checked.module_tables() {
         assert!(
             table.diagnostics.is_empty(),

@@ -1,5 +1,11 @@
-use super::{OpenProgram, ProgramTarget, Service};
+#[cfg(test)]
+use super::CompilerProfile;
+use super::{
+    CompilerError, CompilerRequest, OpenProgram, ProgramTarget, QueryError, Service,
+    WorkspacePrograms, WorkspaceView,
+};
 use std::path::PathBuf;
+use wizc::api::{PreparedSessionEdit, ProgramView};
 
 pub(super) enum BufferChange {
     Open { file: String, source: String },
@@ -20,6 +26,26 @@ enum Undo {
 struct BufferEdit<'a> {
     buffers: &'a mut Vec<(String, String)>,
     undo: Option<Undo>,
+}
+
+enum PreparedProgram<'a> {
+    Unchanged(ProgramView<'a>),
+    Edited(PreparedSessionEdit<'a>),
+}
+
+impl PreparedProgram<'_> {
+    fn view(&self) -> ProgramView<'_> {
+        match self {
+            Self::Unchanged(view) => *view,
+            Self::Edited(edit) => edit.view(),
+        }
+    }
+
+    fn commit(self) {
+        if let Self::Edited(edit) = self {
+            edit.commit();
+        }
+    }
 }
 
 impl<'a> BufferEdit<'a> {
@@ -61,15 +87,53 @@ impl Drop for BufferEdit<'_> {
 }
 
 impl Service {
-    pub(super) fn change_buffer(&mut self, change: BufferChange) -> Result<(), String> {
-        self.change_buffer_with(change, |_| Ok(()))
+    #[cfg(test)]
+    pub(super) fn change_buffer(&mut self, change: BufferChange) -> Result<(), QueryError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        self.change_buffer_prepared_with_request(&request, change, || Ok(()))
     }
 
+    #[cfg(test)]
     fn change_buffer_with(
         &mut self,
         change: BufferChange,
         mut admit: impl FnMut(usize) -> Result<(), String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), QueryError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        self.change_buffer_with_admission(
+            &request,
+            change,
+            |index| admit(index).map_err(QueryError::from),
+            |_| Ok(()),
+        )
+    }
+
+    pub(super) fn change_buffer_prepared_with_request<R>(
+        &mut self,
+        request: &CompilerRequest,
+        change: BufferChange,
+        prepare: impl FnOnce() -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        self.change_buffer_view_prepared_with_request(request, change, |_| prepare())
+    }
+
+    pub(super) fn change_buffer_view_prepared_with_request<R>(
+        &mut self,
+        request: &CompilerRequest,
+        change: BufferChange,
+        prepare: impl FnOnce(WorkspaceView<'_>) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        self.change_buffer_with_admission(request, change, |_| Ok(()), prepare)
+    }
+
+    fn change_buffer_with_admission<R>(
+        &mut self,
+        request: &CompilerRequest,
+        change: BufferChange,
+        mut admit: impl FnMut(usize) -> Result<(), QueryError>,
+        prepare: impl FnOnce(WorkspaceView<'_>) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        request.poll()?;
         let (file, source, opening, closing) = match change {
             BufferChange::Open { file, source } => (file, Some(source), true, false),
             BufferChange::Edit { file, source } => (file, Some(source), false, false),
@@ -87,7 +151,7 @@ impl Service {
             self.affected(&file)
         };
         if !opening && !closing && affected.is_empty() {
-            return Err(format!("`{file}` is not open"));
+            return Err(format!("`{file}` is not open").into());
         }
         let needs_anchor = opening
             && (affected.is_empty()
@@ -112,7 +176,11 @@ impl Service {
                 .filter(|current| affected.contains(current))
                 .or_else(|| affected.last().copied())
         };
-        self.programs.reserve(usize::from(needs_anchor));
+        if needs_anchor {
+            let mut capacity = 0;
+            let required = self.programs.len() + 1;
+            request.reserve_vec(&mut self.programs, &mut capacity, required)?;
+        }
         let Self {
             programs,
             buffers,
@@ -131,9 +199,7 @@ impl Service {
             } else {
                 ProgramTarget::File(PathBuf::from(&file))
             };
-            let session = target
-                .load_confined(buffer.buffers, root.as_ref())
-                .map_err(|error| error.message)?;
+            let session = target.load_confined(request, buffer.buffers, root.as_ref())?;
             Some(OpenProgram { target, session })
         } else {
             None
@@ -145,40 +211,74 @@ impl Service {
                 true
             } else {
                 matches!(program.target, ProgramTarget::File(_))
-                    && program.session.local_imports(&file)
-                        != program.session.local_imports_after_edit(
+                    && program.session.local_imports_with_request(request, &file)?
+                        != program.session.local_imports_after_edit_with_request(
+                            request,
                             &file,
-                            source.expect("edited buffer exists").to_string(),
-                        )
+                            source.ok_or(CompilerError::Invalidated)?.to_string(),
+                        )?
             };
             let next = if reload {
                 Some(
                     program
                         .target
-                        .load_confined(buffer.buffers, root.as_ref())
-                        .map_err(|error| error.message)?,
+                        .load_confined(request, buffer.buffers, root.as_ref())?,
                 )
             } else {
                 None
             };
             plans.push((index, next));
         }
-        let mut prepared = Vec::with_capacity(plans.len());
+        let mut prepared = Vec::new();
+        let mut prepared_capacity = 0;
+        request.reserve_vec(
+            &mut prepared,
+            &mut prepared_capacity,
+            retained.iter().filter(|keep| **keep).count(),
+        )?;
         let mut plans = plans.into_iter().peekable();
         for (index, program) in programs.iter_mut().enumerate() {
             if plans.peek().is_some_and(|(next, _)| *next == index) {
-                let (_, replacement) = plans.next().expect("planned program");
+                let (_, replacement) = plans.next().ok_or(CompilerError::Invalidated)?;
                 admit(index)?;
                 let edit = match replacement {
-                    Some(next) => program.session.prepare_refresh(next),
+                    Some(next) => program
+                        .session
+                        .prepare_refresh_with_request(request, next)?,
                     None => program
                         .session
-                        .prepare_edit(&file, source.expect("edited buffer exists").to_string())
+                        .prepare_edit_with_request(
+                            request,
+                            &file,
+                            source.ok_or(CompilerError::Invalidated)?.to_string(),
+                        )?
                         .ok_or_else(|| format!("`{file}` is no longer open"))?,
                 };
-                prepared.push(edit);
+                prepared.push(PreparedProgram::Edited(edit));
+            } else if retained[index] {
+                prepared.push(PreparedProgram::Unchanged(program.session.view()));
             }
         }
+        let response = {
+            let mut views = Vec::new();
+            let mut capacity = 0;
+            let required = prepared
+                .len()
+                .checked_add(usize::from(anchor.is_some()))
+                .ok_or(CompilerError::AllocationFailed)?;
+            request.reserve_vec(&mut views, &mut capacity, required)?;
+            for program in &prepared {
+                views.push(program.view());
+            }
+            if let Some(anchor) = &anchor {
+                views.push(anchor.session.view());
+            }
+            prepare(WorkspaceView {
+                programs: WorkspacePrograms::Prepared(&views),
+                current: next_current,
+            })?
+        };
+        request.try_publish()?;
         for edit in prepared {
             edit.commit();
         }
@@ -191,6 +291,6 @@ impl Service {
         }
         *current = next_current;
         buffer.commit();
-        Ok(())
+        Ok(response)
     }
 }

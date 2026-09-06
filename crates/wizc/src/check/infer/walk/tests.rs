@@ -1,5 +1,6 @@
 use super::super::tests::{append_expr, mutate, with_pair};
 use super::*;
+use crate::compiler_control::{CompilerControl, CompilerProfile};
 
 #[test]
 fn suspended_transactions_restore_all_state_after_early_completion_and_unwind() {
@@ -9,22 +10,35 @@ fn suspended_transactions_restore_all_state_after_early_completion_and_unwind() 
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     Walk::run_empty(checker, |walk| {
                         walk.next(move |checker, walk| {
-                            walk.transaction(checker, true);
+                            walk.transaction(checker, true).unwrap();
                             if unwind {
                                 walk.probe(
-                                    |walk| walk.next(|_, _| panic!("suspended candidate")),
+                                    |walk| {
+                                        walk.next(|_, _| panic!("suspended candidate")).unwrap();
+                                        Ok(())
+                                    },
                                     |_, _, _| panic!("an unwound probe cannot finish"),
-                                );
+                                )
+                                .unwrap();
                             }
                             for step in (0..=after).rev() {
                                 walk.next(move |checker, walk| {
-                                    let inner = walk.transaction(checker, true);
+                                    let inner = walk.transaction(checker, true).unwrap();
                                     mutate(checker, step);
-                                    walk.commit(checker, inner);
-                                });
+                                    walk.commit(checker, inner).unwrap();
+
+                                    Ok(())
+                                })
+                                .unwrap();
                             }
-                        });
-                    });
+
+                            Ok(())
+                        })
+                        .unwrap();
+
+                        Ok(())
+                    })
+                    .unwrap();
                 }));
                 assert_eq!(result.is_err(), unwind);
                 checker.assert_same(untouched);
@@ -36,23 +50,31 @@ fn suspended_transactions_restore_all_state_after_early_completion_and_unwind() 
 fn nested_probe<'a>(walk: &mut Walk<'a>, depth: usize) {
     if depth == 0 {
         walk.next(|checker, _| {
-            checker.mark_used(0, 0);
+            checker.mark_used(0, 0).unwrap();
             checker
                 .probes
                 .test_candidate_mut()
                 .as_mut()
                 .unwrap()
                 .missing = true;
-        });
+
+            Ok(())
+        })
+        .unwrap();
     } else {
         walk.probe(
-            move |walk| nested_probe(walk, depth - 1),
+            move |walk| {
+                nested_probe(walk, depth - 1);
+                Ok(())
+            },
             move |checker, _, outcome| {
                 assert_eq!(outcome.missing, depth == 1);
                 assert_eq!(outcome.is_possible(), depth != 1);
                 assert!(!checker.body().locals[0].used);
+                Ok(())
             },
-        );
+        )
+        .unwrap();
     }
 }
 
@@ -74,13 +96,28 @@ fn deep_suspended_candidate_scopes_restore_history_on_a_default_thread() {
                                 assert_eq!(probe.tainted_audit.as_ptr(), audit);
                                 assert_eq!(probe.tainted_expr_tys.as_ptr(), types);
                                 assert!(!probe.missing);
-                            });
+
+                                Ok(())
+                            })
+                            .unwrap();
                             nested_probe(walk, 8_192);
-                        });
+
+                            Ok(())
+                        })
+                        .unwrap();
+
+                        Ok(())
                     },
-                    |_, _, outcome| assert!(outcome.is_possible()),
-                );
-            });
+                    |_, _, outcome| {
+                        assert!(outcome.is_possible());
+                        Ok(())
+                    },
+                )
+                .unwrap();
+
+                Ok(())
+            })
+            .unwrap();
             checker.assert_same(untouched);
         });
     })
@@ -118,14 +155,15 @@ fn deep_nominal_constructors_and_payload_patterns_use_continuations() {
             "main.wzi",
             "enum Chain {\nEnd\nNext(Link)\n}\nstruct Link { value: Chain }\nfn main() {}"
                 .to_owned(),
-        );
+        )
+        .unwrap();
         assert!(
             module.syntax_diagnostics().is_empty(),
             "{:?}",
             module.syntax_diagnostics()
         );
         let checked =
-            crate::check::check_program(&[("main".to_owned(), &module.lowered.module)], 0);
+            crate::check::check_program(&[("main".to_owned(), &module.lowered.module)], 0).unwrap();
         assert!(
             checked.tables(checked.entry).diagnostics.is_empty(),
             "{:?}",
@@ -209,21 +247,26 @@ fn deep_nominal_constructors_and_payload_patterns_use_continuations() {
                 },
             );
         }
-        let mut tables = ModuleTables::default();
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let table_storage = TableStorage::default();
+        let tables = ModuleTables::default();
         let mut checker = Checker::new(
+            &budget,
             &checked.world,
             checked.entry,
             &ast,
             &checked.const_tys,
-            &mut tables,
+            tables,
+            &table_storage,
             vec![],
             vec![],
-        );
-        checker.push_body(root, Ty::unit(), false);
-        let ty = checker.infer_expr(root, None);
+        )
+        .unwrap();
+        checker.push_body(root, Ty::unit(), false).unwrap();
+        let ty = checker.infer_expr(root, None).unwrap();
         assert!(matches!(ty, Ty::Enum(..)));
         assert_eq!(checker.tables.call_res.len(), 16_384);
-        checker.bind_pattern(pattern, &ty, None);
+        checker.bind_pattern(pattern, &ty, None).unwrap();
         assert_eq!(checker.tables.pat_res.len(), 16_385);
         assert_eq!(checker.pat_tys.len(), 16_385);
         assert!(
@@ -256,10 +299,23 @@ fn deep_pattern_alternatives_share_bindings_and_marked_paths_keep_order() {
             marked = append_pattern(&mut ast, ast::PatKind::Tuple(vec![marked]));
         }
         let module = world.register_module("main", &ast, &mut Vec::new());
-        let mut tables = ModuleTables::default();
-        let mut checker = Checker::new(&world, module, &ast, &[], &mut tables, vec![], vec![]);
-        checker.push_body(body, Ty::Int, false);
-        checker.bind_pattern(root, &Ty::Int, None);
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let table_storage = TableStorage::default();
+        let tables = ModuleTables::default();
+        let mut checker = Checker::new(
+            &budget,
+            &world,
+            module,
+            &ast,
+            &[],
+            tables,
+            &table_storage,
+            vec![],
+            vec![],
+        )
+        .unwrap();
+        checker.push_body(body, Ty::Int, false).unwrap();
+        checker.bind_pattern(root, &Ty::Int, None).unwrap();
         assert_eq!(checker.body().locals.len(), 1);
         assert_eq!(checker.pat_tys.len(), 16_385);
         assert!(
@@ -269,9 +325,9 @@ fn deep_pattern_alternatives_share_bindings_and_marked_paths_keep_order() {
                 .values()
                 .all(|value| *value == PatRes::Binding(0))
         );
-        checker.mark_pattern(marked, None);
+        checker.mark_pattern(marked, None).unwrap();
         assert_eq!(
-            checker.current_scope_bindings(),
+            checker.current_scope_bindings().unwrap(),
             [
                 ("first".to_owned(), 0),
                 ("second".to_owned(), 1),
@@ -292,10 +348,11 @@ fn deep_function_value_and_method_calls_use_one_driver_on_a_default_thread() {
             "main",
             "main.wzi",
             "fn identity(value: Int) -> Int { value }\nfn main() {}".to_owned(),
-        );
+        )
+        .unwrap();
         assert!(module.syntax_diagnostics().is_empty());
         let checked =
-            crate::check::check_program(&[("main".to_owned(), &module.lowered.module)], 0);
+            crate::check::check_program(&[("main".to_owned(), &module.lowered.module)], 0).unwrap();
         assert!(checked.tables(checked.entry).diagnostics.is_empty());
         let target = checked.world.module(checked.entry).values["identity"].fns()[0];
         let mut ast = module.lowered.module.clone();
@@ -331,25 +388,32 @@ fn deep_function_value_and_method_calls_use_one_driver_on_a_default_thread() {
                 },
             );
         }
-        let mut tables = ModuleTables::default();
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let table_storage = TableStorage::default();
+        let tables = ModuleTables::default();
         let mut checker = Checker::new(
+            &budget,
             &checked.world,
             checked.entry,
             &ast,
             &checked.const_tys,
-            &mut tables,
+            tables,
+            &table_storage,
             vec![],
             vec![],
-        );
-        checker.push_body(root, Ty::Int, false);
-        checker.declare(
-            "stored",
-            false,
-            false,
-            Ty::Fn(vec![Ty::Int], Box::new(Ty::Int)),
-            Span::new(0, 1),
-        );
-        assert_eq!(checker.infer_expr(root, None), Ty::Int);
+        )
+        .unwrap();
+        checker.push_body(root, Ty::Int, false).unwrap();
+        checker
+            .declare(
+                "stored",
+                false,
+                false,
+                Ty::Fn(vec![Ty::Int], Box::new(Ty::Int)),
+                Span::new(0, 1),
+            )
+            .unwrap();
+        assert_eq!(checker.infer_expr(root, None).unwrap(), Ty::Int);
         assert_eq!(checker.tables.call_res.len(), 12_000);
         assert_eq!(
             checker
@@ -385,14 +449,14 @@ fn deep_function_value_and_method_calls_use_one_driver_on_a_default_thread() {
 #[test]
 fn seeded_candidate_orders_match_a_checker_that_never_probed() {
     let source = include_str!("../../../../tests/fixtures/inference-transactions.wzi");
-    let module = crate::project::analyze_source("main", "main.wzi", source.to_owned());
+    let module = crate::project::analyze_source("main", "main.wzi", source.to_owned()).unwrap();
     assert!(
         module.syntax_diagnostics().is_empty(),
         "{:?}",
         module.syntax_diagnostics()
     );
     let ast = &module.lowered.module;
-    let checked = crate::check::check_program(&[("main".to_owned(), ast)], 0);
+    let checked = crate::check::check_program(&[("main".to_owned(), ast)], 0).unwrap();
     assert!(
         checked.tables(checked.entry).diagnostics.is_empty(),
         "{:?}",
@@ -417,28 +481,47 @@ fn seeded_candidate_orders_match_a_checker_that_never_probed() {
         })
         .collect();
     for seed in 1..=64u64 {
-        let mut probed_tables = ModuleTables::default();
-        let mut fresh_tables = ModuleTables::default();
-        let make = |tables| {
+        let probed_budget = CompilerControl::new(CompilerProfile::default());
+        let fresh_budget = CompilerControl::new(CompilerProfile::default());
+        let probed_storage = TableStorage::default();
+        let fresh_storage = TableStorage::default();
+        let make = |probed, tables| {
+            let budget = if probed {
+                &probed_budget
+            } else {
+                &fresh_budget
+            };
+            let table_storage = if probed {
+                &probed_storage
+            } else {
+                &fresh_storage
+            };
             let mut checker = Checker::new(
+                budget,
                 &checked.world,
                 checked.entry,
                 ast,
                 &checked.const_tys,
                 tables,
+                table_storage,
                 vec![],
                 vec![],
-            );
-            checker.push_body(info.body, Ty::unit(), false);
-            checker.push_scope(ast.expr(info.body).span);
+            )
+            .unwrap();
+            checker.push_body(info.body, Ty::unit(), false).unwrap();
+            checker.push_scope(ast.expr(info.body).span).unwrap();
             for stmt in &block.stmts[..2] {
-                Walk::run(&mut checker, |walk| walk.statement(stmt.clone()));
+                Walk::run(&mut checker, |walk| {
+                    walk.statement(stmt.clone()).unwrap();
+                    Ok(())
+                })
+                .unwrap();
             }
-            checker.infer_expr(*base, None);
+            checker.infer_expr(*base, None).unwrap();
             checker
         };
-        let mut checker = make(&mut probed_tables);
-        let mut fresh = make(&mut fresh_tables);
+        let mut checker = make(true, ModuleTables::default());
+        let mut fresh = make(false, ModuleTables::default());
         let receiver_ty = checker.expr_tys.last().unwrap().1.clone();
         let mut order = targets.clone();
         let mut random = seed;
@@ -450,15 +533,21 @@ fn seeded_candidate_orders_match_a_checker_that_never_probed() {
         }
         let mut viable = Vec::new();
         for target in order.iter().copied() {
-            let outcome = checker.probe_call(|candidate| {
-                candidate.check_fn_call(
-                    value,
-                    target,
-                    args,
-                    Some(CallReceiver::Known(*base, receiver_ty.clone())),
-                    ast.expr(value).span,
-                );
-            });
+            let outcome = checker
+                .probe_call(|candidate| {
+                    candidate
+                        .check_fn_call(
+                            value,
+                            target,
+                            args,
+                            Some(CallReceiver::Known(*base, receiver_ty.clone())),
+                            ast.expr(value).span,
+                        )
+                        .unwrap();
+
+                    Ok(())
+                })
+                .unwrap();
             checker.assert_same(&fresh);
             if outcome.is_possible() {
                 viable.push(target);
@@ -481,9 +570,16 @@ fn seeded_candidate_orders_match_a_checker_that_never_probed() {
                 },
                 order,
                 false,
-                move |_, _, results| *observed.borrow_mut() = results,
-            );
-        });
+                move |_, _, results| {
+                    *observed.borrow_mut() = results;
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+            Ok(())
+        })
+        .unwrap();
         checker.assert_same(&fresh);
         let scheduled_viable: Vec<_> = outcomes
             .borrow()
@@ -494,24 +590,26 @@ fn seeded_candidate_orders_match_a_checker_that_never_probed() {
         assert_eq!(scheduled_viable, viable, "scheduled probes for seed {seed}");
         assert_eq!(viable, vec![targets[0]], "seed {seed}");
         for current in [&mut checker, &mut fresh] {
-            current.check_fn_call(
-                value,
-                targets[0],
-                args,
-                Some(CallReceiver::Known(*base, receiver_ty.clone())),
-                ast.expr(value).span,
-            );
+            current
+                .check_fn_call(
+                    value,
+                    targets[0],
+                    args,
+                    Some(CallReceiver::Known(*base, receiver_ty.clone())),
+                    ast.expr(value).span,
+                )
+                .unwrap();
         }
         checker.assert_same(&fresh);
         assert!(!checker.tables.iter_slots.is_empty());
         checker.assert_settled();
         fresh.assert_settled();
-        checker.pop_scope();
-        checker.pop_body();
-        checker.finish();
-        fresh.pop_scope();
-        fresh.pop_body();
-        fresh.finish();
+        checker.pop_scope().unwrap();
+        checker.pop_body().unwrap();
+        let probed_tables = checker.finish().unwrap();
+        fresh.pop_scope().unwrap();
+        fresh.pop_body().unwrap();
+        let fresh_tables = fresh.finish().unwrap();
         assert_eq!(probed_tables, fresh_tables, "final tables for seed {seed}");
     }
 }

@@ -46,12 +46,11 @@ fn deep_helper_contexts_preserve_channel_owners_on_default_stack() {
     let source = include_str!(
         "../../../tests/fixtures/embedded/programs/determinism/channel_roles_flow_through_helpers_and_name_both_task_owners-01.wzi"
     );
-    let modules = crate::project::with_prelude(vec![crate::project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_owned(),
-    )]);
-    let checked = crate::project::check_modules(&modules, 0);
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
     let mut asts: Vec<_> = modules
         .iter()
         .map(|module| (module.name.clone(), module.ast().clone()))
@@ -96,12 +95,11 @@ fn deep_helper_contexts_preserve_channel_owners_on_default_stack() {
 
 #[test]
 fn nested_type_projections_use_the_default_stack() {
-    let modules = crate::project::with_prelude(vec![crate::project::analyze_source(
-        "main",
-        "main.wzi",
-        "fn main() {}".to_owned(),
-    )]);
-    let checked = crate::project::check_modules(&modules, 0);
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", "fn main() {}".to_owned()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
     std::thread::spawn(move || {
         let refs: Vec<_> = modules
             .iter()

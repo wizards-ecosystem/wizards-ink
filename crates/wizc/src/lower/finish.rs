@@ -1,47 +1,58 @@
 use super::walk::*;
 use super::*;
 
-impl Lowerer<'_> {
-    pub(super) fn finish(&mut self, input: Input, children: Vec<Built>) -> Built {
+impl Lowerer<'_, '_, '_> {
+    pub(super) fn finish(
+        &mut self,
+        input: Input,
+        children: Vec<Built>,
+    ) -> Result<Built, CompilerError> {
         let node = input.node.expect("a present node has a finish step");
-        let span = self.span(node);
-        match input.role {
-            Role::Expr => Built::Expr(self.finish_expr(node, children)),
+        let span = self.span(node)?;
+        self.meter.nodes(1)?;
+        Ok(match input.role {
+            Role::Expr => Built::Expr(self.finish_expr(node, children)?),
             Role::Pat => {
-                let kind = if self.tree.kind(node) == N::LiteralPat
-                    && self.tree.node_of(node, N::StringExpr).is_some()
+                let kind = if self.kind(node)? == N::LiteralPat
+                    && self.node_of(node, N::StringExpr)?.is_some()
                 {
                     let string = self
-                        .tree
-                        .node_of(node, N::StringExpr)
+                        .node_of(node, N::StringExpr)?
                         .expect("the literal string");
                     let mut text = String::new();
+                    let mut capacity = 0;
                     for part in children.into_iter().next().expect("string parts").parts() {
+                        self.meter.work(1)?;
                         match part {
-                            StrPart::Text(part) => text.push_str(&part),
+                            StrPart::Text(part) => {
+                                self.meter.append_text(&mut text, &mut capacity, &part)?
+                            }
                             StrPart::Hole { .. } => self.error(
                                 "pattern-string-hole",
-                                self.span(string),
-                                "string patterns are literal — no `{}` holes",
-                            ),
+                                self.span(string)?,
+                                format_args!("string patterns are literal — no `{{}}` holes"),
+                            )?,
                         }
                     }
                     PatKind::LitStr(text)
                 } else {
-                    self.finish_pat(node, children.into_iter().map(Built::pat).collect())
+                    let children = collect(self.meter, children.into_iter().map(Built::pat))?;
+                    self.finish_pat(node, children)?
                 };
-                Built::Pat(self.alloc_pat(kind, span))
+                Built::Pat(self.alloc_pat(kind, span)?)
             }
             Role::Block => {
-                let mut stmts: Vec<_> = children
-                    .into_iter()
-                    .filter_map(|child| {
-                        let Built::Stmt(stmt) = child else {
-                            unreachable!("a block statement")
-                        };
-                        stmt
-                    })
-                    .collect();
+                let mut stmts = Vec::new();
+                let mut capacity = 0;
+                for child in children {
+                    self.meter.work(1)?;
+                    let Built::Stmt(stmt) = child else {
+                        unreachable!("a block statement")
+                    };
+                    if let Some(stmt) = stmt {
+                        push(self.meter, &mut stmts, &mut capacity, stmt)?;
+                    }
+                }
                 let tail = match stmts.last() {
                     Some(Stmt {
                         kind: StmtKind::Expr(expr),
@@ -53,81 +64,87 @@ impl Lowerer<'_> {
                     }
                     _ => None,
                 };
+                self.meter.nodes(1)?;
                 Built::Block(Block { stmts, tail })
             }
-            Role::Stmt { cut_short } => Built::Stmt(
-                self.finish_stmt(node, children, cut_short)
-                    .map(|kind| Stmt { kind, span }),
-            ),
-            Role::Args => Built::Args(
-                children
-                    .into_iter()
-                    .map(|child| {
-                        let Built::Arg(arg) = child else {
-                            unreachable!("a call argument")
-                        };
-                        arg
-                    })
-                    .collect(),
-            ),
+            Role::Stmt { cut_short } => {
+                let stmt = if let Some(kind) = self.finish_stmt(node, children, cut_short)? {
+                    self.meter.nodes(1)?;
+                    Some(Stmt { kind, span })
+                } else {
+                    None
+                };
+                Built::Stmt(stmt)
+            }
+            Role::Args => Built::Args(collect(
+                self.meter,
+                children.into_iter().map(|child| {
+                    let Built::Arg(arg) = child else {
+                        unreachable!("a call argument")
+                    };
+                    arg
+                }),
+            )?),
             Role::Arg => {
                 let value = children
                     .into_iter()
                     .next()
                     .expect("the argument value")
                     .expr();
-                let label = self
-                    .has(node, T::Colon)
-                    .then(|| self.first_ident(node))
-                    .flatten();
-                let is_ref = self.tree.node_of(node, N::RefExpr).is_some();
+                let label = if self.has(node, T::Colon)? {
+                    self.first_ident(node)?
+                } else {
+                    None
+                };
+                let is_ref = self.node_of(node, N::RefExpr)?.is_some();
+                self.meter.nodes(1)?;
                 Built::Arg(Arg {
                     label,
                     value,
                     is_ref,
                 })
             }
-            Role::ClosureParams => Built::Params(
-                children
-                    .into_iter()
-                    .map(|child| {
-                        let Built::Param(param) = child else {
-                            unreachable!("a closure parameter")
-                        };
-                        param
-                    })
-                    .collect(),
-            ),
+            Role::ClosureParams => Built::Params(collect(
+                self.meter,
+                children.into_iter().map(|child| {
+                    let Built::Param(param) = child else {
+                        unreachable!("a closure parameter")
+                    };
+                    param
+                }),
+            )?),
             Role::ClosureParam => {
                 let mut children = children.into_iter();
                 let pattern = children.next().expect("the parameter pattern").pat();
                 let ty = children.next().map(Built::ty);
+                self.meter.nodes(1)?;
                 Built::Param(ClosureParam { pattern, ty })
             }
-            Role::StringParts => Built::Parts(self.finish_string_parts(node, children)),
+            Role::StringParts => Built::Parts(self.finish_string_parts(node, children)?),
             Role::StringHole => {
-                let expr_node = self.expr_children(node).first().copied();
-                let source_text = expr_node
-                    .map(|node| self.span(node).text(self.source).to_string())
-                    .unwrap_or_default();
+                let expr_node = self.expr_children(node)?.first().copied();
+                let source_text = match expr_node {
+                    Some(node) => self.meter.copy_text(self.span(node)?.text(self.source))?,
+                    None => String::new(),
+                };
                 let expr = children
                     .into_iter()
                     .next()
                     .expect("the hole expression")
                     .expr();
-                let format = self
-                    .tree
-                    .token_of(self.lexed, node, T::FormatSpec)
-                    .and_then(|token| {
-                        let text = token.span.text(self.source);
-                        match parse_format_spec(&text[1..]) {
-                            Ok(spec) => Some(spec),
-                            Err(message) => {
-                                self.error("bad-format-spec", token.span, message);
-                                None
-                            }
+                let format = if let Some(token) = self.token_of(node, T::FormatSpec)? {
+                    let text = token.span.text(self.source);
+                    match text::parse_format_spec(self.meter, &text[1..])? {
+                        Ok(spec) => Some(spec),
+                        Err(message) => {
+                            self.error("bad-format-spec", token.span, format_args!("{message}"))?;
+                            None
                         }
-                    });
+                    }
+                } else {
+                    None
+                };
+                self.meter.nodes(1)?;
                 Built::Part(StrPart::Hole {
                     expr,
                     source_text,
@@ -140,52 +157,61 @@ impl Lowerer<'_> {
                 let guard =
                     (children.len() == 2).then(|| children.next().expect("the arm guard").expr());
                 let body = children.next().expect("the arm body").expr();
+                self.meter.nodes(1)?;
                 Built::Arm(MatchArm { pat, guard, body })
             }
             Role::Type => unreachable!("type lowering finishes its own iterative walk"),
-        }
+        })
     }
 
-    fn finish_expr(&mut self, node: NodeId, children: Vec<Built>) -> ExprId {
-        let span = self.span(node);
+    fn finish_expr(&mut self, node: NodeId, children: Vec<Built>) -> Result<ExprId, CompilerError> {
+        let span = self.span(node)?;
         let mut children = children.into_iter();
-        let kind = match self.tree.kind(node) {
+        let kind = match self.kind(node)? {
             N::NameExpr => self
-                .first_ident(node)
+                .first_ident(node)?
                 .map(|name| ExprKind::Name(name.text))
                 .unwrap_or(ExprKind::Missing),
-            N::LiteralExpr => self.literal(node),
+            N::LiteralExpr => self.literal(node)?,
             N::HoleExpr => ExprKind::Hole,
             N::StringExpr => ExprKind::Str(children.next().expect("string parts").parts()),
             N::ParenExpr => {
-                return children
+                return Ok(children
                     .next()
                     .expect("the parenthesized expression")
-                    .expr();
+                    .expr());
             }
             N::TupleExpr => {
-                let elems: Vec<_> = children.map(Built::expr).collect();
+                let elems = collect(self.meter, children.map(Built::expr))?;
                 if elems.len() == 1 {
                     self.error(
                         "one-tuple",
                         span,
-                        "a one-element tuple does not exist — remove the comma",
-                    );
-                    return elems[0];
+                        format_args!("a one-element tuple does not exist — remove the comma"),
+                    )?;
+                    return Ok(elems[0]);
                 }
                 ExprKind::Tuple(elems)
             }
-            N::ListExpr => ExprKind::List(children.map(Built::expr).collect()),
+            N::ListExpr => ExprKind::List(collect(self.meter, children.map(Built::expr))?),
             N::MapExpr => {
                 let mut entries = Vec::new();
+                let mut capacity = 0;
                 while let Some(key) = children.next() {
+                    self.meter.work(1)?;
                     let value = children.next().expect("a map entry value");
-                    entries.push((key.expr(), value.expr()));
+                    self.meter.nodes(1)?;
+                    push(
+                        self.meter,
+                        &mut entries,
+                        &mut capacity,
+                        (key.expr(), value.expr()),
+                    )?;
                 }
                 ExprKind::MapLit(entries)
             }
             N::UnaryExpr => ExprKind::Unary {
-                op: if self.has(node, T::Bang) {
+                op: if self.has(node, T::Bang)? {
                     UnOp::Not
                 } else {
                     UnOp::Neg
@@ -195,16 +221,15 @@ impl Lowerer<'_> {
             N::BinaryExpr => {
                 let lhs = children.next().expect("a left operand").expr();
                 let rhs = children.next().expect("a right operand").expr();
-                self.tree
-                    .tokens(self.lexed, node)
-                    .find_map(|token| binop(token.kind))
+                self.find_token(node, |token| binop(token.kind).is_some())?
+                    .and_then(|token| binop(token.kind))
                     .map(|op| ExprKind::Binary { op, lhs, rhs })
                     .unwrap_or(ExprKind::Missing)
             }
             N::FieldExpr => {
                 let base = children.next().expect("a field receiver").expr();
-                let optional = self.has(node, T::QuestionDot);
-                self.member_name(node)
+                let optional = self.has(node, T::QuestionDot)?;
+                self.member_name(node)?
                     .map(|name| ExprKind::Field {
                         base,
                         name,
@@ -214,35 +239,31 @@ impl Lowerer<'_> {
             }
             N::CallExpr => {
                 let mut type_args = Vec::new();
+                let mut capacity = 0;
                 let args = loop {
+                    self.meter.work(1)?;
                     match children
                         .next()
                         .expect("call type arguments precede its value arguments")
                     {
-                        Built::Type(ty) => type_args.push(ty),
+                        Built::Type(ty) => push(self.meter, &mut type_args, &mut capacity, ty)?,
                         Built::Args(args) => break args,
                         _ => unreachable!("a call argument list"),
                     }
                 };
                 let target = children.next().expect("the callee or its receiver").expr();
-                let callee_node = self.expr_children(node).first().copied();
+                let callee_node = self.expr_children(node)?.first().copied();
                 match callee_node {
-                    Some(callee) if self.tree.kind(callee) == N::FieldExpr => {
-                        let optional = self.has(callee, T::QuestionDot);
+                    Some(callee) if self.kind(callee)? == N::FieldExpr => {
+                        let optional = self.has(callee, T::QuestionDot)?;
                         let access_span = self
-                            .tree
-                            .token_of(
-                                self.lexed,
-                                callee,
-                                if optional { T::QuestionDot } else { T::Dot },
-                            )
+                            .token_of(callee, if optional { T::QuestionDot } else { T::Dot })?
                             .map(|token| token.span);
-                        let open_paren_span = self
-                            .tree
-                            .node_of(node, N::ArgList)
-                            .and_then(|list| self.tree.token_of(self.lexed, list, T::LParen))
-                            .map(|token| token.span);
-                        self.member_name(callee)
+                        let open_paren_span = match self.node_of(node, N::ArgList)? {
+                            Some(list) => self.token_of(list, T::LParen)?.map(|token| token.span),
+                            None => None,
+                        };
+                        self.member_name(callee)?
                             .map(|name| ExprKind::MethodCall {
                                 base: target,
                                 name,
@@ -268,7 +289,7 @@ impl Lowerer<'_> {
             N::RangeExpr => ExprKind::Range {
                 start: children.next().expect("a range start").expr(),
                 end: children.next().expect("a range end").expr(),
-                inclusive: self.has(node, T::DotDotEq),
+                inclusive: self.has(node, T::DotDotEq)?,
             },
             N::IfExpr => ExprKind::If {
                 cond: children.next().expect("an if condition").expr(),
@@ -277,25 +298,27 @@ impl Lowerer<'_> {
             },
             N::MatchExpr => {
                 let scrutinee = children.next().expect("a match scrutinee").expr();
-                let arms = children
-                    .map(|child| {
+                let arms = collect(
+                    self.meter,
+                    children.map(|child| {
                         let Built::Arm(arm) = child else {
                             unreachable!("a match arm")
                         };
                         arm
-                    })
-                    .collect();
+                    }),
+                )?;
                 ExprKind::Match { scrutinee, arms }
             }
             N::SpawnExpr => {
                 let inner = children.next().expect("a spawn operand").expr();
+                self.meter.nodes(1)?;
                 let block = self.alloc_expr(
                     ExprKind::Block(Block {
                         stmts: Vec::new(),
                         tail: Some(inner),
                     }),
                     span,
-                );
+                )?;
                 let closure = self.alloc_expr(
                     ExprKind::Closure {
                         params: Vec::new(),
@@ -303,16 +326,27 @@ impl Lowerer<'_> {
                         body: block,
                     },
                     span,
-                );
+                )?;
                 ExprKind::Spawn(closure)
             }
-            N::ScopeExpr => ExprKind::Scope {
-                body: children.next().expect("a scope body").expr(),
-                deterministic: self
-                    .tree
-                    .tokens(self.lexed, node)
-                    .any(|token| token.span.text(self.source) == "deterministic"),
-            },
+            N::ScopeExpr => {
+                let body = children.next().expect("a scope body").expr();
+                let mut tokens = self.children(node)?;
+                let mut deterministic = false;
+                while let Some(token) = tokens.next_token()? {
+                    let text = token.span.text(self.source);
+                    if text.len() == "deterministic".len()
+                        && scan::starts_with(self.meter, text, "deterministic")?
+                    {
+                        deterministic = true;
+                        break;
+                    }
+                }
+                ExprKind::Scope {
+                    body,
+                    deterministic,
+                }
+            }
             N::ClosureExpr => {
                 let Built::Params(params) = children.next().expect("closure parameters") else {
                     unreachable!("closure parameters")
@@ -342,16 +376,16 @@ impl Lowerer<'_> {
         node: NodeId,
         children: Vec<Built>,
         cut_short: bool,
-    ) -> Option<StmtKind> {
+    ) -> Result<Option<StmtKind>, CompilerError> {
         let mut children = children.into_iter();
-        match self.tree.kind(node) {
+        Ok(match self.kind(node)? {
             N::LetStmt => {
                 let target = children.next().expect("a binding pattern").pat();
                 let ty =
                     (children.len() == 2).then(|| children.next().expect("a binding type").ty());
                 let value = children.next().expect("a binding value").expr();
                 Some(StmtKind::Let {
-                    mutable: self.has(node, T::Var),
+                    mutable: self.has(node, T::Var)?,
                     target,
                     ty,
                     value,
@@ -361,22 +395,30 @@ impl Lowerer<'_> {
                 let target = children.next().expect("an assignment target").expr();
                 let value = children.next().expect("an assignment value").expr();
                 let op = self
-                    .tree
-                    .tokens(self.lexed, node)
-                    .find_map(|token| match token.kind {
-                        T::PlusEq => Some(BinOp::Add),
-                        T::MinusEq => Some(BinOp::Sub),
-                        T::StarEq => Some(BinOp::Mul),
-                        T::SlashEq => Some(BinOp::Div),
-                        T::PercentEq => Some(BinOp::Rem),
-                        _ => None,
+                    .find_token(node, |token| {
+                        matches!(
+                            token.kind,
+                            T::PlusEq | T::MinusEq | T::StarEq | T::SlashEq | T::PercentEq
+                        )
+                    })?
+                    .map(|token| match token.kind {
+                        T::PlusEq => BinOp::Add,
+                        T::MinusEq => BinOp::Sub,
+                        T::StarEq => BinOp::Mul,
+                        T::SlashEq => BinOp::Div,
+                        T::PercentEq => BinOp::Rem,
+                        _ => unreachable!(),
                     });
-                self.require_assign_target(target, op.is_some());
-                Some(StmtKind::Assign { target, op, value })
+                self.require_assign_target(target, op.is_some())?;
+                Some(StmtKind::Assign { target, value, op })
             }
             N::ExprStmt => {
                 let expr = children.next().expect("an expression statement").expr();
                 if cut_short {
+                    self.module
+                        .reserve_cut_short_metadata(self.meter, &mut self.capacity.truncated)?;
+                    self.meter.work(1)?;
+                    self.meter.nodes(1)?;
                     self.module.mark_cut_short(expr);
                 }
                 Some(StmtKind::Expr(expr))
@@ -386,7 +428,7 @@ impl Lowerer<'_> {
                 let pat = children.next().expect("a loop pattern").pat();
                 let iterable = children.next().expect("a loop iterable").expr();
                 Some(StmtKind::Loop(LoopKind::Iter {
-                    inout: self.has(node, T::Inout),
+                    inout: self.has(node, T::Inout)?,
                     pat,
                     iterable,
                     body,
@@ -408,58 +450,84 @@ impl Lowerer<'_> {
                 message: children.next().map(Built::expr),
             }),
             _ => None,
-        }
+        })
     }
 
-    fn finish_string_parts(&self, node: NodeId, holes: Vec<Built>) -> Vec<StrPart> {
+    fn finish_string_parts(
+        &self,
+        node: NodeId,
+        holes: Vec<Built>,
+    ) -> Result<Vec<StrPart>, CompilerError> {
         let mut holes = holes.into_iter();
         let mut parts = Vec::new();
+        let mut capacity = 0;
         let open = self
-            .tree
-            .token_of(self.lexed, node, T::StringOpen)
+            .token_of(node, T::StringOpen)?
             .map(|token| token.span.text(self.source));
-        let multiline = open.is_some_and(|text| text.ends_with("\"\"\""));
-        let raw = open.is_some_and(|text| text.starts_with("raw"));
-        let indent = multiline
-            .then(|| self.multiline_string_indent(node))
-            .flatten()
-            .unwrap_or_default();
+        let multiline = match open {
+            Some(text) if text.len() >= 3 => {
+                scan::starts_with(self.meter, &text[text.len() - 3..], "\"\"\"")?
+            }
+            _ => false,
+        };
+        let raw = match open {
+            Some(text) => scan::starts_with(self.meter, text, "raw")?,
+            None => false,
+        };
+        let indent = if multiline {
+            self.multiline_string_indent(node)?.unwrap_or_default()
+        } else {
+            String::new()
+        };
         let mut first_text = true;
         let mut at_line_start = multiline;
+        self.meter.work(1)?;
         for child in &self.tree.node(node).children {
+            self.meter.work(1)?;
             match *child {
                 Child::Token(index) => {
+                    self.meter.work(1)?;
                     let token = self.lexed.tokens[index as usize];
                     if token.kind != T::StringText {
                         continue;
                     }
                     let content = token.span.text(self.source);
-                    let text = if multiline {
+                    let value = if multiline {
                         let content = if first_text {
-                            strip_first_line_ending(content)
+                            text::first_line_ending(self.meter, content)?
                         } else {
                             content
                         };
-                        let stripped = strip_multiline_indent(content, &indent, &mut at_line_start);
-                        if raw { stripped } else { unescape(&stripped) }
+                        let stripped = text::strip_multiline_indent(
+                            self.meter,
+                            content,
+                            &indent,
+                            &mut at_line_start,
+                        )?;
+                        if raw {
+                            stripped
+                        } else {
+                            text::unescape(self.meter, &stripped)?
+                        }
                     } else if raw {
-                        content.to_string()
+                        self.meter.copy_text(content)?
                     } else {
-                        unescape(content)
+                        text::unescape(self.meter, content)?
                     };
                     first_text = false;
-                    parts.push(StrPart::Text(text));
+                    self.meter.nodes(1)?;
+                    push(self.meter, &mut parts, &mut capacity, StrPart::Text(value))?;
                 }
-                Child::Node(hole) if self.tree.kind(hole) == N::StringHole => {
+                Child::Node(hole) if self.kind(hole)? == N::StringHole => {
                     at_line_start = false;
                     let Built::Part(part) = holes.next().expect("a string hole") else {
                         unreachable!("a string hole")
                     };
-                    parts.push(part);
+                    push(self.meter, &mut parts, &mut capacity, part)?;
                 }
                 Child::Node(_) => {}
             }
         }
-        parts
+        Ok(parts)
     }
 }

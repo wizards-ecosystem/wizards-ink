@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::*;
 
 type Scoped<'a> = (bool, &'a Ty);

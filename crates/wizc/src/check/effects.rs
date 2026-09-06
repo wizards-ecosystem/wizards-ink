@@ -5,18 +5,27 @@
 //! module writing `effect ai`. Declaring `fs.read` also declares the namespace
 //! `fs`, which is what makes `uses fs` a rollup of everything under it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use crate::check::types::ModuleId;
+
+mod canonical;
+mod registry;
+mod set;
+
+pub use set::EffectSet;
+
+#[cfg(test)]
+mod metering_tests;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct EffectId(pub u32);
 
-#[derive(Debug)]
 struct EffectInfo {
     path: String,
     parent: Option<EffectId>,
     children: Vec<EffectId>,
+    children_capacity: u64,
     /// Written by someone, rather than conjured as an ancestor. An effect a
     /// primitive can actually carry is never rolled up into or out of.
     declared: bool,
@@ -26,10 +35,12 @@ struct EffectInfo {
 }
 
 /// Every effect known to a program, as a forest of dotted paths.
-#[derive(Default, Debug)]
 pub struct Effects {
     infos: Vec<EffectInfo>,
     by_path: HashMap<(Option<ModuleId>, String), EffectId>,
+    infos_capacity: u64,
+    paths_capacity: u64,
+    path_hash_work: usize,
 }
 
 /// Why a `effect` declaration was refused.
@@ -40,94 +51,6 @@ pub enum DeclareError {
 }
 
 impl Effects {
-    /// Declares `path` and every namespace above it, returning the leaf. Used
-    /// for the standard library, whose effects belong to no user module.
-    pub fn declare(&mut self, path: &str) -> EffectId {
-        let id = self.intern(path, None);
-        self.infos[id.0 as usize].declared = true;
-        id
-    }
-
-    /// Declares a user effect. Equal paths in different modules are distinct.
-    pub fn declare_in(
-        &mut self,
-        path: &str,
-        module: ModuleId,
-        is_pub: bool,
-    ) -> Result<EffectId, DeclareError> {
-        let key = (Some(module), path.to_string());
-        if let Some(id) = self.by_path.get(&key)
-            && self.infos[id.0 as usize].declared
-        {
-            return Err(DeclareError::Duplicate);
-        }
-        let id = self.intern(path, Some(module));
-        let info = &mut self.infos[id.0 as usize];
-        info.declared = true;
-        info.owner = Some((module, is_pub));
-        Ok(id)
-    }
-
-    /// Whether `module` may name this effect: std effects and exported ones are
-    /// visible everywhere, a private one only where it was written.
-    pub fn visible_to(&self, id: EffectId, module: ModuleId) -> bool {
-        let mut pending = vec![id];
-        while let Some(id) = pending.pop() {
-            let info = &self.infos[id.0 as usize];
-            match info.owner {
-                None => {}
-                Some((owner, _)) if owner == module => {}
-                Some(_) if !info.declared => pending.extend(info.children.iter().rev().copied()),
-                Some((_, true)) => {}
-                Some((_, false)) => return false,
-            }
-        }
-        true
-    }
-
-    pub fn owner(&self, id: EffectId) -> Option<ModuleId> {
-        self.infos[id.0 as usize].owner.map(|(module, _)| module)
-    }
-
-    fn intern(&mut self, path: &str, owner: Option<ModuleId>) -> EffectId {
-        let mut missing = Vec::new();
-        let mut prefix = path;
-        let mut parent = loop {
-            if let Some(id) = self.by_path.get(&(owner, prefix.to_string())) {
-                break Some(*id);
-            }
-            missing.push(prefix);
-            match prefix.rfind('.') {
-                Some(dot) => prefix = &prefix[..dot],
-                None => break None,
-            }
-        };
-        for prefix in missing.into_iter().rev() {
-            let id = EffectId(self.infos.len() as u32);
-            self.infos.push(EffectInfo {
-                path: prefix.to_string(),
-                parent,
-                children: Vec::new(),
-                declared: false,
-                owner: owner.map(|module| (module, false)),
-            });
-            self.by_path.insert((owner, prefix.to_string()), id);
-            if let Some(parent) = parent {
-                self.infos[parent.0 as usize].children.push(id);
-            }
-            parent = Some(id);
-        }
-        parent.expect("an effect path has a root")
-    }
-
-    pub fn lookup(&self, path: &str) -> Option<EffectId> {
-        self.by_path.get(&(None, path.to_string())).copied()
-    }
-
-    pub fn lookup_in(&self, module: ModuleId, path: &str) -> Option<EffectId> {
-        self.by_path.get(&(Some(module), path.to_string())).copied()
-    }
-
     pub fn path(&self, id: EffectId) -> &str {
         &self.infos[id.0 as usize].path
     }
@@ -144,109 +67,8 @@ impl Effects {
         (0..self.infos.len()).map(|i| EffectId(i as u32))
     }
 
-    /// Whether `outer` is `inner` or one of its ancestors — `uses fs` covers
-    /// `fs.read`.
-    pub fn covers(&self, outer: EffectId, inner: EffectId) -> bool {
-        let mut cursor = Some(inner);
-        while let Some(id) = cursor {
-            if id == outer {
-                return true;
-            }
-            cursor = self.parent(id);
-        }
-        false
-    }
-
-    /// The one spelling of a set: children absorbed into a present ancestor,
-    /// and a **pure namespace** rolled up once every effect under it is present.
-    ///
-    /// Only a namespace rolls up. An effect a primitive can carry — `io`, which
-    /// is also a namespace as soon as someone declares `io.extra` — never does:
-    /// otherwise `uses io.extra` would canonicalise to `uses io` and let a body
-    /// doing real `io` hide behind a name it invented.
-    pub fn canonical(&self, set: &EffectSet) -> EffectSet {
-        let mut covered = vec![false; self.infos.len()];
-        for id in set.iter() {
-            covered[id.0 as usize] = true;
-        }
-        // Interning assigns every parent before its children.
-        for (index, info) in self.infos.iter().enumerate().rev() {
-            covered[index] |= !info.declared
-                && !info.children.is_empty()
-                && info.children.iter().all(|child| covered[child.0 as usize]);
-        }
-        let mut canonical = BTreeSet::new();
-        for (index, info) in self.infos.iter().enumerate() {
-            if info.parent.is_some_and(|parent| covered[parent.0 as usize]) {
-                covered[index] = true;
-            } else if covered[index] {
-                canonical.insert(EffectId(index as u32));
-            }
-        }
-        EffectSet(canonical)
-    }
-
     pub fn is_declared(&self, id: EffectId) -> bool {
         self.infos[id.0 as usize].declared
-    }
-
-    /// `uses` rendering: canonical, sorted by path.
-    pub fn render(&self, set: &EffectSet) -> String {
-        let mut paths: Vec<&str> = self
-            .canonical(set)
-            .0
-            .iter()
-            .map(|id| self.path(*id))
-            .collect();
-        paths.sort_unstable();
-        paths.join(", ")
-    }
-
-    /// The `uses ...` clause text for a set, or the empty string when a bare
-    /// signature is the honest answer.
-    pub fn clause(&self, set: &EffectSet) -> String {
-        if set.is_empty() {
-            String::new()
-        } else {
-            format!("uses {}", self.render(set))
-        }
-    }
-}
-
-/// A set of effects. Canonical form is imposed by [`Effects::canonical`], never
-/// by construction, so unions stay cheap.
-#[derive(Clone, Default, PartialEq, Eq, Debug)]
-pub struct EffectSet(pub BTreeSet<EffectId>);
-
-impl EffectSet {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn of(ids: impl IntoIterator<Item = EffectId>) -> Self {
-        EffectSet(ids.into_iter().collect())
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    pub fn insert(&mut self, id: EffectId) -> bool {
-        self.0.insert(id)
-    }
-
-    pub fn extend(&mut self, other: &EffectSet) -> bool {
-        let before = self.0.len();
-        self.0.extend(other.0.iter().copied());
-        self.0.len() != before
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = EffectId> + '_ {
-        self.0.iter().copied()
-    }
-
-    pub fn contains(&self, id: EffectId) -> bool {
-        self.0.contains(&id)
     }
 }
 

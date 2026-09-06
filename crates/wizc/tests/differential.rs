@@ -454,15 +454,17 @@ type NativeRan = (NativeObserved, NativeObserved);
 fn outcome(source: &str) -> Result<Ran, String> {
     let source = source.to_string();
     std::thread::spawn(move || {
-        let modules =
-            project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
         for module in &modules {
             let found = module.syntax_diagnostics();
             if !found.is_empty() {
                 return Err(format!("bad syntax: {found:?}"));
             }
         }
-        let checked = project::check_modules(&modules, 0);
+        let checked = project::check_modules(&modules, 0).unwrap();
         for tables in checked.module_tables() {
             // Errors only. A warning says the program is unfinished, not that
             // it does not check — and a generator that binds a name it then
@@ -513,15 +515,17 @@ fn outcome(source: &str) -> Result<Ran, String> {
 fn native_outcome(source: &str) -> Result<NativeRan, String> {
     let source = source.to_string();
     std::thread::spawn(move || {
-        let modules =
-            project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
         for module in &modules {
             let found = module.syntax_diagnostics();
             if !found.is_empty() {
                 return Err(format!("bad syntax: {found:?}"));
             }
         }
-        let checked = project::check_modules(&modules, 0);
+        let checked = project::check_modules(&modules, 0).unwrap();
         for tables in checked.module_tables() {
             let refused: Vec<&wizc::diagnostics::Diagnostic> = tables
                 .diagnostics
@@ -729,12 +733,8 @@ fn formatting_does_not_change_what_a_program_does() {
         let mut rng = Rng(seed ^ 0x5EED);
         for case in 0..40 {
             let source = assemble(&program(&mut rng));
-            let formatted = wizc::fmt::format(&source).unwrap_or_else(|found| {
-                panic!(
-                    "seed {seed}, case {case}: {:?}\n{source}",
-                    found.iter().map(|d| d.code).collect::<Vec<_>>()
-                )
-            });
+            let formatted = wizc::fmt::format(&source)
+                .unwrap_or_else(|found| panic!("seed {seed}, case {case}: {:?}\n{source}", found));
             let before = both(&source).0;
             let after = both(&formatted).0;
             assert_eq!(
@@ -788,12 +788,8 @@ fn a_long_soak_finds_nothing_either() {
                 report(&statements, seed, case, "panic")
             );
             // Formatting is meaning-preserving on the same programs.
-            let formatted = wizc::fmt::format(&source).unwrap_or_else(|found| {
-                panic!(
-                    "seed {seed}, case {case}: {:?}\n{source}",
-                    found.iter().map(|d| d.code).collect::<Vec<_>>()
-                )
-            });
+            let formatted = wizc::fmt::format(&source)
+                .unwrap_or_else(|found| panic!("seed {seed}, case {case}: {:?}\n{source}", found));
             let after = both(&formatted).0;
             assert_eq!(
                 walked.0, after.0,

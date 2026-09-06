@@ -32,10 +32,11 @@ fn deep_value_contexts_preserve_live_sibling_cleanup_on_default_stack() {
         "{ledger}\nfn main() uses io {{\nlet first = Ledger(name: \"first\")\n\
          let second = Ledger(name: \"second\")\nclose(first)\n}}"
     );
-    let modules = crate::project::with_prelude(vec![crate::project::analyze_source(
-        "main", "main.wzi", source,
-    )]);
-    let mut checked = crate::project::check_modules(&modules, 0);
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap();
+    let mut checked = crate::project::check_modules(&modules, 0).unwrap();
     for tables in checked.module_tables() {
         assert!(tables.diagnostics.is_empty(), "{:?}", tables.diagnostics);
     }

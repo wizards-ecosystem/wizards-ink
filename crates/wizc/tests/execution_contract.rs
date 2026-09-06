@@ -8,9 +8,11 @@ fn program(sources: &[(&str, &str)]) -> Vec<ModuleData> {
             .iter()
             .map(|(name, source)| {
                 project::analyze_source(name, &format!("{name}.wzi"), (*source).to_string())
+                    .unwrap()
             })
             .collect(),
     )
+    .unwrap()
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
@@ -23,7 +25,7 @@ fn neither_backend_executes_a_program_with_checking_errors() {
         "main",
         include_str!("fixtures/embedded/programs/execution_contract/checking_errors-01.wzi"),
     )]);
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(checked.has_errors());
     let units = units(&modules);
 
@@ -64,7 +66,7 @@ fn syntax_errors_are_an_execution_error_even_when_recovery_makes_an_ast() {
             "fixtures/embedded/syntax-errors/properties/the_checker_survives_a_program_that_did_not_parse-01.wzi"
         ),
     )]);
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     let units = units(&modules);
     assert!(matches!(
         vm::compile(&checked, &units),
@@ -84,7 +86,7 @@ fn a_missing_or_reordered_unit_is_refused_before_compilation() {
             include_str!("fixtures/embedded/programs/execution_contract/helper-01.wzi"),
         ),
     ]);
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
     let mut units = units(&modules);
 
@@ -103,7 +105,7 @@ fn a_missing_or_reordered_unit_is_refused_before_compilation() {
 fn source_text_and_recovered_ast_are_both_exact() {
     let source = include_str!("fixtures/embedded/programs/execution_contract/empty_main-01.wzi");
     let mut modules = program(&[("main", source)]);
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
 
     modules[0].source.push_str("// edited after checking\n");
     assert!(matches!(
@@ -125,13 +127,14 @@ fn source_text_and_recovered_ast_are_both_exact() {
 fn replacing_an_in_place_module_cannot_reuse_its_ast_address() {
     let source = include_str!("fixtures/embedded/programs/execution_contract/empty_main-01.wzi");
     let mut modules = program(&[("main", source)]);
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
 
     let mut replacement = project::analyze_source(
         "main",
         "main.wzi",
         "fn main() uses io { print(\"unchecked\") }".to_string(),
-    );
+    )
+    .unwrap();
     replacement.source = source.to_string();
     modules[0] = replacement;
 
@@ -147,8 +150,9 @@ fn a_raw_ast_check_is_not_an_executable_module_assembly() {
         "main",
         "main.wzi",
         include_str!("fixtures/embedded/programs/execution_contract/empty_main-01.wzi").to_string(),
-    );
-    let checked = wizc::check::check_program(&[("main".to_string(), module.ast())], 0);
+    )
+    .unwrap();
+    let checked = wizc::check::check_program(&[("main".to_string(), module.ast())], 0).unwrap();
     let units = [ModuleUnit::unbound(
         module.name.clone(),
         module.path.clone(),
@@ -167,7 +171,7 @@ fn an_invalid_entry_index_is_a_diagnostic_not_an_index_panic() {
         "main",
         include_str!("fixtures/embedded/programs/execution_contract/empty_main-01.wzi"),
     )]);
-    let checked = project::check_modules(&modules, usize::MAX);
+    let checked = project::check_modules(&modules, usize::MAX).unwrap();
     assert!(checked.module_tables().iter().any(|tables| {
         tables
             .diagnostics
@@ -184,12 +188,12 @@ fn an_invalid_entry_index_is_a_diagnostic_not_an_index_panic() {
 fn bytecode_can_only_run_with_the_check_that_produced_it() {
     let source = include_str!("fixtures/embedded/programs/execution_contract/empty_main-01.wzi");
     let first_modules = program(&[("main", source)]);
-    let first = project::check_modules(&first_modules, 0);
+    let first = project::check_modules(&first_modules, 0).unwrap();
     let first_units = units(&first_modules);
     let bytecode = vm::compile(&first, &first_units).expect("first program compiles");
 
     let second_modules = program(&[("main", source)]);
-    let second = project::check_modules(&second_modules, 0);
+    let second = project::check_modules(&second_modules, 0).unwrap();
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut driver = wizc::runtime::ProductionDriver::new(

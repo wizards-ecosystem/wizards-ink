@@ -1,0 +1,50 @@
+use super::*;
+
+pub(super) fn append<M: Materializer>(
+    meter: &M,
+    output: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    use Builtin as B;
+    let option = EnumId(0);
+    append_sequence![meter, output, capacity; signature(meter, "push", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?, leaf(meter, || Ty::Param(0))?], tuple(meter, sequence![meter; ])?, B::ListPush, true)?,
+signature(meter, "pop", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?], nominal(meter, option, sequence![meter; leaf(meter, || Ty::Param(0))?], Ty::Enum)?, B::ListPop, true)?,
+signature(meter, "len", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?], leaf(meter, || Ty::Int)?, B::ListLen, false)?,
+signature(meter, "contains", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?, leaf(meter, || Ty::Param(0))?], leaf(meter, || Ty::Bool)?, B::ListContains, false)?,
+signature(meter, "swap", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?, leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], tuple(meter, sequence![meter; ])?, B::ListSwap, true)?,
+signature(meter, "get", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?, leaf(meter, || Ty::Int)?], nominal(meter, option, sequence![meter; leaf(meter, || Ty::Param(0))?], Ty::Enum)?, B::ListGet, false)?,
+signature(meter, "sort", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?], tuple(meter, sequence![meter; ])?, B::ListSort, true)?,
+signature(meter, "join", 0, sequence![meter; unary(meter, leaf(meter, || Ty::Str)?, Ty::List)?, leaf(meter, || Ty::Str)?], leaf(meter, || Ty::Str)?, B::ListJoin, false)?,
+signature(meter, "concat", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?, unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?], unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?, B::ListConcat, false)?,
+signature(meter, "index_of", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?, leaf(meter, || Ty::Param(0))?], nominal(meter, option, sequence![meter; leaf(meter, || Ty::Int)?], Ty::Enum)?, B::ListIndexOf, false)?,
+signature(meter, "insertion_point", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?, leaf(meter, || Ty::Param(0))?], leaf(meter, || Ty::Int)?, B::ListInsertionPoint, false)?,
+signature(meter, "sorted", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?], unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?, B::ListSorted, false)?,
+signature(meter, "min", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?], nominal(meter, option, sequence![meter; leaf(meter, || Ty::Param(0))?], Ty::Enum)?, B::ListMin, false)?,
+signature(meter, "max", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?], nominal(meter, option, sequence![meter; leaf(meter, || Ty::Param(0))?], Ty::Enum)?, B::ListMax, false)?,
+signature(meter, "len", 2, sequence![meter; map(meter, leaf(meter, || Ty::Param(0))?, leaf(meter, || Ty::Param(1))?)?], leaf(meter, || Ty::Int)?, B::MapLen, false)?,
+signature(meter, "contains_key", 2, sequence![meter; map(meter, leaf(meter, || Ty::Param(0))?, leaf(meter, || Ty::Param(1))?)?, leaf(meter, || Ty::Param(0))?], leaf(meter, || Ty::Bool)?, B::MapContainsKey, false)?,
+signature(meter, "remove", 2, sequence![meter; map(meter, leaf(meter, || Ty::Param(0))?, leaf(meter, || Ty::Param(1))?)?, leaf(meter, || Ty::Param(0))?], nominal(meter, option, sequence![meter; leaf(meter, || Ty::Param(1))?], Ty::Enum)?, B::MapRemove, true)?,
+signature(meter, "keys", 2, sequence![meter; map(meter, leaf(meter, || Ty::Param(0))?, leaf(meter, || Ty::Param(1))?)?], unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?, B::MapKeys, false)?,
+signature(meter, "values", 2, sequence![meter; map(meter, leaf(meter, || Ty::Param(0))?, leaf(meter, || Ty::Param(1))?)?], unary(meter, leaf(meter, || Ty::Param(1))?, Ty::List)?, B::MapValues, false)?,
+signature(meter, "first_entry", 2, sequence![meter; map(meter, leaf(meter, || Ty::Param(0))?, leaf(meter, || Ty::Param(1))?)?], nominal(meter, option, sequence![meter; tuple(meter, sequence![meter; leaf(meter, || Ty::Param(0))?, leaf(meter, || Ty::Param(1))?])?], Ty::Enum)?, B::MapFirst, false)?,
+signature(meter, "add", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?, leaf(meter, || Ty::Param(0))?], tuple(meter, sequence![meter; ])?, B::SetAdd, true)?,
+signature(meter, "remove", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?, leaf(meter, || Ty::Param(0))?], leaf(meter, || Ty::Bool)?, B::SetRemove, true)?,
+signature(meter, "len", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?], leaf(meter, || Ty::Int)?, B::SetLen, false)?,
+signature(meter, "contains", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?, leaf(meter, || Ty::Param(0))?], leaf(meter, || Ty::Bool)?, B::SetContains, false)?,
+signature(meter, "union", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?, unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?], unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?, B::SetUnion, false)?,
+signature(meter, "intersect", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?, unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?], unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?, B::SetIntersect, false)?,
+signature(meter, "difference", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?, unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?], unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?, B::SetDifference, false)?,
+signature(meter, "push_front", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Deque)?, leaf(meter, || Ty::Param(0))?], tuple(meter, sequence![meter; ])?, B::DequePushFront, true)?,
+signature(meter, "push_back", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Deque)?, leaf(meter, || Ty::Param(0))?], tuple(meter, sequence![meter; ])?, B::DequePushBack, true)?,
+signature(meter, "pop_front", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Deque)?], nominal(meter, option, sequence![meter; leaf(meter, || Ty::Param(0))?], Ty::Enum)?, B::DequePopFront, true)?,
+signature(meter, "pop_back", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Deque)?], nominal(meter, option, sequence![meter; leaf(meter, || Ty::Param(0))?], Ty::Enum)?, B::DequePopBack, true)?,
+signature(meter, "front", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Deque)?], nominal(meter, option, sequence![meter; leaf(meter, || Ty::Param(0))?], Ty::Enum)?, B::DequeFront, false)?,
+signature(meter, "back", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Deque)?], nominal(meter, option, sequence![meter; leaf(meter, || Ty::Param(0))?], Ty::Enum)?, B::DequeBack, false)?,
+signature(meter, "len", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Deque)?], leaf(meter, || Ty::Int)?, B::DequeLen, false)?,
+signature(meter, "Heap", 1, sequence![meter; ], unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Heap)?, B::HeapNew, false)?,
+signature(meter, "push", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Heap)?, leaf(meter, || Ty::Param(0))?], tuple(meter, sequence![meter; ])?, B::HeapPush, true)?,
+signature(meter, "pop", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Heap)?], nominal(meter, option, sequence![meter; leaf(meter, || Ty::Param(0))?], Ty::Enum)?, B::HeapPop, true)?,
+signature(meter, "peek", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Heap)?], nominal(meter, option, sequence![meter; leaf(meter, || Ty::Param(0))?], Ty::Enum)?, B::HeapPeek, false)?,
+signature(meter, "len", 1, sequence![meter; unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Heap)?], leaf(meter, || Ty::Int)?, B::HeapLen, false)?];
+    Ok(())
+}

@@ -1,5 +1,6 @@
 use super::super::tests::append_expr;
 use super::*;
+use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile};
 
 fn name(text: &str, span: Span) -> ast::Name {
     ast::Name {
@@ -28,6 +29,61 @@ fn argument(value: ExprId) -> ast::Arg {
     }
 }
 
+#[test]
+fn finite_recovery_marks_keep_holes_separate_from_missing_nodes() {
+    let control = CompilerControl::new(CompilerProfile::default());
+    let mut ast = ast::Module::default();
+    let hole = append_expr(&mut ast, ExprKind::Hole);
+    let value = append_expr(&mut ast, ExprKind::Int(1));
+    let missing = append_expr(&mut ast, ExprKind::Missing);
+    let root = append_expr(&mut ast, ExprKind::Tuple(vec![hole, value, missing]));
+    let mut holes = Vec::new();
+    let mut capacity = 0;
+    let mut saw_missing = false;
+    collect_recovery_marks(
+        &control,
+        &ast,
+        root,
+        &mut holes,
+        &mut capacity,
+        &mut saw_missing,
+    )
+    .unwrap();
+    assert_eq!(holes, [hole]);
+    assert!(saw_missing);
+}
+
+#[test]
+fn stopped_recovery_does_not_enter_the_expression_or_change_bindings() {
+    let control = CompilerControl::new(CompilerProfile::default());
+    let world = World::new();
+    let mut ast = ast::Module::default();
+    let read = append_expr(&mut ast, ExprKind::Name("value".into()));
+    let declaration = Span::new(20, 25);
+    let mut bindings = Bindings::default();
+    bindings.push_scope(&control).unwrap();
+    bindings
+        .bind(&control, "value".into(), vec![declaration])
+        .unwrap();
+    assert_eq!(
+        bindings.resolve(&control, "value").unwrap(),
+        Some([declaration].as_slice())
+    );
+    let mut recovery = Recovery::new(&control, &world, ModuleId(0), &ast);
+    let mut uses = HashSet::new();
+    let mut capacity = 0;
+    let usage = control.usage();
+    assert!(control.cancel_handle().cancel());
+    assert_eq!(
+        recovery.input_expr(read, &mut bindings, &mut uses, &mut capacity),
+        Err(CompilerError::Cancelled),
+    );
+    assert_eq!(control.usage(), usage);
+    assert_eq!(bindings.scopes.len(), 1);
+    assert!(uses.is_empty());
+    assert!(recovery.inputs.is_empty());
+}
+
 fn method(ast: &mut ast::Module, base: ExprId, args: Vec<ExprId>) -> ExprId {
     append_expr(
         ast,
@@ -45,6 +101,7 @@ fn method(ast: &mut ast::Module, base: ExprId, args: Vec<ExprId>) -> ExprId {
 
 #[test]
 fn descendant_call_summaries_keep_receiver_and_argument_marks_distinct() {
+    let control = CompilerControl::new(CompilerProfile::default());
     let world = World::new();
     let mut ast = ast::Module::default();
     let missing_receiver = append_expr(&mut ast, ExprKind::Missing);
@@ -56,14 +113,14 @@ fn descendant_call_summaries_keep_receiver_and_argument_marks_distinct() {
     let second = method(&mut ast, ordinary_receiver, vec![inner]);
     let root = append_expr(&mut ast, ExprKind::Tuple(vec![first, second]));
     let mut bindings = Bindings::default();
-    bindings.push_scope();
+    bindings.push_scope(&control).unwrap();
     let declaration = Span::new(20, 28);
-    bindings.bind("receiver".to_owned(), vec![declaration]);
-    let report = Recovery::new(&world, ModuleId(0), &ast).call(
-        root,
-        &[argument(first), argument(second)],
-        bindings,
-    );
+    bindings
+        .bind(&control, "receiver".to_owned(), vec![declaration])
+        .unwrap();
+    let report = Recovery::new(&control, &world, ModuleId(0), &ast)
+        .call(root, &[argument(first), argument(second)], bindings)
+        .unwrap();
     assert!(report.missing);
     assert_eq!(
         report.inputs,
@@ -74,6 +131,7 @@ fn descendant_call_summaries_keep_receiver_and_argument_marks_distinct() {
 
 #[test]
 fn lexical_recovery_observes_declarations_before_and_after_each_shadowing_scope() {
+    let control = CompilerControl::new(CompilerProfile::default());
     let world = World::new();
     let mut ast = ast::Module::default();
     let outer = Span::new(100, 101);
@@ -143,28 +201,41 @@ fn lexical_recovery_observes_declarations_before_and_after_each_shadowing_scope(
         ExprKind::Tuple(vec![block, closure, iteration, matching, read]),
     );
     let mut bindings = Bindings::default();
-    bindings.push_scope();
-    bindings.bind("x".to_owned(), vec![outer]);
-    let mut recovery = Recovery::new(&world, ModuleId(0), &ast);
+    bindings.push_scope(&control).unwrap();
+    bindings
+        .bind(&control, "x".to_owned(), vec![outer])
+        .unwrap();
+    let mut recovery = Recovery::new(&control, &world, ModuleId(0), &ast);
     let mut uses = HashSet::new();
-    assert!(!recovery.input_expr(root, &mut bindings, &mut uses));
+    let mut uses_capacity = 0;
+    assert!(
+        !recovery
+            .input_expr(root, &mut bindings, &mut uses, &mut uses_capacity)
+            .unwrap()
+    );
     assert_eq!(
         uses,
         HashSet::from([outer, local, parameter, iterator, arm])
     );
-    assert_eq!(bindings.resolve("x"), Some([outer].as_slice()));
+    assert_eq!(
+        bindings.resolve(&control, "x").unwrap(),
+        Some([outer].as_slice())
+    );
     assert_eq!(bindings.scopes.len(), 1);
 }
 
 #[test]
 fn recovery_pattern_roles_preserve_conservative_variant_and_alternative_bindings() {
+    let control = CompilerControl::new(CompilerProfile::default());
     let module = crate::project::analyze_source(
         "main",
         "main.wzi",
         "enum Token { Red }\nfn main() {}".to_owned(),
-    );
+    )
+    .unwrap();
     assert!(module.syntax_diagnostics().is_empty());
-    let checked = crate::check::check_program(&[("main".to_owned(), &module.lowered.module)], 0);
+    let checked =
+        crate::check::check_program(&[("main".to_owned(), &module.lowered.module)], 0).unwrap();
     assert!(checked.tables(checked.entry).diagnostics.is_empty());
     let mut ast = ast::Module::default();
     let outer = Span::new(100, 103);
@@ -177,23 +248,31 @@ fn recovery_pattern_roles_preserve_conservative_variant_and_alternative_bindings
         kind: ast::PatKind::Or(vec![first_pat, second_pat]),
         span: first,
     });
-    let recovery = Recovery::new(&checked.world, checked.entry, &ast);
+    let recovery = Recovery::new(&control, &checked.world, checked.entry, &ast);
     for (role, expected) in [
         (PatternRole::Let, vec![second]),
         (PatternRole::Match, vec![outer, first]),
         (PatternRole::Mark, vec![outer]),
     ] {
         let mut bindings = Bindings::default();
-        bindings.push_scope();
-        bindings.bind("Red".to_owned(), vec![outer]);
-        recovery.bind_recovery_pattern(alternatives, role, &mut bindings);
-        assert_eq!(bindings.resolve("Red"), Some(expected.as_slice()));
+        bindings.push_scope(&control).unwrap();
+        bindings
+            .bind(&control, "Red".to_owned(), vec![outer])
+            .unwrap();
+        recovery
+            .bind_recovery_pattern(alternatives, role, &mut bindings)
+            .unwrap();
+        assert_eq!(
+            bindings.resolve(&control, "Red").unwrap(),
+            Some(expected.as_slice())
+        );
     }
 }
 
 #[test]
 fn deep_recovery_walks_keep_source_order_on_a_default_thread() {
     std::thread::spawn(|| {
+        let control = CompilerControl::new(CompilerProfile::default());
         let world = World::new();
         let mut ast = ast::Module::default();
         let first_hole = append_expr(&mut ast, ExprKind::Hole);
@@ -215,18 +294,37 @@ fn deep_recovery_walks_keep_source_order_on_a_default_thread() {
         }
         let mut holes = Vec::new();
         let mut saw_missing = false;
-        collect_recovery_marks(&ast, root, &mut holes, &mut saw_missing);
+        let mut hole_capacity = 0;
+        collect_recovery_marks(
+            &control,
+            &ast,
+            root,
+            &mut holes,
+            &mut hole_capacity,
+            &mut saw_missing,
+        )
+        .unwrap();
         assert_eq!(holes, [first_hole, last_hole]);
         assert!(saw_missing);
         let declaration = Span::new(100, 105);
         let mut bindings = Bindings::default();
-        bindings.push_scope();
-        bindings.bind("outer".to_owned(), vec![declaration]);
+        bindings.push_scope(&control).unwrap();
+        bindings
+            .bind(&control, "outer".to_owned(), vec![declaration])
+            .unwrap();
         let mut uses = HashSet::new();
-        let mut recovery = Recovery::new(&world, ModuleId(0), &ast);
-        assert!(recovery.input_expr(root, &mut bindings, &mut uses));
+        let mut uses_capacity = 0;
+        let mut recovery = Recovery::new(&control, &world, ModuleId(0), &ast);
+        assert!(
+            recovery
+                .input_expr(root, &mut bindings, &mut uses, &mut uses_capacity)
+                .unwrap()
+        );
         assert_eq!(uses, HashSet::from([declaration]));
-        assert_eq!(bindings.resolve("outer"), Some([declaration].as_slice()));
+        assert_eq!(
+            bindings.resolve(&control, "outer").unwrap(),
+            Some([declaration].as_slice())
+        );
         assert_eq!(bindings.scopes.len(), 1);
     })
     .join()

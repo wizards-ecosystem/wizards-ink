@@ -39,8 +39,8 @@ fn exercise_case(label: &str, source: String) {
         fmt::format(&formatted).expect("canonical format"),
         formatted
     );
-    let module = project::analyze_source("main", "main.wzi", source.clone());
-    let mut session = Session::from_modules(vec![module], 0);
+    let module = project::analyze_source("main", "main.wzi", source.clone()).unwrap();
+    let mut session = Session::from_modules(vec![module], 0).unwrap();
     assert!(
         session.diagnostics().is_empty(),
         "{label}: checked diagnostics"
@@ -75,7 +75,7 @@ fn exercise_case(label: &str, source: String) {
     );
     assert!(!docgen::collect(&session, true).is_empty());
     assert!(docgen::render(&session, true).contains("main"));
-    assert!(session.edit("main.wzi", formatted));
+    assert!(session.edit("main.wzi", formatted).unwrap());
     assert!(
         session.diagnostics().is_empty(),
         "{label}: edited diagnostics"

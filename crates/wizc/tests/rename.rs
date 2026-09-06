@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use wizc::api::{RenameFailure, Session, WorkspaceChange};
+use wizc::api::{RenameError, RenameFailure, Session, WorkspaceChange};
 
 fn scratch(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = std::env::temp_dir().join(format!(
@@ -358,15 +358,21 @@ fn collisions_and_incomplete_sessions_never_offer_partial_renames() {
     let models_path = root.join("src/models.wzi");
     let session = Session::open_project(&root).expect("project opens");
     let at = offset(&session, &models_path, "id: T");
-    let RenameFailure { code, .. } = session
+    let RenameError::Rejected(RenameFailure { code, .. }) = session
         .rename(&models_path.display().to_string(), at, "name")
-        .expect_err("duplicate field is rejected");
+        .expect_err("duplicate field is rejected")
+    else {
+        panic!("expected semantic rename rejection");
+    };
     assert_eq!(code, "rename-collision");
 
     let loose = Session::open(&models_path).expect("loose program opens");
-    let RenameFailure { code, .. } = loose
+    let RenameError::Rejected(RenameFailure { code, .. }) = loose
         .rename(&models_path.display().to_string(), at, "key")
-        .expect_err("reverse uses are not loaded");
+        .expect_err("reverse uses are not loaded")
+    else {
+        panic!("expected semantic rename rejection");
+    };
     assert_eq!(code, "incomplete-project");
 }
 
@@ -376,9 +382,12 @@ fn renaming_the_host_entrypoint_is_rejected() {
     let path = root.join("src/main.wzi");
     let session = Session::open_project(&root).expect("project opens");
     let at = offset(&session, &path, "fn main") + "fn ".len() as u32;
-    let RenameFailure { code, .. } = session
+    let RenameError::Rejected(RenameFailure { code, .. }) = session
         .rename(&path.display().to_string(), at, "entry")
-        .expect_err("host entrypoint rename is rejected");
+        .expect_err("host entrypoint rename is rejected")
+    else {
+        panic!("expected semantic rename rejection");
+    };
     assert_eq!(code, "rename-collision");
 }
 
@@ -387,9 +396,12 @@ fn a_module_rename_cannot_change_the_project_entry_on_reload() {
     let root = semantic_project();
     let path = root.join("src/main.wzi");
     let session = Session::open_project(&root).expect("project opens");
-    let RenameFailure { code, .. } = session
+    let RenameError::Rejected(RenameFailure { code, .. }) = session
         .rename(&path.display().to_string(), 0, "z_main")
-        .expect_err("entry-changing module rename is rejected");
+        .expect_err("entry-changing module rename is rejected")
+    else {
+        panic!("expected semantic rename rejection");
+    };
     assert_eq!(code, "rename-collision");
 }
 
@@ -405,9 +417,12 @@ fn a_rename_cannot_silently_capture_an_existing_reference() {
     let path = root.join("src/main.wzi");
     let session = Session::open_project(&root).expect("project opens");
     let at = offset(&session, &path, "inner =");
-    let RenameFailure { code, .. } = session
+    let RenameError::Rejected(RenameFailure { code, .. }) = session
         .rename(&path.display().to_string(), at, "outer")
-        .expect_err("rename capture is rejected");
+        .expect_err("rename capture is rejected")
+    else {
+        panic!("expected semantic rename rejection");
+    };
     assert_eq!(code, "rename-collision");
 }
 
@@ -423,9 +438,12 @@ fn a_generic_rename_cannot_silently_capture_a_type_reference() {
     let path = root.join("src/main.wzi");
     let session = Session::open_project(&root).expect("project opens");
     let at = offset(&session, &path, "Inner>");
-    let RenameFailure { code, .. } = session
+    let RenameError::Rejected(RenameFailure { code, .. }) = session
         .rename(&path.display().to_string(), at, "Outer")
-        .expect_err("type capture is rejected");
+        .expect_err("type capture is rejected")
+    else {
+        panic!("expected semantic rename rejection");
+    };
     assert_eq!(code, "rename-collision");
 }
 

@@ -25,10 +25,13 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 /// The diagnostics a program produces, as `code: message` lines.
 fn diagnostics(body: &str) -> Vec<String> {
     let source = format!("{LEDGER}{body}");
-    let modules = project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap();
     let syntax = modules[0].syntax_diagnostics();
     assert!(syntax.is_empty(), "{syntax:?}");
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     checked.module_tables()[0]
         .diagnostics
         .iter()
@@ -92,8 +95,11 @@ fn run_both_with_profile(
     profile: Option<wizc::execution::ExecutionProfile>,
 ) -> (String, String) {
     let source = format!("{LEDGER}{body}");
-    let modules = project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
-    let checked = project::check_modules(&modules, 0);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked.module_tables()[0].diagnostics.is_empty(),
         "{:?}",
@@ -167,8 +173,11 @@ fn output(body: &str) -> String {
 
 fn run_vm(body: &str) -> (String, String) {
     let source = format!("{LEDGER}{body}");
-    let modules = project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
-    let checked = project::check_modules(&modules, 0);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked.module_tables()[0].diagnostics.is_empty(),
         "{:?}",
@@ -637,13 +646,19 @@ fn a_resource_has_none_of_the_derived_traits() {
 
 #[test]
 fn every_resource_needs_a_close() {
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        include_str!("fixtures/embedded/programs/resources/every_resource_needs_a_close-01.wzi")
+    let modules = project::with_prelude(vec![
+        project::analyze_source(
+            "main",
+            "main.wzi",
+            include_str!(
+                "fixtures/embedded/programs/resources/every_resource_needs_a_close-01.wzi"
+            )
             .to_string(),
-    )]);
-    let checked = project::check_modules(&modules, 0);
+        )
+        .unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
     let codes: Vec<&str> = checked.module_tables()[0]
         .diagnostics
         .iter()
@@ -654,15 +669,17 @@ fn every_resource_needs_a_close() {
 
 #[test]
 fn a_close_must_consume_its_own_argument() {
-    let modules = project::with_prelude(vec![project::analyze_source(
+    let modules =
+        project::with_prelude(vec![project::analyze_source(
         "main",
         "main.wzi",
         include_str!(
             "fixtures/embedded/programs/resources/a_close_must_consume_its_own_argument-01.wzi"
         )
         .to_string(),
-    )]);
-    let checked = project::check_modules(&modules, 0);
+    ).unwrap()])
+        .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
     let codes: Vec<&str> = checked.module_tables()[0]
         .diagnostics
         .iter()
@@ -911,15 +928,19 @@ fn a_close_may_hold_another_resource_of_its_own() {
 
 #[test]
 fn a_pub_resource_needs_a_pub_close() {
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        include_str!(
-            "fixtures/embedded/programs/resources/a_pub_resource_needs_a_pub_close-01.wzi"
+    let modules = project::with_prelude(vec![
+        project::analyze_source(
+            "main",
+            "main.wzi",
+            include_str!(
+                "fixtures/embedded/programs/resources/a_pub_resource_needs_a_pub_close-01.wzi"
+            )
+            .to_string(),
         )
-        .to_string(),
-    )]);
-    let checked = project::check_modules(&modules, 0);
+        .unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
     let codes: Vec<&str> = checked.module_tables()[0]
         .diagnostics
         .iter()
@@ -930,15 +951,17 @@ fn a_pub_resource_needs_a_pub_close() {
 
 #[test]
 fn a_resource_needs_a_close_that_takes_it() {
-    let modules = project::with_prelude(vec![project::analyze_source(
+    let modules =
+        project::with_prelude(vec![project::analyze_source(
         "main",
         "main.wzi",
         include_str!(
             "fixtures/embedded/programs/resources/a_resource_needs_a_close_that_takes_it-01.wzi"
         )
         .to_string(),
-    )]);
-    let checked = project::check_modules(&modules, 0);
+    ).unwrap()])
+        .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
     let about = checked.module_tables()[0]
         .diagnostics
         .iter()

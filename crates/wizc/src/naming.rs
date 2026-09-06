@@ -1,3 +1,7 @@
+use std::convert::Infallible;
+
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{Budget, append_text};
 use crate::syntax::token;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -8,122 +12,237 @@ pub enum NameClass {
 }
 
 pub fn is_canonical(name: &str, class: NameClass) -> bool {
-    match class {
-        NameClass::Snake => is_snake(name),
-        NameClass::Binder => name
-            .strip_prefix('_')
-            .map_or_else(|| is_snake(name), |rest| !rest.is_empty() && is_snake(rest)),
-        NameClass::UpperCamel => is_upper_camel(name),
-    }
+    let result: Result<_, Infallible> = canonical(name, class, &mut |_| Ok(()));
+    result.unwrap_or_else(|never| match never {})
+}
+
+pub(crate) fn is_canonical_in(
+    budget: &dyn Budget,
+    name: &str,
+    class: NameClass,
+) -> Result<bool, CompilerError> {
+    budget.poll()?;
+    let result = canonical(name, class, &mut |work| budget.work(work))?;
+    budget.poll()?;
+    Ok(result)
 }
 
 pub fn canonicalize(name: &str, class: NameClass) -> Option<String> {
-    let leading_underscore = class == NameClass::Binder && name.starts_with('_');
-    let body = if leading_underscore { &name[1..] } else { name };
-    let words = words(body)?;
-    if words.is_empty() {
-        return None;
-    }
+    let result: Result<_, Infallible> =
+        render(name, class, &mut |_| Ok(()), &mut |output, _, text| {
+            output.push_str(text);
+            Ok(())
+        });
+    result.unwrap_or_else(|never| match never {})
+}
 
-    let mut rendered = match class {
-        NameClass::Snake | NameClass::Binder => words.join("_"),
-        NameClass::UpperCamel => words
-            .iter()
-            .map(|word| {
-                let mut chars = word.chars();
-                let mut out = String::new();
-                if let Some(first) = chars.next() {
-                    out.push(first.to_ascii_uppercase());
-                    out.extend(chars);
+pub(crate) fn canonicalize_in(
+    budget: &dyn Budget,
+    name: &str,
+    class: NameClass,
+) -> Result<Option<String>, CompilerError> {
+    budget.poll()?;
+    let result = render(
+        name,
+        class,
+        &mut |work| budget.work(work),
+        &mut |output, capacity, text| append_text(budget, output, capacity, text),
+    )?;
+    budget.poll()?;
+    Ok(result)
+}
+
+fn canonical<E>(
+    name: &str,
+    class: NameClass,
+    work: &mut impl FnMut(u64) -> Result<(), E>,
+) -> Result<bool, E> {
+    work(1)?;
+    let mut bytes = name.as_bytes();
+    match class {
+        NameClass::Snake | NameClass::Binder => {
+            if class == NameClass::Binder {
+                work(1)?;
+                if bytes.first() == Some(&b'_') {
+                    bytes = &bytes[1..];
                 }
-                out
-            })
-            .collect(),
-    };
-    if leading_underscore {
-        rendered.insert(0, '_');
-    }
-    if !is_canonical(&rendered, class) || token::keyword(&rendered).is_some() {
-        return None;
-    }
-    Some(rendered)
-}
-
-fn is_snake(name: &str) -> bool {
-    !name.is_empty()
-        && name.split('_').all(|word| {
-            let mut chars = word.chars();
-            chars.next().is_some_and(|c| c.is_ascii_lowercase())
-                && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        })
-}
-
-fn is_upper_camel(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !first.is_ascii_uppercase() {
-        return false;
-    }
-    let mut previous_upper = true;
-    for current in chars {
-        if !current.is_ascii_alphanumeric() || current.is_ascii_uppercase() && previous_upper {
-            return false;
+            }
+            let mut start = true;
+            let mut index = 0;
+            while index < bytes.len() {
+                work(1)?;
+                let byte = bytes[index];
+                index += 1;
+                if start {
+                    if !byte.is_ascii_lowercase() {
+                        return Ok(false);
+                    }
+                    start = false;
+                } else if byte == b'_' {
+                    start = true;
+                } else if !byte.is_ascii_lowercase() && !byte.is_ascii_digit() {
+                    return Ok(false);
+                }
+            }
+            Ok(!start)
         }
-        previous_upper = current.is_ascii_uppercase();
+        NameClass::UpperCamel => {
+            work(1)?;
+            if !bytes.first().is_some_and(u8::is_ascii_uppercase) {
+                return Ok(false);
+            }
+            let mut previous_upper = true;
+            let mut index = 1;
+            while index < bytes.len() {
+                work(1)?;
+                let byte = bytes[index];
+                index += 1;
+                if !byte.is_ascii_alphanumeric() || byte.is_ascii_uppercase() && previous_upper {
+                    return Ok(false);
+                }
+                previous_upper = byte.is_ascii_uppercase();
+            }
+            Ok(true)
+        }
     }
-    true
 }
 
-fn words(name: &str) -> Option<Vec<String>> {
-    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return None;
+fn render<E>(
+    name: &str,
+    class: NameClass,
+    work: &mut impl FnMut(u64) -> Result<(), E>,
+    append: &mut impl FnMut(&mut String, &mut u64, &str) -> Result<(), E>,
+) -> Result<Option<String>, E> {
+    work(1)?;
+    let leading_underscore = class == NameClass::Binder && {
+        work(1)?;
+        name.as_bytes().first() == Some(&b'_')
+    };
+    let body = if leading_underscore { &name[1..] } else { name };
+    for index in 0..body.len() {
+        work(1)?;
+        let byte = body.as_bytes()[index];
+        if !byte.is_ascii_alphanumeric() && byte != b'_' {
+            return Ok(None);
+        }
     }
-    let mut words: Vec<String> = Vec::new();
-    for piece in name.split('_') {
+    let mut rendered = String::new();
+    let mut capacity = 0;
+    if leading_underscore {
+        append(&mut rendered, &mut capacity, "_")?;
+    }
+    let mut has_word = false;
+    let mut piece_start = 0;
+    for end in 0..=body.len() {
+        work(1)?;
+        if end != body.len() && body.as_bytes()[end] != b'_' {
+            continue;
+        }
+        let piece = &body[piece_start..end];
+        piece_start = end + 1;
         if piece.is_empty() {
             continue;
         }
-        if piece.chars().all(|c| c.is_ascii_digit()) {
-            let previous = words.last_mut()?;
-            previous.push_str(piece);
+        let mut digits = true;
+        for index in 0..piece.len() {
+            work(1)?;
+            if !piece.as_bytes()[index].is_ascii_digit() {
+                digits = false;
+                break;
+            }
+        }
+        if digits {
+            if !has_word {
+                work(1)?;
+                return Ok(None);
+            }
+            append(&mut rendered, &mut capacity, piece)?;
             continue;
         }
-
-        let chars: Vec<char> = piece.chars().collect();
         let mut start = 0;
-        for index in 1..chars.len() {
-            let current = chars[index];
-            let previous = chars[index - 1];
-            let next_lower = chars
+        for index in 1..piece.len() {
+            work(2)?;
+            let previous = piece.as_bytes()[index - 1];
+            let current = piece.as_bytes()[index];
+            work(1)?;
+            let next_lower = piece
+                .as_bytes()
                 .get(index + 1)
-                .is_some_and(|next| next.is_ascii_lowercase());
+                .is_some_and(u8::is_ascii_lowercase);
             let lower_to_upper = previous.is_ascii_lowercase() && current.is_ascii_uppercase();
             let acronym_to_word = previous.is_ascii_uppercase()
                 && current.is_ascii_uppercase()
                 && next_lower
                 && index - start > 1;
             if lower_to_upper || acronym_to_word {
-                push_word(&chars[start..index], &mut words);
+                render_word(
+                    &piece[start..index],
+                    class,
+                    has_word,
+                    &mut rendered,
+                    &mut capacity,
+                    work,
+                    append,
+                )?;
+                has_word = true;
                 start = index;
             }
         }
-        push_word(&chars[start..], &mut words);
+        render_word(
+            &piece[start..],
+            class,
+            has_word,
+            &mut rendered,
+            &mut capacity,
+            work,
+            append,
+        )?;
+        has_word = true;
     }
-    Some(words)
+    if !has_word || !canonical(&rendered, class, work)? {
+        work(1)?;
+        return Ok(None);
+    }
+    work(rendered.len() as u64 + 1)?;
+    if token::keyword(&rendered).is_some() {
+        work(1)?;
+        return Ok(None);
+    }
+    Ok(Some(rendered))
 }
 
-fn push_word(chars: &[char], words: &mut Vec<String>) {
-    let word: String = chars
-        .iter()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    if !word.is_empty() {
-        words.push(word);
+fn render_word<E>(
+    word: &str,
+    class: NameClass,
+    has_word: bool,
+    rendered: &mut String,
+    capacity: &mut u64,
+    work: &mut impl FnMut(u64) -> Result<(), E>,
+    append: &mut impl FnMut(&mut String, &mut u64, &str) -> Result<(), E>,
+) -> Result<(), E> {
+    if has_word && class != NameClass::UpperCamel {
+        append(rendered, capacity, "_")?;
     }
+    for index in 0..word.len() {
+        work(1)?;
+        let byte = word.as_bytes()[index];
+        let letter = if index == 0 && class == NameClass::UpperCamel {
+            byte.to_ascii_uppercase()
+        } else {
+            byte.to_ascii_lowercase()
+        };
+        let bytes = [letter];
+        append(
+            rendered,
+            capacity,
+            std::str::from_utf8(&bytes).expect("an ASCII name byte"),
+        )?;
+    }
+    Ok(())
 }
+
+#[cfg(test)]
+mod metering_tests;
 
 #[cfg(test)]
 mod tests {

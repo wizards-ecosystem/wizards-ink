@@ -9,6 +9,8 @@ use crate::check::effects::EffectId;
 use crate::check::types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
 use crate::check::world::TypeDef;
 use crate::check::{ArgSource, CallTarget, NameRes, PatRes};
+use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use crate::db::{AnalysisPurpose, AnalysisRole};
 use crate::diagnostics::{Severity, TextEdit};
 use crate::naming::{NameClass, canonicalize, is_canonical};
 use crate::project;
@@ -43,6 +45,38 @@ pub struct RenameFailure {
 impl std::fmt::Display for RenameFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for RenameFailure {}
+
+#[derive(Clone, Debug)]
+pub enum RenameError {
+    Rejected(RenameFailure),
+    Compiler(CompilerError),
+}
+
+impl From<CompilerError> for RenameError {
+    fn from(error: CompilerError) -> Self {
+        Self::Compiler(error)
+    }
+}
+
+impl std::fmt::Display for RenameError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Rejected(error) => error.fmt(formatter),
+            Self::Compiler(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for RenameError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Rejected(error) => Some(error),
+            Self::Compiler(error) => Some(error),
+        }
     }
 }
 
@@ -83,7 +117,21 @@ impl Session {
         file: &str,
         offset: u32,
         new_name: &str,
-    ) -> Result<WorkspaceChange, RenameFailure> {
+    ) -> Result<WorkspaceChange, RenameError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let change = self.rename_with_request(&request, file, offset, new_name)?;
+        request.try_publish()?;
+        Ok(change)
+    }
+
+    pub fn rename_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+        new_name: &str,
+    ) -> Result<WorkspaceChange, RenameError> {
+        request.poll()?;
         self.require_complete_project()?;
         let index = self
             .index_of(file)
@@ -98,12 +146,25 @@ impl Session {
                 )
             })?;
         self.build_change(
+            request,
+            &self.speculation_role(index, offset, new_name),
             &occurrences,
             HashMap::from([(identity, new_name.to_string())]),
         )
     }
 
-    pub fn canonical_name_change(&self) -> Result<WorkspaceChange, RenameFailure> {
+    pub fn canonical_name_change(&self) -> Result<WorkspaceChange, RenameError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let change = self.canonical_name_change_with_request(&request)?;
+        request.try_publish()?;
+        Ok(change)
+    }
+
+    pub fn canonical_name_change_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<WorkspaceChange, RenameError> {
+        request.poll()?;
         self.require_complete_project()?;
         let occurrences = self.semantic_occurrences();
         let mut changes = HashMap::new();
@@ -142,10 +203,16 @@ impl Session {
                 renames: Vec::new(),
             });
         }
-        self.build_change(&occurrences, changes)
+        let role = AnalysisRole {
+            root: self.role.root.clone(),
+            purpose: AnalysisPurpose::Speculation {
+                selection: "canonical-name-change".into(),
+            },
+        };
+        self.build_change(request, &role, &occurrences, changes)
     }
 
-    fn require_complete_project(&self) -> Result<(), RenameFailure> {
+    fn require_complete_project(&self) -> Result<(), RenameError> {
         if self.complete_project {
             Ok(())
         } else {
@@ -158,9 +225,11 @@ impl Session {
 
     fn build_change(
         &self,
+        request: &CompilerRequest,
+        role: &AnalysisRole,
         occurrences: &[Occurrence],
         changes: HashMap<Identity, String>,
-    ) -> Result<WorkspaceChange, RenameFailure> {
+    ) -> Result<WorkspaceChange, RenameError> {
         for (identity, new_name) in &changes {
             let (_, class) = self.identity_name(*identity).ok_or_else(|| {
                 failure(
@@ -274,7 +343,7 @@ impl Session {
             });
         }
 
-        self.validate_virtual(&by_module, &renames, &changes)?;
+        self.validate_virtual(request, role, &by_module, &renames, &changes)?;
 
         let edits = by_module
             .into_iter()
@@ -293,10 +362,13 @@ impl Session {
 
     fn validate_virtual(
         &self,
+        request: &CompilerRequest,
+        role: &AnalysisRole,
         edits: &BTreeMap<usize, Vec<TextEdit>>,
         renames: &[FileRename],
         changes: &HashMap<Identity, String>,
-    ) -> Result<(), RenameFailure> {
+    ) -> Result<(), RenameError> {
+        let db = crate::RootDatabase::default();
         let mut modules = Vec::with_capacity(self.modules.len());
         for (index, module) in self.modules.iter().enumerate() {
             let source = match edits.get(&index) {
@@ -313,10 +385,12 @@ impl Session {
                 .find(|rename| same_path(Path::new(&rename.old_file), Path::new(&module.path)))
                 .map(|rename| rename.new_file.as_str())
                 .unwrap_or(&module.path);
-            modules.push(project::reanalyze_source(module, &name, path, source));
+            modules.push(project::reanalyze_source(
+                request, &db, role, module, &name, path, source,
+            )?);
         }
         let entry = virtual_project_entry(&modules).unwrap_or(self.entry);
-        let checked = project::check_modules(&modules, entry);
+        let checked = project::check_modules_in(request, &db, role, &modules, entry)?;
         let before = error_counts(&self.checked);
         let after = error_counts(&checked);
         for (code, count) in after {
@@ -1586,9 +1660,9 @@ fn same_path(left: &Path, right: &Path) -> bool {
     project::same_file(&left.to_string_lossy(), &right.to_string_lossy())
 }
 
-fn failure(code: &'static str, message: &str) -> RenameFailure {
-    RenameFailure {
+fn failure(code: &'static str, message: &str) -> RenameError {
+    RenameError::Rejected(RenameFailure {
         code,
         message: message.to_string(),
-    }
+    })
 }

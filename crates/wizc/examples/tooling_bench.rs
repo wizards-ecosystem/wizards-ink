@@ -57,14 +57,24 @@ fn main() {
         .to_string();
     let before_noop = session.query_counts();
     let (_, no_op_recheck_ns) = timed(|| {
-        assert!(session.edit(&checker, checker_source.clone()));
+        assert!(
+            session
+                .edit(&checker, checker_source.clone())
+                .expect("no-op edit compiles")
+        );
         session.diagnostics()
     });
     let after_noop = session.query_counts();
 
     let checker_edited = insert_after_function_open(&checker_source, "pub fn check(");
     let before_function = session.query_counts();
-    let (_, function_edit_ns) = timed(|| assert!(session.edit(&checker, checker_edited)));
+    let (_, function_edit_ns) = timed(|| {
+        assert!(
+            session
+                .edit(&checker, checker_edited)
+                .expect("function edit compiles")
+        )
+    });
     let after_function = session.query_counts();
 
     let type_offset = session
@@ -80,7 +90,13 @@ fn main() {
         .to_string();
     let diagnostics_edited = insert_after_function_open(&diagnostics_source, "pub fn lex_error(");
     let before_imported = session.query_counts();
-    let (_, imported_edit_ns) = timed(|| assert!(session.edit(&diagnostics, diagnostics_edited)));
+    let (_, imported_edit_ns) = timed(|| {
+        assert!(
+            session
+                .edit(&diagnostics, diagnostics_edited)
+                .expect("imported edit compiles")
+        )
+    });
     let after_imported = session.query_counts();
 
     let fit_offset = session
@@ -90,6 +106,7 @@ fn main() {
         .map(|offset| offset + "report(&c, ".len())
         .expect("completion gap remains") as u32;
     let (fits, fits_ns) = timed(|| session.fits(&checker, fit_offset));
+    let fits = fits.expect("completion compiles");
 
     let rename_offset = session
         .source(&checker)

@@ -4,11 +4,10 @@ use wizc::project::{self, ModuleData};
 
 fn program(source: &str) -> (Vec<ModuleData>, usize) {
     (
-        project::with_prelude(vec![project::analyze_source(
-            "main",
-            "main.wzi",
-            source.to_string(),
-        )]),
+        project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+        ])
+        .unwrap(),
         0,
     )
 }
@@ -19,7 +18,7 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 
 fn build(source: &str) -> Result<Vec<u8>, BuildError> {
     let (modules, entry) = program(source);
-    let checked = project::check_modules(&modules, entry);
+    let checked = project::check_modules(&modules, entry).unwrap();
     assert!(
         checked
             .module_tables()
@@ -55,7 +54,7 @@ const PORTABLE: &str = include_str!(
 #[test]
 fn compiler_vm_and_detached_runtime_agree_on_the_scalar_contract() {
     let (modules, entry) = program(PORTABLE);
-    let checked = project::check_modules(&modules, entry);
+    let checked = project::check_modules(&modules, entry).unwrap();
     let units = units(&modules);
 
     let mut expected = Vec::new();
@@ -145,7 +144,7 @@ fn compiler_and_runtime_cover_every_portable_scalar_operation() {
         "fixtures/embedded/programs/artifact/compiler_and_runtime_cover_every_portable_scalar_operation-01.wzi"
     );
     let (modules, entry) = program(source);
-    let checked = project::check_modules(&modules, entry);
+    let checked = project::check_modules(&modules, entry).unwrap();
     let units = units(&modules);
     let mut expected = Vec::new();
     wizc::vm::run_main(

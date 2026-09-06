@@ -2,11 +2,14 @@ mod controls;
 mod driver;
 mod expressions;
 mod literals;
+mod metering;
 mod patterns;
 mod statements;
 mod types;
 
-use crate::diagnostics::{Applicability, Diagnostic, TextEdit};
+use crate::compiler_control::CompilerError;
+use crate::db::phase::PhaseMeter;
+use crate::diagnostics::{Applicability, Diagnostic};
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::Lexed;
@@ -23,40 +26,62 @@ pub struct Parsed {
     pub unparsed_holes: Vec<Span>,
 }
 
-pub fn parse(source: &str, lexed: &Lexed) -> Parsed {
-    let sig: Vec<usize> = lexed
-        .tokens
-        .iter()
-        .enumerate()
-        .filter(|(_, t)| !is_trivia(t.kind) && t.kind != TokenKind::Eof)
-        .map(|(i, _)| i)
-        .collect();
+pub(crate) fn parse_with_meter(
+    source: &str,
+    lexed: &Lexed,
+    meter: &PhaseMeter<'_>,
+) -> Result<Parsed, CompilerError> {
+    meter.poll()?;
+    meter.nodes(1)?;
+    let mut sig = Vec::new();
+    let mut sig_capacity = 0;
+    for (index, token) in lexed.tokens.iter().enumerate() {
+        meter.work(1)?;
+        if !is_trivia(token.kind) && token.kind != TokenKind::Eof {
+            let required = next_len(sig.len(), meter)?;
+            meter.reserve_vec(&mut sig, &mut sig_capacity, required)?;
+            meter.work(1)?;
+            sig.push(index);
+        }
+    }
     let mut parser = Parser {
+        meter,
         source,
         lexed,
         sig,
         pos: 0,
         events: Vec::new(),
+        event_capacity: 0,
         diagnostics: Vec::new(),
+        diagnostic_capacity: 0,
         unparsed_holes: Vec::new(),
+        hole_capacity: 0,
         nl_significant: true,
         depth: 0,
         depth_refusals: 0,
         reported_too_deep: false,
     };
-    parser.module();
-    let tree = build_tree(lexed, &parser.events);
-    Parsed {
+    parser.module()?;
+    let tree = build_tree(lexed, &mut parser.events, meter)?;
+    meter.nodes(1)?;
+    meter.poll()?;
+    Ok(Parsed {
         tree,
         diagnostics: parser.diagnostics,
         unparsed_holes: parser.unparsed_holes,
-    }
+    })
 }
 
 enum Event {
-    Open { kind: NodeKind },
+    Open {
+        kind: NodeKind,
+        /// Distance forward to the open event of a node that wraps this one.
+        forward_parent: Option<u32>,
+    },
     Close,
     Advance,
+    /// An open event already emitted through a forward-parent link.
+    Tombstone,
 }
 
 struct MarkOpened {
@@ -68,14 +93,18 @@ struct MarkClosed {
     index: usize,
 }
 
-struct Parser<'s> {
+struct Parser<'s, 'meter, 'db> {
+    meter: &'meter PhaseMeter<'db>,
     source: &'s str,
     lexed: &'s Lexed,
     sig: Vec<usize>,
     pos: usize,
     events: Vec<Event>,
+    event_capacity: u64,
     diagnostics: Vec<Diagnostic>,
+    diagnostic_capacity: u64,
     unparsed_holes: Vec<Span>,
+    hole_capacity: u64,
     nl_significant: bool,
     /// How deep the tree being built is right now.
     depth: u32,
@@ -89,80 +118,135 @@ struct Parser<'s> {
 /// Shared budget for nested constructs and left-associated expression chains.
 const MAX_NESTING: u32 = 256;
 
+use metering::{build_tree, next_len};
+
 use NodeKind::*;
 use TokenKind as T;
 
-impl<'s> Parser<'s> {
-    // ---- event plumbing ----
-
-    fn open(&mut self) -> MarkOpened {
-        self.events.push(Event::Open { kind: ErrorTree });
-        MarkOpened {
+impl<'s> Parser<'s, '_, '_> {
+    fn open(&mut self) -> Result<MarkOpened, CompilerError> {
+        self.meter.nodes(1)?;
+        self.push_event(Event::Open {
+            kind: ErrorTree,
+            forward_parent: None,
+        })?;
+        Ok(MarkOpened {
             index: self.events.len() - 1,
+        })
+    }
+
+    fn close(&mut self, m: MarkOpened, kind: NodeKind) -> Result<MarkClosed, CompilerError> {
+        self.meter.nodes(1)?;
+        self.meter.work(1)?;
+        match &mut self.events[m.index] {
+            Event::Open { kind: slot, .. } => *slot = kind,
+            Event::Close | Event::Advance | Event::Tombstone => {
+                unreachable!("a mark starts at an open event")
+            }
+        }
+        self.push_event(Event::Close)?;
+        Ok(MarkClosed { index: m.index })
+    }
+
+    /// Wraps a finished node in a new one. The wrapper is linked forward from
+    /// the outermost node already wrapping `m`, so no event moves.
+    fn open_before(&mut self, m: MarkClosed) -> Result<MarkOpened, CompilerError> {
+        self.meter.nodes(1)?;
+        let mut outermost = m.index;
+        loop {
+            self.meter.work(1)?;
+            match self.events[outermost] {
+                Event::Open {
+                    forward_parent: Some(distance),
+                    ..
+                } => outermost += distance as usize,
+                Event::Open {
+                    forward_parent: None,
+                    ..
+                } => break,
+                Event::Close | Event::Advance | Event::Tombstone => {
+                    unreachable!("a closed mark starts at an open event")
+                }
+            }
+        }
+        let index = self.events.len();
+        let distance = u32::try_from(index - outermost).map_err(|_| self.meter.overflow_error())?;
+        self.push_event(Event::Open {
+            kind: ErrorTree,
+            forward_parent: None,
+        })?;
+        match &mut self.events[outermost] {
+            Event::Open { forward_parent, .. } => *forward_parent = Some(distance),
+            Event::Close | Event::Advance | Event::Tombstone => {
+                unreachable!("a closed mark starts at an open event")
+            }
+        }
+        Ok(MarkOpened { index })
+    }
+
+    fn advance(&mut self) -> Result<(), CompilerError> {
+        self.meter.work(1)?;
+        debug_assert!(self.pos < self.sig.len());
+        self.push_event(Event::Advance)?;
+        self.pos += 1;
+        Ok(())
+    }
+
+    fn nth(&self, n: usize) -> Result<TokenKind, CompilerError> {
+        self.meter.work(1)?;
+        let index = self
+            .pos
+            .checked_add(n)
+            .ok_or_else(|| self.meter.overflow_error())?;
+        Ok(self
+            .sig
+            .get(index)
+            .map_or(T::Eof, |&i| self.lexed.tokens[i].kind))
+    }
+
+    fn nth_span(&self, n: usize) -> Result<Span, CompilerError> {
+        self.meter.work(1)?;
+        let index = self
+            .pos
+            .checked_add(n)
+            .ok_or_else(|| self.meter.overflow_error())?;
+        match self.sig.get(index) {
+            Some(&i) => Ok(self.lexed.tokens[i].span),
+            None => self.cur_span(),
         }
     }
 
-    fn close(&mut self, m: MarkOpened, kind: NodeKind) -> MarkClosed {
-        self.events[m.index] = Event::Open { kind };
-        self.events.push(Event::Close);
-        MarkClosed { index: m.index }
+    fn at(&self, kind: TokenKind) -> Result<bool, CompilerError> {
+        Ok(self.nth(0)? == kind)
     }
 
-    fn open_before(&mut self, m: MarkClosed) -> MarkOpened {
-        self.events.insert(m.index, Event::Open { kind: ErrorTree });
-        MarkOpened { index: m.index }
+    fn at_eof(&self) -> Result<bool, CompilerError> {
+        self.meter.work(1)?;
+        Ok(self.pos >= self.sig.len())
     }
 
-    fn advance(&mut self) {
-        debug_assert!(self.pos < self.sig.len());
-        self.events.push(Event::Advance);
-        self.pos += 1;
-    }
-
-    // ---- cursor ----
-
-    fn nth(&self, n: usize) -> TokenKind {
-        self.sig
-            .get(self.pos + n)
-            .map_or(T::Eof, |&i| self.lexed.tokens[i].kind)
-    }
-
-    fn nth_span(&self, n: usize) -> Span {
-        self.sig
-            .get(self.pos + n)
-            .map_or_else(|| self.cur_span(), |&i| self.lexed.tokens[i].span)
-    }
-
-    fn at(&self, kind: TokenKind) -> bool {
-        self.nth(0) == kind
-    }
-
-    fn at_eof(&self) -> bool {
-        self.pos >= self.sig.len()
-    }
-
-    fn eat(&mut self, kind: TokenKind) -> bool {
-        if self.at(kind) {
-            self.advance();
+    fn eat(&mut self, kind: TokenKind) -> Result<bool, CompilerError> {
+        Ok(if self.at(kind)? {
+            self.advance()?;
             true
         } else {
             false
-        }
+        })
     }
 
-    fn expect(&mut self, kind: TokenKind) {
-        if self.eat(kind) {
-            return;
+    fn expect(&mut self, kind: TokenKind) -> Result<(), CompilerError> {
+        if self.eat(kind)? {
+            return Ok(());
         }
         // A keyword where a name goes is the name the author meant to
         // write. Saying `expected an identifier` leaves them looking at a
         // word that plainly is one, so say which word and why — and take it,
         // so recovery keeps the surrounding construct intact.
-        if kind == T::Ident && self.nth(0) != T::Ident && self.nth(0).is_word() {
-            let diagnostic = self.name_keyword_diagnostic();
-            self.diagnostics.push(diagnostic);
-            self.advance();
-            return;
+        if kind == T::Ident && self.nth(0)? != T::Ident && self.nth(0)?.is_word() {
+            let diagnostic = self.name_keyword_diagnostic()?;
+            self.push_diagnostic(diagnostic)?;
+            self.advance()?;
+            return Ok(());
         }
         // Past the nesting bound the parser is no longer reading the program
         // that was written, so every token it expects after that is about its
@@ -170,223 +254,206 @@ impl<'s> Parser<'s> {
         // them asking for a closing paren — which is the amplification the
         // bound exists to prevent, moved from the stack into the output.
         if self.reported_too_deep {
-            return;
+            return Ok(());
         }
-        self.err_here("expected", format!("expected {}", token_name(kind)));
+        self.err_here("expected", format_args!("expected {}", token_name(kind)))?;
+        Ok(())
     }
 
-    fn skip_newlines(&mut self) {
-        while self.at(T::Newline) {
-            self.advance();
+    fn skip_newlines(&mut self) -> Result<(), CompilerError> {
+        while self.at(T::Newline)? {
+            self.advance()?;
         }
+        Ok(())
     }
 
-    fn peek_past_newlines(&self) -> TokenKind {
+    fn peek_past_newlines(&self) -> Result<TokenKind, CompilerError> {
         let mut n = 0;
-        while self.nth(n) == T::Newline {
+        while self.nth(n)? == T::Newline {
             n += 1;
         }
         self.nth(n)
     }
 
     /// Whether the next line continues this one.
-    fn continues_past_newlines(&self) -> bool {
+    fn continues_past_newlines(&self) -> Result<bool, CompilerError> {
         let mut ahead = 0;
-        while self.nth(ahead) == T::Newline {
+        while self.nth(ahead)? == T::Newline {
             ahead += 1;
         }
-        continues_before(self.nth(ahead), self.flush_right_at(ahead))
+        Ok(continues_before(
+            self.nth(ahead)?,
+            self.flush_right_at(ahead)?,
+        ))
     }
 
-    /// The token `ahead` of the cursor ends flush against the next raw token.
-    fn flush_right_at(&self, ahead: usize) -> bool {
-        match self.sig.get(self.pos + ahead) {
-            Some(&i) => self.lexed.tokens.get(i + 1).is_some_and(|t| {
+    fn flush_right_at(&self, ahead: usize) -> Result<bool, CompilerError> {
+        self.meter.work(1)?;
+        let index = self
+            .pos
+            .checked_add(ahead)
+            .ok_or_else(|| self.meter.overflow_error())?;
+        Ok(match self.sig.get(index) {
+            Some(&i) => self.lexed.tokens.get(i + 1).is_some_and(|token| {
                 !matches!(
-                    t.kind,
+                    token.kind,
                     T::Whitespace | T::Newline | T::Comment | T::DocComment | T::Eof
                 )
             }),
             None => false,
-        }
+        })
     }
 
-    fn at_past_newlines(&self, kind: TokenKind) -> bool {
-        self.peek_past_newlines() == kind
+    fn at_past_newlines(&self, kind: TokenKind) -> Result<bool, CompilerError> {
+        Ok(self.peek_past_newlines()? == kind)
     }
 
-    fn cur_span(&self) -> Span {
-        match self.sig.get(self.pos) {
+    fn cur_span(&self) -> Result<Span, CompilerError> {
+        self.meter.work(1)?;
+        Ok(match self.sig.get(self.pos) {
             Some(&i) => self.lexed.tokens[i].span,
             None => {
-                let end = self.source.len() as u32;
+                let end =
+                    u32::try_from(self.source.len()).map_err(|_| self.meter.overflow_error())?;
                 Span::new(end, end)
             }
-        }
+        })
     }
 
-    fn cur_text(&self) -> &'s str {
-        self.cur_span().text(self.source)
+    fn cur_text(&self) -> Result<&'s str, CompilerError> {
+        let text = self.cur_span()?.text(self.source);
+        Ok(text)
     }
 
     /// The current token starts flush against the previous raw token.
-    fn flush_left(&self) -> bool {
-        match self.sig.get(self.pos) {
-            Some(&i) if i > 0 => !matches!(
-                self.lexed.tokens[i - 1].kind,
-                T::Whitespace | T::Newline | T::Comment | T::DocComment
-            ),
-            _ => false,
-        }
+    fn flush_left(&self) -> Result<bool, CompilerError> {
+        self.meter.work(1)?;
+        Ok({
+            match self.sig.get(self.pos) {
+                Some(&i) if i > 0 => !matches!(
+                    self.lexed.tokens[i - 1].kind,
+                    T::Whitespace | T::Newline | T::Comment | T::DocComment
+                ),
+                _ => false,
+            }
+        })
     }
 
-    /// The current token ends flush against the next raw token.
-    fn flush_right(&self) -> bool {
-        match self.sig.get(self.pos) {
-            Some(&i) => self.lexed.tokens.get(i + 1).is_some_and(|t| {
-                !matches!(
-                    t.kind,
-                    T::Whitespace | T::Newline | T::Comment | T::DocComment | T::Eof
-                )
-            }),
-            None => false,
-        }
+    fn flush_right(&self) -> Result<bool, CompilerError> {
+        self.flush_right_at(0)
     }
 
-    // ---- diagnostics ----
-
-    fn err_here(&mut self, code: &'static str, message: impl Into<String>) {
-        // The lexer already said what is wrong with this token. Saying it
-        // again in the grammar's words is two diagnostics for one character,
-        // and the second one is the vaguer of the two.
-        if self.at(T::Error) {
-            return;
+    fn err_here(
+        &mut self,
+        code: &'static str,
+        message: std::fmt::Arguments<'_>,
+    ) -> Result<(), CompilerError> {
+        if self.at(T::Error)? {
+            return Ok(());
         }
-        let span = self.cur_span();
-        self.diagnostics
-            .push(Diagnostic::error(code, span, message));
+        let diagnostic = self.meter.diagnostic(code, self.cur_span()?, message)?;
+        self.push_diagnostic(diagnostic)
     }
 
-    fn advance_with_error(&mut self, code: &'static str, message: impl Into<String>) -> MarkClosed {
-        self.err_here(code, message);
-        let m = self.open();
-        if !self.at_eof() && !is_closer(self.nth(0)) {
-            self.advance();
+    fn advance_with_error(
+        &mut self,
+        code: &'static str,
+        message: std::fmt::Arguments<'_>,
+    ) -> Result<MarkClosed, CompilerError> {
+        self.err_here(code, message)?;
+        let m = self.open()?;
+        if !self.at_eof()? && !is_closer(self.nth(0)?) {
+            self.advance()?;
         }
         self.close(m, ErrorTree)
     }
 
     /// What a reserved word is reserved *for*, when that is decided.
-    fn decided(text: &str) -> Option<&'static str> {
-        Some(match text {
-            "query" => "`query fn` is memoization the compiler guarantees, decided in ADR-0035",
-            "requires" | "ensures" | "spec" => {
+    fn decided(&self, text: &str) -> Result<Option<&'static str>, CompilerError> {
+        Ok(Some(match text {
+            _ if self.text_is(text, "query")? => {
+                "`query fn` is memoization the compiler guarantees, decided in ADR-0035"
+            }
+            _ if self.text_is(text, "requires")?
+                || self.text_is(text, "ensures")?
+                || self.text_is(text, "spec")? =>
+            {
                 "contracts and ghost code are the verification dial, ADR-0036"
             }
-            "fip" => "`fip` is the inferred allocation badge, ADR-0032",
-            "component" => "a `component` is the foreign boundary, ADR-0026",
-            "shared" => "`Shared<T>` is acyclic-by-type shared state, ADR-0032",
-            "actor" => "actors arrive with `Shared<T>` in v0.3",
-            "extern" => "foreign code is a `component`, not a linked symbol — ADR-0026",
-            _ => return None,
-        })
+            _ if self.text_is(text, "fip")? => "`fip` is the inferred allocation badge, ADR-0032",
+            _ if self.text_is(text, "component")? => {
+                "a `component` is the foreign boundary, ADR-0026"
+            }
+            _ if self.text_is(text, "shared")? => {
+                "`Shared<T>` is acyclic-by-type shared state, ADR-0032"
+            }
+            _ if self.text_is(text, "actor")? => "actors arrive with `Shared<T>` in v0.3",
+            _ if self.text_is(text, "extern")? => {
+                "foreign code is a `component`, not a linked symbol — ADR-0026"
+            }
+            _ => return Ok(None),
+        }))
     }
 
-    fn reserved_error(&mut self) -> MarkClosed {
-        let diagnostic = self.reserved_diagnostic();
-        self.diagnostics.push(diagnostic);
-        let m = self.open();
-        self.advance();
+    fn reserved_error(&mut self) -> Result<MarkClosed, CompilerError> {
+        let diagnostic = self.reserved_diagnostic()?;
+        self.push_diagnostic(diagnostic)?;
+        let m = self.open()?;
+        self.advance()?;
         self.close(m, ErrorTree)
     }
 
-    fn name_keyword_diagnostic(&mut self) -> Diagnostic {
-        if self.nth(0) == T::Reserved {
+    fn name_keyword_diagnostic(&mut self) -> Result<Diagnostic, CompilerError> {
+        if self.nth(0)? == T::Reserved {
             return self.reserved_diagnostic();
         }
-        let text = self.cur_text();
-        Diagnostic::error(
+        let text = self.cur_text()?;
+        self.meter.diagnostic(
             "keyword-name",
-            self.cur_span(),
-            format!("`{text}` is a keyword and cannot be used as a name"),
+            self.cur_span()?,
+            format_args!("`{text}` is a keyword and cannot be used as a name"),
         )
     }
 
-    fn reserved_diagnostic(&mut self) -> Diagnostic {
-        // `opaque` is active syntax, not a word held for a future version.
-        if self.nth(0) == T::Opaque {
+    fn reserved_diagnostic(&mut self) -> Result<Diagnostic, CompilerError> {
+        if self.nth(0)? == T::Opaque {
             return self.name_keyword_diagnostic();
         }
-        let text = self.cur_text();
-        let span = self.cur_span();
+        let text = self.cur_text()?;
+        let span = self.cur_span()?;
         match text {
-            "do" => Diagnostic::error(
-                "no-do-while",
-                span,
-                "Wizzy has no `do while` loop — use `loop` with an internal `break`",
-            ),
-            "where" => Diagnostic::error(
-                "no-where-clause",
-                span,
-                "Wizzy has no `where` clauses — write bounds inline as `T: Ord`; match guards use `if`",
-            ),
-            "defer" => Diagnostic::error(
-                "no-defer",
-                span,
-                "Wizzy has no `defer` — a resource binding is closed automatically when its scope exits",
-            ),
-            "trait" | "impl" => Diagnostic::error(
-                "no-user-traits",
-                span,
-                format!(
-                    "Wizzy has no `{text}` declarations — Eq, Ord, Hash, and Show are derived structurally"
-                ),
-            ),
-            "unsafe" => Diagnostic::error(
-                "no-unsafe",
-                span,
-                "Wizzy has no `unsafe` escape hatch — foreign authority belongs behind a component boundary",
-            ),
-            // A word reserved for a decided feature says which one, and where
-            // the decision is written. "Reserved" alone is a dead end; this is
-            // a pointer at the ADR that will deliver it.
-            _ => Diagnostic::error(
-                "reserved-word",
-                span,
-                match Self::decided(text) {
-                    Some(what) => format!("`{text}` is reserved — {what}"),
-                    None => format!("`{text}` is reserved for a future version of Wizzy"),
-                },
-            ),
-        }
+        _ if self.text_is(text, "do")? => self.meter.diagnostic("no-do-while", span, format_args!("Wizzy has no `do while` loop — use `loop` with an internal `break`")),
+        _ if self.text_is(text, "where")? => self.meter.diagnostic("no-where-clause", span, format_args!("Wizzy has no `where` clauses — write bounds inline as `T: Ord`; match guards use `if`")),
+        _ if self.text_is(text, "defer")? => self.meter.diagnostic("no-defer", span, format_args!("Wizzy has no `defer` — a resource binding is closed automatically when its scope exits")),
+        _ if self.text_is(text, "trait")? || self.text_is(text, "impl")? => self.meter.diagnostic("no-user-traits", span, format_args!("Wizzy has no `{text}` declarations — Eq, Ord, Hash, and Show are derived structurally")),
+        _ if self.text_is(text, "unsafe")? => self.meter.diagnostic("no-unsafe", span, format_args!("Wizzy has no `unsafe` escape hatch — foreign authority belongs behind a component boundary")),
+        _ => match self.decided(text)? {
+            Some(what) => self.meter.diagnostic("reserved-word", span, format_args!("`{text}` is reserved — {what}")),
+            None => self.meter.diagnostic("reserved-word", span, format_args!("`{text}` is reserved for a future version of Wizzy")),
+        },
+    }
     }
 
-    /// Reports one construct as deeper than the compiler will follow.
-    fn too_deep(&mut self) {
+    fn too_deep(&mut self) -> Result<(), CompilerError> {
+        self.meter.work(1)?;
         self.depth_refusals = self.depth_refusals.saturating_add(1);
-        // One breach, one diagnostic. A file that nests too deep breaches the
-        // bound at every level on the way down, and 492 copies of one sentence
-        // is the amplification the bound exists to prevent.
         if self.reported_too_deep {
-            return;
+            return Ok(());
         }
         self.reported_too_deep = true;
-        let span = self.cur_span();
-        self.diagnostics.push(
-            Diagnostic::error(
-                "nesting-limit",
-                span,
-                // No number: the counter includes frames the reader cannot
-                // see — the enclosing block, the statement's own — so any
-                // figure printed here would be one they cannot count to.
-                "this nests deeper than Wizzy reads",
-            )
-            .with_fixit(
-                "give the inner part a name and use the name here",
-                Vec::new(),
-                Applicability::MaybeIncorrect,
-            ),
-        );
+        let mut diagnostic = self.meter.diagnostic(
+            "nesting-limit",
+            self.cur_span()?,
+            format_args!("this nests deeper than Wizzy reads"),
+        )?;
+        self.meter.fixit(
+            &mut diagnostic,
+            &mut 0,
+            format_args!("give the inner part a name and use the name here"),
+            [],
+            Applicability::MaybeIncorrect,
+        )?;
+        self.push_diagnostic(diagnostic)
     }
 
     /// Consumes one construct, brackets matched, leaving the closer that
@@ -396,7 +463,7 @@ impl<'s> Parser<'s> {
     /// and `f(x)` both start with a name — so this stops only where nothing
     /// is about to open. Stopping at the name left `<Int>` behind, and every
     /// enclosing `>` then failed in turn: one refusal became 259 diagnostics.
-    fn skip_balanced(&mut self, angles: bool) {
+    fn skip_balanced(&mut self, angles: bool) -> Result<(), CompilerError> {
         let opens = |kind: TokenKind| {
             matches!(kind, T::LParen | T::LBracket | T::LBrace) || (angles && kind == T::Lt)
         };
@@ -404,477 +471,503 @@ impl<'s> Parser<'s> {
             matches!(kind, T::RParen | T::RBracket | T::RBrace) || (angles && kind == T::Gt)
         };
         let mut open = 0u32;
-        while !self.at_eof() {
-            let kind = self.nth(0);
+        while !self.at_eof()? {
+            let kind = self.nth(0)?;
             if opens(kind) {
                 open += 1;
             } else if closes(kind) {
                 if open == 0 {
-                    return;
+                    return Ok(());
                 }
                 open -= 1;
             }
-            self.advance();
-            if open == 0 && !opens(self.nth(0)) {
-                return;
+            self.advance()?;
+            if open == 0 && !opens(self.nth(0)?) {
+                return Ok(());
             }
         }
+        Ok(())
     }
 
     // ---- module and items ----
 
-    fn module(&mut self) {
-        let m = self.open();
+    fn module(&mut self) -> Result<(), CompilerError> {
+        let m = self.open()?;
         loop {
-            self.skip_newlines();
-            if self.at_eof() {
+            self.skip_newlines()?;
+            if self.at_eof()? {
                 break;
             }
             let before = self.pos;
-            self.item();
-            if !self.at(T::Newline) && !self.at_eof() {
-                self.err_here("expected", "expected a newline after this item");
-                self.sync_to_newline();
+            self.item()?;
+            if !self.at(T::Newline)? && !self.at_eof()? {
+                self.err_here(
+                    "expected",
+                    format_args!("{}", "expected a newline after this item"),
+                )?;
+                self.sync_to_newline()?;
             }
             if self.pos == before {
-                self.advance_with_error("expected-item", "expected an item");
+                self.advance_with_error("expected-item", format_args!("{}", "expected an item"))?;
                 if self.pos == before {
-                    self.advance();
+                    self.advance()?;
                 }
             }
         }
-        self.close(m, Module);
+        self.close(m, Module)?;
+        Ok(())
     }
 
-    fn sync_to_newline(&mut self) {
-        if self.at(T::Newline) || self.at_eof() {
-            return;
+    fn sync_to_newline(&mut self) -> Result<(), CompilerError> {
+        if self.at(T::Newline)? || self.at_eof()? {
+            return Ok(());
         }
-        let m = self.open();
-        while !self.at(T::Newline) && !self.at_eof() {
-            self.advance();
+        let m = self.open()?;
+        while !self.at(T::Newline)? && !self.at_eof()? {
+            self.advance()?;
         }
-        self.close(m, ErrorTree);
+        self.close(m, ErrorTree)?;
+        Ok(())
     }
 
-    fn item(&mut self) {
-        let after_pub = usize::from(self.at(T::Pub));
-        let has_opaque = self.nth(after_pub) == T::Opaque;
-        let kind = self.nth(after_pub + usize::from(has_opaque));
+    fn item(&mut self) -> Result<(), CompilerError> {
+        let after_pub = usize::from(self.at(T::Pub)?);
+        let has_opaque = self.nth(after_pub)? == T::Opaque;
+        let kind = self.nth(after_pub + usize::from(has_opaque))?;
         if has_opaque && !matches!(kind, T::Struct | T::Resource | T::Enum) {
             self.err_here(
                 "opaque-item",
-                "`opaque` seals a `struct`, `enum`, or `resource` representation",
-            );
-            self.sync_to_newline();
-            return;
+                format_args!(
+                    "{}",
+                    "`opaque` seals a `struct`, `enum`, or `resource` representation"
+                ),
+            )?;
+            self.sync_to_newline()?;
+            return Ok(());
         }
         match kind {
-            T::Import => self.import_item(),
-            T::Struct | T::Resource => self.struct_item(),
-            T::Enum => self.enum_item(),
-            T::Fn => self.fn_item(),
-            T::Let => self.const_item(),
-            T::Test => self.test_item(),
-            T::Effect => self.effect_item(),
+            T::Import => self.import_item()?,
+            T::Struct | T::Resource => self.struct_item()?,
+            T::Enum => self.enum_item()?,
+            T::Fn => self.fn_item()?,
+            T::Let => self.const_item()?,
+            T::Test => self.test_item()?,
+            T::Effect => self.effect_item()?,
             // A reserved word where an item goes names a whole construct Wizzy
             // does not have, so the whole construct is what is refused. Taking
             // only the word left `Foo {` to be reported as a missing newline
             // and the closing `}` as a bad item: one refusal, three sentences.
             T::Reserved => {
-                let diagnostic = self.reserved_diagnostic();
-                self.diagnostics.push(diagnostic);
-                let m = self.open();
-                self.advance();
-                while !self.at(T::Newline) && !self.at(T::LBrace) && !self.at_eof() {
-                    self.advance();
+                let diagnostic = self.reserved_diagnostic()?;
+                self.push_diagnostic(diagnostic)?;
+                let m = self.open()?;
+                self.advance()?;
+                while !self.at(T::Newline)? && !self.at(T::LBrace)? && !self.at_eof()? {
+                    self.advance()?;
                 }
-                if self.at(T::LBrace) {
-                    self.skip_balanced(false);
+                if self.at(T::LBrace)? {
+                    self.skip_balanced(false)?;
                 }
-                self.close(m, ErrorTree);
+                self.close(m, ErrorTree)?;
             }
             _ => {
                 self.err_here(
                     "expected-item",
-                    "expected an item: `import`, `struct`, `enum`, `fn`, `let`, or `test`",
-                );
-                self.sync_to_newline();
+                    format_args!(
+                        "{}",
+                        "expected an item: `import`, `struct`, `enum`, `fn`, `let`, or `test`"
+                    ),
+                )?;
+                self.sync_to_newline()?;
             }
         }
+        Ok(())
     }
 
-    fn import_item(&mut self) {
-        let m = self.open();
-        self.expect(T::Import);
-        self.expect(T::Ident);
-        while self.at(T::Dot) {
-            self.advance();
-            self.expect(T::Ident);
+    fn import_item(&mut self) -> Result<(), CompilerError> {
+        let m = self.open()?;
+        self.expect(T::Import)?;
+        self.expect(T::Ident)?;
+        while self.at(T::Dot)? {
+            self.advance()?;
+            self.expect(T::Ident)?;
         }
-        if self.at(T::As) {
-            let binding = self.open();
-            self.advance();
-            self.expect(T::Ident);
-            self.close(binding, ImportBinding);
+        if self.at(T::As)? {
+            let binding = self.open()?;
+            self.advance()?;
+            self.expect(T::Ident)?;
+            self.close(binding, ImportBinding)?;
         }
-        self.close(m, ImportItem);
+        self.close(m, ImportItem)?;
+        Ok(())
     }
 
-    fn struct_item(&mut self) {
-        let m = self.open();
-        self.eat(T::Pub);
-        self.eat(T::Opaque);
-        if !self.eat(T::Resource) {
-            self.expect(T::Struct);
+    fn struct_item(&mut self) -> Result<(), CompilerError> {
+        let m = self.open()?;
+        self.eat(T::Pub)?;
+        self.eat(T::Opaque)?;
+        if !self.eat(T::Resource)? {
+            self.expect(T::Struct)?;
         }
-        self.expect(T::Ident);
-        if self.at(T::Lt) {
-            self.generic_params();
+        self.expect(T::Ident)?;
+        if self.at(T::Lt)? {
+            self.generic_params()?;
         }
-        self.expect(T::LBrace);
+        self.expect(T::LBrace)?;
         loop {
-            while self.at(T::Newline) || self.at(T::Comma) {
-                self.advance();
+            while self.at(T::Newline)? || self.at(T::Comma)? {
+                self.advance()?;
             }
-            if self.at(T::RBrace) || self.at_eof() {
+            if self.at(T::RBrace)? || self.at_eof()? {
                 break;
             }
-            let f = self.open();
-            self.expect(T::Ident);
-            self.expect(T::Colon);
-            self.type_ref();
-            self.close(f, FieldDef);
-            if !self.at(T::Newline) && !self.at(T::Comma) && !self.at(T::RBrace) {
-                self.err_here("expected", "expected a newline or `,` between fields");
-                self.sync_to_newline();
+            let f = self.open()?;
+            self.expect(T::Ident)?;
+            self.expect(T::Colon)?;
+            self.type_ref()?;
+            self.close(f, FieldDef)?;
+            if !self.at(T::Newline)? && !self.at(T::Comma)? && !self.at(T::RBrace)? {
+                self.err_here(
+                    "expected",
+                    format_args!("{}", "expected a newline or `,` between fields"),
+                )?;
+                self.sync_to_newline()?;
             }
         }
-        self.expect(T::RBrace);
-        self.close(m, StructItem);
+        self.expect(T::RBrace)?;
+        self.close(m, StructItem)?;
+        Ok(())
     }
 
-    fn enum_item(&mut self) {
-        let m = self.open();
-        self.eat(T::Pub);
-        self.eat(T::Opaque);
-        self.expect(T::Enum);
-        self.expect(T::Ident);
-        if self.at(T::Lt) {
-            self.generic_params();
+    fn enum_item(&mut self) -> Result<(), CompilerError> {
+        let m = self.open()?;
+        self.eat(T::Pub)?;
+        self.eat(T::Opaque)?;
+        self.expect(T::Enum)?;
+        self.expect(T::Ident)?;
+        if self.at(T::Lt)? {
+            self.generic_params()?;
         }
-        self.expect(T::LBrace);
+        self.expect(T::LBrace)?;
         loop {
-            while self.at(T::Newline) || self.at(T::Comma) {
-                self.advance();
+            while self.at(T::Newline)? || self.at(T::Comma)? {
+                self.advance()?;
             }
-            if self.at(T::RBrace) || self.at_eof() {
+            if self.at(T::RBrace)? || self.at_eof()? {
                 break;
             }
-            let v = self.open();
-            self.expect(T::Ident);
-            if self.at(T::LParen) {
-                self.advance();
-                let saved = self.set_nl(false);
+            let v = self.open()?;
+            self.expect(T::Ident)?;
+            if self.at(T::LParen)? {
+                self.advance()?;
+                let saved = self.set_nl(false)?;
                 loop {
-                    self.skip_newlines();
-                    if self.at(T::RParen) || self.at_eof() {
+                    self.skip_newlines()?;
+                    if self.at(T::RParen)? || self.at_eof()? {
                         break;
                     }
-                    self.type_ref();
-                    self.skip_newlines();
-                    if !self.eat(T::Comma) {
+                    self.type_ref()?;
+                    self.skip_newlines()?;
+                    if !self.eat(T::Comma)? {
                         break;
                     }
                 }
-                self.expect(T::RParen);
-                self.restore_nl(saved);
+                self.expect(T::RParen)?;
+                self.restore_nl(saved)?;
             }
-            self.close(v, VariantDef);
-            if !self.at(T::Newline) && !self.at(T::Comma) && !self.at(T::RBrace) {
-                self.err_here("expected", "expected a newline or `,` between variants");
-                self.sync_to_newline();
+            self.close(v, VariantDef)?;
+            if !self.at(T::Newline)? && !self.at(T::Comma)? && !self.at(T::RBrace)? {
+                self.err_here(
+                    "expected",
+                    format_args!("{}", "expected a newline or `,` between variants"),
+                )?;
+                self.sync_to_newline()?;
             }
         }
-        self.expect(T::RBrace);
-        self.close(m, EnumItem);
+        self.expect(T::RBrace)?;
+        self.close(m, EnumItem)?;
+        Ok(())
     }
 
-    fn fn_item(&mut self) {
-        let m = self.open();
-        self.eat(T::Pub);
-        self.expect(T::Fn);
-        self.expect(T::Ident);
-        if self.at(T::Lt) {
-            self.generic_params();
+    fn fn_item(&mut self) -> Result<(), CompilerError> {
+        let m = self.open()?;
+        self.eat(T::Pub)?;
+        self.expect(T::Fn)?;
+        self.expect(T::Ident)?;
+        if self.at(T::Lt)? {
+            self.generic_params()?;
         }
-        self.param_list();
-        if self.at_past_newlines(T::Arrow) {
-            self.skip_newlines();
-            self.advance();
-            self.type_ref();
+        self.param_list()?;
+        if self.at_past_newlines(T::Arrow)? {
+            self.skip_newlines()?;
+            self.advance()?;
+            self.type_ref()?;
         }
-        if self.at_past_newlines(T::Uses) {
-            self.skip_newlines();
-            self.uses_clause();
+        if self.at_past_newlines(T::Uses)? {
+            self.skip_newlines()?;
+            self.uses_clause()?;
         }
-        if self.at_past_newlines(T::LBrace) {
-            self.skip_newlines();
+        if self.at_past_newlines(T::LBrace)? {
+            self.skip_newlines()?;
         }
-        self.block();
-        self.close(m, FnItem);
+        self.block()?;
+        self.close(m, FnItem)?;
+        Ok(())
     }
 
-    fn generic_params(&mut self) {
-        let m = self.open();
-        self.expect(T::Lt);
+    fn generic_params(&mut self) -> Result<(), CompilerError> {
+        let m = self.open()?;
+        self.expect(T::Lt)?;
         // Newlines inside the brackets are layout, not statement ends: the
         // formatter breaks a long parameter list across lines, and what it
         // writes has to be readable back.
-        let saved = self.set_nl(false);
+        let saved = self.set_nl(false)?;
         loop {
-            self.skip_newlines();
-            let p = self.open();
-            self.expect(T::Ident);
-            if self.eat(T::Colon) {
+            self.skip_newlines()?;
+            let p = self.open()?;
+            self.expect(T::Ident)?;
+            if self.eat(T::Colon)? {
                 loop {
-                    self.expect(T::Ident);
-                    if !self.eat(T::Plus) {
+                    self.expect(T::Ident)?;
+                    if !self.eat(T::Plus)? {
                         break;
                     }
                 }
             }
-            self.close(p, GenericParam);
-            if !self.eat(T::Comma) {
+            self.close(p, GenericParam)?;
+            if !self.eat(T::Comma)? {
                 break;
             }
-            self.skip_newlines();
-            if self.at(T::Gt) {
+            self.skip_newlines()?;
+            if self.at(T::Gt)? {
                 break;
             }
         }
-        self.skip_newlines();
-        self.expect(T::Gt);
-        self.restore_nl(saved);
-        self.close(m, GenericParamList);
+        self.skip_newlines()?;
+        self.expect(T::Gt)?;
+        self.restore_nl(saved)?;
+        self.close(m, GenericParamList)?;
+        Ok(())
     }
 
-    fn param_list(&mut self) {
-        let m = self.open();
-        self.expect(T::LParen);
-        let saved = self.set_nl(false);
+    fn param_list(&mut self) -> Result<(), CompilerError> {
+        let m = self.open()?;
+        self.expect(T::LParen)?;
+        let saved = self.set_nl(false)?;
         loop {
-            self.skip_newlines();
-            if self.at(T::RParen) || self.at_eof() {
+            self.skip_newlines()?;
+            if self.at(T::RParen)? || self.at_eof()? {
                 break;
             }
-            let p = self.open();
-            self.pattern();
-            self.expect(T::Colon);
-            self.eat(T::Inout);
-            self.type_ref();
-            if self.eat(T::Eq) {
-                self.skip_newlines();
-                self.expr(0);
+            let p = self.open()?;
+            self.pattern()?;
+            self.expect(T::Colon)?;
+            self.eat(T::Inout)?;
+            self.type_ref()?;
+            if self.eat(T::Eq)? {
+                self.skip_newlines()?;
+                self.expr(0)?;
             }
-            self.close(p, Param);
-            self.skip_newlines();
-            if !self.eat(T::Comma) {
+            self.close(p, Param)?;
+            self.skip_newlines()?;
+            if !self.eat(T::Comma)? {
                 break;
             }
         }
-        self.expect(T::RParen);
-        self.restore_nl(saved);
-        self.close(m, ParamList);
+        self.expect(T::RParen)?;
+        self.restore_nl(saved)?;
+        self.close(m, ParamList)?;
+        Ok(())
     }
 
-    fn uses_clause(&mut self) {
-        let m = self.open();
-        self.expect(T::Uses);
+    fn uses_clause(&mut self) -> Result<(), CompilerError> {
+        let m = self.open()?;
+        self.expect(T::Uses)?;
         loop {
-            self.effect_path();
-            if !self.eat(T::Comma) {
+            self.effect_path()?;
+            if !self.eat(T::Comma)? {
                 break;
             }
-            self.skip_newlines();
+            self.skip_newlines()?;
         }
-        self.close(m, UsesClause);
+        self.close(m, UsesClause)?;
+        Ok(())
     }
 
-    fn effect_path(&mut self) {
-        let e = self.open();
-        self.expect(T::Ident);
-        while self.at(T::Dot) {
-            self.advance();
-            self.expect(T::Ident);
+    fn effect_path(&mut self) -> Result<(), CompilerError> {
+        let e = self.open()?;
+        self.expect(T::Ident)?;
+        while self.at(T::Dot)? {
+            self.advance()?;
+            self.expect(T::Ident)?;
         }
-        self.close(e, EffectPath);
+        self.close(e, EffectPath)?;
+        Ok(())
     }
 
     /// `effect ai` — a module declaring an effect its primitives carry. The
     /// compiler has no built-in effect list (docs/design/effects.md).
-    fn effect_item(&mut self) {
-        let m = self.open();
-        self.eat(T::Pub);
-        self.expect(T::Effect);
-        self.effect_path();
-        self.close(m, EffectItem);
+    fn effect_item(&mut self) -> Result<(), CompilerError> {
+        let m = self.open()?;
+        self.eat(T::Pub)?;
+        self.expect(T::Effect)?;
+        self.effect_path()?;
+        self.close(m, EffectItem)?;
+        Ok(())
     }
 
     /// The effect row of a function *type*. A bare row is one effect; more than
     /// one is parenthesised, because a bare comma here cannot be told from the
     /// comma between two parameters.
-    fn type_uses_row(&mut self) {
-        let m = self.open();
-        self.expect(T::Uses);
-        if self.eat(T::LParen) {
-            let saved = self.set_nl(false);
+    fn type_uses_row(&mut self) -> Result<(), CompilerError> {
+        let m = self.open()?;
+        self.expect(T::Uses)?;
+        if self.eat(T::LParen)? {
+            let saved = self.set_nl(false)?;
             loop {
-                self.skip_newlines();
-                if self.at(T::RParen) || self.at_eof() {
+                self.skip_newlines()?;
+                if self.at(T::RParen)? || self.at_eof()? {
                     break;
                 }
-                self.effect_path();
-                self.skip_newlines();
-                if !self.eat(T::Comma) {
+                self.effect_path()?;
+                self.skip_newlines()?;
+                if !self.eat(T::Comma)? {
                     break;
                 }
             }
-            self.expect(T::RParen);
-            self.restore_nl(saved);
+            self.expect(T::RParen)?;
+            self.restore_nl(saved)?;
         } else {
-            self.effect_path();
+            self.effect_path()?;
         }
-        self.close(m, UsesClause);
+        self.close(m, UsesClause)?;
+        Ok(())
     }
 
-    fn const_item(&mut self) {
-        let m = self.open();
-        self.eat(T::Pub);
-        self.expect(T::Let);
-        self.expect(T::Ident);
-        if self.eat(T::Colon) {
-            self.type_ref();
+    fn const_item(&mut self) -> Result<(), CompilerError> {
+        let m = self.open()?;
+        self.eat(T::Pub)?;
+        self.expect(T::Let)?;
+        self.expect(T::Ident)?;
+        if self.eat(T::Colon)? {
+            self.type_ref()?;
         }
-        self.expect(T::Eq);
-        self.skip_newlines();
-        self.expr(0);
-        self.close(m, ConstItem);
+        self.expect(T::Eq)?;
+        self.skip_newlines()?;
+        self.expr(0)?;
+        self.close(m, ConstItem)?;
+        Ok(())
     }
 
-    fn test_item(&mut self) {
-        let m = self.open();
-        self.expect(T::Test);
-        if self.at(T::StringOpen) {
-            self.string_expr();
+    fn test_item(&mut self) -> Result<(), CompilerError> {
+        let m = self.open()?;
+        self.expect(T::Test)?;
+        if self.at(T::StringOpen)? {
+            self.string_expr()?;
         } else {
-            self.err_here("expected", "expected a test name string");
+            self.err_here(
+                "expected",
+                format_args!("{}", "expected a test name string"),
+            )?;
         }
-        if self.at_past_newlines(T::LBrace) {
-            self.skip_newlines();
+        if self.at_past_newlines(T::LBrace)? {
+            self.skip_newlines()?;
         }
-        self.block();
-        self.close(m, TestItem);
+        self.block()?;
+        self.close(m, TestItem)?;
+        Ok(())
     }
 
-    fn block(&mut self) -> MarkClosed {
+    fn block(&mut self) -> Result<MarkClosed, CompilerError> {
         self.parse_rule(driver::Rule::Block)
     }
 
-    fn sync_stmt(&mut self) {
-        if self.at(T::Newline) || self.at(T::RBrace) || self.at_eof() {
-            return;
+    fn sync_stmt(&mut self) -> Result<(), CompilerError> {
+        if self.at(T::Newline)? || self.at(T::RBrace)? || self.at_eof()? {
+            return Ok(());
         }
-        let m = self.open();
-        while !self.at(T::Newline) && !self.at(T::RBrace) && !self.at_eof() {
-            self.advance();
+        let m = self.open()?;
+        while !self.at(T::Newline)? && !self.at(T::RBrace)? && !self.at_eof()? {
+            self.advance()?;
         }
-        self.close(m, ErrorTree);
+        self.close(m, ErrorTree)?;
+        Ok(())
     }
 
-    fn set_nl(&mut self, significant: bool) -> bool {
-        std::mem::replace(&mut self.nl_significant, significant)
+    fn set_nl(&mut self, significant: bool) -> Result<bool, CompilerError> {
+        self.meter.work(1)?;
+        Ok(std::mem::replace(&mut self.nl_significant, significant))
     }
 
-    fn restore_nl(&mut self, saved: bool) {
+    fn restore_nl(&mut self, saved: bool) -> Result<(), CompilerError> {
+        self.meter.work(1)?;
         self.nl_significant = saved;
+        Ok(())
     }
 
-    fn expr(&mut self, min_bp: u8) -> MarkClosed {
+    fn expr(&mut self, min_bp: u8) -> Result<MarkClosed, CompilerError> {
         self.parse_rule(driver::Rule::Expression(min_bp))
     }
 
-    fn member_name(&mut self) {
-        if self.at(T::Var) {
-            self.advance();
+    fn member_name(&mut self) -> Result<(), CompilerError> {
+        if self.at(T::Var)? {
+            self.advance()?;
         } else {
-            self.expect(T::Ident);
+            self.expect(T::Ident)?;
         }
+        Ok(())
     }
 
-    /// A hole whose contents are not an expression.
-    ///
-    /// The lexer has already read them as code, so the diagnostics under this
-    /// point are about a program the author never wrote. They are replaced by
-    /// one that names the brace, and the cursor skips to the hole's own close
-    /// — which the lexer matched, so nested holes are counted rather than
-    /// escaped from. That keeps the mistake inside the string instead of
-    /// ending the call the string sits in
-    /// ([ADR-0047](../../../../docs/decisions/0047-diagnostics-are-answerable.md)).
-    fn unparsed_hole(&mut self, brace: Span, before: usize) {
-        self.diagnostics.truncate(before);
-        // The lexer cannot close the enclosing string while a hole is open,
-        // so the only `"` this can meet belongs to a string nested inside the
-        // hole, and stopping there would leave the rest of it unread.
+    fn unparsed_hole(&mut self, brace: Span, before: usize) -> Result<(), CompilerError> {
+        self.discard_diagnostics(before)?;
         let mut depth = 0u32;
-        while !self.at_eof() {
-            match self.nth(0) {
+        while !self.at_eof()? {
+            match self.nth(0)? {
                 T::HoleOpen => depth += 1,
                 T::HoleClose if depth == 0 => break,
                 T::HoleClose => depth -= 1,
                 _ => {}
             }
-            self.advance();
+            self.advance()?;
         }
-        // Both braces are text, so both double. Where the lexer never found a
-        // close there is nothing to double, and the opening one is the whole
-        // repair.
-        let mut edits = vec![TextEdit {
-            span: brace,
-            replacement: "{{".into(),
-        }];
-        if self.at(T::HoleClose) {
-            edits.push(TextEdit {
-                span: self.cur_span(),
-                replacement: "}}".into(),
-            });
-        }
-        self.diagnostics.push(
-            Diagnostic::error(
-                "unparsed-hole",
-                brace,
-                "this `{` opens an interpolation hole, and what follows is not an expression",
-            )
-            .with_fixit(
-                "write `{{` and `}}` for literal braces",
-                edits,
-                Applicability::MaybeIncorrect,
+        let opening = (brace, self.meter.copy_text("{{")?);
+        let closing = if self.at(T::HoleClose)? {
+            Some((self.cur_span()?, self.meter.copy_text("}}")?))
+        } else {
+            None
+        };
+        let mut diagnostic = self.meter.diagnostic(
+            "unparsed-hole",
+            brace,
+            format_args!(
+                "this `{{` opens an interpolation hole, and what follows is not an expression"
             ),
-        );
-        // Only a hole whose close was found is claimed as text. Running to the
-        // end of the file means the boundary was never seen, and the lexer's
-        // own complaint about it is the useful one.
-        if self.at(T::HoleClose) {
-            self.unparsed_holes
-                .push(Span::new(brace.start, self.cur_span().start));
+        )?;
+        self.meter.fixit(
+            &mut diagnostic,
+            &mut 0,
+            format_args!("write `{{{{` and `}}}}` for literal braces"),
+            std::iter::once(opening).chain(closing),
+            Applicability::MaybeIncorrect,
+        )?;
+        self.push_diagnostic(diagnostic)?;
+        if self.at(T::HoleClose)? {
+            let span = Span::new(brace.start, self.cur_span()?.start);
+            let required = next_len(self.unparsed_holes.len(), self.meter)?;
+            self.meter.nodes(1)?;
+            self.meter
+                .reserve_vec(&mut self.unparsed_holes, &mut self.hole_capacity, required)?;
+            self.meter.work(1)?;
+            self.unparsed_holes.push(span);
         }
+        Ok(())
     }
 
-    fn string_expr(&mut self) -> MarkClosed {
+    fn string_expr(&mut self) -> Result<MarkClosed, CompilerError> {
         self.parse_rule(driver::Rule::String)
     }
 
-    fn pattern(&mut self) -> MarkClosed {
+    fn pattern(&mut self) -> Result<MarkClosed, CompilerError> {
         self.parse_rule(driver::Rule::Pattern)
     }
 
@@ -883,20 +976,21 @@ impl<'s> Parser<'s> {
     /// A pattern has nothing to subtract from, so a `-` here is the number's
     /// sign. Reading it as anything else is why `match t { -5..=5 => .. }`
     /// used to be a syntax error in a language whose `Int` is signed.
-    fn signed_int_width(&self, n: usize) -> usize {
-        match (self.nth(n), self.nth(n + 1)) {
+    fn signed_int_width(&self, n: usize) -> Result<usize, CompilerError> {
+        Ok(match (self.nth(n)?, self.nth(next_len(n, self.meter)?)?) {
             (T::Int, _) => 1,
             (T::Minus, T::Int) => 2,
             _ => 0,
-        }
+        })
     }
 
-    fn signed_int(&mut self) {
-        self.eat(T::Minus);
-        self.expect(T::Int);
+    fn signed_int(&mut self) -> Result<(), CompilerError> {
+        self.eat(T::Minus)?;
+        self.expect(T::Int)?;
+        Ok(())
     }
 
-    fn type_ref(&mut self) -> MarkClosed {
+    fn type_ref(&mut self) -> Result<MarkClosed, CompilerError> {
         self.parse_rule(driver::Rule::Type)
     }
 
@@ -905,10 +999,11 @@ impl<'s> Parser<'s> {
     /// The speculative read uses the type parser itself, so expression and type
     /// application cannot grow subtly different grammars. Every parser mutation is
     /// restored before the real parse.
-    fn type_application_ahead(&mut self) -> bool {
-        if !self.at(T::Lt) {
-            return false;
+    fn type_application_ahead(&mut self) -> Result<bool, CompilerError> {
+        if !self.at(T::Lt)? {
+            return Ok(false);
         }
+        self.meter.nodes(1)?;
         let pos = self.pos;
         let events = self.events.len();
         let diagnostics = self.diagnostics.len();
@@ -917,22 +1012,23 @@ impl<'s> Parser<'s> {
         let depth_refusals = self.depth_refusals;
         let reported_too_deep = self.reported_too_deep;
 
-        self.type_arg_list();
+        self.type_arg_list()?;
         let valid = self.diagnostics.len() == diagnostics
             && self.depth_refusals == depth_refusals
-            && self.at(T::LParen);
+            && self.at(T::LParen)?;
 
         self.pos = pos;
+        self.meter.work((self.events.len() - events) as u64)?;
         self.events.truncate(events);
-        self.diagnostics.truncate(diagnostics);
+        self.discard_diagnostics(diagnostics)?;
         self.nl_significant = nl_significant;
         self.depth = depth;
         self.depth_refusals = depth_refusals;
         self.reported_too_deep = reported_too_deep;
-        valid
+        Ok(valid)
     }
 
-    fn type_arg_list(&mut self) -> MarkClosed {
+    fn type_arg_list(&mut self) -> Result<MarkClosed, CompilerError> {
         self.parse_rule(driver::Rule::TypeArguments)
     }
 }
@@ -1060,91 +1156,22 @@ fn token_name(kind: TokenKind) -> &'static str {
     }
 }
 
-fn build_tree(lexed: &Lexed, events: &[Event]) -> SyntaxTree {
-    let raw = &lexed.tokens;
-    let mut raw_pos = 0usize;
-    let mut nodes: Vec<Node> = Vec::new();
-    let mut stack: Vec<(NodeKind, Vec<Child>)> = Vec::new();
-
-    let attach_span = |nodes: &Vec<Node>, children: &[Child]| -> Span {
-        let mut start = u32::MAX;
-        let mut end = 0u32;
-        for child in children {
-            let span = match child {
-                Child::Token(t) => {
-                    let token = &raw[*t as usize];
-                    if is_trivia(token.kind) || token.kind == TokenKind::Eof {
-                        continue;
-                    }
-                    token.span
-                }
-                Child::Node(n) => {
-                    let s = nodes[n.0 as usize].span;
-                    if s.is_empty() {
-                        continue;
-                    }
-                    s
-                }
-            };
-            start = start.min(span.start);
-            end = end.max(span.end);
-        }
-        if start == u32::MAX {
-            let at = children
-                .first()
-                .map(|c| match c {
-                    Child::Token(t) => raw[*t as usize].span.start,
-                    Child::Node(n) => nodes[n.0 as usize].span.start,
-                })
-                .unwrap_or(0);
-            Span::new(at, at)
-        } else {
-            Span::new(start, end)
-        }
-    };
-
-    for event in events {
-        match event {
-            Event::Open { kind } => stack.push((*kind, Vec::new())),
-            Event::Advance => {
-                let children = &mut stack.last_mut().expect("open node for advance").1;
-                while is_trivia(raw[raw_pos].kind) {
-                    children.push(Child::Token(raw_pos as u32));
-                    raw_pos += 1;
-                }
-                children.push(Child::Token(raw_pos as u32));
-                raw_pos += 1;
-            }
-            Event::Close => {
-                let (kind, mut children) = stack.pop().expect("open node for close");
-                if stack.is_empty() {
-                    while raw_pos < raw.len() {
-                        children.push(Child::Token(raw_pos as u32));
-                        raw_pos += 1;
-                    }
-                }
-                let span = attach_span(&nodes, &children);
-                let id = NodeId(nodes.len() as u32);
-                nodes.push(Node {
-                    kind,
-                    span,
-                    children,
-                });
-                if let Some(parent) = stack.last_mut() {
-                    parent.1.push(Child::Node(id));
-                }
-            }
-        }
-    }
-
-    let root = NodeId(nodes.len() as u32 - 1);
-    SyntaxTree { nodes, root }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::syntax::lexer::lex;
+    fn lex(source: &str) -> Lexed {
+        crate::syntax::lex(source)
+            .expect("lexer test admitted")
+            .as_ref()
+            .clone()
+    }
+
+    fn parse(source: &str, _lexed: &Lexed) -> Parsed {
+        crate::syntax::parse(source)
+            .expect("parser test admitted")
+            .as_ref()
+            .clone()
+    }
 
     fn parse_ok(source: &str) -> Parsed {
         let lexed = lex(source);

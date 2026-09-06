@@ -1,0 +1,203 @@
+use super::resources::ScopeBindings;
+use super::{BodyCtx, CaptureInfo, CheckResult, LocalInfo};
+use crate::check::transaction::retire::{Retirement, add};
+use crate::check::{
+    ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, Hole, IndexKind,
+    ModuleTables, NameRes, PatRes, StorageRoot, linear,
+};
+use crate::compiler_control::materialize::Budget;
+
+fn record<const N: usize>(budget: &dyn Budget, owned: [&dyn Retirement; N]) -> CheckResult<u64> {
+    budget.work(1)?;
+    let mut work = 1;
+    for value in owned {
+        work = add(budget, work, value.retirement_work_in(budget)?)?;
+    }
+    Ok(work)
+}
+
+macro_rules! fixed {
+    ($($ty:ty),* $(,)?) => {$(
+        impl Retirement for $ty {
+            fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+                record(budget, [])
+            }
+        }
+    )*};
+}
+
+fixed!(
+    NameRes,
+    StorageRoot,
+    CallTarget,
+    ArgSource,
+    IndexKind,
+    CaptureSource
+);
+
+impl Retirement for LocalInfo {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        record(budget, [&self.ty])
+    }
+}
+
+impl Retirement for CaptureInfo {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        record(budget, [&self.name, &self.ty])
+    }
+}
+
+impl Retirement for ScopeBindings {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        record(budget, [&self.entries])
+    }
+}
+
+impl Retirement for BodyCtx {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        record(
+            budget,
+            [
+                &self.ret,
+                &self.locals,
+                &self.scopes,
+                &self.captures,
+                &self.cells,
+                &self.capture_cells,
+            ],
+        )
+    }
+}
+
+impl Retirement for Hole {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        record(budget, [&self.ty])
+    }
+}
+
+impl Retirement for Binding {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        record(budget, [&self.name, &self.ty])
+    }
+}
+
+impl Retirement for CallRes {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        record(budget, [&self.args])
+    }
+}
+
+impl Retirement for PatRes {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        match self {
+            Self::Binding(_) | Self::Variant { .. } => record(budget, []),
+            Self::Struct { fields, .. } => record(budget, [fields]),
+        }
+    }
+}
+
+impl Retirement for BodyInfo {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        record(budget, [&self.slot_tys, &self.param_bounds, &self.cells])
+    }
+}
+
+impl Retirement for ClosureInfo {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        record(budget, [&self.captures, &self.capture_cells])
+    }
+}
+
+impl Retirement for linear::Drop {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        record(budget, [&self.moved, &self.ty])
+    }
+}
+
+impl Retirement for ModuleTables {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        let Self {
+            diagnostics,
+            name_res,
+            storage_roots,
+            call_res,
+            call_type_args,
+            field_res,
+            index_kind,
+            pat_res,
+            iter_slots,
+            bodies,
+            closures,
+            opt_flatten,
+            float_exprs,
+            linear_exprs,
+            linear_temps,
+            linear_pats,
+            drops,
+            unwind_drops,
+            pre_call_drops,
+            bindings,
+            holes,
+            expr_tys,
+            pat_tys,
+        } = self;
+        record(
+            budget,
+            [
+                diagnostics,
+                name_res,
+                storage_roots,
+                call_res,
+                call_type_args,
+                field_res,
+                index_kind,
+                pat_res,
+                iter_slots,
+                bodies,
+                closures,
+                opt_flatten,
+                float_exprs,
+                linear_exprs,
+                linear_temps,
+                linear_pats,
+                drops,
+                unwind_drops,
+                pre_call_drops,
+                bindings,
+                holes,
+                expr_tys,
+                pat_tys,
+            ],
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check::types::Ty;
+    use crate::compiler_control::{CompilerControl, CompilerProfile};
+    use crate::span::Span;
+
+    #[test]
+    fn table_retirement_counts_owned_payloads_without_scanning_text() {
+        let control = CompilerControl::new(CompilerProfile::default());
+        let mut tables = ModuleTables::default();
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 24);
+        tables.bindings.push(Binding {
+            name: "ordinary name".into(),
+            ty: Ty::Int,
+            decl: Span::new(0, 1),
+            visible_from: 0,
+            over: Span::new(0, 1),
+            assignable: false,
+            is_param: false,
+        });
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 27);
+        tables.bindings[0].name = "a different ordinary name".into();
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 27);
+        tables.bindings[0].ty = Ty::List(Box::new(Ty::Bool));
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 29);
+        assert_eq!(tables.bindings[0].name, "a different ordinary name");
+    }
+}

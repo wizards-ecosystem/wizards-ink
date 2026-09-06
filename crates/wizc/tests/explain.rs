@@ -144,11 +144,11 @@ fn nothing_these_programs_report_is_left_unexplained() {
 
 /// Every diagnostic one program draws, lexical and syntactic ones included.
 fn codes(source: &str) -> Vec<&'static str> {
-    use wizc::syntax::{lexer, parser};
-    let lexed = lexer::lex(source);
-    let parsed = parser::parse(source, &lexed);
-    let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
-    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    use wizc::syntax;
+    let lexed = syntax::lex(source).unwrap();
+    let parsed = syntax::parse(source).unwrap();
+    let lowered = wizc::lower::lower(source).unwrap();
+    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
     lexed
         .diagnostics
         .iter()

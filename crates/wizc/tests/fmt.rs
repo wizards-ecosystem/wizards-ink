@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use wizc::fmt;
 use wizc::syntax::tree::{Child, NodeId};
-use wizc::syntax::{lexer, parser};
+use wizc::syntax::{self, lexer};
 
 fn corpus(dir: &str) -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -24,8 +24,8 @@ fn corpus(dir: &str) -> Vec<PathBuf> {
 /// The syntax tree as a flat preorder shape: node kinds plus the text of every
 /// significant token. Two programs with the same shape are the same program.
 fn shape(source: &str) -> Vec<String> {
-    let lexed = lexer::lex(source);
-    let parsed = parser::parse(source, &lexed);
+    let lexed = syntax::lex(source).unwrap();
+    let parsed = syntax::parse(source).unwrap();
     let mut out = Vec::new();
     walk(&parsed.tree, &lexed, source, parsed.tree.root, &mut out);
     out
@@ -154,7 +154,7 @@ fn is_type(kind: wizc::syntax::kind::NodeKind) -> bool {
 }
 
 fn comments(source: &str) -> Vec<String> {
-    let lexed = lexer::lex(source);
+    let lexed = syntax::lex(source).unwrap();
     lexed
         .tokens
         .iter()
@@ -228,8 +228,10 @@ fn layout_noise_is_erased() {
                 }
             })
             .collect();
-        let Ok(formatted) = fmt::format(&noisy) else {
-            continue; // re-indentation can break line-continuation syntax
+        let formatted = match fmt::format(&noisy) {
+            Ok(formatted) => formatted,
+            Err(fmt::FormatError::Diagnostics(_)) => continue,
+            Err(fmt::FormatError::Compiler(error)) => panic!("{error}"),
         };
         assert_eq!(
             formatted,
@@ -477,11 +479,12 @@ fn deep_expressions_do_not_overflow() {
         include_str!("fixtures/embedded/templates/fmt/deep_expressions_do_not_overflow-01.wzi"),
         long = long
     ));
-    let codes: Vec<&str> = refused
-        .expect_err("a chain past the bound is refused")
-        .iter()
-        .map(|d| d.code)
-        .collect();
+    let fmt::FormatError::Diagnostics(diagnostics) =
+        refused.expect_err("a chain past the bound is refused")
+    else {
+        panic!("expected semantic diagnostics");
+    };
+    let codes: Vec<&str> = diagnostics.iter().map(|d| d.code).collect();
     assert!(codes.contains(&"nesting-limit"), "{codes:?}");
 
     // One a person might actually write still formats, on an ordinary stack.

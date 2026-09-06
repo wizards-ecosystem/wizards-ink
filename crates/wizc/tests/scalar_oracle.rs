@@ -71,17 +71,16 @@ fn source(vectors: &Vectors) -> String {
 }
 
 fn checked(source: &str) -> (Vec<project::ModuleData>, wizc::check::Checked) {
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_owned(),
-    )]);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+    ])
+    .unwrap();
     assert!(
         modules
             .iter()
             .all(|module| module.syntax_diagnostics().is_empty())
     );
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     for tables in checked.module_tables() {
         assert!(tables.diagnostics.is_empty(), "{:?}", tables.diagnostics);
     }

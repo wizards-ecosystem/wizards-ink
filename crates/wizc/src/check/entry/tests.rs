@@ -1,0 +1,189 @@
+use super::*;
+use crate::ast;
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+
+fn control(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn world_with_main(count: u32) -> (World, ModuleId) {
+    let mut module = ast::Module::default();
+    for index in 0..count {
+        module.items.push(ast::Item::Fn(ast::FnDef {
+            site: ast::ItemId::Item(index),
+            docs: String::new(),
+            name: ast::Name {
+                text: "main".into(),
+                span: Span::new(index, index + 1),
+            },
+            generics: Vec::new(),
+            params: Vec::new(),
+            ret: None,
+            uses: None,
+            sig_end: 0,
+            body: ast::ExprId(index),
+            is_pub: false,
+            span: Span::new(index, index + 1),
+        }));
+    }
+    let mut world = World::new();
+    let id = world.register_module("app", &module, &mut Vec::new());
+    (world, id)
+}
+
+#[test]
+fn missing_and_ambient_main_have_exact_controlled_admission() {
+    let (world, entry) = world_with_main(0);
+    let mut table = ModuleTables::default();
+    let storage = TableStorage::default();
+    let exact = control(8, 0);
+    assert!(
+        validate(&exact, &world, entry, &mut table, &storage)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        exact.usage(),
+        CompilerUsage {
+            work: 8,
+            ..CompilerUsage::default()
+        }
+    );
+    let stopped = control(7, 0);
+    assert!(matches!(
+        validate(&stopped, &world, entry, &mut table, &storage),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    let (world, entry) = world_with_main(1);
+    let exact = control(13, 64);
+    let main = validate(&exact, &world, entry, &mut table, &storage)
+        .unwrap()
+        .unwrap();
+    assert_eq!(main.function, super::super::types::FnId(0));
+    assert!(matches!(main.abi, MainAbi::Ambient));
+    assert_eq!(
+        exact.usage(),
+        CompilerUsage {
+            work: 13,
+            storage: 64,
+            ..CompilerUsage::default()
+        }
+    );
+    for (work, bytes) in [(12, 64), (13, 63)] {
+        let stopped = control(work, bytes);
+        let error = validate(&stopped, &world, entry, &mut table, &storage).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(stopped.try_publish(), Err(error));
+    }
+    assert!(table.diagnostics.is_empty());
+}
+
+#[test]
+fn caps_abi_uses_nominal_identity_and_by_value_admission() {
+    let (mut world, entry) = world_with_main(1);
+    world.fns[0].params.push(super::super::world::ParamSig {
+        label: None,
+        pattern: ast::PatId(0),
+        inout: false,
+        ty: Ty::Struct(world.caps, Vec::new()),
+        default: None,
+        span: Span::new(0, 0),
+        nonescaping: false,
+    });
+    let exact = control(15, 64);
+    let mut table = ModuleTables::default();
+    let storage = TableStorage::default();
+    let main = validate(&exact, &world, entry, &mut table, &storage)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(main.abi, MainAbi::RootCaps));
+    assert_eq!(
+        exact.usage(),
+        CompilerUsage {
+            work: 15,
+            storage: 64,
+            ..CompilerUsage::default()
+        }
+    );
+    for (inout, default, ty) in [
+        (true, None, Ty::Struct(world.caps, Vec::new())),
+        (
+            false,
+            Some(ast::ExprId(0)),
+            Ty::Struct(world.caps, Vec::new()),
+        ),
+        (false, None, Ty::Struct(world.range, Vec::new())),
+    ] {
+        world.fns[0].params[0].inout = inout;
+        world.fns[0].params[0].default = default;
+        world.fns[0].params[0].ty = ty;
+        let request = CompilerControl::new(Default::default());
+        let mut table = ModuleTables::default();
+        assert!(
+            validate(
+                &request,
+                &world,
+                entry,
+                &mut table,
+                &TableStorage::default()
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(table.diagnostics.len(), 1);
+        assert_eq!(table.diagnostics[0].code, "main-signature");
+    }
+}
+
+#[test]
+fn diagnostic_refusal_and_cancellation_never_append_a_partial_entry_error() {
+    let (world, entry) = world_with_main(2);
+    let stopped = CompilerControl::new(
+        CompilerLimits {
+            diagnostics: 0,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let mut table = ModuleTables::default();
+    let storage = TableStorage::default();
+    assert!(matches!(
+        validate(&stopped, &world, entry, &mut table, &storage),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert!(table.diagnostics.is_empty());
+    let fresh = CompilerControl::new(Default::default());
+    assert!(
+        validate(&fresh, &world, entry, &mut table, &storage)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(table.diagnostics[0].span, Span::new(1, 2));
+    assert_eq!(
+        table.diagnostics[0].message,
+        "`main` is the entry point, so a program has exactly one"
+    );
+    let stopped = CompilerControl::new(Default::default());
+    assert!(stopped.cancel_handle().cancel());
+    let mut clean = ModuleTables::default();
+    assert_eq!(
+        invalid(&stopped, 8, 1, &mut clean, &TableStorage::default()),
+        Err(CompilerError::Cancelled)
+    );
+    assert!(clean.diagnostics.is_empty());
+    let fresh = CompilerControl::new(Default::default());
+    invalid(&fresh, 8, 1, &mut clean, &TableStorage::default()).unwrap();
+    assert_eq!(
+        clean.diagnostics[0].message,
+        "entry module index 8 is out of range for 1 loaded module"
+    );
+}

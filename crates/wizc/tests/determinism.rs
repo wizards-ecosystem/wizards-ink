@@ -23,11 +23,13 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 fn run_with(source: &str, seed: u64) -> String {
     let source = source.to_string();
     std::thread::spawn(move || {
-        let modules =
-            project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
         let syntax = modules[0].syntax_diagnostics();
         assert!(syntax.is_empty(), "{syntax:?}");
-        let checked = project::check_modules(&modules, 0);
+        let checked = project::check_modules(&modules, 0).unwrap();
         let found: Vec<String> = checked
             .module_tables()
             .iter()
@@ -49,17 +51,17 @@ fn run(source: &str) -> String {
 }
 
 fn codes(source: &str) -> Vec<&'static str> {
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )]);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
     assert!(
         modules[0].syntax_diagnostics().is_empty(),
         "{:?}",
         modules[0].syntax_diagnostics()
     );
     project::check_modules(&modules, 0)
+        .unwrap()
         .module_tables()
         .iter()
         .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
@@ -282,12 +284,11 @@ fn both_backends_observe_the_same_simulated_host_world() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/both_backends_observe_the_same_simulated_host_world-01.wzi"
     );
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )]);
-    let checked = project::check_modules(&modules, 0);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         modules[0].syntax_diagnostics().is_empty(),
         "{:?}",
@@ -347,12 +348,11 @@ fn scripted_host_faults_map_to_guest_results_on_both_backends() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/scripted_host_faults_map_to_guest_results_on_both_backends-01.wzi"
     );
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )]);
-    let checked = project::check_modules(&modules, 0);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         !checked.has_errors(),
         "{:?}",
@@ -403,12 +403,11 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/a_recorded_concurrent_run_replays_decisions_and_effects-01.wzi"
     );
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )]);
-    let checked = project::check_modules(&modules, 0);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         !checked.has_errors(),
         "{:?}",
@@ -442,13 +441,12 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
 #[test]
 fn call_depth_profile_is_part_of_recording_and_replay_admission() {
     let source = include_str!("fixtures/g027/profile_replay.wzi");
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )]);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
     assert!(modules[0].syntax_diagnostics().is_empty());
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
     let units = units(&modules);
     let launch = Launch::unflagged(&checked);
@@ -528,17 +526,16 @@ fn call_depth_profile_is_part_of_recording_and_replay_admission() {
 #[test]
 fn budgeted_children_replay_their_typed_failure_and_quiescent_cleanup() {
     let source = include_str!("fixtures/g027/child_profile_replay.wzi");
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )]);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
     assert!(
         modules
             .iter()
             .all(|module| module.syntax_diagnostics().is_empty())
     );
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
     let units = units(&modules);
     let launch = Launch::unflagged(&checked);
@@ -691,7 +688,7 @@ fn the_corpus_runs_the_same_way_twice() {
             continue;
         }
         let modules = project::load_program(&path).expect("load");
-        let checked = project::check_modules(&modules, 0);
+        let checked = project::check_modules(&modules, 0).unwrap();
         if checked.main_fn().is_none() {
             continue;
         }

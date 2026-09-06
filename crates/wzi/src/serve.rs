@@ -8,8 +8,9 @@
 use std::io::{BufRead, Write};
 
 use serde_json::{Value, json};
+use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 
-use crate::queries::{ParamRule, ParamType, QUERIES, Service};
+use crate::queries::{ParamRule, ParamType, QUERIES, QueryError, Service};
 use crate::wire::{Line, MAX_MESSAGE_BYTES};
 
 pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
@@ -66,9 +67,10 @@ fn run_with_limit(
                 respond(
                     out,
                     &Value::Null,
-                    Err(format!(
-                        "bad request: message exceeds the {message_limit}-byte limit"
-                    )),
+                    Err(
+                        format!("bad request: message exceeds the {message_limit}-byte limit")
+                            .into(),
+                    ),
                 )?;
                 continue;
             }
@@ -79,7 +81,11 @@ fn run_with_limit(
         let request: Value = match serde_json::from_slice(&line) {
             Ok(value) => value,
             Err(error) => {
-                respond(out, &Value::Null, Err(format!("bad request: {error}")))?;
+                respond(
+                    out,
+                    &Value::Null,
+                    Err(format!("bad request: {error}").into()),
+                )?;
                 continue;
             }
         };
@@ -90,12 +96,34 @@ fn run_with_limit(
             return Ok(());
         }
         let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
-        let result = service.call(method, &params);
-        respond(out, &id, result)?;
+        let operation = CompilerRequest::new(CompilerProfile::default());
+        let result =
+            service.call_prepared_with_request(&operation, method, &params, &[], |result| {
+                prepare_response(&operation, &id, result)
+            });
+        match result {
+            Ok(payload) => {
+                writeln!(out, "{payload}")?;
+                out.flush()?;
+            }
+            Err(error) => respond(out, &id, Err(error))?,
+        }
     }
 }
 
-fn respond(out: &mut dyn Write, id: &Value, result: Result<Value, String>) -> std::io::Result<()> {
+fn prepare_response(
+    request: &CompilerRequest,
+    id: &Value,
+    result: Value,
+) -> Result<String, QueryError> {
+    Ok(request.prepare_json(&json!({ "id": id, "ok": true, "result": result }))?)
+}
+
+fn respond(
+    out: &mut dyn Write,
+    id: &Value,
+    result: Result<Value, QueryError>,
+) -> std::io::Result<()> {
     let payload = match result {
         Ok(result) => json!({ "id": id, "ok": true, "result": result }),
         Err(error) => json!({ "id": id, "ok": false, "error": error }),
@@ -109,6 +137,51 @@ pub mod tests {
     use std::io::Cursor;
 
     use serde_json::{Value, json};
+
+    #[test]
+    fn the_complete_response_is_admitted_before_an_edit_publishes() {
+        use crate::queries::{QueryError, Service};
+        use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
+
+        const FILE: &str = "untitled:budget.wzi";
+        const BEFORE: &str = "fn value() -> Int { 1 }\n";
+        const AFTER: &str = "fn value() -> Int { 2 }\n";
+        const RESPONSE: &str = r#"{"id":7,"ok":true,"result":{"ok":true}}"#;
+        for bytes in [RESPONSE.len(), RESPONSE.len() - 1] {
+            let mut service = Service::new();
+            service.open_buffer(FILE, BEFORE.into()).unwrap();
+            let previous_revision = service.session_of(FILE).unwrap().revision(FILE);
+            let limits = CompilerLimits {
+                answer_bytes: bytes as u64,
+                ..CompilerLimits::default()
+            };
+            let request = CompilerRequest::new(limits.validate().unwrap());
+            let result = service.call_prepared_with_request(
+                &request,
+                "edit",
+                &json!({"file": FILE, "source": AFTER}),
+                &[],
+                |result| super::prepare_response(&request, &json!(7), result),
+            );
+            if bytes == RESPONSE.len() {
+                assert_eq!(result.unwrap(), RESPONSE);
+                assert_eq!(service.session_of(FILE).unwrap().source(FILE), Some(AFTER));
+                assert!(!request.cancel_handle().cancel());
+            } else {
+                let error = CompilerError::BudgetExceeded {
+                    accounting_version: 1,
+                    limits,
+                };
+                assert_eq!(result, Err(QueryError::Compiler(error.clone())));
+                assert_eq!(request.try_publish(), Err(error));
+                assert_eq!(service.session_of(FILE).unwrap().source(FILE), Some(BEFORE));
+                assert_eq!(
+                    service.session_of(FILE).unwrap().revision(FILE),
+                    previous_revision
+                );
+            }
+        }
+    }
 
     /// Writes a program to a scratch file and returns its path, so the
     /// frontends can be driven exactly as an editor would drive them.

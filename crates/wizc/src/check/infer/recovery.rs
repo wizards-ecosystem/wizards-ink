@@ -1,10 +1,14 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
+use super::CheckResult;
 use crate::ast::{self, ExprId, ExprKind, PatId};
 use crate::check::types::ModuleId;
 use crate::check::world::World;
+use crate::compiler_control::materialize::{Budget, copy_text, reserve_set, reserve_vec};
 use crate::span::Span;
 
+mod bindings;
+pub(super) use bindings::Bindings;
 #[cfg(test)]
 mod tests;
 
@@ -15,19 +19,52 @@ pub(super) struct Recovered {
 }
 
 pub(super) struct Recovery<'a> {
+    budget: &'a dyn Budget,
     world: &'a World,
     ast: &'a ast::Module,
     module_id: ModuleId,
     inputs: Vec<(ExprId, bool)>,
+    input_capacity: u64,
+}
+
+fn push<T>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> CheckResult<()> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    let required = values
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    reserve_vec(budget, values, capacity, required)?;
+    values.push(value);
+    Ok(())
+}
+
+fn mark(budget: &dyn Budget, count: &mut usize, missing: bool) -> CheckResult<()> {
+    *count = count
+        .checked_add(usize::from(missing))
+        .ok_or_else(|| budget.overflow_error())?;
+    Ok(())
 }
 
 impl<'a> Recovery<'a> {
-    pub(super) fn new(world: &'a World, module_id: ModuleId, ast: &'a ast::Module) -> Self {
+    pub(super) fn new(
+        budget: &'a dyn Budget,
+        world: &'a World,
+        module_id: ModuleId,
+        ast: &'a ast::Module,
+    ) -> Self {
         Self {
+            budget,
             world,
             ast,
             module_id,
             inputs: Vec::new(),
+            input_capacity: 0,
         }
     }
 
@@ -36,63 +73,28 @@ impl<'a> Recovery<'a> {
         expr: ExprId,
         args: &[ast::Arg],
         mut bindings: Bindings,
-    ) -> Recovered {
+    ) -> CheckResult<Recovered> {
+        self.budget.work(1)?;
         let mut uses = HashSet::new();
+        let mut uses_capacity = 0;
         let mut missing = false;
         for arg in args {
-            missing |= self.input_expr(arg.value, &mut bindings, &mut uses);
+            self.budget.work(1)?;
+            missing |= self.input_expr(arg.value, &mut bindings, &mut uses, &mut uses_capacity)?;
         }
-        self.inputs.push((expr, missing));
-        Recovered {
+        push(
+            self.budget,
+            &mut self.inputs,
+            &mut self.input_capacity,
+            (expr, missing),
+        )?;
+        self.budget.nodes(1)?;
+        self.budget.poll()?;
+        Ok(Recovered {
             missing,
             inputs: self.inputs,
             uses,
-        }
-    }
-}
-
-#[derive(Default)]
-pub(super) struct Bindings {
-    active: HashMap<String, Vec<Vec<Span>>>,
-    scopes: Vec<Vec<String>>,
-}
-
-impl Bindings {
-    pub(super) fn push_scope(&mut self) {
-        self.scopes.push(Vec::new());
-    }
-
-    fn pop_scope(&mut self) {
-        for name in self
-            .scopes
-            .pop()
-            .expect("a recovery scope")
-            .into_iter()
-            .rev()
-        {
-            let entries = self.active.get_mut(&name).expect("a recovery binding");
-            entries.pop();
-            if entries.is_empty() {
-                self.active.remove(&name);
-            }
-        }
-    }
-
-    pub(super) fn bind(&mut self, name: String, mut declarations: Vec<Span>) {
-        declarations.sort_unstable_by_key(|span| (span.start, span.end));
-        declarations.dedup();
-        self.active
-            .entry(name.clone())
-            .or_default()
-            .push(declarations);
-        self.scopes.last_mut().expect("a recovery scope").push(name);
-    }
-
-    fn resolve(&self, name: &str) -> Option<&[Span]> {
-        self.active
-            .get(name)
-            .and_then(|entries| entries.last())
-            .map(Vec::as_slice)
+        })
     }
 }
 
@@ -119,33 +121,51 @@ impl Recovery<'_> {
         expr: ExprId,
         bindings: &mut Bindings,
         uses: &mut HashSet<Span>,
-    ) -> bool {
+        uses_capacity: &mut u64,
+    ) -> CheckResult<bool> {
         let ast = self.ast;
-        let mut pending = vec![Step::Expr(expr)];
+        let budget = self.budget;
+        let mut pending = Vec::new();
+        let mut capacity = 0;
+        push(budget, &mut pending, &mut capacity, Step::Expr(expr))?;
         let mut missing = 0usize;
-        while let Some(step) = pending.pop() {
+        while !pending.is_empty() {
+            budget.work(1)?;
+            let step = pending.pop().expect("a pending inference step");
             let expr = match step {
                 Step::Expr(expr) => expr,
                 Step::Scope => {
-                    bindings.push_scope();
+                    bindings.push_scope(budget)?;
                     continue;
                 }
                 Step::ExitScope => {
-                    bindings.pop_scope();
+                    bindings.pop_scope(budget)?;
                     continue;
                 }
                 Step::Bind(pat, role) => {
-                    missing += usize::from(self.recovery_pattern_missing(pat));
-                    self.bind_recovery_pattern(pat, role, bindings);
+                    mark(budget, &mut missing, self.recovery_pattern_missing(pat)?)?;
+                    self.bind_recovery_pattern(pat, role, bindings)?;
                     continue;
                 }
                 Step::MethodArgs(expr, args) => {
-                    pending.push(Step::RecordMethod(expr, missing));
-                    pending.extend(args.iter().rev().map(|arg| Step::Expr(arg.value)));
+                    push(
+                        budget,
+                        &mut pending,
+                        &mut capacity,
+                        Step::RecordMethod(expr, missing),
+                    )?;
+                    for arg in args.iter().rev() {
+                        push(budget, &mut pending, &mut capacity, Step::Expr(arg.value))?;
+                    }
                     continue;
                 }
                 Step::RecordMethod(expr, before) => {
-                    self.inputs.push((expr, missing > before));
+                    push(
+                        budget,
+                        &mut self.inputs,
+                        &mut self.input_capacity,
+                        (expr, missing > before),
+                    )?;
                     continue;
                 }
                 Step::Stmt(stmt) => {
@@ -153,10 +173,16 @@ impl Recovery<'_> {
                         ast::StmtKind::Let {
                             target, ty, value, ..
                         } => {
-                            missing +=
-                                usize::from(ty.is_some_and(|ty| self.recovery_type_missing(ty)));
-                            pending.push(Step::Bind(*target, PatternRole::Let));
-                            pending.push(Step::Expr(*value));
+                            if let Some(ty) = ty {
+                                mark(budget, &mut missing, self.recovery_type_missing(*ty)?)?;
+                            }
+                            push(
+                                budget,
+                                &mut pending,
+                                &mut capacity,
+                                Step::Bind(*target, PatternRole::Let),
+                            )?;
+                            push(budget, &mut pending, &mut capacity, Step::Expr(*value))?;
                         }
                         ast::StmtKind::Loop(ast::LoopKind::Iter {
                             pat,
@@ -164,24 +190,45 @@ impl Recovery<'_> {
                             body,
                             ..
                         }) => {
-                            pending.push(Step::ExitScope);
-                            pending.push(Step::Expr(*body));
-                            pending.push(Step::Bind(*pat, PatternRole::Let));
-                            pending.push(Step::Scope);
-                            pending.push(Step::Expr(*iterable));
+                            push(budget, &mut pending, &mut capacity, Step::ExitScope)?;
+                            push(budget, &mut pending, &mut capacity, Step::Expr(*body))?;
+                            push(
+                                budget,
+                                &mut pending,
+                                &mut capacity,
+                                Step::Bind(*pat, PatternRole::Let),
+                            )?;
+                            push(budget, &mut pending, &mut capacity, Step::Scope)?;
+                            push(budget, &mut pending, &mut capacity, Step::Expr(*iterable))?;
                         }
-                        _ => pending
-                            .extend(stmt.expression_children().into_iter().rev().map(Step::Expr)),
+                        _ => {
+                            for child in stmt.expression_children_in(budget)?.into_iter().rev() {
+                                push(budget, &mut pending, &mut capacity, Step::Expr(child))?;
+                            }
+                        }
                     }
                     continue;
                 }
             };
-            missing += usize::from(ast.cut_short(expr));
+            mark(budget, &mut missing, ast.cut_short_in(budget, expr)?)?;
             match &ast.expr(expr).kind {
-                ExprKind::Missing => missing += 1,
+                ExprKind::Missing => mark(budget, &mut missing, true)?,
                 ExprKind::Name(name) => {
-                    if let Some(declarations) = bindings.resolve(name) {
-                        uses.extend(declarations.iter().copied());
+                    if let Some(declarations) = bindings.resolve(budget, name)? {
+                        for declaration in declarations {
+                            budget.work(1)?;
+                            budget.lookup(8)?;
+                            if !uses.contains(declaration) {
+                                budget.nodes(1)?;
+                                let required = uses
+                                    .len()
+                                    .checked_add(1)
+                                    .ok_or_else(|| budget.overflow_error())?;
+                                reserve_set(budget, uses, uses_capacity, required)?;
+                                budget.lookup(8)?;
+                                uses.insert(*declaration);
+                            }
+                        }
                     }
                 }
                 ExprKind::MethodCall {
@@ -191,156 +238,256 @@ impl Recovery<'_> {
                     ..
                 } => {
                     for &ty in type_args {
-                        missing += usize::from(self.recovery_type_missing(ty));
+                        budget.work(1)?;
+                        mark(budget, &mut missing, self.recovery_type_missing(ty)?)?;
                     }
-                    pending.push(Step::MethodArgs(expr, args));
-                    pending.push(Step::Expr(*base));
+                    push(
+                        budget,
+                        &mut pending,
+                        &mut capacity,
+                        Step::MethodArgs(expr, args),
+                    )?;
+                    push(budget, &mut pending, &mut capacity, Step::Expr(*base))?;
                 }
                 ExprKind::Call { type_args, .. } => {
                     for &ty in type_args {
-                        missing += usize::from(self.recovery_type_missing(ty));
+                        budget.work(1)?;
+                        mark(budget, &mut missing, self.recovery_type_missing(ty)?)?;
                     }
-                    pending.extend(
-                        ast.expression_children(expr)
-                            .into_iter()
-                            .rev()
-                            .map(Step::Expr),
-                    );
+                    for child in ast.expression_children_in(budget, expr)?.into_iter().rev() {
+                        push(budget, &mut pending, &mut capacity, Step::Expr(child))?;
+                    }
                 }
                 ExprKind::Match { scrutinee, arms } => {
                     for arm in arms.iter().rev() {
-                        pending.push(Step::ExitScope);
-                        pending.push(Step::Expr(arm.body));
+                        budget.work(1)?;
+                        push(budget, &mut pending, &mut capacity, Step::ExitScope)?;
+                        push(budget, &mut pending, &mut capacity, Step::Expr(arm.body))?;
                         if let Some(guard) = arm.guard {
-                            pending.push(Step::Expr(guard));
+                            push(budget, &mut pending, &mut capacity, Step::Expr(guard))?;
                         }
-                        pending.push(Step::Bind(arm.pat, PatternRole::Match));
-                        pending.push(Step::Scope);
+                        push(
+                            budget,
+                            &mut pending,
+                            &mut capacity,
+                            Step::Bind(arm.pat, PatternRole::Match),
+                        )?;
+                        push(budget, &mut pending, &mut capacity, Step::Scope)?;
                     }
-                    pending.push(Step::Expr(*scrutinee));
+                    push(budget, &mut pending, &mut capacity, Step::Expr(*scrutinee))?;
                 }
                 ExprKind::Block(block) => {
-                    bindings.push_scope();
-                    pending.push(Step::ExitScope);
+                    bindings.push_scope(budget)?;
+                    push(budget, &mut pending, &mut capacity, Step::ExitScope)?;
                     if let Some(tail) = block.tail {
-                        pending.push(Step::Expr(tail));
+                        push(budget, &mut pending, &mut capacity, Step::Expr(tail))?;
                     }
-                    pending.extend(block.stmts.iter().rev().map(Step::Stmt));
+                    for stmt in block.stmts.iter().rev() {
+                        push(budget, &mut pending, &mut capacity, Step::Stmt(stmt))?;
+                    }
                 }
                 ExprKind::Closure { params, ret, body } => {
-                    missing += usize::from(ret.is_some_and(|ty| self.recovery_type_missing(ty)));
-                    bindings.push_scope();
-                    for param in params {
-                        missing +=
-                            usize::from(param.ty.is_some_and(|ty| self.recovery_type_missing(ty)));
-                        self.bind_recovery_pattern(param.pattern, PatternRole::Let, bindings);
+                    if let Some(ret) = ret {
+                        mark(budget, &mut missing, self.recovery_type_missing(*ret)?)?;
                     }
-                    pending.push(Step::ExitScope);
-                    pending.push(Step::Expr(*body));
+                    bindings.push_scope(budget)?;
+                    for param in params {
+                        budget.work(1)?;
+                        if let Some(ty) = param.ty {
+                            mark(budget, &mut missing, self.recovery_type_missing(ty)?)?;
+                        }
+                        self.bind_recovery_pattern(param.pattern, PatternRole::Let, bindings)?;
+                    }
+                    push(budget, &mut pending, &mut capacity, Step::ExitScope)?;
+                    push(budget, &mut pending, &mut capacity, Step::Expr(*body))?;
                 }
-                _ => pending.extend(
-                    ast.expression_children(expr)
-                        .into_iter()
-                        .rev()
-                        .map(Step::Expr),
-                ),
+                _ => {
+                    for child in ast.expression_children_in(budget, expr)?.into_iter().rev() {
+                        push(budget, &mut pending, &mut capacity, Step::Expr(child))?;
+                    }
+                }
             }
         }
-        missing != 0
+        budget.poll()?;
+        Ok(missing != 0)
     }
 
-    fn bind_recovery_pattern(&self, pat: PatId, role: PatternRole, bindings: &mut Bindings) {
-        let mut pending = vec![(pat, role)];
-        while let Some((pat, role)) = pending.pop() {
+    fn bind_recovery_pattern(
+        &self,
+        pat: PatId,
+        role: PatternRole,
+        bindings: &mut Bindings,
+    ) -> CheckResult<()> {
+        let budget = self.budget;
+        let mut pending = Vec::new();
+        let mut capacity = 0;
+        push(budget, &mut pending, &mut capacity, (pat, role))?;
+        while !pending.is_empty() {
+            budget.work(1)?;
+            let (pat, role) = pending.pop().expect("a pending inference step");
             match &self.ast.pat(pat).kind {
                 ast::PatKind::Wildcard(parts) if !matches!(role, PatternRole::Mark) => {
-                    pending.extend(parts.iter().rev().map(|&pat| (pat, PatternRole::Mark)));
+                    for &pat in parts.iter().rev() {
+                        push(
+                            budget,
+                            &mut pending,
+                            &mut capacity,
+                            (pat, PatternRole::Mark),
+                        )?;
+                    }
                 }
                 ast::PatKind::Tuple(parts) => {
-                    pending.extend(parts.iter().rev().map(|&pat| (pat, role)))
+                    for &pat in parts.iter().rev() {
+                        push(budget, &mut pending, &mut capacity, (pat, role))?;
+                    }
                 }
                 ast::PatKind::Or(parts) => match role {
-                    PatternRole::Let => pending.extend(parts.iter().rev().map(|&pat| (pat, role))),
-                    PatternRole::Match => pending.extend(parts.first().map(|&pat| (pat, role))),
-                    PatternRole::Mark => {}
+                    PatternRole::Let => {
+                        for &pat in parts.iter().rev() {
+                            push(budget, &mut pending, &mut capacity, (pat, role))?;
+                        }
+                    }
+                    PatternRole::Match => {
+                        if let Some(&pat) = parts.first() {
+                            push(budget, &mut pending, &mut capacity, (pat, role))?;
+                        }
+                    }
+                    PatternRole::Mark => (),
                 },
                 ast::PatKind::Path { segments, args } => match args {
-                    Some(args) => pending.extend(args.args.iter().rev().map(|arg| (arg.pat, role))),
+                    Some(args) => {
+                        for arg in args.args.iter().rev() {
+                            push(budget, &mut pending, &mut capacity, (arg.pat, role))?;
+                        }
+                    }
                     None if segments.len() == 1 => {
-                        let name = segments[0].text.clone();
-                        let mut declarations = vec![self.ast.pat(pat).span];
+                        let name = copy_text(budget, &segments[0].text)?;
+                        let mut declarations = Vec::new();
+                        let mut declaration_capacity = 0;
+                        push(
+                            budget,
+                            &mut declarations,
+                            &mut declaration_capacity,
+                            self.ast.pat(pat).span,
+                        )?;
                         if matches!(role, PatternRole::Match)
                             && !self.world.bare_variants(self.module_id, &name).is_empty()
-                            && let Some(outer) = bindings.resolve(&name)
+                            && let Some(outer) = bindings.resolve(budget, &name)?
                         {
-                            declarations.extend_from_slice(outer);
+                            for declaration in outer {
+                                push(
+                                    budget,
+                                    &mut declarations,
+                                    &mut declaration_capacity,
+                                    *declaration,
+                                )?;
+                            }
                         }
-                        bindings.bind(name, declarations);
+                        bindings.bind(budget, name, declarations)?;
                     }
-                    None => {}
+                    None => (),
                 },
                 ast::PatKind::Wildcard(_)
                 | ast::PatKind::Missing
                 | ast::PatKind::LitInt(_)
                 | ast::PatKind::LitBool(_)
                 | ast::PatKind::LitStr(_)
-                | ast::PatKind::Range { .. } => {}
+                | ast::PatKind::Range { .. } => (),
             }
         }
+        budget.poll()
     }
 
-    fn recovery_pattern_missing(&self, pat: PatId) -> bool {
-        let mut pending = vec![pat];
-        while let Some(pat) = pending.pop() {
+    fn recovery_pattern_missing(&self, pat: PatId) -> CheckResult<bool> {
+        let budget = self.budget;
+        let mut pending = Vec::new();
+        let mut capacity = 0;
+        push(budget, &mut pending, &mut capacity, pat)?;
+        while !pending.is_empty() {
+            budget.work(1)?;
+            let pat = pending.pop().expect("a pending inference step");
             match &self.ast.pat(pat).kind {
-                ast::PatKind::Missing => return true,
+                ast::PatKind::Missing => return Ok(true),
                 ast::PatKind::Wildcard(parts)
                 | ast::PatKind::Tuple(parts)
-                | ast::PatKind::Or(parts) => pending.extend(parts),
-                ast::PatKind::Path { args, .. } => pending.extend(
-                    args.iter()
-                        .flat_map(|args| args.args.iter().map(|arg| arg.pat)),
-                ),
+                | ast::PatKind::Or(parts) => {
+                    for &pat in parts {
+                        push(budget, &mut pending, &mut capacity, pat)?;
+                    }
+                }
+                ast::PatKind::Path { args, .. } => {
+                    if let Some(args) = args {
+                        for arg in &args.args {
+                            push(budget, &mut pending, &mut capacity, arg.pat)?;
+                        }
+                    }
+                }
                 ast::PatKind::LitInt(_)
                 | ast::PatKind::LitBool(_)
                 | ast::PatKind::LitStr(_)
-                | ast::PatKind::Range { .. } => {}
+                | ast::PatKind::Range { .. } => (),
             }
         }
-        false
+        budget.poll()?;
+        Ok(false)
     }
 
-    fn recovery_type_missing(&self, ty: ast::TypeId) -> bool {
-        let mut pending = vec![ty];
-        while let Some(ty) = pending.pop() {
+    fn recovery_type_missing(&self, ty: ast::TypeId) -> CheckResult<bool> {
+        let budget = self.budget;
+        let mut pending = Vec::new();
+        let mut capacity = 0;
+        push(budget, &mut pending, &mut capacity, ty)?;
+        while !pending.is_empty() {
+            budget.work(1)?;
+            let ty = pending.pop().expect("a pending inference step");
             match &self.ast.ty(ty).kind {
-                ast::TypeRefKind::Missing => return true,
+                ast::TypeRefKind::Missing => return Ok(true),
                 ast::TypeRefKind::Path { args, .. } | ast::TypeRefKind::Tuple(args) => {
-                    pending.extend(args)
+                    for &ty in args {
+                        push(budget, &mut pending, &mut capacity, ty)?;
+                    }
                 }
-                ast::TypeRefKind::Optional(inner) => pending.push(*inner),
+                ast::TypeRefKind::Optional(inner) => {
+                    push(budget, &mut pending, &mut capacity, *inner)?
+                }
                 ast::TypeRefKind::Fn { params, ret, .. } => {
-                    pending.extend(ret);
-                    pending.extend(params);
+                    if let Some(ret) = ret {
+                        push(budget, &mut pending, &mut capacity, *ret)?;
+                    }
+                    for &ty in params {
+                        push(budget, &mut pending, &mut capacity, ty)?;
+                    }
                 }
             }
         }
-        false
+        budget.poll()?;
+        Ok(false)
     }
 }
 
 pub(super) fn collect_recovery_marks(
+    budget: &dyn Budget,
     ast: &ast::Module,
     expr: ExprId,
     holes: &mut Vec<ExprId>,
+    hole_capacity: &mut u64,
     missing: &mut bool,
-) {
-    let mut pending = vec![expr];
-    while let Some(expr) = pending.pop() {
+) -> CheckResult<()> {
+    let mut pending = Vec::new();
+    let mut capacity = 0;
+    push(budget, &mut pending, &mut capacity, expr)?;
+    while !pending.is_empty() {
+        budget.work(1)?;
+        let expr = pending.pop().expect("a pending inference step");
         match &ast.expr(expr).kind {
-            ExprKind::Hole => holes.push(expr),
+            ExprKind::Hole => push(budget, holes, hole_capacity, expr)?,
             ExprKind::Missing => *missing = true,
-            _ => pending.extend(ast.expression_children(expr).into_iter().rev()),
+            _ => {
+                for child in ast.expression_children_in(budget, expr)?.into_iter().rev() {
+                    push(budget, &mut pending, &mut capacity, child)?;
+                }
+            }
         }
     }
+    budget.poll()
 }

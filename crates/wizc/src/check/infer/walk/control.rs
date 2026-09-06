@@ -7,10 +7,15 @@ impl<'a> Walk<'a> {
         block: ast::Block,
         expected: Option<Ty>,
         over: Span,
-    ) {
-        checker.push_scope(over);
-        self.next(|checker, _| checker.pop_scope());
-        self.statements(block.stmts.into_iter(), block.tail, expected, false);
+    ) -> CheckResult<()> {
+        checker.push_scope(over)?;
+        self.next(|checker, _| {
+            checker.pop_scope()?;
+            Ok(())
+        })?;
+        self.statements(block.stmts.into_iter(), block.tail, expected, false)?;
+
+        Ok(())
     }
 
     fn statements(
@@ -19,116 +24,149 @@ impl<'a> Walk<'a> {
         tail: Option<ExprId>,
         expected: Option<Ty>,
         diverged: bool,
-    ) {
+    ) -> CheckResult<()> {
         if let Some(stmt) = stmts.next() {
             self.next(move |checker, walk| {
-                let ty = walk.take();
-                let diverged = diverged || matches!(checker.u.shallow(&ty), Ty::Never);
-                walk.statements(stmts, tail, expected, diverged);
-            });
-            self.statement(stmt);
+                let ty = walk.take()?;
+                let diverged = diverged || matches!(checker.shallow(&ty)?, Ty::Never);
+                walk.statements(stmts, tail, expected, diverged)?;
+
+                Ok(())
+            })?;
+            self.statement(stmt)?;
         } else if let Some(tail) = tail {
-            self.infer(tail, expected);
+            self.infer(tail, expected)?;
         } else {
-            self.result(if diverged { Ty::Never } else { Ty::unit() });
+            self.result(if diverged {
+                materialize::scalar_type(self.budget, Ty::Never)?
+            } else {
+                materialize::tuple_type(self.budget, Vec::new())?
+            })?;
         }
+
+        Ok(())
     }
 
-    pub(in super::super) fn statement(&mut self, stmt: ast::Stmt) {
-        self.next(move |checker, walk| match stmt.kind {
-            ast::StmtKind::Let {
-                mutable,
-                target,
-                ty,
-                value,
-            } => {
-                let annotation = ty.map(|ty| checker.lower_type(ty));
-                let expected = annotation.clone();
-                walk.next(move |checker, walk| {
-                    let value_ty = walk.take();
-                    let bind_ty = annotation.unwrap_or_else(|| value_ty.clone());
-                    let bind_ty = checker.bounded_binding_type(bind_ty, stmt.span);
-                    checker.visible_from = Some(stmt.span.end);
-                    checker.bind_binder_pattern(target, &bind_ty, mutable, false, None);
-                    checker.visible_from = None;
-                    walk.result(if matches!(checker.u.shallow(&value_ty), Ty::Never) {
-                        Ty::Never
-                    } else {
-                        Ty::unit()
-                    });
-                });
-                walk.infer(value, expected);
-            }
-            ast::StmtKind::Assign { target, op, value } => {
-                walk.next(move |checker, walk| {
-                    let target_ty = walk.take();
-                    if op.is_some() {
-                        match checker.u.shallow(&target_ty) {
-                            Ty::Int | Ty::Float | Ty::Error | Ty::Never => {}
-                            other => {
-                                let shown = display(&checker.u.resolve(&other), checker.world);
-                                checker.error(
+    pub(in super::super) fn statement(&mut self, stmt: ast::Stmt) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            match stmt.kind {
+                ast::StmtKind::Let {
+                    mutable,
+                    target,
+                    ty,
+                    value,
+                } => {
+                    let annotation = ty.map(|ty| checker.lower_type(ty)).transpose()?;
+                    let expected = checker.copy_optional_ty(annotation.as_ref())?;
+                    walk.next(move |checker, walk| {
+                        let value_ty = walk.take()?;
+                        let bind_ty = match annotation {
+                            Some(ty) => ty,
+                            None => checker.copy_ty(&value_ty)?,
+                        };
+                        let bind_ty = checker.bounded_binding_type(bind_ty, stmt.span)?;
+                        checker.visible_from = Some(stmt.span.end);
+                        checker.bind_binder_pattern(target, &bind_ty, mutable, false, None)?;
+                        checker.visible_from = None;
+                        walk.result(if matches!(checker.shallow(&value_ty)?, Ty::Never) {
+                            materialize::scalar_type(checker.budget, Ty::Never)?
+                        } else {
+                            materialize::tuple_type(checker.budget, Vec::new())?
+                        })?;
+
+                        Ok(())
+                    })?;
+                    walk.infer(value, expected)?;
+                }
+                ast::StmtKind::Assign { target, op, value } => {
+                    walk.next(move |checker, walk| {
+                        let target_ty = walk.take()?;
+                        if op.is_some() {
+                            match checker.shallow(&target_ty)? {
+                                Ty::Int | Ty::Float | Ty::Error | Ty::Never => {}
+                                other => {
+                                    let shown = checker.show(&other)?;
+                                    checker.error(
                                     "numeric-op",
                                     stmt.span,
-                                    format!(
+                                    format_args!(
                                         "compound assignment is numeric — this target is {shown}"
                                     ),
-                                );
+                                )?;
+                                    checker.budget.work(1)?;
+                                    drop(shown);
+                                }
                             }
                         }
-                    }
-                    walk.next(|_, walk| {
-                        walk.take();
-                        walk.result(Ty::unit());
-                    });
-                    walk.infer(value, Some(target_ty));
-                });
-                walk.assignment_target(target, op.is_some());
-            }
-            ast::StmtKind::Expr(expr) => {
-                walk.next(move |checker, walk| {
-                    let ty = walk.take();
-                    if !checker.ast.cut_short(expr) {
-                        checker.obligations.push(
-                            ty.clone(),
-                            checker.ast.expr(expr).span,
-                            Requirement::Discarded,
-                        );
-                    }
-                    walk.result(if matches!(checker.u.shallow(&ty), Ty::Never) {
-                        Ty::Never
-                    } else {
-                        Ty::unit()
-                    });
-                });
-                walk.infer(expr, None);
-            }
-            ast::StmtKind::Loop(loop_kind) => walk.loop_statement(loop_kind),
-            ast::StmtKind::Assert { cond, message } => {
-                walk.next(move |checker, walk| {
-                    let ty = walk.take();
-                    checker.unify_at(
-                        &ty,
-                        &Ty::Bool,
-                        checker.ast.expr(cond).span,
-                        "an `assert` condition",
-                    );
-                    if let Some(message) = message {
                         walk.next(|_, walk| {
-                            walk.take();
-                            walk.result(Ty::unit());
-                        });
-                        walk.infer(message, Some(Ty::Str));
-                    } else {
-                        walk.result(Ty::unit());
-                    }
-                });
-                walk.infer(cond, None);
-            }
-        });
+                            walk.take()?;
+                            walk.result(materialize::tuple_type(walk.budget, Vec::new())?)?;
+
+                            Ok(())
+                        })?;
+                        walk.infer(value, Some(target_ty))?;
+
+                        Ok(())
+                    })?;
+                    walk.assignment_target(target, op.is_some())?;
+                }
+                ast::StmtKind::Expr(expr) => {
+                    walk.next(move |checker, walk| {
+                        let ty = walk.take()?;
+                        if !checker.ast.cut_short(expr) {
+                            checker.push_obligation(
+                                checker.copy_ty(&ty)?,
+                                checker.ast.expr(expr).span,
+                                Requirement::Discarded,
+                            )?;
+                        }
+                        walk.result(if matches!(checker.shallow(&ty)?, Ty::Never) {
+                            materialize::scalar_type(checker.budget, Ty::Never)?
+                        } else {
+                            materialize::tuple_type(checker.budget, Vec::new())?
+                        })?;
+
+                        Ok(())
+                    })?;
+                    walk.infer(expr, None)?;
+                }
+                ast::StmtKind::Loop(loop_kind) => walk.loop_statement(loop_kind)?,
+                ast::StmtKind::Assert { cond, message } => {
+                    walk.next(move |checker, walk| {
+                        let ty = walk.take()?;
+                        checker.unify_at(
+                            &ty,
+                            &Ty::Bool,
+                            checker.ast.expr(cond).span,
+                            "an `assert` condition",
+                        )?;
+                        if let Some(message) = message {
+                            walk.next(|_, walk| {
+                                walk.take()?;
+                                walk.result(materialize::tuple_type(walk.budget, Vec::new())?)?;
+
+                                Ok(())
+                            })?;
+                            walk.infer(
+                                message,
+                                Some(materialize::scalar_type(checker.budget, Ty::Str)?),
+                            )?;
+                        } else {
+                            walk.result(materialize::tuple_type(walk.budget, Vec::new())?)?;
+                        }
+
+                        Ok(())
+                    })?;
+                    walk.infer(cond, None)?;
+                }
+            };
+            Ok(())
+        })?;
+
+        Ok(())
     }
 
-    fn loop_statement(&mut self, kind: ast::LoopKind) {
+    fn loop_statement(&mut self, kind: ast::LoopKind) -> CheckResult<()> {
         match kind {
             ast::LoopKind::Iter {
                 inout,
@@ -137,68 +175,81 @@ impl<'a> Walk<'a> {
                 body,
             } => {
                 self.next(move |checker, walk| {
-                    let ty = walk.take();
-                    let held = checker.begin_iteration(inout, pat, iterable, body, ty);
+                    let ty = walk.take()?;
+                    let held = checker.begin_iteration(inout, pat, iterable, body, ty)?;
                     walk.next(move |checker, _| {
-                        checker.pop_scope();
+                        checker.pop_scope()?;
                         if let Some(held) = held {
-                            checker.check_iteration_access(body, &held);
+                            checker.check_iteration_access(body, &held)?;
                         }
-                    });
-                    walk.loop_body(body);
-                });
+
+                        Ok(())
+                    })?;
+                    walk.loop_body(body)?;
+
+                    Ok(())
+                })?;
                 if inout {
-                    self.place(iterable, true);
+                    self.place(iterable, true)?;
                 } else {
-                    self.infer(iterable, None);
+                    self.infer(iterable, None)?;
                 }
             }
             ast::LoopKind::While { condition, body } => {
                 self.next(move |checker, walk| {
-                    let ty = walk.take();
+                    let ty = walk.take()?;
                     checker.unify_at(
                         &ty,
                         &Ty::Bool,
                         checker.ast.expr(condition).span,
                         "a `while` condition",
-                    );
-                    walk.loop_body(body);
-                });
-                self.infer(condition, None);
+                    )?;
+                    walk.loop_body(body)?;
+
+                    Ok(())
+                })?;
+                self.infer(condition, None)?;
             }
-            ast::LoopKind::Infinite { body } => self.loop_body(body),
+            ast::LoopKind::Infinite { body } => self.loop_body(body)?,
         }
+
+        Ok(())
     }
 
-    fn loop_body(&mut self, body: ExprId) {
+    fn loop_body(&mut self, body: ExprId) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            checker.bodies.update(
-                |bodies| &mut bodies.last_mut().expect("body").loop_depth,
-                |depth| *depth += 1,
-            );
+            let depth = checker
+                .body()
+                .loop_depth
+                .checked_add(1)
+                .ok_or_else(|| checker.budget.overflow_error())?;
+            checker.set_loop_depth(depth)?;
             walk.next(move |checker, walk| {
-                let ty = walk.take();
+                let ty = walk.take()?;
                 if let ExprKind::Block(block) = &checker.ast.expr(body).kind
                     && let Some(tail) = block.tail
                     && !checker.ast.cut_short(tail)
                 {
-                    let resolved = checker.u.shallow(&ty);
+                    let resolved = checker.shallow(&ty)?;
                     if !obligations::may_discard(&resolved) {
-                        checker.obligations.push(
+                        checker.push_obligation(
                             ty,
                             checker.ast.expr(tail).span,
                             Requirement::Discarded,
-                        );
+                        )?;
                     }
                 }
-                checker.bodies.update(
-                    |bodies| &mut bodies.last_mut().expect("body").loop_depth,
-                    |depth| *depth -= 1,
-                );
-                walk.result(Ty::unit());
-            });
-            walk.infer(body, None);
-        });
+                checker.set_loop_depth(checker.body().loop_depth - 1)?;
+                walk.result(materialize::tuple_type(walk.budget, Vec::new())?)?;
+
+                Ok(())
+            })?;
+            walk.infer(body, None)?;
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
 
     pub(super) fn match_expr(
@@ -207,16 +258,16 @@ impl<'a> Walk<'a> {
         arms: Vec<ast::MatchArm>,
         expected: Option<Ty>,
         span: Span,
-    ) {
+    ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            let scrut_ty = walk.take();
-            let resolved = checker.u.resolve(&scrut_ty);
-            let finished_arms = arms.clone();
+            let scrut_ty = walk.take()?;
+            let resolved = checker.resolve(&scrut_ty)?;
+            let finished_arms = materialize::copy_arms(checker.budget, &arms)?;
             walk.next(move |checker, walk| {
                 if finished_arms.is_empty() {
-                    walk.take();
-                    checker.error("empty-match", span, "match needs at least one arm");
-                    walk.result(Ty::Error);
+                    walk.take()?;
+                    checker.error("empty-match", span, "match needs at least one arm")?;
+                    walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
                 } else if !matches!(resolved, Ty::Error) {
                     let mut diagnostics = Vec::new();
                     exhaust::check_match(
@@ -231,14 +282,24 @@ impl<'a> Walk<'a> {
                         },
                         &mut diagnostics,
                     );
-                    checker
-                        .tables
-                        .extend(|tables| &mut tables.diagnostics, diagnostics);
+                    checker.extend_diagnostics(diagnostics)?;
                 }
-            });
-            walk.match_arms(arms.into_iter(), scrut_ty, expected, Ty::Never, true);
-        });
-        self.infer(scrutinee, None);
+
+                Ok(())
+            })?;
+            walk.match_arms(
+                arms.into_iter(),
+                scrut_ty,
+                expected,
+                materialize::scalar_type(checker.budget, Ty::Never)?,
+                true,
+            )?;
+
+            Ok(())
+        })?;
+        self.infer(scrutinee, None)?;
+
+        Ok(())
     }
 
     fn match_arms(
@@ -248,17 +309,17 @@ impl<'a> Walk<'a> {
         expected: Option<Ty>,
         result: Ty,
         first: bool,
-    ) {
+    ) -> CheckResult<()> {
         let Some(arm) = arms.next() else {
-            self.result(result);
-            return;
+            self.result(result)?;
+            return Ok(());
         };
         self.next(move |checker, walk| {
-            checker.push_scope(checker.ast.expr(arm.body).span);
-            checker.bind_pattern(arm.pat, &scrutinee, None);
-            let body_expected = expected.clone();
+            checker.push_scope(checker.ast.expr(arm.body).span)?;
+            checker.bind_pattern(arm.pat, &scrutinee, None)?;
+            let body_expected = checker.copy_optional_ty(expected.as_ref())?;
             walk.next(move |checker, walk| {
-                let body_ty = walk.take();
+                let body_ty = walk.take()?;
                 let result = if first {
                     body_ty
                 } else {
@@ -267,93 +328,129 @@ impl<'a> Walk<'a> {
                         &result,
                         checker.ast.expr(arm.body).span,
                         "this arm",
-                    );
-                    checker.u.join(&result, &body_ty)
+                    )?;
+                    checker.join(&result, &body_ty)?
                 };
-                checker.pop_scope();
-                walk.match_arms(arms, scrutinee, expected, result, false);
-            });
-            walk.infer(arm.body, body_expected);
+                checker.pop_scope()?;
+                walk.match_arms(arms, scrutinee, expected, result, false)?;
+
+                Ok(())
+            })?;
+            walk.infer(arm.body, body_expected)?;
             if let Some(guard) = arm.guard {
                 walk.next(move |checker, walk| {
-                    let ty = walk.take();
+                    let ty = walk.take()?;
                     checker.unify_at(
                         &ty,
                         &Ty::Bool,
                         checker.ast.expr(guard).span,
                         "a match guard",
-                    );
-                });
-                walk.infer(guard, None);
+                    )?;
+
+                    Ok(())
+                })?;
+                walk.infer(guard, None)?;
             }
-        });
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
-    pub(super) fn closure(&mut self, expr: ExprId, expected: Option<Ty>, escaping: bool) {
+    pub(super) fn closure(
+        &mut self,
+        expr: ExprId,
+        expected: Option<Ty>,
+        escaping: bool,
+    ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            let ExprKind::Closure { params, ret, body } = checker.ast.expr(expr).kind.clone()
+            let ExprKind::Closure { params, ret, body } =
+                materialize::copy_expr_kind(checker.budget, &checker.ast.expr(expr).kind)?
             else {
-                walk.result(Ty::Error);
-                return;
+                walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                return Ok(());
             };
             let span = checker.ast.expr(expr).span;
 
-            let expected_sig = expected.as_ref().map(|e| checker.u.shallow(e));
+            let expected_sig = expected.as_ref().map(|e| checker.shallow(e)).transpose()?;
             let (expected_params, expected_ret) = match &expected_sig {
-                Some(Ty::Fn(ps, r)) => (Some(ps.clone()), Some((**r).clone())),
+                Some(Ty::Fn(ps, r)) => (Some(checker.copy_tys(ps)?), Some(checker.copy_ty(r)?)),
                 _ => (None, None),
             };
             if let Some(ps) = &expected_params
                 && ps.len() != params.len()
             {
-                checker.error(
-                    "arity",
-                    span,
-                    format!(
-                        "this closure takes {} parameter{}, but {} expected here",
-                        params.len(),
-                        if params.len() == 1 { "" } else { "s" },
-                        ps.len()
-                    ),
-                );
+                checker.error_with("arity", span, |budget| {
+                    budget.work(2)?;
+                    format_text(
+                        budget,
+                        format_args!(
+                            "this closure takes {} parameter{}, but {} expected here",
+                            params.len(),
+                            if params.len() == 1 { "" } else { "s" },
+                            ps.len()
+                        ),
+                    )
+                })?;
             }
 
-            let param_tys: Vec<Ty> = params
-                .iter()
-                .enumerate()
-                .map(|(i, p)| match p.ty {
-                    Some(t) => checker.lower_type(t),
-                    None => match expected_params.as_ref().and_then(|ps| ps.get(i)) {
-                        Some(t) => t.clone(),
-                        None => checker.u.fresh(),
+            let mut param_tys = Vec::new();
+            crate::compiler_control::materialize::reserve_vec(
+                checker.budget,
+                &mut param_tys,
+                &mut 0,
+                params.len(),
+            )?;
+            for (i, param) in params.iter().enumerate() {
+                checker.budget.work(1)?;
+                let ty = match param.ty {
+                    Some(ty) => checker.lower_type(ty)?,
+                    None => match expected_params.as_ref().and_then(|types| types.get(i)) {
+                        Some(ty) => checker.copy_ty(ty)?,
+                        None => checker.fresh()?,
                     },
-                })
-                .collect();
+                };
+                param_tys.push(ty);
+            }
             let ret_ty = match ret {
-                Some(t) => checker.lower_type(t),
-                None => expected_ret.unwrap_or_else(|| checker.u.fresh()),
+                Some(t) => checker.lower_type(t)?,
+                None => match expected_ret {
+                    Some(ty) => ty,
+                    None => checker.fresh()?,
+                },
             };
 
-            checker.push_body(expr, ret_ty.clone(), escaping);
-            let roots: Vec<u32> = param_tys
-                .iter()
-                .map(|ty| checker.reserve_param(false, ty.clone()))
-                .collect();
+            checker.push_body(expr, checker.copy_ty(&ret_ty)?, escaping)?;
+            let roots = materialize::sequence(checker.budget, &param_tys, |ty| {
+                checker.reserve_param(false, checker.copy_ty(ty)?)
+            })?;
             for ((p, ty), root) in params.iter().zip(&param_tys).zip(roots) {
-                checker.bind_binder_pattern(p.pattern, ty, false, true, Some(root));
+                checker.bind_binder_pattern(p.pattern, ty, false, true, Some(root))?;
             }
             // A closure body is its own place to run: the scopes around where it
             // was written say nothing about where it is called.
             let outer_scopes = std::mem::take(&mut checker.scope_depth);
             walk.next(move |checker, walk| {
-                let body_ty = walk.take();
+                let body_ty = walk.take()?;
                 checker.scope_depth = outer_scopes;
                 let body_span = checker.ast.expr(body).span;
-                checker.unify_at(&body_ty, &ret_ty.clone(), body_span, "this closure's body");
-                checker.pop_body();
+                checker.unify_at(
+                    &body_ty,
+                    &checker.copy_ty(&ret_ty)?,
+                    body_span,
+                    "this closure's body",
+                )?;
+                checker.pop_body()?;
 
-                walk.result(Ty::Fn(param_tys, Box::new(ret_ty)));
-            });
-            walk.infer(body, None);
-        });
+                walk.result(checker.function_type(param_tys, ret_ty)?)?;
+
+                Ok(())
+            })?;
+            walk.infer(body, None)?;
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
 }

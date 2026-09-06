@@ -235,11 +235,10 @@ fn complexity(label: &str, value: &str, path: &Path) {
 }
 
 fn rejected_codes(source: &str) -> BTreeSet<String> {
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "claim",
-        "claim.wzi",
-        source.to_string(),
-    )]);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("claim", "claim.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
     let mut codes = BTreeSet::new();
     for module in &modules {
         codes.extend(
@@ -253,7 +252,7 @@ fn rejected_codes(source: &str) -> BTreeSet<String> {
     if !codes.is_empty() {
         return codes;
     }
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     for tables in checked.module_tables() {
         codes.extend(
             tables
@@ -427,7 +426,7 @@ fn validate(entry: &Entry, inventory: &[InventoryEntry]) {
 #[test]
 fn catalogue_records_are_complete() {
     let entries = entries();
-    let inventory = wizc::inventory::standard_inventory();
+    let inventory = wizc::inventory::standard_inventory().unwrap();
     let mut ids = BTreeSet::new();
     let mut solutions = BTreeSet::new();
     let mut coverage: BTreeMap<&str, usize> = CATEGORIES
@@ -486,11 +485,10 @@ fn catalogue_solutions_pass_both_backends() {
         let label = path.display().to_string();
         let outcome =
             std::thread::spawn(move || {
-                let modules = project::with_prelude(vec![project::analyze_source(
-                    "main",
-                    &path.display().to_string(),
-                    source,
-                )]);
+                let modules = project::with_prelude(vec![
+                    project::analyze_source("main", &path.display().to_string(), source).unwrap(),
+                ])
+                .unwrap();
                 let mut diagnostics = Vec::new();
                 for module in &modules {
                     diagnostics.extend(
@@ -499,7 +497,7 @@ fn catalogue_solutions_pass_both_backends() {
                         }),
                     );
                 }
-                let checked = project::check_modules(&modules, 0);
+                let checked = project::check_modules(&modules, 0).unwrap();
                 for tables in checked.module_tables() {
                     diagnostics.extend(
                         tables.diagnostics.iter().map(|diagnostic| {

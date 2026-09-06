@@ -25,8 +25,16 @@
 
 mod shrink;
 
-use wizc::syntax::{lexer, parser};
+use wizc::syntax;
 use wizc::{check, fmt, lower, project};
+
+fn format_source(source: &str) -> Result<String, Vec<wizc::diagnostics::Diagnostic>> {
+    match fmt::format(source) {
+        Ok(formatted) => Ok(formatted),
+        Err(fmt::FormatError::Diagnostics(diagnostics)) => Err(diagnostics),
+        Err(fmt::FormatError::Compiler(error)) => panic!("{error}"),
+    }
+}
 
 /// splitmix64 — the generator the interpreter seeds its randomness with, so a
 /// failing case reproduces from its seed and nothing else.
@@ -307,11 +315,11 @@ fn expr(rng: &mut Rng, depth: usize) -> String {
 fn front_end(text: &str) -> String {
     let text = text.to_string();
     std::thread::spawn(move || {
-        let lexed = lexer::lex(&text);
-        let parsed = parser::parse(&text, &lexed);
+        let lexed = syntax::lex(&text).unwrap();
+        let parsed = syntax::parse(&text).unwrap();
         let rebuilt = parsed.tree.reconstruct(&lexed, &text);
-        let lowered = lower::lower(&text, &lexed, &parsed.tree);
-        let _ = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+        let lowered = lower::lower(&text).unwrap();
+        let _ = check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
         rebuilt
     })
     .join()
@@ -327,10 +335,10 @@ const SEEDS: &[u64] = &[
 /// no-op. Text it refuses outright is not a failure of either property, so it
 /// answers `true`: there is nothing here for the shrinker to keep.
 fn formats_the_same_way_twice(text: &str) -> bool {
-    let Ok(once) = fmt::format(text) else {
+    let Ok(once) = format_source(text) else {
         return true;
     };
-    fmt::format(&once).is_ok_and(|twice| twice == once)
+    format_source(&once).is_ok_and(|twice| twice == once)
 }
 
 /// Whether the front end returns, and returns the source unchanged.
@@ -373,11 +381,11 @@ fn formatting_twice_is_formatting_once() {
             let text = assemble(&pieces);
             // Most generated text does not parse, and refusing it is correct;
             // the property is about the text it accepts.
-            let Ok(once) = fmt::format(&text) else {
+            let Ok(once) = format_source(&text) else {
                 continue;
             };
             checked += 1;
-            match fmt::format(&once) {
+            match format_source(&once) {
                 Ok(twice) if twice == once => {}
                 outcome => {
                     let smallest = assemble(&shrink::smallest(&pieces, |kept| {
@@ -430,8 +438,8 @@ fn every_corpus_program_holds_the_same_invariants() {
                 "{}: the tree lost or moved bytes",
                 path.display()
             );
-            if let Ok(once) = fmt::format(&text) {
-                let twice = fmt::format(&once).expect("formatted output formats");
+            if let Ok(once) = format_source(&text) {
+                let twice = format_source(&once).expect("formatted output formats");
                 assert_eq!(
                     twice,
                     once,
@@ -481,9 +489,9 @@ fn an_empty_and_a_whitespace_only_file_are_programs() {
         "\r",
     ] {
         assert_eq!(front_end(text), text, "{text:?} lost bytes");
-        if let Ok(once) = fmt::format(text) {
+        if let Ok(once) = format_source(text) {
             assert_eq!(
-                fmt::format(&once).expect("formats"),
+                format_source(&once).expect("formats"),
                 once,
                 "{text:?} is not idempotent"
             );
@@ -514,12 +522,8 @@ fn the_checker_survives_a_program_that_did_not_parse() {
             "fixtures/embedded/syntax-errors/properties/the_checker_survives_a_program_that_did_not_parse-05.wzi"
         ),
     ] {
-        let modules = vec![project::analyze_source(
-            "main",
-            "main.wzi",
-            text.to_string(),
-        )];
-        let checked = project::check_modules(&modules, 0);
+        let modules = vec![project::analyze_source("main", "main.wzi", text.to_string()).unwrap()];
+        let checked = project::check_modules(&modules, 0).unwrap();
         // Reached here without panicking, and the tables exist to be asked.
         // (There is one per module *and* one for the prelude.)
         assert!(!checked.module_tables().is_empty(), "{text:?}");
@@ -535,7 +539,7 @@ fn the_checker_survives_a_program_that_did_not_parse() {
 /// operator. This is the property they all break, checked by lexing the output
 /// rather than by looking for the three shapes that happened to be found.
 fn comments_end_their_lines(text: &str) -> bool {
-    let lexed = lexer::lex(text);
+    let lexed = syntax::lex(text).unwrap();
     let mut after_comment = false;
     for token in &lexed.tokens {
         use wizc::syntax::token::TokenKind as T;
@@ -558,7 +562,7 @@ fn comments_end_their_lines(text: &str) -> bool {
 /// opening brace.
 fn own_line_comments_stay_on_their_own_line(before: &str, after: &str) -> bool {
     fn own_line(text: &str) -> Vec<String> {
-        let lexed = lexer::lex(text);
+        let lexed = syntax::lex(text).unwrap();
         let mut out = Vec::new();
         let mut fresh = true;
         for token in &lexed.tokens {
@@ -591,7 +595,7 @@ fn the_formatter_never_writes_into_a_comment_or_moves_one_up() {
         for case in 0..40 {
             let pieces = program(&mut rng);
             let text = assemble(&pieces);
-            let Ok(formatted) = fmt::format(&text) else {
+            let Ok(formatted) = format_source(&text) else {
                 continue;
             };
             if comments_end_their_lines(&formatted)
@@ -601,7 +605,7 @@ fn the_formatter_never_writes_into_a_comment_or_moves_one_up() {
             }
             let smallest = assemble(&shrink::smallest(&pieces, |kept| {
                 let source = assemble(kept);
-                match fmt::format(&source) {
+                match format_source(&source) {
                     Ok(out) => {
                         !comments_end_their_lines(&out)
                             || !own_line_comments_stay_on_their_own_line(&source, &out)
@@ -609,7 +613,7 @@ fn the_formatter_never_writes_into_a_comment_or_moves_one_up() {
                     Err(_) => false,
                 }
             }));
-            let out = fmt::format(&smallest).expect("still formats");
+            let out = format_source(&smallest).expect("still formats");
             panic!(
                 "seed {seed}, case {case}: a comment was written into or moved\n--- in\n{smallest}--- out\n{out}"
             );
@@ -629,7 +633,7 @@ fn the_formatter_never_writes_into_a_comment_or_moves_one_up() {
             "fixtures/embedded/programs/properties/the_formatter_never_writes_into_a_comment_or_moves_one_up-03.wzi"
         ),
     ] {
-        let out = fmt::format(source).expect("formats");
+        let out = format_source(source).expect("formats");
         assert!(comments_end_their_lines(&out), "{out}");
         assert!(
             own_line_comments_stay_on_their_own_line(source, &out),

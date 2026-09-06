@@ -109,7 +109,11 @@ fn assert_fresh(service: &Service) {
     for program in &service.programs {
         let fresh = program
             .target
-            .load_confined(&service.buffers, service.root.as_ref())
+            .load_confined(
+                &CompilerRequest::new(CompilerProfile::default()),
+                &service.buffers,
+                service.root.as_ref(),
+            )
             .expect("fresh target");
         assert_eq!(program.session.files(), fresh.files());
         assert_eq!(
@@ -120,6 +124,38 @@ fn assert_fresh(service: &Service) {
             assert_eq!(program.session.source(&file), fresh.source(&file));
         }
     }
+}
+
+#[test]
+fn cancellation_while_preparing_the_response_preserves_every_program_and_anchor() {
+    let mut workspace = Workspace::new();
+    let file = workspace.shared.clone();
+    let service = &mut workspace.service;
+    let before = Published::capture(service);
+    let counts = service
+        .sessions()
+        .map(Session::query_counts)
+        .collect::<Vec<_>>();
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let cancel = request.cancel_handle();
+    let response =
+        service.open_buffer_prepared_with_request(&request, &file, EDITED.to_string(), || {
+            assert!(cancel.cancel());
+            Ok(serde_json::json!({ "ok": true }))
+        });
+    assert_eq!(
+        response,
+        Err(QueryError::Compiler(CompilerError::Cancelled))
+    );
+    before.assert_unchanged(service);
+    for (program, count) in service.programs.iter().zip(counts) {
+        assert!(program.session.query_counts().check > count.check);
+    }
+    service
+        .open_buffer(&file, EDITED.to_string())
+        .expect("fresh request succeeds");
+    assert_eq!(service.programs.len(), before.targets.len() + 1);
+    assert_fresh(service);
 }
 
 #[test]
@@ -162,7 +198,12 @@ fn a_later_declined_preparation_restores_the_buffer_and_every_program() {
                 }
             },
         );
-        assert_eq!(result, Err("later preparation declined".to_string()));
+        assert_eq!(
+            result,
+            Err(QueryError::Request(
+                "later preparation declined".to_string()
+            ))
+        );
         assert_eq!(admitted, vec![0, 1]);
         before.assert_unchanged(service);
         assert!(service.programs[0].session.query_counts().check > counts[0].check);
@@ -201,7 +242,9 @@ fn an_unpublished_open_does_not_add_its_anchor_or_change_selection() {
                 }
             }
         ),
-        Err("later preparation declined".to_string())
+        Err(QueryError::Request(
+            "later preparation declined".to_string()
+        ))
     );
     before.assert_unchanged(service);
     service
@@ -240,7 +283,9 @@ fn an_unpublished_close_preserves_buffer_position_anchor_and_revisions() {
                 Ok(())
             }
         }),
-        Err("later preparation declined".to_string())
+        Err(QueryError::Request(
+            "later preparation declined".to_string()
+        ))
     );
     before.assert_unchanged(service);
     assert_eq!(
@@ -293,7 +338,9 @@ fn graph_reload_and_incremental_preparations_share_one_publication_boundary() {
             targets.reverse();
         }
         for target in targets {
-            let session = target.load_confined(&[], None).expect("target opens");
+            let session = target
+                .load_confined(&CompilerRequest::new(CompilerProfile::default()), &[], None)
+                .expect("target opens");
             service.programs.push(OpenProgram { target, session });
         }
         service.current = Some(1);
@@ -316,7 +363,12 @@ fn graph_reload_and_incremental_preparations_share_one_publication_boundary() {
                 }
             },
         );
-        assert_eq!(result, Err("later preparation declined".to_string()));
+        assert_eq!(
+            result,
+            Err(QueryError::Request(
+                "later preparation declined".to_string()
+            ))
+        );
         before.assert_unchanged(&service);
         assert_eq!(
             service.programs[0].session.query_counts() == counts[0],

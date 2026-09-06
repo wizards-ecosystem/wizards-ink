@@ -2,31 +2,17 @@ use std::mem;
 
 use super::Ty;
 
-fn detach(ty: &mut Ty, pending: &mut Vec<Ty>) {
-    fn boxed(ty: &mut Ty, pending: &mut Vec<Ty>) {
-        if !matches!(ty, Ty::Error) {
-            pending.push(ty.take());
-        }
-    }
-
+fn empty(ty: &Ty) -> bool {
     match ty {
-        Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => {
-            pending.extend(mem::take(items).into_iter().rev());
-        }
+        Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => items.is_empty(),
         Ty::List(inner)
         | Ty::Set(inner)
         | Ty::Deque(inner)
         | Ty::Heap(inner)
         | Ty::Task(inner)
-        | Ty::Chan(inner) => boxed(inner, pending),
-        Ty::Map(key, value) => {
-            boxed(value, pending);
-            boxed(key, pending);
-        }
-        Ty::Fn(params, result) => {
-            boxed(result, pending);
-            pending.extend(mem::take(params).into_iter().rev());
-        }
+        | Ty::Chan(inner) => matches!(**inner, Ty::Error),
+        Ty::Map(key, value) => matches!(**key, Ty::Error) && matches!(**value, Ty::Error),
+        Ty::Fn(params, result) => params.is_empty() && matches!(**result, Ty::Error),
         Ty::Int
         | Ty::Float
         | Ty::Bool
@@ -34,16 +20,89 @@ fn detach(ty: &mut Ty, pending: &mut Vec<Ty>) {
         | Ty::Never
         | Ty::Error
         | Ty::Param(_)
-        | Ty::Var(_) => {}
+        | Ty::Var(_) => true,
+    }
+}
+
+fn descend(current: &mut Ty, ancestors: &mut Ty) -> bool {
+    if empty(current) {
+        return false;
+    }
+    // A vacated child slot stores the older ancestry without allocating.
+    let slot = match current {
+        Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => {
+            items.last_mut().expect("a nonempty type sequence")
+        }
+        Ty::List(inner)
+        | Ty::Set(inner)
+        | Ty::Deque(inner)
+        | Ty::Heap(inner)
+        | Ty::Task(inner)
+        | Ty::Chan(inner)
+        | Ty::Map(inner, _)
+        | Ty::Fn(_, inner) => inner.as_mut(),
+        _ => unreachable!("a type with children"),
+    };
+    let child = mem::replace(slot, ancestors.take());
+    *ancestors = current.take();
+    *current = child;
+    true
+}
+
+fn resume(current: &mut Ty, ancestors: &mut Ty) -> bool {
+    loop {
+        let older = match ancestors {
+            Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => {
+                let older = items.pop().expect("a retained ancestry slot");
+                if let Some(sibling) = items.last_mut() {
+                    *current = mem::replace(sibling, older);
+                    return true;
+                }
+                older
+            }
+            Ty::Map(key, value) => {
+                if !matches!(**value, Ty::Error) {
+                    *current = value.take();
+                    return true;
+                }
+                key.take()
+            }
+            Ty::Fn(params, result) => {
+                if let Some(sibling) = params.pop() {
+                    *current = sibling;
+                    return true;
+                }
+                result.take()
+            }
+            Ty::List(inner)
+            | Ty::Set(inner)
+            | Ty::Deque(inner)
+            | Ty::Heap(inner)
+            | Ty::Task(inner)
+            | Ty::Chan(inner) => inner.take(),
+            Ty::Error => return false,
+            _ => unreachable!("a retained type ancestor"),
+        };
+        // The finished frame contains only empty containers and Error leaves.
+        *ancestors = older;
     }
 }
 
 impl Drop for Ty {
     fn drop(&mut self) {
-        let mut pending = Vec::new();
-        detach(self, &mut pending);
-        while let Some(mut ty) = pending.pop() {
-            detach(&mut ty, &mut pending);
+        if empty(self) {
+            return;
+        }
+        let mut current = self.take();
+        let mut ancestors = Ty::Error;
+        loop {
+            if descend(&mut current, &mut ancestors) {
+                continue;
+            }
+            current = Ty::Error;
+            if !resume(&mut current, &mut ancestors) {
+                break;
+            }
         }
     }
 }

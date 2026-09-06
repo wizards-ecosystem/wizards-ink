@@ -1,5 +1,10 @@
 use super::methods::Method;
 use super::*;
+use crate::compiler_control::diagnostics::{new, push_fixit, text_edit};
+use crate::compiler_control::materialize::{append_format, append_text};
+
+#[cfg(test)]
+mod tests;
 
 impl<'a> Walk<'a> {
     fn method_selected(
@@ -7,7 +12,7 @@ impl<'a> Walk<'a> {
         checker: &mut Checker<'a>,
         state: Method,
         field: Option<(u32, Ty)>,
-    ) {
+    ) -> CheckResult<()> {
         let input = state.input;
         let expr = input.call.expr;
         let optional = input.syntax.optional;
@@ -15,62 +20,104 @@ impl<'a> Walk<'a> {
             [] => {
                 if let Some((index, ty)) = field {
                     self.next(move |checker, walk| {
-                        let ty = walk.take();
-                        walk.result(checker.finish_method_result(expr, optional, ty));
-                    });
-                    self.method_field(input.call, index, ty);
+                        let ty = walk.take()?;
+                        walk.result(checker.finish_method_result(expr, optional, ty)?)?;
+
+                        Ok(())
+                    })?;
+                    self.method_field(input.call, index, ty)?;
                 } else {
-                    let shown = checker.show(&state.recv_ty);
-                    let mut message = format!(
-                        "no in-scope function `{}` takes {shown} first",
-                        input.name.text
-                    );
+                    let shown = checker.show(&state.recv_ty)?;
+                    let mut message = String::new();
+                    let mut capacity = 0;
+                    append_format(
+                        checker.budget,
+                        &mut message,
+                        &mut capacity,
+                        format_args!(
+                            "no in-scope function `{}` takes {shown} first",
+                            input.name.text
+                        ),
+                    )?;
                     match &state.map_place {
                         Some((place_ty, true)) => {
-                            let place = checker.show(place_ty);
-                            message.push_str(&format!(" — a map entry reads as {shown}, and only an `inout` first parameter takes its {place}"));
+                            let place = checker.show(place_ty)?;
+                            append_format(
+                                checker.budget,
+                                &mut message,
+                                &mut capacity,
+                                format_args!(
+                                    " — a map entry reads as {shown}, and only an `inout` first parameter takes its {place}"
+                                ),
+                            )?;
+                            checker.budget.work(1)?;
+                            drop(place);
                         }
-                        Some((_, false)) => message.push_str(" — a nested map entry is a place, so it needs an `inout` first parameter"),
+                        Some((_, false)) => append_text(
+                            checker.budget,
+                            &mut message,
+                            &mut capacity,
+                            " — a nested map entry is a place, so it needs an `inout` first parameter",
+                        )?,
                         None => {
-                            if let Some(suggestion) = checker.suggest_for(&input.name.text, &state.recv_ty) {
-                                message.push_str(&format!(" — did you mean `{suggestion}`?"));
+                            if let Some(suggestion) =
+                                checker.suggest_for(&input.name.text, &state.recv_ty)?
+                            {
+                                append_format(
+                                    checker.budget,
+                                    &mut message,
+                                    &mut capacity,
+                                    format_args!(" — did you mean `{suggestion}`?"),
+                                )?;
+                                checker.budget.work(1)?;
+                                drop(suggestion);
                             }
                         }
                     }
-                    checker.error("unknown-method", input.name.span, message);
-                    self.result(Ty::Error);
-                    self.ignored_arguments(input.call.args.to_vec());
+                    checker.error("unknown-method", input.name.span, &message)?;
+                    checker.budget.work(2)?;
+                    drop(message);
+                    drop(shown);
+                    self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+                    self.ignored_arguments(materialize::copy_args(
+                        checker.budget,
+                        &input.call.args,
+                    )?)?;
                 }
             }
             [target] => {
                 self.next(move |checker, walk| {
-                    let ty = walk.take();
-                    walk.result(checker.finish_method_result(expr, optional, ty));
-                });
+                    let ty = walk.take()?;
+                    walk.result(checker.finish_method_result(expr, optional, ty)?)?;
+
+                    Ok(())
+                })?;
                 self.method_ufcs(
                     expr,
                     *target,
-                    input.call.args.to_vec(),
+                    materialize::copy_args(checker.budget, &input.call.args)?,
                     MethodReceiver {
                         expr: input.base,
                         ty: state.recv_ty,
                         optional,
                     },
                     input.call.span,
-                );
+                )?;
             }
             _ => {
                 checker.error(
                     "ambiguous-call",
                     input.name.span,
-                    format!(
+                    format_args!(
                         "`{}` matches more than one in-scope function — qualify the call",
                         input.name.text
                     ),
-                );
-                self.result(Ty::Error);
+                )?;
+                self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
             }
         }
+
+        Ok(())
     }
     pub(super) fn method_choice(
         &mut self,
@@ -79,7 +126,7 @@ impl<'a> Walk<'a> {
         field: Option<(u32, Ty)>,
         field_probe: Option<ProbeOutcome>,
         candidate_probes: Vec<(CallTarget, ProbeOutcome)>,
-    ) {
+    ) -> CheckResult<()> {
         let base = state.input.base;
         let name = &state.input.name;
         let args = state.input.call.args.as_ref();
@@ -92,77 +139,77 @@ impl<'a> Walk<'a> {
         let recv_ty = &state.recv_ty;
         let mut candidates = std::mem::take(&mut state.candidates);
         let field_viable = field_probe.as_ref().is_some_and(ProbeOutcome::is_possible);
-        let viable_candidates: Vec<CallTarget> = candidate_probes
-            .iter()
-            .filter(|(_, probe)| probe.is_possible())
-            .map(|(target, _)| *target)
-            .collect();
+        let viable_candidates = materialize::possible_targets(checker.budget, &candidate_probes)?;
         if field_probe.as_ref().is_some_and(|probe| probe.missing)
             || candidate_probes.iter().any(|(_, probe)| probe.missing)
         {
-            let mut used = field_probe
-                .iter()
-                .flat_map(|probe| probe.used.iter().copied())
-                .collect::<Vec<_>>();
-            used.extend(
-                candidate_probes
+            let used = materialize::used_bindings(
+                checker.budget,
+                field_probe
                     .iter()
-                    .flat_map(|(_, probe)| probe.used.iter().copied()),
-            );
-            used.sort_unstable();
-            used.dedup();
-            checker.apply_used(&used);
-            self.result(Ty::Error);
-            return;
+                    .chain(candidate_probes.iter().map(|(_, probe)| probe)),
+                false,
+            )?;
+            checker.apply_used(&used)?;
+            self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+            return Ok(());
         }
         if let Some((_, field_ty)) = &field
             && field_viable
             && !viable_candidates.is_empty()
         {
-            let mut used = field_probe
-                .iter()
-                .flat_map(|probe| probe.used.iter().copied())
-                .collect::<Vec<_>>();
-            used.extend(
-                candidate_probes
+            let used = materialize::used_bindings(
+                checker.budget,
+                field_probe
                     .iter()
-                    .filter(|(_, probe)| probe.is_possible())
-                    .flat_map(|(_, probe)| probe.used.iter().copied()),
-            );
-            used.sort_unstable();
-            used.dedup();
-            checker.apply_used(&used);
-            let shown = checker.show(recv_ty);
-            let shown_field = checker.show(field_ty);
+                    .chain(candidate_probes.iter().map(|(_, probe)| probe)),
+                true,
+            )?;
+            checker.apply_used(&used)?;
+            let shown = checker.show(recv_ty)?;
+            let shown_field = checker.show(field_ty)?;
             let base_span = ast.expr(base).span;
-            let mut diagnostic = Diagnostic::error(
+            let mut diagnostic = new(
+                checker.budget,
+                Severity::Error,
                 "ambiguous-call",
                 name.span,
-                format!(
+                format_args!(
                     "`{}` is both a field of {shown} holding `{shown_field}` and an in-scope \
-                     function taking {shown} first",
-                    name.text
+                     function taking {shown} first{}",
+                    name.text,
+                    if optional {
+                        " — choose one inside a `match` so `None` still short-circuits"
+                    } else {
+                        ""
+                    }
                 ),
-            );
-            if optional {
-                diagnostic
-                    .message
-                    .push_str(" — choose one inside a `match` so `None` still short-circuits");
-            } else {
-                diagnostic = diagnostic.with_fixit(
-                    "call the field",
-                    vec![
-                        TextEdit {
-                            span: Span::new(base_span.start, base_span.start),
-                            replacement: "(".into(),
-                        },
-                        TextEdit {
-                            span: Span::new(name.span.end, name.span.end),
-                            replacement: ")".into(),
-                        },
-                    ],
+            )?;
+            checker.budget.work(2)?;
+            drop(shown);
+            drop(shown_field);
+            if !optional {
+                let mut fixit_capacity = 0;
+                let mut edits = Vec::new();
+                reserve_vec(checker.budget, &mut edits, &mut 0, 2)?;
+                edits.push(text_edit(
+                    checker.budget,
+                    Span::new(base_span.start, base_span.start),
+                    format_args!("("),
+                )?);
+                edits.push(text_edit(
+                    checker.budget,
+                    Span::new(name.span.end, name.span.end),
+                    format_args!(")"),
+                )?);
+                push_fixit(
+                    checker.budget,
+                    &mut diagnostic,
+                    &mut fixit_capacity,
+                    format_args!("call the field"),
+                    edits,
                     Applicability::MaybeIncorrect,
-                );
+                )?;
                 if let [target] = viable_candidates.as_slice()
                     && let (Some(access_span), Some(open_paren_span)) =
                         (access_span, open_paren_span)
@@ -175,44 +222,46 @@ impl<'a> Walk<'a> {
                         Some(arg) if open_paren_span.end == ast.expr(arg.value).span.start => ", ",
                         Some(_) => ",",
                     };
-                    diagnostic = diagnostic.with_fixit(
-                        "call the function",
-                        vec![
-                            TextEdit {
-                                span: Span::new(base_span.start, base_span.start),
-                                replacement: format!(
-                                    "{}({}",
-                                    name.text,
-                                    if checker.method_receiver_is_inout(*target) {
-                                        "&"
-                                    } else {
-                                        ""
-                                    }
-                                ),
-                            },
-                            TextEdit {
-                                span: access_span,
-                                replacement: separator.into(),
-                            },
-                            TextEdit {
-                                span: name.span,
-                                replacement: String::new(),
-                            },
-                            TextEdit {
-                                span: open_paren_span,
-                                replacement: String::new(),
-                            },
-                        ],
+                    let mut edits = Vec::new();
+                    reserve_vec(checker.budget, &mut edits, &mut 0, 4)?;
+                    edits.push(text_edit(
+                        checker.budget,
+                        Span::new(base_span.start, base_span.start),
+                        format_args!(
+                            "{}({}",
+                            name.text,
+                            if checker.method_receiver_is_inout(*target)? {
+                                "&"
+                            } else {
+                                ""
+                            }
+                        ),
+                    )?);
+                    edits.push(text_edit(
+                        checker.budget,
+                        access_span,
+                        format_args!("{separator}"),
+                    )?);
+                    edits.push(text_edit(checker.budget, name.span, format_args!(""))?);
+                    edits.push(text_edit(
+                        checker.budget,
+                        open_paren_span,
+                        format_args!(""),
+                    )?);
+                    push_fixit(
+                        checker.budget,
+                        &mut diagnostic,
+                        &mut fixit_capacity,
+                        format_args!("call the function"),
+                        edits,
                         Applicability::MaybeIncorrect,
-                    );
+                    )?;
                 }
             }
-            checker
-                .tables
-                .push(|tables| &mut tables.diagnostics, diagnostic);
-            checker.record_ambiguous_holes(args);
-            self.result(Ty::Error);
-            return;
+            checker.push_diagnostic(diagnostic)?;
+            checker.record_ambiguous_holes(args)?;
+            self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+            return Ok(());
         }
 
         if field.is_some() {
@@ -225,16 +274,24 @@ impl<'a> Walk<'a> {
 
         state.candidates = candidates;
         self.method_fallback(
-            state.probe(state.recv_ty.clone()),
-            state.input.name.text.clone(),
-            state.recv_ty.clone(),
-            state.candidates.clone(),
+            state.probe(checker.budget, checker.copy_ty(&state.recv_ty)?)?,
+            crate::compiler_control::materialize::copy_text(
+                checker.budget,
+                &state.input.name.text,
+            )?,
+            checker.copy_ty(&state.recv_ty)?,
+            materialize::sequence(checker.budget, &state.candidates, |target| Ok(*target))?,
             move |checker, walk, shadowed| {
                 if let Some(target) = shadowed {
-                    state.candidates = vec![target];
+                    state.candidates =
+                        materialize::sequence(checker.budget, &[target], |target| Ok(*target))?;
                 }
-                walk.method_selected(checker, state, field);
+                walk.method_selected(checker, state, field)?;
+
+                Ok(())
             },
-        );
+        )?;
+
+        Ok(())
     }
 }

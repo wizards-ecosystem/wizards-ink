@@ -14,12 +14,8 @@ fn session(source: &str) -> Session {
 
 /// A session on a program that is *not* expected to check.
 fn any_session(source: &str) -> Session {
-    let modules = vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )];
-    Session::from_modules(modules, 0)
+    let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
+    Session::from_modules(modules, 0).unwrap()
 }
 
 const PROGRAM: &str = include_str!("fixtures/embedded/programs/authority/any_session-01.wzi");

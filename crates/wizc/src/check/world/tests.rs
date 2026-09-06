@@ -1,10 +1,11 @@
 use super::*;
+use crate::check::types::materialize::Ordinary;
 
 #[test]
 fn resource_shapes_use_copy_bounds_without_erasing_fixed_resources() {
     let mut world = World::new();
     world.structs[world.range.0 as usize].is_resource = true;
-    world.refresh_resource_shapes();
+    world.refresh_resource_shapes_with(&Ordinary).unwrap();
     let resource = Ty::Struct(world.range, Vec::new());
     let copy = [traits::close([Trait::Copy])];
     let data = [traits::close([Trait::Data])];
@@ -299,7 +300,7 @@ fn deeply_nested_linear_shapes_fit_a_small_host_stack() {
         .spawn(|| {
             let mut world = World::new();
             world.structs[world.range.0 as usize].is_resource = true;
-            world.refresh_resource_shapes();
+            world.refresh_resource_shapes_with(&Ordinary).unwrap();
             let resource = Ty::Struct(world.range, Vec::new());
 
             let mut wrapped = resource.clone();

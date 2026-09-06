@@ -1,0 +1,118 @@
+use std::collections::HashSet;
+use std::hash::Hash;
+
+use crate::ast::{ExprId, PatId};
+use crate::check::traits::{Trait, TraitSet};
+use crate::check::types::{ModuleId, Ty};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{self, Budget};
+use crate::diagnostics::Diagnostic;
+use crate::span::Span;
+
+pub(crate) trait BeforeImage: Clone {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError>;
+}
+
+pub(crate) fn record(budget: &dyn Budget) -> Result<(), CompilerError> {
+    budget.work(1)?;
+    budget.nodes(1)
+}
+
+macro_rules! scalars {
+    ($($ty:ty),* $(,)?) => {$(
+        impl BeforeImage for $ty {
+            fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+                record(budget)?;
+                Ok(*self)
+            }
+        }
+    )*};
+}
+
+scalars!(bool, u32, usize, i32, Span, ModuleId, ExprId, PatId, Trait);
+
+impl BeforeImage for String {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        record(budget)?;
+        materialize::copy_text(budget, self)
+    }
+}
+
+impl BeforeImage for Ty {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        Ty::copy_in(self, budget)
+    }
+}
+
+impl BeforeImage for Diagnostic {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        crate::compiler_control::diagnostics::copy(budget, self)
+    }
+}
+
+impl<T: BeforeImage> BeforeImage for Vec<T> {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        record(budget)?;
+        let mut result = Vec::new();
+        materialize::reserve_vec(budget, &mut result, &mut 0, self.len())?;
+        for value in self {
+            budget.work(1)?;
+            result.push(value.copy_in(budget)?);
+        }
+        Ok(result)
+    }
+}
+
+impl<T: BeforeImage> BeforeImage for Option<T> {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        record(budget)?;
+        self.as_ref().map(|value| value.copy_in(budget)).transpose()
+    }
+}
+
+impl<A: BeforeImage, B: BeforeImage> BeforeImage for (A, B) {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        record(budget)?;
+        Ok((self.0.copy_in(budget)?, self.1.copy_in(budget)?))
+    }
+}
+
+impl BeforeImage for TraitSet {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        TraitSet::copy_in(self, budget)
+    }
+}
+
+pub(crate) trait Key: Eq + Hash + BeforeImage {
+    fn bytes(&self) -> u64;
+}
+
+macro_rules! keys {
+    ($($ty:ty => $bytes:expr),* $(,)?) => {$(
+        impl Key for $ty {
+            fn bytes(&self) -> u64 { $bytes }
+        }
+    )*};
+}
+
+keys!(u32 => 4, usize => 8, i32 => 4, ExprId => 4, PatId => 4, Span => 8);
+
+impl Key for String {
+    fn bytes(&self) -> u64 {
+        self.len() as u64
+    }
+}
+
+impl<K: Key> BeforeImage for HashSet<K> {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        record(budget)?;
+        let mut result = Self::new();
+        materialize::reserve_set(budget, &mut result, &mut 0, self.len())?;
+        for value in self {
+            budget.lookup(value.bytes())?;
+            budget.nodes(1)?;
+            result.insert(value.copy_in(budget)?);
+        }
+        Ok(result)
+    }
+}

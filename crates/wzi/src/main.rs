@@ -15,6 +15,7 @@ use edit::{CommitChange, commit_changes};
 use wizc::api::Session;
 use wizc::authority::Launch;
 use wizc::check::Checked;
+use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
@@ -48,14 +49,59 @@ impl Format {
 /// find out anything at all, which is the one thing the JSON twin exists to
 /// prevent ([docs/design/tooling.md] rule 1). Failures leave through here so
 /// that every command answers in the shape it was asked to.
-struct Failure {
-    code: &'static str,
-    message: String,
+enum Failure {
+    Message { code: &'static str, message: String },
+    Compiler(CompilerError),
+}
+
+impl Failure {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Message { code, .. } => code,
+            Self::Compiler(error) => error.code(),
+        }
+    }
+
+    fn message(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            Self::Message { message, .. } => message.as_str().into(),
+            Self::Compiler(error) => error.to_string().into(),
+        }
+    }
+
+    fn to_json(&self) -> serde_json::Value {
+        match self {
+            Self::Message { code, message } => {
+                serde_json::json!({ "code": code, "message": message })
+            }
+            Self::Compiler(CompilerError::Load(error)) => {
+                serde_json::json!({ "code": error.code, "message": error.message })
+            }
+            Self::Compiler(error) => {
+                serde_json::to_value(error).expect("compiler failure serializes")
+            }
+        }
+    }
+}
+
+impl From<CompilerError> for Failure {
+    fn from(error: CompilerError) -> Self {
+        Self::Compiler(error)
+    }
+}
+
+impl From<wizc::api::RenameError> for Failure {
+    fn from(error: wizc::api::RenameError) -> Self {
+        match error {
+            wizc::api::RenameError::Rejected(error) => error.into(),
+            wizc::api::RenameError::Compiler(error) => error.into(),
+        }
+    }
 }
 
 impl From<project::LoadError> for Failure {
     fn from(error: project::LoadError) -> Failure {
-        Failure {
+        Failure::Message {
             code: error.code,
             message: error.message,
         }
@@ -64,7 +110,7 @@ impl From<project::LoadError> for Failure {
 
 impl From<wizc::api::RenameFailure> for Failure {
     fn from(error: wizc::api::RenameFailure) -> Failure {
-        Failure {
+        Failure::Message {
             code: error.code,
             message: error.message,
         }
@@ -73,7 +119,7 @@ impl From<wizc::api::RenameFailure> for Failure {
 
 impl From<ConfigurationError> for Failure {
     fn from(error: ConfigurationError) -> Failure {
-        Failure {
+        Failure::Message {
             code: "execution-configuration",
             message: error.to_string(),
         }
@@ -105,7 +151,7 @@ fn parse_call_depth(text: &str) -> Result<u32, String> {
 }
 
 fn unreadable(path: &Path, error: &std::io::Error) -> Failure {
-    Failure {
+    Failure::Message {
         code: "cannot-read",
         message: format!("cannot read {}: {error}", path.display()),
     }
@@ -115,13 +161,13 @@ fn fail(format: Format, failure: impl Into<Failure>) -> ExitCode {
     let failure = failure.into();
     let rendered = match format {
         Format::Human => {
-            eprintln!("error: {}", failure.message);
+            eprintln!("error: {}", failure.message());
             return ExitCode::FAILURE;
         }
         Format::Json => serde_json::json!({
-            "error": { "code": failure.code, "message": failure.message },
+            "error": failure.to_json(),
         }),
-        Format::Sarif => wizc::api::sarif_failure(failure.code, &failure.message),
+        Format::Sarif => wizc::api::sarif_failure(failure.code(), &failure.message()),
     };
     println!(
         "{}",
@@ -403,8 +449,13 @@ fn main() -> ExitCode {
             };
             match wizc::repl::Repl::with_grants_and_profile(&allow, deny_all, profile) {
                 Ok(repl) => stdio(|input, out| wizc::repl::run(repl, input, out)),
-                Err(error) => {
+                Err(wizc::repl::ReplError::Allowance(error)) => {
                     eprintln!("{}", allowance_error(&error));
+                    ExitCode::FAILURE
+                }
+                Err(wizc::repl::ReplError::Compiler(error)) => fail(Format::Human, error),
+                Err(wizc::repl::ReplError::Rejected(error)) => {
+                    eprintln!("{error}");
                     ExitCode::FAILURE
                 }
             }
@@ -452,7 +503,7 @@ fn explain_memory(file: Option<&Path>, json: bool) -> ExitCode {
         Err(error) => {
             return fail(
                 Format::of(json),
-                Failure {
+                Failure::Message {
                     code: "execution-preparation",
                     message: error.to_string(),
                 },
@@ -473,12 +524,21 @@ fn explain_memory(file: Option<&Path>, json: bool) -> ExitCode {
 /// An entry file, a project directory, or the project in the working
 /// directory when there is neither.
 fn open_session(file: Option<&Path>, format: Format) -> Result<Session, ExitCode> {
-    let opened = match file {
-        Some(path) if path.is_dir() => Session::open_project(path),
-        Some(path) => Session::open(path),
-        None => Session::open_project(Path::new(".")),
-    };
-    opened.map_err(|error| fail(format, error))
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let session = open_session_with_request(&request, file).map_err(|error| fail(format, error))?;
+    request.try_publish().map_err(|error| fail(format, error))?;
+    Ok(session)
+}
+
+fn open_session_with_request(
+    request: &CompilerRequest,
+    file: Option<&Path>,
+) -> Result<Session, CompilerError> {
+    match file {
+        Some(path) if path.is_dir() => Session::open_project_with_request(request, path),
+        Some(path) => Session::open_with_request(request, path),
+        None => Session::open_project_with_request(request, Path::new(".")),
+    }
 }
 
 /// Reports why a command could not do its job, in the shape it was asked for.
@@ -558,7 +618,7 @@ fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCod
         same_path(target, ours) || same_file::is_same_file(target, ours).is_ok_and(|same| same);
     let expected = target_is_ours.then_some(ours_text.as_bytes());
     match wizc::merge::merge(&base_text, &ours_text, &theirs_text) {
-        wizc::merge::Outcome::Merged(text) => {
+        Ok(wizc::merge::Outcome::Merged(text)) => {
             if publish_merge(target, text.as_bytes(), expected) {
                 ExitCode::SUCCESS
             } else {
@@ -570,7 +630,7 @@ fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCod
         // that writes nothing hands back a clean-looking file with the other
         // branch's work missing from it. A file the fallback resolves is a
         // success, so the reason for declining is said only when it is left.
-        wizc::merge::Outcome::Conflict(why) => {
+        Ok(wizc::merge::Outcome::Conflict(why)) => {
             let (text, clean) = fallback_merge(base, ours, theirs, &ours_text, &theirs_text);
             if !publish_merge(target, &text, expected) {
                 return ExitCode::FAILURE;
@@ -582,6 +642,7 @@ fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCod
                 ExitCode::FAILURE
             }
         }
+        Err(error) => fail(Format::Human, error),
     }
 }
 
@@ -592,7 +653,7 @@ fn publish_merge(target: &Path, text: &[u8], expected: Option<&[u8]>) -> bool {
             true
         }
         Err(failure) => {
-            eprintln!("error: {}", failure.message);
+            eprintln!("error: {}", failure.message());
             false
         }
     }
@@ -735,12 +796,10 @@ impl Analyzed {
 
 /// An entry file, a project directory, or the project in the working
 /// directory when there is neither.
-fn analyze_at(entry: Option<&Path>) -> Result<Analyzed, project::LoadError> {
-    let session = match entry {
-        Some(path) if path.is_dir() => Session::open_project(path)?,
-        Some(path) => Session::open(path)?,
-        None => Session::open_project(Path::new("."))?,
-    };
+fn analyze_at(entry: Option<&Path>) -> Result<Analyzed, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let session = open_session_with_request(&request, entry)?;
+    request.try_publish()?;
     Ok(Analyzed {
         modules: session.modules,
         checked: session.checked,
@@ -1036,7 +1095,7 @@ fn build(file: Option<&Path>, output: &Path) -> ExitCode {
     let publication = match output::publish_new(output, &bytes) {
         Ok(publication) => publication,
         Err(failure) => {
-            eprintln!("error: {}", failure.message);
+            eprintln!("error: {}", failure.message());
             return ExitCode::FAILURE;
         }
     };
@@ -1100,7 +1159,7 @@ fn tests_permitted(
 ) -> Result<(), Failure> {
     use wizc::authority::Allowance;
     let world = analyzed.checked.world();
-    let allowance = Allowance::parse(world, allow, deny_all).map_err(|error| Failure {
+    let allowance = Allowance::parse(world, allow, deny_all).map_err(|error| Failure::Message {
         code: "bad-allowance",
         message: allowance_error(&error)
             .trim_start_matches("error: ")
@@ -1114,7 +1173,7 @@ fn tests_permitted(
     if missing.is_empty() {
         return Ok(());
     }
-    Err(Failure {
+    Err(Failure::Message {
         code: "authority-withheld",
         message: format!(
             "these tests use {}, which you did not allow\n  = help: add {}, or drop the flags to grant everything the program declares",
@@ -1192,7 +1251,7 @@ fn test(file: Option<&Path>, run: &TestRun) -> ExitCode {
     {
         return fail(
             Format::of(json),
-            Failure {
+            Failure::Message {
                 code: "no-test-matches",
                 message: format!(
                     "no test matches `{text}` — there {} {total} here",
@@ -1220,7 +1279,7 @@ fn test(file: Option<&Path>, run: &TestRun) -> ExitCode {
         Err(error) => {
             return fail(
                 Format::of(json),
-                Failure {
+                Failure::Message {
                     code: "execution-preparation",
                     message: error.to_string(),
                 },
@@ -1311,10 +1370,12 @@ const FIX_ROUNDS: usize = 8;
 /// Anything less certain is left for a human — that is what applicability is for.
 fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
     let format = Format::of(json);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let db = wizc::RootDatabase::default();
     let complete_project = file.is_none_or(Path::is_dir);
-    let mut session = match open_session(file, format) {
+    let mut session = match open_session_with_request(&request, file) {
         Ok(session) => session,
-        Err(code) => return code,
+        Err(error) => return fail(format, error),
     };
     let entry = session.entry;
     let originals: Vec<Option<(String, String)>> = session
@@ -1322,11 +1383,11 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
         .iter()
         .map(|module| (!module.is_prelude()).then(|| (module.path.clone(), module.source.clone())))
         .collect();
-    if let Err(error) = settle_machine_fixes(&mut session) {
+    if let Err(error) = settle_machine_fixes(&request, &db, &mut session) {
         return fail(format, error);
     }
     let canonical = if complete_project {
-        match session.canonical_name_change() {
+        match session.canonical_name_change_with_request(&request) {
             Ok(change) => Some(change),
             Err(error) => return fail(format, error),
         }
@@ -1335,12 +1396,15 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
     };
     let mut modules = session.modules;
     if let Some(change) = canonical
-        && let Err(error) = apply_workspace_change(&mut modules, &change)
+        && let Err(error) = apply_workspace_change(&request, &db, &mut modules, &change)
     {
         return fail(format, error);
     }
-    session = Session::from_modules(modules, entry);
-    if let Err(error) = settle_machine_fixes(&mut session) {
+    session = match Session::from_modules_with_request(&request, modules, entry) {
+        Ok(session) => session,
+        Err(error) => return fail(format, error),
+    };
+    if let Err(error) = settle_machine_fixes(&request, &db, &mut session) {
         return fail(format, error);
     }
 
@@ -1349,15 +1413,20 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
         let Some((old_path, old_source)) = &originals[index] else {
             continue;
         };
-        if (module.path != *old_path || module.source != *old_source)
-            && let Ok(source) = wizc::fmt::format(&module.source)
-            && source != module.source
-        {
-            formatted.push((module.path.clone(), source));
+        if module.path != *old_path || module.source != *old_source {
+            match wizc::fmt::format_file_with_request(&request, &db, &module.path, &module.source) {
+                Ok(source) if source != module.source => {
+                    formatted.push((module.path.clone(), source));
+                }
+                Ok(_) | Err(wizc::fmt::FormatError::Diagnostics(_)) => {}
+                Err(wizc::fmt::FormatError::Compiler(error)) => return fail(format, error),
+            }
         }
     }
     for (path, source) in formatted {
-        assert!(session.edit(&path, source), "formatted module remains open");
+        if let Err(error) = edit_candidate(&request, &mut session, &path, source) {
+            return fail(format, error);
+        }
     }
 
     let formatting_reintroduced_a_fix =
@@ -1379,7 +1448,7 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
     if formatting_reintroduced_a_fix {
         return fail(
             format,
-            Failure {
+            Failure::Message {
                 code: "fixes-do-not-settle",
                 message: "formatting reintroduced a machine-applicable fix; nothing was written"
                     .to_string(),
@@ -1406,6 +1475,9 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
         .map(|change| change.new_path.display().to_string())
         .collect();
 
+    if let Err(error) = request.try_publish() {
+        return fail(format, error);
+    }
     if !check_only && let Err(error) = commit_changes(&changes) {
         return fail(format, error);
     }
@@ -1446,7 +1518,11 @@ fn fix(file: Option<&Path>, check_only: bool, json: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn settle_machine_fixes(session: &mut Session) -> Result<(), Failure> {
+fn settle_machine_fixes(
+    request: &CompilerRequest,
+    db: &wizc::RootDatabase,
+    session: &mut Session,
+) -> Result<(), Failure> {
     let mut settled = false;
     for _ in 0..FIX_ROUNDS {
         let mut pending = Vec::new();
@@ -1470,7 +1546,7 @@ fn settle_machine_fixes(session: &mut Session) -> Result<(), Failure> {
                 continue;
             }
             let Some(patched) = wizc::diagnostics::apply(&module.source, &edits) else {
-                return Err(Failure {
+                return Err(Failure::Message {
                     code: "overlapping-fixes",
                     message: format!("overlapping fixes in {}", module.path),
                 });
@@ -1485,19 +1561,35 @@ fn settle_machine_fixes(session: &mut Session) -> Result<(), Failure> {
             // fine — the fallback would write the wreckage and report success.
             // The test is whether this patch made things worse, not whether the
             // result is perfect.
-            let patched = match wizc::fmt::format(&patched) {
+            let patched = match wizc::fmt::format_file_with_request(
+                request,
+                db,
+                &module.path,
+                &patched,
+            ) {
                 Ok(formatted) => formatted,
-                Err(_) if wizc::fmt::format(&module.source).is_ok() => {
-                    return Err(Failure {
-                        code: "fix-broke-the-file",
-                        message: format!(
-                            "a fix applied to {} left source `wzi fmt` refuses, and the file \
-                             parsed before it — the fix-it is wrong. Nothing was written.",
-                            module.path
-                        ),
-                    });
+                Err(wizc::fmt::FormatError::Compiler(error)) => return Err(error.into()),
+                Err(wizc::fmt::FormatError::Diagnostics(_)) => {
+                    match wizc::fmt::format_file_with_request(
+                        request,
+                        db,
+                        &module.path,
+                        &module.source,
+                    ) {
+                        Ok(_) => {
+                            return Err(Failure::Message {
+                                code: "fix-broke-the-file",
+                                message: format!(
+                                    "a fix applied to {} left source `wzi fmt` refuses, and the file \
+                                     parsed before it — the fix-it is wrong. Nothing was written.",
+                                    module.path
+                                ),
+                            });
+                        }
+                        Err(wizc::fmt::FormatError::Compiler(error)) => return Err(error.into()),
+                        Err(wizc::fmt::FormatError::Diagnostics(_)) => patched,
+                    }
                 }
-                Err(_) => patched,
             };
             if patched == module.source {
                 continue;
@@ -1509,11 +1601,11 @@ fn settle_machine_fixes(session: &mut Session) -> Result<(), Failure> {
             break;
         }
         for (path, source) in pending {
-            assert!(session.edit(&path, source), "fixed module remains open");
+            edit_candidate(request, session, &path, source)?;
         }
     }
     if !settled {
-        return Err(Failure {
+        return Err(Failure::Message {
             code: "fixes-do-not-settle",
             message: format!(
                 "still finding fixes after {FIX_ROUNDS} rounds — two of them may be \
@@ -1524,7 +1616,22 @@ fn settle_machine_fixes(session: &mut Session) -> Result<(), Failure> {
     Ok(())
 }
 
+fn edit_candidate(
+    request: &CompilerRequest,
+    session: &mut Session,
+    path: &str,
+    source: String,
+) -> Result<(), Failure> {
+    let prepared = session
+        .prepare_edit_with_request(request, path, source)?
+        .ok_or(CompilerError::Invalidated)?;
+    prepared.commit();
+    Ok(())
+}
+
 fn apply_workspace_change(
+    request: &CompilerRequest,
+    db: &wizc::RootDatabase,
     modules: &mut [ModuleData],
     change: &wizc::api::WorkspaceChange,
 ) -> Result<(), Failure> {
@@ -1532,25 +1639,26 @@ fn apply_workspace_change(
         let Some(index) = modules.iter().position(|module| {
             !module.is_prelude() && same_path(Path::new(&module.path), Path::new(&file_edits.file))
         }) else {
-            return Err(Failure {
+            return Err(Failure::Message {
                 code: "unknown-file",
                 message: format!("rename produced edits for unknown file {}", file_edits.file),
             });
         };
         let module = &modules[index];
         let Some(source) = wizc::diagnostics::apply(&module.source, &file_edits.edits) else {
-            return Err(Failure {
+            return Err(Failure::Message {
                 code: "overlapping-renames",
                 message: format!("rename produced overlapping edits in {}", module.path),
             });
         };
-        modules[index] = project::analyze_source(&module.name, &module.path, source);
+        modules[index] =
+            project::analyze_source_with_request(request, db, &module.name, &module.path, source)?;
     }
     for rename in &change.renames {
         let Some(index) = modules.iter().position(|module| {
             !module.is_prelude() && same_path(Path::new(&module.path), Path::new(&rename.old_file))
         }) else {
-            return Err(Failure {
+            return Err(Failure::Message {
                 code: "unknown-file",
                 message: format!("rename refers to unknown file {}", rename.old_file),
             });
@@ -1560,7 +1668,13 @@ fn apply_workspace_change(
             .file_stem()
             .map(|stem| stem.to_string_lossy().to_string())
             .unwrap_or_else(|| module.name.clone());
-        modules[index] = project::analyze_source(&name, &rename.new_file, module.source.clone());
+        modules[index] = project::analyze_source_with_request(
+            request,
+            db,
+            &name,
+            &rename.new_file,
+            module.source.clone(),
+        )?;
     }
     Ok(())
 }
@@ -1661,7 +1775,7 @@ fn wzi_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Failure> {
         paths.to_vec()
     };
     if roots.is_empty() {
-        return Err(Failure {
+        return Err(Failure::Message {
             code: "no-sources",
             message: "no .wzi source files found — pass files or directories to format".into(),
         });
@@ -1690,7 +1804,7 @@ fn wzi_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Failure> {
             }
         } else if path.extension().is_some_and(|e| e == "wzi") {
             if !metadata.is_file() {
-                return Err(Failure {
+                return Err(Failure::Message {
                     code: "not-regular-file",
                     message: format!("{} is not a regular source file", path.display()),
                 });
@@ -1703,7 +1817,7 @@ fn wzi_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, Failure> {
         project::same_file(&left.to_string_lossy(), &right.to_string_lossy())
     });
     if out.is_empty() {
-        Err(Failure {
+        Err(Failure::Message {
             code: "no-sources",
             message: "no .wzi source files found — pass files or directories to format".into(),
         })
@@ -1717,6 +1831,8 @@ fn format_target(path: &Path) -> Result<PathBuf, Failure> {
 }
 
 fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let db = wizc::RootDatabase::default();
     let files = match wzi_files(paths) {
         Ok(files) => files,
         Err(failure) => return fail(Format::of(json), failure),
@@ -1734,9 +1850,9 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
             Err(error) => {
                 checked += 1;
                 failed = true;
-                let message = error.message;
+                let message = error.message();
                 problems.push(
-                    serde_json::json!({ "file": name, "code": error.code, "error": message.clone() }),
+                    serde_json::json!({ "file": name, "code": error.code(), "error": message }),
                 );
                 if !json {
                     eprintln!("error: {message}");
@@ -1761,7 +1877,8 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
                 continue;
             }
         };
-        match wizc::fmt::format(&source) {
+        match wizc::fmt::format_file_with_request(&request, &db, &target.to_string_lossy(), &source)
+        {
             Ok(formatted) if formatted == source => {}
             Ok(formatted) => {
                 changed.push(name.clone());
@@ -1772,7 +1889,8 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
                     source: formatted,
                 });
             }
-            Err(diagnostics) => {
+            Err(wizc::fmt::FormatError::Compiler(error)) => return fail(Format::of(json), error),
+            Err(wizc::fmt::FormatError::Diagnostics(diagnostics)) => {
                 failed = true;
                 let prepared = wizc::diagnostics::Source::new(&name, &source);
                 for diagnostic in &diagnostics {
@@ -1788,6 +1906,9 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
         }
     }
 
+    if let Err(error) = request.try_publish() {
+        return fail(Format::of(json), error);
+    }
     if !check_only
         && !failed
         && let Err(error) = commit_changes(&changes)
@@ -1847,7 +1968,7 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
 /// them.
 fn project_name(name: &str) -> Result<(), Failure> {
     let refuse = |why: &str| {
-        Err(Failure {
+        Err(Failure::Message {
             code: "bad-project-name",
             message: format!(
                 "`{name}` is not a project name — {why}. A project name is a Wizzy \

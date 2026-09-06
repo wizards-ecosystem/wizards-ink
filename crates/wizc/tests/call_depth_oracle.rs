@@ -101,17 +101,16 @@ fn compare(expected: &Observation, stdout: &str, code: Option<u8>, failure: Opti
 }
 
 fn public_program(variant: &Variant, expected: &Observation) {
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        variant.source.to_owned(),
-    )]);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", variant.source.to_owned()).unwrap(),
+    ])
+    .unwrap();
     assert!(
         modules
             .iter()
             .all(|module| module.syntax_diagnostics().is_empty())
     );
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
     let launch = Launch::unflagged(&checked);
@@ -246,13 +245,13 @@ fn public_repl(variant: &Variant, expected: &[Observation]) {
     let entries = include_str!("fixtures/embedded/templates/guest_depth_repl/session-01.wzi");
     let mut entries = entries.lines();
     assert!(matches!(
-        repl.feed(entries.next().unwrap()),
+        repl.feed(entries.next().unwrap()).unwrap(),
         wizc::repl::Answer::Quiet
     ));
     let entries: Vec<_> = entries.collect();
     assert_eq!(entries.len(), expected.len());
     for (entry, expected) in entries.into_iter().zip(expected) {
-        let text = match repl.feed(entry) {
+        let text = match repl.feed(entry).unwrap() {
             wizc::repl::Answer::Quiet => String::new(),
             wizc::repl::Answer::Printed(text) => text,
             wizc::repl::Answer::Panicked(_) => String::new(),

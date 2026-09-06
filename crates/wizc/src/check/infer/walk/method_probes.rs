@@ -2,67 +2,113 @@ use super::methods::MethodInput;
 use super::probes::CandidateInput;
 use super::*;
 
-type ContextDone<'a> = Box<dyn FnOnce(&mut Checker<'a>, &mut Walk<'a>, Option<CallTarget>) + 'a>;
+#[cfg(test)]
+mod tests;
+
+type ContextDone<'a> =
+    Box<dyn FnOnce(&mut Checker<'a>, &mut Walk<'a>, Option<CallTarget>) -> CheckResult<()> + 'a>;
+
+fn map_place_shape(budget: &dyn Budget, ast: &ast::Module, mut expr: ExprId) -> CheckResult<bool> {
+    let mut indexed = false;
+    loop {
+        budget.work(1)?;
+        match &ast.expr(expr).kind {
+            ExprKind::Name(_) => return Ok(indexed),
+            ExprKind::Field {
+                base,
+                optional: false,
+                ..
+            } => expr = *base,
+            ExprKind::Index { base, .. } => {
+                indexed = true;
+                expr = *base;
+            }
+            _ => return Ok(false),
+        }
+    }
+}
 
 impl<'a> Walk<'a> {
     pub(super) fn map_place_receiver(
         &mut self,
         expr: ExprId,
-        finish: impl FnOnce(&mut Checker<'a>, &mut Self, Option<(Ty, bool)>) + 'a,
-    ) {
+        finish: impl FnOnce(&mut Checker<'a>, &mut Self, Option<(Ty, bool)>) -> CheckResult<()> + 'a,
+    ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            let scope = walk.start_transaction(checker, true);
+            if !map_place_shape(checker.budget, checker.ast, expr)? {
+                return walk.next(move |checker, walk| finish(checker, walk, None));
+            }
+            let scope = walk.start_transaction(checker, true)?;
             let diagnostics = checker.tables.diagnostics.len();
             walk.next(move |checker, walk| {
-                let ty = walk.take();
+                let ty = walk.take()?;
                 let direct = checker.tables.index_kind.get(&expr) == Some(&IndexKind::MapKey)
                     && match checker.ast.expr(expr).kind {
-                        ExprKind::Index { base, .. } => !checker.place_path_contains_map(base),
+                        ExprKind::Index { base, .. } => !checker.place_path_contains_map(base)?,
                         _ => false,
                     };
-                let derived = checker.place_path_contains_map(expr);
+                let derived = checker.place_path_contains_map(expr)?;
                 let clean = !checker.tables.diagnostics[diagnostics..]
                     .iter()
                     .any(|diagnostic| diagnostic.severity == Severity::Error);
-                let result =
-                    if !derived || !clean || !checker.u.is_resolved(&ty) || matches!(ty, Ty::Error)
-                    {
-                        walk.rollback(checker, scope);
-                        None
+                let result = if !derived
+                    || !clean
+                    || !checker.is_resolved(&ty)?
+                    || matches!(ty, Ty::Error)
+                {
+                    walk.rollback(checker, scope)?;
+                    None
+                } else {
+                    let ty = checker.known(&ty)?;
+                    if direct {
+                        walk.rollback(checker, scope)?;
                     } else {
-                        let ty = checker.u.known(&ty);
-                        if direct {
-                            walk.rollback(checker, scope);
-                        } else {
-                            walk.commit(checker, scope);
-                            checker.expr_tys.push((expr, ty.clone()));
-                        }
-                        Some((ty, direct))
-                    };
-                walk.end_transaction(checker, scope);
-                walk.next(move |checker, walk| finish(checker, walk, result));
-            });
-            walk.place(expr, false);
-        });
+                        walk.commit(checker, scope)?;
+                        checker.push_expr_ty(expr, checker.copy_ty(&ty)?)?;
+                    }
+                    Some((ty, direct))
+                };
+                walk.end_transaction(checker, scope)?;
+                walk.next(move |checker, walk| {
+                    finish(checker, walk, result)?;
+                    Ok(())
+                })?;
+
+                Ok(())
+            })?;
+            walk.place(expr, false)?;
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
 
     pub(super) fn contextual_method(
         &mut self,
         input: MethodInput,
-        finish: impl FnOnce(&mut Checker<'a>, &mut Self, Option<CallTarget>) + 'a,
-    ) {
+        finish: impl FnOnce(&mut Checker<'a>, &mut Self, Option<CallTarget>) -> CheckResult<()> + 'a,
+    ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            let pool = checker
-                .world
-                .ufcs_candidate_pool(checker.module_id, &input.name.text);
-            let targets: Vec<_> = pool
-                .functions
-                .into_iter()
-                .map(CallTarget::Fn)
-                .chain(pool.builtins.into_iter().map(CallTarget::Builtin))
-                .collect();
-            walk.contextual_next(input, targets.into_iter(), Vec::new(), Box::new(finish));
-        });
+            let pool = checker.world.ufcs_candidate_pool_in(
+                checker.module_id,
+                &input.name.text,
+                checker.budget,
+            )?;
+            let targets = materialize::call_targets(checker.budget, pool)?;
+            checker.budget.work(1)?;
+            checker.budget.nodes(1)?;
+            checker
+                .budget
+                .storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+            let finish: ContextDone<'a> =
+                crate::compiler_control::allocation::prepare_box(checker.budget)?.write(finish);
+            walk.contextual_next(input, targets.into_iter(), Vec::new(), 0, finish)?;
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
 
     fn contextual_next(
@@ -70,36 +116,41 @@ impl<'a> Walk<'a> {
         input: MethodInput,
         mut targets: std::vec::IntoIter<CallTarget>,
         mut selected: Vec<CallTarget>,
+        mut selected_capacity: u64,
         finish: ContextDone<'a>,
-    ) {
+    ) -> CheckResult<()> {
         let Some(target) = targets.next() else {
             let result = match selected.as_slice() {
                 [target] => Some(*target),
                 _ => None,
             };
-            self.next(move |checker, walk| finish(checker, walk, result));
-            return;
+            self.next(move |checker, walk| {
+                finish(checker, walk, result)?;
+                Ok(())
+            })?;
+            return Ok(());
         };
         let base = input.base;
-        let name = input.name.text.clone();
+        let name = crate::compiler_control::materialize::copy_text(self.budget, &input.name.text)?;
         self.probe(
             move |walk| {
                 walk.next(move |checker, walk| {
                     let Some((expected, nonescaping, inout)) =
-                        checker.contextual_receiver_expected(target)
+                        checker.contextual_receiver_expected(target)?
                     else {
-                        return;
+                        return Ok(());
                     };
                     walk.next(move |checker, walk| {
-                        let receiver = checker.u.known(&walk.take());
+                        let receiver = checker.known(&walk.take()?)?;
                         let found = checker
                             .world
-                            .ufcs_candidates(
+                            .ufcs_candidates_in(
                                 checker.module_id,
                                 &name,
                                 &receiver,
                                 &checker.param_bounds,
-                            )
+                                checker.budget,
+                            )?
                             .for_checking();
                         let selected = match target {
                             CallTarget::Fn(id) => found.functions.contains(&id),
@@ -111,33 +162,56 @@ impl<'a> Walk<'a> {
                                 "unknown-method",
                                 checker.ast.expr(base).span,
                                 "receiver mismatch",
-                            );
+                            )?;
                         }
-                    });
+
+                        Ok(())
+                    })?;
                     if inout {
                         walk.next(move |checker, walk| {
-                            let receiver = walk.take();
+                            let receiver = walk.take()?;
                             checker.unify_at(
                                 &receiver,
                                 &expected,
                                 checker.ast.expr(base).span,
                                 "the receiver",
-                            );
-                            walk.result(receiver);
-                        });
-                        walk.place(base, true);
+                            )?;
+                            walk.result(receiver)?;
+
+                            Ok(())
+                        })?;
+                        walk.place(base, true)?;
                     } else {
-                        walk.argument(base, Some(expected), nonescaping);
+                        walk.argument(base, Some(expected), nonescaping)?;
                     }
-                });
+
+                    Ok(())
+                })?;
+
+                Ok(())
             },
-            move |_, walk, probe| {
+            move |checker, walk, probe| {
                 if probe.is_possible() {
+                    let required = selected
+                        .len()
+                        .checked_add(1)
+                        .ok_or_else(|| checker.budget.overflow_error())?;
+                    crate::compiler_control::materialize::reserve_vec(
+                        checker.budget,
+                        &mut selected,
+                        &mut selected_capacity,
+                        required,
+                    )?;
+                    checker.budget.work(1)?;
                     selected.push(target);
                 }
-                walk.contextual_next(input, targets, selected, finish);
+                walk.contextual_next(input, targets, selected, selected_capacity, finish)?;
+
+                Ok(())
             },
-        );
+        )?;
+
+        Ok(())
     }
 
     pub(super) fn method_fallback(
@@ -146,56 +220,56 @@ impl<'a> Walk<'a> {
         name: String,
         recv_ty: Ty,
         candidates: Vec<CallTarget>,
-        finish: impl FnOnce(&mut Checker<'a>, &mut Self, Option<CallTarget>) + 'a,
-    ) {
+        finish: impl FnOnce(&mut Checker<'a>, &mut Self, Option<CallTarget>) -> CheckResult<()> + 'a,
+    ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            if candidates.is_empty() || !checker.u.is_resolved(&recv_ty) {
-                finish(checker, walk, None);
-                return;
+            if candidates.is_empty() || !checker.is_resolved(&recv_ty)? {
+                finish(checker, walk, None)?;
+                return Ok(());
             }
             let hidden = checker
                 .world
-                .shadowed_dot_candidates(
+                .shadowed_dot_candidates_in(
                     checker.module_id,
                     &name,
-                    &checker.u.known(&recv_ty),
+                    &checker.known(&recv_ty)?,
                     ReceiverUse::Any,
                     &checker.param_bounds,
-                )
+                    checker.budget,
+                )?
                 .for_checking();
             if hidden.is_empty() {
-                finish(checker, walk, None);
-                return;
+                finish(checker, walk, None)?;
+                return Ok(());
             }
-            let hidden: Vec<_> = hidden
-                .functions
-                .into_iter()
-                .map(CallTarget::Fn)
-                .chain(hidden.builtins.into_iter().map(CallTarget::Builtin))
-                .collect();
+            let hidden = materialize::call_targets(checker.budget, hidden)?;
             walk.candidates(
-                input.clone(),
+                input.copy_in(checker.budget)?,
                 candidates,
                 false,
                 move |checker, walk, visible| {
                     if visible.iter().any(|(_, probe)| probe.is_possible()) {
-                        finish(checker, walk, None);
-                        return;
+                        finish(checker, walk, None)?;
+                        return Ok(());
                     }
                     walk.candidates(input, hidden, false, move |checker, walk, probes| {
-                        let viable: Vec<_> = probes
-                            .into_iter()
-                            .filter(|(_, probe)| probe.is_possible())
-                            .map(|(target, _)| target)
-                            .collect();
+                        let viable = materialize::possible_targets(checker.budget, &probes)?;
                         let selected = match viable.as_slice() {
                             [target] => Some(*target),
                             _ => None,
                         };
-                        finish(checker, walk, selected);
-                    });
+                        finish(checker, walk, selected)?;
+
+                        Ok(())
+                    })?;
+
+                    Ok(())
                 },
-            );
-        });
+            )?;
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
 }

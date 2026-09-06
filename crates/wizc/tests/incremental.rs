@@ -31,8 +31,8 @@ fn fresh(text: &str) -> (String, String) {
     let db = RootDatabase::default();
     let file = SourceFile::new(&db, "main.wzi".to_string(), text.to_string());
     (
-        format!("{:?}", lex(&db, file)),
-        format!("{:?}", parse(&db, file)),
+        format!("{:?}", lex(&db, file).unwrap()),
+        format!("{:?}", parse(&db, file).unwrap()),
     )
 }
 
@@ -41,8 +41,8 @@ fn an_edit_gives_what_a_fresh_database_gives() {
     let db = RootDatabase::default();
     let file = SourceFile::new(&db, "main.wzi".to_string(), V1.to_string());
     let before = (
-        format!("{:?}", lex(&db, file)),
-        format!("{:?}", parse(&db, file)),
+        format!("{:?}", lex(&db, file).unwrap()),
+        format!("{:?}", parse(&db, file).unwrap()),
     );
     assert_eq!(before, fresh(V1));
 
@@ -51,8 +51,8 @@ fn an_edit_gives_what_a_fresh_database_gives() {
     let mut db = db;
     file.set_text(&mut db).to(V2.to_string());
     let after = (
-        format!("{:?}", lex(&db, file)),
-        format!("{:?}", parse(&db, file)),
+        format!("{:?}", lex(&db, file).unwrap()),
+        format!("{:?}", parse(&db, file).unwrap()),
     );
     assert_eq!(after, fresh(V2));
     assert_ne!(after, before, "the edit changed nothing");
@@ -62,8 +62,8 @@ fn an_edit_gives_what_a_fresh_database_gives() {
     file.set_text(&mut db).to(V1.to_string());
     assert_eq!(
         (
-            format!("{:?}", lex(&db, file)),
-            format!("{:?}", parse(&db, file))
+            format!("{:?}", lex(&db, file).unwrap()),
+            format!("{:?}", parse(&db, file).unwrap())
         ),
         before
     );
@@ -82,23 +82,24 @@ fn delta(after: QueryCounts, before: QueryCounts) -> QueryCounts {
 #[test]
 fn a_session_routes_edits_through_the_query_spine() {
     let mut session = Session::from_modules(
-        vec![analyze_source(
-            "main",
-            "main.wzi",
-            SESSION_FIRST.to_string(),
-        )],
+        vec![analyze_source("main", "main.wzi", SESSION_FIRST.to_string()).unwrap()],
         0,
-    );
+    )
+    .unwrap();
     let opened = session.query_counts();
 
-    assert!(session.edit("main.wzi", SESSION_FIRST.to_string()));
+    assert!(session.edit("main.wzi", SESSION_FIRST.to_string()).unwrap());
     assert_eq!(
         session.query_counts(),
         opened,
         "a no-op edit recomputed queries"
     );
 
-    assert!(session.edit("main.wzi", SESSION_SECOND.to_string()));
+    assert!(
+        session
+            .edit("main.wzi", SESSION_SECOND.to_string())
+            .unwrap()
+    );
     assert_eq!(
         delta(session.query_counts(), opened),
         QueryCounts {
@@ -111,13 +112,10 @@ fn a_session_routes_edits_through_the_query_spine() {
     );
 
     let fresh = Session::from_modules(
-        vec![analyze_source(
-            "main",
-            "main.wzi",
-            SESSION_SECOND.to_string(),
-        )],
+        vec![analyze_source("main", "main.wzi", SESSION_SECOND.to_string()).unwrap()],
         0,
-    );
+    )
+    .unwrap();
     assert_eq!(
         serde_json::to_value(session.diagnostics()).expect("incremental diagnostics"),
         serde_json::to_value(fresh.diagnostics()).expect("fresh diagnostics")
@@ -128,13 +126,18 @@ fn a_session_routes_edits_through_the_query_spine() {
 fn an_imported_module_edit_invalidates_only_its_frontend_queries() {
     let mut session = Session::from_modules(
         vec![
-            analyze_source("main", "main.wzi", IMPORTING.to_string()),
-            analyze_source("values", "values.wzi", IMPORTED_FIRST.to_string()),
+            analyze_source("main", "main.wzi", IMPORTING.to_string()).unwrap(),
+            analyze_source("values", "values.wzi", IMPORTED_FIRST.to_string()).unwrap(),
         ],
         0,
-    );
+    )
+    .unwrap();
     let opened = session.query_counts();
-    assert!(session.edit("values.wzi", IMPORTED_SECOND.to_string()));
+    assert!(
+        session
+            .edit("values.wzi", IMPORTED_SECOND.to_string())
+            .unwrap()
+    );
     assert_eq!(
         delta(session.query_counts(), opened),
         QueryCounts {
@@ -151,9 +154,10 @@ fn an_imported_module_edit_invalidates_only_its_frontend_queries() {
 #[test]
 fn unfinished_programs_still_return_semantic_diagnostics() {
     let session = Session::from_modules(
-        vec![analyze_source("main", "main.wzi", UNFINISHED.to_string())],
+        vec![analyze_source("main", "main.wzi", UNFINISHED.to_string()).unwrap()],
         0,
-    );
+    )
+    .unwrap();
     let codes: Vec<_> = session
         .diagnostics()
         .into_iter()
@@ -170,17 +174,23 @@ fn speculative_queries_finish_without_mutating_the_live_database() {
     let (send, receive) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let session = Session::from_modules(
-            vec![analyze_source("main", "main.wzi", CURSOR_HOLE.to_string())],
+            vec![analyze_source("main", "main.wzi", CURSOR_HOLE.to_string()).unwrap()],
             0,
-        );
+        )
+        .unwrap();
         let counts = session.query_counts();
         let at = (CURSOR_HOLE
             .find("let n: Int = ")
             .expect("fixture has typed gap")
             + "let n: Int = ".len()) as u32;
-        let imports = session.local_imports_after_edit("main.wzi", format!("{CURSOR_HOLE}\n"));
-        let expected = session.expected_type("main.wzi", at);
-        let fits = session.fits("main.wzi", at).map(|answer| answer.expected);
+        let imports = session
+            .local_imports_after_edit("main.wzi", format!("{CURSOR_HOLE}\n"))
+            .unwrap();
+        let expected = session.expected_type("main.wzi", at).unwrap();
+        let fits = session
+            .fits("main.wzi", at)
+            .unwrap()
+            .map(|answer| answer.expected);
         send.send((imports, expected, fits, session.query_counts() == counts))
             .expect("test receiver remains");
     });

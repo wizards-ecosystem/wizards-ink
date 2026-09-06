@@ -26,89 +26,126 @@ impl<'a> Walk<'a> {
         args: Vec<ast::Arg>,
         receiver: Option<(ExprId, Ty)>,
         span: Span,
-    ) {
+    ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let first = match args.first() {
                 Some(arg) if arg.label.is_none() => Some(0),
-                _ => match checker.labelled_first(&name, &args) {
+                _ => match checker.labelled_first(&name, &args)? {
                     Ok(found) => found.map(|found| args.iter().position(|arg| std::ptr::eq(arg, found)).expect("the selected argument")),
                     Err(()) => {
-                        checker.error("ambiguous-call", span, format!("`{name}` is several functions, and these labels name more than one of them first"));
-                        walk.result(Ty::Error); walk.ignored_arguments(args); return;
+                        checker.error("ambiguous-call", span, format_args!("`{name}` is several functions, and these labels name more than one of them first"))?;
+                        walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?; walk.ignored_arguments(args)?; return Ok(());
                     }
                 },
             };
-            let scope = walk.transaction(checker, receiver.is_none());
+            let scope = walk.transaction(checker, receiver.is_none())?;
             let first_expr = first.map(|index| (args[index].value, args[index].is_ref));
-            let known = receiver.as_ref().map(|(_, ty)| ty.clone());
-            let state = Overload { call: CallInput { expr, args: args.into(), span }, name, receiver, first, scope };
+            let known = receiver.as_ref().map(|(_, ty)| checker.copy_ty(ty)).transpose()?;
+            checker.budget.work(1)?;
+            checker.budget.nodes(1)?;
+            let state = Overload { call: CallInput::new(checker.budget, expr, args, span)?, name, receiver, first, scope };
             if let Some(ty) = known {
-                walk.overload_first(state); walk.result(ty);
+                walk.overload_first(state)?; walk.result(ty)?;
             } else if let Some((expr, is_ref)) = first_expr {
-                walk.overload_first(state);
-                if is_ref { walk.place(expr, true); } else { walk.argument(expr, None, false); }
+                walk.overload_first(state)?;
+                if is_ref { walk.place(expr, true)?; } else { walk.argument(expr, None, false)?; }
             } else {
-                checker.error("ambiguous-name", span, format!("`{}` is several functions, and which one this is depends on its first argument", state.name));
-                walk.commit(checker, scope); walk.result(Ty::Error);
+                checker.error("ambiguous-name", span, format_args!("`{}` is several functions, and which one this is depends on its first argument", state.name))?;
+                walk.commit(checker, scope)?; walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
             }
-        });
+
+Ok(())
+})?;
+
+        Ok(())
     }
 
-    fn overload_first(&mut self, state: Overload) {
+    fn overload_first(&mut self, state: Overload) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            let first_ty = walk.take();
-            if matches!(checker.u.shallow(&first_ty), Ty::Error) {
-                walk.overload_error_arguments(state);
-                return;
+            let first_ty = walk.take()?;
+            if matches!(checker.shallow(&first_ty)?, Ty::Error) {
+                walk.overload_error_arguments(state)?;
+                return Ok(());
             }
-            let unresolved = !checker.u.is_resolved(&first_ty);
-            let known = checker.u.known(&first_ty);
+            let unresolved = !checker.is_resolved(&first_ty)?;
+            let known = checker.known(&first_ty)?;
             let found = if state.receiver.is_some() {
-                checker.world.ufcs_candidates(
+                checker.world.ufcs_candidates_in(
                     checker.module_id,
                     &state.name,
                     &known,
                     &checker.param_bounds,
-                )
+                    checker.budget,
+                )?
             } else {
-                checker.world.direct_receiver_candidates(
+                checker.world.direct_receiver_candidates_in(
                     checker.module_id,
                     &state.name,
                     &known,
                     &checker.param_bounds,
-                )
+                    checker.budget,
+                )?
             }
             .for_checking();
+            checker.budget.work(2)?;
+            checker.budget.nodes(2)?;
             let probe = CandidateInput {
-                call: state.call.clone(),
-                receiver: ProbeReceiver::Direct(state.receiver.clone()),
+                call: state.call.copy_in(checker.budget)?,
+                receiver: ProbeReceiver::Direct(
+                    state
+                        .receiver
+                        .as_ref()
+                        .map(|(expr, ty)| Ok::<_, CompilerError>((*expr, checker.copy_ty(ty)?)))
+                        .transpose()?,
+                ),
             };
             walk.direct_fallback(
                 probe,
-                state.name.clone(),
+                crate::compiler_control::materialize::copy_text(checker.budget, &state.name)?,
                 known,
                 found,
                 move |checker, walk, found| {
-                    walk.overload_selected(checker, state, first_ty, unresolved, found);
+                    walk.overload_selected(checker, state, first_ty, unresolved, found)?;
+
+                    Ok(())
                 },
-            );
-        });
+            )?;
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
 
-    fn overload_error_arguments(&mut self, state: Overload) {
+    fn overload_error_arguments(&mut self, state: Overload) -> CheckResult<()> {
         let done = state.first.map(|index| state.call.args[index].value);
-        let args = state
-            .call
-            .args
-            .iter()
-            .filter(|arg| Some(arg.value) != done)
-            .cloned()
-            .collect();
+        let mut args = Vec::new();
+        let mut capacity = 0;
+        for arg in state.call.args.iter() {
+            self.budget.work(1)?;
+            if Some(arg.value) != done {
+                let required = args
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| self.budget.overflow_error())?;
+                crate::compiler_control::materialize::reserve_vec(
+                    self.budget,
+                    &mut args,
+                    &mut capacity,
+                    required,
+                )?;
+                args.push(materialize::copy_arg(self.budget, arg)?);
+            }
+        }
         self.next(move |checker, walk| {
-            walk.commit(checker, state.scope);
-            walk.result(Ty::Error);
-        });
-        self.ignored_arguments(args);
+            walk.commit(checker, state.scope)?;
+            walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+
+            Ok(())
+        })?;
+        self.ignored_arguments(args)?;
+
+        Ok(())
     }
 
     fn overload_selected(
@@ -118,81 +155,99 @@ impl<'a> Walk<'a> {
         first_ty: Ty,
         unresolved: bool,
         found: UfcsCandidates,
-    ) {
+    ) -> CheckResult<()> {
         let expr = state.call.expr;
         let span = state.call.span;
         if let [id] = found.functions.as_slice() {
-            self.rollback(checker, state.scope);
+            self.rollback(checker, state.scope)?;
             self.function_call(
                 expr,
                 CallTarget::Fn(*id),
-                state.call.args.to_vec(),
+                materialize::copy_args(checker.budget, &state.call.args)?,
                 state
                     .receiver
                     .map(|(expr, ty)| CallReceiver::Known(expr, ty)),
                 span,
-            );
-            return;
+            )?;
+            return Ok(());
         }
         if found.functions.len() > 1 {
-            let shown = checker.show(&first_ty);
-            checker.error(
-                if unresolved {
-                    "cannot-infer"
-                } else {
-                    "ambiguous-call"
-                },
-                span,
-                if unresolved {
-                    format!(
+            let shown = checker.show(&first_ty)?;
+            if unresolved {
+                checker.error(
+                    "cannot-infer",
+                    span,
+                    format_args!(
                         "the type here isn't known yet, so `{}` can't be resolved — annotate it",
                         state.name
-                    )
-                } else {
-                    format!(
+                    ),
+                )?;
+            } else {
+                checker.error(
+                    "ambiguous-call",
+                    span,
+                    format_args!(
                         "`{}` is several functions here, and more than one takes {} first",
                         state.name, shown
-                    )
-                },
-            );
-            self.commit(checker, state.scope);
-            self.result(Ty::Error);
-            return;
+                    ),
+                )?;
+            }
+            checker.budget.work(1)?;
+            drop(shown);
+            self.commit(checker, state.scope)?;
+            self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+            return Ok(());
         }
         match found.builtins.as_slice() {
             [] => {
-                let shown = checker.show(&first_ty);
+                let shown = checker.show(&first_ty)?;
                 checker.error(
                     "no-overload",
                     span,
-                    format!("`{}` does not accept {shown}", state.name),
-                );
-                self.overload_error_arguments(state);
+                    format_args!("`{}` does not accept {shown}", state.name),
+                )?;
+                checker.budget.work(1)?;
+                drop(shown);
+                self.overload_error_arguments(state)?;
             }
             [id] => {
                 let id = *id;
                 let scope = state.scope;
-                self.next(move |checker, walk| walk.commit(checker, scope));
+                self.next(move |checker, walk| {
+                    walk.commit(checker, scope)?;
+                    Ok(())
+                })?;
                 if let Some((expr, ty)) = state.receiver {
                     self.function_call(
                         state.call.expr,
                         CallTarget::Builtin(id),
-                        state.call.args.to_vec(),
+                        materialize::copy_args(checker.budget, &state.call.args)?,
                         Some(CallReceiver::Known(expr, ty)),
                         span,
-                    );
+                    )?;
                 } else {
-                    self.builtin_after_first(checker, state.call, state.name, id, first_ty);
+                    self.builtin_after_first(checker, state.call, state.name, id, first_ty)?;
                 }
             }
             _ => {
-                checker.error(if unresolved { "cannot-infer" } else { "ambiguous-call" }, span, if unresolved {
-                    format!("the type here isn't known yet, so `{}` can't be resolved — annotate it", state.name)
-                } else { format!("`{}` is ambiguous here — qualify or annotate the argument", state.name) });
-                self.commit(checker, state.scope);
-                self.result(Ty::Error);
+                if unresolved {
+                    checker.error("cannot-infer", span, format_args!("the type here isn't known yet, so `{}` can't be resolved — annotate it", state.name))?;
+                } else {
+                    checker.error(
+                        "ambiguous-call",
+                        span,
+                        format_args!(
+                            "`{}` is ambiguous here — qualify or annotate the argument",
+                            state.name
+                        ),
+                    )?;
+                }
+                self.commit(checker, state.scope)?;
+                self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
             }
         }
+
+        Ok(())
     }
 
     fn builtin_after_first(
@@ -202,15 +257,11 @@ impl<'a> Walk<'a> {
         name: String,
         id: BuiltinId,
         first_ty: Ty,
-    ) {
+    ) -> CheckResult<()> {
         let sig = checker.world.builtin(id);
-        let bounds = checker.builtin_bounds(id);
-        let generic_args = checker.instantiate_for_call(call.expr, &bounds, sig.name, call.span);
-        let params: Vec<_> = sig
-            .params
-            .iter()
-            .map(|ty| ty.instantiate(&generic_args))
-            .collect();
+        let bounds = checker.builtin_bounds(id)?;
+        let generic_args = checker.instantiate_for_call(call.expr, &bounds, sig.name, call.span)?;
+        let params = materialize::instantiate_tys(checker.budget, &sig.params, &generic_args)?;
         if sig.first_inout {
             if let Some(arg) = call.args.first()
                 && !arg.is_ref
@@ -219,65 +270,70 @@ impl<'a> Walk<'a> {
                     "inout-needs-ref",
                     checker.ast.expr(arg.value).span,
                     "this parameter is inout — pass it as `&name`",
-                );
+                )?;
             }
         } else if call.args.first().is_some_and(|arg| arg.is_ref) {
             checker.error(
                 "ref-not-inout",
                 checker.ast.expr(call.args[0].value).span,
                 "`&` is only for inout parameters",
-            );
+            )?;
         }
         if let Some(param) = params.first() {
-            checker.unify_at(&first_ty, param, call.span, "the first argument");
+            checker.unify_at(&first_ty, param, call.span, "the first argument")?;
         }
         if call.args.len() != params.len() {
-            checker.error(
-                "arity",
-                call.span,
-                format!(
-                    "`{name}` takes {} argument{}, found {}",
-                    params.len(),
-                    if params.len() == 1 { "" } else { "s" },
-                    call.args.len()
-                ),
-            );
+            checker.error_with("arity", call.span, |budget| {
+                budget.work(2)?;
+                format_text(
+                    budget,
+                    format_args!(
+                        "`{name}` takes {} argument{}, found {}",
+                        params.len(),
+                        if params.len() == 1 { "" } else { "s" },
+                        call.args.len()
+                    ),
+                )
+            })?;
         }
-        let sources = std::iter::once(ArgSource::Given(0))
-            .chain(
-                (1..call.args.len().min(params.len())).map(|index| ArgSource::Given(index as u32)),
-            )
-            .collect();
-        let args = call.args.clone();
+        let sources =
+            materialize::given_args(checker.budget, call.args.len().min(params.len()).max(1))?;
+        let args = call.copy_in(checker.budget)?.args;
         self.next(move |checker, walk| {
-            checker.check_exclusivity(&call.args, None, call.span);
+            checker.check_exclusivity(&call.args, None, call.span)?;
             checker.insert_call_res(
                 call.expr,
                 CallRes {
                     target: CallTarget::Builtin(id),
                     args: sources,
                 },
-            );
-            walk.result(sig.ret.instantiate(&generic_args));
-        });
+            )?;
+            walk.result(checker.instantiate_ty(&sig.ret, &generic_args)?)?;
+
+            Ok(())
+        })?;
         for arg in args.iter().skip(params.len().max(1)).rev() {
-            self.discard();
-            self.argument(arg.value, None, false);
+            self.discard()?;
+            self.argument(arg.value, None, false)?;
         }
         for (arg, param) in args.iter().zip(params).skip(1).rev() {
-            let arg = arg.clone();
+            let arg = materialize::copy_arg(checker.budget, arg)?;
             self.next(move |checker, walk| {
                 if arg.label.is_some() {
                     checker.error(
                         "unknown-label",
                         checker.ast.expr(arg.value).span,
                         "built-in functions take positional arguments",
-                    );
+                    )?;
                 }
-                walk.discard();
-                walk.argument(arg.value, Some(param), false);
-            });
+                walk.discard()?;
+                walk.argument(arg.value, Some(param), false)?;
+
+                Ok(())
+            })?;
         }
+
+        Ok(())
     }
     pub(in super::super) fn named_overload(
         &mut self,
@@ -286,29 +342,47 @@ impl<'a> Walk<'a> {
         set: Vec<FnId>,
         args: Vec<ast::Arg>,
         span: Span,
-    ) {
+    ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let first = if args.first().is_some_and(|arg| arg.label.is_none()) { Some(0) } else {
-                let mut found = args.iter().enumerate().filter(|(_, arg)| arg.label.as_ref().is_some_and(|label| set.iter().any(|id| {
-                    checker.world.fn_info(*id).params.first().and_then(|param| param.label.as_deref()) == Some(label.text.as_str())
-                })));
-                let first = found.next().map(|(index, _)| index);
-                first.filter(|_| found.next().is_none())
+                let mut first = None;
+                for (index, arg) in args.iter().enumerate() {
+                    checker.budget.work(1)?;
+                    let Some(label) = &arg.label else { continue };
+                    let mut fits = false;
+                    for id in &set {
+                        checker.budget.work(1)?;
+                        if let Some(name) = checker.world.fn_info(*id).params.first().and_then(|param| param.label.as_deref())
+                            && crate::compiler_control::materialize::text_eq(checker.budget, name, &label.text)?
+                        { fits = true; break; }
+                    }
+                    if fits {
+                        if first.is_some() { first = None; break; }
+                        first = Some(index);
+                    }
+                }
+                first
             };
             let Some(first) = first else {
-                checker.error("ambiguous-call", span, format!("`{name}` is several functions here, and they are told apart by their first argument"));
-                walk.result(Ty::Error); walk.ignored_arguments(args); return;
+                checker.error("ambiguous-call", span, format_args!("`{name}` is several functions here, and they are told apart by their first argument"))?;
+                walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?; walk.ignored_arguments(args)?; return Ok(());
             };
             let value = args[first].value;
             let is_ref = args[first].is_ref;
-            walk.named_first(Named { expr, name, set, args, span, first });
-            if is_ref { walk.place(value, true); } else { walk.argument(value, None, false); }
-        });
+            checker.budget.work(1)?;
+            checker.budget.nodes(1)?;
+            walk.named_first(Named { expr, name, set, args, span, first })?;
+            if is_ref { walk.place(value, true)?; } else { walk.argument(value, None, false)?; }
+
+Ok(())
+})?;
+
+        Ok(())
     }
 
-    fn named_first(&mut self, state: Named) {
+    fn named_first(&mut self, state: Named) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            let first_ty = walk.take();
+            let first_ty = walk.take()?;
             let Named {
                 expr,
                 name,
@@ -317,87 +391,99 @@ impl<'a> Walk<'a> {
                 span,
                 first,
             } = state;
-            if matches!(checker.u.shallow(&first_ty), Ty::Error) {
-                walk.result(Ty::Error);
-                walk.ignored_arguments(
-                    args.into_iter()
-                        .enumerate()
-                        .filter(|(index, _)| *index != first)
-                        .map(|(_, arg)| arg)
-                        .collect(),
-                );
-                return;
+            if matches!(checker.shallow(&first_ty)?, Ty::Error) {
+                walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
+                return Ok(());
             }
-            if !checker.u.is_resolved(&first_ty) {
+            if !checker.is_resolved(&first_ty)? {
                 checker.error(
                     "cannot-infer",
                     span,
-                    format!(
+                    format_args!(
                         "the type here isn't known yet, so `{name}` can't be resolved — annotate it"
                     ),
-                );
-                walk.result(Ty::Error);
-                walk.ignored_arguments(
-                    args.into_iter()
-                        .enumerate()
-                        .filter(|(index, _)| *index != first)
-                        .map(|(_, arg)| arg)
-                        .collect(),
-                );
-                return;
+                )?;
+                walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
+                return Ok(());
             }
-            let known = checker.u.known(&first_ty);
-            let label_fits: Vec<_> = set
-                .into_iter()
-                .filter(|id| {
-                    args[first].label.as_ref().is_none_or(|label| {
-                        checker
-                            .world
-                            .fn_info(*id)
-                            .params
-                            .first()
-                            .and_then(|param| param.label.as_deref())
-                            == Some(label.text.as_str())
-                    })
-                })
-                .collect();
+            let known = checker.known(&first_ty)?;
+            let mut label_fits = Vec::new();
+            let mut capacity = 0;
+            for id in set {
+                checker.budget.work(1)?;
+                let fits = if let Some(label) = &args[first].label {
+                    if let Some(name) = checker
+                        .world
+                        .fn_info(id)
+                        .params
+                        .first()
+                        .and_then(|param| param.label.as_deref())
+                    {
+                        crate::compiler_control::materialize::text_eq(
+                            checker.budget,
+                            name,
+                            &label.text,
+                        )?
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                };
+                if fits {
+                    let required = label_fits
+                        .len()
+                        .checked_add(1)
+                        .ok_or_else(|| checker.budget.overflow_error())?;
+                    crate::compiler_control::materialize::reserve_vec(
+                        checker.budget,
+                        &mut label_fits,
+                        &mut capacity,
+                        required,
+                    )?;
+                    label_fits.push(id);
+                }
+            }
             let fits = checker
                 .world
-                .function_candidates(
+                .function_candidates_in(
                     checker.module_id,
                     &label_fits,
                     &known,
                     &checker.param_bounds,
-                )
+                    checker.budget,
+                )?
                 .for_checking()
                 .functions;
             match fits.as_slice() {
-                [id] => walk.function_call(expr, CallTarget::Fn(*id), args, None, span),
+                [id] => walk.function_call(expr, CallTarget::Fn(*id), args, None, span)?,
                 [] => {
-                    let shown = checker.show(&first_ty);
+                    let shown = checker.show(&first_ty)?;
                     checker.error(
                         "no-overload",
                         span,
-                        format!("no `{name}` in that module takes {shown} first"),
-                    );
-                    walk.result(Ty::Error);
-                    walk.ignored_arguments(
-                        args.into_iter()
-                            .enumerate()
-                            .filter(|(index, _)| *index != first)
-                            .map(|(_, arg)| arg)
-                            .collect(),
-                    );
+                        format_args!("no `{name}` in that module takes {shown} first"),
+                    )?;
+                    checker.budget.work(1)?;
+                    drop(shown);
+                    walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                    walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
                 }
                 _ => {
                     checker.error(
                         "ambiguous-call",
                         span,
-                        format!("`{name}` matches more than one function in that module"),
-                    );
-                    walk.result(Ty::Error);
+                        format_args!("`{name}` matches more than one function in that module"),
+                    )?;
+                    walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
                 }
             }
-        });
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
 }

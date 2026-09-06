@@ -27,7 +27,7 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 #[test]
 fn the_rehearsal_checks_clean() {
     let (modules, entry) = project::load_project(&root()).expect("the rehearsal loads");
-    let checked = project::check_modules(&modules, entry);
+    let checked = project::check_modules(&modules, entry).unwrap();
     let found: Vec<String> = checked
         .module_tables()
         .iter()
@@ -55,7 +55,7 @@ fn the_rehearsal_is_canonical() {
 #[ignore]
 fn the_rehearsal_passes_its_own_tests_on_both_backends() {
     let (modules, entry) = project::load_project(&root()).expect("the rehearsal loads");
-    let checked = project::check_modules(&modules, entry);
+    let checked = project::check_modules(&modules, entry).unwrap();
     assert!(!checked.has_errors());
     let units = units(&modules);
 

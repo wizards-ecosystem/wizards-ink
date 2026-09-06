@@ -124,7 +124,10 @@ fn shared_failed_chain() -> String {
 }
 
 fn analyze(source: String) -> Vec<ModuleData> {
-    project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)])
+    project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap()
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
@@ -143,7 +146,7 @@ fn run_both(source: &str) -> (Run, Run) {
             module.syntax_diagnostics()
         );
     }
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     for (module, tables) in modules.iter().zip(checked.module_tables()) {
         assert!(
             tables.diagnostics.is_empty(),
@@ -182,7 +185,7 @@ fn exercise() {
             module.syntax_diagnostics()
         );
     }
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     for (module, tables) in modules.iter().zip(checked.module_tables()) {
         assert!(
             tables.diagnostics.is_empty(),
@@ -230,7 +233,7 @@ fn exercise() {
             module.syntax_diagnostics()
         );
     }
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked
             .module_tables()
@@ -244,7 +247,7 @@ fn exercise() {
 fn exercise_shared_failure() {
     let modules = analyze(shared_failed_chain());
     assert!(modules[0].syntax_diagnostics().is_empty());
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(checked.module_tables()[0].diagnostics.is_empty());
     let units = units(&modules);
 
@@ -324,7 +327,7 @@ fn qualified_constant_edges_participate_in_cycle_checks() {
                 "fixtures/embedded/programs/const_stack/qualified_constant_edges_participate_in_cycle_checks-01.wzi"
             )
             .to_string(),
-        ),
+        ).unwrap(),
         project::analyze_source(
             "right",
             "right.wzi",
@@ -332,9 +335,9 @@ fn qualified_constant_edges_participate_in_cycle_checks() {
                 "fixtures/embedded/programs/const_stack/qualified_constant_edges_participate_in_cycle_checks-02.wzi"
             )
             .to_string(),
-        ),
-    ]);
-    let checked = project::check_modules(&modules, 0);
+        ).unwrap(),
+    ]).unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked
             .module_tables()
@@ -352,7 +355,7 @@ fn an_acyclic_dependent_is_not_blamed_for_a_constant_cycle() {
         )
         .to_string(),
     );
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     let cycles: Vec<_> = checked
         .module_tables()
         .iter()
@@ -398,7 +401,7 @@ fn constructors_and_collections_keep_first_trap_source_order() {
 fn vm_constant_evaluation_is_one_scheduler_turn() {
     let modules = analyze(scheduler_chain());
     assert!(modules[0].syntax_diagnostics().is_empty());
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(checked.module_tables()[0].diagnostics.is_empty());
     let units = units(&modules);
     let mut out = Vec::new();

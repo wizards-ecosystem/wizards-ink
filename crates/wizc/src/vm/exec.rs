@@ -4876,12 +4876,11 @@ mod tests {
     #[test]
     fn slot_reads_and_entry_cleanup_preserve_the_owning_storage() {
         std::thread::spawn(|| {
-            let modules = project::with_prelude(vec![project::analyze_source(
-                "main",
-                "main.wzi",
-                "fn main() {}\n".to_string(),
-            )]);
-            let checked = project::check_modules(&modules, 0);
+            let modules = project::with_prelude(vec![
+                project::analyze_source("main", "main.wzi", "fn main() {}\n".to_string()).unwrap(),
+            ])
+            .unwrap();
+            let checked = project::check_modules(&modules, 0).unwrap();
             let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
             let program = crate::vm::compile(&checked, &units).expect("valid program");
             let mut stdout = Vec::new();
@@ -4924,12 +4923,11 @@ mod tests {
 
     /// Runs a program and reports how many scheduler slots it ever needed.
     fn slots(source: &str) -> (usize, usize) {
-        let modules = project::with_prelude(vec![project::analyze_source(
-            "main",
-            "main.wzi",
-            source.to_string(),
-        )]);
-        let checked = project::check_modules(&modules, 0);
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
         assert!(
             checked.module_tables[0].diagnostics.is_empty(),
             "{:?}",
@@ -4963,12 +4961,11 @@ mod tests {
         let source = include_str!(
             "../../tests/fixtures/embedded/programs/capabilities/native_execution_carries_the_root_capability-01.wzi"
         );
-        let modules = project::with_prelude(vec![project::analyze_source(
-            "main",
-            "main.wzi",
-            source.to_string(),
-        )]);
-        let checked = project::check_modules(&modules, 0);
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
         assert!(
             checked
                 .module_tables()
@@ -5052,12 +5049,11 @@ mod tests {
 
     #[test]
     fn deep_task_trees_cancel_and_retire_without_host_recursion() {
-        let modules = project::with_prelude(vec![project::analyze_source(
-            "main",
-            "main.wzi",
-            "fn main() {}".to_string(),
-        )]);
-        let checked = project::check_modules(&modules, 0);
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", "fn main() {}".to_string()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
         assert!(checked.module_tables[0].diagnostics.is_empty());
         let units: Vec<ModuleUnit> = modules.iter().map(|module| module.unit()).collect();
         let program = crate::vm::compile(&checked, &units).expect("program is executable");

@@ -1,5 +1,7 @@
-use super::super::{CandidateProbe, Checker, ExprId, ExprKind, ModuleTables, ProbeViability};
+use super::super::resources::TableStorage;
+use super::super::{Checker, ExprId, ExprKind, ModuleTables, ProbeViability};
 use super::*;
+use crate::compiler_control::{CompilerControl, CompilerProfile};
 
 fn module() -> ast::Module {
     let mut module = ast::Module::default();
@@ -11,32 +13,90 @@ fn module() -> ast::Module {
 }
 
 #[test]
+fn obligation_settlement_retires_only_the_owned_suffix() {
+    let setup = CompilerControl::new(CompilerProfile::default());
+    let meter = CompilerControl::new(CompilerProfile::default());
+    let mut value = Obligations::default();
+    let mut capacity = 0;
+    value
+        .push(
+            Ty::Int,
+            Span::new(0, 1),
+            Requirement::Discarded,
+            &setup,
+            &mut capacity,
+        )
+        .unwrap();
+    let saved = Appended::save(&mut value);
+    value
+        .push(
+            Ty::Bool,
+            Span::new(1, 2),
+            Requirement::Bound {
+                wanted: Trait::Copy,
+                why: "ordinary bound".into(),
+            },
+            &setup,
+            &mut capacity,
+        )
+        .unwrap();
+    value
+        .push(
+            Ty::Int,
+            Span::new(2, 3),
+            Requirement::Interpolation(None),
+            &setup,
+            &mut capacity,
+        )
+        .unwrap();
+    assert_eq!(
+        Appended::settlement_work(&value, &saved, true, &meter).unwrap(),
+        9
+    );
+    assert_eq!(
+        Appended::settlement_work(&value, &saved, false, &meter).unwrap(),
+        2
+    );
+    assert_eq!(value.len(), 3);
+    Appended::restore(&mut value, saved);
+    assert_eq!(value.len(), 1);
+    assert!(matches!(value.0[0].requirement, Requirement::Discarded));
+}
+
+#[test]
 fn call_lookup_preserves_mixed_obligations_and_discards_only_its_new_bounds() {
     let module = crate::project::analyze_source(
         "main",
         "main.wzi",
         "fn bounded<T: Hash + Copy>(value: T) -> T { value }\nfn main() {}".into(),
-    );
+    )
+    .unwrap();
     assert!(module.syntax_diagnostics().is_empty());
     let ast = &module.lowered.module;
-    let checked = crate::check::check_program(&[("main".into(), ast)], 0);
+    let checked = crate::check::check_program(&[("main".into(), ast)], 0).unwrap();
     assert!(checked.tables(checked.entry).diagnostics.is_empty());
     let main = checked
         .world
         .fn_info(checked.main_entry().unwrap().function);
-    let mut value_tables = ModuleTables::default();
-    let mut call_tables = ModuleTables::default();
-    let make = |tables| {
+    let value_tables = ModuleTables::default();
+    let control = CompilerControl::new(CompilerProfile::default());
+    let first_storage = TableStorage::default();
+    let second_storage = TableStorage::default();
+    let call_tables = ModuleTables::default();
+    let make = |tables, storage| {
         let mut checker = Checker::new(
+            &control,
             &checked.world,
             checked.entry,
             ast,
             &checked.const_tys,
             tables,
+            storage,
             vec![],
             vec![],
-        );
-        checker.push_body(main.body, Ty::unit(), false);
+        )
+        .unwrap();
+        checker.push_body(main.body, Ty::unit(), false).unwrap();
         for (index, requirement) in [
             Requirement::Interpolation(None),
             Requirement::Bound {
@@ -52,17 +112,19 @@ fn call_lookup_preserves_mixed_obligations_and_discards_only_its_new_bounds() {
         {
             let start = 10 + index as u32;
             checker
-                .obligations
-                .push(Ty::Int, Span::new(start, start + 1), requirement);
+                .push_obligation(Ty::Int, Span::new(start, start + 1), requirement)
+                .unwrap();
         }
         checker.span_hint = Span::new(50, 60);
         checker
     };
-    let mut value = make(&mut value_tables);
-    let mut call = make(&mut call_tables);
+    let mut value = make(value_tables, &first_storage);
+    let mut call = make(call_tables, &second_storage);
     let prefix = call.obligations.0.clone();
     assert_eq!(prefix.len(), 5);
-    let super::super::Resolved::Value(value_name, value_ty) = value.resolve_name("bounded") else {
+    let super::super::Resolved::Value(value_name, value_ty) =
+        value.resolve_name("bounded").unwrap()
+    else {
         panic!("generic function value")
     };
     let expected_bounds: Vec<_> = [Trait::Eq, Trait::Hash, Trait::Copy]
@@ -78,7 +140,8 @@ fn call_lookup_preserves_mixed_obligations_and_discards_only_its_new_bounds() {
         .collect();
     assert_eq!(&value.obligations.0[..prefix.len()], &prefix[..]);
     assert_eq!(&value.obligations.0[prefix.len()..], &expected_bounds);
-    let super::super::Resolved::Value(call_name, call_ty) = call.resolve_call_name("bounded")
+    let super::super::Resolved::Value(call_name, call_ty) =
+        call.resolve_call_name("bounded").unwrap()
     else {
         panic!("generic call target")
     };
@@ -111,14 +174,14 @@ fn inferred_inputs_record_the_same_requirements_when_probed_and_committed() {
         let source = format!(
             "fn hashed<T: Hash>(value: T) -> T {{ value }}\nfn main() {{ let _ = {expression} }}"
         );
-        let module = crate::project::analyze_source("main", "main.wzi", source);
+        let module = crate::project::analyze_source("main", "main.wzi", source).unwrap();
         assert!(
             module.syntax_diagnostics().is_empty(),
             "{:?}",
             module.syntax_diagnostics()
         );
         let ast = &module.lowered.module;
-        let checked = crate::check::check_program(&[("main".into(), ast)], 0);
+        let checked = crate::check::check_program(&[("main".into(), ast)], 0).unwrap();
         let main = checked
             .world
             .fn_info(checked.main_entry().unwrap().function);
@@ -128,36 +191,43 @@ fn inferred_inputs_record_the_same_requirements_when_probed_and_committed() {
         let ast::StmtKind::Let { value, .. } = block.stmts[0].kind else {
             panic!("input binding")
         };
-        let mut probed_tables = ModuleTables::default();
-        let mut fresh_tables = ModuleTables::default();
-        let make = |tables| {
+        let probed_tables = ModuleTables::default();
+        let control = CompilerControl::new(CompilerProfile::default());
+        let first_storage = TableStorage::default();
+        let second_storage = TableStorage::default();
+        let fresh_tables = ModuleTables::default();
+        let make = |tables, storage| {
             let mut checker = Checker::new(
+                &control,
                 &checked.world,
                 checked.entry,
                 ast,
                 &checked.const_tys,
                 tables,
+                storage,
                 vec![],
                 vec![],
-            );
-            checker.push_body(main.body, Ty::unit(), false);
+            )
+            .unwrap();
+            checker.push_body(main.body, Ty::unit(), false).unwrap();
             checker
         };
-        let infer = |checker: &mut Checker<'_>| {
-            checker.infer_expr(value, None);
+        let infer = |checker: &mut Checker<'_>| -> super::super::CheckResult<()> {
+            checker.infer_expr(value, None)?;
             assert!(checker.obligations.len() > 0, "{expression}");
+            Ok(())
         };
-        let mut checker = make(&mut probed_tables);
-        let mut fresh = make(&mut fresh_tables);
-        let outcome = checker.probe_call(infer);
+        let mut checker = make(probed_tables, &first_storage);
+        let mut fresh = make(fresh_tables, &second_storage);
+        let outcome = checker.probe_call(infer).unwrap();
         assert_eq!(outcome.is_possible(), expected.is_none(), "{expression}");
         checker.assert_same(&fresh);
-        infer(&mut checker);
-        infer(&mut fresh);
-        checker.pop_body();
-        fresh.pop_body();
-        checker.finish();
-        fresh.finish();
+        infer(&mut checker).unwrap();
+        infer(&mut fresh).unwrap();
+        checker.pop_body().unwrap();
+        fresh.pop_body().unwrap();
+        let probed_tables = checker.finish().unwrap();
+        let fresh_tables = fresh.finish().unwrap();
         assert_eq!(probed_tables, fresh_tables, "{expression}");
         let codes: Vec<_> = probed_tables
             .diagnostics
@@ -291,43 +361,50 @@ fn deferred_requirements_agree_inside_and_outside_a_probe() {
     let ast = module();
     let span = Span::new(10, 20);
     for (requirement, ty, bounds, expected) in cases {
-        let mut probed_tables = ModuleTables::default();
-        let mut fresh_tables = ModuleTables::default();
-        let make = |tables| {
+        let probed_tables = ModuleTables::default();
+        let control = CompilerControl::new(CompilerProfile::default());
+        let first_storage = TableStorage::default();
+        let second_storage = TableStorage::default();
+        let fresh_tables = ModuleTables::default();
+        let make = |tables, storage| {
             let mut checker = Checker::new(
+                &control,
                 &world,
                 ModuleId(0),
                 &ast,
                 &[],
                 tables,
+                storage,
                 vec!["T".into()],
                 vec![traits::close(bounds.iter().copied())],
-            );
-            checker.push_body(ExprId(0), Ty::unit(), false);
+            )
+            .unwrap();
+            checker.push_body(ExprId(0), Ty::unit(), false).unwrap();
             checker
         };
-        let register = |checker: &mut Checker<'_>| {
-            let deferred = checker.u.fresh();
+        let register = |checker: &mut Checker<'_>| -> super::super::CheckResult<()> {
+            let deferred = checker.fresh()?;
             checker
-                .obligations
-                .push(deferred.clone(), span, requirement.clone());
-            checker.u.unify(&deferred, &ty).unwrap();
+                .push_obligation(deferred.clone(), span, requirement.clone())
+                .unwrap();
+            checker.unify(&deferred, &ty)?.unwrap();
+            Ok(())
         };
-        let mut checker = make(&mut probed_tables);
-        let mut fresh = make(&mut fresh_tables);
-        let outcome = checker.probe_call(register);
+        let mut checker = make(probed_tables, &first_storage);
+        let mut fresh = make(fresh_tables, &second_storage);
+        let outcome = checker.probe_call(register).unwrap();
         assert_eq!(
             outcome.is_possible(),
             expected.is_none(),
             "{requirement:?}: {ty:?}"
         );
         checker.assert_same(&fresh);
-        register(&mut checker);
-        register(&mut fresh);
-        checker.pop_body();
-        fresh.pop_body();
-        checker.finish();
-        fresh.finish();
+        register(&mut checker).unwrap();
+        register(&mut fresh).unwrap();
+        checker.pop_body().unwrap();
+        fresh.pop_body().unwrap();
+        let probed_tables = checker.finish().unwrap();
+        let fresh_tables = fresh.finish().unwrap();
         assert_eq!(probed_tables, fresh_tables, "{requirement:?}: {ty:?}");
         assert_eq!(
             probed_tables
@@ -347,23 +424,29 @@ fn a_probe_checks_its_own_obligations_and_restores_inferred_types() {
     super::super::tests::with_pair(|checker, fresh| {
         for current in [&mut *checker, &mut *fresh] {
             current
-                .obligations
-                .push(Ty::Float, Span::new(1, 3), Requirement::MapKey);
+                .push_obligation(Ty::Float, Span::new(1, 3), Requirement::MapKey)
+                .unwrap();
         }
-        let outcome = checker.probe_call(|candidate| {
-            candidate
-                .obligations
-                .push(Ty::Int, Span::new(5, 7), Requirement::MapKey);
-            candidate.u.unify(&Ty::Var(0), &Ty::Bool).unwrap();
-        });
+        let outcome = checker
+            .probe_call(|candidate| {
+                candidate
+                    .push_obligation(Ty::Int, Span::new(5, 7), Requirement::MapKey)
+                    .unwrap();
+                candidate.unify(&Ty::Var(0), &Ty::Bool)?.unwrap();
+                Ok(())
+            })
+            .unwrap();
         assert!(matches!(outcome.viability, ProbeViability::Viable));
         checker.assert_same(fresh);
-        let outcome = checker.probe_call(|candidate| {
-            candidate
-                .obligations
-                .push(Ty::Var(0), Span::new(5, 7), Requirement::MapKey);
-            candidate.u.unify(&Ty::Var(0), &Ty::Float).unwrap();
-        });
+        let outcome = checker
+            .probe_call(|candidate| {
+                candidate
+                    .push_obligation(Ty::Var(0), Span::new(5, 7), Requirement::MapKey)
+                    .unwrap();
+                candidate.unify(&Ty::Var(0), &Ty::Float)?.unwrap();
+                Ok(())
+            })
+            .unwrap();
         assert!(matches!(outcome.viability, ProbeViability::Invalid));
         checker.assert_same(fresh);
     });
@@ -377,10 +460,24 @@ fn finalization_keeps_phase_order_and_order_within_each_phase() {
         kind: ExprKind::Hole,
         span: Span::new(1, 4),
     });
-    let mut tables = ModuleTables::default();
-    let mut checker = Checker::new(&world, ModuleId(0), &ast, &[], &mut tables, vec![], vec![]);
-    checker.holes_found.push((ExprId(1), Ty::Int));
-    checker.audit.push((Span::new(6, 8), checker.u.fresh()));
+    let tables = ModuleTables::default();
+    let control = CompilerControl::new(CompilerProfile::default());
+    let storage = TableStorage::default();
+    let mut checker = Checker::new(
+        &control,
+        &world,
+        ModuleId(0),
+        &ast,
+        &[],
+        tables,
+        &storage,
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    checker.push_hole(ExprId(1), Ty::Int).unwrap();
+    let fresh = checker.fresh().unwrap();
+    checker.push_audit(Span::new(6, 8), fresh).unwrap();
     for start in [10, 20] {
         for (offset, requirement) in [
             Requirement::Bound {
@@ -398,14 +495,16 @@ fn finalization_keeps_phase_order_and_order_within_each_phase() {
         .enumerate()
         {
             let offset = offset as u32;
-            checker.obligations.push(
-                Ty::Float,
-                Span::new(start + offset, start + offset + 1),
-                requirement,
-            );
+            checker
+                .push_obligation(
+                    Ty::Float,
+                    Span::new(start + offset, start + offset + 1),
+                    requirement,
+                )
+                .unwrap();
         }
     }
-    checker.finish();
+    let tables = checker.finish().unwrap();
     assert_eq!(
         tables
             .diagnostics
@@ -430,27 +529,23 @@ fn finalization_keeps_phase_order_and_order_within_each_phase() {
 #[test]
 fn missing_and_potential_inputs_keep_their_existing_precedence() {
     super::super::tests::with_pair(|checker, fresh| {
-        let outcome = checker.probe_call(|candidate| {
-            *candidate.probes.test_candidate_mut().as_mut().unwrap() = CandidateProbe {
-                potential: true,
-                ..Default::default()
-            };
-            candidate
-                .obligations
-                .push(Ty::Float, Span::new(10, 20), Requirement::MapKey);
-        });
+        let outcome = checker
+            .probe_call(|candidate| {
+                candidate.probes.potential(candidate.budget)?;
+                candidate.push_obligation(Ty::Float, Span::new(10, 20), Requirement::MapKey)?;
+                Ok(())
+            })
+            .unwrap();
         assert!(matches!(outcome.viability, ProbeViability::Invalid));
         checker.assert_same(fresh);
-        let outcome = checker.probe_call(|candidate| {
-            *candidate.probes.test_candidate_mut().as_mut().unwrap() = CandidateProbe {
-                potential: true,
-                missing: true,
-                ..Default::default()
-            };
-            candidate
-                .obligations
-                .push(Ty::Int, Span::new(10, 20), Requirement::MapKey);
-        });
+        let outcome = checker
+            .probe_call(|candidate| {
+                candidate.probes.potential(candidate.budget)?;
+                candidate.probes.missing(candidate.budget)?;
+                candidate.push_obligation(Ty::Int, Span::new(10, 20), Requirement::MapKey)?;
+                Ok(())
+            })
+            .unwrap();
         assert!(outcome.missing);
         assert!(matches!(outcome.viability, ProbeViability::Invalid));
         checker.assert_same(fresh);

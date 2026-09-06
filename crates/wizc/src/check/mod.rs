@@ -1,23 +1,33 @@
+mod const_graph;
 mod determinism;
 pub mod effect_check;
 pub mod effects;
+mod entry;
 pub mod escape;
 pub mod exhaust;
 pub(crate) mod hole_fits;
 pub mod infer;
 pub mod inhabited;
 pub mod linear;
+mod module_names;
 mod naming;
+mod standalone;
 pub mod traits;
 mod transaction;
 pub mod types;
 pub mod world;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+#[cfg(test)]
+mod binding_tests;
+
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::ast;
+use crate::compiler_control::materialize::{Budget, copy_text, reserve_vec};
+use crate::compiler_control::{CompilerError, CompilerProfile};
 use crate::diagnostics::{Diagnostic, Severity};
+use const_graph::ConstGraph;
 use types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
 use world::World;
 
@@ -54,7 +64,7 @@ pub(crate) struct ExecutionModule {
     pub path: String,
     pub source: String,
     pub ast: AstIdentity,
-    pub assembly: Arc<()>,
+    pub assembly: Arc<crate::project::AnalysisIdentity>,
     pub is_prelude: bool,
     pub has_syntax_errors: bool,
 }
@@ -105,27 +115,45 @@ impl Checked {
             .any(|t| t.diagnostics.iter().any(|d| d.severity == Severity::Error))
     }
 
-    pub(crate) fn bind_execution_modules(&mut self, modules: &[crate::project::ModuleData]) {
+    pub(crate) fn bind_execution_modules(
+        &mut self,
+        budget: &dyn Budget,
+        modules: &[crate::project::ModuleData],
+    ) -> Result<(), CompilerError> {
+        budget.work(1)?;
         if modules.len() != self.module_tables.len() {
-            return;
+            return Ok(());
         }
-        self.execution_modules = Some(
-            modules
-                .iter()
-                .map(|module| ExecutionModule {
-                    name: module.name.clone(),
-                    path: module.path.clone(),
-                    source: module.source.clone(),
-                    ast: AstIdentity(std::ptr::from_ref(&module.lowered.module) as usize),
-                    assembly: Arc::clone(module.execution_identity()),
-                    is_prelude: module.is_prelude(),
-                    has_syntax_errors: module
-                        .syntax_diagnostics()
-                        .iter()
-                        .any(|diagnostic| diagnostic.severity == Severity::Error),
-                })
-                .collect(),
-        );
+        let mut bound = Vec::new();
+        reserve_vec(budget, &mut bound, &mut 0, modules.len())?;
+        for module in modules {
+            budget.work(1)?;
+            budget.nodes(1)?;
+            budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+            let name = copy_text(budget, &module.name)?;
+            let path = copy_text(budget, &module.path)?;
+            let source = copy_text(budget, &module.source)?;
+            let mut has_syntax_errors = false;
+            for diagnostic in module.syntax_diagnostics_with_budget(budget)? {
+                budget.work(1)?;
+                if diagnostic.severity == Severity::Error {
+                    has_syntax_errors = true;
+                    break;
+                }
+            }
+            bound.push(ExecutionModule {
+                name,
+                path,
+                source,
+                ast: AstIdentity(std::ptr::from_ref(&module.lowered.module) as usize),
+                assembly: Arc::clone(module.execution_identity()),
+                is_prelude: module.is_prelude(),
+                has_syntax_errors,
+            });
+        }
+        budget.poll()?;
+        self.execution_modules = Some(bound);
+        Ok(())
     }
 
     pub(crate) fn execution_modules(&self) -> Option<&[ExecutionModule]> {
@@ -157,12 +185,6 @@ impl Checked {
         }
         order
     }
-}
-
-#[derive(Debug)]
-struct ConstGraph {
-    deps: Vec<Vec<ConstId>>,
-    order: Vec<ConstId>,
 }
 
 /// Everything the interpreter needs to run one module's bodies without
@@ -290,10 +312,27 @@ pub enum IndexKind {
 /// entry. Read by the checker and the query API, so the two cannot disagree.
 /// An index the checker never classified is not a place.
 pub fn index_projection(base: &Ty, kind: Option<IndexKind>) -> Option<(Ty, bool)> {
+    index_projection_target(base, kind).map(|(ty, through_map)| (ty.clone(), through_map))
+}
+
+pub(crate) fn index_projection_in(
+    budget: &dyn Budget,
+    base: &Ty,
+    kind: Option<IndexKind>,
+) -> Result<Option<(Ty, bool)>, CompilerError> {
+    budget.work(1)?;
+    let Some((ty, through_map)) = index_projection_target(base, kind) else {
+        return Ok(None);
+    };
+    budget.nodes(1)?;
+    Ok(Some((ty.copy_in(budget)?, through_map)))
+}
+
+fn index_projection_target(base: &Ty, kind: Option<IndexKind>) -> Option<(&Ty, bool)> {
     match (base, kind?) {
-        (Ty::List(element), IndexKind::ListIndex) => Some(((**element).clone(), false)),
-        (Ty::List(element), IndexKind::ListSlice) => Some((Ty::List(element.clone()), false)),
-        (Ty::Map(_, value), IndexKind::MapKey) => Some(((**value).clone(), true)),
+        (Ty::List(element), IndexKind::ListIndex) => Some((element, false)),
+        (Ty::List(_), IndexKind::ListSlice) => Some((base, false)),
+        (Ty::Map(_, value), IndexKind::MapKey) => Some((value, true)),
         _ => None,
     }
 }
@@ -317,7 +356,7 @@ pub struct BodyInfo {
     pub slots: u32,
     pub slot_tys: Vec<types::Ty>,
     /// Lexical bounds, inherited by closures in this body.
-    pub param_bounds: Vec<BTreeSet<traits::Trait>>,
+    pub param_bounds: Vec<traits::TraitSet>,
     /// Slots shared with non-escaping closures live in reference cells.
     pub cells: HashSet<u32>,
 }
@@ -343,44 +382,87 @@ pub enum CaptureSource {
 /// place in the tables. A caller that runs the program has to carry the
 /// prelude in its own module list too, so the bodies are there to execute
 /// ([`crate::project::with_prelude`]).
-pub fn check_program(modules: &[(String, &ast::Module)], entry: usize) -> Checked {
-    let prelude = crate::project::prelude();
-    let mut all = modules.to_vec();
+pub fn check_program(
+    modules: &[(String, &ast::Module)],
+    entry: usize,
+) -> Result<Checked, CompilerError> {
+    standalone::check(modules, entry, CompilerProfile::default())
+}
+
+pub(crate) fn check_program_with_prelude(
+    budget: &dyn Budget,
+    modules: &[(String, &ast::Module)],
+    entry: usize,
+    prelude: &ast::Module,
+) -> Result<Checked, CompilerError> {
+    let mut all = Vec::new();
+    let required = modules
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    reserve_vec(budget, &mut all, &mut 0, required)?;
+    for (name, module) in modules {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        all.push((copy_text(budget, name)?, *module));
+    }
     let prelude_index = all.len();
-    all.push((crate::project::PRELUDE.to_string(), &prelude.lowered.module));
-    check_all(&all, entry, prelude_index)
+    budget.work(1)?;
+    budget.nodes(1)?;
+    all.push((copy_text(budget, crate::project::PRELUDE)?, prelude));
+    check_all(budget, &all, entry, prelude_index)
 }
 
 pub(crate) fn check_loaded_program(
+    budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
     entry: usize,
     prelude_index: usize,
-) -> Checked {
-    check_all(modules, entry, prelude_index)
+) -> Result<Checked, CompilerError> {
+    check_all(budget, modules, entry, prelude_index)
 }
 
-fn check_all(modules: &[(String, &ast::Module)], entry: usize, prelude_index: usize) -> Checked {
-    let mut world = World::new();
-    let mut module_diags: Vec<Vec<Diagnostic>> = vec![Vec::new(); modules.len()];
-    let mut ids = Vec::new();
-
-    for ((name, module), diags) in modules.iter().zip(&mut module_diags) {
-        naming::check_module(module, diags);
-        ids.push(world.register_module(name, module, diags));
+fn check_all(
+    budget: &dyn Budget,
+    modules: &[(String, &ast::Module)],
+    entry: usize,
+    prelude_index: usize,
+) -> Result<Checked, CompilerError> {
+    budget.work(1)?;
+    if prelude_index >= modules.len() {
+        return Err(budget.stop_error(CompilerError::Invalidated));
     }
-    let by_name: HashMap<String, ModuleId> = modules
+    let mut world = World::new_in(budget)?;
+    let mut module_diags = Vec::new();
+    reserve_vec(budget, &mut module_diags, &mut 0, modules.len())?;
+    let mut table_storage = Vec::new();
+    reserve_vec(budget, &mut table_storage, &mut 0, modules.len())?;
+    let mut ids = Vec::new();
+    reserve_vec(budget, &mut ids, &mut 0, modules.len())?;
+
+    for (name, module) in modules {
+        budget.work(1)?;
+        budget.nodes(2)?;
+        let (mut diags, capacity) = naming::check_module(budget, module)?;
+        let storage = infer::TableStorage::with_diagnostics(capacity);
+        ids.push(world.register_module_in(budget, name, module, &mut diags, &storage)?);
+        module_diags.push(diags);
+        table_storage.push(storage);
+    }
+    let by_name = module_names::index(budget, modules, &ids)?;
+    for ((((_, module), id), diags), storage) in modules
         .iter()
         .zip(&ids)
-        .map(|((name, _), id)| (name.clone(), *id))
-        .collect();
-    for (((_, module), id), diags) in modules.iter().zip(&ids).zip(&mut module_diags) {
-        world.resolve_imports(*id, module, &by_name, diags);
+        .zip(&mut module_diags)
+        .zip(&table_storage)
+    {
+        world.resolve_imports_in(budget, *id, module, &by_name, diags, storage)?;
     }
     let mut signature_checks = Vec::with_capacity(modules.len());
     for (((_, module), id), diags) in modules.iter().zip(&ids).zip(&mut module_diags) {
-        signature_checks.push(world.lower_signatures(*id, module, diags));
+        signature_checks.push(world.lower_signatures(budget, *id, module, diags)?);
     }
-    world.refresh_resource_shapes();
+    world.refresh_resource_shapes_in(budget)?;
     for ((checks, module_id), diags) in signature_checks
         .into_iter()
         .zip(&ids)
@@ -399,7 +481,7 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize, prelude_index: us
     world.publish_prelude(ids[prelude_index]);
 
     world.resolve_resource_cleanups(&mut module_diags);
-    inhabited::check(&world, &mut module_diags);
+    inhabited::check_in(budget, &world, &mut module_diags, &table_storage)?;
 
     let mut tables: Vec<ModuleTables> = module_diags
         .into_iter()
@@ -415,93 +497,98 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize, prelude_index: us
     let table_index = |id: ModuleId| id.0 as usize - crate::check::world::STD_MODULES;
 
     // Consts first, in dependency order: their types feed everything else.
-    let const_graph = check_const_cycles(&world, modules, &mut tables);
+    let const_graph = const_graph::check(budget, &world, modules, &mut tables, &table_storage)?;
     let mut const_tys = vec![Ty::Error; world.consts.len()];
     for id in &const_graph.order {
         let i = id.0 as usize;
         let info = &world.consts[i];
         let (module_id, value) = (info.module, info.value);
         let ast = module_of(module_id);
-        let ty = infer::check_const_body(
+        let table = table_index(module_id);
+        let (ty, checked_table) = infer::check_const_body_in(
+            budget,
             &world,
             module_id,
             ast,
             ConstId(i as u32),
             value,
             &const_tys,
-            &mut tables[table_index(module_id)],
-        );
+            std::mem::take(&mut tables[table]),
+            &mut table_storage[table],
+        )?;
+        tables[table] = checked_table;
         const_tys[i] = ty;
         // A module-level binding lives forever and may be read repeatedly.
-        if world.is_linear(module_id, &const_tys[i], &[]) {
+        if world.is_linear_in(budget, module_id, &const_tys[i], &[])? {
+            budget.work(1)?;
             let info = &world.consts[i];
-            let (module_id, span, name) = (info.module, info.span, info.name.clone());
-            tables[table_index(module_id)].diagnostics.push(
-                Diagnostic::error(
-                    "linear-constant",
-                    span,
-                    format!("`{name}` is a module-level binding, so its value must have `Copy`"),
-                )
-                .with_fixit(
-                    "make it inside the function that consumes it",
-                    Vec::new(),
-                    crate::diagnostics::Applicability::MaybeIncorrect,
-                ),
-            );
+            let table = table_index(info.module);
+            entry::linear_constant(
+                budget,
+                info.span,
+                &info.name,
+                &mut tables[table],
+                &table_storage[table],
+            )?;
         }
     }
     for i in 0..world.fns.len() {
         let module_id = world.fns[i].module;
         let ast = module_of(module_id);
-        infer::check_fn_body(
+        let table = table_index(module_id);
+        tables[table] = infer::check_fn_body_in(
+            budget,
             &world,
             module_id,
             ast,
             FnId(i as u32),
             &const_tys,
-            &mut tables[table_index(module_id)],
-        );
+            std::mem::take(&mut tables[table]),
+            &mut table_storage[table],
+        )?;
     }
     for i in 0..world.tests.len() {
         let module_id = world.tests[i].module;
         let ast = module_of(module_id);
-        infer::check_test_body(
+        let table = table_index(module_id);
+        tables[table] = infer::check_test_body_in(
+            budget,
             &world,
             module_id,
             ast,
             i,
             &const_tys,
-            &mut tables[table_index(module_id)],
-        );
+            std::mem::take(&mut tables[table]),
+            &mut table_storage[table],
+        )?;
     }
 
     let entry_index = if entry < ids.len() { entry } else { 0 };
     let entry_id = ids[entry_index];
     let mut main = None;
     if entry >= ids.len() {
-        tables[entry_index].diagnostics.push(Diagnostic::error(
-            "invalid-entry-module",
-            crate::span::Span::new(0, 0),
-            format!(
-                "entry module index {entry} is out of range for {} loaded module{}",
-                ids.len(),
-                if ids.len() == 1 { "" } else { "s" }
-            ),
-        ));
+        entry::invalid(
+            budget,
+            entry,
+            ids.len(),
+            &mut tables[entry_index],
+            &table_storage[entry_index],
+        )?;
     } else {
-        main = validate_main(&world, entry_id, &mut tables[entry_index]);
+        main = entry::validate(
+            budget,
+            &world,
+            entry_id,
+            &mut tables[entry_index],
+            &table_storage[entry_index],
+        )?;
     }
 
     // Effects read the resolution tables, so they are only meaningful once
     // names and types check out; running them over a broken program would
     // report effects nobody wrote. The gate is on *errors*: a warning must
     // never silently switch effect checking off.
-    let sound = |tables: &[ModuleTables]| {
-        tables
-            .iter()
-            .all(|t| t.diagnostics.iter().all(|d| d.severity != Severity::Error))
-    };
-    if sound(&tables) {
+    if sound(budget, &tables)? {
         linear::check(&world, modules, &mut tables);
     }
     // Effects are inferred whatever else went wrong. Skipping the analysis on
@@ -514,13 +601,17 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize, prelude_index: us
     // What an unresolved call costs is honest and bounded: its effects are
     // unknown, so anything past it is missing. `authority::unsoundness` says
     // so on any program whose errors are not merely about a clause.
-    let report = sound(&tables);
-    let effects = effect_check::check(&world, modules, &mut tables, report);
+    let report = sound(budget, &tables)?;
+    let effects =
+        effect_check::check(budget, &world, modules, &mut tables, &table_storage, report)?;
     if report {
         determinism::check(&world, modules, &mut tables, &effects);
     }
 
-    Checked {
+    budget.work(1)?;
+    budget.nodes(2)?;
+    budget.poll()?;
+    Ok(Checked {
         world,
         module_tables: tables,
         const_tys,
@@ -530,222 +621,87 @@ fn check_all(modules: &[(String, &ast::Module)], entry: usize, prelude_index: us
         const_graph,
         execution_modules: None,
         execution_identity: Arc::new(()),
-    }
-}
-
-fn validate_main(world: &World, entry: ModuleId, tables: &mut ModuleTables) -> Option<MainEntry> {
-    let set = world
-        .module(entry)
-        .values
-        .get("main")
-        .map(|def| def.fns().to_vec())
-        .unwrap_or_default();
-    // A name carries several functions, told apart by their first argument
-    // ([ADR-0037](../../../../docs/decisions/0037-surface-forks.md) §2). `main`
-    // is the entry point, of which there is one, whichever ABI it takes.
-    if set.len() > 1 {
-        let info = world.fn_info(set[1]);
-        tables.diagnostics.push(Diagnostic::error(
-            "main-signature",
-            info.span,
-            "`main` is the entry point, so a program has exactly one",
-        ));
-        return None;
-    }
-    let id = set.first().copied()?;
-    let info = world.fn_info(id);
-    let result_main = matches!(
-        &info.ret,
-        Ty::Enum(id, args)
-            if *id == world.result
-                && args.len() == 2
-                && args[0].is_unit()
-                && traits::holds_from(
-                    world,
-                    entry,
-                    &args[1],
-                    traits::Trait::Show,
-                    &[],
-                )
-    );
-    let abi = main_abi(world, info);
-    if abi.is_none() || info.generics > 0 || !(info.ret.is_unit() || result_main) {
-        tables.diagnostics.push(Diagnostic::error(
-            "main-signature",
-            info.span,
-            "`main` takes no parameters or one by-value `Caps`, and returns `()` or \
-             `Result<(), E>` where `E: Show`",
-        ));
-        return None;
-    }
-    Some(MainEntry {
-        function: id,
-        abi: abi?,
     })
 }
 
-/// Which entry ABI a signature's parameters name, if either. Nominal identity:
-/// a `Caps` that is not the compiler's own is an ordinary type.
-fn main_abi(world: &World, info: &world::FnInfo) -> Option<MainAbi> {
-    match info.params.as_slice() {
-        [] => Some(MainAbi::Ambient),
-        [root]
-            if !root.inout
-                && root.default.is_none()
-                && matches!(&root.ty, Ty::Struct(id, args) if *id == world.caps && args.is_empty()) =>
-        {
-            Some(MainAbi::RootCaps)
+fn sound(budget: &dyn Budget, tables: &[ModuleTables]) -> Result<bool, CompilerError> {
+    budget.work(1)?;
+    for table in tables {
+        budget.work(1)?;
+        for diagnostic in &table.diagnostics {
+            budget.work(1)?;
+            if diagnostic.severity == Severity::Error {
+                budget.poll()?;
+                return Ok(false);
+            }
         }
-        _ => None,
     }
+    budget.poll()?;
+    Ok(true)
 }
 
-/// Top-level consts must form a DAG; returns them in dependency order
-/// (dependencies before dependents) and reports any cycle.
-fn check_const_cycles(
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &mut [ModuleTables],
-) -> ConstGraph {
-    let deps: Vec<Vec<ConstId>> = (0..world.consts.len())
-        .map(|i| {
-            let info = &world.consts[i];
-            let ast = modules[info.module.0 as usize - crate::check::world::STD_MODULES].1;
-            let mut out = Vec::new();
-            collect_const_deps(world, info.module, ast, info.value, &mut out);
-            out
-        })
-        .collect();
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+    use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 
-    let mut order = Vec::with_capacity(deps.len());
-    let mut state = vec![0u8; deps.len()];
-    let mut cycle_roots = vec![false; deps.len()];
-    for start in 0..deps.len() {
-        visit(&deps, &mut state, start, &mut order, &mut cycle_roots);
+    fn control(work: u64) -> CompilerControl {
+        CompilerControl::new(
+            CompilerLimits {
+                work,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        )
     }
-    for (index, cyclic) in cycle_roots.into_iter().enumerate() {
-        if !cyclic {
-            continue;
-        }
-        let info = &world.consts[index];
-        tables[info.module.0 as usize - crate::check::world::STD_MODULES]
+
+    #[test]
+    fn pass_gating_visits_warning_prefixes_and_stops_at_the_first_error() {
+        let mut tables = vec![ModuleTables::default(), ModuleTables::default()];
+        tables[0].diagnostics.push(Diagnostic {
+            code: "test",
+            severity: Severity::Warning,
+            message: String::new(),
+            span: crate::span::Span::new(0, 0),
+            labels: Vec::new(),
+            fixits: Vec::new(),
+        });
+        tables[0]
             .diagnostics
-            .push(Diagnostic::error(
-                "const-cycle",
-                info.span,
-                format!("`{}` depends on itself through other constants", info.name),
-            ));
+            .push(Diagnostic::error("test", crate::span::Span::new(0, 0), ""));
+        let exact = control(4);
+        assert!(!sound(&exact, &tables).unwrap());
+        assert_eq!(
+            exact.usage(),
+            CompilerUsage {
+                work: 4,
+                ..CompilerUsage::default()
+            }
+        );
+        let stopped = control(3);
+        let error = sound(&stopped, &tables).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(stopped.try_publish(), Err(error));
+        tables[0].diagnostics.pop();
+        let exact = control(4);
+        assert!(sound(&exact, &tables).unwrap());
+        assert_eq!(
+            exact.usage(),
+            CompilerUsage {
+                work: 4,
+                ..CompilerUsage::default()
+            }
+        );
     }
-    ConstGraph {
-        deps,
-        order: order.into_iter().map(|i| ConstId(i as u32)).collect(),
-    }
-}
 
-fn visit(
-    deps: &[Vec<ConstId>],
-    state: &mut [u8],
-    node: usize,
-    order: &mut Vec<usize>,
-    cycle_roots: &mut [bool],
-) {
-    if state[node] != 0 {
-        return;
-    }
-
-    state[node] = 1;
-    let mut stack = vec![(node, 0usize)];
-    while let Some((current, next)) = stack.last_mut() {
-        if let Some(dep) = deps[*current].get(*next) {
-            *next += 1;
-            let dep = dep.0 as usize;
-            match state[dep] {
-                0 => {
-                    state[dep] = 1;
-                    stack.push((dep, 0));
-                }
-                1 => cycle_roots[dep] = true,
-                2 => {}
-                _ => unreachable!(),
-            }
-            continue;
-        }
-
-        let (finished, _) = stack.pop().expect("a constant graph frame");
-        state[finished] = 2;
-        order.push(finished);
-    }
-}
-
-fn collect_const_deps(
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    expr: ast::ExprId,
-    out: &mut Vec<ConstId>,
-) {
-    let mut pending = vec![expr];
-    while let Some(expr) = pending.pop() {
-        match &ast.expr(expr).kind {
-            ast::ExprKind::Name(name) => {
-                if let Some(world::ValueDef::Const(id)) = world.module(module_id).values.get(name) {
-                    out.push(*id);
-                }
-            }
-            ast::ExprKind::Unary { operand, .. } => pending.push(*operand),
-            ast::ExprKind::Binary { lhs, rhs, .. } => {
-                pending.push(*rhs);
-                pending.push(*lhs);
-            }
-            ast::ExprKind::Range { start, end, .. } => {
-                pending.push(*end);
-                pending.push(*start);
-            }
-            ast::ExprKind::Tuple(elems) | ast::ExprKind::List(elems) => {
-                pending.extend(elems.iter().rev().copied());
-            }
-            ast::ExprKind::MapLit(entries) => {
-                for (key, value) in entries.iter().rev() {
-                    pending.push(*value);
-                    pending.push(*key);
-                }
-            }
-            ast::ExprKind::Call { callee, args, .. } => {
-                pending.extend(args.iter().rev().map(|arg| arg.value));
-                pending.push(*callee);
-            }
-            ast::ExprKind::MethodCall { base, args, .. } => {
-                pending.extend(args.iter().rev().map(|arg| arg.value));
-                pending.push(*base);
-            }
-            ast::ExprKind::Field {
-                base,
-                name,
-                optional: false,
-            } => {
-                let target = match &ast.expr(*base).kind {
-                    ast::ExprKind::Name(module) => world
-                        .module(module_id)
-                        .imports
-                        .get(module)
-                        .and_then(|id| world.module(*id).values.get(&name.text)),
-                    _ => None,
-                };
-                if let Some(world::ValueDef::Const(id)) = target {
-                    out.push(*id);
-                } else {
-                    pending.push(*base);
-                }
-            }
-            ast::ExprKind::Field { base, .. } => pending.push(*base),
-            ast::ExprKind::Str(parts) => {
-                for part in parts.iter().rev() {
-                    if let ast::StrPart::Hole { expr, .. } = part {
-                        pending.push(*expr);
-                    }
-                }
-            }
-            _ => {}
-        }
+    #[test]
+    fn even_an_empty_pass_gate_preserves_cancellation() {
+        let exact = control(1);
+        assert!(sound(&exact, &[]).unwrap());
+        let stopped = control(1);
+        assert!(stopped.cancel_handle().cancel());
+        assert_eq!(sound(&stopped, &[]), Err(CompilerError::Cancelled));
+        assert_eq!(stopped.usage(), CompilerUsage::default());
     }
 }

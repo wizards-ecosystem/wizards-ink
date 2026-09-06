@@ -4,17 +4,13 @@ use wizc::project;
 
 fn codes(source: &str) -> Vec<&'static str> {
     codes_in_modules(
-        vec![project::analyze_source(
-            "main",
-            "main.wzi",
-            source.to_string(),
-        )],
+        vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()],
         0,
     )
 }
 
 fn codes_in_modules(modules: Vec<project::ModuleData>, entry: usize) -> Vec<&'static str> {
-    let modules = project::with_prelude(modules);
+    let modules = project::with_prelude(modules).unwrap();
     for module in &modules {
         let diagnostics = module.syntax_diagnostics();
         assert!(
@@ -24,6 +20,7 @@ fn codes_in_modules(modules: Vec<project::ModuleData>, entry: usize) -> Vec<&'st
         );
     }
     project::check_modules(&modules, entry)
+        .unwrap()
         .module_tables()
         .iter()
         .flat_map(|t| t.diagnostics.iter().map(|d| d.code))
@@ -48,9 +45,11 @@ fn run(source: &str) -> String {
     std::thread::spawn({
         let source = source.to_string();
         move || {
-            let modules =
-                project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
-            let checked = project::check_modules(&modules, 0);
+            let modules = project::with_prelude(vec![
+                project::analyze_source("main", "main.wzi", source).unwrap(),
+            ])
+            .unwrap();
+            let checked = project::check_modules(&modules, 0).unwrap();
             for table in checked.module_tables() {
                 assert!(table.diagnostics.is_empty(), "{:?}", table.diagnostics);
             }
@@ -323,8 +322,8 @@ fn signature_trait_checks_see_imported_nominal_bodies_in_either_module_order() {
     );
 
     for keys_first in [false, true] {
-        let main = project::analyze_source("main", "main.wzi", MAIN.to_string());
-        let keys = project::analyze_source("keys", "keys.wzi", KEYS.to_string());
+        let main = project::analyze_source("main", "main.wzi", MAIN.to_string()).unwrap();
+        let keys = project::analyze_source("keys", "keys.wzi", KEYS.to_string()).unwrap();
         let (modules, entry) = if keys_first {
             (vec![keys, main], 1)
         } else {

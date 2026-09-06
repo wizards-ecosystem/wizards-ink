@@ -1,122 +1,171 @@
 use crate::ast;
-use crate::diagnostics::Diagnostic;
-use crate::naming::{NameClass, canonicalize, is_canonical};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::diagnostics::new;
+use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::diagnostics::{Diagnostic, Severity};
+use crate::naming::{NameClass, canonicalize_in, is_canonical_in};
 
-pub(super) fn check_module(module: &ast::Module, diagnostics: &mut Vec<Diagnostic>) {
+use super::transaction::retire::Retirement;
+
+pub(super) fn check_module(
+    budget: &dyn Budget,
+    module: &ast::Module,
+) -> Result<(Vec<Diagnostic>, u64), CompilerError> {
+    budget.work(1)?;
+    let mut names = Names {
+        budget,
+        diagnostics: Vec::new(),
+        capacity: 0,
+    };
     for item in &module.items {
+        budget.work(1)?;
         match item {
             ast::Item::Import(import) => {
-                // Case is grammar ([ADR-0055]): a snake_case last segment
-                // names a module and an UpperCamel one names a type, so the
-                // path says what is imported and the binding follows it.
                 let (last, prefix) = match import.path.split_last() {
                     Some((last, prefix)) => (Some(last), prefix),
                     None => (None, &import.path[..]),
                 };
                 for segment in prefix {
-                    check_name(segment, NameClass::Snake, "module path", diagnostics);
+                    budget.work(1)?;
+                    names.check(segment, NameClass::Snake, "module path")?;
                 }
-                let class = last.map_or(NameClass::Snake, |name| {
-                    if is_canonical(&name.text, NameClass::UpperCamel) {
+                let class = match last {
+                    Some(name) if is_canonical_in(budget, &name.text, NameClass::UpperCamel)? => {
                         NameClass::UpperCamel
-                    } else {
-                        NameClass::Snake
                     }
-                });
+                    _ => NameClass::Snake,
+                };
                 if let Some(last) = last {
-                    check_name(last, class, "module path", diagnostics);
+                    names.check(last, class, "module path")?;
                 }
                 if let Some(binding) = &import.binding {
-                    check_name(binding, class, "import binding", diagnostics);
+                    names.check(binding, class, "import binding")?;
                 }
             }
             ast::Item::Struct(def) => {
-                check_name(&def.name, NameClass::UpperCamel, "type", diagnostics);
-                check_generics(&def.generics, diagnostics);
+                names.check(&def.name, NameClass::UpperCamel, "type")?;
+                names.generics(&def.generics)?;
                 for field in &def.fields {
-                    check_name(&field.name, NameClass::Snake, "field", diagnostics);
+                    budget.work(1)?;
+                    names.check(&field.name, NameClass::Snake, "field")?;
                 }
             }
             ast::Item::Enum(def) => {
-                check_name(&def.name, NameClass::UpperCamel, "type", diagnostics);
-                check_generics(&def.generics, diagnostics);
+                names.check(&def.name, NameClass::UpperCamel, "type")?;
+                names.generics(&def.generics)?;
                 for variant in &def.variants {
-                    check_name(
-                        &variant.name,
-                        NameClass::UpperCamel,
-                        "enum variant",
-                        diagnostics,
-                    );
+                    budget.work(1)?;
+                    names.check(&variant.name, NameClass::UpperCamel, "enum variant")?;
                 }
             }
             ast::Item::Fn(def) => {
-                check_name(&def.name, NameClass::Snake, "function", diagnostics);
-                check_generics(&def.generics, diagnostics);
+                names.check(&def.name, NameClass::Snake, "function")?;
+                names.generics(&def.generics)?;
             }
             ast::Item::Const(def) => {
-                check_name(&def.name, NameClass::Snake, "module value", diagnostics);
+                names.check(&def.name, NameClass::Snake, "module value")?;
             }
             ast::Item::Effect(def) => {
                 for segment in &def.path {
-                    check_name(segment, NameClass::Snake, "effect", diagnostics);
+                    budget.work(1)?;
+                    names.check(segment, NameClass::Snake, "effect")?;
                 }
             }
             ast::Item::Test(_) => {}
         }
     }
-
     for pat in &module.pats {
+        budget.work(1)?;
         if let ast::PatKind::Path {
             segments,
             args: None,
         } = &pat.kind
             && let [name] = segments.as_slice()
-            && !name
-                .text
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_ascii_uppercase())
         {
-            check_name(name, NameClass::Binder, "binding", diagnostics);
+            budget.work(1)?;
+            if !name
+                .text
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_uppercase)
+            {
+                names.check(name, NameClass::Binder, "binding")?;
+            }
         }
     }
+    budget.poll()?;
+    Ok((names.diagnostics, names.capacity))
 }
 
-fn check_generics(generics: &[ast::GenericParam], diagnostics: &mut Vec<Diagnostic>) {
-    for generic in generics {
-        check_name(
-            &generic.name,
-            NameClass::UpperCamel,
-            "generic parameter",
-            diagnostics,
-        );
-    }
+struct Names<'a> {
+    budget: &'a dyn Budget,
+    diagnostics: Vec<Diagnostic>,
+    capacity: u64,
 }
 
-fn check_name(name: &ast::Name, class: NameClass, role: &str, diagnostics: &mut Vec<Diagnostic>) {
-    check(&name.text, name.span, class, role, diagnostics);
-}
-
-fn check(
-    name: &str,
-    span: crate::span::Span,
-    class: NameClass,
-    role: &str,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    if is_canonical(name, class) {
-        return;
-    }
-    let expected = match class {
-        NameClass::Snake => "snake_case",
-        NameClass::Binder => "snake_case with at most one leading underscore",
-        NameClass::UpperCamel => "UpperCamel",
-    };
-    let message = match canonicalize(name, class) {
-        Some(canonical) => {
-            format!("`{name}` is not a canonical {role} name; use `{canonical}` ({expected})")
+impl Names<'_> {
+    fn generics(&mut self, generics: &[ast::GenericParam]) -> Result<(), CompilerError> {
+        for generic in generics {
+            self.budget.work(1)?;
+            self.check(&generic.name, NameClass::UpperCamel, "generic parameter")?;
         }
-        None => format!("`{name}` is not a canonical {role} name ({expected})"),
-    };
-    diagnostics.push(Diagnostic::error("noncanonical-name", span, message));
+        Ok(())
+    }
+
+    fn check(
+        &mut self,
+        name: &ast::Name,
+        class: NameClass,
+        role: &str,
+    ) -> Result<(), CompilerError> {
+        self.budget.work(1)?;
+        if is_canonical_in(self.budget, &name.text, class)? {
+            return Ok(());
+        }
+        let expected = match class {
+            NameClass::Snake => "snake_case",
+            NameClass::Binder => "snake_case with at most one leading underscore",
+            NameClass::UpperCamel => "UpperCamel",
+        };
+        let canonical = canonicalize_in(self.budget, &name.text, class)?;
+        let text = &name.text;
+        let diagnostic = match &canonical {
+            Some(canonical) => new(
+                self.budget,
+                Severity::Error,
+                "noncanonical-name",
+                name.span,
+                format_args!(
+                    "`{text}` is not a canonical {role} name; use `{canonical}` ({expected})"
+                ),
+            )?,
+            None => new(
+                self.budget,
+                Severity::Error,
+                "noncanonical-name",
+                name.span,
+                format_args!("`{text}` is not a canonical {role} name ({expected})"),
+            )?,
+        };
+        let retirement = canonical.retirement_work_in(self.budget)?;
+        self.budget.work(retirement)?;
+        drop(canonical);
+        self.budget.work(1)?;
+        let required = self
+            .diagnostics
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.budget.overflow_error())?;
+        reserve_vec(
+            self.budget,
+            &mut self.diagnostics,
+            &mut self.capacity,
+            required,
+        )?;
+        self.diagnostics.push(diagnostic);
+        Ok(())
+    }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,8 +1,21 @@
 mod debug;
 mod drop;
+pub(in crate::check) mod materialize;
+mod settlement;
+mod unifier;
+mod unify;
 mod walk;
 
-use walk::{Rewrite, rebuild};
+#[cfg(test)]
+mod metering_tests;
+#[cfg(test)]
+mod unifier_tests;
+
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
+
+use materialize::{Controlled, Materializer, Ordinary, ordinary};
+pub(crate) use unifier::UnifierStorage;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct StructId(pub u32);
@@ -64,12 +77,56 @@ impl Ty {
 
     /// Substitutes `Param(i)` with `args[i]` — instantiating a generic signature.
     pub fn instantiate(&self, args: &[Ty]) -> Ty {
-        rebuild(self, |ty| match ty {
-            Ty::Param(index) => {
-                Rewrite::Replace(args.get(*index as usize).cloned().unwrap_or(Ty::Error))
-            }
-            _ => Rewrite::Descend(ty),
-        })
+        ordinary(walk::instantiate(self, args, &Ordinary))
+    }
+
+    pub(crate) fn copy_in(&self, budget: &dyn Budget) -> Result<Ty, CompilerError> {
+        walk::copy(self, &Controlled(budget))
+    }
+
+    pub(in crate::check) fn copy_for<M: Materializer>(&self, meter: &M) -> Result<Ty, M::Error> {
+        walk::copy(self, meter)
+    }
+
+    pub(in crate::check) fn instantiate_for<M: Materializer>(
+        &self,
+        meter: &M,
+        args: &[Ty],
+    ) -> Result<Ty, M::Error> {
+        walk::instantiate(self, args, meter)
+    }
+
+    pub(crate) fn instantiate_in(
+        &self,
+        args: &[Ty],
+        budget: &dyn Budget,
+    ) -> Result<Ty, CompilerError> {
+        walk::instantiate(self, args, &Controlled(budget))
+    }
+
+    pub(crate) fn rewrite_vars_in(
+        &self,
+        budget: &dyn Budget,
+        mut rewrite: impl FnMut(u32) -> Result<Ty, CompilerError>,
+    ) -> Result<Ty, CompilerError> {
+        let value = walk::rebuild_with(self, &Controlled(budget), |ty| match ty {
+            // The callback owns materialization of its replacement.
+            Ty::Var(index) => rewrite(*index).map(walk::Rewrite::Replace),
+            _ => Ok(walk::Rewrite::Descend(ty)),
+        })?;
+        budget.poll()?;
+        Ok(value)
+    }
+
+    pub(crate) fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        walk::retirement_work(self, budget)
+    }
+
+    pub(in crate::check) fn retirement_work_for<M: Materializer>(
+        &self,
+        meter: &M,
+    ) -> Result<usize, M::Error> {
+        walk::retirement_work_for(self, meter)
     }
 }
 
@@ -98,18 +155,66 @@ pub(super) struct UnifierCheckpoint {
 }
 
 impl Unifier {
-    pub(super) fn checkpoint(&mut self) -> UnifierCheckpoint {
-        let Self {
-            bindings,
-            trail,
-            transactions,
-        } = self;
-        *transactions += 1;
+    pub(super) fn prepare_checkpoint(&self) -> UnifierCheckpoint {
         UnifierCheckpoint {
-            bindings: bindings.len(),
-            trail: trail.len(),
-            depth: *transactions,
+            bindings: self.bindings.len(),
+            trail: self.trail.len(),
+            depth: self
+                .transactions
+                .checked_add(1)
+                .expect("representable unifier depth"),
         }
+    }
+
+    pub(super) fn prepare_checkpoint_in(
+        &self,
+        budget: &dyn Budget,
+    ) -> Result<UnifierCheckpoint, CompilerError> {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        Ok(UnifierCheckpoint {
+            bindings: self.bindings.len(),
+            trail: self.trail.len(),
+            depth: self
+                .transactions
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?,
+        })
+    }
+
+    pub(super) fn open_checkpoint(&mut self, prepared: UnifierCheckpoint) -> UnifierCheckpoint {
+        assert_eq!(
+            self.bindings.len(),
+            prepared.bindings,
+            "changed prepared unifier bindings"
+        );
+        assert_eq!(
+            self.trail.len(),
+            prepared.trail,
+            "changed prepared unifier trail"
+        );
+        assert_eq!(
+            self.transactions.checked_add(1),
+            Some(prepared.depth),
+            "changed prepared unifier depth"
+        );
+        self.transactions = prepared.depth;
+        prepared
+    }
+
+    #[cfg(test)]
+    pub(super) fn checkpoint(&mut self) -> UnifierCheckpoint {
+        let prepared = self.prepare_checkpoint();
+        self.open_checkpoint(prepared)
+    }
+
+    pub(super) fn settlement_work_in(
+        &self,
+        checkpoint: &UnifierCheckpoint,
+        rollback: bool,
+        budget: &dyn Budget,
+    ) -> Result<u64, CompilerError> {
+        settlement::work(self, checkpoint, rollback, budget)
     }
 
     pub(super) fn rollback(&mut self, checkpoint: UnifierCheckpoint) {
@@ -145,37 +250,46 @@ impl Unifier {
     }
 
     pub fn fresh(&mut self) -> Ty {
-        self.bindings.push(None);
-        Ty::Var(self.bindings.len() as u32 - 1)
+        ordinary(self.fresh_with(&Ordinary, &UnifierStorage::empty()))
     }
 
-    pub fn fresh_many(&mut self, n: usize) -> Vec<Ty> {
-        (0..n).map(|_| self.fresh()).collect()
+    pub(crate) fn fresh_in(
+        &mut self,
+        budget: &dyn Budget,
+        storage: &UnifierStorage,
+    ) -> Result<Ty, CompilerError> {
+        self.fresh_with(&Controlled(budget), storage)
+    }
+
+    pub fn fresh_many(&mut self, count: usize) -> Vec<Ty> {
+        ordinary(self.fresh_many_with(count, &Ordinary, &UnifierStorage::empty()))
+    }
+
+    pub(crate) fn fresh_many_in(
+        &mut self,
+        count: usize,
+        budget: &dyn Budget,
+        storage: &UnifierStorage,
+    ) -> Result<Vec<Ty>, CompilerError> {
+        self.fresh_many_with(count, &Controlled(budget), storage)
     }
 
     /// Follows variable bindings one level.
     pub fn shallow(&self, ty: &Ty) -> Ty {
-        self.shallow_ref(ty).clone()
+        ordinary(self.shallow_with(ty, &Ordinary))
     }
 
-    /// [`Self::shallow`] without the clone, for walks that only read.
-    fn shallow_ref<'a>(&'a self, ty: &'a Ty) -> &'a Ty {
-        let mut ty = ty;
-        while let Ty::Var(v) = ty {
-            match &self.bindings[*v as usize] {
-                Some(bound) => ty = bound,
-                None => return ty,
-            }
-        }
-        ty
+    pub(crate) fn shallow_in(&self, ty: &Ty, budget: &dyn Budget) -> Result<Ty, CompilerError> {
+        self.shallow_with(ty, &Controlled(budget))
     }
 
     /// Fully resolves; unresolved variables become `Error`.
     pub fn resolve(&self, ty: &Ty) -> Ty {
-        rebuild(ty, |ty| match self.shallow_ref(ty) {
-            Ty::Var(_) => Rewrite::Replace(Ty::Error),
-            ty => Rewrite::Descend(ty),
-        })
+        ordinary(self.resolve_with(ty, &Ordinary))
+    }
+
+    pub(crate) fn resolve_in(&self, ty: &Ty, budget: &dyn Budget) -> Result<Ty, CompilerError> {
+        self.resolve_with(ty, &Controlled(budget))
     }
 
     /// Binds every variable still free in a type to `Error`.
@@ -185,20 +299,16 @@ impl Unifier {
     /// have written, and complains again. Errors are marks, not walls
     /// ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
     pub fn mark(&mut self, ty: &Ty) {
-        let mut pending = vec![ty];
-        let mut variables = Vec::new();
-        while let Some(ty) = pending.pop() {
-            let ty = self.shallow_ref(ty);
-            match ty {
-                Ty::Var(var) => variables.push(*var),
-                _ => pending.extend(ty.children().rev()),
-            }
-        }
-        for var in variables {
-            if self.bindings[var as usize].is_none() {
-                self.set(var, Some(Ty::Error));
-            }
-        }
+        ordinary(self.mark_with(ty, &Ordinary, &UnifierStorage::empty()));
+    }
+
+    pub(crate) fn mark_in(
+        &mut self,
+        ty: &Ty,
+        budget: &dyn Budget,
+        storage: &UnifierStorage,
+    ) -> Result<(), CompilerError> {
+        self.mark_with(ty, &Controlled(budget), storage)
     }
 
     /// Fully resolves, leaving what is still unknown as a variable.
@@ -206,160 +316,89 @@ impl Unifier {
     /// `resolve` answers "what is this type" and has to give an answer;
     /// this answers "what is known about this type", which a hole asks.
     pub fn known(&self, ty: &Ty) -> Ty {
-        rebuild(ty, |ty| Rewrite::Descend(self.shallow_ref(ty)))
+        ordinary(self.known_with(ty, &Ordinary))
+    }
+
+    pub(crate) fn known_in(&self, ty: &Ty, budget: &dyn Budget) -> Result<Ty, CompilerError> {
+        self.known_with(ty, &Controlled(budget))
     }
 
     /// Whether the type has more than `limit` nodes, counted through bindings and
     /// stopped as soon as the answer is known.
     pub fn size_exceeds(&self, ty: &Ty, limit: usize) -> bool {
-        let mut pending = vec![ty];
-        let mut budget = limit;
-        while let Some(ty) = pending.pop() {
-            if budget == 0 {
-                return true;
-            }
-            budget -= 1;
-            pending.extend(self.shallow_ref(ty).children().rev());
-        }
-        false
+        ordinary(self.size_exceeds_with(ty, limit, &Ordinary))
+    }
+
+    pub(crate) fn size_exceeds_in(
+        &self,
+        ty: &Ty,
+        limit: usize,
+        budget: &dyn Budget,
+    ) -> Result<bool, CompilerError> {
+        self.size_exceeds_with(ty, limit, &Controlled(budget))
     }
 
     pub fn is_resolved(&self, ty: &Ty) -> bool {
-        let mut pending = vec![ty];
-        while let Some(ty) = pending.pop() {
-            let ty = self.shallow_ref(ty);
-            if matches!(ty, Ty::Var(_)) {
-                return false;
-            }
-            pending.extend(ty.children().rev());
-        }
-        true
+        ordinary(self.is_resolved_with(ty, &Ordinary))
     }
 
-    pub fn unify(&mut self, a: &Ty, b: &Ty) -> Result<(), (Ty, Ty)> {
-        let originals = match (self.shallow(a), self.shallow(b)) {
-            (Ty::Error | Ty::Never, _) | (_, Ty::Error | Ty::Never) => return Ok(()),
-            (Ty::Var(x), Ty::Var(y)) if x == y => return Ok(()),
-            (Ty::Var(var), ty) | (ty, Ty::Var(var)) => return self.bind(var, ty),
-            (Ty::Int, Ty::Int)
-            | (Ty::Float, Ty::Float)
-            | (Ty::Bool, Ty::Bool)
-            | (Ty::Str, Ty::Str) => return Ok(()),
-            (Ty::Param(x), Ty::Param(y)) if x == y => return Ok(()),
-            pair => pair,
-        };
-        let mut pending = vec![(originals.0.clone(), originals.1.clone())];
-        while let Some((a, b)) = pending.pop() {
-            let mut a = if matches!(a, Ty::Var(_)) {
-                self.shallow(&a)
-            } else {
-                a
-            };
-            let mut b = if matches!(b, Ty::Var(_)) {
-                self.shallow(&b)
-            } else {
-                b
-            };
-            let compatible = match (&mut a, &mut b) {
-                (Ty::Error | Ty::Never, _) | (_, Ty::Error | Ty::Never) => true,
-                (Ty::Var(x), Ty::Var(y)) if x == y => true,
-                (Ty::Var(var), ty) | (ty, Ty::Var(var)) => self.bind(*var, ty.take()).is_ok(),
-                (Ty::Int, Ty::Int)
-                | (Ty::Float, Ty::Float)
-                | (Ty::Bool, Ty::Bool)
-                | (Ty::Str, Ty::Str) => true,
-                (Ty::Param(x), Ty::Param(y)) if x == y => true,
-                (Ty::Tuple(xs), Ty::Tuple(ys)) if xs.len() == ys.len() => {
-                    schedule_pairs(&mut pending, std::mem::take(xs), std::mem::take(ys));
-                    true
-                }
-                (Ty::List(x), Ty::List(y))
-                | (Ty::Set(x), Ty::Set(y))
-                | (Ty::Deque(x), Ty::Deque(y))
-                | (Ty::Heap(x), Ty::Heap(y))
-                | (Ty::Task(x), Ty::Task(y))
-                | (Ty::Chan(x), Ty::Chan(y)) => {
-                    pending.push((x.take(), y.take()));
-                    true
-                }
-                (Ty::Map(xk, xv), Ty::Map(yk, yv)) => {
-                    pending.push((xv.take(), yv.take()));
-                    pending.push((xk.take(), yk.take()));
-                    true
-                }
-                (Ty::Fn(xp, xr), Ty::Fn(yp, yr)) if xp.len() == yp.len() => {
-                    pending.push((xr.take(), yr.take()));
-                    schedule_pairs(&mut pending, std::mem::take(xp), std::mem::take(yp));
-                    true
-                }
-                (Ty::Struct(x, xa), Ty::Struct(y, ya)) if x == y => {
-                    schedule_pairs(&mut pending, std::mem::take(xa), std::mem::take(ya));
-                    true
-                }
-                (Ty::Enum(x, xa), Ty::Enum(y, ya)) if x == y => {
-                    schedule_pairs(&mut pending, std::mem::take(xa), std::mem::take(ya));
-                    true
-                }
-                _ => false,
-            };
-            if !compatible {
-                return Err(originals);
-            }
-        }
-        Ok(())
+    pub(crate) fn is_resolved_in(
+        &self,
+        ty: &Ty,
+        budget: &dyn Budget,
+    ) -> Result<bool, CompilerError> {
+        self.is_resolved_with(ty, &Controlled(budget))
     }
 
-    fn bind(&mut self, var: u32, ty: Ty) -> Result<(), (Ty, Ty)> {
-        if self.occurs(var, &ty) {
-            return Err((Ty::Var(var), ty));
-        }
-        self.set(var, Some(ty));
-        Ok(())
+    pub fn unify(&mut self, left: &Ty, right: &Ty) -> Result<(), (Ty, Ty)> {
+        ordinary(self.unify_with(left, right, &Ordinary, &UnifierStorage::empty()))
     }
 
+    pub(crate) fn unify_in(
+        &mut self,
+        left: &Ty,
+        right: &Ty,
+        budget: &dyn Budget,
+        storage: &UnifierStorage,
+    ) -> Result<Result<(), (Ty, Ty)>, CompilerError> {
+        self.unify_with(left, right, &Controlled(budget), storage)
+    }
+
+    #[cfg(test)]
     fn set(&mut self, var: u32, binding: Option<Ty>) {
-        let old = std::mem::replace(&mut self.bindings[var as usize], binding);
-        if self.transactions > 0 {
-            self.trail.push((var, old));
-        }
-    }
-
-    fn occurs(&self, var: u32, ty: &Ty) -> bool {
-        let mut pending = vec![ty];
-        while let Some(ty) = pending.pop() {
-            let ty = self.shallow_ref(ty);
-            if matches!(ty, Ty::Var(found) if *found == var) {
-                return true;
-            }
-            pending.extend(ty.children().rev());
-        }
-        false
+        ordinary(self.set_with(var, binding, &Ordinary, &UnifierStorage::empty()));
     }
 
     /// Whether `a` and `b` could unify, without committing any bindings.
     pub fn probe(&self, a: &Ty, b: &Ty) -> bool {
-        let mut scratch = Unifier {
-            bindings: self.bindings.clone(),
-            trail: Vec::new(),
-            transactions: 0,
-        };
-        scratch.unify(a, b).is_ok()
+        ordinary(self.probe_with(a, b, &Ordinary))
     }
 
     /// The joined type of two branches: divergence defers to the other side.
     pub fn join(&self, a: &Ty, b: &Ty) -> Ty {
-        if matches!(self.shallow_ref(a), Ty::Never) {
-            b.clone()
-        } else {
-            a.clone()
-        }
+        ordinary(self.join_with(a, b, &Ordinary))
+    }
+
+    pub(crate) fn join_in(
+        &self,
+        left: &Ty,
+        right: &Ty,
+        budget: &dyn Budget,
+    ) -> Result<Ty, CompilerError> {
+        self.join_with(left, right, &Controlled(budget))
     }
 }
 
 pub fn display(ty: &Ty, names: &dyn TypeNames) -> String {
-    let mut out = String::new();
-    walk::write(&mut out, ty, names);
-    out
+    ordinary(walk::write(ty, names, &Ordinary))
+}
+
+pub(crate) fn display_in(
+    ty: &Ty,
+    names: &dyn TypeNames,
+    budget: &dyn Budget,
+) -> Result<String, CompilerError> {
+    walk::write(ty, names, &Controlled(budget))
 }
 
 pub trait TypeNames {
@@ -393,22 +432,6 @@ impl TypeNames for WithParams<'_> {
     fn param_name(&self, index: u32) -> Option<&str> {
         self.params.get(index as usize).map(String::as_str)
     }
-}
-
-/// What to call a type parameter nobody named — a builtin's, say.
-///
-/// `T0` is the index the IR holds, and reading it back out is reading an
-/// implementation detail. The letters are what the author would have written.
-fn anonymous_param(index: u32) -> String {
-    const LETTERS: [&str; 7] = ["T", "U", "V", "W", "X", "Y", "Z"];
-    match LETTERS.get(index as usize) {
-        Some(letter) => (*letter).to_string(),
-        None => format!("T{index}"),
-    }
-}
-
-fn schedule_pairs(pending: &mut Vec<(Ty, Ty)>, left: Vec<Ty>, right: Vec<Ty>) {
-    pending.extend(left.into_iter().zip(right).rev());
 }
 
 #[cfg(test)]

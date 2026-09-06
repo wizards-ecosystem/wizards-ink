@@ -1,14 +1,12 @@
-use wizc::syntax::{lexer, parser};
+use wizc::syntax;
 
 #[test]
 fn witnesses_keep_constructor_and_column_order() {
     let source = include_str!(
         "fixtures/embedded/programs/exhaust_stack/witnesses_keep_constructor_and_column_order-01.wzi"
     );
-    let lexed = lexer::lex(source);
-    let parsed = parser::parse(source, &lexed);
-    let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
-    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    let lowered = wizc::lower::lower(source).unwrap();
+    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
     let messages: Vec<&str> = checked
         .module_tables()
         .iter()
@@ -39,13 +37,14 @@ fn a_very_wide_product_is_checked_on_a_small_host_stack() {
     let diagnostics = std::thread::Builder::new()
         .stack_size(1024 * 1024)
         .spawn(move || {
-            let lexed = lexer::lex(&source);
+            let lexed = syntax::lex(&source).unwrap();
             assert!(lexed.diagnostics.is_empty(), "{:?}", lexed.diagnostics);
-            let parsed = parser::parse(&source, &lexed);
+            let parsed = syntax::parse(&source).unwrap();
             assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-            let lowered = wizc::lower::lower(&source, &lexed, &parsed.tree);
+            let lowered = wizc::lower::lower(&source).unwrap();
             assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
-            let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
+            let checked =
+                wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
             checked
                 .module_tables()
                 .iter()

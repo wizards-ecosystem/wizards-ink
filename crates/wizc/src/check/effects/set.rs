@@ -1,0 +1,320 @@
+use std::cmp::Ordering;
+use std::fmt;
+
+use crate::check::types::materialize::{Controlled, Materializer, Ordinary, ordinary};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
+
+use super::EffectId;
+
+/// Nominal effect memberships, ordered by identity rather than rendered path.
+pub struct EffectSet {
+    pub(super) items: Vec<EffectId>,
+    capacity: u64,
+}
+
+impl Default for EffectSet {
+    fn default() -> Self {
+        ordinary(Self::new_for(&Ordinary))
+    }
+}
+
+impl Clone for EffectSet {
+    fn clone(&self) -> Self {
+        ordinary(self.copy_for(&Ordinary))
+    }
+}
+
+impl PartialEq for EffectSet {
+    fn eq(&self, other: &Self) -> bool {
+        ordinary(self.equal_for(&Ordinary, other))
+    }
+}
+
+impl Eq for EffectSet {}
+
+impl fmt::Debug for EffectSet {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        struct Members<'a>(&'a [EffectId]);
+        impl fmt::Debug for Members<'_> {
+            fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+                output.debug_set().entries(self.0).finish()
+            }
+        }
+        output
+            .debug_tuple("EffectSet")
+            .field(&Members(&self.items))
+            .finish()
+    }
+}
+
+impl EffectSet {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        Self::new_for(&Controlled(budget))
+    }
+
+    pub(in crate::check) fn new_for<M: Materializer>(meter: &M) -> Result<Self, M::Error> {
+        meter.work(1)?;
+        meter.nodes(1)?;
+        meter.poll()?;
+        Ok(Self {
+            items: Vec::new(),
+            capacity: 0,
+        })
+    }
+
+    pub fn of(ids: impl IntoIterator<Item = EffectId>) -> Self {
+        ordinary(Self::of_for(&Ordinary, ids))
+    }
+
+    fn of_for<M: Materializer>(
+        meter: &M,
+        ids: impl IntoIterator<Item = EffectId>,
+    ) -> Result<Self, M::Error> {
+        let mut output = Self::new_for(meter)?;
+        let mut ids = ids.into_iter();
+        loop {
+            meter.work(1)?;
+            let Some(id) = ids.next() else { break };
+            output.insert_for(meter, id)?;
+        }
+        meter.poll()?;
+        Ok(output)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = EffectId> + DoubleEndedIterator + '_ {
+        self.items.iter().copied()
+    }
+
+    pub fn insert(&mut self, id: EffectId) -> bool {
+        ordinary(self.insert_for(&Ordinary, id))
+    }
+
+    pub(crate) fn insert_in(
+        &mut self,
+        budget: &dyn Budget,
+        id: EffectId,
+    ) -> Result<bool, CompilerError> {
+        self.insert_for(&Controlled(budget), id)
+    }
+
+    pub(in crate::check) fn insert_for<M: Materializer>(
+        &mut self,
+        meter: &M,
+        id: EffectId,
+    ) -> Result<bool, M::Error> {
+        let index = match self.position(meter, id)? {
+            Ok(_) => {
+                meter.poll()?;
+                return Ok(false);
+            }
+            Err(index) => index,
+        };
+        meter.work(1)?;
+        meter.nodes(1)?;
+        meter.grow(&mut self.items, &mut self.capacity, 1)?;
+        meter.work(self.items.len() - index)?;
+        meter.poll()?;
+        self.items.insert(index, id);
+        Ok(true)
+    }
+
+    pub(super) fn append_ordered<M: Materializer>(
+        &mut self,
+        meter: &M,
+        id: EffectId,
+    ) -> Result<(), M::Error> {
+        meter.work(1)?;
+        meter.nodes(1)?;
+        meter.grow(&mut self.items, &mut self.capacity, 1)?;
+        self.items.push(id);
+        Ok(())
+    }
+
+    pub fn contains(&self, id: EffectId) -> bool {
+        ordinary(self.contains_for(&Ordinary, id))
+    }
+
+    pub(crate) fn contains_in(
+        &self,
+        budget: &dyn Budget,
+        id: EffectId,
+    ) -> Result<bool, CompilerError> {
+        self.contains_for(&Controlled(budget), id)
+    }
+
+    fn contains_for<M: Materializer>(&self, meter: &M, id: EffectId) -> Result<bool, M::Error> {
+        let found = self.position(meter, id)?.is_ok();
+        meter.poll()?;
+        Ok(found)
+    }
+
+    fn position<M: Materializer>(
+        &self,
+        meter: &M,
+        id: EffectId,
+    ) -> Result<Result<usize, usize>, M::Error> {
+        let mut low = 0;
+        let mut high = self.items.len();
+        while low < high {
+            meter.work(2)?;
+            let middle = low + (high - low) / 2;
+            match self.items[middle].cmp(&id) {
+                Ordering::Less => low = middle + 1,
+                Ordering::Equal => return Ok(Ok(middle)),
+                Ordering::Greater => high = middle,
+            }
+        }
+        Ok(Err(low))
+    }
+
+    pub fn extend(&mut self, other: &Self) -> bool {
+        ordinary(self.extend_for(&Ordinary, other))
+    }
+
+    pub(crate) fn extend_in(
+        &mut self,
+        budget: &dyn Budget,
+        other: &Self,
+    ) -> Result<bool, CompilerError> {
+        self.extend_for(&Controlled(budget), other)
+    }
+
+    pub(in crate::check) fn extend_for<M: Materializer>(
+        &mut self,
+        meter: &M,
+        other: &Self,
+    ) -> Result<bool, M::Error> {
+        let mut count = 0;
+        union(meter, &self.items, &other.items, |_| {
+            count = meter.add(count, 1)?;
+            Ok(())
+        })?;
+        meter.work(1)?;
+        if count == self.items.len() {
+            meter.poll()?;
+            return Ok(false);
+        }
+        let mut next = Self::new_for(meter)?;
+        meter.grow(&mut next.items, &mut next.capacity, count)?;
+        union(meter, &self.items, &other.items, |id| {
+            meter.work(1)?;
+            meter.nodes(1)?;
+            next.items.push(*id);
+            Ok(())
+        })?;
+        self.prepare_drop(meter)?;
+        meter.work(1)?;
+        meter.poll()?;
+        *self = next;
+        Ok(true)
+    }
+
+    pub(crate) fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        self.copy_for(&Controlled(budget))
+    }
+
+    pub(in crate::check) fn copy_for<M: Materializer>(&self, meter: &M) -> Result<Self, M::Error> {
+        let mut output = Self::new_for(meter)?;
+        meter.grow(&mut output.items, &mut output.capacity, self.items.len())?;
+        for index in 0..self.items.len() {
+            meter.work(1)?;
+            meter.nodes(1)?;
+            output.items.push(self.items[index]);
+        }
+        meter.poll()?;
+        Ok(output)
+    }
+
+    pub(crate) fn equal_in(
+        &self,
+        budget: &dyn Budget,
+        other: &Self,
+    ) -> Result<bool, CompilerError> {
+        self.equal_for(&Controlled(budget), other)
+    }
+
+    pub(in crate::check) fn equal_for<M: Materializer>(
+        &self,
+        meter: &M,
+        other: &Self,
+    ) -> Result<bool, M::Error> {
+        meter.work(1)?;
+        if self.items.len() != other.items.len() {
+            meter.poll()?;
+            return Ok(false);
+        }
+        for index in 0..self.items.len() {
+            meter.work(2)?;
+            if self.items[index] != other.items[index] {
+                meter.poll()?;
+                return Ok(false);
+            }
+        }
+        meter.poll()?;
+        Ok(true)
+    }
+
+    pub(in crate::check) fn retirement_work_for<M: Materializer>(
+        &self,
+        meter: &M,
+    ) -> Result<usize, M::Error> {
+        meter.work(2)?;
+        meter.work(self.items.len())?;
+        meter.add(2, self.items.len())
+    }
+
+    pub(in crate::check) fn prepare_drop<M: Materializer>(
+        &self,
+        meter: &M,
+    ) -> Result<(), M::Error> {
+        meter.work(self.retirement_work_for(meter)?)
+    }
+}
+
+fn union<M: Materializer>(
+    meter: &M,
+    left: &[EffectId],
+    right: &[EffectId],
+    mut emit: impl FnMut(&EffectId) -> Result<(), M::Error>,
+) -> Result<(), M::Error> {
+    let (mut first, mut second) = (0, 0);
+    while first < left.len() && second < right.len() {
+        meter.work(3)?;
+        match left[first].cmp(&right[second]) {
+            Ordering::Less => {
+                emit(&left[first])?;
+                first += 1;
+            }
+            Ordering::Equal => {
+                emit(&left[first])?;
+                first += 1;
+                second += 1;
+            }
+            Ordering::Greater => {
+                emit(&right[second])?;
+                second += 1;
+            }
+        }
+    }
+    for value in &left[first..] {
+        meter.work(1)?;
+        emit(value)?;
+    }
+    for value in &right[second..] {
+        meter.work(1)?;
+        emit(value)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

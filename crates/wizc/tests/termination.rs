@@ -18,17 +18,16 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 }
 
 fn checked(source: &str) -> (Vec<ModuleData>, wizc::check::Checked) {
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )]);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
     assert!(
         modules[0].syntax_diagnostics().is_empty(),
         "{:?}",
         modules[0].syntax_diagnostics()
     );
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         !checked.has_errors(),
         "{:?}",

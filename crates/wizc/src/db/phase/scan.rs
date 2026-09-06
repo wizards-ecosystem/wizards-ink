@@ -1,0 +1,143 @@
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
+
+pub(crate) fn character(
+    meter: &(impl Budget + ?Sized),
+    text: &str,
+    offset: usize,
+) -> Result<Option<char>, CompilerError> {
+    if offset == text.len() {
+        meter.poll()?;
+        return Ok(None);
+    }
+    meter.work(1)?;
+    let first = text.as_bytes()[offset];
+    let width = if first < 0x80 {
+        1
+    } else {
+        first.leading_ones() as usize
+    };
+    meter.work((width - 1) as u64)?;
+    Ok(text[offset..offset + width].chars().next())
+}
+
+pub(crate) fn nth(
+    meter: &(impl Budget + ?Sized),
+    text: &str,
+    index: usize,
+) -> Result<Option<char>, CompilerError> {
+    let mut offset = 0;
+    for at in 0..=index {
+        let Some(c) = character(meter, text, offset)? else {
+            return Ok(None);
+        };
+        if at == index {
+            return Ok(Some(c));
+        }
+        offset += c.len_utf8();
+    }
+    unreachable!()
+}
+
+pub(crate) fn starts_with(
+    meter: &(impl Budget + ?Sized),
+    text: &str,
+    prefix: &str,
+) -> Result<bool, CompilerError> {
+    meter.poll()?;
+    if text.len() < prefix.len() {
+        return Ok(false);
+    }
+    for index in 0..prefix.len() {
+        meter.work(2)?;
+        if text.as_bytes()[index] != prefix.as_bytes()[index] {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(crate) fn indentation(
+    meter: &(impl Budget + ?Sized),
+    text: &str,
+) -> Result<usize, CompilerError> {
+    let mut offset = 0;
+    while let Some(c) = character(meter, text, offset)? {
+        if !matches!(c, ' ' | '\t') {
+            break;
+        }
+        offset += c.len_utf8();
+    }
+    Ok(offset)
+}
+
+pub(crate) fn line_start(
+    meter: &(impl Budget + ?Sized),
+    source: &str,
+    mut at: usize,
+) -> Result<usize, CompilerError> {
+    while at != 0 {
+        meter.work(1)?;
+        if matches!(source.as_bytes()[at - 1], b'\n' | b'\r') {
+            return Ok(at);
+        }
+        at -= 1;
+    }
+    Ok(0)
+}
+
+pub(crate) fn line_end(
+    meter: &(impl Budget + ?Sized),
+    source: &str,
+    mut at: usize,
+) -> Result<usize, CompilerError> {
+    while at != source.len() {
+        meter.work(1)?;
+        if matches!(source.as_bytes()[at], b'\n' | b'\r') {
+            return Ok(at);
+        }
+        at += 1;
+    }
+    Ok(at)
+}
+
+pub(crate) fn trim<'s>(
+    meter: &(impl Budget + ?Sized),
+    text: &'s str,
+) -> Result<&'s str, CompilerError> {
+    let mut start = 0;
+    while let Some(c) = character(meter, text, start)? {
+        if !c.is_whitespace() {
+            break;
+        }
+        start += c.len_utf8();
+    }
+    trim_end(meter, &text[start..])
+}
+
+pub(crate) fn trim_end<'s>(
+    meter: &(impl Budget + ?Sized),
+    text: &'s str,
+) -> Result<&'s str, CompilerError> {
+    meter.poll()?;
+    let mut end = text.len();
+    while end > 0 {
+        let mut offset = end;
+        loop {
+            offset -= 1;
+            meter.work(1)?;
+            if text.as_bytes()[offset] & 0xc0 != 0x80 {
+                break;
+            }
+        }
+        let c = text[offset..end]
+            .chars()
+            .next()
+            .expect("complete UTF-8 scalar");
+        if !c.is_whitespace() {
+            break;
+        }
+        end = offset;
+    }
+    Ok(&text[..end])
+}

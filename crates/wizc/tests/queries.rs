@@ -7,12 +7,8 @@ use wizc::api::Session;
 use wizc::project;
 
 fn session(source: &str) -> Session {
-    let modules = vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )];
-    Session::from_modules(modules, 0)
+    let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
+    Session::from_modules(modules, 0).unwrap()
 }
 
 /// The byte offset of the `n`th occurrence of a needle.
@@ -31,7 +27,9 @@ fn members_after(
     needle: &str,
     n: usize,
 ) -> Vec<wizc::api::Symbol> {
-    session.members(file, nth(source, needle, n) + needle.len() as u32)
+    session
+        .members(file, nth(source, needle, n) + needle.len() as u32)
+        .unwrap()
 }
 
 fn run_both(session: &Session) -> String {
@@ -288,7 +286,7 @@ fn nowhere_is_not_the_same_answer_as_nothing() {
 fn formatting_a_file_that_is_not_open_is_not_a_diagnostic() {
     let session = session(PROGRAM);
     assert!(
-        session.format("nowhere.wzi").is_none(),
+        session.format("nowhere.wzi").unwrap().is_none(),
         "a client error is not a squiggle at byte zero"
     );
 }
@@ -341,13 +339,16 @@ fn sarif_carries_the_change_a_fix_would_make() {
 
 #[test]
 fn sarif_turns_a_path_into_a_uri() {
-    let modules = vec![project::analyze_source(
-        "abs",
-        r"C:\scratch\a b\main.wzi",
-        include_str!("fixtures/embedded/programs/queries/sarif_turns_a_path_into_a_uri-01.wzi")
-            .to_string(),
-    )];
-    let session = Session::from_modules(modules, 0);
+    let modules = vec![
+        project::analyze_source(
+            "abs",
+            r"C:\scratch\a b\main.wzi",
+            include_str!("fixtures/embedded/programs/queries/sarif_turns_a_path_into_a_uri-01.wzi")
+                .to_string(),
+        )
+        .unwrap(),
+    ];
+    let session = Session::from_modules(modules, 0).unwrap();
     let sources: Vec<(String, String)> = session
         .modules
         .iter()
@@ -389,6 +390,7 @@ fn a_dot_offers_what_can_follow_it() {
     let after = nth(source, "{p.shift", 0) + 3;
     let names: Vec<String> = session
         .members("main.wzi", after)
+        .unwrap()
         .into_iter()
         .map(|s| s.name)
         .collect();
@@ -403,6 +405,7 @@ fn a_dot_offers_what_can_follow_it() {
     let after = nth(source, "{xs.len", 0) + 4;
     let names: Vec<String> = session
         .members("main.wzi", after)
+        .unwrap()
         .into_iter()
         .map(|s| s.name)
         .collect();
@@ -423,6 +426,7 @@ fn away_from_a_dot_there_are_no_members() {
     assert!(
         session
             .members("main.wzi", nth(PROGRAM, "let x = 1", 0))
+            .unwrap()
             .is_empty(),
         "which is what tells completion to offer everything instead"
     );
@@ -442,6 +446,7 @@ fn a_dot_offers_the_overload_that_takes_this_receiver() {
     let found = |needle: &str| -> Vec<(String, Option<String>)> {
         session
             .members("main.wzi", nth(SHAPES, needle, 0) + needle.len() as u32)
+            .unwrap()
             .into_iter()
             .filter(|s| s.name == "describe")
             .map(|s| (s.name, s.ty))
@@ -475,6 +480,7 @@ fn a_dot_offers_nothing_when_no_overload_takes_the_receiver() {
     let session = session(source);
     let names: Vec<String> = session
         .members("main.wzi", nth(source, "{n}", 0) + 2)
+        .unwrap()
         .into_iter()
         .map(|s| s.name)
         .collect();
@@ -512,7 +518,7 @@ fn a_column_inside_a_character_is_no_position() {
     );
     let session = session(source);
     assert!(session.at("main.wzi", 4).is_none());
-    assert!(session.members("main.wzi", 4).is_empty());
+    assert!(session.members("main.wzi", 4).unwrap().is_empty());
 }
 
 /// A dot offers what a call here could reach, and nothing else.
@@ -526,17 +532,18 @@ fn a_dot_does_not_offer_another_modules_function() {
         "other",
         "other.wzi",
         include_str!("fixtures/embedded/programs/queries/a_dot_does_not_offer_another_modules_function-01.wzi").to_string(),
-    );
+    ).unwrap();
     let main = project::analyze_source(
         "main",
         "main.wzi",
         include_str!("fixtures/embedded/programs/queries/a_dot_does_not_offer_another_modules_function-02.wzi").to_string(),
-    );
-    let session = Session::from_modules(vec![main, other], 0);
+    ).unwrap();
+    let session = Session::from_modules(vec![main, other], 0).unwrap();
     let source = &session.modules[0].source.clone();
     let at = source.find("{t.n}").expect("the interpolation") as u32 + 3;
     let names: Vec<String> = session
         .members("main.wzi", at)
+        .unwrap()
         .into_iter()
         .map(|s| s.name)
         .collect();
@@ -716,9 +723,9 @@ fn members_follow_home_module_shadowing_and_prelude_precedence() {
     let model_source = include_str!(
         "fixtures/embedded/programs/queries/members_follow_home_module_shadowing_and_prelude_precedence-02.wzi"
     );
-    let main = project::analyze_source("main", "main.wzi", main_source.to_string());
-    let model = project::analyze_source("model", "model.wzi", model_source.to_string());
-    let session = Session::from_modules(vec![main, model], 0);
+    let main = project::analyze_source("main", "main.wzi", main_source.to_string()).unwrap();
+    let model = project::analyze_source("model", "model.wzi", model_source.to_string()).unwrap();
+    let session = Session::from_modules(vec![main, model], 0).unwrap();
     assert!(
         session.diagnostics().is_empty(),
         "{:?}",
@@ -749,11 +756,12 @@ fn receiver_home_functions_stay_out_of_bare_prelude_overloads() {
     );
     let session = Session::from_modules(
         vec![
-            project::analyze_source("main", "main.wzi", main_source.to_string()),
-            project::analyze_source("shapes", "shapes.wzi", shapes_source.to_string()),
+            project::analyze_source("main", "main.wzi", main_source.to_string()).unwrap(),
+            project::analyze_source("shapes", "shapes.wzi", shapes_source.to_string()).unwrap(),
         ],
         0,
-    );
+    )
+    .unwrap();
     let codes: Vec<_> = session
         .diagnostics()
         .iter()
@@ -794,9 +802,9 @@ fn struct_constructor_values_support_ufcs() {
     let types_source = include_str!(
         "fixtures/embedded/programs/queries/struct_constructor_values_support_ufcs-02.wzi"
     );
-    let main = project::analyze_source("main", "main.wzi", main_source.to_string());
-    let types = project::analyze_source("types", "types.wzi", types_source.to_string());
-    let session = Session::from_modules(vec![main, types], 0);
+    let main = project::analyze_source("main", "main.wzi", main_source.to_string()).unwrap();
+    let types = project::analyze_source("types", "types.wzi", types_source.to_string()).unwrap();
+    let session = Session::from_modules(vec![main, types], 0).unwrap();
     assert!(
         session.diagnostics().is_empty(),
         "{:?}",
@@ -976,13 +984,10 @@ fn receiver_bounds_filter_member_candidates_without_changing_diagnostics_or_shad
     let shadow_source =
         include_str!("fixtures/embedded/programs/queries/receiver_bound_shadowing-01.wzi");
     let shadow_session = Session::from_modules(
-        vec![project::analyze_source(
-            "main",
-            "main.wzi",
-            shadow_source.to_string(),
-        )],
+        vec![project::analyze_source("main", "main.wzi", shadow_source.to_string()).unwrap()],
         0,
-    );
+    )
+    .unwrap();
     let shadow_codes: Vec<_> = shadow_session
         .diagnostics()
         .iter()
@@ -1199,6 +1204,7 @@ fn members_recover_every_expression_shape_at_a_true_trailing_operator() {
     assert!(
         completed
             .member_context("main.wzi", completed_offset)
+            .unwrap()
             .is_none()
     );
 
@@ -1208,11 +1214,17 @@ fn members_recover_every_expression_shape_at_a_true_trailing_operator() {
     let after_comment = nth(&comment_source, comment_access, 0) + comment_access.len() as u32;
     let continued = comment
         .member_context("main.wzi", after_comment)
+        .unwrap()
         .expect("the newline returns to code after the trailing operator");
     assert!(continued.iter().any(|symbol| symbol.name == "items"));
     let inside_comment =
         nth(&comment_source, "member continuation", 0) + "member continuation".len() as u32;
-    assert!(comment.member_context("main.wzi", inside_comment).is_none());
+    assert!(
+        comment
+            .member_context("main.wzi", inside_comment)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -1252,9 +1264,9 @@ fn enum_qualifiers_offer_their_variants() {
     let types_source = include_str!(
         "fixtures/embedded/programs/queries/enum_qualifiers_offer_their_variants-02.wzi"
     );
-    let main = project::analyze_source("main", "main.wzi", main_source.to_string());
-    let types = project::analyze_source("types", "types.wzi", types_source.to_string());
-    let session = Session::from_modules(vec![main, types], 0);
+    let main = project::analyze_source("main", "main.wzi", main_source.to_string()).unwrap();
+    let types = project::analyze_source("types", "types.wzi", types_source.to_string()).unwrap();
+    let session = Session::from_modules(vec![main, types], 0).unwrap();
     assert!(
         session.diagnostics().is_empty(),
         "{:?}",
@@ -1302,9 +1314,9 @@ fn service_members_preserve_lsp_receiver_contexts() {
     let types_source = include_str!(
         "fixtures/embedded/programs/lsp/completion_preserves_member_receiver_laws-02.wzi"
     );
-    let main = project::analyze_source("main", "main.wzi", source.to_string());
-    let types = project::analyze_source("types", "types.wzi", types_source.to_string());
-    let session = Session::from_modules(vec![main, types], 0);
+    let main = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
+    let types = project::analyze_source("types", "types.wzi", types_source.to_string()).unwrap();
+    let session = Session::from_modules(vec![main, types], 0).unwrap();
 
     let marker: Vec<_> = members_after(&session, "main.wzi", source, "= Marker.", 0)
         .into_iter()
@@ -1342,7 +1354,7 @@ fn service_members_preserve_lsp_receiver_contexts() {
 
     let offset = nth(source, "hetero.", 0) + "hetero.".len() as u32;
     assert!(matches!(
-        session.member_context("main.wzi", offset),
+        session.member_context("main.wzi", offset).unwrap(),
         Some(members) if members.is_empty()
     ));
 
@@ -1400,12 +1412,13 @@ fn qualified_modules_export_only_types_they_declare() {
         include_str!("fixtures/embedded/projects/queries/module_type_exports/origin.wzi");
     let session = Session::from_modules(
         vec![
-            project::analyze_source("main", "main.wzi", main_source.to_string()),
-            project::analyze_source("bridge", "bridge.wzi", bridge_source.to_string()),
-            project::analyze_source("origin", "origin.wzi", origin_source.to_string()),
+            project::analyze_source("main", "main.wzi", main_source.to_string()).unwrap(),
+            project::analyze_source("bridge", "bridge.wzi", bridge_source.to_string()).unwrap(),
+            project::analyze_source("origin", "origin.wzi", origin_source.to_string()).unwrap(),
         ],
         0,
-    );
+    )
+    .unwrap();
     let codes: Vec<_> = session
         .diagnostics()
         .iter()

@@ -111,17 +111,16 @@ fn portable_guest_depth_executes_the_lawful_countdown() {
     .expect("portable depth profile");
     assert_eq!(ExecutionProfile::default(), explicit);
     assert_eq!(ExecutionOptions::default().max_call_depth, PORTABLE_DEPTH);
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        SOURCE.to_owned(),
-    )]);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", SOURCE.to_owned()).unwrap(),
+    ])
+    .unwrap();
     assert!(
         modules
             .iter()
             .all(|module| module.syntax_diagnostics().is_empty())
     );
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked
             .module_tables()

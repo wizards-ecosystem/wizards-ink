@@ -5,12 +5,11 @@ fn defaults_and_named_arguments_keep_source_acquisition_order() {
     let source = include_str!(
         "../../../../tests/fixtures/embedded/programs/guest_depth_calls/metadata-defaults-01.wzi"
     );
-    let modules = crate::project::with_prelude(vec![crate::project::analyze_source(
-        "main",
-        "main.wzi",
-        source.into(),
-    )]);
-    let checked = crate::project::check_modules(&modules, 0);
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
     let tables = &checked.module_tables()[0];
     let (expr, target) = tables
@@ -97,12 +96,11 @@ fn inout_arguments_stay_in_their_source_places_until_call() {
     let source = include_str!(
         "../../../../tests/fixtures/embedded/programs/guest_depth_tree/transferred-01.wzi"
     );
-    let modules = crate::project::with_prelude(vec![crate::project::analyze_source(
-        "main",
-        "main.wzi",
-        source.into(),
-    )]);
-    let checked = crate::project::check_modules(&modules, 0);
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
     let program = compile(&checked, &units).unwrap();

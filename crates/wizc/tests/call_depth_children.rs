@@ -85,17 +85,16 @@ fn failures(failure: &Panic, program: &Program) {
 
 #[test]
 fn child_depth_failure_keeps_waiting_cleanup_failure_and_replays_after_quiescence() {
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        SOURCE.to_owned(),
-    )]);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", SOURCE.to_owned()).unwrap(),
+    ])
+    .unwrap();
     assert!(
         modules
             .iter()
             .all(|module| module.syntax_diagnostics().is_empty())
     );
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
     let program = wizc::vm::compile(&checked, &units).expect("checked child cleanup fixture");

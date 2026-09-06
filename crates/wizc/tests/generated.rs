@@ -92,11 +92,10 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 }
 
 fn modules(source: &str) -> Vec<ModuleData> {
-    project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )])
+    project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap()
 }
 
 fn units(modules: &[ModuleData]) -> Vec<interp::ModuleUnit<'_>> {
@@ -112,20 +111,22 @@ fn judge(source: &str) -> Verdict {
             Ok(twice) if twice != once => {
                 return Verdict::FormatterBug("formatting is not idempotent".to_string());
             }
-            Err(found) => {
+            Err(fmt::FormatError::Diagnostics(found)) => {
                 return Verdict::FormatterBug(format!(
                     "the formatter's own output does not format: {:?}",
                     found.iter().map(|d| d.code).collect::<Vec<_>>()
                 ));
             }
+            Err(fmt::FormatError::Compiler(error)) => panic!("compiler control failure: {error}"),
             _ => {}
         },
-        Err(found) => {
+        Err(fmt::FormatError::Diagnostics(found)) => {
             // A file that does not parse is rejected, not a formatter bug.
             if found.iter().any(|d| d.code == "fmt-unstable") {
                 return Verdict::FormatterBug("`wzi fmt` refused this file".to_string());
             }
         }
+        Err(fmt::FormatError::Compiler(error)) => panic!("compiler control failure: {error}"),
     }
 
     let source = source.to_string();
@@ -140,7 +141,7 @@ fn judge(source: &str) -> Verdict {
                     .map(|d| d.code.to_string()),
             );
         }
-        let checked = project::check_modules(&modules, 0);
+        let checked = project::check_modules(&modules, 0).unwrap();
         for tables in checked.module_tables() {
             codes.extend(tables.diagnostics.iter().map(|d| d.code.to_string()));
         }

@@ -52,12 +52,11 @@ fn main() -> Result<(), String> {
         .map(PathBuf::from)
         .ok_or_else(|| "usage: memory_bench <program.wzi>".to_string())?;
     let source = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
-    let modules = vec![project::analyze_source(
-        "main",
-        &path.to_string_lossy(),
-        source,
-    )];
-    let session = Session::from_modules(modules, 0);
+    let modules = vec![
+        project::analyze_source("main", &path.to_string_lossy(), source)
+            .map_err(|error| error.to_string())?,
+    ];
+    let session = Session::from_modules(modules, 0).map_err(|error| error.to_string())?;
     let diagnostics = session.diagnostics();
     if !diagnostics.is_empty() {
         return Err(format!("benchmark does not check: {diagnostics:?}"));

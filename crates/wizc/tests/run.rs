@@ -9,10 +9,11 @@ fn analyze(sources: &[(&str, &str)]) -> Vec<ModuleData> {
         sources
             .iter()
             .map(|(name, source)| {
-                project::analyze_source(name, &format!("{name}.wzi"), source.to_string())
+                project::analyze_source(name, &format!("{name}.wzi"), source.to_string()).unwrap()
             })
             .collect(),
     )
+    .unwrap()
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
@@ -27,7 +28,7 @@ fn run_on_vm(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(), S
             .map(|(n, s)| (n.as_str(), s.as_str()))
             .collect();
         let modules = analyze(&refs);
-        let checked = project::check_modules(&modules, 0);
+        let checked = project::check_modules(&modules, 0).unwrap();
         let units = units(&modules);
         let mut out = Vec::new();
         let result = vm::run_main(
@@ -54,7 +55,7 @@ fn run_modules(sources: Vec<(String, String)>, args: Vec<String>) -> (Result<(),
             let diags = m.syntax_diagnostics();
             assert!(diags.is_empty(), "{}: {:?}", m.name, diags);
         }
-        let checked = project::check_modules(&modules, 0);
+        let checked = project::check_modules(&modules, 0).unwrap();
         for (m, t) in modules.iter().zip(checked.module_tables()) {
             assert!(t.diagnostics.is_empty(), "{}: {:?}", m.name, t.diagnostics);
         }
@@ -165,7 +166,7 @@ fn corpus_test_blocks(version: &str) -> usize {
         let source = std::fs::read_to_string(&path).expect("readable example");
         let outcome = std::thread::spawn(move || {
             let modules = analyze(&[(&stem, &source)]);
-            let checked = project::check_modules(&modules, 0);
+            let checked = project::check_modules(&modules, 0).unwrap();
             let units = units(&modules);
             let walked = interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None)
                 .expect("program is executable");

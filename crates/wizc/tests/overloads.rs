@@ -9,12 +9,8 @@ use wizc::api::Session;
 use wizc::project;
 
 fn session(source: &str) -> Session {
-    let modules = vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )];
-    Session::from_modules(modules, 0)
+    let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
+    Session::from_modules(modules, 0).unwrap()
 }
 
 /// Runs a checked session on the VM and returns what it printed.
@@ -188,7 +184,7 @@ fn a_reserved_word_says_what_it_is_reserved_for() {
             ),
             word = word
         );
-        let module = project::analyze_source("main", "main.wzi", source);
+        let module = project::analyze_source("main", "main.wzi", source).unwrap();
         let found = module.syntax_diagnostics();
         let first = found.first().unwrap_or_else(|| panic!("{word}: clean"));
         assert_eq!(first.code, "reserved-word", "{word}");
@@ -205,10 +201,10 @@ fn program(sources: &[(&str, &str)]) -> Session {
     let modules = sources
         .iter()
         .map(|(name, source)| {
-            project::analyze_source(name, &format!("{name}.wzi"), source.to_string())
+            project::analyze_source(name, &format!("{name}.wzi"), source.to_string()).unwrap()
         })
         .collect();
-    Session::from_modules(modules, 0)
+    Session::from_modules(modules, 0).unwrap()
 }
 
 /// A function written beside its type is callable on that type from anywhere

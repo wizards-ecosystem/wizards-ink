@@ -1,36 +1,144 @@
 use super::*;
+use std::convert::Infallible;
+
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{Budget, reserve_vec};
+
+trait Sink {
+    type Error;
+    fn inspect(&mut self) -> Result<(), Self::Error>;
+    fn push(&mut self, expr: ExprId) -> Result<(), Self::Error>;
+}
+
+impl Sink for Vec<ExprId> {
+    type Error = Infallible;
+    fn inspect(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn push(&mut self, expr: ExprId) -> Result<(), Self::Error> {
+        Vec::push(self, expr);
+        Ok(())
+    }
+}
+
+struct Controlled<'a> {
+    budget: &'a dyn Budget,
+    values: Vec<ExprId>,
+    capacity: u64,
+}
+
+impl Sink for Controlled<'_> {
+    type Error = CompilerError;
+    fn inspect(&mut self) -> Result<(), Self::Error> {
+        self.budget.work(1)
+    }
+    fn push(&mut self, expr: ExprId) -> Result<(), Self::Error> {
+        self.budget.work(1)?;
+        self.budget.nodes(1)?;
+        let required = self
+            .values
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.budget.overflow_error())?;
+        reserve_vec(self.budget, &mut self.values, &mut self.capacity, required)?;
+        self.values.push(expr);
+        Ok(())
+    }
+}
+
+fn ordinary(result: Result<(), Infallible>) {
+    match result {
+        Ok(()) => (),
+        Err(error) => match error {},
+    }
+}
 
 impl Stmt {
-    pub(crate) fn expression_children(&self) -> Vec<ExprId> {
-        use super::{LoopKind as L, StmtKind as S};
+    pub(crate) fn expression_children_in(
+        &self,
+        budget: &dyn Budget,
+    ) -> Result<Vec<ExprId>, CompilerError> {
+        let mut sink = Controlled {
+            budget,
+            values: Vec::new(),
+            capacity: 0,
+        };
+        self.children(&mut sink)?;
+        budget.poll()?;
+        Ok(sink.values)
+    }
+
+    fn children<S: Sink>(&self, sink: &mut S) -> Result<(), S::Error> {
+        use super::{LoopKind as L, StmtKind as T};
+        sink.inspect()?;
         match &self.kind {
-            S::Expr(expr) | S::Let { value: expr, .. } => vec![*expr],
-            S::Assert { cond, message } => std::iter::once(*cond).chain(*message).collect(),
-            S::Assign { target, value, .. } => vec![*target, *value],
-            S::Loop(loop_) => match loop_ {
-                L::Iter { iterable, body, .. } => vec![*iterable, *body],
-                L::While { condition, body } => vec![*condition, *body],
-                L::Infinite { body } => vec![*body],
+            T::Expr(expr) | T::Let { value: expr, .. } => sink.push(*expr)?,
+            T::Assert { cond, message } => {
+                sink.push(*cond)?;
+                if let Some(message) = message {
+                    sink.push(*message)?;
+                }
+            }
+            T::Assign { target, value, .. } => {
+                sink.push(*target)?;
+                sink.push(*value)?;
+            }
+            T::Loop(loop_) => match loop_ {
+                L::Iter { iterable, body, .. } => {
+                    sink.push(*iterable)?;
+                    sink.push(*body)?;
+                }
+                L::While { condition, body } => {
+                    sink.push(*condition)?;
+                    sink.push(*body)?;
+                }
+                L::Infinite { body } => sink.push(*body)?,
             },
         }
+        Ok(())
     }
 }
 
 impl Module {
     pub(crate) fn expression_children(&self, expr: ExprId) -> Vec<ExprId> {
+        let mut values = Vec::new();
+        ordinary(self.children(expr, &mut values));
+        values
+    }
+
+    pub(crate) fn expression_children_in(
+        &self,
+        budget: &dyn Budget,
+        expr: ExprId,
+    ) -> Result<Vec<ExprId>, CompilerError> {
+        let mut sink = Controlled {
+            budget,
+            values: Vec::new(),
+            capacity: 0,
+        };
+        self.children(expr, &mut sink)?;
+        budget.poll()?;
+        Ok(sink.values)
+    }
+
+    fn children<S: Sink>(&self, expr: ExprId, sink: &mut S) -> Result<(), S::Error> {
+        sink.inspect()?;
         match &self.expr(expr).kind {
             ExprKind::Field { base, .. }
             | ExprKind::Unary { operand: base, .. }
             | ExprKind::Closure { body: base, .. }
             | ExprKind::Scope { body: base, .. }
             | ExprKind::Try(base)
-            | ExprKind::Spawn(base) => vec![*base],
+            | ExprKind::Spawn(base) => sink.push(*base)?,
             ExprKind::MethodCall { base, args, .. }
             | ExprKind::Call {
                 callee: base, args, ..
-            } => std::iter::once(*base)
-                .chain(args.iter().map(|arg| arg.value))
-                .collect(),
+            } => {
+                sink.push(*base)?;
+                for arg in args {
+                    sink.push(arg.value)?;
+                }
+            }
             ExprKind::Index {
                 base: lhs,
                 index: rhs,
@@ -40,40 +148,63 @@ impl Module {
                 end: rhs,
                 ..
             }
-            | ExprKind::Binary { lhs, rhs, .. } => vec![*lhs, *rhs],
+            | ExprKind::Binary { lhs, rhs, .. } => {
+                sink.push(*lhs)?;
+                sink.push(*rhs)?;
+            }
             ExprKind::If {
                 cond,
                 then_branch,
                 else_branch,
-            } => [*cond, *then_branch]
-                .into_iter()
-                .chain(*else_branch)
-                .collect(),
-            ExprKind::Match { scrutinee, arms } => std::iter::once(*scrutinee)
-                .chain(
-                    arms.iter()
-                        .flat_map(|arm| arm.guard.into_iter().chain(std::iter::once(arm.body))),
-                )
-                .collect(),
-            ExprKind::Block(block) => block
-                .stmts
-                .iter()
-                .flat_map(Stmt::expression_children)
-                .chain(block.tail)
-                .collect(),
-            ExprKind::Str(parts) => parts
-                .iter()
-                .filter_map(|part| match part {
-                    StrPart::Hole { expr, .. } => Some(*expr),
-                    StrPart::Text(_) => None,
-                })
-                .collect(),
-            ExprKind::List(items) | ExprKind::Tuple(items) => items.clone(),
-            ExprKind::MapLit(entries) => entries
-                .iter()
-                .flat_map(|(key, value)| [*key, *value])
-                .collect(),
-            ExprKind::Return(value) => value.iter().copied().collect(),
+            } => {
+                sink.push(*cond)?;
+                sink.push(*then_branch)?;
+                if let Some(branch) = else_branch {
+                    sink.push(*branch)?;
+                }
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                sink.push(*scrutinee)?;
+                for arm in arms {
+                    sink.inspect()?;
+                    if let Some(guard) = arm.guard {
+                        sink.push(guard)?;
+                    }
+                    sink.push(arm.body)?;
+                }
+            }
+            ExprKind::Block(block) => {
+                for stmt in &block.stmts {
+                    stmt.children(sink)?;
+                }
+                if let Some(tail) = block.tail {
+                    sink.push(tail)?;
+                }
+            }
+            ExprKind::Str(parts) => {
+                for part in parts {
+                    sink.inspect()?;
+                    if let StrPart::Hole { expr, .. } = part {
+                        sink.push(*expr)?;
+                    }
+                }
+            }
+            ExprKind::List(items) | ExprKind::Tuple(items) => {
+                for item in items {
+                    sink.push(*item)?;
+                }
+            }
+            ExprKind::MapLit(entries) => {
+                for (key, value) in entries {
+                    sink.push(*key)?;
+                    sink.push(*value)?;
+                }
+            }
+            ExprKind::Return(value) => {
+                if let Some(value) = value {
+                    sink.push(*value)?;
+                }
+            }
             ExprKind::Missing
             | ExprKind::Hole
             | ExprKind::Break
@@ -81,7 +212,8 @@ impl Module {
             | ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
-            | ExprKind::Name(_) => Vec::new(),
+            | ExprKind::Name(_) => (),
         }
+        Ok(())
     }
 }

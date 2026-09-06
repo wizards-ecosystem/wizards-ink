@@ -17,7 +17,7 @@ fn project_with(root: &Path, name: &str, mut at: impl FnMut(Point)) -> Result<()
     let mut scaffold = match Scaffold::claim(root) {
         Ok(scaffold) => scaffold,
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            return Err(Failure {
+            return Err(Failure::Message {
                 code: "already-exists",
                 message: format!("`{name}` already exists"),
             });
@@ -82,7 +82,7 @@ fn failure(name: &str, error: std::io::Error, cleanup: Vec<String>) -> Failure {
             cleanup.join("; ")
         )
     };
-    Failure {
+    Failure::Message {
         code: "cannot-write",
         message: format!("could not scaffold {name}: {error}; {cleanup}"),
     }
@@ -352,7 +352,7 @@ mod tests {
             .iter()
             .find_map(|result| result.as_ref().err())
             .expect("one creator loses the exclusive claim");
-        assert_eq!(failure.code, "already-exists");
+        assert_eq!(failure.code(), "already-exists");
         assert_eq!(
             std::fs::read_to_string(root.join("wzi.toml")).expect("manifest"),
             "[package]\nname = \"race_project\"\nversion = \"0.1.0\"\n"
@@ -389,11 +389,11 @@ mod tests {
         })
         .expect_err("the occupied project member must fail");
 
-        assert_eq!(error.code, "cannot-write");
+        assert_eq!(error.code(), "cannot-write");
         assert!(
-            error.message.contains("cleanup retained"),
+            error.message().contains("cleanup retained"),
             "{}",
-            error.message
+            error.message()
         );
         assert_eq!(
             std::fs::read_to_string(&newcomer).expect("newcomer"),
@@ -428,11 +428,11 @@ mod tests {
         })
         .expect_err("a replaced root must fail");
 
-        assert_eq!(error.code, "cannot-write");
+        assert_eq!(error.code(), "cannot-write");
         assert!(
-            error.message.contains("changed identity"),
+            error.message().contains("changed identity"),
             "{}",
-            error.message
+            error.message()
         );
         assert_eq!(
             std::fs::read_to_string(&newcomer).expect("newcomer"),
@@ -469,11 +469,11 @@ mod tests {
         })
         .expect_err("a replaced source directory must fail");
 
-        assert_eq!(error.code, "cannot-write");
+        assert_eq!(error.code(), "cannot-write");
         assert!(
-            error.message.contains("changed identity"),
+            error.message().contains("changed identity"),
             "{}",
-            error.message
+            error.message()
         );
         assert_eq!(
             std::fs::read_to_string(&newcomer).expect("newcomer"),
@@ -508,11 +508,11 @@ mod tests {
         })
         .expect_err("a replaced project file must fail");
 
-        assert_eq!(error.code, "cannot-write");
+        assert_eq!(error.code(), "cannot-write");
         assert!(
-            error.message.contains("changed identity"),
+            error.message().contains("changed identity"),
             "{}",
-            error.message
+            error.message()
         );
         assert_eq!(
             std::fs::read_to_string(&manifest).expect("newcomer"),
@@ -545,7 +545,7 @@ mod tests {
         symlink(parent.join("missing-target"), &root).expect("dangling root link");
 
         let error = project(&root, "linked_project").expect_err("the root name is occupied");
-        assert_eq!(error.code, "already-exists");
+        assert_eq!(error.code(), "already-exists");
         assert!(
             std::fs::symlink_metadata(&root)
                 .expect("root link")
@@ -582,8 +582,12 @@ mod tests {
         })
         .expect_err("a linked source directory must fail");
 
-        assert_eq!(error.code, "cannot-write");
-        assert!(error.message.contains("changed kind"), "{}", error.message);
+        assert_eq!(error.code(), "cannot-write");
+        assert!(
+            error.message().contains("changed kind"),
+            "{}",
+            error.message()
+        );
         assert!(
             std::fs::symlink_metadata(&source)
                 .expect("source link")

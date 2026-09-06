@@ -7,14 +7,14 @@
 //! a file from making sense.
 
 use wizc::api::Session;
-use wizc::syntax::{lexer, parser};
+use wizc::syntax;
 use wizc::{check, lower, project};
 
 fn session(source: &str) -> Session {
     let source = source.to_string();
     std::thread::spawn(move || {
-        let modules = vec![project::analyze_source("main", "main.wzi", source)];
-        Session::from_modules(modules, 0)
+        let modules = vec![project::analyze_source("main", "main.wzi", source).unwrap()];
+        Session::from_modules(modules, 0).unwrap()
     })
     .join()
     .expect("the compiler thread finishes")
@@ -354,8 +354,8 @@ fn nesting_is_bounded_by_depth_not_by_one_axis_at_a_time() {
     assert!(text.len() > 100_000, "{} bytes", text.len());
 
     std::thread::spawn(move || {
-        let lexed = lexer::lex(&text);
-        let parsed = parser::parse(&text, &lexed);
+        let lexed = syntax::lex(&text).unwrap();
+        let parsed = syntax::parse(&text).unwrap();
         let codes: Vec<&str> = parsed.diagnostics.iter().map(|d| d.code).collect();
         assert!(
             codes.contains(&"nesting-limit"),
@@ -371,8 +371,8 @@ fn nesting_is_bounded_by_depth_not_by_one_axis_at_a_time() {
         assert!(codes.len() < 5, "{} diagnostics: {codes:?}", codes.len());
 
         // And every later pass survives the tree it produced.
-        let lowered = lower::lower(&text, &lexed, &parsed.tree);
-        let _ = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+        let lowered = lower::lower(&text).unwrap();
+        let _ = check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
         assert_eq!(parsed.tree.reconstruct(&lexed, &text), text);
     })
     .join()
@@ -391,10 +391,9 @@ fn a_statement_after_a_deep_one_is_still_read() {
             ),
             deep = deep
         );
-        let lexed = lexer::lex(&text);
-        let parsed = parser::parse(&text, &lexed);
-        let lowered = lower::lower(&text, &lexed, &parsed.tree);
-        let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+        let parsed = syntax::parse(&text).unwrap();
+        let lowered = lower::lower(&text).unwrap();
+        let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
         let codes: Vec<&str> = parsed
             .diagnostics
             .iter()
@@ -443,10 +442,9 @@ fn one_mistake_is_reported_once() {
             "type-arity",
         ),
     ] {
-        let lexed = lexer::lex(source);
-        let parsed = parser::parse(source, &lexed);
-        let lowered = lower::lower(source, &lexed, &parsed.tree);
-        let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+        let parsed = syntax::parse(source).unwrap();
+        let lowered = lower::lower(source).unwrap();
+        let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
         let codes: Vec<&str> = parsed
             .diagnostics
             .iter()
@@ -473,10 +471,8 @@ fn the_arguments_of_an_unknown_call_are_still_checked() {
     let source = include_str!(
         "fixtures/embedded/programs/resilience/the_arguments_of_an_unknown_call_are_still_checked-01.wzi"
     );
-    let lexed = lexer::lex(source);
-    let parsed = parser::parse(source, &lexed);
-    let lowered = lower::lower(source, &lexed, &parsed.tree);
-    let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    let lowered = lower::lower(source).unwrap();
+    let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
     let messages: Vec<&String> = checked
         .module_tables()
         .iter()
@@ -501,10 +497,9 @@ fn an_else_on_its_own_line_is_read_anyway() {
     let source = include_str!(
         "fixtures/embedded/syntax-errors/resilience/an_else_on_its_own_line_is_read_anyway-01.wzi"
     );
-    let lexed = lexer::lex(source);
-    let parsed = parser::parse(source, &lexed);
-    let lowered = lower::lower(source, &lexed, &parsed.tree);
-    let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    let parsed = syntax::parse(source).unwrap();
+    let lowered = lower::lower(source).unwrap();
+    let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
     let codes: Vec<&str> = parsed
         .diagnostics
         .iter()
@@ -563,10 +558,8 @@ fn an_item_with_no_name_still_has_its_body_checked() {
             "fixtures/embedded/syntax-errors/resilience/an_item_with_no_name_still_has_its_body_checked-04.wzi"
         ),
     ] {
-        let lexed = lexer::lex(source);
-        let parsed = parser::parse(source, &lexed);
-        let lowered = lower::lower(source, &lexed, &parsed.tree);
-        let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+        let lowered = lower::lower(source).unwrap();
+        let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
         let messages: Vec<String> = checked
             .module_tables()
             .iter()
@@ -583,10 +576,8 @@ fn an_item_with_no_name_still_has_its_body_checked() {
     let source = include_str!(
         "fixtures/embedded/syntax-errors/resilience/an_item_with_no_name_still_has_its_body_checked-05.wzi"
     );
-    let lexed = lexer::lex(source);
-    let parsed = parser::parse(source, &lexed);
-    let lowered = lower::lower(source, &lexed, &parsed.tree);
-    let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    let lowered = lower::lower(source).unwrap();
+    let checked = check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
     let codes: Vec<&str> = checked
         .module_tables()
         .iter()
@@ -603,13 +594,10 @@ fn an_unnamed_item_is_not_offered_as_a_name() {
         "fixtures/embedded/syntax-errors/resilience/an_unnamed_item_is_not_offered_as_a_name-01.wzi"
     );
     let session = Session::from_modules(
-        vec![project::analyze_source(
-            "main",
-            "main.wzi",
-            source.to_string(),
-        )],
+        vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()],
         0,
-    );
+    )
+    .unwrap();
     let offset = source.find("???").expect("the hole") as u32;
     for symbol in session.symbols("main.wzi", offset) {
         assert!(
@@ -739,7 +727,8 @@ fn a_keyless_map_entry_does_not_eat_the_rest_of_the_file() {
     );
     // One syntax error, not a stray-bracket cascade behind it.
     assert_eq!(
-        wizc::syntax::parser::parse(nested, &lexer::lex(nested))
+        syntax::parse(nested)
+            .unwrap()
             .diagnostics
             .iter()
             .map(|diagnostic| diagnostic.code)

@@ -7,6 +7,7 @@ pub mod artifact;
 pub mod ast;
 pub mod authority;
 pub mod check;
+pub mod compiler_control;
 pub mod diagnostics;
 pub mod docgen;
 pub mod execution;

@@ -1,7 +1,11 @@
 use crate::ast::{self, ExprId, ExprKind};
 use crate::check::{ModuleTables, StorageRoot};
-use crate::diagnostics::Diagnostic;
+use crate::compiler_control::diagnostics;
+use crate::compiler_control::materialize::{Budget, copy_text, reserve_vec, text_eq};
+use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
+
+use super::CheckResult;
 
 #[cfg(test)]
 mod tests;
@@ -23,45 +27,92 @@ enum Context {
     Call,
     Loop,
 }
-
 enum Access {
     Expr(ExprId),
     Path(ExprId),
 }
 
 pub(super) struct Exclusivity<'a> {
+    budget: &'a dyn Budget,
     ast: &'a ast::Module,
     tables: &'a ModuleTables,
 }
 
 impl<'a> Exclusivity<'a> {
-    pub(super) fn new(ast: &'a ast::Module, tables: &'a ModuleTables) -> Self {
-        Self { ast, tables }
+    pub(super) fn new(
+        budget: &'a dyn Budget,
+        ast: &'a ast::Module,
+        tables: &'a ModuleTables,
+    ) -> Self {
+        Self {
+            budget,
+            ast,
+            tables,
+        }
     }
 
-    pub(super) fn path(&self, mut expr: ExprId) -> Option<AccessPath> {
+    fn push<T>(&self, values: &mut Vec<T>, capacity: &mut u64, value: T) -> CheckResult<()> {
+        self.budget.work(1)?;
+        let required = values
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.budget.overflow_error())?;
+        reserve_vec(self.budget, values, capacity, required)?;
+        values.push(value);
+        Ok(())
+    }
+
+    pub(super) fn path(&self, mut expr: ExprId) -> CheckResult<Option<AccessPath>> {
         let mut segs = Vec::new();
+        let mut capacity = 0;
         loop {
+            self.budget.work(1)?;
             match &self.ast.expr(expr).kind {
                 ExprKind::Name(name) => {
+                    self.budget.work(
+                        u64::try_from(segs.len()).map_err(|_| self.budget.overflow_error())?,
+                    )?;
                     segs.reverse();
-                    return Some(AccessPath {
-                        storage: *self.tables.storage_roots.get(&expr)?,
-                        name: name.clone(),
+                    self.budget.lookup(4)?;
+                    let Some(storage) = self.tables.storage_roots.get(&expr).copied() else {
+                        return Ok(None);
+                    };
+                    self.budget.nodes(1)?;
+                    let path = AccessPath {
+                        storage,
+                        name: copy_text(self.budget, name)?,
                         segs,
-                    });
+                    };
+                    self.budget.poll()?;
+                    return Ok(Some(path));
                 }
                 ExprKind::Field { base, name, .. } => {
-                    segs.push(Seg::Field(name.text.clone()));
+                    self.budget.nodes(1)?;
+                    let segment = Seg::Field(copy_text(self.budget, &name.text)?);
+                    self.push(&mut segs, &mut capacity, segment)?;
                     expr = *base;
                 }
                 ExprKind::Index { base, .. } => {
-                    segs.push(Seg::Index);
+                    self.budget.nodes(1)?;
+                    self.push(&mut segs, &mut capacity, Seg::Index)?;
                     expr = *base;
                 }
-                _ => return None,
+                _ => return Ok(None),
             }
         }
+    }
+
+    fn take_path(
+        &self,
+        place: ExprId,
+        taken: &mut Vec<(ExprId, AccessPath)>,
+        capacity: &mut u64,
+    ) -> CheckResult<()> {
+        if let Some(path) = self.path(place)? {
+            self.budget.nodes(1)?;
+            self.push(taken, capacity, (place, path))?;
+        }
+        Ok(())
     }
 
     pub(super) fn call(
@@ -69,42 +120,73 @@ impl<'a> Exclusivity<'a> {
         args: &[ast::Arg],
         receiver: Option<ExprId>,
         span: Span,
-    ) -> Vec<Diagnostic> {
-        let taken: Vec<_> = receiver
-            .into_iter()
-            .chain(args.iter().filter(|arg| arg.is_ref).map(|arg| arg.value))
-            .filter_map(|place| self.path(place).map(|path| (place, path)))
-            .collect();
-        let held: Vec<_> = taken.iter().map(|(_, path)| path).collect();
-        let mut diagnostics = Vec::new();
+    ) -> CheckResult<Vec<Diagnostic>> {
+        let mut taken = Vec::new();
+        let mut taken_capacity = 0;
+        if let Some(receiver) = receiver {
+            self.take_path(receiver, &mut taken, &mut taken_capacity)?;
+        }
+        for arg in args {
+            self.budget.work(1)?;
+            if arg.is_ref {
+                self.take_path(arg.value, &mut taken, &mut taken_capacity)?;
+            }
+        }
+        let mut held = Vec::new();
+        reserve_vec(self.budget, &mut held, &mut 0, taken.len())?;
+        for (_, path) in &taken {
+            self.budget.work(1)?;
+            held.push(path);
+        }
+        let mut output = Vec::new();
+        let mut capacity = 0;
         for (i, left) in held.iter().enumerate() {
+            self.budget.work(1)?;
             for right in &held[i + 1..] {
-                if left.storage == right.storage && !disjoint(&left.segs, &right.segs) {
-                    diagnostics.push(Diagnostic::error(
+                self.budget.work(1)?;
+                if left.storage == right.storage && !disjoint(self.budget, &left.segs, &right.segs)?
+                {
+                    let diagnostic = diagnostics::new(
+                        self.budget,
+                        Severity::Error,
                         "exclusivity",
                         span,
-                        format!(
-                            "`{}` is passed inout twice with overlapping paths — \
-                             two inout paths must be statically disjoint fields",
+                        format_args!(
+                            "`{}` is passed inout twice with overlapping paths — two inout paths must be statically disjoint fields",
                             left.name
                         ),
-                    ));
+                    )?;
+                    self.push(&mut output, &mut capacity, diagnostic)?;
                 }
             }
         }
         if held.is_empty() {
-            return diagnostics;
+            return Ok(output);
         }
-        for arg in args.iter().filter(|arg| !arg.is_ref) {
-            diagnostics.extend(self.reads(arg.value, &held, None, span, Context::Call));
+        for arg in args {
+            self.budget.work(1)?;
+            if !arg.is_ref {
+                for diagnostic in self.reads(arg.value, &held, None, span, Context::Call)? {
+                    self.push(&mut output, &mut capacity, diagnostic)?;
+                }
+            }
         }
         for (place, own) in &taken {
-            diagnostics.extend(self.reads(*place, &held, Some(own), span, Context::Call));
+            self.budget.work(1)?;
+            for diagnostic in self.reads(*place, &held, Some(own), span, Context::Call)? {
+                self.push(&mut output, &mut capacity, diagnostic)?;
+            }
         }
-        diagnostics
+        self.budget.poll()?;
+        Ok(output)
     }
 
-    pub(super) fn iteration(&self, body: ExprId, held: &AccessPath) -> Vec<Diagnostic> {
+    pub(super) fn iteration(
+        &self,
+        body: ExprId,
+        held: &AccessPath,
+    ) -> CheckResult<Vec<Diagnostic>> {
+        self.budget.work(1)?;
         self.reads(body, &[held], None, self.ast.expr(body).span, Context::Loop)
     }
 
@@ -115,48 +197,93 @@ impl<'a> Exclusivity<'a> {
         own: Option<&AccessPath>,
         span: Span,
         context: Context,
-    ) -> Vec<Diagnostic> {
+    ) -> CheckResult<Vec<Diagnostic>> {
         let mut hits: Vec<(StorageRoot, String)> = Vec::new();
+        let mut capacity = 0;
         self.accesses(expr, &mut |root, _name, segs| {
-            if let Some(taken) = held
-                .iter()
-                .filter(|taken| {
-                    !own.is_some_and(|mine| {
-                        mine.storage == taken.storage && mine.segs == taken.segs
-                    })
-                })
-                .find(|taken| taken.storage == root && !disjoint(&taken.segs, segs))
-                && !hits.iter().any(|(seen, _)| *seen == root)
-            {
-                hits.push((root, taken.name.clone()));
+            let mut matching = None;
+            for taken in held {
+                self.budget.work(1)?;
+                if let Some(mine) = own
+                    && mine.storage == taken.storage
+                    && segments_eq(self.budget, &mine.segs, &taken.segs)?
+                {
+                    continue;
+                }
+                if taken.storage == root && !disjoint(self.budget, &taken.segs, segs)? {
+                    matching = Some(taken);
+                    break;
+                }
             }
-        });
-        hits.into_iter()
-            .map(|(_, name)| {
-                let message = match context {
-                    Context::Call => {
-                        format!("`{name}` is passed inout in this call, so it cannot also be read here")
+            if let Some(taken) = matching {
+                for (seen, _) in &hits {
+                    self.budget.work(1)?;
+                    if *seen == root {
+                        return Ok(());
                     }
-                    Context::Loop => format!(
+                }
+                self.budget.nodes(1)?;
+                let name = copy_text(self.budget, &taken.name)?;
+                self.push(&mut hits, &mut capacity, (root, name))?;
+            }
+            Ok(())
+        })?;
+        let mut output = Vec::new();
+        reserve_vec(self.budget, &mut output, &mut 0, hits.len())?;
+        for (_, name) in hits {
+            self.budget.work(1)?;
+            let diagnostic = match context {
+                Context::Call => diagnostics::new(
+                    self.budget,
+                    Severity::Error,
+                    "exclusivity",
+                    span,
+                    format_args!(
+                        "`{name}` is passed inout in this call, so it cannot also be read here"
+                    ),
+                )?,
+                Context::Loop => diagnostics::new(
+                    self.budget,
+                    Severity::Error,
+                    "exclusivity",
+                    span,
+                    format_args!(
                         "`{name}` is held for mutating iteration, so its collection cannot be accessed inside the loop body"
                     ),
-                };
-                Diagnostic::error("exclusivity", span, message)
-            })
-            .collect()
+                )?,
+            };
+            output.push(diagnostic);
+        }
+        self.budget.poll()?;
+        Ok(output)
     }
 
-    fn accesses(&self, expr: ExprId, f: &mut impl FnMut(StorageRoot, &str, &[Seg])) {
-        let mut pending = vec![Access::Expr(expr)];
-        while let Some(step) = pending.pop() {
+    fn step(&self, pending: &mut Vec<Access>, capacity: &mut u64, step: Access) -> CheckResult<()> {
+        self.budget.nodes(1)?;
+        self.push(pending, capacity, step)
+    }
+
+    fn accesses(
+        &self,
+        expr: ExprId,
+        f: &mut impl FnMut(StorageRoot, &str, &[Seg]) -> CheckResult<()>,
+    ) -> CheckResult<()> {
+        let mut pending = Vec::new();
+        let mut capacity = 0;
+        self.step(&mut pending, &mut capacity, Access::Expr(expr))?;
+        while !pending.is_empty() {
+            self.budget.work(1)?;
+            let step = pending.pop().expect("a pending inference step");
             let expr = match step {
                 Access::Expr(expr) => expr,
                 Access::Path(expr) => {
                     match &self.ast.expr(expr).kind {
-                        ExprKind::Field { base, .. } => pending.push(Access::Path(*base)),
+                        ExprKind::Field { base, .. } => {
+                            self.step(&mut pending, &mut capacity, Access::Path(*base))?
+                        }
                         ExprKind::Index { base, index } => {
-                            pending.push(Access::Expr(*index));
-                            pending.push(Access::Path(*base));
+                            self.step(&mut pending, &mut capacity, Access::Expr(*index))?;
+                            self.step(&mut pending, &mut capacity, Access::Path(*base))?;
                         }
                         _ => {}
                     }
@@ -165,36 +292,68 @@ impl<'a> Exclusivity<'a> {
             };
             match &self.ast.expr(expr).kind {
                 ExprKind::Name(name) => {
+                    self.budget.lookup(4)?;
                     if let Some(root) = self.tables.storage_roots.get(&expr) {
-                        f(*root, name, &[]);
+                        f(*root, name, &[])?;
                     }
                 }
                 ExprKind::Field { .. } | ExprKind::Index { .. } => {
-                    if let Some(path) = self.path(expr) {
-                        f(path.storage, &path.name, &path.segs);
-                        pending.push(Access::Path(expr));
+                    if let Some(path) = self.path(expr)? {
+                        f(path.storage, &path.name, &path.segs)?;
+                        self.step(&mut pending, &mut capacity, Access::Path(expr))?;
                     } else {
-                        self.children(expr, &mut pending);
+                        self.children(expr, &mut pending, &mut capacity)?;
                     }
                 }
-                _ => self.children(expr, &mut pending),
+                _ => self.children(expr, &mut pending, &mut capacity)?,
             }
         }
+        self.budget.poll()
     }
 
-    fn children(&self, expr: ExprId, pending: &mut Vec<Access>) {
-        pending.extend(
-            self.ast
-                .expression_children(expr)
-                .into_iter()
-                .rev()
-                .map(Access::Expr),
-        );
+    fn children(
+        &self,
+        expr: ExprId,
+        pending: &mut Vec<Access>,
+        capacity: &mut u64,
+    ) -> CheckResult<()> {
+        for child in self
+            .ast
+            .expression_children_in(self.budget, expr)?
+            .into_iter()
+            .rev()
+        {
+            self.step(pending, capacity, Access::Expr(child))?;
+        }
+        Ok(())
     }
 }
 
-fn disjoint(a: &[Seg], b: &[Seg]) -> bool {
-    a.iter()
-        .zip(b)
-        .any(|(a, b)| matches!((a, b), (Seg::Field(x), Seg::Field(y)) if x != y))
+fn disjoint(budget: &dyn Budget, a: &[Seg], b: &[Seg]) -> CheckResult<bool> {
+    for (a, b) in a.iter().zip(b) {
+        budget.work(1)?;
+        if let (Seg::Field(a), Seg::Field(b)) = (a, b)
+            && !text_eq(budget, a, b)?
+        {
+            return Ok(true);
+        }
+    }
+    budget.poll()?;
+    Ok(false)
+}
+
+fn segments_eq(budget: &dyn Budget, a: &[Seg], b: &[Seg]) -> CheckResult<bool> {
+    budget.work(1)?;
+    if a.len() != b.len() {
+        return Ok(false);
+    }
+    for (a, b) in a.iter().zip(b) {
+        budget.work(1)?;
+        match (a, b) {
+            (Seg::Field(a), Seg::Field(b)) if text_eq(budget, a, b)? => (),
+            (Seg::Index, Seg::Index) => (),
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
 }

@@ -40,15 +40,15 @@ fn run_with_profile(
         let modules: Vec<ModuleData> = sources
             .iter()
             .map(|(name, source)| {
-                project::analyze_source(name, &format!("{name}.wzi"), source.clone())
+                project::analyze_source(name, &format!("{name}.wzi"), source.clone()).unwrap()
             })
             .collect();
-        let modules = project::with_prelude(modules);
+        let modules = project::with_prelude(modules).unwrap();
         for module in &modules {
             let diagnostics = module.syntax_diagnostics();
             assert!(diagnostics.is_empty(), "{}: {diagnostics:?}", module.name);
         }
-        let checked = project::check_modules(&modules, 0);
+        let checked = project::check_modules(&modules, 0).unwrap();
         for (module, tables) in modules.iter().zip(checked.module_tables()) {
             assert!(
                 tables.diagnostics.is_empty(),
@@ -182,12 +182,11 @@ fn native_run_mode(
     complete: bool,
     count_memory: bool,
 ) -> ((String, String), wizc::memory::RuntimeCounters) {
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )]);
-    let checked = project::check_modules(&modules, 0);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked
             .module_tables()
@@ -264,9 +263,11 @@ fn native_run_mode(
 fn vm_run_counted(source: &str) -> ((String, String), wizc::memory::RuntimeCounters) {
     let source = source.to_string();
     std::thread::spawn(move || {
-        let modules =
-            project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
-        let checked = project::check_modules(&modules, 0);
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
         assert!(
             checked
                 .module_tables()
@@ -479,12 +480,11 @@ fn native_mutating_iteration_stays_on_the_hot_tier() {
     let source = include_str!(
         "fixtures/embedded/programs/vm/native_mutating_iteration_stays_on_the_hot_tier-01.wzi"
     );
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )]);
-    let checked = project::check_modules(&modules, 0);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked
             .module_tables()
@@ -585,12 +585,11 @@ fn native_tree_arenas_are_isolated_and_reused_across_vms() {
     let source = include_str!(
         "fixtures/embedded/programs/vm/native_recursive_aggregate_calls_match_vm_and_counters-01.wzi"
     );
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )]);
-    let checked = project::check_modules(&modules, 0);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         checked
             .module_tables()
@@ -1078,12 +1077,11 @@ fn jumps_in_expression_positions_never_lower_to_missing() {
         include_str!("fixtures/embedded/programs/vm/empty_match_arm_agrees-01.wzi"),
         include_str!("fixtures/embedded/programs/vm/break_in_or_else_agrees-01.wzi"),
     ] {
-        let modules = project::with_prelude(vec![project::analyze_source(
-            "main",
-            "main.wzi",
-            source.to_string(),
-        )]);
-        let checked = project::check_modules(&modules, 0);
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
         assert!(checked.module_tables()[0].diagnostics.is_empty());
         let units = units(&modules);
         let walked = interp::run_tests(&checked, &units, interp::eval::TEST_SEED, None)
@@ -1204,9 +1202,11 @@ fn every_test_block_agrees() {
             let stem = path.file_stem().unwrap().to_string_lossy().to_string();
             let source = std::fs::read_to_string(&path).expect("readable example");
             let (walked, compiled) = std::thread::spawn(move || {
-                let modules =
-                    project::with_prelude(vec![project::analyze_source(&stem, "x.wzi", source)]);
-                let checked = project::check_modules(&modules, 0);
+                let modules = project::with_prelude(vec![
+                    project::analyze_source(&stem, "x.wzi", source).unwrap(),
+                ])
+                .unwrap();
+                let checked = project::check_modules(&modules, 0).unwrap();
                 let units = units(&modules);
                 let walked =
                     interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None)
@@ -1245,14 +1245,18 @@ fn every_test_block_agrees() {
 #[test]
 fn return_exits_a_test_body_on_both_backends() {
     let (walked, compiled) = std::thread::spawn(|| {
-        let modules = project::with_prelude(vec![project::analyze_source(
-            "main",
-            "main.wzi",
-            include_str!("fixtures/embedded/programs/vm/return_exits_a_test_body_agree-01.wzi")
-                .to_string(),
-        )]);
+        let modules = project::with_prelude(vec![
+            project::analyze_source(
+                "main",
+                "main.wzi",
+                include_str!("fixtures/embedded/programs/vm/return_exits_a_test_body_agree-01.wzi")
+                    .to_string(),
+            )
+            .unwrap(),
+        ])
+        .unwrap();
         assert!(modules[0].syntax_diagnostics().is_empty());
-        let checked = project::check_modules(&modules, 0);
+        let checked = project::check_modules(&modules, 0).unwrap();
         assert!(checked.module_tables()[0].diagnostics.is_empty());
         let units = units(&modules);
         (

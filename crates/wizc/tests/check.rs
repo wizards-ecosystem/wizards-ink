@@ -1,14 +1,14 @@
 use wizc::project;
-use wizc::syntax::{lexer, parser};
+use wizc::syntax;
 
 fn check_codes(source: &str) -> Vec<String> {
-    let lexed = lexer::lex(source);
+    let lexed = syntax::lex(source).unwrap();
     assert_eq!(lexed.diagnostics, vec![], "lex errors");
-    let parsed = parser::parse(source, &lexed);
+    let parsed = syntax::parse(source).unwrap();
     assert_eq!(parsed.diagnostics, vec![], "parse errors");
-    let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
+    let lowered = wizc::lower::lower(source).unwrap();
     assert_eq!(lowered.diagnostics, vec![], "lowering errors");
-    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
     checked
         .module_tables()
         .iter()
@@ -180,10 +180,8 @@ fn let_is_immutable() {
 
 /// The text of a diagnostic, for the cases where the text is the point.
 fn check_messages(source: &str) -> Vec<String> {
-    let lexed = lexer::lex(source);
-    let parsed = parser::parse(source, &lexed);
-    let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
-    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    let lowered = wizc::lower::lower(source).unwrap();
+    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
     checked
         .module_tables()
         .iter()
@@ -887,10 +885,8 @@ fn a_callback_captured_by_a_returned_closure_is_escaping() {
     let source = include_str!(
         "fixtures/embedded/programs/check/a_callback_captured_by_a_returned_closure_is_escaping-01.wzi"
     );
-    let lexed = lexer::lex(source);
-    let parsed = parser::parse(source, &lexed);
-    let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
-    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    let lowered = wizc::lower::lower(source).unwrap();
+    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
     let retain = checked
         .world()
         .fns
@@ -1070,20 +1066,17 @@ fn project_modules_respect_pub() {
         include_str!("fixtures/embedded/programs/check/project_modules_respect_pub-01.wzi");
     let main = include_str!("fixtures/embedded/programs/check/project_modules_respect_pub-02.wzi");
     let check = |main_src: &str| -> Vec<String> {
-        let build = |src: &str| {
-            let lexed = lexer::lex(src);
-            let parsed = parser::parse(src, &lexed);
-            wizc::lower::lower(src, &lexed, &parsed.tree).module
-        };
+        let build = |src: &str| wizc::lower::lower(src).unwrap();
         let geo_module = build(geometry);
         let main_module = build(main_src);
         let checked = wizc::check::check_program(
             &[
-                ("geometry".to_string(), &geo_module),
-                ("main".to_string(), &main_module),
+                ("geometry".to_string(), &geo_module.module),
+                ("main".to_string(), &main_module.module),
             ],
             1,
-        );
+        )
+        .unwrap();
         checked
             .module_tables()
             .iter()
@@ -1102,35 +1095,36 @@ fn opaque_types_are_transparent_only_to_their_defining_module() {
         include_str!("fixtures/embedded/programs/check/opaque_types_seal_construction-01.wzi");
     let check = |main: &str| {
         let build = |name: &str, source: &str| {
-            let lexed = lexer::lex(source);
+            let lexed = syntax::lex(source).unwrap();
             assert!(
                 lexed.diagnostics.is_empty(),
                 "{name}: {:?}",
                 lexed.diagnostics
             );
-            let parsed = parser::parse(source, &lexed);
+            let parsed = syntax::parse(source).unwrap();
             assert!(
                 parsed.diagnostics.is_empty(),
                 "{name}: {:?}",
                 parsed.diagnostics
             );
-            let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
+            let lowered = wizc::lower::lower(source).unwrap();
             assert!(
                 lowered.diagnostics.is_empty(),
                 "{name}: {:?}",
                 lowered.diagnostics
             );
-            lowered.module
+            lowered
         };
         let vault_module = build("vault", vault);
         let main_module = build("main", main);
         let checked = wizc::check::check_program(
             &[
-                ("vault".to_string(), &vault_module),
-                ("main".to_string(), &main_module),
+                ("vault".to_string(), &vault_module.module),
+                ("main".to_string(), &main_module.module),
             ],
             1,
-        );
+        )
+        .unwrap();
         checked
             .module_tables()
             .iter()
@@ -1222,9 +1216,10 @@ fn opaque_copy_contract_is_checked_at_the_declaration() {
         "fixtures/embedded/programs/check/opaque_copy_contract_is_checked_at_the_declaration-03.wzi"
     );
     let modules = project::with_prelude(vec![
-        project::analyze_source("vault", "vault.wzi", vault.to_string()),
-        project::analyze_source("main", "main.wzi", main.to_string()),
-    ]);
+        project::analyze_source("vault", "vault.wzi", vault.to_string()).unwrap(),
+        project::analyze_source("main", "main.wzi", main.to_string()).unwrap(),
+    ])
+    .unwrap();
     for module in &modules {
         assert!(
             module.syntax_diagnostics().is_empty(),
@@ -1233,7 +1228,7 @@ fn opaque_copy_contract_is_checked_at_the_declaration() {
             module.syntax_diagnostics()
         );
     }
-    let checked = project::check_modules(&modules, 1);
+    let checked = project::check_modules(&modules, 1).unwrap();
     let diagnostics: Vec<_> = checked
         .module_tables()
         .iter()
@@ -1277,7 +1272,7 @@ fn a_jump_is_an_expression_and_needs_no_block() {
             ),
             word = word
         );
-        let parsed = parser::parse(&source, &lexer::lex(&source));
+        let parsed = syntax::parse(&source).unwrap();
         assert!(
             parsed.diagnostics.is_empty(),
             "{word}: {:?}",
@@ -1342,10 +1337,8 @@ fn an_out_of_range_pattern_literal_is_reported_once() {
     let source = include_str!(
         "fixtures/embedded/programs/check/an_out_of_range_pattern_literal_is_reported_once-01.wzi"
     );
-    let lexed = lexer::lex(source);
-    let parsed = parser::parse(source, &lexed);
-    let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
-    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    let lowered = wizc::lower::lower(source).unwrap();
+    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
     let codes: Vec<String> = lowered
         .diagnostics
         .iter()
@@ -1369,9 +1362,9 @@ fn an_out_of_range_pattern_literal_is_reported_once() {
 /// Literal ranges are decided during lowering, before anything is typed, so
 /// these read the diagnostics [check_codes] insists are absent.
 fn literal_codes(source: &str) -> Vec<String> {
-    let lexed = lexer::lex(source);
-    let parsed = parser::parse(source, &lexed);
-    let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
+    let lexed = syntax::lex(source).unwrap();
+    let parsed = syntax::parse(source).unwrap();
+    let lowered = wizc::lower::lower(source).unwrap();
     lexed
         .diagnostics
         .iter()
@@ -1654,9 +1647,7 @@ fn a_format_spec_must_suit_its_type() {
             ),
             spec = spec
         );
-        let lexed = lexer::lex(&source);
-        let parsed = parser::parse(&source, &lexed);
-        let lowered = wizc::lower::lower(&source, &lexed, &parsed.tree);
+        let lowered = wizc::lower::lower(&source).unwrap();
         let codes: Vec<&str> = lowered
             .diagnostics
             .iter()

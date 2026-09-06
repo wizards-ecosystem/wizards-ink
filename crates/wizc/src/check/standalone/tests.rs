@@ -1,0 +1,149 @@
+use super::*;
+use crate::check::types::ModuleId;
+use crate::check::world::STD_MODULES;
+use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits};
+use crate::span::Span;
+
+fn limits(modules: u64, import_edges: u64, program_targets: u64) -> CompilerLimits {
+    CompilerLimits {
+        modules,
+        import_edges,
+        program_targets,
+        ..CompilerLimits::default()
+    }
+}
+
+fn name(text: &str) -> ast::Name {
+    ast::Name {
+        text: text.to_string(),
+        span: Span::new(0, 0),
+    }
+}
+
+fn import(path: &[&str], binding: &str) -> ast::Item {
+    ast::Item::Import(ast::Import {
+        path: path.iter().map(|segment| name(segment)).collect(),
+        binding: Some(name(binding)),
+        span: Span::new(0, 0),
+    })
+}
+
+fn supplied() -> ast::Module {
+    let mut module = ast::Module::default();
+    module.items.extend([
+        import(&["missing"], "first"),
+        ast::Item::Effect(ast::EffectDef {
+            path: vec![name("local_effect")],
+            is_pub: false,
+            span: Span::new(0, 0),
+        }),
+        import(&["missing"], "second"),
+        import(&["std", "io"], "io"),
+    ]);
+    module
+}
+
+#[test]
+fn borrowed_slots_and_all_import_occurrences_have_exact_cardinality() {
+    let module = supplied();
+    let modules = [("same".to_string(), &module), ("same".to_string(), &module)];
+    for extra in [0, 1] {
+        let profile = CompilerLimits {
+            source_bytes: 0,
+            operation_source_bytes: 0,
+            work: 10,
+            storage: 0,
+            ..limits(2 + extra, 6 + extra, 1 + extra)
+        }
+        .validate()
+        .unwrap();
+        let control = CompilerControl::new(profile);
+        admit(&control, &modules).unwrap();
+        assert_eq!(
+            control.usage(),
+            CompilerUsage {
+                modules: 2,
+                import_edges: 6,
+                program_targets: 1,
+                work: 10,
+                ..CompilerUsage::default()
+            }
+        );
+        control.try_publish().unwrap();
+    }
+}
+
+#[test]
+fn a_refused_cardinality_stays_stopped_without_refunding_admission() {
+    let module = supplied();
+    let modules = [("same".to_string(), &module), ("same".to_string(), &module)];
+    for limits in [limits(1, 6, 1), limits(2, 5, 1), limits(2, 6, 0)] {
+        let control = CompilerControl::new(limits.validate().unwrap());
+        let error = CompilerError::BudgetExceeded {
+            accounting_version: ACCOUNTING_VERSION,
+            limits,
+        };
+        assert_eq!(admit(&control, &modules), Err(error.clone()));
+        let spent = control.usage();
+        assert_eq!(admit(&control, &[]), Err(error.clone()));
+        assert_eq!(control.usage(), spent);
+        assert_eq!(control.try_publish(), Err(error));
+    }
+}
+
+#[test]
+fn cancelled_ast_admission_does_not_charge_or_publish() {
+    let module = supplied();
+    let modules = [("main".to_string(), &module)];
+    let control = CompilerControl::new(limits(1, 3, 1).validate().unwrap());
+    assert!(control.cancel_handle().cancel());
+    assert_eq!(admit(&control, &modules), Err(CompilerError::Cancelled));
+    assert_eq!(control.usage(), CompilerUsage::default());
+    assert_eq!(control.try_publish(), Err(CompilerError::Cancelled));
+}
+
+#[test]
+fn private_check_preserves_supplied_order_entry_and_authentic_prelude() {
+    let first = ast::Module::default();
+    let second = ast::Module::default();
+    let modules = [("alpha".to_string(), &first), ("beta".to_string(), &second)];
+    let checked = check(&modules, 1, limits(3, 0, 1).validate().unwrap()).unwrap();
+    assert_eq!(checked.module_tables().len(), 3);
+    assert_eq!(checked.entry(), ModuleId(STD_MODULES as u32 + 1));
+    for (offset, expected) in ["alpha", "beta", crate::project::PRELUDE]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(
+            checked
+                .world()
+                .module(ModuleId((STD_MODULES + offset) as u32))
+                .name,
+            expected
+        );
+    }
+    assert!(
+        checked
+            .module_tables()
+            .iter()
+            .all(|table| table.diagnostics.is_empty())
+    );
+}
+
+#[test]
+fn cardinality_does_not_rewrite_an_out_of_range_entry() {
+    let module = ast::Module::default();
+    let modules = [("alpha".to_string(), &module)];
+    let checked = check(&modules, 9, limits(2, 0, 1).validate().unwrap()).unwrap();
+    assert_eq!(checked.entry(), ModuleId(STD_MODULES as u32));
+    let diagnostic = checked.module_tables()[0]
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "invalid-entry-module")
+        .expect("the ordinary invalid-entry diagnostic");
+    assert_eq!(diagnostic.span, Span::new(0, 0));
+    assert_eq!(
+        diagnostic.message,
+        "entry module index 9 is out of range for 2 loaded modules"
+    );
+}

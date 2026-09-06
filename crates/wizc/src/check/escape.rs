@@ -26,31 +26,56 @@
 //! body where a mention might not be the parameter, and the analysis answers
 //! for the whole name rather than reasoning about which binding won.
 
+use super::transaction::retire::Retirement;
 use crate::ast::{self, Block, ExprId, ExprKind, PatId, PatKind, StmtKind};
+use crate::compiler_control::materialize::{Budget, reserve_vec, text_eq};
+use crate::compiler_control::{CompilerError, CompilerRequest};
 
 /// Which of `params` no closure can outlive, by index.
 ///
 /// Names that are not `fn`-typed are answered `false` and never consulted —
 /// only a closure argument asks.
-pub fn nonescaping_params(module: &ast::Module, def: &ast::FnDef) -> Vec<bool> {
-    def.params
-        .iter()
-        .map(|param| {
-            let Some(name) = plain_binder_name(module, param.pattern) else {
-                return false;
-            };
-            let mut walk = Walk {
-                module,
-                name,
-                escapes: false,
-            };
-            walk.expr(def.body);
-            !walk.escapes
-        })
-        .collect()
+pub fn nonescaping_params(
+    request: &CompilerRequest,
+    module: &ast::Module,
+    def: &ast::FnDef,
+) -> Result<Vec<bool>, CompilerError> {
+    nonescaping_params_in(request.control(), module, def)
+}
+
+pub(crate) fn nonescaping_params_in(
+    budget: &dyn Budget,
+    module: &ast::Module,
+    def: &ast::FnDef,
+) -> Result<Vec<bool>, CompilerError> {
+    budget.work(1)?;
+    let mut found = Vec::new();
+    reserve_vec(budget, &mut found, &mut 0, def.params.len())?;
+    for param in &def.params {
+        budget.work(1)?;
+        let value = match plain_binder_name(budget, module, param.pattern)? {
+            None => false,
+            Some(name) => {
+                let mut walk = Walk {
+                    budget,
+                    module,
+                    name,
+                    escapes: false,
+                };
+                walk.expr(def.body)?;
+                !walk.escapes
+            }
+        };
+        budget.work(1)?;
+        budget.nodes(1)?;
+        found.push(value);
+    }
+    budget.poll()?;
+    Ok(found)
 }
 
 struct Walk<'a> {
+    budget: &'a dyn Budget,
     module: &'a ast::Module,
     name: &'a str,
     escapes: bool,
@@ -62,20 +87,26 @@ enum Step {
 }
 
 impl Walk<'_> {
-    fn pat_binds(&self, pat: PatId) -> bool {
-        let mut pending = vec![pat];
-        while let Some(pat) = pending.pop() {
+    fn pat_binds(&self, pat: PatId) -> Result<bool, CompilerError> {
+        let mut pending = Pending::new(self.budget);
+        pending.push(|| pat)?;
+        while let Some(pat) = pending.pop()? {
+            self.budget.work(1)?;
             match &self.module.pat(pat).kind {
                 PatKind::Path { segments, args } => {
-                    if segments.len() == 1 && args.is_none() && segments[0].text == self.name {
-                        return true;
+                    if segments.len() == 1
+                        && args.is_none()
+                        && text_eq(self.budget, &segments[0].text, self.name)?
+                    {
+                        pending.finish()?;
+                        return Ok(true);
                     }
                     if let Some(args) = args {
-                        pending.extend(args.args.iter().rev().map(|arg| arg.pat));
+                        pending.extend(args.args.iter().rev().map(|arg| arg.pat))?;
                     }
                 }
                 PatKind::Tuple(items) | PatKind::Or(items) | PatKind::Wildcard(items) => {
-                    pending.extend(items.iter().rev().copied());
+                    pending.extend(items.iter().rev().copied())?;
                 }
                 PatKind::Missing
                 | PatKind::LitInt(_)
@@ -84,24 +115,32 @@ impl Walk<'_> {
                 | PatKind::Range { .. } => {}
             }
         }
-        false
+        pending.finish()?;
+        Ok(false)
     }
 
-    fn block(&self, block: &Block, boundary: bool, pending: &mut Vec<Step>) {
+    fn block(
+        &self,
+        block: &Block,
+        boundary: bool,
+        pending: &mut Pending<Step>,
+    ) -> Result<(), CompilerError> {
+        self.budget.work(1)?;
         if let Some(tail) = block.tail {
-            pending.push(Step::Expr(tail, boundary));
+            pending.push(|| Step::Expr(tail, boundary))?;
         }
         for stmt in block.stmts.iter().rev() {
+            self.budget.work(1)?;
             match &stmt.kind {
                 StmtKind::Let { target, value, .. } => {
-                    pending.push(Step::Bind(*target));
-                    pending.push(Step::Expr(*value, boundary));
+                    pending.push(|| Step::Bind(*target))?;
+                    pending.push(|| Step::Expr(*value, boundary))?;
                 }
                 StmtKind::Assign { target, value, .. } => {
-                    pending.push(Step::Expr(*value, boundary));
-                    pending.push(Step::Expr(*target, boundary));
+                    pending.push(|| Step::Expr(*value, boundary))?;
+                    pending.push(|| Step::Expr(*target, boundary))?;
                 }
-                StmtKind::Expr(expr) => pending.push(Step::Expr(*expr, boundary)),
+                StmtKind::Expr(expr) => pending.push(|| Step::Expr(*expr, boundary))?,
                 StmtKind::Loop(loop_) => match loop_ {
                     ast::LoopKind::Iter {
                         pat,
@@ -109,54 +148,61 @@ impl Walk<'_> {
                         body,
                         ..
                     } => {
-                        pending.push(Step::Expr(*body, boundary));
-                        pending.push(Step::Bind(*pat));
-                        pending.push(Step::Expr(*iterable, boundary));
+                        pending.push(|| Step::Expr(*body, boundary))?;
+                        pending.push(|| Step::Bind(*pat))?;
+                        pending.push(|| Step::Expr(*iterable, boundary))?;
                     }
                     ast::LoopKind::While { condition, body } => {
-                        pending.push(Step::Expr(*body, boundary));
-                        pending.push(Step::Expr(*condition, boundary));
+                        pending.push(|| Step::Expr(*body, boundary))?;
+                        pending.push(|| Step::Expr(*condition, boundary))?;
                     }
-                    ast::LoopKind::Infinite { body } => pending.push(Step::Expr(*body, boundary)),
+                    ast::LoopKind::Infinite { body } => {
+                        pending.push(|| Step::Expr(*body, boundary))?
+                    }
                 },
                 StmtKind::Assert { cond, message } => {
                     if let Some(message) = message {
-                        pending.push(Step::Expr(*message, boundary));
+                        pending.push(|| Step::Expr(*message, boundary))?;
                     }
-                    pending.push(Step::Expr(*cond, boundary));
+                    pending.push(|| Step::Expr(*cond, boundary))?;
                 }
             }
         }
+        Ok(())
     }
 
-    fn expr(&mut self, expr: ExprId) {
-        let mut pending = vec![Step::Expr(expr, false)];
-        while let Some(step) = pending.pop() {
+    fn expr(&mut self, expr: ExprId) -> Result<(), CompilerError> {
+        let mut pending = Pending::new(self.budget);
+        pending.push(|| Step::Expr(expr, false))?;
+        while let Some(step) = pending.pop()? {
             if self.escapes {
-                return;
+                pending.finish()?;
+                return Ok(());
             }
             let (expr, boundary) = match step {
                 Step::Expr(expr, boundary) => (expr, boundary),
                 Step::Bind(pat) => {
-                    self.escapes = self.pat_binds(pat);
+                    self.escapes = self.pat_binds(pat)?;
                     continue;
                 }
             };
+            self.budget.work(1)?;
             match &self.module.expr(expr).kind {
-                ExprKind::Name(name) => self.escapes = name == self.name,
+                ExprKind::Name(name) => self.escapes = text_eq(self.budget, name, self.name)?,
                 ExprKind::Call { callee, args, .. } => {
-                    pending.extend(args.iter().rev().map(|arg| Step::Expr(arg.value, boundary)));
+                    pending.extend(args.iter().rev().map(|arg| Step::Expr(arg.value, boundary)))?;
+                    self.budget.work(1)?;
                     let direct = matches!(&self.module.expr(*callee).kind,
-                        ExprKind::Name(name) if name == self.name);
+                        ExprKind::Name(name) if text_eq(self.budget, name, self.name)?);
                     if direct {
                         self.escapes = boundary;
                     } else {
-                        pending.push(Step::Expr(*callee, boundary));
+                        pending.push(|| Step::Expr(*callee, boundary))?;
                     }
                 }
                 ExprKind::MethodCall { base, args, .. } => {
-                    pending.extend(args.iter().rev().map(|arg| Step::Expr(arg.value, boundary)));
-                    pending.push(Step::Expr(*base, boundary));
+                    pending.extend(args.iter().rev().map(|arg| Step::Expr(arg.value, boundary)))?;
+                    pending.push(|| Step::Expr(*base, boundary))?;
                 }
                 ExprKind::Missing
                 | ExprKind::Hole
@@ -167,29 +213,32 @@ impl Walk<'_> {
                 | ExprKind::Bool(_) => {}
                 ExprKind::Return(value) => {
                     if let Some(value) = value {
-                        pending.push(Step::Expr(*value, boundary));
+                        pending.push(|| Step::Expr(*value, boundary))?;
                     }
                 }
                 ExprKind::Str(parts) => {
                     for part in parts.iter().rev() {
+                        self.budget.work(1)?;
                         if let ast::StrPart::Hole { expr, .. } = part {
-                            pending.push(Step::Expr(*expr, boundary));
+                            pending.push(|| Step::Expr(*expr, boundary))?;
                         }
                     }
                 }
-                ExprKind::Field { base, .. } => pending.push(Step::Expr(*base, boundary)),
+                ExprKind::Field { base, .. } => pending.push(|| Step::Expr(*base, boundary))?,
                 ExprKind::Index { base, index } => {
-                    pending.push(Step::Expr(*index, boundary));
-                    pending.push(Step::Expr(*base, boundary));
+                    pending.push(|| Step::Expr(*index, boundary))?;
+                    pending.push(|| Step::Expr(*base, boundary))?;
                 }
                 ExprKind::Range { start, end, .. } => {
-                    pending.push(Step::Expr(*end, boundary));
-                    pending.push(Step::Expr(*start, boundary));
+                    pending.push(|| Step::Expr(*end, boundary))?;
+                    pending.push(|| Step::Expr(*start, boundary))?;
                 }
-                ExprKind::Unary { operand, .. } => pending.push(Step::Expr(*operand, boundary)),
+                ExprKind::Unary { operand, .. } => {
+                    pending.push(|| Step::Expr(*operand, boundary))?
+                }
                 ExprKind::Binary { lhs, rhs, .. } => {
-                    pending.push(Step::Expr(*rhs, boundary));
-                    pending.push(Step::Expr(*lhs, boundary));
+                    pending.push(|| Step::Expr(*rhs, boundary))?;
+                    pending.push(|| Step::Expr(*lhs, boundary))?;
                 }
                 ExprKind::If {
                     cond,
@@ -197,57 +246,136 @@ impl Walk<'_> {
                     else_branch,
                 } => {
                     if let Some(other) = else_branch {
-                        pending.push(Step::Expr(*other, boundary));
+                        pending.push(|| Step::Expr(*other, boundary))?;
                     }
-                    pending.push(Step::Expr(*then_branch, boundary));
-                    pending.push(Step::Expr(*cond, boundary));
+                    pending.push(|| Step::Expr(*then_branch, boundary))?;
+                    pending.push(|| Step::Expr(*cond, boundary))?;
                 }
                 ExprKind::Match { scrutinee, arms } => {
                     for arm in arms.iter().rev() {
-                        pending.push(Step::Expr(arm.body, boundary));
+                        self.budget.work(1)?;
+                        pending.push(|| Step::Expr(arm.body, boundary))?;
                         if let Some(guard) = arm.guard {
-                            pending.push(Step::Expr(guard, boundary));
+                            pending.push(|| Step::Expr(guard, boundary))?;
                         }
-                        pending.push(Step::Bind(arm.pat));
+                        pending.push(|| Step::Bind(arm.pat))?;
                     }
-                    pending.push(Step::Expr(*scrutinee, boundary));
+                    pending.push(|| Step::Expr(*scrutinee, boundary))?;
                 }
-                ExprKind::Block(block) => self.block(block, boundary, &mut pending),
+                ExprKind::Block(block) => self.block(block, boundary, &mut pending)?,
                 ExprKind::Closure { params, body, .. } => {
-                    pending.push(Step::Expr(*body, true));
-                    pending.extend(params.iter().rev().map(|param| Step::Bind(param.pattern)));
+                    pending.push(|| Step::Expr(*body, true))?;
+                    pending.extend(params.iter().rev().map(|param| Step::Bind(param.pattern)))?;
                 }
-                ExprKind::Spawn(inner) => pending.push(Step::Expr(*inner, true)),
+                ExprKind::Spawn(inner) => pending.push(|| Step::Expr(*inner, true))?,
                 ExprKind::Try(inner) | ExprKind::Scope { body: inner, .. } => {
-                    pending.push(Step::Expr(*inner, boundary))
+                    pending.push(|| Step::Expr(*inner, boundary))?
                 }
                 ExprKind::List(items) | ExprKind::Tuple(items) => {
-                    pending.extend(items.iter().rev().map(|&item| Step::Expr(item, boundary)));
+                    pending.extend(items.iter().rev().map(|&item| Step::Expr(item, boundary)))?;
                 }
                 ExprKind::MapLit(entries) => {
-                    for &(key, value) in entries.iter().rev() {
-                        pending.push(Step::Expr(value, boundary));
-                        pending.push(Step::Expr(key, boundary));
+                    for entry in entries.iter().rev() {
+                        self.budget.work(1)?;
+                        let &(key, value) = entry;
+                        pending.push(|| Step::Expr(value, boundary))?;
+                        pending.push(|| Step::Expr(key, boundary))?;
                     }
                 }
             }
         }
+        pending.finish()?;
+        Ok(())
     }
 }
 
-fn plain_binder_name(module: &ast::Module, pat: PatId) -> Option<&str> {
-    match &module.pat(pat).kind {
+fn plain_binder_name<'a>(
+    budget: &dyn Budget,
+    module: &'a ast::Module,
+    pat: PatId,
+) -> Result<Option<&'a str>, CompilerError> {
+    budget.work(1)?;
+    Ok(match &module.pat(pat).kind {
         PatKind::Path {
             segments,
             args: None,
         } if segments.len() == 1 => Some(&segments[0].text),
         _ => None,
+    })
+}
+
+struct Pending<'a, T> {
+    budget: &'a dyn Budget,
+    values: Vec<T>,
+    capacity: u64,
+}
+
+impl<'a, T: Retirement> Pending<'a, T> {
+    fn new(budget: &'a dyn Budget) -> Self {
+        Self {
+            budget,
+            values: Vec::new(),
+            capacity: 0,
+        }
+    }
+
+    fn push(&mut self, make: impl FnOnce() -> T) -> Result<(), CompilerError> {
+        self.budget.work(1)?;
+        self.budget.nodes(1)?;
+        let required = self
+            .values
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.budget.overflow_error())?;
+        reserve_vec(self.budget, &mut self.values, &mut self.capacity, required)?;
+        self.values.push(make());
+        Ok(())
+    }
+
+    fn extend(
+        &mut self,
+        mut values: impl ExactSizeIterator<Item = T>,
+    ) -> Result<(), CompilerError> {
+        loop {
+            self.budget.work(1)?;
+            if values.len() == 0 {
+                return Ok(());
+            }
+            self.push(|| values.next().expect("an admitted escape frame"))?;
+        }
+    }
+
+    fn pop(&mut self) -> Result<Option<T>, CompilerError> {
+        self.budget.work(1)?;
+        if let Some(value) = self.values.last() {
+            let work = value.retirement_work_in(self.budget)?;
+            self.budget.work(work)?;
+        }
+        Ok(self.values.pop())
+    }
+
+    fn finish(self) -> Result<(), CompilerError> {
+        let work = self.values.retirement_work_in(self.budget)?;
+        self.budget.work(work)?;
+        self.budget.poll()
+    }
+}
+
+impl Retirement for Step {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        Ok(1)
     }
 }
 
 #[cfg(test)]
+#[path = "escape/metering_tests.rs"]
+mod metering_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compiler_control::CompilerControl;
     use crate::span::Span;
 
     fn append(module: &mut ast::Module, kind: ExprKind) -> ExprId {
@@ -262,6 +390,7 @@ mod tests {
     #[test]
     fn deep_direct_calls_escape_only_across_a_closure_or_task_boundary() {
         std::thread::spawn(|| {
+            let budget = CompilerControl::new(Default::default());
             let mut module = ast::Module::default();
             let callee = append(&mut module, ExprKind::Name("callback".into()));
             let mut body = append(
@@ -292,11 +421,12 @@ mod tests {
             let spawn = append(&mut module, ExprKind::Spawn(body));
             for (expr, expected) in [(body, false), (closure, true), (spawn, true)] {
                 let mut walk = Walk {
+                    budget: &budget,
                     module: &module,
                     name: "callback",
                     escapes: false,
                 };
-                walk.expr(expr);
+                walk.expr(expr).unwrap();
                 assert_eq!(walk.escapes, expected);
             }
         })
@@ -307,6 +437,7 @@ mod tests {
     #[test]
     fn deep_shadowing_patterns_still_make_a_parameter_escape() {
         std::thread::spawn(|| {
+            let budget = CompilerControl::new(Default::default());
             let mut module = ast::Module::default();
             module.pats.push(ast::Pat {
                 kind: PatKind::Path {
@@ -328,17 +459,19 @@ mod tests {
                 pat = next;
             }
             let walk = Walk {
+                budget: &budget,
                 module: &module,
                 name: "callback",
                 escapes: false,
             };
-            assert!(walk.pat_binds(pat));
+            assert!(walk.pat_binds(pat).unwrap());
             assert!(
                 !Walk {
                     name: "other",
                     ..walk
                 }
                 .pat_binds(pat)
+                .unwrap()
             );
         })
         .join()

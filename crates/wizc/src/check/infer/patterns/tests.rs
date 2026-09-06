@@ -35,12 +35,37 @@ fn name(ast: &mut ast::Module, text: &str) -> PatId {
 fn with_pair(ast: ast::Module, test: impl FnOnce(&mut Checker<'_>, &mut Checker<'_>)) {
     let mut world = World::new();
     let module = world.register_module("main", &ast, &mut Vec::new());
-    let mut left_tables = ModuleTables::default();
-    let mut right_tables = ModuleTables::default();
-    let mut left = Checker::new(&world, module, &ast, &[], &mut left_tables, vec![], vec![]);
-    let mut right = Checker::new(&world, module, &ast, &[], &mut right_tables, vec![], vec![]);
-    left.push_body(ExprId(0), Ty::Int, false);
-    right.push_body(ExprId(0), Ty::Int, false);
+    let control = crate::compiler_control::CompilerControl::new(
+        crate::compiler_control::CompilerProfile::default(),
+    );
+    let left_storage = super::super::resources::TableStorage::default();
+    let right_storage = super::super::resources::TableStorage::default();
+    let mut left = Checker::new(
+        &control,
+        &world,
+        module,
+        &ast,
+        &[],
+        ModuleTables::default(),
+        &left_storage,
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let mut right = Checker::new(
+        &control,
+        &world,
+        module,
+        &ast,
+        &[],
+        ModuleTables::default(),
+        &right_storage,
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    left.push_body(ExprId(0), Ty::Int, false).unwrap();
+    right.push_body(ExprId(0), Ty::Int, false).unwrap();
     test(&mut left, &mut right);
     left.assert_settled();
     right.assert_settled();
@@ -56,10 +81,14 @@ fn destructuring_preserves_reserved_parameter_slots_and_binding_order() {
     let direct = name(&mut ast, "direct");
     with_pair(ast, |checker, _| {
         let ty = Ty::Tuple(vec![Ty::Int, Ty::Bool, Ty::Str]);
-        let tuple_slot = checker.reserve_param(false, ty.clone());
-        let direct_slot = checker.reserve_param(true, Ty::Bool);
-        checker.bind_binder_pattern(tuple, &ty, false, true, Some(tuple_slot));
-        checker.bind_binder_pattern(direct, &Ty::Bool, true, true, Some(direct_slot));
+        let tuple_slot = checker.reserve_param(false, ty.clone()).unwrap();
+        let direct_slot = checker.reserve_param(true, Ty::Bool).unwrap();
+        checker
+            .bind_binder_pattern(tuple, &ty, false, true, Some(tuple_slot))
+            .unwrap();
+        checker
+            .bind_binder_pattern(direct, &Ty::Bool, true, true, Some(direct_slot))
+            .unwrap();
         assert_eq!(checker.body().locals.len(), 5);
         for (pat, slot) in [(left, 2), (ignored, 3), (right, 4), (direct, 1)] {
             assert_eq!(checker.tables.pat_res[&pat], PatRes::Binding(slot));
@@ -89,14 +118,18 @@ fn binder_mode_is_local_to_each_pattern_operation() {
     let ordinary = name(&mut ast, "ordinary");
     let literal = pattern(&mut ast, ast::PatKind::LitInt(0));
     with_pair(ast, |checker, _| {
-        checker.bind_binder_pattern(mutable, &Ty::Int, true, false, None);
-        checker.bind_pattern(ordinary, &Ty::Int, None);
-        checker.bind_pattern(literal, &Ty::Int, None);
+        checker
+            .bind_binder_pattern(mutable, &Ty::Int, true, false, None)
+            .unwrap();
+        checker.bind_pattern(ordinary, &Ty::Int, None).unwrap();
+        checker.bind_pattern(literal, &Ty::Int, None).unwrap();
         assert!(checker.tables.bindings[0].assignable);
         assert!(!checker.tables.bindings[1].assignable);
         assert!(checker.tables.diagnostics.is_empty());
-        checker.bind_binder_pattern(literal, &Ty::Int, false, false, None);
-        checker.bind_pattern(literal, &Ty::Int, None);
+        checker
+            .bind_binder_pattern(literal, &Ty::Int, false, false, None)
+            .unwrap();
+        checker.bind_pattern(literal, &Ty::Int, None).unwrap();
         assert_eq!(checker.tables.diagnostics.len(), 1);
         assert_eq!(checker.tables.diagnostics[0].code, "refutable-binder");
     });
@@ -109,13 +142,15 @@ fn alternatives_share_new_slots_and_preserve_outer_bindings() {
     let second = name(&mut ast, "value");
     let either = pattern(&mut ast, ast::PatKind::Or(vec![first, second]));
     with_pair(ast, |checker, _| {
-        checker.declare("outer", false, false, Ty::Bool, Span::new(0, 1));
-        checker.bind_pattern(either, &Ty::Int, None);
+        checker
+            .declare("outer", false, false, Ty::Bool, Span::new(0, 1))
+            .unwrap();
+        checker.bind_pattern(either, &Ty::Int, None).unwrap();
         assert_eq!(checker.body().locals.len(), 2);
         assert_eq!(checker.tables.pat_res[&first], PatRes::Binding(1));
         assert_eq!(checker.tables.pat_res[&second], PatRes::Binding(1));
         assert_eq!(
-            checker.body().scopes[0],
+            checker.body().scopes[0].as_slice(),
             [("outer".to_owned(), 0), ("value".to_owned(), 1)]
         );
         assert!(checker.tables.diagnostics.is_empty());
@@ -137,7 +172,7 @@ fn partial_pattern_work_rolls_back_on_exit_and_unwind() {
         for unwind in [false, true] {
             for after in 1..=5 {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut transaction = InferenceTxn::new(checker, true);
+                    let mut transaction = InferenceTxn::new(checker, true).unwrap();
                     let mut owner = Patterns::new(
                         &mut transaction,
                         Mode::Binder {
@@ -145,13 +180,15 @@ fn partial_pattern_work_rolls_back_on_exit_and_unwind() {
                             is_param: false,
                         },
                     );
-                    owner.pattern(
-                        tuple,
-                        Ty::Tuple(vec![Ty::Int, Ty::Bool, Ty::Bool, Ty::Str]),
-                        None,
-                    );
+                    owner
+                        .pattern(
+                            tuple,
+                            Ty::Tuple(vec![Ty::Int, Ty::Bool, Ty::Bool, Ty::Str]),
+                            None,
+                        )
+                        .unwrap();
                     for _ in 0..after {
-                        assert!(owner.step());
+                        assert!(owner.step().unwrap());
                     }
                     if unwind {
                         panic!("interrupted pattern operation");
@@ -162,15 +199,17 @@ fn partial_pattern_work_rolls_back_on_exit_and_unwind() {
             }
         }
         {
-            let mut outer = InferenceTxn::new(checker, true);
+            let mut outer = InferenceTxn::new(checker, true).unwrap();
             {
-                let mut inner = InferenceTxn::new(&mut outer, true);
-                Patterns::new(&mut inner, Mode::Match).bind(
-                    tuple,
-                    &Ty::Tuple(vec![Ty::Int, Ty::Bool, Ty::Int, Ty::Str]),
-                    None,
-                );
-                inner.commit();
+                let mut inner = InferenceTxn::new(&mut outer, true).unwrap();
+                Patterns::new(&mut inner, Mode::Match)
+                    .bind(
+                        tuple,
+                        &Ty::Tuple(vec![Ty::Int, Ty::Bool, Ty::Int, Ty::Str]),
+                        None,
+                    )
+                    .unwrap();
+                inner.commit().unwrap();
             }
             assert_eq!(outer.body().locals.len(), 3);
         }
@@ -200,7 +239,9 @@ fn each_alternative_has_exactly_the_same_name_set() {
             }
             let either = pattern(&mut ast, ast::PatKind::Or(alternatives));
             with_pair(ast, |checker, _| {
-                checker.bind_pattern(either, &Ty::Tuple(vec![Ty::Int; 3]), None);
+                checker
+                    .bind_pattern(either, &Ty::Tuple(vec![Ty::Int; 3]), None)
+                    .unwrap();
                 let diagnostics = &checker.tables.diagnostics;
                 assert_eq!(
                     diagnostics.len(),
@@ -231,17 +272,16 @@ fn nested_alternatives_reuse_inherited_slots_on_both_backends() {
     const SOURCE: &str = include_str!(
         "../../../../tests/fixtures/embedded/programs/pattern_owner/nested_bindings-01.wzi"
     );
-    let modules = crate::project::with_prelude(vec![crate::project::analyze_source(
-        "main",
-        "main.wzi",
-        SOURCE.to_owned(),
-    )]);
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", SOURCE.to_owned()).unwrap(),
+    ])
+    .unwrap();
     assert!(
         modules
             .iter()
             .all(|module| module.syntax_diagnostics().is_empty())
     );
-    let checked = crate::project::check_modules(&modules, 0);
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
     assert!(
         checked
             .module_tables()
@@ -292,9 +332,9 @@ fn omitted_added_and_substituted_bindings_are_rejected() {
     const SOURCE: &str = include_str!(
         "../../../../tests/fixtures/embedded/programs/pattern_owner/mismatched_bindings-01.wzi"
     );
-    let module = crate::project::analyze_source("main", "main.wzi", SOURCE.to_owned());
+    let module = crate::project::analyze_source("main", "main.wzi", SOURCE.to_owned()).unwrap();
     assert!(module.syntax_diagnostics().is_empty());
-    let checked = crate::project::check_modules(&[module], 0);
+    let checked = crate::project::check_modules(&[module], 0).unwrap();
     let diagnostics = &checked.module_tables()[0].diagnostics;
     assert_eq!(diagnostics.len(), 5, "{diagnostics:?}");
     assert!(
@@ -329,11 +369,11 @@ fn nested_alternative_progress_stays_inside_the_enclosing_transaction() {
     with_pair(ast, |checker, untouched| {
         for after in 1..=9 {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut transaction = InferenceTxn::new(checker, true);
+                let mut transaction = InferenceTxn::new(checker, true).unwrap();
                 let mut owner = Patterns::new(&mut transaction, Mode::Match);
-                owner.pattern(outer, Ty::Int, None);
+                owner.pattern(outer, Ty::Int, None).unwrap();
                 for _ in 0..after {
-                    assert!(owner.step());
+                    assert!(owner.step().unwrap());
                 }
                 panic!("interrupted nested alternative");
             }));
@@ -357,7 +397,9 @@ fn equal_name_sets_still_require_compatible_binding_types() {
     let second = pattern(&mut ast, ast::PatKind::Tuple(vec![right_ignored, right]));
     let either = pattern(&mut ast, ast::PatKind::Or(vec![first, second]));
     with_pair(ast, |checker, _| {
-        checker.bind_pattern(either, &Ty::Tuple(vec![Ty::Int, Ty::Bool]), None);
+        checker
+            .bind_pattern(either, &Ty::Tuple(vec![Ty::Int, Ty::Bool]), None)
+            .unwrap();
         assert_eq!(checker.tables.diagnostics.len(), 1);
         assert_eq!(checker.tables.diagnostics[0].code, "type-mismatch");
         assert_eq!(
@@ -372,9 +414,9 @@ fn struct_field_diagnostics_follow_child_then_field_then_completion_order() {
     const SOURCE: &str = include_str!(
         "../../../../tests/fixtures/embedded/programs/pattern_owner/field_diagnostics-01.wzi"
     );
-    let module = crate::project::analyze_source("main", "main.wzi", SOURCE.to_owned());
+    let module = crate::project::analyze_source("main", "main.wzi", SOURCE.to_owned()).unwrap();
     assert!(module.syntax_diagnostics().is_empty());
-    let checked = crate::project::check_modules(&[module], 0);
+    let checked = crate::project::check_modules(&[module], 0).unwrap();
     let diagnostics = &checked.module_tables()[0].diagnostics;
     assert_eq!(
         diagnostics
@@ -401,7 +443,7 @@ fn deep_right_nested_alternatives_keep_inherited_slots_on_an_ordinary_thread() {
             root = pattern(&mut ast, ast::PatKind::Or(vec![first, root]));
         }
         with_pair(ast, |checker, _| {
-            checker.bind_pattern(root, &Ty::Int, None);
+            checker.bind_pattern(root, &Ty::Int, None).unwrap();
             assert_eq!(checker.body().locals.len(), 1);
             assert_eq!(checker.pat_tys.len(), 16_385);
             assert!(

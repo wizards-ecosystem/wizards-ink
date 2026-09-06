@@ -8,12 +8,8 @@ use wizc::api::Session;
 use wizc::project;
 
 fn session(source: &str) -> Session {
-    let modules = vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )];
-    let session = Session::from_modules(modules, 0);
+    let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
+    let session = Session::from_modules(modules, 0).unwrap();
     let found = session.diagnostics();
     assert!(found.is_empty(), "{:?}", found[0].diagnostic);
     session
@@ -167,8 +163,8 @@ fn an_incomplete_summary_is_not_rendered_authority_free() {
             "fixtures/embedded/programs/docs/an_incomplete_summary_is_not_rendered_authority_free-01.wzi"
         )
         .to_string(),
-    )];
-    let session = Session::from_modules(modules, 0);
+    ).unwrap()];
+    let session = Session::from_modules(modules, 0).unwrap();
     let modules = wizc::docgen::collect(&session, false);
     let shown = modules
         .iter()

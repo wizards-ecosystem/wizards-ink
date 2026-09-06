@@ -19,11 +19,13 @@ use std::io::Write;
 
 use crate::authority::{Allowance, AllowanceError};
 use crate::check::world::ValueDef;
+use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::diagnostics::Severity;
 use crate::execution::ExecutionProfile;
 use crate::interp::{ModuleUnit, Panic, render_panic};
 use crate::project::{self, ModuleData};
 use crate::vm::{self, exec::MainState};
+use crate::{RootDatabase, SourceFile};
 
 /// One accumulating program, plus the machine state its statements have built.
 pub struct Repl {
@@ -55,6 +57,7 @@ pub struct Repl {
 /// data flattened into a string and re-parsed, in a compiler whose diagnostics
 /// are structured data first. It also could not survive a message containing a
 /// NUL, which a Wizzy string literal may hold.
+#[derive(Debug)]
 pub struct Rejection {
     /// The leading diagnostic's code, when a diagnostic produced this.
     pub code: Option<&'static str>,
@@ -90,6 +93,56 @@ impl std::fmt::Display for Rejection {
     }
 }
 
+#[derive(Debug)]
+pub enum ReplError {
+    Allowance(AllowanceError),
+    Compiler(CompilerError),
+    Rejected(Rejection),
+}
+
+impl std::fmt::Display for ReplError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Allowance(AllowanceError::Scoped(grant)) => {
+                write!(formatter, "scoped grant `{grant}` is not supported")
+            }
+            Self::Allowance(AllowanceError::Unknown(effect)) => {
+                write!(formatter, "unknown effect `{effect}`")
+            }
+            Self::Compiler(error) => error.fmt(formatter),
+            Self::Rejected(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for ReplError {}
+
+enum CompileError {
+    Compiler(CompilerError),
+    Rejected(Rejection),
+}
+
+impl From<CompilerError> for CompileError {
+    fn from(error: CompilerError) -> Self {
+        Self::Compiler(error)
+    }
+}
+
+impl From<Rejection> for CompileError {
+    fn from(error: Rejection) -> Self {
+        Self::Rejected(error)
+    }
+}
+
+impl From<CompileError> for ReplError {
+    fn from(error: CompileError) -> Self {
+        match error {
+            CompileError::Compiler(error) => Self::Compiler(error),
+            CompileError::Rejected(error) => Self::Rejected(error),
+        }
+    }
+}
+
 pub enum Answer {
     /// Nothing to say: an item, or a statement with no value.
     Quiet,
@@ -99,6 +152,11 @@ pub enum Answer {
     Printed(String),
     /// It ran and panicked.
     Panicked(String),
+}
+
+enum EntryAnswer {
+    Prepared(Answer),
+    Published(Answer),
 }
 
 impl Repl {
@@ -122,7 +180,7 @@ impl Repl {
 
     /// A session that may do only what `--allow` granted. Grant names are
     /// checked against the effects the empty session knows, which is all of them.
-    pub fn with_grants(allow: &[String], deny_all: bool) -> Result<Repl, AllowanceError> {
+    pub fn with_grants(allow: &[String], deny_all: bool) -> Result<Repl, ReplError> {
         Self::with_grants_and_profile(allow, deny_all, ExecutionProfile::default())
     }
 
@@ -130,12 +188,14 @@ impl Repl {
         allow: &[String],
         deny_all: bool,
         profile: ExecutionProfile,
-    ) -> Result<Repl, AllowanceError> {
+    ) -> Result<Repl, ReplError> {
         let mut repl = Repl::with_profile(profile);
-        let built = repl
-            .compile()
-            .unwrap_or_else(|why| panic!("the empty session compiles: {why}"));
-        repl.allowance = Allowance::parse(&built.checked.world, allow, deny_all)?;
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let db = RootDatabase::default();
+        let built = repl.compile(&request, &db)?;
+        repl.allowance = Allowance::parse(&built.checked.world, allow, deny_all)
+            .map_err(ReplError::Allowance)?;
+        request.try_publish().map_err(ReplError::Compiler)?;
         Ok(repl)
     }
 
@@ -145,60 +205,126 @@ impl Repl {
 
     /// Feeds one entry — one line, or a block that took several — to the
     /// session.
-    pub fn feed(&mut self, entry: &str) -> Answer {
+    pub fn feed(&mut self, entry: &str) -> Result<Answer, CompilerError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let db = RootDatabase::default();
+        self.feed_with_request(entry, &request, &db)
+    }
+
+    fn feed_with_request(
+        &mut self,
+        entry: &str,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<Answer, CompilerError> {
+        let values = self.values;
+        let previous_failure = self.last_failure.take();
+        let result = self
+            .feed_candidate(entry, request, db)
+            .and_then(|answer| match answer {
+                EntryAnswer::Prepared(answer) => {
+                    request.try_publish()?;
+                    Ok(answer)
+                }
+                EntryAnswer::Published(answer) => Ok(answer),
+            });
+        if result.is_err() {
+            self.values = values;
+            self.last_failure = previous_failure;
+        }
+        result
+    }
+
+    fn feed_candidate(
+        &mut self,
+        entry: &str,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<EntryAnswer, CompilerError> {
         self.last_failure = None;
         let entry = entry.trim_end();
         if entry.trim().is_empty() {
-            return Answer::Quiet;
+            return Ok(EntryAnswer::Prepared(Answer::Quiet));
         }
         // A leading continuation cannot be attached after the previous entry
         // has run. Use the accepted trailing form to keep the entry open.
         if !self.statements.is_empty()
-            && let Some((first, flush_right)) = first_kind(entry)
+            && let Some((first, flush_right)) = first_kind(request, db, entry)?
             && crate::syntax::parser::continues_before(first, flush_right)
         {
-            return Answer::Rejected(Rejection::bare(
+            return Ok(EntryAnswer::Prepared(Answer::Rejected(Rejection::bare(
                 "error: this line continues the entry before it, and that one has already run\n  \
                  = help: end the previous line with the operator so the session buffers it",
-            ));
+            ))));
         }
         if is_item(entry) {
-            return self.add_item(entry);
+            return self.add_item(entry, request, db);
         }
         // A statement is a statement. An *expression* is the one the compiler
         // complains about, and the complaint is exactly the signal: a value
         // nobody used is a value worth showing.
-        match self.add(&[entry.to_string()]) {
-            Answer::Rejected(why) if why.code == Some("unused-result") => {
+        match self.add(&[entry.to_string()], request, db)? {
+            EntryAnswer::Prepared(Answer::Rejected(why)) if why.code == Some("unused-result") => {
                 self.values += 1;
                 let name = format!("_result{}", self.values);
                 let bind = format!("let {name} = {entry}");
-                match self.add(&[bind.clone(), format!("print(\"{{{name}}}\")")]) {
+                match self.add(
+                    &[bind.clone(), format!("print(\"{{{name}}}\")")],
+                    request,
+                    db,
+                )? {
                     // No text form: keep the binding, which is still worth
                     // having, and say nothing.
-                    Answer::Rejected(_) => self.add(&[bind]),
-                    answer => answer,
+                    EntryAnswer::Prepared(Answer::Rejected(_)) => self.add(&[bind], request, db),
+                    answer => Ok(answer),
                 }
             }
-            answer => answer,
+            answer => Ok(answer),
         }
     }
 
-    fn add_item(&mut self, entry: &str) -> Answer {
+    fn add_item(
+        &mut self,
+        entry: &str,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<EntryAnswer, CompilerError> {
         let kept = self.items.len();
         self.items.push(entry.to_string());
-        let built = match self.compile() {
+        let built = match self.prepare_entry(request, db, kept, self.statements.len()) {
             Ok(built) => built,
-            Err(report) => match self.take_over(&report, kept, self.statements.len()) {
-                Some(built) => built,
-                None => {
-                    self.items.truncate(kept);
-                    return Answer::Rejected(report);
-                }
-            },
+            Err(error) => {
+                self.items.truncate(kept);
+                return match error {
+                    CompileError::Rejected(report) => {
+                        Ok(EntryAnswer::Prepared(Answer::Rejected(report)))
+                    }
+                    CompileError::Compiler(error) => Err(error),
+                };
+            }
         };
+        if let Err(error) = request.try_publish() {
+            self.items.truncate(kept);
+            return Err(error);
+        }
+        self.commit_rename(built.renamed);
         self.clause = built.clause;
-        Answer::Quiet
+        Ok(EntryAnswer::Published(Answer::Quiet))
+    }
+
+    fn prepare_entry(
+        &self,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+        items: usize,
+        statements: usize,
+    ) -> Result<Built, CompileError> {
+        match self.compile(request, db) {
+            Err(CompileError::Rejected(report)) => self
+                .take_over(&report, items, statements, request, db)?
+                .ok_or(CompileError::Rejected(report)),
+            result => result,
+        }
     }
 
     /// Lets a new entry take a name the session already holds, by renaming
@@ -214,29 +340,54 @@ impl Repl {
     /// rename does not make the session compile: then the original refusal
     /// stands, which is the honest answer rather than a second one about a
     /// name nobody wrote.
-    fn take_over(&mut self, report: &Rejection, items: usize, statements: usize) -> Option<Built> {
-        let taken = report.taken.as_deref()?;
-        let fresh = self.fresh_name(taken);
+    fn take_over(
+        &self,
+        report: &Rejection,
+        items: usize,
+        statements: usize,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<Option<Built>, CompilerError> {
+        let Some(taken) = report.taken.as_deref() else {
+            return Ok(None);
+        };
+        let fresh = self.fresh_name(taken, request, db)?;
         let mut renamed_items = self.items.clone();
         let mut renamed_statements = self.statements.clone();
         for text in renamed_items[..items]
             .iter_mut()
             .chain(renamed_statements[..statements].iter_mut())
         {
-            *text = rename(text, taken, &fresh);
+            *text = rename(text, taken, &fresh, request, db)?;
         }
-        let built = self
-            .compile_with(&renamed_items, &renamed_statements)
-            .ok()?;
-        self.items = renamed_items;
-        self.statements = renamed_statements;
-        Some(built)
+        let mut built = match self.compile_with(&renamed_items, &renamed_statements, request, db) {
+            Ok(built) => built,
+            Err(CompileError::Rejected(_)) => return Ok(None),
+            Err(CompileError::Compiler(error)) => return Err(error),
+        };
+        built.renamed = Some(Renamed {
+            items: renamed_items,
+            statements: renamed_statements,
+        });
+        Ok(Some(built))
+    }
+
+    fn commit_rename(&mut self, renamed: Option<Renamed>) {
+        if let Some(renamed) = renamed {
+            self.items = renamed.items;
+            self.statements = renamed.statements;
+        }
     }
 
     /// A name like `x1` that the session does not already use anywhere.
-    fn fresh_name(&self, name: &str) -> String {
+    fn fresh_name(
+        &self,
+        name: &str,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<String, CompilerError> {
         let source = self.render_with(&self.items, &self.statements, "");
-        let lexed = crate::syntax::lexer::lex(&source);
+        let lexed = lex(request, db, &source)?;
         let used: Vec<&str> = lexed
             .tokens
             .iter()
@@ -247,24 +398,31 @@ impl Repl {
         loop {
             let candidate = format!("{name}{n}");
             if !used.contains(&candidate.as_str()) {
-                return candidate;
+                return Ok(candidate);
             }
             n += 1;
         }
     }
 
-    fn add(&mut self, entries: &[String]) -> Answer {
+    fn add(
+        &mut self,
+        entries: &[String],
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<EntryAnswer, CompilerError> {
         let before = self.statements.len();
         self.statements.extend(entries.iter().cloned());
-        let built = match self.compile() {
+        let built = match self.prepare_entry(request, db, self.items.len(), before) {
             Ok(built) => built,
-            Err(report) => match self.take_over(&report, self.items.len(), before) {
-                Some(built) => built,
-                None => {
-                    self.statements.truncate(before);
-                    return Answer::Rejected(report);
-                }
-            },
+            Err(error) => {
+                self.statements.truncate(before);
+                return match error {
+                    CompileError::Rejected(report) => {
+                        Ok(EntryAnswer::Prepared(Answer::Rejected(report)))
+                    }
+                    CompileError::Compiler(error) => Err(error),
+                };
+            }
         };
         let Built {
             modules,
@@ -273,6 +431,7 @@ impl Repl {
             main,
             spans,
             clause,
+            renamed,
         } = built;
         let units: Vec<ModuleUnit> = modules.iter().map(|m| m.unit()).collect();
 
@@ -281,12 +440,22 @@ impl Repl {
         // boundary is a fact about the program rather than a guess — and
         // register numbers, which shift as a session gains bindings, do not
         // come into it.
-        let at = self.offset_of(before, &clause);
+        let (items, statements) = renamed
+            .as_ref()
+            .map_or((&self.items, &self.statements), |renamed| {
+                (&renamed.items, &renamed.statements)
+            });
+        let at = Self::offset_of(items, statements, before, &clause);
         let from = spans.iter().position(|span| span.start >= at);
+        if let Err(error) = request.try_publish() {
+            self.statements.truncate(before);
+            return Err(error);
+        }
+        self.commit_rename(renamed);
         // An entry that compiles to nothing — a comment — has nothing to run.
         let Some(from) = from else {
             self.clause = clause;
-            return Answer::Quiet;
+            return Ok(EntryAnswer::Published(Answer::Quiet));
         };
 
         let mut out = Vec::new();
@@ -312,11 +481,13 @@ impl Repl {
             Ok(outcome) => outcome,
             Err(error) => {
                 self.statements.truncate(before);
-                return Answer::Rejected(Rejection::bare(format!("error: {error}")));
+                return Ok(EntryAnswer::Published(Answer::Rejected(Rejection::bare(
+                    format!("error: {error}"),
+                ))));
             }
         };
         let printed = String::from_utf8_lossy(&out).into_owned();
-        match outcome {
+        Ok(EntryAnswer::Published(match outcome {
             Ok(state) => {
                 self.state = state;
                 self.clause = clause;
@@ -333,7 +504,7 @@ impl Repl {
                 self.last_failure = Some(*panic);
                 Answer::Panicked(report)
             }
-        }
+        }))
     }
 
     /// The session as one file, which is what makes every answer here the same
@@ -342,15 +513,31 @@ impl Repl {
     /// Canonically formatted, because it is a file you can save: what the
     /// session accumulates is line-oriented, and only the formatter knows how
     /// a multi-line entry should sit inside `main`.
-    pub fn source(&self) -> String {
+    pub fn source(&self) -> Result<String, CompilerError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let db = RootDatabase::default();
+        let source = self.source_with_request(&request, &db)?;
+        request.try_publish()?;
+        Ok(source)
+    }
+
+    fn source_with_request(
+        &self,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<String, CompilerError> {
         let text = self.render(&self.statements);
-        crate::fmt::format(&text).unwrap_or(text)
+        match crate::fmt::format_with_request(request, db, &text) {
+            Ok(formatted) => Ok(formatted),
+            Err(crate::fmt::FormatError::Diagnostics(_)) => Ok(text),
+            Err(crate::fmt::FormatError::Compiler(error)) => Err(error),
+        }
     }
 
     /// The byte offset where statement `index` begins in the rendered source.
-    fn offset_of(&self, index: usize, clause: &str) -> u32 {
+    fn offset_of(items: &[String], statements: &[String], index: usize, clause: &str) -> u32 {
         let mut text = String::new();
-        for item in &self.items {
+        for item in items {
             text.push_str(item);
             text.push_str("\n\n");
         }
@@ -360,7 +547,7 @@ impl Repl {
             text.push_str(clause);
         }
         text.push_str(" {\n");
-        for statement in &self.statements[..index] {
+        for statement in &statements[..index] {
             text.push_str("    ");
             text.push_str(statement);
             text.push('\n');
@@ -394,21 +581,28 @@ impl Repl {
         text
     }
 
-    fn compile(&self) -> Result<Built, Rejection> {
-        self.compile_with(&self.items, &self.statements)
+    fn compile(&self, request: &CompilerRequest, db: &RootDatabase) -> Result<Built, CompileError> {
+        self.compile_with(&self.items, &self.statements, request, db)
     }
 
-    fn compile_with(&self, items: &[String], statements: &[String]) -> Result<Built, Rejection> {
+    fn compile_with(
+        &self,
+        items: &[String],
+        statements: &[String],
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<Built, CompileError> {
         let source = self.render_with(items, statements, "");
-        let modules =
-            project::with_prelude(vec![project::analyze_source("repl", "repl.wzi", source)]);
+        let module = project::analyze_source_with_request(request, db, "repl", "repl.wzi", source)?;
+        let modules = project::with_prelude_with_request(request, db, vec![module])?;
         let syntax = modules[0].syntax_diagnostics();
         if let Some(first) = syntax.first() {
             return Err(Rejection::new(
                 first.code,
                 crate::diagnostics::render(first, "repl", &modules[0].source),
                 None,
-            ));
+            )
+            .into());
         }
         // Before anything about types: a `return` in the session's `main`
         // would end the session, and the session keeps going. A valid session
@@ -417,16 +611,17 @@ impl Repl {
         if returns_from_main(&modules[0].lowered.module) {
             return Err(Rejection::bare(
                 "error: `return` would end the session, which keeps going — bind the value instead",
-            ));
+            )
+            .into());
         }
-        let inferred = project::check_modules(&modules, 0);
+        let inferred = project::check_modules_with_request(request, db, &modules, 0)?;
         let inferred_main = inferred
             .world
             .module(inferred.entry)
             .values
             .get("main")
             .and_then(ValueDef::sole_fn)
-            .expect("the session renders a `main`, and this program checked");
+            .ok_or(CompilerError::Invalidated)?;
         let main_span = inferred.world.fn_info(inferred_main).span;
         // The generated `main` is deliberately bare during inference. Its one
         // provisional missing-effect diagnostic is replaced by the inferred
@@ -449,7 +644,7 @@ impl Repl {
                 .collect();
             let taken = matches!(lead.code, "duplicate-binding" | "duplicate-name")
                 .then(|| lead.span.text(&modules[0].source).to_string());
-            return Err(Rejection::new(lead.code, text.join("\n\n"), taken));
+            return Err(Rejection::new(lead.code, text.join("\n\n"), taken).into());
         }
         let ground = &inferred.effects.fns[inferred_main.0 as usize].ground;
         let withheld = self.allowance.missing(&inferred.world, ground);
@@ -463,7 +658,8 @@ impl Repl {
                     .map(|effect| format!("--allow {effect}"))
                     .collect::<Vec<_>>()
                     .join(" ")
-            )));
+            ))
+            .into());
         }
         let clause = inferred
             .world
@@ -478,9 +674,10 @@ impl Repl {
             (modules, inferred)
         } else {
             let source = self.render_with(items, statements, &clause);
-            let modules =
-                project::with_prelude(vec![project::analyze_source("repl", "repl.wzi", source)]);
-            let checked = project::check_modules(&modules, 0);
+            let module =
+                project::analyze_source_with_request(request, db, "repl", "repl.wzi", source)?;
+            let modules = project::with_prelude_with_request(request, db, vec![module])?;
+            let checked = project::check_modules_with_request(request, db, &modules, 0)?;
             let complaints: Vec<&crate::diagnostics::Diagnostic> = checked.module_tables[0]
                 .diagnostics
                 .iter()
@@ -493,24 +690,20 @@ impl Repl {
                         crate::diagnostics::render(diagnostic, "repl", &modules[0].source)
                     })
                     .collect();
-                return Err(Rejection::new(lead.code, text.join("\n\n"), None));
+                return Err(Rejection::new(lead.code, text.join("\n\n"), None).into());
             }
             (modules, checked)
         };
         let units: Vec<ModuleUnit> = modules.iter().map(|m| m.unit()).collect();
         let program = vm::compile(&checked, &units)
             .map_err(|error| Rejection::bare(format!("error: {error}")))?;
-        // Not a rejection: `render_with` writes `fn main` every time, and the
-        // program checked clean above. A missing one is this file being wrong,
-        // and telling the person at the prompt that their entry was bad would
-        // be a compiler fault wearing a user's.
         let main = checked
             .world
             .module(checked.entry)
             .values
             .get("main")
             .and_then(ValueDef::sole_fn)
-            .expect("the session renders a `main`, and this program checked");
+            .ok_or(CompilerError::Invalidated)?;
         let body = program.body(program.fns[main.0 as usize]);
         let spans = body.spans.clone();
         drop(units);
@@ -521,6 +714,7 @@ impl Repl {
             main,
             spans,
             clause,
+            renamed: None,
         })
     }
 }
@@ -534,12 +728,32 @@ struct Built {
     spans: Vec<crate::span::Span>,
     /// The clause `main` has earned by now.
     clause: String,
+    renamed: Option<Renamed>,
+}
+
+struct Renamed {
+    items: Vec<String>,
+    statements: Vec<String>,
 }
 
 impl Default for Repl {
     fn default() -> Self {
         Repl::new()
     }
+}
+
+fn lex(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    source: &str,
+) -> Result<std::sync::Arc<crate::syntax::lexer::Lexed>, CompilerError> {
+    request.admit_source("repl.wzi", source)?;
+    let file = SourceFile::new(
+        db,
+        request.control().copy_text("repl.wzi")?,
+        request.control().copy_text(source)?,
+    );
+    request.lex(db, file)
 }
 
 /// Rewrites every occurrence of `from` in one entry.
@@ -550,11 +764,17 @@ impl Default for Repl {
 /// a coarser set than resolution would — a parameter elsewhere with the same
 /// name goes with it — which is still the same program, because it renames
 /// that name's every occurrence too. `fresh_name` is what makes it safe.
-fn rename(entry: &str, from: &str, to: &str) -> String {
+fn rename(
+    entry: &str,
+    from: &str,
+    to: &str,
+    request: &CompilerRequest,
+    db: &RootDatabase,
+) -> Result<String, CompilerError> {
     use crate::syntax::token::TokenKind as T;
     let mut out = String::new();
     let mut at = 0usize;
-    for token in &crate::syntax::lexer::lex(entry).tokens {
+    for token in &lex(request, db, entry)?.tokens {
         if token.kind != T::Ident || token.span.text(entry) != from {
             continue;
         }
@@ -563,12 +783,16 @@ fn rename(entry: &str, from: &str, to: &str) -> String {
         at = token.span.end as usize;
     }
     out.push_str(&entry[at..]);
-    out
+    Ok(out)
 }
 
 /// The first significant token of an entry, and whether it touches what
 /// follows it, which is what tells a leading `-` from a negation.
-fn first_kind(entry: &str) -> Option<(crate::syntax::token::TokenKind, bool)> {
+fn first_kind(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    entry: &str,
+) -> Result<Option<(crate::syntax::token::TokenKind, bool)>, CompilerError> {
     use crate::syntax::token::TokenKind as T;
     let significant = |k: &T| {
         !matches!(
@@ -576,17 +800,32 @@ fn first_kind(entry: &str) -> Option<(crate::syntax::token::TokenKind, bool)> {
             T::Whitespace | T::Newline | T::Comment | T::DocComment | T::Eof
         )
     };
-    let tokens = crate::syntax::lexer::lex(entry).tokens;
-    let at = tokens.iter().position(|t| significant(&t.kind))?;
+    let lexed = lex(request, db, entry)?;
+    let tokens = &lexed.tokens;
+    let Some(at) = tokens.iter().position(|t| significant(&t.kind)) else {
+        return Ok(None);
+    };
     let flush_right = tokens.get(at + 1).is_some_and(|t| significant(&t.kind));
-    Some((tokens[at].kind, flush_right))
+    Ok(Some((tokens[at].kind, flush_right)))
 }
 
 /// Whether an entry is still open — a brace, paren or bracket it has not
 /// closed — so the session should keep reading before it decides anything.
-pub fn incomplete(text: &str) -> bool {
+pub fn incomplete(text: &str) -> Result<bool, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let db = RootDatabase::default();
+    let incomplete = incomplete_with_request(&request, &db, text)?;
+    request.try_publish()?;
+    Ok(incomplete)
+}
+
+fn incomplete_with_request(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    text: &str,
+) -> Result<bool, CompilerError> {
     use crate::syntax::token::TokenKind as T;
-    let lexed = crate::syntax::lexer::lex(text);
+    let lexed = lex(request, db, text)?;
     let multiline_opens = lexed
         .tokens
         .iter()
@@ -598,7 +837,7 @@ pub fn incomplete(text: &str) -> bool {
         .filter(|token| token.kind == T::StringClose && token.span.text(text) == "\"\"\"")
         .count();
     if multiline_opens > multiline_closes {
-        return true;
+        return Ok(true);
     }
     let kinds: Vec<T> = lexed
         .tokens
@@ -621,7 +860,7 @@ pub fn incomplete(text: &str) -> bool {
     }
     // Rule 1: inside an open delimiter.
     if depth > 0 {
-        return true;
+        return Ok(true);
     }
     // Rule 2: ending on something that continues the line. Bracket depth was
     // the whole test here, which is one of the four rules
@@ -631,7 +870,7 @@ pub fn incomplete(text: &str) -> bool {
         .last()
         .is_some_and(|k| crate::syntax::parser::continues_after(*k))
     {
-        return true;
+        return Ok(true);
     }
     // Rule 4, and the block every item body needs: a declaration is finished
     // when its body is, not when its parentheses balance. `fn f()` on its own
@@ -641,9 +880,9 @@ pub fn incomplete(text: &str) -> bool {
         head,
         Some(T::Fn | T::Test | T::Struct | T::Enum | T::Resource | T::Opaque)
     ) {
-        return !kinds.contains(&T::RBrace);
+        return Ok(!kinds.contains(&T::RBrace));
     }
-    false
+    Ok(false)
 }
 
 /// Whether an entry declares something rather than doing something.
@@ -682,6 +921,8 @@ pub fn run(
     )?;
     let mut line = String::new();
     let mut entry = String::new();
+    let mut request = CompilerRequest::new(CompilerProfile::default());
+    let mut db = RootDatabase::default();
     loop {
         write!(out, "{}", if entry.is_empty() { "> " } else { "... " })?;
         out.flush()?;
@@ -695,15 +936,37 @@ pub fn run(
         }
         entry.push_str(line.trim_end_matches(['\r', '\n']));
         // A block takes as many lines as it takes.
-        if incomplete(&entry) {
-            continue;
+        match incomplete_with_request(&request, &db, &entry) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(error) => {
+                writeln!(out, "error[{}]: {error}", error.code())?;
+                entry.clear();
+                request = CompilerRequest::new(CompilerProfile::default());
+                db = RootDatabase::default();
+                continue;
+            }
         }
         let entry = std::mem::take(&mut entry);
+        let current_request = std::mem::replace(
+            &mut request,
+            CompilerRequest::new(CompilerProfile::default()),
+        );
+        let current_db = std::mem::take(&mut db);
         let entry = entry.as_str();
         match entry.trim() {
             ":quit" | ":q" => return Ok(()),
             ":source" => {
-                write!(out, "{}", repl.source())?;
+                let source = repl
+                    .source_with_request(&current_request, &current_db)
+                    .and_then(|source| {
+                        current_request.try_publish()?;
+                        Ok(source)
+                    });
+                match source {
+                    Ok(source) => write!(out, "{source}")?,
+                    Err(error) => writeln!(out, "error[{}]: {error}", error.code())?,
+                }
                 continue;
             }
             ":help" => {
@@ -715,11 +978,12 @@ pub fn run(
             }
             _ => {}
         }
-        match repl.feed(entry) {
-            Answer::Quiet => {}
-            Answer::Printed(text) => write!(out, "{text}")?,
-            Answer::Rejected(report) => writeln!(out, "{report}")?,
-            Answer::Panicked(report) => writeln!(out, "{report}")?,
+        match repl.feed_with_request(entry, &current_request, &current_db) {
+            Ok(Answer::Quiet) => {}
+            Ok(Answer::Printed(text)) => write!(out, "{text}")?,
+            Ok(Answer::Rejected(report)) => writeln!(out, "{report}")?,
+            Ok(Answer::Panicked(report)) => writeln!(out, "{report}")?,
+            Err(error) => writeln!(out, "error[{}]: {error}", error.code())?,
         }
     }
 }
@@ -752,6 +1016,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stopped_compilation_preserves_the_session_for_a_fresh_request() {
+        let mut repl = Repl::new();
+        assert!(matches!(
+            repl.feed("fn saved() -> Int { 7 }").unwrap(),
+            Answer::Quiet
+        ));
+        let items = repl.items.clone();
+        let statements = repl.statements.clone();
+        let clause = repl.clause.clone();
+        let values = repl.values;
+        let db = RootDatabase::default();
+        for entry in ["fn stopped() {}", "let stopped = saved()", "saved()"] {
+            let request = CompilerRequest::new(CompilerProfile::default());
+            assert!(request.cancel_handle().cancel());
+            assert!(matches!(
+                repl.feed_with_request(entry, &request, &db),
+                Err(CompilerError::Cancelled)
+            ));
+            assert_eq!(repl.items, items);
+            assert_eq!(repl.statements, statements);
+            assert_eq!(repl.clause, clause);
+            assert_eq!(repl.values, values);
+            assert!(repl.last_failure().is_none());
+        }
+        assert_eq!(printed(&mut repl, "saved()"), "7\n");
+    }
+
+    #[test]
     fn entry_profiles_refuse_then_allow_fresh_sessions_and_preserve_saved_locals() {
         let entries =
             include_str!("../tests/fixtures/embedded/templates/guest_depth_repl/session-01.wzi")
@@ -763,20 +1055,23 @@ mod tests {
                 .expect("supported profile")
         };
         let mut zero = Repl::with_profile(profile(0));
-        assert!(matches!(zero.feed(entries[0]), Answer::Quiet));
-        assert!(matches!(zero.feed(entries[1]), Answer::Panicked(_)));
+        assert!(matches!(zero.feed(entries[0]).unwrap(), Answer::Quiet));
+        assert!(matches!(
+            zero.feed(entries[1]).unwrap(),
+            Answer::Panicked(_)
+        ));
         let crate::execution::FailureCause::ResourceLimit(limit) =
             &zero.last_failure().expect("typed root refusal").cause
         else {
             panic!("expected a resource limit");
         };
         assert_eq!((limit.limit, limit.attempted), (0, 1));
-        assert!(!zero.source().contains("let saved"));
+        assert!(!zero.source().unwrap().contains("let saved"));
 
         let mut one = Repl::with_profile(profile(1));
         printed(&mut one, entries[0]);
         printed(&mut one, entries[1]);
-        assert!(matches!(one.feed(entries[2]), Answer::Panicked(_)));
+        assert!(matches!(one.feed(entries[2]).unwrap(), Answer::Panicked(_)));
         let crate::execution::FailureCause::ResourceLimit(limit) =
             &one.last_failure().expect("typed callee refusal").cause
         else {
@@ -797,7 +1092,7 @@ mod tests {
     }
 
     fn printed(repl: &mut Repl, entry: &str) -> String {
-        match repl.feed(entry) {
+        match repl.feed(entry).unwrap() {
             Answer::Printed(text) => text,
             Answer::Quiet => String::new(),
             Answer::Rejected(report) => panic!("rejected `{entry}`:\n{report}"),
@@ -806,7 +1101,7 @@ mod tests {
     }
 
     fn rejected(repl: &mut Repl, entry: &str) -> String {
-        match repl.feed(entry) {
+        match repl.feed(entry).unwrap() {
             Answer::Rejected(report) => report.text,
             other => panic!(
                 "expected `{entry}` to be rejected, got {}",
@@ -821,16 +1116,18 @@ mod tests {
     }
 
     fn panicked(repl: &mut Repl, entry: &str) -> String {
-        match repl.feed(entry) {
+        match repl.feed(entry).unwrap() {
             Answer::Panicked(report) => report,
             _ => panic!("expected `{entry}` to panic"),
         }
     }
 
     fn run_both(source: String) -> (String, String) {
-        let modules =
-            project::with_prelude(vec![project::analyze_source("repl", "repl.wzi", source)]);
-        let checked = project::check_modules(&modules, 0);
+        let modules = project::with_prelude(vec![
+            project::analyze_source("repl", "repl.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
         assert!(!checked.has_errors(), "the saved session must still check");
         let units: Vec<ModuleUnit> = modules.iter().map(|module| module.unit()).collect();
 
@@ -856,7 +1153,11 @@ mod tests {
         let why = rejected(&mut repl, "print(\"{x}\")");
         assert!(why.contains("uses io"), "{why}");
         assert!(why.contains("--allow io"), "{why}");
-        assert!(!repl.source().contains("print"), "{}", repl.source());
+        assert!(
+            !repl.source().unwrap().contains("print"),
+            "{}",
+            repl.source().unwrap()
+        );
 
         let mut repl = Repl::with_grants(&["io".to_string()], false).expect("io is an effect");
         printed(&mut repl, "let x = 1 + 1");
@@ -864,7 +1165,7 @@ mod tests {
 
         assert!(matches!(
             Repl::with_grants(&["nonsense".to_string()], false),
-            Err(AllowanceError::Unknown(name)) if name == "nonsense"
+            Err(ReplError::Allowance(AllowanceError::Unknown(name))) if name == "nonsense"
         ));
     }
 
@@ -875,7 +1176,7 @@ mod tests {
         let mut repl = Repl::new();
         printed(&mut repl, "let xs = [1, 2, 3]");
         printed(&mut repl, "for x in xs {\n    print(\"{x}\")\n}");
-        let source = repl.source();
+        let source = repl.source().unwrap();
         assert_eq!(
             source,
             "fn main() uses io {\n    let xs = [1, 2, 3]\n    for x in xs {\n        print(\"{x}\")\n    }\n}\n"
@@ -898,7 +1199,7 @@ mod tests {
         assert_eq!(printed(&mut repl, "[0].map(fn(_item) { n })"), "[21]\n");
 
         let expected = "[21]\n";
-        let (walked, compiled) = run_both(repl.source());
+        let (walked, compiled) = run_both(repl.source().unwrap());
         assert_eq!(walked, expected);
         assert_eq!(compiled, expected);
     }
@@ -916,7 +1217,7 @@ mod tests {
         );
 
         let expected = "[42]\n";
-        let (walked, compiled) = run_both(repl.source());
+        let (walked, compiled) = run_both(repl.source().unwrap());
         assert_eq!(walked, expected);
         assert_eq!(compiled, expected);
     }
@@ -932,7 +1233,10 @@ mod tests {
             ),
             "[8]\n"
         );
-        match repl.feed("let doomed = {\n    total += 10\n    1 / 0\n}") {
+        match repl
+            .feed("let doomed = {\n    total += 10\n    1 / 0\n}")
+            .unwrap()
+        {
             Answer::Panicked(report) => assert!(report.contains("division by zero"), "{report}"),
             _ => panic!("expected the later entry to panic"),
         }
@@ -954,7 +1258,7 @@ mod tests {
         printed(&mut repl, "fn dummy() -> Int { 0 }");
         assert_eq!(printed(&mut repl, "f(41)"), "42\n");
 
-        let (walked, compiled) = run_both(repl.source());
+        let (walked, compiled) = run_both(repl.source().unwrap());
         assert_eq!(walked, "42\n");
         assert_eq!(compiled, "42\n");
     }
@@ -1036,7 +1340,7 @@ mod tests {
         assert_eq!(printed(&mut repl, "dummy()"), "0\n");
         assert_eq!(printed(&mut repl, "add_two(40)"), "42\n");
 
-        let (walked, compiled) = run_both(repl.source());
+        let (walked, compiled) = run_both(repl.source().unwrap());
         assert_eq!(walked, "0\n42\n");
         assert_eq!(compiled, "0\n42\n");
     }
@@ -1084,7 +1388,11 @@ mod tests {
         let report = rejected(&mut repl, "fn noisy() { print(\"noise\") }");
         assert!(report.contains("error[missing-effect]"), "{report}");
         assert!(report.contains("`noisy`"), "{report}");
-        assert!(!repl.source().contains("noisy"), "{}", repl.source());
+        assert!(
+            !repl.source().unwrap().contains("noisy"),
+            "{}",
+            repl.source().unwrap()
+        );
 
         printed(&mut repl, "fn noisy() uses io { print(\"noise\") }");
         assert_eq!(printed(&mut repl, "noisy()"), "noise\n");
@@ -1189,7 +1497,8 @@ mod tests {
             use crate::ast::{Block, Expr, ExprId, ExprKind, Item};
             use crate::span::Span;
 
-            let source = project::analyze_source("main", "main.wzi", "fn main() {}".into());
+            let source =
+                project::analyze_source("main", "main.wzi", "fn main() {}".into()).unwrap();
             let mut module = source.ast().clone();
             let leaf = ExprId(module.exprs.len() as u32);
             module.exprs.push(Expr {
@@ -1221,7 +1530,9 @@ mod tests {
                 "fn main() { let f = fn() { return } }",
             ] {
                 assert!(!returns_from_main(
-                    project::analyze_source("main", "main.wzi", source.into()).ast()
+                    project::analyze_source("main", "main.wzi", source.into())
+                        .unwrap()
+                        .ast()
                 ));
             }
         })
@@ -1233,7 +1544,7 @@ mod tests {
     fn a_panicking_entry_rolls_the_session_back() {
         let mut repl = Repl::new();
         printed(&mut repl, "var total = 7");
-        match repl.feed("1 / 0") {
+        match repl.feed("1 / 0").unwrap() {
             Answer::Panicked(report) => assert!(report.contains("division by zero"), "{report}"),
             _ => panic!("expected a panic"),
         }
@@ -1265,29 +1576,30 @@ mod tests {
         printed(&mut repl, "fn twice(x: Int) -> Int {\n    x * 2\n}");
         printed(&mut repl, "let n = 21");
         printed(&mut repl, "twice(n)");
-        let source = repl.source();
+        let source = repl.source().unwrap();
         assert!(source.contains("fn twice(x: Int) -> Int"));
         assert!(source.contains("let n = 21"));
         assert!(source.contains("fn main()"));
         // And it is a real program: checking it says nothing.
-        let modules = crate::project::with_prelude(vec![crate::project::analyze_source(
-            "s", "s.wzi", source,
-        )]);
-        let checked = crate::project::check_modules(&modules, 0);
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("s", "s.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
         assert!(!checked.has_errors());
     }
 
     #[test]
     fn a_block_takes_as_many_lines_as_it_takes() {
-        assert!(incomplete("for i in 1..=3 {"));
-        assert!(incomplete("fn f() {\n    1"));
-        assert!(!incomplete("fn f() {\n    1\n}"));
-        assert!(!incomplete("let n = 1"));
+        assert!(incomplete("for i in 1..=3 {").unwrap());
+        assert!(incomplete("fn f() {\n    1").unwrap());
+        assert!(!incomplete("fn f() {\n    1\n}").unwrap());
+        assert!(!incomplete("let n = 1").unwrap());
         // A brace inside a string is text, not structure.
-        assert!(!incomplete("print(\"{n}\")"));
-        assert!(incomplete("let text = \"\"\""));
-        assert!(incomplete("let text = \"\"\"\nbody"));
-        assert!(!incomplete("let text = \"\"\"\nbody\n\"\"\""));
+        assert!(!incomplete("print(\"{n}\")").unwrap());
+        assert!(incomplete("let text = \"\"\"").unwrap());
+        assert!(incomplete("let text = \"\"\"\nbody").unwrap());
+        assert!(!incomplete("let text = \"\"\"\nbody\n\"\"\"").unwrap());
     }
 
     #[test]
@@ -1337,14 +1649,15 @@ mod tests {
         printed(&mut repl, "let x = 2");
         assert_eq!(printed(&mut repl, "x"), "2\n");
 
-        let source = repl.source();
+        let source = repl.source().unwrap();
         assert!(source.contains("let x1 = 1"), "{source}");
         assert!(source.contains("print(\"first {x1}\")"), "{source}");
         assert!(source.contains("let x = 2"), "{source}");
-        let modules = crate::project::with_prelude(vec![crate::project::analyze_source(
-            "s", "s.wzi", source,
-        )]);
-        let checked = crate::project::check_modules(&modules, 0);
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("s", "s.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
         assert!(!checked.has_errors());
     }
 
@@ -1356,7 +1669,7 @@ mod tests {
         printed(&mut repl, "let x = 1");
         printed(&mut repl, "print(\"the letter x is {x}\")");
         printed(&mut repl, "let x = 2");
-        let source = repl.source();
+        let source = repl.source().unwrap();
         assert!(source.contains("\"the letter x is {x1}\""), "{source}");
     }
 
@@ -1377,22 +1690,22 @@ mod tests {
     #[test]
     fn an_entry_ends_where_the_language_says_a_line_does() {
         // Rule 1, as before.
-        assert!(incomplete("for i in 1..=3 {"));
-        assert!(!incomplete("let n = 1"));
+        assert!(incomplete("for i in 1..=3 {").unwrap());
+        assert!(!incomplete("let n = 1").unwrap());
         // Rule 2: a line ending on something that continues it.
-        assert!(incomplete("let x = 1 +"));
-        assert!(incomplete("let xs = ["));
-        assert!(incomplete("let x ="));
-        assert!(incomplete("f(a,"));
-        assert!(incomplete("let x = value."));
-        assert!(incomplete("let x = value?."));
+        assert!(incomplete("let x = 1 +").unwrap());
+        assert!(incomplete("let xs = [").unwrap());
+        assert!(incomplete("let x =").unwrap());
+        assert!(incomplete("f(a,").unwrap());
+        assert!(incomplete("let x = value.").unwrap());
+        assert!(incomplete("let x = value?.").unwrap());
         // Rule 4, and the body every declaration needs.
-        assert!(incomplete("fn f()"));
-        assert!(incomplete("fn f()\n    -> Int"));
-        assert!(!incomplete("fn f() -> Int {\n    1\n}"));
-        assert!(incomplete("struct P {"));
+        assert!(incomplete("fn f()").unwrap());
+        assert!(incomplete("fn f()\n    -> Int").unwrap());
+        assert!(!incomplete("fn f() -> Int {\n    1\n}").unwrap());
+        assert!(incomplete("struct P {").unwrap());
         // A brace inside a string is text, not structure.
-        assert!(!incomplete("print(\"{n}\")"));
+        assert!(!incomplete("print(\"{n}\")").unwrap());
     }
 
     #[test]
@@ -1420,7 +1733,11 @@ mod tests {
             "{report}"
         );
         assert_eq!(printed(&mut repl, "t"), "hello\n");
-        assert!(repl.source().contains("let t = s\n"), "{}", repl.source());
+        assert!(
+            repl.source().unwrap().contains("let t = s\n"),
+            "{}",
+            repl.source().unwrap()
+        );
 
         // A binary operator leads a line the same way ([ADR-0096]), and a
         // flush `-` is negation, so it opens an entry rather than continuing

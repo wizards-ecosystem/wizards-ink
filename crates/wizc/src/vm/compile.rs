@@ -20,10 +20,10 @@ mod statements;
 mod values;
 mod walk;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use crate::ast::{self, BinOp, ExprId, ExprKind, PatId, StrPart, UnOp};
-use crate::check::traits::Trait;
+use crate::check::traits::TraitSet;
 use crate::check::types::{ConstId, FnId, ModuleId, Ty};
 use crate::check::{ArgSource, CallTarget, Checked, IndexKind, ModuleTables, NameRes, PatRes};
 use crate::interp::ModuleUnit;
@@ -221,7 +221,7 @@ enum LoopLimit {
 /// The code being built for one body.
 struct FrameBuilder {
     module: ModuleId,
-    param_bounds: Vec<BTreeSet<Trait>>,
+    param_bounds: Vec<TraitSet>,
     code: Vec<Op>,
     spans: Vec<Span>,
     /// Registers `0..slots` are the checker's local slots.
@@ -979,10 +979,10 @@ mod tests {
     use crate::project;
 
     fn compile_source(source: &str) -> Program {
-        let module = project::analyze_source("main", "main.wzi", source.to_string());
+        let module = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
         assert!(module.syntax_diagnostics().is_empty());
-        let modules = project::with_prelude(vec![module]);
-        let checked = project::check_modules(&modules, 0);
+        let modules = project::with_prelude(vec![module]).unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
         assert!(
             checked
                 .module_tables()
@@ -1003,9 +1003,10 @@ mod tests {
                 "main",
                 "main.wzi",
                 "fn value() -> Int { 0 }\nfn main() {}\n".to_string(),
-            );
-            let mut modules = project::with_prelude(vec![module]);
-            let mut checked = project::check_modules(&modules, 0);
+            )
+            .unwrap();
+            let modules = project::with_prelude(vec![module]).unwrap();
+            let mut checked = project::check_modules(&modules, 0).unwrap();
             assert!(
                 !checked.has_errors(),
                 "{:?}",
@@ -1036,9 +1037,7 @@ mod tests {
                         .unwrap()
                 )
             };
-            let ast = &mut std::sync::Arc::get_mut(&mut modules[index].lowered)
-                .unwrap()
-                .module;
+            let mut ast = modules[index].ast().clone();
             let ExprKind::Block(block) = &ast.expr(body).kind else {
                 panic!("function block")
             };
@@ -1060,7 +1059,13 @@ mod tests {
                 unreachable!()
             };
             block.tail = Some(tail);
-            let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+            let mut units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+            units[index] = ModuleUnit::unbound(
+                modules[index].name.clone(),
+                modules[index].path.clone(),
+                &modules[index].source,
+                &ast,
+            );
             let program = compile_validated(&checked, &units).unwrap();
             let compiled = program
                 .bodies
@@ -1080,15 +1085,15 @@ mod tests {
             let module = project::analyze_source(
                 "main", "main.wzi",
                 "fn id(value: Int) -> Int { value }\nfn value(values: List<Int>) -> Int { id(values[0]) }\nfn main() {}\n".to_string(),
-            );
-            let mut modules = project::with_prelude(vec![module]);
-            let mut checked = project::check_modules(&modules, 0);
+            ).unwrap();
+            let modules = project::with_prelude(vec![module]).unwrap();
+            let mut checked = project::check_modules(&modules, 0).unwrap();
             assert!(!checked.has_errors(), "{:?}", checked.module_tables.iter().map(|tables| &tables.diagnostics).collect::<Vec<_>>());
             let function = checked.world.fns.iter().find(|info| info.name == "value").unwrap();
             let module = function.module;
             let body = function.body;
             let index = module.0 as usize - crate::check::world::STD_MODULES;
-            let ast = &mut std::sync::Arc::get_mut(&mut modules[index].lowered).unwrap().module;
+            let mut ast = modules[index].ast().clone();
             let ExprKind::Block(block) = &ast.expr(body).kind else { panic!("function block") };
             let outer = block.tail.unwrap();
             let ExprKind::Call { callee, args, .. } = ast.expr(outer).kind.clone() else { panic!("identity call") };
@@ -1109,7 +1114,13 @@ mod tests {
             }
             let ExprKind::Block(block) = &mut ast.exprs[body.0 as usize].kind else { unreachable!() };
             block.tail = Some(inner);
-            let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+            let mut units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+            units[index] = ModuleUnit::unbound(
+                modules[index].name.clone(),
+                modules[index].path.clone(),
+                &modules[index].source,
+                &ast,
+            );
             let program = compile_validated(&checked, &units).unwrap();
             let body = program.bodies.iter().find(|body| body.name == "value").unwrap();
             let order: Vec<_> = body.code.iter().filter_map(|op| match op {

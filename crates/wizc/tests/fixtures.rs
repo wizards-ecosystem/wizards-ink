@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use wizc::syntax::{lexer, parser};
+use wizc::syntax;
 
 const LINE_CONTINUATIONS: &str =
     include_str!("fixtures/embedded/layout-inputs/line-continuation/both_dot_directions-01.wzi");
@@ -88,8 +88,8 @@ fn source(path: &Path) -> String {
 }
 
 fn syntax_codes(source: &str) -> Vec<&'static str> {
-    let lexed = lexer::lex(source);
-    let parsed = parser::parse(source, &lexed);
+    let lexed = syntax::lex(source).unwrap();
+    let parsed = syntax::parse(source).unwrap();
     wizc::syntax::diagnostics(&lexed, &parsed)
         .into_iter()
         .map(|diagnostic| diagnostic.code)
@@ -267,7 +267,7 @@ fn dot_continuations_accept_every_line_ending() {
 fn a_standalone_numeric_dot_is_an_int_followed_by_a_missing_field() {
     use wizc::syntax::token::TokenKind;
 
-    let lexed = lexer::lex(STANDALONE_NUMERIC_DOT);
+    let lexed = syntax::lex(STANDALONE_NUMERIC_DOT).unwrap();
     let significant: Vec<_> = lexed
         .tokens
         .iter()
@@ -315,8 +315,7 @@ fn an_unparsed_hole_is_reported_at_its_brace() {
     assert_eq!(syntax_codes(UNPARSED_HOLE_NESTED), vec!["unparsed-hole"]);
 
     // The fix-it makes the literal brace the author meant.
-    let lexed = wizc::syntax::lexer::lex(UNPARSED_HOLE_TYPO);
-    let parsed = wizc::syntax::parser::parse(UNPARSED_HOLE_TYPO, &lexed);
+    let parsed = syntax::parse(UNPARSED_HOLE_TYPO).unwrap();
     let fixit = &parsed.diagnostics[0].fixits[0];
     let repaired = wizc::diagnostics::apply(UNPARSED_HOLE_TYPO, &fixit.edits).expect("applies");
     assert!(syntax_codes(&repaired).is_empty(), "{repaired}");
@@ -328,8 +327,8 @@ fn a_reached_interpolation_expression_keeps_its_diagnostic() {
         syntax_codes(REACHED_HOLE_ERROR),
         vec!["expected-expression"]
     );
-    let lexed = lexer::lex(REACHED_HOLE_ERROR);
-    let parsed = parser::parse(REACHED_HOLE_ERROR, &lexed);
+    let lexed = syntax::lex(REACHED_HOLE_ERROR).unwrap();
+    let parsed = syntax::parse(REACHED_HOLE_ERROR).unwrap();
     assert_eq!(
         parsed.tree.reconstruct(&lexed, REACHED_HOLE_ERROR),
         REACHED_HOLE_ERROR
@@ -384,7 +383,7 @@ fn a_raw_prefix_touches_its_quote() {
         syntax_codes(RAW_PREFIX_GAP),
         vec!["raw-prefix-touches-quote"]
     );
-    let lexed = lexer::lex(RAW_PREFIX_GAP);
+    let lexed = syntax::lex(RAW_PREFIX_GAP).unwrap();
     let fixit = &lexed.diagnostics[0].fixits[0];
     let repaired = wizc::diagnostics::apply(RAW_PREFIX_GAP, &fixit.edits).expect("applies");
     assert!(syntax_codes(&repaired).is_empty(), "{repaired}");
@@ -392,8 +391,8 @@ fn a_raw_prefix_touches_its_quote() {
 
 #[test]
 fn raw_strings_round_trip_and_format_canonically() {
-    let lexed = lexer::lex(RAW_STRINGS);
-    let parsed = parser::parse(RAW_STRINGS, &lexed);
+    let lexed = syntax::lex(RAW_STRINGS).unwrap();
+    let parsed = syntax::parse(RAW_STRINGS).unwrap();
     assert!(
         wizc::syntax::diagnostics(&lexed, &parsed).is_empty(),
         "raw string fixture must parse"
@@ -868,7 +867,7 @@ fn looks_like_wizzy(value: &str) -> bool {
 fn resource_header(source: &str) -> Option<bool> {
     use wizc::syntax::token::TokenKind;
 
-    let lexed = lexer::lex(source);
+    let lexed = syntax::lex(source).unwrap();
     let mut kinds = lexed.tokens.iter().map(|token| token.kind).filter(|kind| {
         !matches!(
             kind,

@@ -1,0 +1,233 @@
+use super::*;
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+use crate::diagnostics::{Applicability, FixIt, Label, Severity, TextEdit};
+use crate::span::Span;
+use crate::syntax::kind::NodeKind;
+use crate::syntax::tree::{Node, NodeId, SyntaxTree};
+
+fn fixture(
+    lexical: Vec<Diagnostic>,
+    syntactic: Vec<Diagnostic>,
+    unparsed_holes: Vec<Span>,
+) -> (Lexed, Parsed) {
+    (
+        Lexed {
+            tokens: Vec::new(),
+            diagnostics: lexical,
+        },
+        Parsed {
+            tree: SyntaxTree {
+                nodes: vec![Node {
+                    kind: NodeKind::Module,
+                    span: Span::new(0, 0),
+                    children: Vec::new(),
+                }],
+                root: NodeId(0),
+            },
+            diagnostics: syntactic,
+            unparsed_holes,
+        },
+    )
+}
+
+fn marker(code: &'static str, start: u32, end: u32) -> Diagnostic {
+    Diagnostic::error(code, Span::new(start, end), "")
+}
+
+fn control(limits: CompilerLimits) -> CompilerControl {
+    CompilerControl::new(limits.validate().unwrap())
+}
+
+#[test]
+fn collectors_preserve_stable_order_complete_payloads_and_hole_boundaries() {
+    let lexical_tie = Diagnostic {
+        code: "lexical-tie",
+        severity: Severity::Warning,
+        span: Span::new(4, 6),
+        message: "a warning with \u{3bb}".to_string(),
+        labels: vec![
+            Label {
+                span: Span::new(1, 2),
+                message: "first label".to_string(),
+            },
+            Label {
+                span: Span::new(6, 6),
+                message: String::new(),
+            },
+        ],
+        fixits: vec![
+            FixIt {
+                message: "replace and remove".to_string(),
+                applicability: Applicability::MachineApplicable,
+                edits: vec![
+                    TextEdit {
+                        span: Span::new(4, 6),
+                        replacement: "\u{3bb}".to_string(),
+                    },
+                    TextEdit {
+                        span: Span::new(8, 9),
+                        replacement: String::new(),
+                    },
+                ],
+            },
+            FixIt {
+                message: "insert".to_string(),
+                applicability: Applicability::MaybeIncorrect,
+                edits: vec![TextEdit {
+                    span: Span::new(6, 6),
+                    replacement: ")".to_string(),
+                }],
+            },
+        ],
+    };
+    let parser_tie = marker("parser-tie", 4, 6);
+    let wide = marker("same-start-wide", 4, 7);
+    let left = marker("left-overlap", 9, 11);
+    let right = marker("right-overlap", 19, 21);
+    let late = marker("late", 30, 31);
+    let early = marker("early", 1, 2);
+    let parser_in_hole = marker("parser-in-hole", 12, 13);
+    let (lexed, parsed) = fixture(
+        vec![
+            late.clone(),
+            marker("contained", 12, 13),
+            lexical_tie.clone(),
+            right.clone(),
+            marker("whole-hole", 10, 20),
+            left.clone(),
+            wide.clone(),
+            marker("empty-at-hole-end", 20, 20),
+        ],
+        vec![parser_tie.clone(), parser_in_hole.clone(), early.clone()],
+        vec![Span::new(40, 45), Span::new(10, 20)],
+    );
+    let original = (lexed.clone(), parsed.clone());
+    let expected = vec![
+        early,
+        lexical_tie,
+        parser_tie,
+        wide,
+        left,
+        parser_in_hole,
+        right,
+        late,
+    ];
+    let meter = control(CompilerLimits {
+        diagnostics: 0,
+        ..CompilerLimits::V1
+    });
+    assert_eq!(diagnostics(&lexed, &parsed), expected);
+    assert_eq!(
+        diagnostics_with_budget(&meter, &lexed, &parsed).unwrap(),
+        expected
+    );
+    assert_eq!(meter.usage().diagnostics, 0);
+    assert_eq!((lexed, parsed), original);
+}
+
+#[test]
+fn exact_projection_limits_refuse_the_whole_answer_after_partial_preparation() {
+    let (lexed, parsed) = fixture(
+        vec![marker("later", 2, 3)],
+        vec![marker("earlier", 0, 1)],
+        Vec::new(),
+    );
+    let expected = vec![marker("earlier", 0, 1), marker("later", 2, 3)];
+    for (work, storage, succeeds) in [(44, 160, true), (43, 160, false), (44, 159, false)] {
+        let meter = control(CompilerLimits {
+            work,
+            storage,
+            diagnostics: 0,
+            ..CompilerLimits::V1
+        });
+        let answer = diagnostics_with_budget(&meter, &lexed, &parsed);
+        if succeeds {
+            assert_eq!(answer.unwrap(), expected);
+            assert_eq!(
+                meter.usage(),
+                CompilerUsage {
+                    work: 44,
+                    storage: 160,
+                    ..CompilerUsage::default()
+                }
+            );
+            meter.try_publish().unwrap();
+        } else {
+            let error = answer.expect_err("no partial projection");
+            assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+            assert!(meter.usage().storage >= 96);
+            assert_eq!(meter.try_publish(), Err(error.clone()));
+            assert_eq!(diagnostics_with_budget(&meter, &lexed, &parsed), Err(error));
+        }
+        assert_eq!(meter.usage().diagnostics, 0);
+        assert_eq!(diagnostics(&lexed, &parsed), expected);
+    }
+    let fresh = control(CompilerLimits::V1);
+    assert_eq!(
+        diagnostics_with_budget(&fresh, &lexed, &parsed).unwrap(),
+        expected
+    );
+}
+
+struct CancelAtSort(CompilerControl);
+
+impl Budget for CancelAtSort {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.0.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.0.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.0.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.0.stop_error(self.0.budget_error())
+    }
+
+    fn sort(&self, items: u64, key_bytes: u64) -> Result<(), CompilerError> {
+        self.0.charge_sort(items, key_bytes)?;
+        assert!(self.0.cancel_handle().cancel());
+        Ok(())
+    }
+}
+
+#[test]
+fn cancellation_rejects_empty_and_fully_prepared_projections() {
+    let cancelled = control(CompilerLimits::V1);
+    assert!(cancelled.cancel_handle().cancel());
+    let (empty_lexed, empty_parsed) = fixture(Vec::new(), Vec::new(), Vec::new());
+    assert_eq!(
+        diagnostics_with_budget(&cancelled, &empty_lexed, &empty_parsed),
+        Err(CompilerError::Cancelled)
+    );
+    assert_eq!(cancelled.usage(), CompilerUsage::default());
+
+    let (lexed, parsed) = fixture(
+        vec![marker("later", 2, 3)],
+        vec![marker("earlier", 0, 1)],
+        Vec::new(),
+    );
+    let meter = CancelAtSort(control(CompilerLimits::V1));
+    assert_eq!(
+        diagnostics_with_budget(&meter, &lexed, &parsed),
+        Err(CompilerError::Cancelled)
+    );
+    assert_eq!(
+        meter.0.usage(),
+        CompilerUsage {
+            work: 44,
+            storage: 160,
+            ..CompilerUsage::default()
+        }
+    );
+    assert_eq!(meter.0.try_publish(), Err(CompilerError::Cancelled));
+    let fresh = control(CompilerLimits::V1);
+    assert_eq!(
+        diagnostics_with_budget(&fresh, &lexed, &parsed).unwrap(),
+        diagnostics(&lexed, &parsed)
+    );
+}

@@ -1,13 +1,19 @@
 //! The incremental database behind batch compilation and persistent tooling.
 
+mod accounting;
+mod frontend;
+mod input;
+pub(crate) mod operation;
+pub(crate) mod phase;
+mod queries;
+
+pub(crate) use accounting::{AnalysisPurpose, AnalysisRole};
+pub use input::ModuleFile;
+pub(crate) use queries::single_source;
+pub use queries::{analyze, check_program, lex, lower_source, parse};
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-use crate::check::Checked;
-use crate::lower::{self as lowering, Lowered};
-use crate::project::{self, ModuleData};
-use crate::syntax::lexer::{self, Lexed};
-use crate::syntax::parser::{self, Parsed};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct QueryCounts {
@@ -49,33 +55,38 @@ pub struct SourceFile {
 }
 
 #[salsa::input]
-pub struct ModuleFile {
-    #[returns(copy)]
-    pub source: SourceFile,
-    #[returns(ref)]
-    pub name: String,
-    #[returns(copy)]
-    pub is_prelude: bool,
-}
-
-#[salsa::input]
 pub struct Program {
     #[returns(ref)]
     pub files: Vec<ModuleFile>,
     #[returns(copy)]
-    pub entry: u32,
+    pub entry: usize,
 }
 
 #[salsa::db]
 pub trait Db: salsa::Database {
     fn query_counters(&self) -> &QueryCounters;
+    fn operation_context(&self) -> &operation::OperationContext;
+    fn implicit_prelude(&self) -> &input::ImplicitPrelude;
 }
 
 #[salsa::db]
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct RootDatabase {
     storage: salsa::Storage<Self>,
     counters: Arc<QueryCounters>,
+    operation: operation::OperationContext,
+    prelude: Arc<input::ImplicitPrelude>,
+}
+
+impl Clone for RootDatabase {
+    fn clone(&self) -> Self {
+        Self {
+            storage: self.storage.clone(),
+            counters: self.counters.clone(),
+            operation: operation::OperationContext::default(),
+            prelude: self.prelude.clone(),
+        }
+    }
 }
 
 impl RootDatabase {
@@ -92,50 +103,12 @@ impl Db for RootDatabase {
     fn query_counters(&self) -> &QueryCounters {
         &self.counters
     }
-}
 
-#[salsa::tracked(returns(clone))]
-pub fn lex(db: &dyn Db, file: SourceFile) -> Arc<Lexed> {
-    db.query_counters().lex.fetch_add(1, Ordering::Relaxed);
-    Arc::new(lexer::lex(file.text(db)))
-}
+    fn operation_context(&self) -> &operation::OperationContext {
+        &self.operation
+    }
 
-#[salsa::tracked(returns(clone))]
-pub fn parse(db: &dyn Db, file: SourceFile) -> Arc<Parsed> {
-    db.query_counters().parse.fetch_add(1, Ordering::Relaxed);
-    Arc::new(parser::parse(file.text(db), &lex(db, file)))
-}
-
-#[salsa::tracked(returns(clone), no_eq)]
-pub fn lower_source(db: &dyn Db, file: SourceFile) -> Arc<Lowered> {
-    db.query_counters().lower.fetch_add(1, Ordering::Relaxed);
-    let lexed = lex(db, file);
-    let parsed = parse(db, file);
-    Arc::new(lowering::lower(file.text(db), &lexed, &parsed.tree))
-}
-
-#[salsa::tracked(returns(clone), no_eq)]
-pub fn analyze(db: &dyn Db, module: ModuleFile) -> Arc<ModuleData> {
-    db.query_counters().analyze.fetch_add(1, Ordering::Relaxed);
-    let file = module.source(db);
-    Arc::new(ModuleData::from_analysis(
-        module.name(db).clone(),
-        file.path(db).clone(),
-        file.text(db).clone(),
-        lex(db, file),
-        parse(db, file),
-        lower_source(db, file),
-        module.is_prelude(db),
-    ))
-}
-
-#[salsa::tracked(returns(clone), no_eq)]
-pub fn check_program(db: &dyn Db, program: Program) -> Arc<Checked> {
-    db.query_counters().check.fetch_add(1, Ordering::Relaxed);
-    let modules: Vec<ModuleData> = program
-        .files(db)
-        .iter()
-        .map(|module| (*analyze(db, *module)).clone())
-        .collect();
-    Arc::new(project::check_modules(&modules, program.entry(db) as usize))
+    fn implicit_prelude(&self) -> &input::ImplicitPrelude {
+        &self.prelude
+    }
 }

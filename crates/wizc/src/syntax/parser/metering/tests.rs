@@ -1,0 +1,276 @@
+use super::*;
+use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerUsage};
+use crate::db::phase::with_test_meter;
+
+fn limits(work: u64, storage: u64) -> CompilerLimits {
+    CompilerLimits {
+        work,
+        storage,
+        ..CompilerLimits::default()
+    }
+}
+
+fn budget(limits: CompilerLimits) -> CompilerError {
+    CompilerError::BudgetExceeded {
+        accounting_version: ACCOUNTING_VERSION,
+        limits,
+    }
+}
+
+fn cursor_fixture<'s, 'meter, 'db>(
+    source: &'s str,
+    lexed: &'s Lexed,
+    meter: &'meter PhaseMeter<'db>,
+) -> Parser<'s, 'meter, 'db> {
+    Parser {
+        meter,
+        source,
+        lexed,
+        sig: lexed
+            .tokens
+            .iter()
+            .enumerate()
+            .filter(|(_, token)| !is_trivia(token.kind) && token.kind != T::Eof)
+            .map(|(index, _)| index)
+            .collect(),
+        pos: 0,
+        events: Vec::new(),
+        event_capacity: 0,
+        diagnostics: Vec::new(),
+        diagnostic_capacity: 0,
+        unparsed_holes: Vec::new(),
+        hole_capacity: 0,
+        nl_significant: true,
+        depth: 0,
+        depth_refusals: 0,
+        reported_too_deep: false,
+    }
+}
+
+#[test]
+fn empty_parse_has_a_fixed_exclusive_bill_and_never_returns_a_partial_tree() {
+    let lexed = crate::syntax::lex("").unwrap();
+    let expected = CompilerUsage {
+        work: 13,
+        storage: 10 * 64 + 5 * 4 * 8,
+        ..CompilerUsage::default()
+    };
+    for limits in [limits(13, 800), limits(14, 801)] {
+        let (result, usage) =
+            with_test_meter(limits, "", |meter, _| parse_with_meter("", &lexed, meter));
+        let parsed = result.unwrap();
+        assert_eq!(usage, expected);
+        assert!(parsed.diagnostics.is_empty());
+        assert!(parsed.unparsed_holes.is_empty());
+        assert_eq!(parsed.tree.root, NodeId(0));
+        assert_eq!(parsed.tree.nodes.len(), 1);
+        assert_eq!(parsed.tree.nodes[0].kind, Module);
+        assert_eq!(parsed.tree.nodes[0].span, Span::new(0, 0));
+        assert_eq!(parsed.tree.nodes[0].children, [Child::Token(0)]);
+    }
+    for limits in [limits(12, 800), limits(13, 799)] {
+        let (result, _) =
+            with_test_meter(limits, "", |meter, _| parse_with_meter("", &lexed, meter));
+        assert_eq!(result.unwrap_err(), budget(limits));
+    }
+}
+
+#[test]
+fn wrapping_a_finished_node_links_forward_without_moving_events() {
+    let lexed = crate::syntax::lex("").unwrap();
+    let (result, usage) = with_test_meter(CompilerLimits::default(), "", |meter, control| {
+        let mut parser = cursor_fixture("", &lexed, meter);
+        let opened = parser.open()?;
+        let closed = parser.close(opened, LiteralExpr)?;
+        let before = control.usage();
+        let wrapper = parser.open_before(closed)?;
+        assert_eq!(control.usage().work, 5);
+        assert_eq!(control.usage().storage, 416);
+        assert_eq!(wrapper.index, 2);
+        assert!(matches!(
+            parser.events.as_slice(),
+            [
+                Event::Open {
+                    kind: LiteralExpr,
+                    forward_parent: Some(2)
+                },
+                Event::Close,
+                Event::Open {
+                    kind: ErrorTree,
+                    forward_parent: None
+                }
+            ]
+        ));
+        assert_eq!(control.usage().work - before.work, 2);
+        assert_eq!(control.usage().storage - before.storage, 128);
+        let outer = parser.close(wrapper, FieldExpr)?;
+        let again = parser.open_before(closed)?;
+        assert_eq!(again.index, 4);
+        assert!(matches!(
+            parser.events[2],
+            Event::Open {
+                kind: FieldExpr,
+                forward_parent: Some(2)
+            }
+        ));
+        assert!(matches!(
+            parser.events[outer.index],
+            Event::Open {
+                kind: FieldExpr,
+                ..
+            }
+        ));
+        Ok(())
+    });
+    result.unwrap();
+    assert_eq!(usage.work, 14);
+    assert_eq!(usage.storage, 704);
+
+    let limited = limits(4, 416);
+    let (result, _) = with_test_meter(limited, "", |meter, _| {
+        let mut parser = cursor_fixture("", &lexed, meter);
+        let opened = parser.open()?;
+        let closed = parser.close(opened, LiteralExpr)?;
+        let result = parser.open_before(closed);
+        assert!(matches!(
+            parser.events.as_slice(),
+            [
+                Event::Open {
+                    kind: LiteralExpr,
+                    forward_parent: None
+                },
+                Event::Close
+            ]
+        ));
+        result.map(|_| ())
+    });
+    assert_eq!(result.unwrap_err(), budget(limited));
+}
+
+#[test]
+fn the_tree_pass_is_charged_and_observes_cancellation() {
+    let lexed = crate::syntax::lex("").unwrap();
+    let events = || {
+        [
+            Event::Open {
+                kind: Module,
+                forward_parent: None,
+            },
+            Event::Close,
+        ]
+    };
+    let (result, usage) = with_test_meter(limits(7, 384), "", |meter, _| {
+        build_tree(&lexed, &mut events(), meter)
+    });
+    assert_eq!(result.unwrap().nodes.len(), 1);
+    assert_eq!(usage.work, 7);
+    assert_eq!(usage.storage, 384);
+    let limited = limits(6, 384);
+    let (result, _) = with_test_meter(limited, "", |meter, _| {
+        build_tree(&lexed, &mut events(), meter)
+    });
+    assert_eq!(result.unwrap_err(), budget(limited));
+
+    let (result, usage) = with_test_meter(limits(7, 384), "", |meter, control| {
+        assert!(control.cancel_handle().cancel());
+        build_tree(&lexed, &mut events(), meter)
+    });
+    assert_eq!(result.unwrap_err(), CompilerError::Cancelled);
+    assert_eq!(usage, CompilerUsage::default());
+}
+
+#[test]
+fn forward_parents_open_the_outermost_wrapper_first() {
+    let source = "a.b.c";
+    let lexed = crate::syntax::lex(source).unwrap();
+    let (result, _) = with_test_meter(CompilerLimits::default(), source, |meter, _| {
+        let mut parser = cursor_fixture(source, &lexed, meter);
+        let name = parser.open()?;
+        parser.advance()?;
+        let mut closed = parser.close(name, NameExpr)?;
+        for _ in 0..2 {
+            let field = parser.open_before(closed)?;
+            parser.advance()?;
+            parser.advance()?;
+            closed = parser.close(field, FieldExpr)?;
+        }
+        build_tree(&lexed, &mut parser.events, meter)
+    });
+    let tree = result.unwrap();
+    let root = &tree.nodes[tree.root.0 as usize];
+    assert_eq!(root.kind, FieldExpr);
+    assert_eq!(root.span, Span::new(0, 5));
+    let Child::Node(inner) = root.children[0] else {
+        panic!("the outer field wraps the inner one");
+    };
+    assert_eq!(tree.nodes[inner.0 as usize].kind, FieldExpr);
+    assert_eq!(tree.nodes[inner.0 as usize].span, Span::new(0, 3));
+    let Child::Node(name) = tree.nodes[inner.0 as usize].children[0] else {
+        panic!("the inner field wraps the name");
+    };
+    assert_eq!(tree.nodes[name.0 as usize].kind, NameExpr);
+    assert_eq!(tree.nodes[name.0 as usize].span, Span::new(0, 1));
+}
+
+#[test]
+fn speculative_type_reads_restore_syntax_state_without_refunding_work() {
+    for source in ["<Int>(0)", "<Int> + 0"] {
+        let lexed = crate::syntax::lex(source).unwrap();
+        let (result, _) = with_test_meter(CompilerLimits::default(), source, |meter, control| {
+            let mut parser = cursor_fixture(source, &lexed, meter);
+            for _ in 0..2 {
+                let before = control.usage();
+                assert_eq!(parser.type_application_ahead()?, source == "<Int>(0)");
+                assert_eq!(parser.pos, 0);
+                assert!(parser.events.is_empty());
+                assert!(parser.diagnostics.is_empty());
+                assert_eq!(parser.depth, 0);
+                assert_eq!(parser.depth_refusals, 0);
+                assert!(!parser.reported_too_deep);
+                assert!(parser.nl_significant);
+                assert!(control.usage().work > before.work);
+                assert!(control.usage().storage > before.storage);
+            }
+            Ok(())
+        });
+        result.unwrap();
+    }
+}
+
+#[test]
+fn metered_fixits_preserve_the_answer_and_diagnostic_refusal_is_typed() {
+    let source = "fn main() { \"{hello world}\" }\n";
+    let lexed = crate::syntax::lex(source).unwrap();
+    let (result, usage) = with_test_meter(CompilerLimits::default(), source, |meter, _| {
+        parse_with_meter(source, &lexed, meter)
+    });
+    let parsed = result.unwrap();
+    assert_eq!(usage.diagnostics, 1);
+    assert_eq!(parsed.diagnostics.len(), 1);
+    let diagnostic = &parsed.diagnostics[0];
+    assert_eq!(diagnostic.code, "unparsed-hole");
+    assert_eq!(
+        diagnostic.message,
+        "this `{` opens an interpolation hole, and what follows is not an expression"
+    );
+    assert_eq!(diagnostic.fixits.len(), 1);
+    let fixit = &diagnostic.fixits[0];
+    assert_eq!(fixit.message, "write `{{` and `}}` for literal braces");
+    assert_eq!(fixit.applicability, Applicability::MaybeIncorrect);
+    let open = u32::try_from(source.find("\"{").unwrap() + 1).unwrap();
+    let close = u32::try_from(source.find("world}").unwrap() + 5).unwrap();
+    assert_eq!(fixit.edits.len(), 2);
+    assert_eq!(fixit.edits[0].span, Span::new(open, open + 1));
+    assert_eq!(fixit.edits[0].replacement, "{{");
+    assert_eq!(fixit.edits[1].span, Span::new(close, close + 1));
+    assert_eq!(fixit.edits[1].replacement, "}}");
+
+    let limited = CompilerLimits {
+        diagnostics: 0,
+        ..CompilerLimits::default()
+    };
+    let (result, _) = with_test_meter(limited, source, |meter, _| {
+        parse_with_meter(source, &lexed, meter)
+    });
+    assert_eq!(result.unwrap_err(), budget(limited));
+}

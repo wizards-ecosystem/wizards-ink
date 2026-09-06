@@ -1,0 +1,266 @@
+use super::*;
+use crate::check::types::StructId;
+use crate::check::world::StructInfo;
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+use crate::span::Span;
+
+fn profile(work: u64, storage: u64) -> CompilerProfile {
+    CompilerLimits {
+        work,
+        storage,
+        ..CompilerLimits::V1
+    }
+    .validate()
+    .unwrap()
+}
+
+fn empty_world() -> World {
+    let mut world = World::new();
+    world.structs.clear();
+    world.enums.clear();
+    settle(&mut world);
+    world
+}
+
+fn settle(world: &mut World) {
+    world
+        .refresh_resource_shapes_in(&crate::compiler_control::CompilerControl::new(
+            Default::default(),
+        ))
+        .unwrap();
+}
+
+fn structure(generics: u32, fields: Vec<Ty>) -> StructInfo {
+    StructInfo {
+        module: ModuleId(0),
+        name: "S".into(),
+        name_span: Span::new(0, 0),
+        docs: String::new(),
+        generics,
+        generic_names: (0..generics).map(|index| format!("T{index}")).collect(),
+        bounds: vec![TraitSet::new(); generics as usize],
+        fields: fields
+            .into_iter()
+            .enumerate()
+            .map(|(index, ty)| (format!("f{index}"), ty))
+            .collect(),
+        is_pub: true,
+        is_opaque: false,
+        is_resource: false,
+        close: None,
+        span: Span::new(0, 0),
+    }
+}
+
+fn checked_holds(world: &World, from: ModuleId, ty: &Ty, wanted: Trait) -> bool {
+    let budget = CompilerControl::new(Default::default());
+    holds_from_in(&budget, world, from, ty, wanted, &[]).unwrap()
+}
+
+fn checked_blame(world: &World, from: ModuleId, ty: &Ty, wanted: Trait) -> Option<Ty> {
+    let budget = CompilerControl::new(Default::default());
+    blame_from_in(&budget, world, from, ty, wanted, &[]).unwrap()
+}
+
+#[test]
+fn scalar_solver_and_public_request_have_exact_admission_and_sticky_stops() {
+    let world = empty_world();
+    let request = CompilerRequest::new(profile(23 + 21, 352 + 192));
+    assert!(holds_from(&request, &world, ModuleId(0), &Ty::Int, Trait::Hash, &[]).unwrap());
+    assert_eq!(
+        request.control().usage(),
+        CompilerUsage {
+            work: 23,
+            storage: 352,
+            ..CompilerUsage::default()
+        }
+    );
+    // The second question finds the solved table on the world.
+    assert!(holds_from(&request, &world, ModuleId(0), &Ty::Int, Trait::Hash, &[]).unwrap());
+    assert_eq!(
+        request.control().usage(),
+        CompilerUsage {
+            work: 23 + 21,
+            storage: 352 + 192,
+            ..CompilerUsage::default()
+        }
+    );
+    for (work, storage) in [(22, 352), (23, 351)] {
+        let world = empty_world();
+        let request = CompilerRequest::new(profile(work, storage));
+        let error =
+            holds_from(&request, &world, ModuleId(0), &Ty::Int, Trait::Hash, &[]).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(request.try_publish(), Err(error));
+    }
+    let cancelled = CompilerRequest::new(profile(23, 352));
+    assert!(cancelled.cancel_handle().cancel());
+    assert_eq!(
+        holds_from(&cancelled, &world, ModuleId(0), &Ty::Int, Trait::Hash, &[]),
+        Err(CompilerError::Cancelled)
+    );
+    assert_eq!(cancelled.control().usage(), CompilerUsage::default());
+    let retry = CompilerRequest::new(profile(21, 192));
+    assert!(holds_from(&retry, &world, ModuleId(0), &Ty::Int, Trait::Hash, &[]).unwrap());
+    assert_eq!(
+        retry.control().usage(),
+        CompilerUsage {
+            work: 21,
+            storage: 192,
+            ..CompilerUsage::default()
+        }
+    );
+}
+
+#[test]
+fn scalar_blame_and_parameter_formulas_have_independent_exact_bills() {
+    let world = empty_world();
+    let request = CompilerRequest::new(profile(31, 480));
+    assert_eq!(
+        blame_from(&request, &world, ModuleId(0), &Ty::Float, Trait::Hash, &[]).unwrap(),
+        Some(Ty::Float)
+    );
+    assert_eq!(
+        request.control().usage(),
+        CompilerUsage {
+            work: 31,
+            storage: 480,
+            ..CompilerUsage::default()
+        }
+    );
+    for (work, storage) in [(30, 480), (31, 479)] {
+        let world = empty_world();
+        let request = CompilerRequest::new(profile(work, storage));
+        assert!(matches!(
+            blame_from(&request, &world, ModuleId(0), &Ty::Float, Trait::Hash, &[]),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+    }
+    let budget = CompilerControl::new(profile(27, 288));
+    assert!(
+        holds_from_in(
+            &budget,
+            &world,
+            ModuleId(0),
+            &Ty::Param(0),
+            Trait::Hash,
+            &[TraitSet::from([Trait::Hash])],
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        budget.usage(),
+        CompilerUsage {
+            work: 27,
+            storage: 288,
+            ..CompilerUsage::default()
+        }
+    );
+}
+
+#[test]
+fn ordered_formula_members_preserve_duplicates_and_selected_disposal_cost() {
+    let budget = CompilerControl::new(profile(16, 224));
+    let meter = Controlled(&budget);
+    let mut formula = formula::Formula::param(2, &meter).unwrap();
+    assert!(formula.params.insert(0, &meter).unwrap());
+    assert!(!formula.params.insert(2, &meter).unwrap());
+    assert_eq!(formula.params.items, [0, 2]);
+    formula.prepare_drop(&meter).unwrap();
+    assert_eq!(
+        budget.usage(),
+        CompilerUsage {
+            work: 16,
+            storage: 224,
+            ..CompilerUsage::default()
+        }
+    );
+}
+
+#[test]
+fn greatest_fixed_point_and_nominal_cycle_blame_keep_their_declared_order() {
+    let mut world = empty_world();
+    world
+        .structs
+        .push(structure(0, vec![Ty::Struct(StructId(1), Vec::new())]));
+    world.structs.push(structure(0, vec![Ty::Float]));
+    settle(&mut world);
+    let a = Ty::Struct(StructId(0), Vec::new());
+    assert!(!checked_holds(&world, ModuleId(0), &a, Trait::Hash));
+    assert_eq!(
+        checked_blame(&world, ModuleId(0), &a, Trait::Hash),
+        Some(Ty::Float)
+    );
+    assert!(!holds_from_ordinary(
+        &world,
+        ModuleId(0),
+        &a,
+        Trait::Hash,
+        &[]
+    ));
+
+    world.structs.clear();
+    world
+        .structs
+        .push(structure(0, vec![Ty::List(Box::new(a.clone()))]));
+    settle(&mut world);
+    assert!(checked_holds(&world, ModuleId(0), &a, Trait::Hash));
+    world.structs[0].fields.push(("bad".into(), Ty::Float));
+    settle(&mut world);
+    assert!(!checked_holds(&world, ModuleId(0), &a, Trait::Hash));
+    assert_eq!(checked_blame(&world, ModuleId(0), &a, Trait::Hash), Some(a));
+
+    world.structs.clear();
+    world.structs.push(structure(
+        1,
+        vec![
+            Ty::List(Box::new(Ty::Struct(
+                StructId(0),
+                vec![Ty::List(Box::new(Ty::Param(0)))],
+            ))),
+            Ty::Float,
+        ],
+    ));
+    settle(&mut world);
+    let start = Ty::Struct(StructId(0), vec![Ty::Int]);
+    assert_eq!(
+        checked_blame(&world, ModuleId(0), &start, Trait::Hash),
+        Some(Ty::Struct(StructId(0), vec![Ty::List(Box::new(Ty::Int))]))
+    );
+}
+
+#[test]
+fn owned_blame_transfers_the_first_failing_child_and_preserves_opacity() {
+    let mut world = empty_world();
+    let function = Ty::Fn(Vec::new(), Box::new(Ty::Int));
+    let contents = Ty::Tuple(vec![
+        Ty::Int,
+        Ty::Map(Box::new(Ty::Param(0)), Box::new(function)),
+    ]);
+    world.structs.push(structure(1, vec![contents]));
+    settle(&mut world);
+    let ty = Ty::Struct(StructId(0), vec![Ty::Float]);
+    assert_eq!(
+        checked_blame(&world, ModuleId(0), &ty, Trait::Hash),
+        Some(Ty::Float)
+    );
+    assert_eq!(
+        blame_from_ordinary(&world, ModuleId(0), &ty, Trait::Hash, &[]),
+        Some(Ty::Float)
+    );
+
+    world.structs[0].fields = vec![("value".into(), Ty::Param(0))];
+    world.structs[0].is_opaque = true;
+    settle(&mut world);
+    assert!(checked_holds(&world, ModuleId(0), &ty, Trait::Show));
+    assert!(!checked_holds(&world, ModuleId(1), &ty, Trait::Show));
+    assert!(checked_holds(&world, ModuleId(1), &ty, Trait::Copy));
+    assert_eq!(
+        checked_blame(&world, ModuleId(1), &ty, Trait::Show),
+        Some(ty.clone())
+    );
+    world.structs[0].is_resource = true;
+    settle(&mut world);
+    assert!(!checked_holds(&world, ModuleId(0), &ty, Trait::Copy));
+    assert!(!checked_holds(&world, ModuleId(1), &ty, Trait::Copy));
+}

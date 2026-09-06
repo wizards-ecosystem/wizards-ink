@@ -729,9 +729,10 @@ mod tests {
                 tuple("true"),
             );
             let session = crate::api::Session::from_modules(
-                vec![crate::project::analyze_source("main", "main.wzi", source)],
+                vec![crate::project::analyze_source("main", "main.wzi", source).unwrap()],
                 0,
-            );
+            )
+            .unwrap();
             let diagnostics = session.diagnostics();
             let messages: Vec<_> = diagnostics
                 .iter()

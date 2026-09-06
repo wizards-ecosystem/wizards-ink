@@ -18,12 +18,8 @@ use wizc::api::Session;
 use wizc::project;
 
 fn session(source: &str) -> Session {
-    let modules = vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )];
-    let session = Session::from_modules(modules, 0);
+    let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
+    let session = Session::from_modules(modules, 0).unwrap();
     let found = session.diagnostics();
     assert!(found.is_empty(), "{found:?}");
     session
@@ -165,12 +161,9 @@ fn two_disjoint_paths_of_one_value_are_both_written_back() {
 }
 
 fn codes(source: &str) -> Vec<&'static str> {
-    let modules = vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )];
+    let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     Session::from_modules(modules, 0)
+        .unwrap()
         .diagnostics()
         .iter()
         .map(|entry| entry.diagnostic.code)

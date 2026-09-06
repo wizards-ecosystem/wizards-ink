@@ -15,8 +15,11 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Write};
 
 use serde_json::{Value, json};
+use wizc::api::{FileDiagnostic, SourcePositions};
+use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use wizc::diagnostics::Severity;
 
-use crate::queries::Service;
+use crate::queries::{QueryError, Service, WorkspaceView};
 use crate::wire::{DetailedLine, LineEnding, MAX_MESSAGE_BYTES};
 
 const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
@@ -121,6 +124,7 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
             continue;
         }
 
+        let request = CompilerRequest::new(CompilerProfile::default());
         match method.as_str() {
             "initialize" => {
                 if initialized {
@@ -152,31 +156,37 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                 } else {
                     json!(false)
                 };
-                let workspace_error = root
-                    .map(|root| service.call("open", &json!({ "root": root })))
-                    .transpose()
-                    .err();
-                reply(
-                    out,
-                    id,
-                    json!({
-                        "capabilities": {
-                            "textDocumentSync": { "openClose": true, "change": 1, "save": true },
-                            "positionEncoding": "utf-16",
-                            "hoverProvider": true,
-                            "definitionProvider": true,
-                            "renameProvider": true,
-                            "completionProvider": { "triggerCharacters": ["."] },
-                            "documentFormattingProvider": true,
-                            "codeActionProvider": code_action_provider,
-                        },
-                        "serverInfo": { "name": "wzi", "version": env!("CARGO_PKG_VERSION") },
-                    }),
-                )?;
-                client_capabilities = capabilities;
-                initialized = true;
-                if let Some(message) = workspace_error {
-                    show_error(out, &format!("workspace was not loaded: {message}"))?;
+                let result = json!({
+                    "capabilities": {
+                        "textDocumentSync": { "openClose": true, "change": 1, "save": true },
+                        "positionEncoding": "utf-16",
+                        "hoverProvider": true,
+                        "definitionProvider": true,
+                        "renameProvider": true,
+                        "completionProvider": { "triggerCharacters": ["."] },
+                        "documentFormattingProvider": true,
+                        "codeActionProvider": code_action_provider,
+                    },
+                    "serverInfo": { "name": "wzi", "version": env!("CARGO_PKG_VERSION") },
+                });
+                match prepare_initialize(
+                    &request,
+                    &mut service,
+                    root.as_deref(),
+                    id.as_ref(),
+                    &result,
+                ) {
+                    Ok((response, warning)) => {
+                        client_capabilities = capabilities;
+                        initialized = true;
+                        if let Some(body) = response {
+                            write_prepared_message(out, &body)?;
+                        }
+                        if let Some(body) = warning {
+                            write_prepared_message(out, &body)?;
+                        }
+                    }
+                    Err(error) => request_failed(out, id, &error)?,
                 }
             }
             "initialized" => {
@@ -184,12 +194,12 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                     show_error(out, "the client sent `initialized` more than once")?;
                     continue;
                 }
-                client_initialized = true;
-                publish(
+                client_initialized = publish(
+                    &request,
                     &mut service,
                     out,
-                    &document_uris,
-                    &versions,
+                    &mut document_uris,
+                    &mut versions,
                     &mut published_uris,
                 )?;
             }
@@ -243,18 +253,27 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                     show_error(out, "document was not opened: it is already open")?;
                     continue;
                 }
-                match service.open_buffer(&path, text.to_string()) {
-                    Ok(()) => {
-                        document_uris.insert(key.clone(), uri);
-                        versions.insert(key, version);
-                        publish(
-                            &mut service,
-                            out,
-                            &document_uris,
-                            &versions,
-                            &mut published_uris,
-                        )?;
-                    }
+                let mut next_document_uris = document_uris.clone();
+                let mut next_versions = versions.clone();
+                next_document_uris.insert(key.clone(), uri);
+                next_versions.insert(key, version);
+                match prepare_documents(
+                    &request,
+                    &mut service,
+                    DocumentChange::Open {
+                        file: &path,
+                        source: text,
+                    },
+                    next_document_uris,
+                    next_versions,
+                    &published_uris,
+                ) {
+                    Ok(prepared) => prepared.commit(
+                        out,
+                        &mut document_uris,
+                        &mut versions,
+                        &mut published_uris,
+                    )?,
                     Err(message) => show_error(out, &format!("document reload failed: {message}"))?,
                 }
             }
@@ -299,14 +318,26 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                     continue;
                 };
                 if changes.is_empty() {
-                    versions.insert(key, version);
-                    publish(
+                    let mut next_versions = versions.clone();
+                    next_versions.insert(key, version);
+                    match prepare_documents(
+                        &request,
                         &mut service,
-                        out,
-                        &document_uris,
-                        &versions,
-                        &mut published_uris,
-                    )?;
+                        DocumentChange::Unchanged,
+                        document_uris.clone(),
+                        next_versions,
+                        &published_uris,
+                    ) {
+                        Ok(prepared) => prepared.commit(
+                            out,
+                            &mut document_uris,
+                            &mut versions,
+                            &mut published_uris,
+                        )?,
+                        Err(message) => {
+                            show_error(out, &format!("diagnostics were not published: {message}"))?
+                        }
+                    }
                     continue;
                 }
                 if changes
@@ -323,17 +354,25 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                     .last()
                     .and_then(|change| change["text"].as_str())
                     .expect("validated full-document change");
-                match service.open_buffer(&path, text.to_string()) {
-                    Ok(()) => {
-                        versions.insert(key, version);
-                        publish(
-                            &mut service,
-                            out,
-                            &document_uris,
-                            &versions,
-                            &mut published_uris,
-                        )?;
-                    }
+                let mut next_versions = versions.clone();
+                next_versions.insert(key, version);
+                match prepare_documents(
+                    &request,
+                    &mut service,
+                    DocumentChange::Open {
+                        file: &path,
+                        source: text,
+                    },
+                    document_uris.clone(),
+                    next_versions,
+                    &published_uris,
+                ) {
+                    Ok(prepared) => prepared.commit(
+                        out,
+                        &mut document_uris,
+                        &mut versions,
+                        &mut published_uris,
+                    )?,
                     Err(message) => show_error(out, &format!("document reload failed: {message}"))?,
                 }
             }
@@ -349,26 +388,35 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                     show_error(out, "document was not saved: it is not open")?;
                     continue;
                 }
-                match params.get("text") {
-                    Some(Value::String(text)) => {
-                        if let Err(message) = service.open_buffer(&path, text.clone()) {
-                            show_error(out, &format!("document save reload failed: {message}"))?;
-                            continue;
-                        }
-                    }
+                let change = match params.get("text") {
+                    Some(Value::String(text)) => DocumentChange::Open {
+                        file: &path,
+                        source: text,
+                    },
                     Some(_) => {
                         show_error(out, "document was not saved: text must be a string")?;
                         continue;
                     }
-                    None => {}
-                }
-                publish(
+                    None => DocumentChange::Unchanged,
+                };
+                match prepare_documents(
+                    &request,
                     &mut service,
-                    out,
-                    &document_uris,
-                    &versions,
-                    &mut published_uris,
-                )?;
+                    change,
+                    document_uris.clone(),
+                    versions.clone(),
+                    &published_uris,
+                ) {
+                    Ok(prepared) => prepared.commit(
+                        out,
+                        &mut document_uris,
+                        &mut versions,
+                        &mut published_uris,
+                    )?,
+                    Err(message) => {
+                        show_error(out, &format!("document save reload failed: {message}"))?
+                    }
+                }
             }
             "textDocument/didClose" => {
                 let (_, path) = match document(&params) {
@@ -387,18 +435,24 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                     show_error(out, "document was not closed: its open URI is missing")?;
                     continue;
                 }
-                match service.close(&path) {
-                    Ok(()) => {
-                        versions.remove(&key);
-                        document_uris.remove(&key);
-                        publish(
-                            &mut service,
-                            out,
-                            &document_uris,
-                            &versions,
-                            &mut published_uris,
-                        )?;
-                    }
+                let mut next_document_uris = document_uris.clone();
+                let mut next_versions = versions.clone();
+                next_document_uris.remove(&key);
+                next_versions.remove(&key);
+                match prepare_documents(
+                    &request,
+                    &mut service,
+                    DocumentChange::Close { file: &path },
+                    next_document_uris,
+                    next_versions,
+                    &published_uris,
+                ) {
+                    Ok(prepared) => prepared.commit(
+                        out,
+                        &mut document_uris,
+                        &mut versions,
+                        &mut published_uris,
+                    )?,
                     Err(message) => show_error(out, &format!("document close failed: {message}"))?,
                 }
             }
@@ -406,41 +460,42 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                 let position = match lsp_position(&params) {
                     Ok(position) => position,
                     Err(message) => {
-                        invalid_params(out, id, &message)?;
+                        publish_invalid_params(out, &request, id, &message)?;
                         continue;
                     }
                 };
-                match at(&mut service, &position, "hover") {
-                    Ok(value) if value.is_null() => reply(out, id, Value::Null)?,
+                match at(&request, &service, &position, "hover") {
+                    Ok(value) if value.is_null() => publish_reply(out, &request, id, Value::Null)?,
                     Ok(value) => match hover_text(&value) {
-                        Ok(text) => reply(
+                        Ok(text) => publish_reply(
                             out,
+                            &request,
                             id,
                             json!({ "contents": { "kind": "markdown", "value": text } }),
                         )?,
-                        Err(message) => request_failed(out, id, &message)?,
+                        Err(message) => publish_request_failed(out, &request, id, &message)?,
                     },
-                    Err(message) => invalid_params(out, id, &message)?,
+                    Err(message) => publish_query_failed(out, &request, id, &message)?,
                 }
             }
             "textDocument/definition" => {
                 let position = match lsp_position(&params) {
                     Ok(position) => position,
                     Err(message) => {
-                        invalid_params(out, id, &message)?;
+                        publish_invalid_params(out, &request, id, &message)?;
                         continue;
                     }
                 };
-                match at(&mut service, &position, "definition") {
-                    Ok(value) if value.is_null() => reply(out, id, Value::Null)?,
+                match at(&request, &service, &position, "definition") {
+                    Ok(value) if value.is_null() => publish_reply(out, &request, id, Value::Null)?,
                     Ok(value) => match definition_location(&service, &document_uris, &value) {
-                        Ok(location) => reply(out, id, location)?,
-                        Err(message) => request_failed(out, id, &message)?,
+                        Ok(location) => publish_reply(out, &request, id, location)?,
+                        Err(message) => publish_request_failed(out, &request, id, &message)?,
                     },
-                    Err(message) => invalid_params(out, id, &message)?,
+                    Err(message) => publish_query_failed(out, &request, id, &message)?,
                 }
             }
-            "textDocument/rename" => match rename_at(&mut service, &params) {
+            "textDocument/rename" => match rename_at(&request, &service, &params) {
                 Ok(change) => match workspace_edit(
                     &service,
                     &versions,
@@ -448,34 +503,28 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                     client_capabilities,
                     &change,
                 ) {
-                    Ok(edit) => reply(out, id, edit)?,
+                    Ok(edit) => publish_reply(out, &request, id, edit)?,
                     Err(message) => {
-                        if let Some(id) = id {
-                            error(out, id, -32803, &message)?;
-                        }
+                        publish_request_failed(out, &request, id, &message)?;
                     }
                 },
-                Err(message) => {
-                    if let Some(id) = id {
-                        error(out, id, -32602, &message)?;
-                    }
-                }
+                Err(message) => publish_query_failed(out, &request, id, &message)?,
             },
             "textDocument/completion" => {
                 let position = match lsp_position(&params) {
                     Ok(position) => position,
                     Err(message) => {
-                        invalid_params(out, id, &message)?;
+                        publish_invalid_params(out, &request, id, &message)?;
                         continue;
                     }
                 };
                 // After a `.`, offer only what can follow it; everywhere else,
                 // offer everything nameable. A real member position may have
                 // no legal candidates, which is distinct from being elsewhere.
-                let member_context = match member_context(&service, &position) {
+                let member_context = match member_context(&request, &service, &position) {
                     Ok(context) => context,
                     Err(message) => {
-                        invalid_params(out, id, &message)?;
+                        publish_query_failed(out, &request, id, &message)?;
                         continue;
                     }
                 };
@@ -484,7 +533,12 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                     Ok(Value::Array(members)) => members,
                     Ok(_) => unreachable!("a symbol list serializes as an array"),
                     Err(error) => {
-                        request_failed(out, id, &format!("cannot encode members: {error}"))?;
+                        publish_request_failed(
+                            out,
+                            &request,
+                            id,
+                            &format!("cannot encode members: {error}"),
+                        )?;
                         continue;
                     }
                 };
@@ -493,10 +547,10 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                 let ranked = if is_member_context {
                     Vec::new()
                 } else {
-                    match fitting(&mut service, &position) {
+                    match fitting(&request, &service, &position) {
                         Ok(ranked) => ranked,
                         Err(message) => {
-                            request_failed(out, id, &message)?;
+                            publish_request_failed(out, &request, id, &message)?;
                             continue;
                         }
                     }
@@ -504,54 +558,65 @@ pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> 
                 let symbols = if is_member_context {
                     members
                 } else {
-                    match at(&mut service, &position, "symbols") {
+                    match at(&request, &service, &position, "symbols") {
                         Ok(value) => match value.as_array() {
                             Some(symbols) => symbols.clone(),
                             None => {
-                                request_failed(out, id, "symbols query returned no array")?;
+                                publish_request_failed(
+                                    out,
+                                    &request,
+                                    id,
+                                    "symbols query returned no array",
+                                )?;
                                 continue;
                             }
                         },
                         Err(message) => {
-                            request_failed(out, id, &message)?;
+                            publish_request_failed(out, &request, id, &message)?;
                             continue;
                         }
                     }
                 };
                 match completion_items(&symbols, &ranked, client_capabilities) {
                     Ok(items) => {
-                        reply(out, id, json!({ "isIncomplete": false, "items": items }))?;
+                        publish_reply(
+                            out,
+                            &request,
+                            id,
+                            json!({ "isIncomplete": false, "items": items }),
+                        )?;
                     }
-                    Err(message) => request_failed(out, id, &message)?,
+                    Err(message) => publish_request_failed(out, &request, id, &message)?,
                 }
             }
             "textDocument/codeAction" => {
                 if !client_capabilities.code_action_literals {
-                    reply(out, id, json!([]))?;
+                    publish_reply(out, &request, id, json!([]))?;
                     continue;
                 }
                 // A `MachineApplicable` fix-it is a code action: this is how
                 // `wzi fix`'s repairs reach the editor.
                 match code_actions(&service, &document_uris, &params) {
-                    Ok(actions) => reply(out, id, json!(actions))?,
-                    Err(message) => invalid_params(out, id, &message)?,
+                    Ok(actions) => publish_reply(out, &request, id, json!(actions))?,
+                    Err(message) => publish_invalid_params(out, &request, id, &message)?,
                 }
             }
             "textDocument/formatting" => {
                 let path = match document(&params) {
                     Ok((_, path)) => path,
                     Err(message) => {
-                        invalid_params(out, id, &message)?;
+                        publish_invalid_params(out, &request, id, &message)?;
                         continue;
                     }
                 };
-                match service.call("format", &json!({ "file": &path })) {
+                match service.read_with_request(&request, "format", &json!({ "file": &path }), &[])
+                {
                     Ok(value) => match formatted_edit(&service, &path, &value) {
-                        Ok(Some(edit)) => reply(out, id, json!([edit]))?,
-                        Ok(None) => reply(out, id, Value::Null)?,
-                        Err(message) => request_failed(out, id, &message)?,
+                        Ok(Some(edit)) => publish_reply(out, &request, id, json!([edit]))?,
+                        Ok(None) => publish_reply(out, &request, id, Value::Null)?,
+                        Err(message) => publish_request_failed(out, &request, id, &message)?,
                     },
-                    Err(message) => request_failed(out, id, &message)?,
+                    Err(message) => publish_request_failed(out, &request, id, &message)?,
                 }
             }
             _ => {
@@ -613,7 +678,7 @@ fn definition_location(
         .ok_or("definition query returned no file")?;
     Ok(json!({
         "uri": uri_for(file, document_uris),
-        "range": wide_range(service, file, value)?,
+        "range": wide_range(service.view(), file, value)?,
     }))
 }
 
@@ -741,7 +806,7 @@ fn code_actions(
                 "title": fix.message,
                 "kind": "quickfix",
                 "diagnostics": [{
-                    "range": wide_span(session, &path, entry.diagnostic.span)?,
+                    "range": wide_span(session.view(), &path, entry.diagnostic.span)?,
                     "code": entry.diagnostic.code,
                     "message": entry.diagnostic.message,
                 }],
@@ -781,8 +846,12 @@ fn formatted_edit(service: &Service, path: &str, value: &Value) -> Result<Option
 /// `fits` ranks by what already has the type and then by what would have it
 /// after a call, and drops anything the enclosing `uses` clause would not
 /// allow — so completion inherits all three for nothing.
-fn fitting(service: &mut Service, position: &LspPosition) -> Result<Vec<String>, String> {
-    let hole = at(service, position, "fits")?;
+fn fitting(
+    request: &CompilerRequest,
+    service: &Service,
+    position: &LspPosition,
+) -> Result<Vec<String>, QueryError> {
+    let hole = at(request, service, position, "fits")?;
     if hole.is_null() {
         return Ok(Vec::new());
     }
@@ -816,22 +885,32 @@ fn lsp_position(params: &Value) -> Result<LspPosition, String> {
     })
 }
 
-fn at(service: &mut Service, position: &LspPosition, method: &str) -> Result<Value, String> {
+fn at(
+    request: &CompilerRequest,
+    service: &Service,
+    position: &LspPosition,
+    method: &str,
+) -> Result<Value, QueryError> {
+    request.poll()?;
     // An editor counts a column in UTF-16 code units and the query service
     // counts it in characters, so the offset is what the two agree on.
     let column = query_column(service, position)?;
-    service.call(
+    service.read_with_request(
+        request,
         method,
         &json!({ "file": position.path, "line": position.line, "column": column }),
+        &[],
     )
 }
 
 fn member_context(
+    request: &CompilerRequest,
     service: &Service,
     position: &LspPosition,
-) -> Result<Option<Vec<wizc::api::Symbol>>, String> {
+) -> Result<Option<Vec<wizc::api::Symbol>>, QueryError> {
+    request.poll()?;
     let offset = query_offset(service, position)?;
-    service.member_context(&position.path, offset)
+    service.member_context_with_request(request, &position.path, offset)
 }
 
 fn query_column(service: &Service, position: &LspPosition) -> Result<u32, String> {
@@ -854,14 +933,20 @@ fn query_offset(service: &Service, position: &LspPosition) -> Result<u32, String
         .ok_or_else(|| "position does not fall on a UTF-16 boundary in the document".to_string())
 }
 
-fn rename_at(service: &mut Service, params: &Value) -> Result<Value, String> {
+fn rename_at(
+    request: &CompilerRequest,
+    service: &Service,
+    params: &Value,
+) -> Result<Value, QueryError> {
+    request.poll()?;
     let position = lsp_position(params)?;
     let new_name = params
         .get("newName")
         .and_then(Value::as_str)
         .ok_or("rename needs `newName`")?;
     let column = query_column(service, &position)?;
-    service.call(
+    service.read_with_request(
+        request,
         "rename",
         &json!({
             "file": position.path,
@@ -869,6 +954,7 @@ fn rename_at(service: &mut Service, params: &Value) -> Result<Value, String> {
             "column": column,
             "new_name": new_name,
         }),
+        &[],
     )
 }
 
@@ -1045,40 +1131,82 @@ fn byte_span(value: &Value) -> Result<wizc::span::Span, &'static str> {
     Ok(wizc::span::Span::new(start, end))
 }
 
-fn publish(
-    service: &mut Service,
-    out: &mut dyn Write,
-    document_uris: &HashMap<String, String>,
-    versions: &HashMap<String, i64>,
-    published_uris: &mut HashMap<String, String>,
-) -> std::io::Result<()> {
-    let publications = if service.sessions().next().is_none() {
-        Vec::new()
-    } else {
-        let found = match service.call("diagnostics", &json!({})) {
-            Ok(found) => found,
-            Err(message) => {
-                return show_error(out, &format!("diagnostics failed: {message}"));
-            }
-        };
-        let Some(all) = found.as_array() else {
-            return show_error(out, "diagnostics query returned no array");
-        };
-        match diagnostic_publications(service, document_uris, versions, all) {
-            Ok(publications) => publications,
-            Err(message) => {
-                return show_error(out, &format!("diagnostics were not published: {message}"));
-            }
-        }
-    };
+enum DocumentChange<'a> {
+    Open { file: &'a str, source: &'a str },
+    Close { file: &'a str },
+    Unchanged,
+}
 
+struct PreparedDocuments {
+    document_uris: HashMap<String, String>,
+    versions: HashMap<String, i64>,
+    published_uris: HashMap<String, String>,
+    bodies: Vec<String>,
+}
+
+impl PreparedDocuments {
+    fn commit(
+        self,
+        out: &mut dyn Write,
+        document_uris: &mut HashMap<String, String>,
+        versions: &mut HashMap<String, i64>,
+        published_uris: &mut HashMap<String, String>,
+    ) -> std::io::Result<()> {
+        *document_uris = self.document_uris;
+        *versions = self.versions;
+        *published_uris = self.published_uris;
+        for body in self.bodies {
+            write_prepared_message(out, &body)?;
+        }
+        Ok(())
+    }
+}
+
+fn prepare_documents(
+    request: &CompilerRequest,
+    service: &mut Service,
+    change: DocumentChange<'_>,
+    document_uris: HashMap<String, String>,
+    versions: HashMap<String, i64>,
+    published_uris: &HashMap<String, String>,
+) -> Result<PreparedDocuments, QueryError> {
+    let prepare = |view: WorkspaceView<'_>| {
+        prepare_publications(request, view, document_uris, versions, published_uris)
+    };
+    match change {
+        DocumentChange::Open { file, source } => {
+            let source = request.copy_text(source)?;
+            service.open_buffer_view_prepared_with_request(request, file, source, prepare)
+        }
+        DocumentChange::Close { file } => {
+            service.close_view_prepared_with_request(request, file, prepare)
+        }
+        DocumentChange::Unchanged => {
+            let prepared = prepare(service.view())?;
+            request.try_publish()?;
+            Ok(prepared)
+        }
+    }
+}
+
+fn prepare_publications(
+    request: &CompilerRequest,
+    view: WorkspaceView<'_>,
+    document_uris: HashMap<String, String>,
+    versions: HashMap<String, i64>,
+    published_uris: &HashMap<String, String>,
+) -> Result<PreparedDocuments, QueryError> {
+    request.poll()?;
+    let found = view.diagnostics(request)?;
+    let publications = diagnostic_publications(request, view, &document_uris, &versions, &found)?;
     let mut next_uris = HashMap::with_capacity(publications.len());
     for (key, params) in &publications {
-        let Some(uri) = params.get("uri").and_then(Value::as_str) else {
-            return show_error(out, "a diagnostic publication has no URI");
-        };
+        let uri = params
+            .get("uri")
+            .and_then(Value::as_str)
+            .ok_or("a diagnostic publication has no URI")?;
         if next_uris.insert(key.clone(), uri.to_string()).is_some() {
-            return show_error(out, "a file has more than one diagnostic publication");
+            return Err("a file has more than one diagnostic publication".into());
         }
     }
     let mut stale_uris: Vec<_> = published_uris
@@ -1087,53 +1215,99 @@ fn publish(
         .map(|(_, uri)| uri.clone())
         .collect();
     stale_uris.sort();
+    let mut bodies = Vec::new();
+    let mut capacity = 0;
+    request.reserve_vec(
+        &mut bodies,
+        &mut capacity,
+        stale_uris.len() + publications.len(),
+    )?;
     for uri in stale_uris {
-        notify(
-            out,
-            "textDocument/publishDiagnostics",
-            json!({ "uri": uri, "diagnostics": [] }),
-        )?;
+        bodies.push(request.prepare_json(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/publishDiagnostics",
+            "params": { "uri": uri, "diagnostics": [] },
+        }))?);
     }
     for (_, params) in publications {
-        notify(out, "textDocument/publishDiagnostics", params)?;
+        bodies.push(request.prepare_json(&json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/publishDiagnostics",
+            "params": params,
+        }))?);
     }
-    *published_uris = next_uris;
-    Ok(())
+    Ok(PreparedDocuments {
+        document_uris,
+        versions,
+        published_uris: next_uris,
+        bodies,
+    })
+}
+
+fn publish(
+    request: &CompilerRequest,
+    service: &mut Service,
+    out: &mut dyn Write,
+    document_uris: &mut HashMap<String, String>,
+    versions: &mut HashMap<String, i64>,
+    published_uris: &mut HashMap<String, String>,
+) -> std::io::Result<bool> {
+    match prepare_documents(
+        request,
+        service,
+        DocumentChange::Unchanged,
+        document_uris.clone(),
+        versions.clone(),
+        published_uris,
+    ) {
+        Ok(prepared) => {
+            prepared.commit(out, document_uris, versions, published_uris)?;
+            Ok(true)
+        }
+        Err(message) => {
+            show_error(out, &format!("diagnostics were not published: {message}"))?;
+            Ok(false)
+        }
+    }
 }
 
 fn diagnostic_publications(
-    service: &Service,
+    request: &CompilerRequest,
+    view: WorkspaceView<'_>,
     document_uris: &HashMap<String, String>,
     versions: &HashMap<String, i64>,
-    diagnostics: &[Value],
-) -> Result<Vec<(String, Value)>, String> {
+    diagnostics: &[FileDiagnostic],
+) -> Result<Vec<(String, Value)>, QueryError> {
+    request.poll()?;
     let mut by_file: HashMap<String, Vec<Value>> = HashMap::new();
+    let mut positions_by_spelling: HashMap<&str, SourcePositions<'_>> = HashMap::new();
     for (index, diagnostic) in diagnostics.iter().enumerate() {
-        let file = diagnostic
-            .get("file")
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("diagnostic {index} has no file"))?;
-        let severity = match diagnostic.get("severity").and_then(Value::as_str) {
-            Some("error") => 1,
-            Some("warning") => 2,
-            _ => return Err(format!("diagnostic {index} has an invalid severity")),
+        request.poll()?;
+        let file = &diagnostic.file;
+        let key = wizc::project::file_key_with_request(request, file)?;
+        let positions = match positions_by_spelling.entry(file) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                let positions = view
+                    .positions_with_request(request, file)?
+                    .ok_or_else(|| format!("diagnostic {index} refers to unknown file `{file}`"))?;
+                entry.insert(positions)
+            }
         };
-        let code = diagnostic
-            .get("code")
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("diagnostic {index} has no code"))?;
-        let message = diagnostic
-            .get("message")
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("diagnostic {index} has no message"))?;
-        let range = wide_range(service, file, diagnostic)
-            .map_err(|reason| format!("diagnostic {index} {reason}"))?;
-        by_file.entry(version_key(file)).or_default().push(json!({
-            "range": range,
+        let severity = match diagnostic.diagnostic.severity {
+            Severity::Error => 1,
+            Severity::Warning => 2,
+        };
+        let (start, end) = positions.utf16_span(diagnostic.diagnostic.span)?;
+        by_file.entry(key).or_default().push(json!({
+            "range": {
+                "start": { "line": start.line, "character": start.column },
+                "end": { "line": end.line, "character": end.column },
+            },
             "severity": severity,
-            "code": code,
+            "code": diagnostic.diagnostic.code,
             "source": "wzi",
-            "message": message,
+            "message": diagnostic.diagnostic.message,
         }));
     }
 
@@ -1141,26 +1315,31 @@ fn diagnostic_publications(
     // file's squiggles only when it is told the file has none.
     let mut files: Vec<String> = Vec::new();
     let mut seen = HashSet::new();
-    for session in service.sessions() {
-        for path in session.files() {
-            if seen.insert(version_key(&path)) {
+    for session in view.sessions() {
+        for path in session.files_with_request(request)? {
+            if seen.insert(wizc::project::file_key_with_request(request, &path)?) {
                 files.push(path);
             }
         }
     }
     let mut publications = Vec::with_capacity(files.len());
     for file in files {
-        let key = version_key(&file);
+        let key = wizc::project::file_key_with_request(request, &file)?;
         let mine = by_file.remove(&key).unwrap_or_default();
-        let mut params = json!({ "uri": uri_for(&file, document_uris), "diagnostics": mine });
+        let uri = document_uris
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| to_uri(&file));
+        let mut params = json!({ "uri": uri, "diagnostics": mine });
         if let Some(version) = versions.get(&key) {
             params["version"] = json!(version);
         }
         publications.push((key, params));
     }
     if let Some(unowned) = by_file.keys().next() {
-        return Err(format!("a diagnostic refers to unknown file `{unowned}`"));
+        return Err(format!("a diagnostic refers to unknown file `{unowned}`").into());
     }
+    request.poll()?;
     Ok(publications)
 }
 
@@ -1183,16 +1362,16 @@ fn completion_kind(kind: &str, capabilities: ClientCapabilities) -> Option<u32> 
 }
 
 /// A range whose columns are UTF-16 code units, as LSP counts them.
-fn wide_range(service: &Service, file: &str, value: &Value) -> Result<Value, String> {
+fn wide_range(view: WorkspaceView<'_>, file: &str, value: &Value) -> Result<Value, String> {
     let span = byte_span(value).map_err(str::to_string)?;
-    let session = service
+    let session = view
         .session_of(file)
         .ok_or_else(|| format!("refers to unknown file `{file}`"))?;
     wide_span(session, file, span)
 }
 
 fn wide_span(
-    session: &wizc::api::Session,
+    session: wizc::api::ProgramView<'_>,
     file: &str,
     span: wizc::span::Span,
 ) -> Result<Value, String> {
@@ -1851,10 +2030,75 @@ fn discard_exact(input: &mut dyn BufRead, mut remaining: u64) -> std::io::Result
     Ok(true)
 }
 
+fn prepare_initialize(
+    request: &CompilerRequest,
+    service: &mut Service,
+    root: Option<&str>,
+    id: Option<&Value>,
+    result: &Value,
+) -> Result<(Option<String>, Option<String>), QueryError> {
+    let warning = if let Some(root) = root {
+        match service.call_prepared_with_request(request, "open", &json!({ "root": root }), &[], |_| {
+            prepare_reply(request, id, result)
+        }) {
+            Ok(body) => return Ok((body, None)),
+            Err(error @ QueryError::Compiler(CompilerError::Load(_)))
+            | Err(error @ QueryError::Request(_)) => {
+                Some(request.prepare_json(&json!({
+                    "jsonrpc": "2.0",
+                    "method": "window/showMessage",
+                    "params": { "type": 1, "message": format!("Wizzy: workspace was not loaded: {error}") },
+                }))?)
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
+    };
+    let response = prepare_reply(request, id, result)?;
+    request.try_publish()?;
+    Ok((response, warning))
+}
+
+fn prepare_reply(
+    request: &CompilerRequest,
+    id: Option<&Value>,
+    result: &Value,
+) -> Result<Option<String>, QueryError> {
+    id.map(|id| {
+        request
+            .prepare_json(&json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+            .map_err(QueryError::from)
+    })
+    .transpose()
+}
+
+fn publish_reply(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    id: Option<Value>,
+    result: Value,
+) -> std::io::Result<()> {
+    let prepared = prepare_reply(request, id.as_ref(), &result).and_then(|body| {
+        request.try_publish()?;
+        Ok(body)
+    });
+    match prepared {
+        Ok(Some(body)) => write_prepared_message(out, &body),
+        Ok(None) => Ok(()),
+        Err(error) => request_failed(out, id, &error),
+    }
+}
+
+fn write_prepared_message(out: &mut dyn Write, body: &str) -> std::io::Result<()> {
+    write!(out, "Content-Length: {}\r\n\r\n", body.len())?;
+    out.write_all(body.as_bytes())?;
+    out.flush()
+}
+
 fn write_message(out: &mut dyn Write, payload: &Value) -> std::io::Result<()> {
     let body = payload.to_string();
-    write!(out, "Content-Length: {}\r\n\r\n{}", body.len(), body)?;
-    out.flush()
+    write_prepared_message(out, &body)
 }
 
 fn reply(out: &mut dyn Write, id: Option<Value>, result: Value) -> std::io::Result<()> {
@@ -1885,10 +2129,73 @@ fn invalid_params(out: &mut dyn Write, id: Option<Value>, message: &str) -> std:
     }
 }
 
-fn request_failed(out: &mut dyn Write, id: Option<Value>, message: &str) -> std::io::Result<()> {
-    match id {
-        Some(id) => error(out, id, -32803, message),
-        None => Ok(()),
+fn request_failed<E: serde::Serialize + std::fmt::Display + ?Sized>(
+    out: &mut dyn Write,
+    id: Option<Value>,
+    failure: &E,
+) -> std::io::Result<()> {
+    let Some(id) = id else { return Ok(()) };
+    let data = serde_json::to_value(failure).map_err(std::io::Error::other)?;
+    let mut error = json!({"code": -32803, "message": failure.to_string()});
+    if data.is_object() {
+        error["data"] = data;
+    }
+    write_message(out, &json!({"jsonrpc": "2.0", "id": id, "error": error}))
+}
+
+fn publish_failure<E: serde::Serialize + std::fmt::Display + ?Sized>(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    id: Option<Value>,
+    code: i32,
+    failure: &E,
+) -> std::io::Result<()> {
+    let Some(id) = id else { return Ok(()) };
+    let prepared = (|| -> Result<String, QueryError> {
+        request.poll()?;
+        let data = serde_json::to_value(failure)
+            .map_err(|error| format!("cannot encode request failure: {error}"))?;
+        let mut error = json!({ "code": code, "message": failure.to_string() });
+        if data.is_object() {
+            error["data"] = data;
+        }
+        let body = request.prepare_json(&json!({ "jsonrpc": "2.0", "id": id, "error": error }))?;
+        request.try_publish()?;
+        Ok(body)
+    })();
+    match prepared {
+        Ok(body) => write_prepared_message(out, &body),
+        Err(error) => request_failed(out, Some(id), &error),
+    }
+}
+
+fn publish_request_failed<E: serde::Serialize + std::fmt::Display + ?Sized>(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    id: Option<Value>,
+    failure: &E,
+) -> std::io::Result<()> {
+    publish_failure(out, request, id, -32803, failure)
+}
+
+fn publish_invalid_params(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    id: Option<Value>,
+    message: &str,
+) -> std::io::Result<()> {
+    publish_failure(out, request, id, -32602, message)
+}
+
+fn publish_query_failed(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    id: Option<Value>,
+    failure: &QueryError,
+) -> std::io::Result<()> {
+    match failure {
+        QueryError::Request(message) => publish_invalid_params(out, request, id, message),
+        QueryError::Compiler(_) => publish_request_failed(out, request, id, failure),
     }
 }
 
@@ -1919,6 +2226,273 @@ mod tests {
         ClientCapabilities, LspPosition, completion_items, definition_location,
         diagnostic_publications, hover_text, query_column, to_uri, workspace_edit,
     };
+
+    #[test]
+    fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
+        use super::{DocumentChange, prepare_documents, prepare_publications, version_key};
+        use crate::queries::{QueryError, Service};
+        use wizc::compiler_control::{
+            CompilerError, CompilerLimits, CompilerProfile, CompilerRequest,
+        };
+
+        let file = "untitled:publication-a";
+        let other = "untitled:publication-b";
+        let original = "fn value() -> Int { 1 }\n";
+        let changed = "fn value() -> Int { missing }\n";
+        let mut service = Service::new();
+        service.open_buffer(file, original.to_string()).unwrap();
+        service
+            .open_buffer(other, "fn other() {}\n".to_string())
+            .unwrap();
+        let mut uris: std::collections::HashMap<String, String> = [
+            (version_key(file), file.to_string()),
+            (version_key(other), other.to_string()),
+        ]
+        .into();
+        let mut versions: std::collections::HashMap<String, i64> =
+            [(version_key(file), 1), (version_key(other), 1)].into();
+        let mut published = uris.clone();
+        let mut next_versions = versions.clone();
+        next_versions.insert(version_key(file), 2);
+        let revision = service.session_of(file).unwrap().revision(file);
+
+        let mut expected = Service::new();
+        expected.open_buffer(file, changed.to_string()).unwrap();
+        expected
+            .open_buffer(other, "fn other() {}\n".to_string())
+            .unwrap();
+        let prepared = prepare_publications(
+            &CompilerRequest::new(CompilerProfile::default()),
+            expected.view(),
+            uris.clone(),
+            next_versions.clone(),
+            &published,
+        )
+        .unwrap();
+        assert_eq!(prepared.bodies.len(), 2);
+        let exact = prepared
+            .bodies
+            .iter()
+            .map(|body| body.len() as u64)
+            .sum::<u64>();
+        assert!(exact > prepared.bodies[0].len() as u64);
+        let request = CompilerRequest::new(
+            CompilerLimits {
+                answer_bytes: exact - 1,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let rejected = prepare_documents(
+            &request,
+            &mut service,
+            DocumentChange::Open {
+                file,
+                source: changed,
+            },
+            uris.clone(),
+            next_versions.clone(),
+            &published,
+        );
+        assert!(matches!(
+            rejected,
+            Err(QueryError::Compiler(CompilerError::BudgetExceeded { .. }))
+        ));
+        assert_eq!(
+            service.session_of(file).unwrap().source(file),
+            Some(original)
+        );
+        assert_eq!(service.session_of(file).unwrap().revision(file), revision);
+        assert_eq!(versions[&version_key(file)], 1);
+        assert_eq!(published, uris);
+        assert!(matches!(
+            request.try_publish(),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+
+        let request = CompilerRequest::new(
+            CompilerLimits {
+                answer_bytes: exact,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let prepared = prepare_documents(
+            &request,
+            &mut service,
+            DocumentChange::Open {
+                file,
+                source: changed,
+            },
+            uris.clone(),
+            next_versions,
+            &published,
+        )
+        .unwrap();
+        assert_eq!(
+            prepared
+                .bodies
+                .iter()
+                .map(|body| body.len() as u64)
+                .sum::<u64>(),
+            exact
+        );
+        let mut output = Vec::new();
+        prepared
+            .commit(&mut output, &mut uris, &mut versions, &mut published)
+            .unwrap();
+        assert_eq!(
+            service.session_of(file).unwrap().source(file),
+            Some(changed)
+        );
+        assert_eq!(versions[&version_key(file)], 2);
+        let messages = unframe(&output);
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["method"], "textDocument/publishDiagnostics");
+        assert_eq!(messages[0]["params"]["uri"], file);
+        assert_eq!(messages[0]["params"]["version"], 2);
+        assert_eq!(messages[1]["method"], "textDocument/publishDiagnostics");
+        assert_eq!(messages[1]["params"]["uri"], other);
+        assert_eq!(messages[1]["params"]["version"], 1);
+        assert!(
+            !messages[0]["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            messages[1]["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn cancelling_a_ready_open_or_close_keeps_documents_and_publications() {
+        use super::{DocumentChange, prepare_documents, prepare_publications, version_key};
+        use crate::queries::{QueryError, Service};
+        use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+
+        for close in [false, true] {
+            let file = "untitled:late-publication";
+            let original = "fn value() -> Int { 1 }\n";
+            let changed = "fn value() -> Int { missing }\n";
+            let mut service = Service::new();
+            service.open_buffer(file, original.to_string()).unwrap();
+            let mut uris: std::collections::HashMap<String, String> =
+                [(version_key(file), file.to_string())].into();
+            let mut versions: std::collections::HashMap<String, i64> =
+                [(version_key(file), 1)].into();
+            let mut published = uris.clone();
+            let revision = service.session_of(file).unwrap().revision(file);
+            let mut next_uris = uris.clone();
+            let mut next_versions = versions.clone();
+            if close {
+                next_uris.remove(&version_key(file));
+                next_versions.remove(&version_key(file));
+            } else {
+                next_versions.insert(version_key(file), 2);
+            }
+            let request = CompilerRequest::new(CompilerProfile::default());
+            let cancel = request.cancel_handle();
+            let prepare = |view: crate::queries::WorkspaceView<'_>| {
+                let prepared = prepare_publications(
+                    &request,
+                    view,
+                    next_uris.clone(),
+                    next_versions.clone(),
+                    &published,
+                )?;
+                assert_eq!(prepared.bodies.len(), 1);
+                let notification: Value = serde_json::from_str(&prepared.bodies[0]).unwrap();
+                if close {
+                    assert_eq!(
+                        notification,
+                        json!({
+                            "jsonrpc": "2.0",
+                            "method": "textDocument/publishDiagnostics",
+                            "params": { "uri": file, "diagnostics": [] },
+                        })
+                    );
+                } else {
+                    assert_eq!(notification["method"], "textDocument/publishDiagnostics");
+                    assert_eq!(notification["params"]["uri"], file);
+                    assert_eq!(notification["params"]["version"], 2);
+                    assert!(
+                        !notification["params"]["diagnostics"]
+                            .as_array()
+                            .unwrap()
+                            .is_empty()
+                    );
+                }
+                assert!(cancel.cancel());
+                Ok(prepared)
+            };
+            let rejected = if close {
+                service.close_view_prepared_with_request(&request, file, prepare)
+            } else {
+                service.open_buffer_view_prepared_with_request(
+                    &request,
+                    file,
+                    changed.to_string(),
+                    prepare,
+                )
+            };
+            assert!(matches!(
+                rejected,
+                Err(QueryError::Compiler(CompilerError::Cancelled))
+            ));
+            assert_eq!(
+                service.session_of(file).unwrap().source(file),
+                Some(original)
+            );
+            assert_eq!(service.session_of(file).unwrap().revision(file), revision);
+            assert_eq!(versions[&version_key(file)], 1);
+            assert_eq!(published, uris);
+
+            let request = CompilerRequest::new(CompilerProfile::default());
+            let change = if close {
+                DocumentChange::Close { file }
+            } else {
+                DocumentChange::Open {
+                    file,
+                    source: changed,
+                }
+            };
+            let prepared = prepare_documents(
+                &request,
+                &mut service,
+                change,
+                next_uris,
+                next_versions,
+                &published,
+            )
+            .unwrap();
+            let mut output = Vec::new();
+            prepared
+                .commit(&mut output, &mut uris, &mut versions, &mut published)
+                .unwrap();
+            if close {
+                assert!(service.session_of(file).is_none());
+                assert!(uris.is_empty() && versions.is_empty() && published.is_empty());
+                assert!(
+                    unframe(&output)[0]["params"]["diagnostics"]
+                        .as_array()
+                        .unwrap()
+                        .is_empty()
+                );
+            } else {
+                assert_eq!(
+                    service.session_of(file).unwrap().source(file),
+                    Some(changed)
+                );
+                assert_eq!(versions[&version_key(file)], 2);
+            }
+        }
+    }
 
     /// Frames a script the way an editor does, runs the server, and unframes
     /// what came back.
@@ -2785,6 +3359,11 @@ mod tests {
 
     #[test]
     fn malformed_query_results_never_become_plausible_editor_answers() {
+        use crate::queries::QueryError;
+        use wizc::api::FileDiagnostic;
+        use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+        use wizc::diagnostics::Severity;
+
         let path = "untitled:query-schema.wzi";
         let mut service = crate::queries::Service::new();
         service
@@ -2814,23 +3393,91 @@ mod tests {
             .is_err()
         );
 
+        let diagnostic = |code, severity, end, message| FileDiagnostic {
+            file: path.to_string(),
+            start: wizc::api::At { line: 0, column: 0 },
+            end: wizc::api::At { line: 0, column: 0 },
+            diagnostic: wizc::diagnostics::Diagnostic {
+                severity,
+                ..wizc::diagnostics::Diagnostic::error(code, wizc::span::Span::new(0, end), message)
+            },
+        };
         let diagnostics = [
-            json!({
-                "file": path,
-                "severity": "error",
-                "code": "first",
-                "message": "valid before the bad entry",
-                "span": { "start": 0, "end": 2 },
-            }),
-            json!({
-                "file": path,
-                "severity": "warning",
-                "code": "second",
-                "message": "outside the source",
-                "span": { "start": 0, "end": u64::from(u32::MAX) + 1 },
-            }),
+            diagnostic("first", Severity::Error, 2, "valid before the bad entry"),
+            diagnostic("second", Severity::Warning, u32::MAX, "outside the source"),
         ];
-        assert!(diagnostic_publications(&service, &uris, &versions, &diagnostics).is_err());
+        let request = CompilerRequest::new(CompilerProfile::default());
+        assert!(matches!(
+            diagnostic_publications(&request, service.view(), &uris, &versions, &diagnostics),
+            Err(QueryError::Compiler(CompilerError::Invalidated))
+        ));
+        assert_eq!(request.try_publish(), Err(CompilerError::Invalidated));
+    }
+
+    #[test]
+    fn typed_diagnostic_publications_preserve_utf16_payloads_and_clean_files() {
+        use crate::queries::{QueryError, Service};
+        use wizc::api::{At, FileDiagnostic};
+        use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+        use wizc::diagnostics::{Diagnostic, Severity};
+        use wizc::span::Span;
+
+        let file = "untitled:typed-diagnostics";
+        let clean = "untitled:typed-clean";
+        let mut service = Service::new();
+        service
+            .open_buffer(file, "// \u{e9}\u{1f600}\nfn main() {}\n".to_string())
+            .unwrap();
+        service
+            .open_buffer(clean, "fn main() {}\n".to_string())
+            .unwrap();
+        let uris = std::collections::HashMap::from([(super::version_key(file), file.to_string())]);
+        let versions = std::collections::HashMap::from([(super::version_key(file), 7)]);
+        let diagnostics: Vec<_> = [("first", Severity::Error), ("second", Severity::Warning)]
+            .into_iter()
+            .map(|(code, severity)| FileDiagnostic {
+                file: file.to_string(),
+                start: At { line: 0, column: 3 },
+                end: At { line: 0, column: 5 },
+                diagnostic: Diagnostic {
+                    severity,
+                    ..Diagnostic::error(code, Span::new(3, 9), "Unicode")
+                },
+            })
+            .collect();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let publications =
+            diagnostic_publications(&request, service.view(), &uris, &versions, &diagnostics)
+                .unwrap();
+        let range = json!({
+            "start": { "line": 0, "character": 3 },
+            "end": { "line": 0, "character": 6 },
+        });
+        assert_eq!(
+            publications,
+            vec![
+                (
+                    super::version_key(file),
+                    json!({ "uri": file, "version": 7, "diagnostics": [
+                { "range": range, "severity": 1, "code": "first", "source": "wzi", "message": "Unicode" },
+                { "range": range, "severity": 2, "code": "second", "source": "wzi", "message": "Unicode" },
+            ] })
+                ),
+                (
+                    super::version_key(clean),
+                    json!({ "uri": clean, "diagnostics": [] })
+                ),
+            ]
+        );
+        request.try_publish().unwrap();
+
+        let request = CompilerRequest::new(CompilerProfile::default());
+        assert!(request.cancel_handle().cancel());
+        assert!(matches!(
+            diagnostic_publications(&request, service.view(), &uris, &versions, &diagnostics),
+            Err(QueryError::Compiler(CompilerError::Cancelled))
+        ));
+        assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
     }
 
     #[test]

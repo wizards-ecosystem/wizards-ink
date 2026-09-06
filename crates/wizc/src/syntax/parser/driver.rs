@@ -26,98 +26,130 @@ pub(super) enum Step {
     Type(types::Frame),
 }
 
-pub(super) struct Work {
+pub(super) struct Work<'meter, 'db> {
+    meter: &'meter PhaseMeter<'db>,
     steps: Vec<Step>,
+    capacity: u64,
     closed: Option<MarkClosed>,
 }
 
-impl Work {
-    pub(super) fn push(&mut self, step: Step) {
+impl Work<'_, '_> {
+    pub(super) fn push(&mut self, step: Step) -> Result<(), CompilerError> {
+        self.meter.nodes(1)?;
+        self.meter.work(1)?;
+        let required = next_len(self.steps.len(), self.meter)?;
+        self.meter
+            .reserve_vec(&mut self.steps, &mut self.capacity, required)?;
         self.steps.push(step);
+        Ok(())
     }
 
-    pub(super) fn schedule<const N: usize>(&mut self, steps: [Step; N]) {
+    pub(super) fn schedule<const N: usize>(
+        &mut self,
+        steps: [Step; N],
+    ) -> Result<(), CompilerError> {
+        self.meter.nodes(N as u64)?;
+        self.meter.work(N as u64)?;
+        let required = self
+            .steps
+            .len()
+            .checked_add(N)
+            .ok_or_else(|| self.meter.overflow_error())?;
+        self.meter
+            .reserve_vec(&mut self.steps, &mut self.capacity, required)?;
         self.steps.extend(steps.into_iter().rev());
+        Ok(())
     }
 
-    pub(super) fn emit(&mut self, closed: MarkClosed) {
+    pub(super) fn emit(&mut self, closed: MarkClosed) -> Result<(), CompilerError> {
+        self.meter.work(1)?;
         self.closed = Some(closed);
+        Ok(())
     }
 
-    pub(super) fn closed(&self) -> MarkClosed {
-        self.closed.expect("completed parser child")
+    pub(super) fn closed(&self) -> Result<MarkClosed, CompilerError> {
+        self.meter.nodes(1)?;
+        self.meter.work(1)?;
+        Ok(self.closed.expect("completed parser child"))
     }
 }
 
-impl Parser<'_> {
-    pub(super) fn parse_rule(&mut self, rule: Rule) -> MarkClosed {
+impl Parser<'_, '_, '_> {
+    pub(super) fn parse_rule(&mut self, rule: Rule) -> Result<MarkClosed, CompilerError> {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("syntax.parse");
+        self.meter.nodes(1)?;
         let mut work = Work {
-            steps: vec![Step::Parse(rule)],
+            meter: self.meter,
+            steps: Vec::new(),
+            capacity: 0,
             closed: None,
         };
-        while let Some(step) = work.steps.pop() {
+        work.push(Step::Parse(rule))?;
+        while !work.steps.is_empty() {
+            self.meter.work(1)?;
+            let step = work.steps.pop().expect("pending parser step");
             match step {
-                Step::Parse(rule) => self.start_rule(rule, &mut work),
-                Step::Close(mark, kind) => work.emit(self.close(mark, kind)),
-                Step::RestoreNewlines(saved) => self.restore_nl(saved),
+                Step::Parse(rule) => self.start_rule(rule, &mut work)?,
+                Step::Close(mark, kind) => work.emit(self.close(mark, kind)?)?,
+                Step::RestoreNewlines(saved) => self.restore_nl(saved)?,
                 Step::RestoreDepth(depth) => self.depth = depth,
-                Step::Expect(token) => self.expect(token),
-                Step::SkipNewlines => self.skip_newlines(),
-                Step::Expression(frame) => self.expression_step(frame, &mut work),
-                Step::Literal(frame) => self.literal_step(frame, &mut work),
-                Step::Control(frame) => self.control_step(frame, &mut work),
-                Step::Statement(frame) => self.statement_step(frame, &mut work),
-                Step::Pattern(frame) => self.pattern_step(frame, &mut work),
-                Step::Type(frame) => self.type_step(frame, &mut work),
+                Step::Expect(token) => self.expect(token)?,
+                Step::SkipNewlines => self.skip_newlines()?,
+                Step::Expression(frame) => self.expression_step(frame, &mut work)?,
+                Step::Literal(frame) => self.literal_step(frame, &mut work)?,
+                Step::Control(frame) => self.control_step(frame, &mut work)?,
+                Step::Statement(frame) => self.statement_step(frame, &mut work)?,
+                Step::Pattern(frame) => self.pattern_step(frame, &mut work)?,
+                Step::Type(frame) => self.type_step(frame, &mut work)?,
             }
         }
         work.closed()
     }
 
-    fn start_rule(&mut self, rule: Rule, work: &mut Work) {
+    fn start_rule(&mut self, rule: Rule, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
         if matches!(
             rule,
             Rule::Expression(_) | Rule::Block | Rule::Pattern | Rule::Type | Rule::NestedIf
         ) {
             if self.depth >= MAX_NESTING {
-                self.too_deep();
-                let mark = self.open();
-                self.skip_balanced(matches!(rule, Rule::Type));
-                work.emit(self.close(mark, ErrorTree));
-                return;
+                self.too_deep()?;
+                let mark = self.open()?;
+                self.skip_balanced(matches!(rule, Rule::Type))?;
+                work.emit(self.close(mark, ErrorTree)?)?;
+                return Ok(());
             }
-            work.push(Step::RestoreDepth(self.depth));
+            work.push(Step::RestoreDepth(self.depth))?;
             self.depth += 1;
         }
         match rule {
             Rule::Expression(min_bp) => work.schedule([
                 Step::Expression(expressions::Frame::Atom),
                 Step::Expression(expressions::Frame::AfterAtom(min_bp)),
-            ]),
-            Rule::Block => work.push(Step::Statement(statements::Frame::Block)),
-            Rule::Statement => work.push(Step::Statement(statements::Frame::Start)),
-            Rule::NestedIf => work.push(Step::Control(controls::Frame::If)),
-            Rule::String => work.push(Step::Literal(literals::Frame::String)),
+            ])?,
+            Rule::Block => work.push(Step::Statement(statements::Frame::Block))?,
+            Rule::Statement => work.push(Step::Statement(statements::Frame::Start))?,
+            Rule::NestedIf => work.push(Step::Control(controls::Frame::If))?,
+            Rule::String => work.push(Step::Literal(literals::Frame::String))?,
             Rule::Pattern => work.schedule([
                 Step::Pattern(patterns::Frame::Atom),
                 Step::Pattern(patterns::Frame::AfterAtom),
-            ]),
+            ])?,
             Rule::Type => work.schedule([
                 Step::Type(types::Frame::Atom),
                 Step::Type(types::Frame::Optional),
-            ]),
+            ])?,
             Rule::TypeArguments => {
-                let mark = self.open();
-                self.expect(T::Lt);
-                let saved = self.set_nl(false);
+                let mark = self.open()?;
+                self.expect(T::Lt)?;
+                let saved = self.set_nl(false)?;
                 work.push(Step::Type(types::Frame::List {
                     mark,
                     saved,
                     kind: TypeArgList,
-                }));
+                }))?;
             }
         }
+        Ok(())
     }
 }

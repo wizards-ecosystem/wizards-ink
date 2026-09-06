@@ -1,8 +1,11 @@
 use super::super::obligations::Requirement;
 use super::*;
+use crate::check::traits::Trait;
 
-#[derive(Default)]
 struct Fixture {
+    control: crate::compiler_control::CompilerControl,
+    storage: UnifierStorage,
+    obligation_capacity: u64,
     world: World,
     unifier: Unifier,
     diagnostics: Vec<Diagnostic>,
@@ -12,7 +15,122 @@ struct Fixture {
     expressions: Vec<(ExprId, Ty)>,
 }
 
+impl Default for Fixture {
+    fn default() -> Self {
+        let unifier = Unifier::default();
+        let storage = UnifierStorage::new(&unifier);
+        Self {
+            control: control(),
+            storage,
+            unifier,
+            obligation_capacity: 0,
+            world: World::default(),
+            diagnostics: Vec::new(),
+            audit: Vec::new(),
+            holes: Vec::new(),
+            obligations: Obligations::default(),
+            expressions: Vec::new(),
+        }
+    }
+}
+
+fn control() -> crate::compiler_control::CompilerControl {
+    crate::compiler_control::CompilerControl::new(
+        crate::compiler_control::CompilerProfile::default(),
+    )
+}
+
+struct Harness {
+    inner: Probes,
+    storage: ProbeStorage,
+    control: crate::compiler_control::CompilerControl,
+}
+
+impl Default for Harness {
+    fn default() -> Self {
+        let inner = Probes::default();
+        let storage = ProbeStorage::new(&inner);
+        Self {
+            inner,
+            storage,
+            control: control(),
+        }
+    }
+}
+
+impl std::ops::Deref for Harness {
+    type Target = Probes;
+    fn deref(&self) -> &Probes {
+        &self.inner
+    }
+}
+impl std::ops::DerefMut for Harness {
+    fn deref_mut(&mut self) -> &mut Probes {
+        &mut self.inner
+    }
+}
+impl Harness {
+    fn for_fixture(fixture: &Fixture) -> Self {
+        Self {
+            control: fixture.control.clone(),
+            ..Self::default()
+        }
+    }
+    fn enter_candidate(&mut self) -> SuspendedCandidate {
+        let prepared = self
+            .inner
+            .prepare_candidate(&self.control, &mut self.storage)
+            .unwrap();
+        self.inner.enter_candidate(prepared)
+    }
+    fn missing(&mut self) {
+        self.inner.missing(&self.control).unwrap()
+    }
+    fn potential(&mut self) -> bool {
+        self.inner.potential(&self.control).unwrap()
+    }
+    fn record(&mut self, audit: usize, expr_ty: usize, previous: u32) {
+        self.inner
+            .record(audit, expr_ty, previous, &self.control, &mut self.storage)
+            .unwrap()
+    }
+    fn observe_use(&mut self, body: usize, local: usize) {
+        self.inner
+            .observe_use(body, local, &self.control, &mut self.storage)
+            .unwrap()
+    }
+    fn recover(&mut self, report: Recovered) {
+        self.inner
+            .recover(report, &self.control, &mut self.storage)
+            .unwrap()
+    }
+    fn recovered_use(&self, span: Span) -> bool {
+        self.inner.recovered_use(span, &self.control).unwrap()
+    }
+    fn recovered_input(&self, expr: ExprId) -> Option<bool> {
+        self.inner.recovered_input(expr, &self.control).unwrap()
+    }
+    fn begin(&self, inputs: Inputs<'_>, locals: Vec<usize>) -> ProbeContext {
+        self.inner.begin(inputs, locals, &self.control).unwrap()
+    }
+}
+
 impl Fixture {
+    fn fresh(&mut self) -> Ty {
+        self.unifier.fresh_in(&self.control, &self.storage).unwrap()
+    }
+    fn obligation(&mut self, ty: Ty, span: Span, requirement: Requirement) {
+        self.obligations
+            .push(
+                ty,
+                span,
+                requirement,
+                &self.control,
+                &mut self.obligation_capacity,
+            )
+            .unwrap()
+    }
+
     fn inputs(&self) -> Inputs<'_> {
         Inputs {
             diagnostics: &self.diagnostics,
@@ -23,24 +141,29 @@ impl Fixture {
         }
     }
 
-    fn finish(&mut self, probes: &mut Probes, context: ProbeContext) -> ProbeOutcome {
-        probes.finish(
-            context,
-            Inputs {
-                diagnostics: &self.diagnostics,
-                audit: &self.audit,
-                holes_found: &self.holes,
-                obligations: &self.obligations,
-                expr_tys: &self.expressions,
-            },
-            Context {
-                world: &self.world,
-                module: ModuleId(0),
-                unifier: &mut self.unifier,
-                bounds: &[],
-                names: &[],
-            },
-        )
+    fn finish(&mut self, probes: &mut Harness, context: ProbeContext) -> ProbeOutcome {
+        probes
+            .inner
+            .finish(
+                context,
+                Inputs {
+                    diagnostics: &self.diagnostics,
+                    audit: &self.audit,
+                    holes_found: &self.holes,
+                    obligations: &self.obligations,
+                    expr_tys: &self.expressions,
+                },
+                Context {
+                    budget: &probes.control,
+                    unifier_storage: &self.storage,
+                    world: &self.world,
+                    module: ModuleId(0),
+                    unifier: &mut self.unifier,
+                    bounds: &[],
+                    names: &[],
+                },
+            )
+            .unwrap()
     }
 }
 
@@ -59,13 +182,13 @@ fn prefixes_are_outside_the_probe_and_only_existing_local_uses_escape() {
     fixture
         .diagnostics
         .push(Diagnostic::error("prefix", span, "earlier error"));
-    fixture.audit.push((span, fixture.unifier.fresh()));
-    fixture.holes.push((ExprId(0), fixture.unifier.fresh()));
-    fixture
-        .obligations
-        .push(Ty::Int, span, Requirement::Discarded);
+    let fresh = fixture.fresh();
+    fixture.audit.push((span, fresh));
+    let fresh = fixture.fresh();
+    fixture.holes.push((ExprId(0), fresh));
+    fixture.obligation(Ty::Int, span, Requirement::Discarded);
     fixture.expressions.push((ExprId(0), Ty::Error));
-    let mut probes = Probes::default();
+    let mut probes = Harness::for_fixture(&fixture);
     probes.enter_candidate();
     probes.observe_use(0, 0);
     let context = probes.begin(fixture.inputs(), vec![2, 1]);
@@ -74,9 +197,7 @@ fn prefixes_are_outside_the_probe_and_only_existing_local_uses_escape() {
     }
     fixture.expressions.push((ExprId(1), Ty::Int));
     fixture.audit.push((span, Ty::Int));
-    fixture
-        .obligations
-        .push(Ty::unit(), span, Requirement::Discarded);
+    fixture.obligation(Ty::unit(), span, Requirement::Discarded);
     let outcome = fixture.finish(&mut probes, context);
     assert_eq!(
         outcome,
@@ -103,38 +224,38 @@ fn potentiality_keeps_independent_failures_and_missing_input_precedence() {
         "missing",
     ] {
         let mut fixture = Fixture::default();
-        let mut probes = Probes::default();
+        let mut probes = Harness::for_fixture(&fixture);
         probes.enter_candidate();
         let context = probes.begin(fixture.inputs(), Vec::new());
         let events = probes.potential_events();
         assert!(probes.potential());
         let span = Span::new(0, 1);
         fixture.expressions.push((ExprId(0), Ty::Error));
-        fixture.audit.push((span, fixture.unifier.fresh()));
+        let fresh = fixture.fresh();
+        fixture.audit.push((span, fresh));
         probes.record(0, 0, events);
-        let hole = fixture.unifier.fresh();
+        let hole = fixture.fresh();
         fixture.holes.push((ExprId(1), hole.clone()));
         match failure {
             "none" => {}
             "expression" => fixture.expressions.push((ExprId(2), Ty::Error)),
-            "audit" => fixture.audit.push((span, fixture.unifier.fresh())),
+            "audit" => {
+                let fresh = fixture.fresh();
+                fixture.audit.push((span, fresh));
+            }
             "diagnostic" => {
                 fixture
                     .diagnostics
                     .push(Diagnostic::error("independent", span, "sibling error"))
             }
-            "format" => fixture.obligations.push(
+            "format" => fixture.obligation(
                 Ty::Fn(vec![], Box::new(Ty::Int)),
                 span,
                 Requirement::Interpolation(None),
             ),
-            "discard" => fixture
-                .obligations
-                .push(Ty::Int, span, Requirement::Discarded),
-            "hash" => fixture
-                .obligations
-                .push(Ty::Float, span, Requirement::MapKey),
-            "bound" => fixture.obligations.push(
+            "discard" => fixture.obligation(Ty::Int, span, Requirement::Discarded),
+            "hash" => fixture.obligation(Ty::Float, span, Requirement::MapKey),
+            "bound" => fixture.obligation(
                 Ty::Float,
                 span,
                 Requirement::Bound {
@@ -166,7 +287,7 @@ fn potentiality_keeps_independent_failures_and_missing_input_precedence() {
 
 #[test]
 fn nested_snapshots_restore_recovery_and_candidate_histories_without_copying() {
-    let mut probes = Probes::default();
+    let mut probes = Harness::default();
     let old = Span::new(1, 2);
     let inner = Span::new(3, 4);
     probes.recover(recovered(0, false, old));
@@ -215,7 +336,7 @@ fn nested_snapshots_restore_recovery_and_candidate_histories_without_copying() {
 
 #[test]
 fn committed_recovery_survives_while_only_top_level_commit_clears_use_history() {
-    let mut probes = Probes::default();
+    let mut probes = Harness::default();
     let declaration = Span::new(1, 2);
     let outer = Probed::save(&mut probes);
     probes.observe_use(0, 0);
@@ -231,4 +352,168 @@ fn committed_recovery_survives_while_only_top_level_commit_clears_use_history() 
     assert!(probes.recovered_use(declaration));
     assert!(Probed::settled(&probes));
     probes.assert_finished();
+}
+
+#[test]
+fn candidate_is_retained_until_the_last_fallible_finish_preparation() {
+    use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+    for (work, bytes, accepted) in [(21, 544, true), (20, 544, false), (21, 543, false)] {
+        let budget = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage: bytes,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let world = World::new();
+        let mut unifier = Unifier::default();
+        let unifier_storage = UnifierStorage::new(&unifier);
+        let obligations = Obligations::default();
+        let inputs = || Inputs {
+            diagnostics: &[],
+            audit: &[],
+            holes_found: &[],
+            obligations: &obligations,
+            expr_tys: &[],
+        };
+        let mut probes = Probes::default();
+        let mut storage = ProbeStorage::new(&probes);
+        let prepared = probes.prepare_candidate(&budget, &mut storage).unwrap();
+        probes.enter_candidate(prepared);
+        let context = probes.begin(inputs(), vec![1], &budget).unwrap();
+        probes.missing(&budget).unwrap();
+        probes.observe_use(0, 0, &budget, &mut storage).unwrap();
+        let outcome = probes.finish(
+            context,
+            inputs(),
+            Context {
+                budget: &budget,
+                unifier_storage: &unifier_storage,
+                world: &world,
+                module: ModuleId(0),
+                unifier: &mut unifier,
+                bounds: &[],
+                names: &[],
+            },
+        );
+        if accepted {
+            assert_eq!(
+                outcome.unwrap(),
+                ProbeOutcome {
+                    viability: ProbeViability::Invalid,
+                    missing: true,
+                    used: vec![(0, 0)]
+                }
+            );
+            assert!(probes.candidate.is_none());
+            assert_eq!(
+                budget.usage(),
+                CompilerUsage {
+                    work: 21,
+                    storage: 544,
+                    ..CompilerUsage::default()
+                }
+            );
+        } else {
+            assert!(matches!(outcome, Err(CompilerError::BudgetExceeded { .. })));
+            assert!(probes.candidate.as_ref().unwrap().missing);
+            assert_eq!(probes.observed_uses.as_slice(), [(0, 0)]);
+        }
+    }
+}
+
+#[test]
+fn candidate_storage_refusal_precedes_semantic_entry() {
+    use crate::compiler_control::{CompilerControl, CompilerLimits};
+    let budget = CompilerControl::new(
+        CompilerLimits {
+            storage: 159,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let probes = Probes::default();
+    let mut storage = ProbeStorage::new(&probes);
+    assert!(matches!(
+        probes.prepare_candidate(&budget, &mut storage),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert!(probes.candidate.is_none());
+    assert!(storage.candidates.is_empty());
+    assert!(Probed::settled(&probes));
+}
+
+#[test]
+fn settlement_counts_only_retired_probe_tails() {
+    let mut probes = Harness::default();
+    let outer = probes.enter_candidate();
+    let saved = Probed::save(&mut probes.inner);
+    let meter = control();
+    assert_eq!(
+        Probed::settlement_work(&probes, &saved, true, &meter).unwrap(),
+        9
+    );
+    probes.candidate.as_mut().unwrap().tainted_audit.push(0);
+    probes.candidate.as_mut().unwrap().tainted_expr_tys.push(0);
+    probes.observed_uses.push((0, 0));
+    assert_eq!(
+        Probed::settlement_work(&probes, &saved, true, &meter).unwrap(),
+        14
+    );
+    assert_eq!(
+        Probed::settlement_work(&probes, &saved, false, &meter).unwrap(),
+        9
+    );
+    assert_eq!(probes.committed_work(false, &meter).unwrap(), 5);
+    assert_eq!(probes.committed_work(true, &meter).unwrap(), 0);
+    assert_eq!(probes.candidate.as_ref().unwrap().tainted_audit, [0]);
+    assert_eq!(probes.observed_uses.as_slice(), [(0, 0)]);
+    Probed::restore(&mut probes.inner, saved);
+    assert!(probes.candidate.as_ref().unwrap().tainted_audit.is_empty());
+    assert!(probes.observed_uses.is_empty());
+    probes.restore_candidate(outer);
+}
+
+#[test]
+fn selected_candidate_settlement_inspects_the_suspended_owner_before_mutation() {
+    let mut probes = Harness::default();
+    let outer = probes.enter_candidate();
+    probes.candidate.as_mut().unwrap().tainted_audit.push(7);
+    let saved = Probed::save(&mut probes.inner);
+    let enclosing = probes.enter_candidate();
+    probes
+        .candidate
+        .as_mut()
+        .unwrap()
+        .tainted_audit
+        .extend([2, 3]);
+    let meter = control();
+    for rollback in [false, true] {
+        assert_eq!(
+            Probed::settlement_work_with_candidate(
+                &probes,
+                &saved,
+                rollback,
+                &meter,
+                Some(&enclosing),
+            )
+            .unwrap(),
+            16,
+        );
+    }
+    let stopped = control();
+    assert!(stopped.cancel_handle().cancel());
+    assert!(matches!(
+        Probed::settlement_work_with_candidate(&probes, &saved, true, &stopped, Some(&enclosing),),
+        Err(CompilerError::Cancelled),
+    ));
+    assert_eq!(probes.candidate.as_ref().unwrap().tainted_audit, [2, 3]);
+    assert_eq!(enclosing.0.as_ref().unwrap().tainted_audit, [7]);
+    probes.restore_candidate(enclosing);
+    Probed::restore(&mut probes.inner, saved);
+    assert_eq!(probes.candidate.as_ref().unwrap().tainted_audit, [7]);
+    probes.restore_candidate(outer);
 }

@@ -1,4 +1,7 @@
-use super::{Ty, TypeNames, anonymous_param};
+use super::materialize::{Controlled, Materializer, Ordinary, ordinary};
+use super::{Ty, TypeNames};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
 
 pub(super) enum Rewrite<'a> {
     Descend(&'a Ty),
@@ -59,54 +62,154 @@ impl Ty {
     }
 }
 
-pub(super) fn rebuild<'a>(ty: &'a Ty, mut rewrite: impl FnMut(&'a Ty) -> Rewrite<'a>) -> Ty {
-    let ty = match rewrite(ty) {
-        Rewrite::Replace(value) => return value,
+pub(super) fn copy<M: Materializer>(ty: &Ty, materializer: &M) -> Result<Ty, M::Error> {
+    rebuild_with(ty, materializer, |ty| Ok(Rewrite::Descend(ty)))
+}
+
+pub(super) fn retirement_work(ty: &Ty, budget: &dyn Budget) -> Result<u64, CompilerError> {
+    let work = retirement_work_for(ty, &Controlled(budget))?;
+    u64::try_from(work).map_err(|_| budget.overflow_error())
+}
+
+pub(super) fn retirement_work_for<M: Materializer>(
+    ty: &Ty,
+    materializer: &M,
+) -> Result<usize, M::Error> {
+    let mut pending = Vec::new();
+    let mut capacity = 0;
+    materializer.frame(&mut pending, &mut capacity, || ty)?;
+    let mut work = 0;
+    while !pending.is_empty() {
+        materializer.work(1)?;
+        let ty = pending.pop().expect("a pending type retirement");
+        let containers = match ty {
+            Ty::Tuple(_)
+            | Ty::Struct(_, _)
+            | Ty::Enum(_, _)
+            | Ty::List(_)
+            | Ty::Set(_)
+            | Ty::Deque(_)
+            | Ty::Heap(_)
+            | Ty::Task(_)
+            | Ty::Chan(_) => 1,
+            Ty::Map(_, _) | Ty::Fn(_, _) => 2,
+            _ => 0,
+        };
+        // Retirement visits each owned type and releases each Box/Vec container.
+        work = materializer.add(work, 1 + containers)?;
+        for child in ty.children().rev() {
+            materializer.work(1)?;
+            materializer.frame(&mut pending, &mut capacity, || child)?;
+        }
+    }
+    materializer.poll()?;
+    Ok(work)
+}
+
+pub(super) fn instantiate<M: Materializer>(
+    ty: &Ty,
+    args: &[Ty],
+    materializer: &M,
+) -> Result<Ty, M::Error> {
+    rebuild_with(ty, materializer, |ty| match ty {
+        Ty::Param(index) => {
+            materializer.work(1)?;
+            let value = match args.get(*index as usize) {
+                Some(argument) => copy(argument, materializer)?,
+                None => {
+                    materializer.nodes(1)?;
+                    Ty::Error
+                }
+            };
+            Ok(Rewrite::Replace(value))
+        }
+        _ => Ok(Rewrite::Descend(ty)),
+    })
+}
+
+pub(super) fn rebuild_with<'a, M: Materializer>(
+    ty: &'a Ty,
+    materializer: &M,
+    mut rewrite: impl FnMut(&'a Ty) -> Result<Rewrite<'a>, M::Error>,
+) -> Result<Ty, M::Error> {
+    materializer.work(1)?;
+    let ty = match rewrite(ty)? {
+        Rewrite::Replace(value) => return Ok(value),
         Rewrite::Descend(value) => value,
     };
+    materializer.nodes(1)?;
     if let Some(value) = leaf(ty) {
-        return value;
+        return Ok(value);
     }
-    let mut pending = vec![Build::Finish(ty, 0)];
-    pending.extend(ty.children().rev().map(Build::Enter));
+    let mut pending = Vec::new();
+    let mut pending_capacity = 0;
+    schedule_build(materializer, &mut pending, &mut pending_capacity, ty, 0)?;
     let mut completed = Vec::new();
-    while let Some(step) = pending.pop() {
+    let mut completed_capacity = 0;
+    while !pending.is_empty() {
+        materializer.work(1)?;
+        let step = pending.pop().expect("a pending type step");
         match step {
             Build::Enter(original) => {
-                let ty = match rewrite(original) {
+                materializer.work(1)?;
+                let ty = match rewrite(original)? {
                     Rewrite::Replace(value) => {
-                        completed.push(value);
+                        materializer.push(&mut completed, &mut completed_capacity, value)?;
                         continue;
                     }
                     Rewrite::Descend(value) => value,
                 };
+                materializer.nodes(1)?;
                 if let Some(value) = leaf(ty) {
-                    completed.push(value);
+                    materializer.push(&mut completed, &mut completed_capacity, value)?;
                 } else {
-                    pending.push(Build::Finish(ty, completed.len()));
-                    pending.extend(ty.children().rev().map(Build::Enter));
+                    schedule_build(
+                        materializer,
+                        &mut pending,
+                        &mut pending_capacity,
+                        ty,
+                        completed.len(),
+                    )?;
                 }
             }
             Build::Finish(original, start) => {
+                materializer.work(1)?;
                 let value = match original {
-                    Ty::Tuple(_) => Ty::Tuple(completed.split_off(start)),
-                    Ty::List(_) => Ty::List(Box::new(completed.pop().expect("list element"))),
-                    Ty::Set(_) => Ty::Set(Box::new(completed.pop().expect("set element"))),
-                    Ty::Deque(_) => Ty::Deque(Box::new(completed.pop().expect("deque element"))),
-                    Ty::Heap(_) => Ty::Heap(Box::new(completed.pop().expect("heap element"))),
-                    Ty::Task(_) => Ty::Task(Box::new(completed.pop().expect("task result"))),
-                    Ty::Chan(_) => Ty::Chan(Box::new(completed.pop().expect("channel element"))),
+                    Ty::Tuple(_) => Ty::Tuple(materializer.split(&mut completed, start)?),
+                    Ty::List(_) => {
+                        Ty::List(materializer.boxed(completed.pop().expect("list element"))?)
+                    }
+                    Ty::Set(_) => {
+                        Ty::Set(materializer.boxed(completed.pop().expect("set element"))?)
+                    }
+                    Ty::Deque(_) => {
+                        Ty::Deque(materializer.boxed(completed.pop().expect("deque element"))?)
+                    }
+                    Ty::Heap(_) => {
+                        Ty::Heap(materializer.boxed(completed.pop().expect("heap element"))?)
+                    }
+                    Ty::Task(_) => {
+                        Ty::Task(materializer.boxed(completed.pop().expect("task result"))?)
+                    }
+                    Ty::Chan(_) => {
+                        Ty::Chan(materializer.boxed(completed.pop().expect("channel element"))?)
+                    }
                     Ty::Map(_, _) => {
                         let value = completed.pop().expect("map value");
                         let key = completed.pop().expect("map key");
-                        Ty::Map(Box::new(key), Box::new(value))
+                        Ty::Map(materializer.boxed(key)?, materializer.boxed(value)?)
                     }
                     Ty::Fn(_, _) => {
                         let ret = completed.pop().expect("function result");
-                        Ty::Fn(completed.split_off(start), Box::new(ret))
+                        Ty::Fn(
+                            materializer.split(&mut completed, start)?,
+                            materializer.boxed(ret)?,
+                        )
                     }
-                    Ty::Struct(id, _) => Ty::Struct(*id, completed.split_off(start)),
-                    Ty::Enum(id, _) => Ty::Enum(*id, completed.split_off(start)),
+                    Ty::Struct(id, _) => {
+                        Ty::Struct(*id, materializer.split(&mut completed, start)?)
+                    }
+                    Ty::Enum(id, _) => Ty::Enum(*id, materializer.split(&mut completed, start)?),
                     Ty::Int
                     | Ty::Float
                     | Ty::Bool
@@ -116,67 +219,118 @@ pub(super) fn rebuild<'a>(ty: &'a Ty, mut rewrite: impl FnMut(&'a Ty) -> Rewrite
                     | Ty::Param(_)
                     | Ty::Var(_) => unreachable!("leaf types finish on entry"),
                 };
-                completed.push(value);
+                materializer.push(&mut completed, &mut completed_capacity, value)?;
             }
         }
     }
     assert_eq!(completed.len(), 1);
-    completed.pop().expect("rebuilt type")
+    materializer.poll()?;
+    Ok(completed.pop().expect("rebuilt type"))
+}
+
+fn schedule_build<'a, M: Materializer>(
+    materializer: &M,
+    pending: &mut Vec<Build<'a>>,
+    capacity: &mut u64,
+    ty: &'a Ty,
+    start: usize,
+) -> Result<(), M::Error> {
+    materializer.frame(pending, capacity, || Build::Finish(ty, start))?;
+    for child in ty.children().rev() {
+        materializer.work(1)?;
+        materializer.frame(pending, capacity, || Build::Enter(child))?;
+    }
+    Ok(())
 }
 
 impl Clone for Ty {
     fn clone(&self) -> Self {
-        rebuild(self, Rewrite::Descend)
+        ordinary(copy(self, &Ordinary))
     }
 }
 
 impl PartialEq for Ty {
     fn eq(&self, other: &Self) -> bool {
-        let mut pending = vec![(self, other)];
-        while let Some((left, right)) = pending.pop() {
-            match (left, right) {
-                (Ty::Int, Ty::Int)
-                | (Ty::Float, Ty::Float)
-                | (Ty::Bool, Ty::Bool)
-                | (Ty::Str, Ty::Str)
-                | (Ty::Never, Ty::Never)
-                | (Ty::Error, Ty::Error) => {}
-                (Ty::Param(left), Ty::Param(right)) | (Ty::Var(left), Ty::Var(right))
-                    if left == right => {}
-                (Ty::Tuple(left), Ty::Tuple(right)) if left.len() == right.len() => {
-                    pending.extend(left.iter().zip(right).rev());
-                }
-                (Ty::Struct(left_id, left), Ty::Struct(right_id, right))
-                    if left_id == right_id && left.len() == right.len() =>
-                {
-                    pending.extend(left.iter().zip(right).rev());
-                }
-                (Ty::Enum(left_id, left), Ty::Enum(right_id, right))
-                    if left_id == right_id && left.len() == right.len() =>
-                {
-                    pending.extend(left.iter().zip(right).rev());
-                }
-                (Ty::Fn(left, left_ret), Ty::Fn(right, right_ret)) if left.len() == right.len() => {
-                    pending.push((left_ret, right_ret));
-                    pending.extend(left.iter().zip(right).rev());
-                }
-                (Ty::List(left), Ty::List(right))
-                | (Ty::Set(left), Ty::Set(right))
-                | (Ty::Deque(left), Ty::Deque(right))
-                | (Ty::Heap(left), Ty::Heap(right))
-                | (Ty::Task(left), Ty::Task(right))
-                | (Ty::Chan(left), Ty::Chan(right)) => {
-                    pending.push((left, right));
-                }
-                (Ty::Map(left_key, left_value), Ty::Map(right_key, right_value)) => {
-                    pending.push((left_value, right_value));
-                    pending.push((left_key, right_key));
-                }
-                _ => return false,
-            }
-        }
-        true
+        ordinary(equal(self, other, &Ordinary))
     }
+}
+
+pub(super) fn equal<M: Materializer>(
+    left: &Ty,
+    right: &Ty,
+    materializer: &M,
+) -> Result<bool, M::Error> {
+    let mut pending = Vec::new();
+    let mut capacity = 0;
+    materializer.frame(&mut pending, &mut capacity, || (left, right))?;
+    while !pending.is_empty() {
+        materializer.work(3)?;
+        let (left, right) = pending.pop().expect("a pending type pair");
+        match (left, right) {
+            (Ty::Int, Ty::Int)
+            | (Ty::Float, Ty::Float)
+            | (Ty::Bool, Ty::Bool)
+            | (Ty::Str, Ty::Str)
+            | (Ty::Never, Ty::Never)
+            | (Ty::Error, Ty::Error) => {}
+            (Ty::Param(left), Ty::Param(right)) | (Ty::Var(left), Ty::Var(right))
+                if left == right => {}
+            (Ty::Tuple(left), Ty::Tuple(right)) if left.len() == right.len() => {
+                schedule_pairs(materializer, &mut pending, &mut capacity, left, right)?;
+            }
+            (Ty::Struct(left_id, left), Ty::Struct(right_id, right))
+                if left_id == right_id && left.len() == right.len() =>
+            {
+                schedule_pairs(materializer, &mut pending, &mut capacity, left, right)?;
+            }
+            (Ty::Enum(left_id, left), Ty::Enum(right_id, right))
+                if left_id == right_id && left.len() == right.len() =>
+            {
+                schedule_pairs(materializer, &mut pending, &mut capacity, left, right)?;
+            }
+            (Ty::Fn(left, left_ret), Ty::Fn(right, right_ret)) if left.len() == right.len() => {
+                materializer.frame(&mut pending, &mut capacity, || {
+                    (left_ret.as_ref(), right_ret.as_ref())
+                })?;
+                schedule_pairs(materializer, &mut pending, &mut capacity, left, right)?;
+            }
+            (Ty::List(left), Ty::List(right))
+            | (Ty::Set(left), Ty::Set(right))
+            | (Ty::Deque(left), Ty::Deque(right))
+            | (Ty::Heap(left), Ty::Heap(right))
+            | (Ty::Task(left), Ty::Task(right))
+            | (Ty::Chan(left), Ty::Chan(right)) => {
+                materializer.frame(&mut pending, &mut capacity, || {
+                    (left.as_ref(), right.as_ref())
+                })?;
+            }
+            (Ty::Map(left_key, left_value), Ty::Map(right_key, right_value)) => {
+                materializer.frame(&mut pending, &mut capacity, || {
+                    (left_value.as_ref(), right_value.as_ref())
+                })?;
+                materializer.frame(&mut pending, &mut capacity, || {
+                    (left_key.as_ref(), right_key.as_ref())
+                })?;
+            }
+            _ => return Ok(false),
+        }
+    }
+    materializer.poll()?;
+    Ok(true)
+}
+
+fn schedule_pairs<'a, M: Materializer>(
+    materializer: &M,
+    pending: &mut Vec<(&'a Ty, &'a Ty)>,
+    capacity: &mut u64,
+    left: &'a [Ty],
+    right: &'a [Ty],
+) -> Result<(), M::Error> {
+    for pair in left.iter().zip(right).rev() {
+        materializer.work(2)?;
+        materializer.frame(pending, capacity, || pair)?;
+    }
+    Ok(())
 }
 
 enum Print<'a> {
@@ -184,41 +338,65 @@ enum Print<'a> {
     Text(&'static str),
 }
 
-fn separated<'a>(pending: &mut Vec<Print<'a>>, types: &'a [Ty]) {
+fn separated<'a, M: Materializer>(
+    materializer: &M,
+    pending: &mut Vec<Print<'a>>,
+    capacity: &mut u64,
+    types: &'a [Ty],
+) -> Result<(), M::Error> {
     for (index, ty) in types.iter().enumerate().rev() {
-        pending.push(Print::Type(ty));
+        materializer.work(1)?;
+        materializer.frame(pending, capacity, || Print::Type(ty))?;
         if index > 0 {
-            pending.push(Print::Text(", "));
+            materializer.frame(pending, capacity, || Print::Text(", "))?;
         }
     }
+    Ok(())
 }
 
-pub(super) fn write(out: &mut String, ty: &Ty, names: &dyn TypeNames) {
-    let mut pending = vec![Print::Type(ty)];
-    while let Some(step) = pending.pop() {
+pub(super) fn write<M: Materializer>(
+    ty: &Ty,
+    names: &dyn TypeNames,
+    materializer: &M,
+) -> Result<String, M::Error> {
+    let mut out = String::new();
+    let mut text_capacity = 0;
+    let mut pending = Vec::new();
+    let mut capacity = 0;
+    materializer.frame(&mut pending, &mut capacity, || Print::Type(ty))?;
+    while !pending.is_empty() {
+        materializer.work(1)?;
+        let step = pending.pop().expect("a pending display step");
         let ty = match step {
             Print::Text(text) => {
-                out.push_str(text);
+                materializer.append(&mut out, &mut text_capacity, text)?;
                 continue;
             }
             Print::Type(ty) => ty,
         };
+        materializer.work(1)?;
         match ty {
-            Ty::Int => out.push_str("Int"),
-            Ty::Float => out.push_str("Float"),
-            Ty::Bool => out.push_str("Bool"),
-            Ty::Str => out.push_str("String"),
-            Ty::Never => out.push_str("Never"),
-            Ty::Error => out.push_str("{error}"),
-            Ty::Var(_) => out.push('_'),
-            Ty::Param(index) => match names.param_name(*index) {
-                Some(name) => out.push_str(name),
-                None => out.push_str(&anonymous_param(*index)),
-            },
+            Ty::Int => materializer.append(&mut out, &mut text_capacity, "Int")?,
+            Ty::Float => materializer.append(&mut out, &mut text_capacity, "Float")?,
+            Ty::Bool => materializer.append(&mut out, &mut text_capacity, "Bool")?,
+            Ty::Str => materializer.append(&mut out, &mut text_capacity, "String")?,
+            Ty::Never => materializer.append(&mut out, &mut text_capacity, "Never")?,
+            Ty::Error => materializer.append(&mut out, &mut text_capacity, "{error}")?,
+            Ty::Var(_) => materializer.append(&mut out, &mut text_capacity, "_")?,
+            Ty::Param(index) => {
+                materializer.work(1)?;
+                match names.param_name(*index) {
+                    Some(name) => materializer.append(&mut out, &mut text_capacity, name)?,
+                    None => {
+                        let name = anonymous_param(*index, materializer)?;
+                        materializer.append(&mut out, &mut text_capacity, &name)?;
+                    }
+                }
+            }
             Ty::Tuple(items) => {
-                out.push('(');
-                pending.push(Print::Text(")"));
-                separated(&mut pending, items);
+                materializer.append(&mut out, &mut text_capacity, "(")?;
+                materializer.frame(&mut pending, &mut capacity, || Print::Text(")"))?;
+                separated(materializer, &mut pending, &mut capacity, items)?;
             }
             Ty::List(inner)
             | Ty::Set(inner)
@@ -226,50 +404,75 @@ pub(super) fn write(out: &mut String, ty: &Ty, names: &dyn TypeNames) {
             | Ty::Heap(inner)
             | Ty::Task(inner)
             | Ty::Chan(inner) => {
-                out.push_str(match ty {
-                    Ty::List(_) => "List<",
-                    Ty::Set(_) => "Set<",
-                    Ty::Deque(_) => "Deque<",
-                    Ty::Heap(_) => "Heap<",
-                    Ty::Task(_) => "Task<",
-                    Ty::Chan(_) => "Channel<",
-                    _ => unreachable!("unary type"),
-                });
-                pending.push(Print::Text(">"));
-                pending.push(Print::Type(inner));
+                materializer.append(
+                    &mut out,
+                    &mut text_capacity,
+                    match ty {
+                        Ty::List(_) => "List<",
+                        Ty::Set(_) => "Set<",
+                        Ty::Deque(_) => "Deque<",
+                        Ty::Heap(_) => "Heap<",
+                        Ty::Task(_) => "Task<",
+                        Ty::Chan(_) => "Channel<",
+                        _ => unreachable!("unary type"),
+                    },
+                )?;
+                materializer.frame(&mut pending, &mut capacity, || Print::Text(">"))?;
+                materializer.frame(&mut pending, &mut capacity, || Print::Type(inner))?;
             }
             Ty::Map(key, value) => {
-                out.push_str("Map<");
-                pending.push(Print::Text(">"));
-                pending.push(Print::Type(value));
-                pending.push(Print::Text(", "));
-                pending.push(Print::Type(key));
+                materializer.append(&mut out, &mut text_capacity, "Map<")?;
+                materializer.frame(&mut pending, &mut capacity, || Print::Text(">"))?;
+                materializer.frame(&mut pending, &mut capacity, || Print::Type(value))?;
+                materializer.frame(&mut pending, &mut capacity, || Print::Text(", "))?;
+                materializer.frame(&mut pending, &mut capacity, || Print::Type(key))?;
             }
             Ty::Fn(params, ret) => {
-                out.push_str("fn(");
+                materializer.append(&mut out, &mut text_capacity, "fn(")?;
+                materializer.work(1)?;
                 if !ret.is_unit() {
-                    pending.push(Print::Type(ret));
-                    pending.push(Print::Text(" -> "));
+                    materializer.frame(&mut pending, &mut capacity, || Print::Type(ret))?;
+                    materializer.frame(&mut pending, &mut capacity, || Print::Text(" -> "))?;
                 }
-                pending.push(Print::Text(")"));
-                separated(&mut pending, params);
+                materializer.frame(&mut pending, &mut capacity, || Print::Text(")"))?;
+                separated(materializer, &mut pending, &mut capacity, params)?;
             }
             Ty::Struct(id, args) => {
-                out.push_str(names.struct_name(*id));
+                materializer.work(1)?;
+                materializer.append(&mut out, &mut text_capacity, names.struct_name(*id))?;
                 if !args.is_empty() {
-                    out.push('<');
-                    pending.push(Print::Text(">"));
-                    separated(&mut pending, args);
+                    materializer.append(&mut out, &mut text_capacity, "<")?;
+                    materializer.frame(&mut pending, &mut capacity, || Print::Text(">"))?;
+                    separated(materializer, &mut pending, &mut capacity, args)?;
                 }
             }
             Ty::Enum(id, args) => {
-                out.push_str(names.enum_name(*id));
+                materializer.work(1)?;
+                materializer.append(&mut out, &mut text_capacity, names.enum_name(*id))?;
                 if !args.is_empty() {
-                    out.push('<');
-                    pending.push(Print::Text(">"));
-                    separated(&mut pending, args);
+                    materializer.append(&mut out, &mut text_capacity, "<")?;
+                    materializer.frame(&mut pending, &mut capacity, || Print::Text(">"))?;
+                    separated(materializer, &mut pending, &mut capacity, args)?;
                 }
             }
+        }
+    }
+    materializer.poll()?;
+    Ok(out)
+}
+
+fn anonymous_param<M: Materializer>(index: u32, materializer: &M) -> Result<String, M::Error> {
+    const LETTERS: [&str; 7] = ["T", "U", "V", "W", "X", "Y", "Z"];
+    materializer.work(1)?;
+    match LETTERS.get(index as usize) {
+        Some(letter) => {
+            let mut output = String::new();
+            materializer.append(&mut output, &mut 0, letter)?;
+            Ok(output)
+        }
+        None => {
+            materializer.work(1)?;
+            materializer.format(format_args!("T{index}"))
         }
     }
 }

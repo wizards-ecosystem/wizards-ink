@@ -6,13 +6,15 @@ use wizc::vm::code::{Callee, Op};
 fn both(source: &str) -> ((String, String), (String, String)) {
     let source = source.to_string();
     std::thread::spawn(move || {
-        let modules =
-            project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
         for module in &modules {
             let diagnostics = module.syntax_diagnostics();
             assert!(diagnostics.is_empty(), "{diagnostics:?}");
         }
-        let checked = project::check_modules(&modules, 0);
+        let checked = project::check_modules(&modules, 0).unwrap();
         for tables in checked.module_tables() {
             let errors: Vec<_> = tables
                 .diagnostics
@@ -53,9 +55,11 @@ fn output(source: &str) -> String {
 fn main_range_constructions(source: &str) -> usize {
     let source = source.to_string();
     std::thread::spawn(move || {
-        let modules =
-            project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
-        let checked = project::check_modules(&modules, 0);
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
         for tables in checked.module_tables() {
             let errors: Vec<_> = tables
                 .diagnostics

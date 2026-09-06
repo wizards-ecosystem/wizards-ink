@@ -441,7 +441,7 @@ fn restore(path: &Path, parent: &Parent, rollback: ClaimedFile) -> Vec<String> {
 fn verify_original(file: &ClaimedFile, expected: Option<&[u8]>) -> Result<(), Failure> {
     match verify_original_io(file, expected) {
         Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Err(Failure {
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Err(Failure::Message {
             code: "stale-output",
             message: format!("{} changed after it was read", file.path.display()),
         }),
@@ -583,7 +583,7 @@ fn lock_error(error: std::fs::TryLockError) -> std::io::Error {
 }
 
 fn cannot_write(path: &Path, message: &str) -> Failure {
-    Failure {
+    Failure::Message {
         code: "cannot-write",
         message: format!("cannot write {}: {message}", path.display()),
     }
@@ -595,7 +595,7 @@ fn io_failure(path: &Path, error: std::io::Error, cleanup: Vec<String>) -> Failu
     } else {
         format!("; cleanup retained: {}", cleanup.join("; "))
     };
-    Failure {
+    Failure::Message {
         code: "cannot-write",
         message: format!("cannot write {}: {error}{cleanup}", path.display()),
     }
@@ -645,7 +645,7 @@ mod tests {
         })
         .expect_err("the newcomer wins the name");
 
-        assert_eq!(error.code, "cannot-write");
+        assert_eq!(error.code(), "cannot-write");
         assert_eq!(std::fs::read_to_string(&path).expect("newcomer"), "keep me");
         assert_eq!(
             std::fs::read_dir(&scratch.root).expect("entries").count(),
@@ -664,9 +664,9 @@ mod tests {
         for path in [&file, &directory] {
             let error = publish_new(path, b"artifact").expect_err("occupied output");
             assert!(
-                error.message.contains("already exists"),
+                error.message().contains("already exists"),
                 "{}",
-                error.message
+                error.message()
             );
         }
         assert_eq!(std::fs::read_to_string(&file).expect("file"), "keep me");
@@ -695,7 +695,7 @@ mod tests {
                 std::fs::write(&stage, "newcomer").expect("replacement stage");
             }
         })
-        .unwrap_or_else(|failure| panic!("{}", failure.message));
+        .unwrap_or_else(|failure| panic!("{}", failure.message()));
 
         assert_eq!(std::fs::read(&path).expect("artifact"), b"artifact");
         assert_eq!(
@@ -732,7 +732,7 @@ mod tests {
 
         match publish(&path, b"after", Some(b"before")) {
             Ok(publication) => publication.report(),
-            Err(failure) => panic!("{}", failure.message),
+            Err(failure) => panic!("{}", failure.message()),
         }
 
         assert_eq!(std::fs::read_to_string(&path).expect("output"), "after");
@@ -751,7 +751,7 @@ mod tests {
 
         match publish(&path, b"same", Some(b"same")) {
             Ok(publication) => publication.report(),
-            Err(failure) => panic!("{}", failure.message),
+            Err(failure) => panic!("{}", failure.message()),
         }
 
         let after = same_file::Handle::from_path(&path).expect("result identity");
@@ -785,7 +785,7 @@ mod tests {
             std::fs::read_to_string(&withdrawn).expect("original"),
             "same"
         );
-        assert!(error.message.contains("changed identity"));
+        assert!(error.message().contains("changed identity"));
     }
 
     #[cfg(unix)]
@@ -800,7 +800,7 @@ mod tests {
 
         match publish(&path, b"after", Some(b"before")) {
             Ok(publication) => publication.report(),
-            Err(failure) => panic!("{}", failure.message),
+            Err(failure) => panic!("{}", failure.message()),
         }
 
         assert_eq!(
@@ -822,7 +822,7 @@ mod tests {
         let error = publish(&path, b"generated", Some(b"older"))
             .expect_err("stale input must not be replaced");
 
-        assert_eq!(error.code, "stale-output");
+        assert_eq!(error.code(), "stale-output");
         assert_eq!(std::fs::read_to_string(&path).expect("output"), "newer");
         assert_eq!(
             std::fs::read_dir(&scratch.root).expect("entries").count(),
@@ -842,8 +842,8 @@ mod tests {
 
         let error = publish(&path, b"generated", None).expect_err("read-only output");
 
-        assert_eq!(error.code, "cannot-write");
-        assert!(error.message.contains("read-only"), "{}", error.message);
+        assert_eq!(error.code(), "cannot-write");
+        assert!(error.message().contains("read-only"), "{}", error.message());
         assert_eq!(std::fs::read_to_string(&path).expect("output"), "keep me");
         std::fs::set_permissions(&path, permissions).expect("writable cleanup");
     }
@@ -858,8 +858,8 @@ mod tests {
 
         let error = publish(&path, b"generated", None).expect_err("locked output");
 
-        assert_eq!(error.code, "cannot-write");
-        assert!(error.message.contains("busy"), "{}", error.message);
+        assert_eq!(error.code(), "cannot-write");
+        assert!(error.message().contains("busy"), "{}", error.message());
         drop(held);
         assert_eq!(std::fs::read_to_string(&path).expect("output"), "keep me");
     }
@@ -878,7 +878,7 @@ mod tests {
         })
         .expect_err("the replacement invalidates the publication");
 
-        assert_eq!(error.code, "cannot-write");
+        assert_eq!(error.code(), "cannot-write");
         assert_eq!(
             std::fs::read_to_string(&path).expect("newcomer"),
             "newcomer"
@@ -903,7 +903,7 @@ mod tests {
         })
         .expect_err("the replacement invalidates the publication");
 
-        assert_eq!(error.code, "cannot-write");
+        assert_eq!(error.code(), "cannot-write");
         assert_eq!(
             std::fs::read_to_string(&path).expect("newcomer"),
             "newcomer"
@@ -943,7 +943,7 @@ mod tests {
             std::fs::read_to_string(&retained).expect("original"),
             "before"
         );
-        assert!(error.message.contains(&retained.display().to_string()));
+        assert!(error.message().contains(&retained.display().to_string()));
     }
 
     #[test]
@@ -977,7 +977,7 @@ mod tests {
             std::fs::read_to_string(&retained).expect("original"),
             "before"
         );
-        assert!(error.message.contains(&retained.display().to_string()));
+        assert!(error.message().contains(&retained.display().to_string()));
     }
 
     #[cfg(unix)]
@@ -993,8 +993,8 @@ mod tests {
 
         let error = publish(&path, b"generated", None).expect_err("links are not outputs");
 
-        assert_eq!(error.code, "cannot-write");
-        assert!(error.message.contains("symbolic link"));
+        assert_eq!(error.code(), "cannot-write");
+        assert!(error.message().contains("symbolic link"));
         assert_eq!(std::fs::read_to_string(&target).expect("target"), "keep me");
         assert!(
             std::fs::symlink_metadata(&path)

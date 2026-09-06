@@ -4,6 +4,9 @@
 //! break anywhere inside forces every enclosing group to break, which is how a
 //! comment or a nested block propagates layout outward.
 
+use super::{Budget, Buffer, FResult};
+use crate::compiler_control::materialize::{append_text, copy_text};
+
 pub const INDENT: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -35,19 +38,19 @@ enum Node {
     SoftSpace,
     /// `(broken, flat)` — a trailing comma that appears only in broken layout.
     IfBreak(&'static str, &'static str),
-    Concat(Vec<DocId>),
+    Concat(Buffer<DocId>),
     Indent(DocId),
     Group(DocId),
 }
 
-#[derive(Default, Debug)]
-pub struct Arena {
-    nodes: Vec<Node>,
+pub struct Arena<'a> {
+    meter: &'a dyn Budget,
+    nodes: Buffer<Node>,
     /// Per node: whether it has to be laid out broken. Usually because it holds
     /// a break that is not optional, and sometimes because a caller decided —
     /// so the flag is named for what it means rather than for the commoner of
     /// the two reasons it becomes true.
-    must_break: Vec<bool>,
+    must_break: Buffer<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -56,11 +59,30 @@ enum Mode {
     Break,
 }
 
-impl Arena {
-    fn push(&mut self, node: Node, must_break: bool) -> DocId {
-        self.nodes.push(node);
-        self.must_break.push(must_break);
-        DocId(self.nodes.len() as u32 - 1)
+impl<'a> Arena<'a> {
+    pub fn new(meter: &'a dyn Budget) -> Self {
+        Self {
+            meter,
+            nodes: Buffer::new(),
+            must_break: Buffer::new(),
+        }
+    }
+
+    fn push(&mut self, node: Node, must_break: bool) -> FResult<DocId> {
+        Ok({
+            self.meter.nodes(1)?;
+            let index = u32::try_from(self.nodes.len()).map_err(|_| self.meter.overflow_error())?;
+            let required = self
+                .nodes
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| self.meter.overflow_error())?;
+            self.nodes.reserve(self.meter, required)?;
+            self.must_break.reserve(self.meter, required)?;
+            self.nodes.push(self.meter, node)?;
+            self.must_break.push(self.meter, must_break)?;
+            DocId(index)
+        })
     }
 
     /// Whether this document has to be laid out broken.
@@ -68,171 +90,201 @@ impl Arena {
         self.must_break[id.0 as usize]
     }
 
-    pub fn text(&mut self, text: impl Into<String>) -> DocId {
-        self.push(Node::Text(text.into()), false)
+    pub fn text(&mut self, text: impl AsRef<str>) -> FResult<DocId> {
+        Ok({
+            let text = copy_text(self.meter, text.as_ref())?;
+            self.push(Node::Text(text), false)?
+        })
     }
 
-    pub fn verbatim_block(&mut self, text: impl Into<String>) -> DocId {
-        self.push(Node::VerbatimBlock(text.into()), true)
+    pub fn verbatim_block(&mut self, text: String) -> FResult<DocId> {
+        self.push(Node::VerbatimBlock(text), true)
     }
 
-    pub fn line(&mut self) -> DocId {
+    pub fn line(&mut self) -> FResult<DocId> {
         self.push(Node::Line, false)
     }
 
-    pub fn softline(&mut self) -> DocId {
+    pub fn softline(&mut self) -> FResult<DocId> {
         self.push(Node::SoftLine, false)
     }
 
-    pub fn hardline(&mut self) -> DocId {
+    pub fn hardline(&mut self) -> FResult<DocId> {
         self.push(Node::HardLine, true)
     }
 
-    pub fn blank(&mut self) -> DocId {
+    pub fn blank(&mut self) -> FResult<DocId> {
         self.push(Node::Blank, true)
     }
 
-    pub fn if_break(&mut self, broken: &'static str, flat: &'static str) -> DocId {
+    pub fn if_break(&mut self, broken: &'static str, flat: &'static str) -> FResult<DocId> {
         self.push(Node::IfBreak(broken, flat), false)
     }
 
-    pub fn break_parent(&mut self) -> DocId {
+    pub fn break_parent(&mut self) -> FResult<DocId> {
         self.push(Node::BreakParent, true)
     }
 
-    pub fn soft_space(&mut self) -> DocId {
+    pub fn soft_space(&mut self) -> FResult<DocId> {
         self.push(Node::SoftSpace, false)
     }
 
-    pub fn nil(&mut self) -> DocId {
-        self.push(Node::Concat(Vec::new()), false)
+    pub fn nil(&mut self) -> FResult<DocId> {
+        self.push(Node::Concat(Buffer::new()), false)
     }
 
-    pub fn concat(&mut self, parts: Vec<DocId>) -> DocId {
-        if parts.len() == 1 {
-            return parts[0];
-        }
-        let must_break = parts.iter().any(|p| self.must_break(*p));
-        self.push(Node::Concat(parts), must_break)
-    }
-
-    pub fn indent(&mut self, inner: DocId) -> DocId {
-        let must_break = self.must_break(inner);
-        self.push(Node::Indent(inner), must_break)
-    }
-
-    pub fn group(&mut self, inner: DocId) -> DocId {
-        let must_break = self.must_break(inner);
-        self.push(Node::Group(inner), must_break)
-    }
-
-    pub fn render(&self, root: DocId, width: usize) -> String {
-        #[cfg(feature = "stack-profile")]
-        crate::stack_profile::sample("fmt.render");
-        let mut out = String::new();
-        let mut col = 0usize;
-        let mut stack: Vec<(usize, Mode, DocId)> = vec![(0, Mode::Break, root)];
-        while let Some((ind, mode, id)) = stack.pop() {
-            match &self.nodes[id.0 as usize] {
-                Node::Text(text) => {
-                    out.push_str(text);
-                    col += width_of(text);
+    pub fn concat(&mut self, parts: Buffer<DocId>) -> FResult<DocId> {
+        Ok({
+            if parts.len() == 1 {
+                return Ok(parts[0]);
+            }
+            let mut must_break = false;
+            for part in parts.iter() {
+                self.meter.work(1)?;
+                if self.must_break(*part) {
+                    must_break = true;
+                    break;
                 }
-                Node::VerbatimBlock(text) => {
-                    out.push_str(text);
-                    col = text.rsplit('\n').next().map_or(0, width_of);
-                }
-                Node::Line => {
-                    if mode == Mode::Flat {
-                        out.push(' ');
-                        col += 1;
-                    } else {
-                        // Ending a line that is already ended is not a second
-                        // line break — [Blank] is how a doc asks for an empty
-                        // line, and a trailing comment ends its own, so a block
-                        // closing after one left a blank before its `}`. The
-                        // indent is still this node's: the `}` sits a level out
-                        // from the statement whose comment ended the line.
-                        trim_spaces(&mut out);
-                        if out.is_empty() || out.ends_with('\n') {
+            }
+            self.push(Node::Concat(parts), must_break)?
+        })
+    }
+
+    pub fn indent(&mut self, inner: DocId) -> FResult<DocId> {
+        Ok({
+            let must_break = self.must_break(inner);
+            self.push(Node::Indent(inner), must_break)?
+        })
+    }
+
+    pub fn group(&mut self, inner: DocId) -> FResult<DocId> {
+        Ok({
+            let must_break = self.must_break(inner);
+            self.push(Node::Group(inner), must_break)?
+        })
+    }
+
+    pub fn render(&self, root: DocId, width: usize) -> FResult<String> {
+        Ok({
+            #[cfg(feature = "stack-profile")]
+            crate::stack_profile::sample("fmt.render");
+            let mut out = String::new();
+            let mut capacity = 0;
+            let mut col = 0usize;
+            self.meter.nodes(1)?;
+            let mut stack: Buffer<(usize, Mode, DocId)> =
+                Buffer::from_iter(self.meter, [(0, Mode::Break, root)])?;
+            while !stack.is_empty() {
+                self.meter.work(1)?;
+                let (ind, mode, id) = stack.pop().expect("a render frame");
+                match &self.nodes[id.0 as usize] {
+                    Node::Text(text) => {
+                        append_text(self.meter, &mut out, &mut capacity, text)?;
+                        col += width_of(self.meter, text)?;
+                    }
+                    Node::VerbatimBlock(text) => {
+                        append_text(self.meter, &mut out, &mut capacity, text)?;
+                        col = last_width(self.meter, text)?;
+                    }
+                    Node::Line => {
+                        if mode == Mode::Flat {
+                            append_text(self.meter, &mut out, &mut capacity, " ")?;
+                            col += 1;
+                        } else {
+                            // Ending a line that is already ended is not a second
+                            // line break — [Blank] is how a doc asks for an empty
+                            // line, and a trailing comment ends its own, so a block
+                            // closing after one left a blank before its `}`. The
+                            // indent is still this node's: the `}` sits a level out
+                            // from the statement whose comment ended the line.
+                            trim_spaces(self.meter, &mut out)?;
+                            if out.is_empty() || ends_with(self.meter, &out, b'\n')? {
+                                for _ in 0..ind {
+                                    self.meter.work(1)?;
+                                    append_text(self.meter, &mut out, &mut capacity, " ")?;
+                                }
+                                col = ind;
+                            } else {
+                                newline(self.meter, &mut out, &mut capacity, ind, &mut col)?;
+                            }
+                        }
+                    }
+                    Node::SoftLine => {
+                        if mode == Mode::Break {
+                            newline(self.meter, &mut out, &mut capacity, ind, &mut col)?;
+                        }
+                    }
+                    Node::HardLine => {
+                        trim_spaces(self.meter, &mut out)?;
+                        if out.is_empty() || ends_with(self.meter, &out, b'\n')? {
                             for _ in 0..ind {
-                                out.push(' ');
+                                self.meter.work(1)?;
+                                append_text(self.meter, &mut out, &mut capacity, " ")?;
                             }
                             col = ind;
                         } else {
-                            newline(&mut out, ind, &mut col);
+                            newline(self.meter, &mut out, &mut capacity, ind, &mut col)?;
                         }
                     }
-                }
-                Node::SoftLine => {
-                    if mode == Mode::Break {
-                        newline(&mut out, ind, &mut col);
+                    Node::BreakParent => {}
+                    Node::SoftSpace => {
+                        if col > ind && !ends_with(self.meter, &out, b' ')? {
+                            append_text(self.meter, &mut out, &mut capacity, " ")?;
+                            col += 1;
+                        }
                     }
-                }
-                Node::HardLine => {
-                    trim_spaces(&mut out);
-                    if out.is_empty() || out.ends_with('\n') {
+                    Node::Blank => {
+                        // End the line, unless it is already ended, and then leave
+                        // one empty. Ending an ended line left two.
+                        trim_spaces(self.meter, &mut out)?;
+                        if !out.is_empty() && !ends_with(self.meter, &out, b'\n')? {
+                            append_text(self.meter, &mut out, &mut capacity, "\n")?;
+                        }
+                        append_text(self.meter, &mut out, &mut capacity, "\n")?;
                         for _ in 0..ind {
-                            out.push(' ');
+                            self.meter.work(1)?;
+                            append_text(self.meter, &mut out, &mut capacity, " ")?;
                         }
                         col = ind;
-                    } else {
-                        newline(&mut out, ind, &mut col);
                     }
-                }
-                Node::BreakParent => {}
-                Node::SoftSpace => {
-                    if col > ind && !out.ends_with(' ') {
-                        out.push(' ');
-                        col += 1;
+                    Node::IfBreak(broken, flat) => {
+                        let text = if mode == Mode::Break { broken } else { flat };
+                        append_text(self.meter, &mut out, &mut capacity, text)?;
+                        col += width_of(self.meter, text)?;
                     }
-                }
-                Node::Blank => {
-                    // End the line, unless it is already ended, and then leave
-                    // one empty. Ending an ended line left two.
-                    trim_spaces(&mut out);
-                    if !out.is_empty() && !out.ends_with('\n') {
-                        out.push('\n');
+                    Node::Concat(ids) => {
+                        for id in ids.iter().rev() {
+                            self.meter.work(1)?;
+                            stack.push_record(self.meter, (ind, mode, *id))?;
+                        }
                     }
-                    out.push('\n');
-                    for _ in 0..ind {
-                        out.push(' ');
+                    Node::Indent(inner) => {
+                        stack.push_record(self.meter, (ind + INDENT, mode, *inner))?
                     }
-                    col = ind;
-                }
-                Node::IfBreak(broken, flat) => {
-                    let text = if mode == Mode::Break { broken } else { flat };
-                    out.push_str(text);
-                    col += width_of(text);
-                }
-                Node::Concat(ids) => {
-                    for id in ids.iter().rev() {
-                        stack.push((ind, mode, *id));
+                    Node::Group(inner) => {
+                        let mode = if self.must_break(id) {
+                            Mode::Break
+                        } else if self.fits(
+                            width as i64 - col as i64,
+                            (ind, Mode::Flat, *inner),
+                            &stack,
+                        )? {
+                            Mode::Flat
+                        } else {
+                            Mode::Break
+                        };
+                        stack.push_record(self.meter, (ind, mode, *inner))?;
                     }
-                }
-                Node::Indent(inner) => stack.push((ind + INDENT, mode, *inner)),
-                Node::Group(inner) => {
-                    let mode = if self.must_break(id) {
-                        Mode::Break
-                    } else if self.fits(
-                        width as i64 - col as i64,
-                        (ind, Mode::Flat, *inner),
-                        &stack,
-                    ) {
-                        Mode::Flat
-                    } else {
-                        Mode::Break
-                    };
-                    stack.push((ind, mode, *inner));
                 }
             }
-        }
-        trim_spaces(&mut out);
-        while out.ends_with('\n') {
-            out.pop();
-        }
-        out.push('\n');
-        out
+            trim_spaces(self.meter, &mut out)?;
+            while ends_with(self.meter, &out, b'\n')? {
+                self.meter.work(1)?;
+                out.pop();
+            }
+            append_text(self.meter, &mut out, &mut capacity, "\n")?;
+            out
+        })
     }
 
     /// Whether `start` — and everything after it up to the next real break —
@@ -242,58 +294,63 @@ impl Arena {
         mut remaining: i64,
         start: (usize, Mode, DocId),
         rest: &[(usize, Mode, DocId)],
-    ) -> bool {
-        let mut work = vec![start];
+    ) -> FResult<bool> {
+        self.meter.nodes(1)?;
+        let mut work = Buffer::from_iter(self.meter, [start])?;
         let mut rest_left = rest.len();
         loop {
+            self.meter.work(1)?;
             if remaining < 0 {
-                return false;
+                return Ok(false);
             }
             let (ind, mode, id) = match work.pop() {
                 Some(item) => item,
                 None => {
                     if rest_left == 0 {
-                        return true;
+                        return Ok(true);
                     }
                     rest_left -= 1;
                     rest[rest_left]
                 }
             };
             match &self.nodes[id.0 as usize] {
-                Node::Text(text) => remaining -= width_of(text) as i64,
-                Node::VerbatimBlock(_) => return true,
+                Node::Text(text) => remaining -= width_of(self.meter, text)? as i64,
+                Node::VerbatimBlock(_) => return Ok(true),
                 Node::Line => {
                     if mode == Mode::Break {
-                        return true;
+                        return Ok(true);
                     }
                     remaining -= 1;
                 }
                 Node::SoftLine => {
                     if mode == Mode::Break {
-                        return true;
+                        return Ok(true);
                     }
                 }
-                Node::HardLine | Node::Blank => return true,
+                Node::HardLine | Node::Blank => return Ok(true),
                 Node::BreakParent => {}
                 Node::SoftSpace => remaining -= 1,
 
                 Node::IfBreak(broken, flat) => {
                     let text = if mode == Mode::Break { broken } else { flat };
-                    remaining -= width_of(text) as i64;
+                    remaining -= width_of(self.meter, text)? as i64;
                 }
                 Node::Concat(ids) => {
                     for id in ids.iter().rev() {
-                        work.push((ind, mode, *id));
+                        self.meter.work(1)?;
+                        work.push_record(self.meter, (ind, mode, *id))?;
                     }
                 }
-                Node::Indent(inner) => work.push((ind + INDENT, mode, *inner)),
+                Node::Indent(inner) => {
+                    work.push_record(self.meter, (ind + INDENT, mode, *inner))?
+                }
                 Node::Group(inner) => {
                     let mode = if self.must_break(id) {
                         Mode::Break
                     } else {
                         mode
                     };
-                    work.push((ind, mode, *inner));
+                    work.push_record(self.meter, (ind, mode, *inner))?;
                 }
             }
         }
@@ -307,24 +364,61 @@ impl Arena {
 /// of 40 emoji measured as 81 and printed at 121 — and broke a line of 30
 /// accented letters that would have fitted. The promise is one canonical style
 /// at 90 *columns* (UAX #11).
-fn width_of(text: &str) -> usize {
-    unicode_width::UnicodeWidthStr::width(text)
+fn width_of(meter: &dyn Budget, text: &str) -> FResult<usize> {
+    meter.work(text.len() as u64)?;
+    let width = unicode_width::UnicodeWidthStr::width(text);
+    meter.poll()?;
+    Ok(width)
 }
 
-fn newline(out: &mut String, indent: usize, col: &mut usize) {
-    trim_spaces(out);
-    out.push('\n');
+fn last_width(meter: &dyn Budget, text: &str) -> FResult<usize> {
+    let mut start = text.len();
+    while start > 0 {
+        meter.work(1)?;
+        if text.as_bytes()[start - 1] == b'\n' {
+            break;
+        }
+        start -= 1;
+    }
+    width_of(meter, &text[start..])
+}
+
+fn ends_with(meter: &dyn Budget, text: &str, byte: u8) -> FResult<bool> {
+    if text.is_empty() {
+        meter.poll()?;
+        return Ok(false);
+    }
+    meter.work(1)?;
+    Ok(text.as_bytes()[text.len() - 1] == byte)
+}
+
+fn newline(
+    meter: &dyn Budget,
+    out: &mut String,
+    capacity: &mut u64,
+    indent: usize,
+    col: &mut usize,
+) -> FResult<()> {
+    trim_spaces(meter, out)?;
+    append_text(meter, out, capacity, "\n")?;
     for _ in 0..indent {
-        out.push(' ');
+        meter.work(1)?;
+        append_text(meter, out, capacity, " ")?;
     }
     *col = indent;
+    Ok(())
 }
 
-fn trim_spaces(out: &mut String) {
-    while out.ends_with(' ') {
+fn trim_spaces(meter: &dyn Budget, out: &mut String) -> FResult<()> {
+    while ends_with(meter, out, b' ')? {
+        meter.work(1)?;
         out.pop();
     }
+    Ok(())
 }
+
+#[cfg(test)]
+mod metering_tests;
 
 #[cfg(test)]
 mod tests {
@@ -332,56 +426,80 @@ mod tests {
 
     #[test]
     fn group_stays_flat_when_it_fits() {
-        let mut a = Arena::default();
-        let open = a.text("f(");
-        let sl = a.softline();
-        let arg = a.text("x");
-        let close = a.text(")");
-        let inner = a.concat(vec![sl, arg]);
-        let inner = a.indent(inner);
-        let sl2 = a.softline();
-        let body = a.concat(vec![open, inner, sl2, close]);
-        let doc = a.group(body);
-        assert_eq!(a.render(doc, 80), "f(x)\n");
-        assert_eq!(a.render(doc, 3), "f(\n    x\n)\n");
+        let control = crate::compiler_control::CompilerControl::new(
+            crate::compiler_control::CompilerProfile::default(),
+        );
+        let mut a = Arena::new(&control);
+        let open = a.text("f(").unwrap();
+        let sl = a.softline().unwrap();
+        let arg = a.text("x").unwrap();
+        let close = a.text(")").unwrap();
+        let inner = a
+            .concat(Buffer::from_iter(&control, [sl, arg]).unwrap())
+            .unwrap();
+        let inner = a.indent(inner).unwrap();
+        let sl2 = a.softline().unwrap();
+        let body = a
+            .concat(Buffer::from_iter(&control, [open, inner, sl2, close]).unwrap())
+            .unwrap();
+        let doc = a.group(body).unwrap();
+        assert_eq!(a.render(doc, 80).unwrap(), "f(x)\n");
+        assert_eq!(a.render(doc, 3).unwrap(), "f(\n    x\n)\n");
     }
 
     #[test]
     fn a_hard_break_forces_every_enclosing_group() {
-        let mut a = Arena::default();
-        let x = a.text("x");
-        let hl = a.hardline();
-        let y = a.text("y");
-        let body = a.concat(vec![x, hl, y]);
-        let doc = a.group(body);
-        assert_eq!(a.render(doc, 1000), "x\ny\n");
+        let control = crate::compiler_control::CompilerControl::new(
+            crate::compiler_control::CompilerProfile::default(),
+        );
+        let mut a = Arena::new(&control);
+        let x = a.text("x").unwrap();
+        let hl = a.hardline().unwrap();
+        let y = a.text("y").unwrap();
+        let body = a
+            .concat(Buffer::from_iter(&control, [x, hl, y]).unwrap())
+            .unwrap();
+        let doc = a.group(body).unwrap();
+        assert_eq!(a.render(doc, 1000).unwrap(), "x\ny\n");
     }
 
     #[test]
     fn blank_emits_one_empty_line() {
-        let mut a = Arena::default();
-        let x = a.text("x");
-        let b = a.blank();
-        let y = a.text("y");
-        let doc = a.concat(vec![x, b, y]);
-        assert_eq!(a.render(doc, 80), "x\n\ny\n");
+        let control = crate::compiler_control::CompilerControl::new(
+            crate::compiler_control::CompilerProfile::default(),
+        );
+        let mut a = Arena::new(&control);
+        let x = a.text("x").unwrap();
+        let b = a.blank().unwrap();
+        let y = a.text("y").unwrap();
+        let doc = a
+            .concat(Buffer::from_iter(&control, [x, b, y]).unwrap())
+            .unwrap();
+        assert_eq!(a.render(doc, 80).unwrap(), "x\n\ny\n");
     }
 
     #[test]
     fn deeply_nested_layouts_fit_an_ordinary_stack() {
         std::thread::spawn(|| {
-            let mut a = Arena::default();
-            let first = a.text("界");
-            let line = a.line();
-            let last = a.text("x");
-            let mut body = a.concat(vec![first, line, last]);
-            let empty = a.nil();
+            let control = crate::compiler_control::CompilerControl::new(
+                crate::compiler_control::CompilerProfile::default(),
+            );
+            let mut a = Arena::new(&control);
+            let first = a.text("界").unwrap();
+            let line = a.line().unwrap();
+            let last = a.text("x").unwrap();
+            let mut body = a
+                .concat(Buffer::from_iter(&control, [first, line, last]).unwrap())
+                .unwrap();
+            let empty = a.nil().unwrap();
             for _ in 0..20_000 {
-                body = a.concat(vec![empty, body]);
+                body = a
+                    .concat(Buffer::from_iter(&control, [empty, body]).unwrap())
+                    .unwrap();
             }
-            let doc = a.group(body);
-            assert_eq!(a.render(doc, 4), "界 x\n");
-            assert_eq!(a.render(doc, 3), "界\nx\n");
+            let doc = a.group(body).unwrap();
+            assert_eq!(a.render(doc, 4).unwrap(), "界 x\n");
+            assert_eq!(a.render(doc, 3).unwrap(), "界\nx\n");
         })
         .join()
         .expect("document fitting and rendering fit the ordinary thread stack");
@@ -389,15 +507,22 @@ mod tests {
 
     #[test]
     fn fitting_a_group_includes_the_following_document() {
-        let mut a = Arena::default();
-        let first = a.text("a");
-        let line = a.line();
-        let last = a.text("b");
-        let body = a.concat(vec![first, line, last]);
-        let group = a.group(body);
-        let suffix = a.text("!");
-        let doc = a.concat(vec![group, suffix]);
-        assert_eq!(a.render(doc, 4), "a b!\n");
-        assert_eq!(a.render(doc, 3), "a\nb!\n");
+        let control = crate::compiler_control::CompilerControl::new(
+            crate::compiler_control::CompilerProfile::default(),
+        );
+        let mut a = Arena::new(&control);
+        let first = a.text("a").unwrap();
+        let line = a.line().unwrap();
+        let last = a.text("b").unwrap();
+        let body = a
+            .concat(Buffer::from_iter(&control, [first, line, last]).unwrap())
+            .unwrap();
+        let group = a.group(body).unwrap();
+        let suffix = a.text("!").unwrap();
+        let doc = a
+            .concat(Buffer::from_iter(&control, [group, suffix]).unwrap())
+            .unwrap();
+        assert_eq!(a.render(doc, 4).unwrap(), "a b!\n");
+        assert_eq!(a.render(doc, 3).unwrap(), "a\nb!\n");
     }
 }

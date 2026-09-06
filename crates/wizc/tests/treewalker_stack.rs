@@ -27,12 +27,15 @@ fn non_tail(depth: usize) -> ((String, String), (String, String)) {
 }
 
 fn run_both(source: String) -> ((String, String), (String, String)) {
-    let modules = project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap();
     for module in &modules {
         let diagnostics = module.syntax_diagnostics();
         assert!(diagnostics.is_empty(), "{}: {diagnostics:?}", module.name);
     }
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     for (module, tables) in modules.iter().zip(checked.module_tables()) {
         assert!(
             tables.diagnostics.is_empty(),

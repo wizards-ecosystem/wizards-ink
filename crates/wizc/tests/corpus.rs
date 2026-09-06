@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use wizc::lower;
-use wizc::syntax::{lexer, parser};
+use wizc::syntax;
 
 fn corpus(dir: &str) -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -20,7 +20,7 @@ fn lex_failures(paths: &[PathBuf]) -> Vec<String> {
     let mut failures = Vec::new();
     for path in paths {
         let source = std::fs::read_to_string(path).expect("readable example");
-        let lexed = lexer::lex(&source);
+        let lexed = syntax::lex(&source).unwrap();
         for d in &lexed.diagnostics {
             failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
         }
@@ -45,8 +45,8 @@ fn v01_examples_parse_clean_and_lossless() {
     let mut failures = Vec::new();
     for path in corpus("v0.1") {
         let source = std::fs::read_to_string(&path).expect("readable example");
-        let lexed = lexer::lex(&source);
-        let parsed = parser::parse(&source, &lexed);
+        let lexed = syntax::lex(&source).unwrap();
+        let parsed = syntax::parse(&source).unwrap();
         for d in &parsed.diagnostics {
             failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
         }
@@ -62,11 +62,9 @@ fn v01_examples_check_clean() {
     let mut failures = Vec::new();
     for path in corpus("v0.1") {
         let source = std::fs::read_to_string(&path).expect("readable example");
-        let lexed = lexer::lex(&source);
-        let parsed = parser::parse(&source, &lexed);
-        let lowered = lower::lower(&source, &lexed, &parsed.tree);
+        let lowered = lower::lower(&source).unwrap();
         let name = path.file_stem().unwrap().to_string_lossy().to_string();
-        let checked = wizc::check::check_program(&[(name, &lowered.module)], 0);
+        let checked = wizc::check::check_program(&[(name, &lowered.module)], 0).unwrap();
         for tables in checked.module_tables() {
             for d in &tables.diagnostics {
                 failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
@@ -81,9 +79,7 @@ fn v01_examples_lower_clean() {
     let mut failures = Vec::new();
     for path in corpus("v0.1") {
         let source = std::fs::read_to_string(&path).expect("readable example");
-        let lexed = lexer::lex(&source);
-        let parsed = parser::parse(&source, &lexed);
-        let lowered = lower::lower(&source, &lexed, &parsed.tree);
+        let lowered = lower::lower(&source).unwrap();
         for d in &lowered.diagnostics {
             failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
         }
@@ -97,8 +93,8 @@ fn parse_failures(version: &str) -> Vec<String> {
     let mut failures = Vec::new();
     for path in corpus(version) {
         let source = std::fs::read_to_string(&path).expect("readable example");
-        let lexed = lexer::lex(&source);
-        let parsed = parser::parse(&source, &lexed);
+        let lexed = syntax::lex(&source).unwrap();
+        let parsed = syntax::parse(&source).unwrap();
         for d in lexed.diagnostics.iter().chain(&parsed.diagnostics) {
             failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
         }
@@ -113,14 +109,12 @@ fn check_failures(version: &str) -> Vec<String> {
     let mut failures = Vec::new();
     for path in corpus(version) {
         let source = std::fs::read_to_string(&path).expect("readable example");
-        let lexed = lexer::lex(&source);
-        let parsed = parser::parse(&source, &lexed);
-        let lowered = lower::lower(&source, &lexed, &parsed.tree);
+        let lowered = lower::lower(&source).unwrap();
         for d in &lowered.diagnostics {
             failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
         }
         let name = path.file_stem().unwrap().to_string_lossy().to_string();
-        let checked = wizc::check::check_program(&[(name, &lowered.module)], 0);
+        let checked = wizc::check::check_program(&[(name, &lowered.module)], 0).unwrap();
         for tables in checked.module_tables() {
             for d in &tables.diagnostics {
                 failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
@@ -160,13 +154,13 @@ fn the_prelude_holds_itself_to_the_corpus_standard() {
     // already in canonical format, and carries the effect clause inference
     // would write — a prelude that failed its own standards would be the one
     // place the language got an exemption.
-    let mut modules = wizc::project::with_prelude(Vec::new());
+    let mut modules = wizc::project::with_prelude(Vec::new()).unwrap();
     let module = modules.pop().expect("the compiler supplies its prelude");
     assert!(module.is_prelude());
     let source = module.source.clone();
     let syntax = module.syntax_diagnostics();
     assert!(syntax.is_empty(), "{syntax:?}");
-    let session = wizc::api::Session::from_modules(vec![module], 0);
+    let session = wizc::api::Session::from_modules(vec![module], 0).unwrap();
     let found = session.diagnostics();
     assert!(found.is_empty(), "{:?}", found);
     assert_eq!(

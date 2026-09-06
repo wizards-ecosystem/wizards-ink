@@ -62,7 +62,33 @@ impl Module {
     /// would be the vaguer of two diagnostics for one mistake — the rule
     /// [`Parser::err_here`](syntax/parser.rs) already follows.
     pub fn cut_short(&self, id: ExprId) -> bool {
-        self.truncated.contains(&id)
+        match self.cut_short_with(id, || Ok::<(), std::convert::Infallible>(())) {
+            Ok(value) => value,
+            Err(error) => match error {},
+        }
+    }
+
+    pub(crate) fn cut_short_in(
+        &self,
+        budget: &dyn crate::compiler_control::materialize::Budget,
+        id: ExprId,
+    ) -> Result<bool, crate::compiler_control::CompilerError> {
+        budget.poll()?;
+        self.cut_short_with(id, || budget.work(1))
+    }
+
+    fn cut_short_with<E>(
+        &self,
+        id: ExprId,
+        mut visit: impl FnMut() -> Result<(), E>,
+    ) -> Result<bool, E> {
+        for truncated in &self.truncated {
+            visit()?;
+            if *truncated == id {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub fn mark_cut_short(&mut self, id: ExprId) {
@@ -80,6 +106,33 @@ impl Module {
     pub(crate) fn record_closure(&mut self, expr: ExprId, id: ClosureId) {
         assert!(self.closure_ids.insert(expr, id).is_none());
         assert!(self.closure_exprs.insert(id, expr).is_none());
+    }
+
+    pub(crate) fn reserve_closure_metadata(
+        &mut self,
+        meter: &crate::db::phase::PhaseMeter<'_>,
+        capacity: &mut [u64; 2],
+    ) -> Result<(), crate::compiler_control::CompilerError> {
+        let required = self
+            .closure_ids
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| meter.overflow_error())?;
+        meter.reserve_map(&mut self.closure_ids, &mut capacity[0], required)?;
+        meter.reserve_map(&mut self.closure_exprs, &mut capacity[1], required)
+    }
+
+    pub(crate) fn reserve_cut_short_metadata(
+        &mut self,
+        meter: &crate::db::phase::PhaseMeter<'_>,
+        capacity: &mut u64,
+    ) -> Result<(), crate::compiler_control::CompilerError> {
+        let required = self
+            .truncated
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| meter.overflow_error())?;
+        meter.reserve_vec(&mut self.truncated, capacity, required)
     }
 
     pub fn pat(&self, id: PatId) -> &Pat {

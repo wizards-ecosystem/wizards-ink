@@ -21,323 +21,149 @@
 //! *other* reason — an empty `enum` in a field, say — which is a deliberate
 //! thing and none of this pass's business.
 
-use std::collections::BTreeSet;
+mod formula;
+mod table;
 
-use crate::diagnostics::{Applicability, Diagnostic};
+use crate::compiler_control::diagnostics::{new, push_fixit};
+use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::diagnostics::{Applicability, Diagnostic, Severity};
+use crate::span::Span;
 
-use super::types::Ty;
+use super::infer::TableStorage;
 use super::world::{STD_MODULES, World};
+use formula::Formula;
+use table::Table;
 
-type Clause = BTreeSet<u32>;
-
-/// How many clauses a formula may carry before it is widened to "inhabited".
-///
-/// `and` multiplies clause counts, so k independent either-or fields cost
-/// 2^k: sixteen of them took four minutes on a twenty-line file. This is a
-/// detector, not a decision procedure — past the bound it declines to
-/// conclude, which can only ever miss a type that holds no values, never
-/// reject one that does.
 const MAX_CLAUSES: usize = 32;
 
-#[derive(Clone, PartialEq, Eq, Debug)]
-struct Formula(BTreeSet<Clause>);
-
-impl Formula {
-    fn never() -> Formula {
-        Formula(BTreeSet::new())
+/// Reports types that cannot hold a value because their recursion cannot bottom out.
+pub fn check(
+    request: &CompilerRequest,
+    world: &World,
+) -> Result<Vec<Vec<Diagnostic>>, CompilerError> {
+    let budget = request.control();
+    budget.work(1)?;
+    let count = world.modules.len().saturating_sub(STD_MODULES);
+    let mut diagnostics = Vec::new();
+    let mut storage = Vec::new();
+    reserve_vec(budget, &mut diagnostics, &mut 0, count)?;
+    reserve_vec(budget, &mut storage, &mut 0, count)?;
+    for _ in 0..count {
+        budget.work(1)?;
+        budget.nodes(2)?;
+        diagnostics.push(Vec::new());
+        storage.push(TableStorage::default());
     }
-
-    fn always() -> Formula {
-        Formula(BTreeSet::from([Clause::new()]))
-    }
-
-    fn param(index: u32) -> Formula {
-        Formula(BTreeSet::from([Clause::from([index])]))
-    }
-
-    fn is_never(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    /// Drops every clause another one implies: `a or (a and b)` is `a`.
-    fn minimal(clauses: BTreeSet<Clause>) -> Formula {
-        if clauses.len() > MAX_CLAUSES {
-            return Formula::always();
-        }
-        let kept = clauses
-            .iter()
-            .filter(|c| !clauses.iter().any(|o| o != *c && o.is_subset(c)))
-            .cloned()
-            .collect();
-        Formula(kept)
-    }
-
-    fn or(self, other: Formula) -> Formula {
-        Formula::minimal(self.0.union(&other.0).cloned().collect())
-    }
-
-    fn and(self, other: Formula) -> Formula {
-        // Before the product, not after: the point is not to build it.
-        if self.0.len().saturating_mul(other.0.len()) > MAX_CLAUSES {
-            return Formula::always();
-        }
-        let mut clauses = BTreeSet::new();
-        for a in &self.0 {
-            for b in &other.0 {
-                clauses.insert(a.union(b).copied().collect());
-            }
-        }
-        Formula::minimal(clauses)
-    }
-
-    /// This function applied to arguments: each parameter becomes whatever
-    /// was passed for it.
-    fn apply(&self, args: &[Formula]) -> Formula {
-        let mut result = Formula::never();
-        for clause in &self.0 {
-            let mut conjunction = Formula::always();
-            for index in clause {
-                // A parameter with no argument is a use the resolver already
-                // reported; treating it as inhabited keeps this pass from
-                // reporting the same mistake a second time.
-                let arg = args
-                    .get(*index as usize)
-                    .cloned()
-                    .unwrap_or_else(Formula::always);
-                conjunction = conjunction.and(arg);
-            }
-            result = result.or(conjunction);
-        }
-        result
-    }
+    check_in(budget, world, &mut diagnostics, &storage)?;
+    budget.work(
+        u64::try_from(count)
+            .map_err(|_| budget.overflow_error())?
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?,
+    )?;
+    budget.poll()?;
+    Ok(diagnostics)
 }
 
-struct Table {
-    structs: Vec<Formula>,
-    enums: Vec<Formula>,
-}
-
-impl Table {
-    /// The fixed point reached from `start`.
-    ///
-    /// From `never` a cycle reads as uninhabited, which is the truth; from
-    /// `always` it reads as inhabited, which is what the type would be if the
-    /// recursion bottomed out.
-    fn solve(world: &World, start: fn() -> Formula) -> Table {
-        let mut table = Table {
-            structs: vec![start(); world.structs.len()],
-            enums: vec![start(); world.enums.len()],
-        };
-        loop {
-            let mut changed = false;
-            for index in 0..table.structs.len() {
-                let next = world.structs[index]
-                    .fields
-                    .iter()
-                    .fold(Formula::always(), |acc, (_, ty)| acc.and(table.of(ty)));
-                changed |= replace(&mut table.structs[index], next);
-            }
-            for index in 0..table.enums.len() {
-                let next = world.enums[index].variants.iter().fold(
-                    Formula::never(),
-                    |acc, (_, payload)| {
-                        let variant = payload
-                            .iter()
-                            .fold(Formula::always(), |acc, ty| acc.and(table.of(ty)));
-                        acc.or(variant)
-                    },
-                );
-                changed |= replace(&mut table.enums[index], next);
-            }
-            if !changed {
-                return table;
-            }
-        }
-    }
-
-    fn of(&self, ty: &Ty) -> Formula {
-        enum Step<'a> {
-            Enter(&'a Ty),
-            Tuple(usize),
-            Apply(&'a Formula, usize),
-        }
-        let mut pending = vec![Step::Enter(ty)];
-        let mut values = Vec::new();
-        while let Some(step) = pending.pop() {
-            match step {
-                Step::Enter(Ty::Never) => values.push(Formula::never()),
-                Step::Enter(Ty::Param(index)) => values.push(Formula::param(*index)),
-                Step::Enter(Ty::Tuple(elems)) => {
-                    pending.push(Step::Tuple(values.len()));
-                    pending.extend(elems.iter().rev().map(Step::Enter));
-                }
-                Step::Enter(Ty::Struct(id, args)) => {
-                    pending.push(Step::Apply(&self.structs[id.0 as usize], values.len()));
-                    pending.extend(args.iter().rev().map(Step::Enter));
-                }
-                Step::Enter(Ty::Enum(id, args)) => {
-                    pending.push(Step::Apply(&self.enums[id.0 as usize], values.len()));
-                    pending.extend(args.iter().rev().map(Step::Enter));
-                }
-                Step::Enter(_) => values.push(Formula::always()),
-                Step::Tuple(start) => {
-                    let result = values.drain(start..).fold(Formula::always(), Formula::and);
-                    values.push(result);
-                }
-                Step::Apply(formula, start) => {
-                    let result = formula.apply(&values[start..]);
-                    values.truncate(start);
-                    values.push(result);
-                }
-            }
-        }
-        values.pop().expect("an inhabitation formula")
-    }
-}
-
-/// Reports every definition that can never hold a value because it leads back
-/// to itself.
-pub fn check(world: &World, diagnostics: &mut [Vec<Diagnostic>]) {
-    let truth = Table::solve(world, Formula::never);
-    let bottomed_out = Table::solve(world, Formula::always);
-
+pub(crate) fn check_in(
+    budget: &dyn Budget,
+    world: &World,
+    diagnostics: &mut [Vec<Diagnostic>],
+    storage: &[TableStorage],
+) -> Result<(), CompilerError> {
+    budget.work(1)?;
+    let truth = Table::solve(budget, world, false)?;
+    let bottomed_out = Table::solve(budget, world, true)?;
     for index in 0..world.structs.len() {
-        if !blames_recursion(&truth.structs[index], &bottomed_out.structs[index]) {
+        budget.work(1)?;
+        if !blames_recursion(budget, &truth.structs[index], &bottomed_out.structs[index])? {
             continue;
         }
         let info = &world.structs[index];
-        let Some(slot) = slot(info.module.0, diagnostics.len()) else {
+        let Some(slot) = slot(budget, info.module.0, diagnostics.len())? else {
             continue;
         };
         let name = &info.name;
-        diagnostics[slot].push(
-            Diagnostic::error(
-                "unconstructible-type",
-                info.name_span,
-                format!("`{name}` contains itself, so no value of it can ever be built"),
-            )
-            .with_fixit(
-                format!(
-                    "hold it behind something that can be empty: `List<{name}>`, `Map<K, {name}>`, or `Option<{name}>`"
-                ),
-                Vec::new(),
-                Applicability::MaybeIncorrect,
+        emit(
+            budget,
+            &mut diagnostics[slot],
+            &storage[slot],
+            info.name_span,
+            format_args!("`{name}` contains itself, so no value of it can ever be built"),
+            format_args!(
+                "hold it behind something that can be empty: `List<{name}>`, `Map<K, {name}>`, or `Option<{name}>`"
             ),
-        );
+        )?;
     }
-
     for index in 0..world.enums.len() {
-        if !blames_recursion(&truth.enums[index], &bottomed_out.enums[index]) {
+        budget.work(1)?;
+        if !blames_recursion(budget, &truth.enums[index], &bottomed_out.enums[index])? {
             continue;
         }
         let info = &world.enums[index];
-        let Some(slot) = slot(info.module.0, diagnostics.len()) else {
+        let Some(slot) = slot(budget, info.module.0, diagnostics.len())? else {
             continue;
         };
         let name = &info.name;
-        diagnostics[slot].push(
-            Diagnostic::error(
-                "unconstructible-type",
-                info.name_span,
-                format!(
-                    "every variant of `{name}` leads back to `{name}`, so no value of it can ever be built"
-                ),
-            )
-            .with_fixit(
-                format!("give it a variant that does not, since that variant is where a `{name}` starts"),
-                Vec::new(),
-                Applicability::MaybeIncorrect,
+        emit(
+            budget,
+            &mut diagnostics[slot],
+            &storage[slot],
+            info.name_span,
+            format_args!(
+                "every variant of `{name}` leads back to `{name}`, so no value of it can ever be built"
             ),
-        );
+            format_args!(
+                "give it a variant that does not, since that variant is where a `{name}` starts"
+            ),
+        )?;
     }
+    truth.prepare_drop(budget)?;
+    bottomed_out.prepare_drop(budget)?;
+    budget.poll()
 }
 
-/// Whether the recursion is what makes this type unbuildable.
-///
-/// Uninhabited in truth, and inhabited if its cycles bottomed out. A type that
-/// is uninhabited *both* ways has some other reason — a field whose type has
-/// no values — and that is a deliberate thing to write, so the pass says
-/// nothing about it rather than blaming a recursion that was never the
-/// problem and offering a fix the type has already applied.
-fn blames_recursion(truth: &Formula, bottomed_out: &Formula) -> bool {
-    truth.is_never() && !bottomed_out.is_never()
+fn emit(
+    budget: &dyn Budget,
+    diagnostics: &mut Vec<Diagnostic>,
+    storage: &TableStorage,
+    span: Span,
+    message: std::fmt::Arguments<'_>,
+    fixit: std::fmt::Arguments<'_>,
+) -> Result<(), CompilerError> {
+    let mut diagnostic = new(
+        budget,
+        Severity::Error,
+        "unconstructible-type",
+        span,
+        message,
+    )?;
+    push_fixit(
+        budget,
+        &mut diagnostic,
+        &mut 0,
+        fixit,
+        Vec::new(),
+        Applicability::MaybeIncorrect,
+    )?;
+    storage.append_diagnostic(budget, diagnostics, diagnostic)
 }
 
-fn replace(slot: &mut Formula, next: Formula) -> bool {
-    let changed = *slot != next;
-    *slot = next;
-    changed
+fn blames_recursion(
+    budget: &dyn Budget,
+    truth: &Formula,
+    bottomed_out: &Formula,
+) -> Result<bool, CompilerError> {
+    Ok(truth.is_never(budget)? && !bottomed_out.is_never(budget)?)
 }
 
-fn slot(module: u32, len: usize) -> Option<usize> {
-    let slot = (module as usize).checked_sub(STD_MODULES)?;
-    (slot < len).then_some(slot)
+fn slot(budget: &dyn Budget, module: u32, len: usize) -> Result<Option<usize>, CompilerError> {
+    budget.work(1)?;
+    Ok((module as usize)
+        .checked_sub(STD_MODULES)
+        .filter(|slot| *slot < len))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::check::types::{EnumId, StructId};
-
-    #[test]
-    fn mixed_type_formulas_fit_an_ordinary_stack() {
-        std::thread::spawn(|| {
-            let table = Table {
-                structs: vec![Formula::param(0)],
-                enums: vec![Formula::param(0)],
-            };
-            let mut ty = Ty::Param(7);
-            for index in 0..20_000 {
-                ty = match index % 3 {
-                    0 => Ty::Tuple(vec![ty]),
-                    1 => Ty::Struct(StructId(0), vec![ty]),
-                    _ => Ty::Enum(EnumId(0), vec![ty]),
-                };
-            }
-            assert_eq!(table.of(&ty), Formula::param(7));
-        })
-        .join()
-        .expect("inhabitation traverses type arguments on the heap");
-    }
-
-    #[test]
-    fn argument_substitution_and_widening_keep_formula_semantics() {
-        let table = Table {
-            structs: vec![Formula::param(0).or(Formula::param(1))],
-            enums: vec![Formula::param(1)],
-        };
-        assert_eq!(table.of(&Ty::Tuple(Vec::new())), Formula::always());
-        assert_eq!(
-            table.of(&Ty::Enum(EnumId(0), Vec::new())),
-            Formula::always()
-        );
-        assert_eq!(
-            table.of(&Ty::Enum(EnumId(0), vec![Ty::Never, Ty::Param(3)])),
-            Formula::param(3),
-        );
-        assert_eq!(
-            table.of(&Ty::Struct(StructId(0), vec![Ty::Never, Ty::Param(2)])),
-            Formula::param(2),
-        );
-        assert_eq!(
-            table.of(&Ty::Fn(vec![Ty::Never], Box::new(Ty::Never))),
-            Formula::always(),
-        );
-        let choices: Vec<Ty> = (0..6)
-            .map(|index| {
-                Ty::Struct(
-                    StructId(0),
-                    vec![Ty::Param(index * 2), Ty::Param(index * 2 + 1)],
-                )
-            })
-            .collect();
-        assert_eq!(
-            table.of(&Ty::Tuple(choices[..5].to_vec())).0.len(),
-            MAX_CLAUSES
-        );
-        assert_eq!(table.of(&Ty::Tuple(choices.clone())), Formula::always());
-        let mut impossible = choices;
-        impossible.push(Ty::Never);
-        assert_eq!(table.of(&Ty::Tuple(impossible)), Formula::never());
-    }
-}
+mod tests;

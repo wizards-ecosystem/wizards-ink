@@ -1,10 +1,10 @@
 use super::*;
 
-pub(super) type Continuation<'a> = Box<dyn FnOnce(&mut Builder<'a>) + 'a>;
+pub(super) type Continuation<'a> = Box<dyn FnOnce(&mut Builder<'a>) -> FResult<()> + 'a>;
 
 pub(super) enum Built {
     Doc(DocId),
-    Pieces(Vec<Piece>),
+    Pieces(Buffer<Piece>),
 }
 
 #[derive(Clone, Copy)]
@@ -49,7 +49,7 @@ pub(super) struct ListState {
     pub(super) emit: Emit,
     pub(super) last: usize,
     pub(super) open: DocId,
-    pub(super) parts: Vec<DocId>,
+    pub(super) parts: Buffer<DocId>,
     pub(super) ended_line: bool,
     pub(super) group: bool,
 }
@@ -59,7 +59,7 @@ pub(super) struct SequenceState {
     pub(super) emit: Emit,
     pub(super) last: usize,
     pub(super) tail: bool,
-    pub(super) pieces: Vec<Piece>,
+    pub(super) pieces: Buffer<Piece>,
     pub(super) previous: Option<K>,
     pub(super) blank_between: bool,
     pub(super) finish: SequenceFinish,
@@ -79,14 +79,14 @@ pub(super) struct ChainState {
     pub(super) base: DocId,
     pub(super) spine: std::iter::Enumerate<std::vec::IntoIter<NodeId>>,
     pub(super) last: usize,
-    pub(super) links: Vec<(bool, DocId)>,
+    pub(super) links: Buffer<(bool, DocId)>,
 }
 
 pub(super) struct LinkState {
     pub(super) chain: ChainState,
     pub(super) index: usize,
     pub(super) kids: std::vec::IntoIter<Kid>,
-    pub(super) parts: Vec<DocId>,
+    pub(super) parts: Buffer<DocId>,
     pub(super) pending_dot: Option<(DocId, DocId)>,
     pub(super) dot: bool,
 }
@@ -94,21 +94,23 @@ pub(super) struct LinkState {
 pub(super) struct LoopState {
     pub(super) kids: std::iter::Enumerate<std::vec::IntoIter<Kid>>,
     pub(super) last_block: Option<usize>,
-    pub(super) parts: Vec<DocId>,
+    pub(super) parts: Buffer<DocId>,
     pub(super) body: Option<NodeId>,
     pub(super) flush_next: bool,
 }
 
 impl<'a> Builder<'a> {
-    pub(super) fn walk(&mut self, node: NodeId, emit: Emit) -> DocId {
-        #[cfg(feature = "stack-profile")]
-        crate::stack_profile::sample("fmt.walk");
-        let boundary = self.pending.len();
-        let results = self.completed.len();
-        self.emit(node, emit);
-        self.drive(boundary);
-        debug_assert_eq!(self.completed.len(), results + 1);
-        self.take_doc()
+    pub(super) fn walk(&mut self, node: NodeId, emit: Emit) -> FResult<DocId> {
+        Ok({
+            #[cfg(feature = "stack-profile")]
+            crate::stack_profile::sample("fmt.walk");
+            let boundary = self.pending.len();
+            let results = self.completed.len();
+            self.emit(node, emit)?;
+            self.drive(boundary)?;
+            debug_assert_eq!(self.completed.len(), results + 1);
+            self.take_doc()?
+        })
     }
 
     pub(super) fn walk_list(
@@ -117,14 +119,16 @@ impl<'a> Builder<'a> {
         elements: &[NodeId],
         emit: Emit,
         group: bool,
-    ) -> DocId {
-        let boundary = self.pending.len();
-        let results = self.completed.len();
-        let elements = elements.to_vec();
-        self.later(move |this| this.emit_list(delims, elements, emit, group));
-        self.drive(boundary);
-        debug_assert_eq!(self.completed.len(), results + 1);
-        self.take_doc()
+    ) -> FResult<DocId> {
+        Ok({
+            let boundary = self.pending.len();
+            let results = self.completed.len();
+            let elements = Buffer::from_iter(self.meter, elements.iter().copied())?;
+            self.later(move |this| this.emit_list(delims, elements, emit, group))?;
+            self.drive(boundary)?;
+            debug_assert_eq!(self.completed.len(), results + 1);
+            self.take_doc()?
+        })
     }
 
     pub(super) fn walk_sequence(
@@ -133,29 +137,34 @@ impl<'a> Builder<'a> {
         emit: Emit,
         blank_between: bool,
         tail: bool,
-    ) -> Vec<Piece> {
-        let boundary = self.pending.len();
-        let results = self.completed.len();
-        let last = elements.len().saturating_sub(1);
-        let elements = elements.to_vec();
-        self.later(move |this| {
-            this.sequence_next(SequenceState {
-                elements: elements.into_iter().enumerate(),
-                emit,
-                last,
-                tail,
-                pieces: Vec::new(),
-                previous: None,
-                blank_between,
-                finish: SequenceFinish::Pieces,
-            })
-        });
-        self.drive(boundary);
-        debug_assert_eq!(self.completed.len(), results + 1);
-        match self.completed.pop() {
-            Some(Built::Pieces(pieces)) => pieces,
-            _ => unreachable!("a completed formatter sequence"),
-        }
+    ) -> FResult<Buffer<Piece>> {
+        Ok({
+            let boundary = self.pending.len();
+            let results = self.completed.len();
+            let last = elements.len().saturating_sub(1);
+            let elements = Buffer::from_iter(self.meter, elements.iter().copied())?;
+            self.later(move |this| {
+                this.meter.nodes(1)?;
+                this.sequence_next(SequenceState {
+                    elements: elements.into_iter().enumerate(),
+                    emit,
+                    last,
+                    tail,
+                    pieces: Buffer::new(),
+                    previous: None,
+                    blank_between,
+                    finish: SequenceFinish::Pieces,
+                })?;
+                Ok(())
+            })?;
+            self.drive(boundary)?;
+            debug_assert_eq!(self.completed.len(), results + 1);
+            self.meter.work(1)?;
+            match self.completed.pop() {
+                Some(Built::Pieces(pieces)) => pieces,
+                _ => unreachable!("a completed formatter sequence"),
+            }
+        })
     }
 
     pub(super) fn walk_braced(
@@ -164,113 +173,141 @@ impl<'a> Builder<'a> {
         close: Option<usize>,
         elements: &[NodeId],
         emit: Emit,
-    ) -> DocId {
-        let boundary = self.pending.len();
-        let results = self.completed.len();
-        let last = elements.len().saturating_sub(1);
-        let elements = elements.to_vec();
-        self.later(move |this| {
-            this.sequence_next(SequenceState {
-                elements: elements.into_iter().enumerate(),
-                emit,
-                last,
-                tail: false,
-                pieces: Vec::new(),
-                previous: None,
-                blank_between: false,
-                finish: SequenceFinish::Braced {
-                    open,
-                    close,
-                    inline: false,
-                    group: false,
-                },
-            })
-        });
-        self.drive(boundary);
-        debug_assert_eq!(self.completed.len(), results + 1);
-        self.take_doc()
+    ) -> FResult<DocId> {
+        Ok({
+            let boundary = self.pending.len();
+            let results = self.completed.len();
+            let last = elements.len().saturating_sub(1);
+            let elements = Buffer::from_iter(self.meter, elements.iter().copied())?;
+            self.later(move |this| {
+                this.meter.nodes(1)?;
+                this.sequence_next(SequenceState {
+                    elements: elements.into_iter().enumerate(),
+                    emit,
+                    last,
+                    tail: false,
+                    pieces: Buffer::new(),
+                    previous: None,
+                    blank_between: false,
+                    finish: SequenceFinish::Braced {
+                        open,
+                        close,
+                        inline: false,
+                        group: false,
+                    },
+                })?;
+                Ok(())
+            })?;
+            self.drive(boundary)?;
+            debug_assert_eq!(self.completed.len(), results + 1);
+            self.take_doc()?
+        })
     }
 
-    pub(super) fn drive(&mut self, boundary: usize) {
+    pub(super) fn drive(&mut self, boundary: usize) -> FResult<()> {
         while self.pending.len() > boundary {
+            self.meter.work(1)?;
             let next = self.pending.pop().expect("a formatter continuation");
-            next(self);
+            next(self)?;
         }
+        Ok(())
     }
 
-    pub(super) fn later(&mut self, next: impl FnOnce(&mut Self) + 'a) {
-        self.pending.push(Box::new(next));
+    pub(super) fn later(
+        &mut self,
+        next: impl FnOnce(&mut Self) -> FResult<()> + 'a,
+    ) -> FResult<()> {
+        self.meter.nodes(1)?;
+        let required = self
+            .pending
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.meter.overflow_error())?;
+        self.pending.reserve(self.meter, required)?;
+        let next = crate::compiler_control::allocation::prepare_box(self.meter)?.write(next);
+        self.pending.push(self.meter, next)?;
+        Ok(())
     }
 
-    pub(super) fn emit(&mut self, node: NodeId, emit: Emit) {
-        self.later(move |this| this.dispatch(node, emit));
+    pub(super) fn emit(&mut self, node: NodeId, emit: Emit) -> FResult<()> {
+        self.later(move |this| this.dispatch(node, emit))?;
+        Ok(())
     }
 
-    pub(super) fn complete(&mut self, doc: DocId) {
-        self.completed.push(Built::Doc(doc));
+    pub(super) fn complete(&mut self, doc: DocId) -> FResult<()> {
+        self.meter.nodes(1)?;
+        self.completed.push(self.meter, Built::Doc(doc))?;
+        Ok(())
     }
 
-    pub(super) fn take_doc(&mut self) -> DocId {
-        match self.completed.pop() {
+    pub(super) fn take_doc(&mut self) -> FResult<DocId> {
+        self.meter.work(1)?;
+        Ok(match self.completed.pop() {
             Some(Built::Doc(doc)) => doc,
             _ => unreachable!("a completed child document"),
-        }
+        })
     }
 
-    pub(super) fn complete_parts(&mut self, parts: Vec<DocId>) {
-        let doc = self.arena.concat(parts);
-        self.complete(doc);
+    pub(super) fn complete_parts(&mut self, parts: Buffer<DocId>) -> FResult<()> {
+        let doc = self.arena.concat(parts)?;
+        self.complete(doc)?;
+        Ok(())
     }
 
-    pub(super) fn dispatch(&mut self, node: NodeId, emit: Emit) {
+    pub(super) fn dispatch(&mut self, node: NodeId, emit: Emit) -> FResult<()> {
+        self.meter.work(1)?;
         match emit {
-            Emit::Expr(statement) => self.emit_expr(node, statement),
-            Emit::Type => self.emit_type(node),
-            Emit::Pattern => self.emit_pattern(node),
-            Emit::Block(inline, tail, group) => self.emit_block(node, inline, tail, group),
-            Emit::Stmt(tail) => self.emit_stmt(node, tail),
+            Emit::Expr(statement) => self.emit_expr(node, statement)?,
+            Emit::Type => self.emit_type(node)?,
+            Emit::Pattern => self.emit_pattern(node)?,
+            Emit::Block(inline, tail, group) => self.emit_block(node, inline, tail, group)?,
+            Emit::Stmt(tail) => self.emit_stmt(node, tail)?,
             Emit::Param => self.flat(
                 node,
                 Flat::Param {
                     equal: false,
                     colon: false,
                 },
-            ),
-            Emit::Arg => self.flat(node, Flat::Labeled(Emit::Expr(false))),
-            Emit::MapEntry => self.flat(node, Flat::Spaced(Emit::Expr(false))),
-            Emit::MatchArm => self.emit_match_arm(node),
-            Emit::MatchGuard => self.flat(node, Flat::Guard),
-            Emit::StringHole => self.flat(node, Flat::Hole),
+            )?,
+            Emit::Arg => self.flat(node, Flat::Labeled(Emit::Expr(false)))?,
+            Emit::MapEntry => self.flat(node, Flat::Spaced(Emit::Expr(false)))?,
+            Emit::MatchArm => self.emit_match_arm(node)?,
+            Emit::MatchGuard => self.flat(node, Flat::Guard)?,
+            Emit::StringHole => self.flat(node, Flat::Hole)?,
             Emit::GenericParam => {
-                let doc = self.generic_param(node);
-                self.complete(doc);
+                let doc = self.generic_param(node)?;
+                self.complete(doc)?;
             }
             Emit::Item => {
-                let doc = self.item(node, false);
-                self.complete(doc);
+                let doc = self.item(node, false)?;
+                self.complete(doc)?;
             }
             Emit::Field => {
-                let doc = self.field_def(node, false);
-                self.complete(doc);
+                let doc = self.field_def(node, false)?;
+                self.complete(doc)?;
             }
             Emit::Variant => {
-                let doc = self.variant_def(node, false);
-                self.complete(doc);
+                let doc = self.variant_def(node, false)?;
+                self.complete(doc)?;
             }
-        }
+        };
+        Ok(())
     }
 
-    pub(super) fn flat(&mut self, node: NodeId, style: Flat) {
-        self.flat_next(self.kids(node).into_iter(), Vec::new(), style);
+    pub(super) fn flat(&mut self, node: NodeId, style: Flat) -> FResult<()> {
+        self.flat_next(self.kids(node)?.into_iter(), Buffer::new(), style)?;
+        Ok(())
     }
 
     pub(super) fn flat_next(
         &mut self,
         mut kids: std::vec::IntoIter<Kid>,
-        mut parts: Vec<DocId>,
+        mut parts: Buffer<DocId>,
         mut style: Flat,
-    ) {
-        while let Some(kid) = kids.next() {
+    ) -> FResult<()> {
+        while kids.len() != 0 {
+            self.meter.work(1)?;
+            let kid = kids.next().expect("a formatter work item");
             match kid {
                 Kid::Tok(index) => {
                     let kind = self.kind(index);
@@ -308,18 +345,21 @@ impl<'a> Builder<'a> {
                         _ => (false, false, false),
                     };
                     if before {
-                        parts.push(self.arena.text(" "));
+                        parts.push(self.meter, self.arena.text(" ")?)?;
                     }
-                    parts.push(if skip {
-                        self.skip(index)
-                    } else {
-                        self.tok(index)
-                    });
+                    parts.push(
+                        self.meter,
+                        if skip {
+                            self.skip(index)?
+                        } else {
+                            self.tok(index)?
+                        },
+                    )?;
                     if skip {
-                        parts.push(self.arena.text(","));
+                        parts.push(self.meter, self.arena.text(",")?)?;
                     }
                     if after {
-                        parts.push(self.arena.text(" "));
+                        parts.push(self.meter, self.arena.text(" ")?)?;
                     }
                 }
                 Kid::Node(child) => {
@@ -331,7 +371,7 @@ impl<'a> Builder<'a> {
                         Flat::Flush(emit) | Flat::Spaced(emit) | Flat::Labeled(emit) => emit,
                         Flat::OrPattern => Emit::Pattern,
                         Flat::KeywordStmt | Flat::Assert | Flat::Guard => {
-                            parts.push(self.arena.text(" "));
+                            parts.push(self.meter, self.arena.text(" ")?)?;
                             Emit::Expr(false)
                         }
                         Flat::Let(equal) => {
@@ -360,14 +400,15 @@ impl<'a> Builder<'a> {
                         Flat::Closure => match kind {
                             K::ParamList => {
                                 self.later(move |this| {
-                                    parts.push(this.take_doc());
-                                    this.flat_next(kids, parts, style);
-                                });
-                                self.emit_delimited(child, Emit::Param, false, true);
-                                return;
+                                    parts.push(this.meter, this.take_doc()?)?;
+                                    this.flat_next(kids, parts, style)?;
+                                    Ok(())
+                                })?;
+                                self.emit_delimited(child, Emit::Param, false, true)?;
+                                return Ok(());
                             }
                             K::Block => {
-                                parts.push(self.arena.text(" "));
+                                parts.push(self.meter, self.arena.text(" ")?)?;
                                 Emit::Block(true, true, true)
                             }
                             _ => Emit::Type,
@@ -376,11 +417,12 @@ impl<'a> Builder<'a> {
                             K::Block => Emit::Block(!statement, !statement, false),
                             K::IfExpr => {
                                 self.later(move |this| {
-                                    parts.push(this.take_doc());
-                                    this.flat_next(kids, parts, style);
-                                });
-                                self.later(move |this| this.emit_if(child, statement, false));
-                                return;
+                                    parts.push(this.meter, this.take_doc()?)?;
+                                    this.flat_next(kids, parts, style)?;
+                                    Ok(())
+                                })?;
+                                self.later(move |this| this.emit_if(child, statement, false))?;
+                                return Ok(());
                             }
                             _ => {
                                 after_space = true;
@@ -388,47 +430,55 @@ impl<'a> Builder<'a> {
                             }
                         },
                         Flat::Hole => {
-                            let needs_lines = self.hole_needs_lines(child);
+                            let needs_lines = self.hole_needs_lines(child)?;
                             let outer = std::mem::replace(&mut self.in_hole, true);
                             hole = Some((outer, needs_lines));
                             Emit::Expr(false)
                         }
                     };
                     self.later(move |this| {
-                        let mut doc = this.take_doc();
+                        let mut doc = this.take_doc()?;
                         if assigned {
-                            if this.breaks_itself(child) {
-                                let space = this.arena.text(" ");
-                                doc = this.arena.concat(vec![space, doc]);
+                            if this.breaks_itself(child)? {
+                                let space = this.arena.text(" ")?;
+                                doc = this
+                                    .arena
+                                    .concat(Buffer::from_iter(this.meter, [space, doc])?)?;
                             } else {
-                                let line = this.arena.line();
-                                let inner = this.arena.concat(vec![line, doc]);
-                                let inner = this.arena.indent(inner);
-                                doc = this.arena.group(inner);
+                                let line = this.arena.line()?;
+                                let inner = this
+                                    .arena
+                                    .concat(Buffer::from_iter(this.meter, [line, doc])?)?;
+                                let inner = this.arena.indent(inner)?;
+                                doc = this.arena.group(inner)?;
                             }
                         }
                         if let Some((outer, needs_lines)) = hole {
                             this.in_hole = outer;
                             if !needs_lines {
-                                let rendered = this.arena.render(doc, FLAT_WIDTH);
-                                doc = this.arena.text(flatten(rendered.trim_end()));
+                                let rendered = this.arena.render(doc, FLAT_WIDTH)?;
+                                let flat =
+                                    flatten(this.meter, scan::trim_end(this.meter, &rendered)?)?;
+                                doc = this.arena.text(flat)?;
                             }
                         }
-                        parts.push(doc);
+                        parts.push(this.meter, doc)?;
                         if after_space {
-                            parts.push(this.arena.text(" "));
+                            parts.push(this.meter, this.arena.text(" ")?)?;
                         }
-                        this.flat_next(kids, parts, style);
-                    });
-                    self.emit(child, mode);
-                    return;
+                        this.flat_next(kids, parts, style)?;
+                        Ok(())
+                    })?;
+                    self.emit(child, mode)?;
+                    return Ok(());
                 }
             }
         }
-        let mut doc = self.arena.concat(parts);
+        let mut doc = self.arena.concat(parts)?;
         if matches!(style, Flat::If { group: true, .. }) {
-            doc = self.arena.group(doc);
+            doc = self.arena.group(doc)?;
         }
-        self.complete(doc);
+        self.complete(doc)?;
+        Ok(())
     }
 }

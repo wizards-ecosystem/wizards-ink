@@ -10,14 +10,14 @@
 //! deliberately not applied and deliberately not checked here.
 
 use wizc::diagnostics::{Applicability, Diagnostic, TextEdit};
-use wizc::syntax::{lexer, parser};
+use wizc::syntax;
 
 /// Everything one program reports, lexical and syntactic first.
 fn diagnostics(source: &str) -> Vec<Diagnostic> {
-    let lexed = lexer::lex(source);
-    let parsed = parser::parse(source, &lexed);
-    let lowered = wizc::lower::lower(source, &lexed, &parsed.tree);
-    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0);
+    let lexed = syntax::lex(source).unwrap();
+    let parsed = syntax::parse(source).unwrap();
+    let lowered = wizc::lower::lower(source).unwrap();
+    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
     lexed
         .diagnostics
         .iter()
@@ -45,8 +45,8 @@ fn certain_edits(source: &str) -> Vec<TextEdit> {
 /// Whether the text lexes and parses. The formatter's own bar, since `wzi fix`
 /// formats what it patched.
 fn readable(source: &str) -> bool {
-    let lexed = lexer::lex(source);
-    lexed.diagnostics.is_empty() && parser::parse(source, &lexed).diagnostics.is_empty()
+    let lexed = syntax::lex(source).unwrap();
+    lexed.diagnostics.is_empty() && syntax::parse(source).unwrap().diagnostics.is_empty()
 }
 
 #[test]

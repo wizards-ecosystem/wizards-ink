@@ -32,10 +32,10 @@ fn program(code: Vec<Op>) -> Program {
 }
 
 fn compile_source(source: &str) -> Program {
-    let module = project::analyze_source("main", "main.wzi", source.into());
+    let module = project::analyze_source("main", "main.wzi", source.into()).unwrap();
     assert!(module.syntax_diagnostics().is_empty());
-    let modules = project::with_prelude(vec![module]);
-    let checked = project::check_modules(&modules, 0);
+    let modules = project::with_prelude(vec![module]).unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         !checked.has_errors(),
         "{:?}",

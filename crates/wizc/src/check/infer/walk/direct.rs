@@ -1,77 +1,90 @@
 use super::*;
 
 impl<'a> Walk<'a> {
-    pub(super) fn ignored_arguments(&mut self, args: Vec<ast::Arg>) {
+    pub(super) fn ignored_arguments(&mut self, args: Vec<ast::Arg>) -> CheckResult<()> {
         for arg in args.into_iter().rev() {
-            self.discard();
-            self.argument(arg.value, None, false);
+            self.discard()?;
+            self.argument(arg.value, None, false)?;
         }
+
+        Ok(())
     }
 
-    pub(super) fn call(&mut self, expr: ExprId, callee: ExprId, args: Vec<ast::Arg>, span: Span) {
+    pub(super) fn call(
+        &mut self,
+        expr: ExprId,
+        callee: ExprId,
+        args: Vec<ast::Arg>,
+        span: Span,
+    ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            if let ExprKind::Name(name) = checker.ast.expr(callee).kind.clone() {
-                match checker.resolve_call_name(&name) {
+            if let ExprKind::Name(name) =
+                materialize::copy_expr_kind(checker.budget, &checker.ast.expr(callee).kind)?
+            {
+                match checker.resolve_call_name(&name)? {
                     Resolved::Value(NameRes::Fn(id), _) => {
                         if checker.const_mode {
-                            walk.result(checker.const_call_error(span));
-                            return;
+                            walk.result(checker.const_call_error(span)?)?;
+                            return Ok(());
                         }
                         if !checker.world.fn_info(id).params.is_empty()
-                            && checker.shares_name_with_prelude(&name)
+                            && checker.shares_name_with_prelude(&name)?
                         {
-                            walk.overload(expr, name, args, None, span);
+                            walk.overload(expr, name, args, None, span)?;
                         } else {
-                            walk.function_call(expr, CallTarget::Fn(id), args, None, span);
+                            walk.function_call(expr, CallTarget::Fn(id), args, None, span)?;
                         }
-                        return;
+                        return Ok(());
                     }
                     Resolved::Value(NameRes::Variant(enm, index), _) => {
-                        walk.variant_call(expr, enm, index, args, span);
-                        return;
+                        walk.variant_call(expr, enm, index, args, span)?;
+                        return Ok(());
                     }
                     Resolved::BareVariants(candidates) => {
                         if let [candidate] = candidates.as_slice() {
-                            walk.variant_call(expr, candidate.0, candidate.1, args, span);
+                            walk.variant_call(expr, candidate.0, candidate.1, args, span)?;
                         } else {
-                            walk.result(checker.ambiguous_variant(&name, &candidates, span));
-                            walk.ignored_arguments(args);
+                            walk.result(checker.ambiguous_variant(&name, &candidates, span)?)?;
+                            walk.ignored_arguments(args)?;
                         }
-                        return;
+                        return Ok(());
                     }
                     Resolved::StructVariants(structure, candidates) => {
-                        walk.struct_variant_call(expr, name, structure, candidates, args, span);
-                        return;
+                        walk.struct_variant_call(expr, name, structure, candidates, args, span)?;
+                        return Ok(());
                     }
                     Resolved::Value(NameRes::Builtin(id), _) => {
                         if checker.const_mode {
-                            walk.result(checker.const_call_error(span));
+                            walk.result(checker.const_call_error(span)?)?;
                         } else {
-                            walk.function_call(expr, CallTarget::Builtin(id), args, None, span);
+                            walk.function_call(expr, CallTarget::Builtin(id), args, None, span)?;
                         }
-                        return;
+                        return Ok(());
                     }
                     Resolved::AmbiguousBuiltin => {
                         if checker.const_mode {
-                            walk.result(checker.const_call_error(span));
+                            walk.result(checker.const_call_error(span)?)?;
                         } else {
-                            walk.overload(expr, name, args, None, span);
+                            walk.overload(expr, name, args, None, span)?;
                         }
-                        return;
+                        return Ok(());
                     }
                     Resolved::StructType(id) => {
-                        walk.struct_call(expr, id, args, span);
-                        return;
+                        walk.struct_call(expr, id, args, span)?;
+                        return Ok(());
                     }
                     Resolved::EnumType(id) => {
-                        let name = checker.world.enum_info(id).name.clone();
+                        let name = crate::compiler_control::materialize::copy_text(
+                            checker.budget,
+                            &checker.world.enum_info(id).name,
+                        )?;
                         checker.error(
                             "type-as-value",
                             span,
-                            format!("`{name}` is constructed with `{name}.Variant(...)`"),
-                        );
-                        walk.result(Ty::Error);
-                        return;
+                            format_args!("`{name}` is constructed with `{name}.Variant(...)`"),
+                        )?;
+                        walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                        return Ok(());
                     }
                     _ => {}
                 }
@@ -82,17 +95,23 @@ impl<'a> Walk<'a> {
                     ExprKind::Name(_) | ExprKind::Field { .. }
                 )
             {
-                walk.result(checker.const_call_error(span));
-                return;
+                walk.result(checker.const_call_error(span)?)?;
+                return Ok(());
             }
             let saved = std::mem::replace(&mut checker.allow_fn_param, true);
             walk.next(move |checker, walk| {
-                let ty = walk.take();
+                let ty = walk.take()?;
                 checker.allow_fn_param = saved;
-                walk.value_call(expr, ty, args, span);
-            });
-            walk.infer(callee, None);
-        });
+                walk.value_call(expr, ty, args, span)?;
+
+                Ok(())
+            })?;
+            walk.infer(callee, None)?;
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
 
     pub(in super::super) fn value_call(
@@ -101,41 +120,54 @@ impl<'a> Walk<'a> {
         callee: Ty,
         args: Vec<ast::Arg>,
         span: Span,
-    ) {
+    ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            if !checker.call_type_args(expr).is_empty() {
-                checker.error("type-application-value", span, "explicit type arguments apply to a directly resolved generic callable, not a stored function value");
+            if !checker.call_type_args(expr)?.is_empty() {
+                checker.error("type-application-value", span, "explicit type arguments apply to a directly resolved generic callable, not a stored function value")?;
             }
-            match &mut checker.u.shallow(&callee) {
+            match &mut checker.shallow(&callee)? {
                 Ty::Fn(params, ret) => {
                     let params = std::mem::take(params);
                     let ret = ret.take();
                     if args.len() != params.len() {
-                        checker.error("arity", span, format!("this function takes {} argument{}, found {}", params.len(), if params.len() == 1 { "" } else { "s" }, args.len()));
+                        checker.error_with("arity", span, |budget| {
+                            budget.work(2)?;
+                            format_text(budget, format_args!("this function takes {} argument{}, found {}", params.len(), if params.len() == 1 { "" } else { "s" }, args.len()))
+                        })?;
                     }
                     let count = args.len().min(params.len());
                     walk.next(move |checker, walk| {
-                        checker.insert_call_res(expr, CallRes { target: CallTarget::Value, args: (0..count).map(|index| ArgSource::Given(index as u32)).collect() });
-                        walk.result(ret);
-                    });
+                        checker.insert_call_res(expr, CallRes { target: CallTarget::Value, args: materialize::given_args(checker.budget, count)? })?;
+                        walk.result(ret)?;
+
+Ok(())
+})?;
                     for (index, arg) in args.into_iter().enumerate().rev() {
-                        let expected = params.get(index).cloned();
+                        let expected = checker.copy_optional_ty(params.get(index))?;
                         walk.next(move |checker, walk| {
                             if expected.is_some() {
-                                if arg.label.is_some() { checker.error("unexpected-label", checker.ast.expr(arg.value).span, "function values take positional arguments"); }
-                                if arg.is_ref { checker.error("unexpected-ref", checker.ast.expr(arg.value).span, "`&` marks inout parameters; function values have none"); }
+                                if arg.label.is_some() { checker.error("unexpected-label", checker.ast.expr(arg.value).span, "function values take positional arguments")?; }
+                                if arg.is_ref { checker.error("unexpected-ref", checker.ast.expr(arg.value).span, "`&` marks inout parameters; function values have none")?; }
                             }
-                            walk.discard(); walk.argument(arg.value, expected, false);
-                        });
+                            walk.discard()?; walk.argument(arg.value, expected, false)?;
+
+Ok(())
+})?;
                     }
                 }
-                Ty::Error | Ty::Never => { walk.result(Ty::Error); walk.ignored_arguments(args); }
+                Ty::Error | Ty::Never => { walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?; walk.ignored_arguments(args)?; }
                 other => {
-                    let shown = display(&checker.u.resolve(other), checker.world);
-                    checker.error("not-callable", span, format!("this has type {shown}, which is not callable"));
-                    walk.result(Ty::Error); walk.ignored_arguments(args);
+                    let shown = checker.show(other)?;
+                    checker.error("not-callable", span, format_args!("this has type {shown}, which is not callable"))?;
+                    checker.budget.work(1)?;
+                    drop(shown);
+                    walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?; walk.ignored_arguments(args)?;
                 }
             }
-        });
+
+Ok(())
+})?;
+
+        Ok(())
     }
 }

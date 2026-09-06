@@ -10,12 +10,9 @@ use wizc::api::Session;
 use wizc::project;
 
 fn codes(source: &str) -> Vec<&'static str> {
-    let modules = vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )];
+    let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     Session::from_modules(modules, 0)
+        .unwrap()
         .diagnostics()
         .iter()
         .map(|entry| entry.diagnostic.code)
@@ -177,7 +174,8 @@ fn a_tuple_field_still_carries_the_recursion() {
 
 #[test]
 fn the_rejection_points_at_the_name() {
-    let modules = vec![project::analyze_source(
+    let modules =
+        vec![project::analyze_source(
         "main",
         "main.wzi",
         format!(
@@ -186,8 +184,8 @@ fn the_rejection_points_at_the_name() {
             ),
             MAIN = MAIN
         ),
-    )];
-    let session = Session::from_modules(modules, 0);
+    ).unwrap()];
+    let session = Session::from_modules(modules, 0).unwrap();
     let found = session.diagnostics();
     let span = found[0].diagnostic.span;
     assert_eq!(

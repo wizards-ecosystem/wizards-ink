@@ -11,8 +11,9 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 
-use crate::queries::{ParamRule, ParamType, QUERIES, Query, Service};
+use crate::queries::{ParamRule, ParamType, QUERIES, Query, QueryError, Service};
 use crate::wire::{Line, MAX_MESSAGE_BYTES};
 
 const MODERN_PROTOCOL: &str = "2026-07-28";
@@ -290,8 +291,18 @@ fn dispatch_legacy_tool_call(
         return write_error(out, id, -32602, format!("unknown tool `{name}`"));
     }
     let empty_arguments = json!({});
-    let outcome = service.call(name, arguments.unwrap_or(&empty_arguments));
-    reply_legacy(out, Some(id), tool_result(outcome))
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let outcome = service.call_prepared_with_request(
+        &request,
+        name,
+        arguments.unwrap_or(&empty_arguments),
+        &[],
+        |value| prepare_legacy_tool_response(&request, &id, value),
+    );
+    match outcome {
+        Ok(payload) => write_line(out, &payload),
+        Err(error) => reply_legacy(out, Some(id), tool_result(Err(error))),
+    }
 }
 
 fn dispatch_modern(
@@ -368,8 +379,17 @@ fn dispatch_modern_tool_call(
         return write_error(out, id, -32602, format!("unknown tool `{name}`"));
     }
     let empty_arguments = json!({});
-    let outcome = workspaces.call(name, arguments.unwrap_or(&empty_arguments));
-    reply_modern(out, Some(id), tool_result(outcome))
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let outcome = workspaces.call_prepared_with_request(
+        &request,
+        name,
+        arguments.unwrap_or(&empty_arguments),
+        |value| prepare_modern_tool_response(&request, &id, value),
+    );
+    match outcome {
+        Ok(payload) => write_line(out, &payload),
+        Err(error) => reply_modern(out, Some(id), tool_result(Err(error))),
+    }
 }
 
 fn tool_invocation(
@@ -618,38 +638,70 @@ impl Workspaces {
         Service::confined(&self.root).map_err(std::io::Error::other)
     }
 
-    fn call(&mut self, name: &str, arguments: &Value) -> Result<Value, String> {
+    #[cfg(test)]
+    fn call(&mut self, name: &str, arguments: &Value) -> Result<Value, QueryError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        self.call_prepared_with_request(&request, name, arguments, Ok)
+    }
+
+    fn call_prepared_with_request<R>(
+        &mut self,
+        request: &CompilerRequest,
+        name: &str,
+        arguments: &Value,
+        prepare: impl FnOnce(Value) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        request.poll()?;
         match name {
-            "open" => self.open(arguments),
-            CLOSE_WORKSPACE => self.close(arguments),
-            "explain" | "explained" => Service::new().call(name, arguments),
-            _ => self.in_workspace(name, arguments),
+            "open" => self.open(request, arguments, prepare),
+            CLOSE_WORKSPACE => self.close(request, arguments, prepare),
+            "explain" | "explained" => {
+                Service::new().call_prepared_with_request(request, name, arguments, &[], prepare)
+            }
+            _ => self.in_workspace(request, name, arguments, prepare),
         }
     }
 
-    fn open(&mut self, arguments: &Value) -> Result<Value, String> {
+    fn open<R>(
+        &mut self,
+        request: &CompilerRequest,
+        arguments: &Value,
+        prepare: impl FnOnce(Value) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
         if self.open.len() >= MAX_WORKSPACES {
             return Err(format!(
                 "at most {MAX_WORKSPACES} workspaces may be open; call `{CLOSE_WORKSPACE}`"
-            ));
+            )
+            .into());
         }
         let mut service = self.service().map_err(|error| error.to_string())?;
-        let mut result = service.call("open", arguments)?;
         let handle = self.fresh_handle()?;
-        let object = result
-            .as_object_mut()
-            .ok_or("the compiler returned a non-object open result")?;
-        object.insert("workspace".to_string(), json!(handle));
+        let mut capacity = 0;
+        let required = self.open.len() + 1;
+        request.reserve_vec(&mut self.open, &mut capacity, required)?;
+        let response =
+            service.call_prepared_with_request(request, "open", arguments, &[], |mut result| {
+                let object = result
+                    .as_object_mut()
+                    .ok_or("the compiler returned a non-object open result")?;
+                object.insert("workspace".to_string(), json!(handle));
+                prepare(result)
+            })?;
         self.open.push(Workspace { handle, service });
-        Ok(result)
+        Ok(response)
     }
 
-    fn close(&mut self, arguments: &Value) -> Result<Value, String> {
+    fn close<R>(
+        &mut self,
+        request: &CompilerRequest,
+        arguments: &Value,
+        prepare: impl FnOnce(Value) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
         let arguments = arguments
             .as_object()
             .ok_or("`closeWorkspace` parameters must be an object")?;
         if arguments.len() != 1 {
-            return Err("`closeWorkspace` accepts only `workspace`".to_string());
+            return Err("`closeWorkspace` accepts only `workspace`".into());
         }
         let handle = arguments
             .get("workspace")
@@ -660,11 +712,19 @@ impl Workspaces {
             .iter()
             .position(|workspace| workspace.handle == handle)
             .ok_or_else(|| format!("unknown or closed workspace `{handle}`"))?;
+        let response = prepare(json!({ "closed": true }))?;
+        request.try_publish()?;
         self.open.remove(index);
-        Ok(json!({ "closed": true }))
+        Ok(response)
     }
 
-    fn in_workspace(&mut self, name: &str, arguments: &Value) -> Result<Value, String> {
+    fn in_workspace<R>(
+        &mut self,
+        request: &CompilerRequest,
+        name: &str,
+        arguments: &Value,
+        prepare: impl FnOnce(Value) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
         let object = arguments
             .as_object()
             .ok_or_else(|| format!("`{name}` parameters must be an object"))?;
@@ -677,9 +737,13 @@ impl Workspaces {
             .iter_mut()
             .find(|workspace| workspace.handle == handle)
             .ok_or_else(|| format!("unknown or closed workspace `{handle}`"))?;
-        workspace
-            .service
-            .call_with_transport(name, arguments, &["workspace"])
+        workspace.service.call_prepared_with_request(
+            request,
+            name,
+            arguments,
+            &["workspace"],
+            prepare,
+        )
     }
 
     fn fresh_handle(&self) -> Result<String, String> {
@@ -879,7 +943,7 @@ fn input_schema(query: &Query, modern: bool) -> Value {
 
 /// MCP wants text content plus a structured twin. Sending both is what lets a
 /// model read the answer and a program parse it.
-fn tool_result(outcome: Result<Value, String>) -> Value {
+fn tool_result(outcome: Result<Value, QueryError>) -> Value {
     match outcome {
         Ok(value) => {
             let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
@@ -890,11 +954,30 @@ fn tool_result(outcome: Result<Value, String>) -> Value {
             })
         }
         Err(error) => json!({
-            "content": [{ "type": "text", "text": error.clone() }],
+            "content": [{ "type": "text", "text": error.to_string() }],
             "structuredContent": { "error": error },
             "isError": true,
         }),
     }
+}
+
+fn prepare_legacy_tool_response(
+    request: &CompilerRequest,
+    id: &Value,
+    value: Value,
+) -> Result<String, QueryError> {
+    Ok(request.prepare_json(&json!({
+        "jsonrpc": "2.0", "id": id, "result": tool_result(Ok(value))
+    }))?)
+}
+
+fn prepare_modern_tool_response(
+    request: &CompilerRequest,
+    id: &Value,
+    value: Value,
+) -> Result<String, QueryError> {
+    let payload = modern_payload(id, tool_result(Ok(value))).map_err(|error| error.to_string())?;
+    Ok(request.prepare_json(&payload)?)
 }
 
 fn reply_legacy(out: &mut dyn Write, id: Option<Value>, result: Value) -> std::io::Result<()> {
@@ -907,10 +990,14 @@ fn reply_legacy(out: &mut dyn Write, id: Option<Value>, result: Value) -> std::i
     )
 }
 
-fn reply_modern(out: &mut dyn Write, id: Option<Value>, mut result: Value) -> std::io::Result<()> {
+fn reply_modern(out: &mut dyn Write, id: Option<Value>, result: Value) -> std::io::Result<()> {
     let Some(id) = id else {
         return Ok(());
     };
+    write_line(out, &modern_payload(&id, result)?)
+}
+
+fn modern_payload(id: &Value, mut result: Value) -> std::io::Result<Value> {
     let object = result.as_object_mut().ok_or_else(|| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -932,13 +1019,13 @@ fn reply_modern(out: &mut dyn Write, id: Option<Value>, mut result: Value) -> st
         "io.modelcontextprotocol/serverInfo".to_string(),
         server_info(),
     );
-    write_line(
-        out,
-        &json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-    )
+    Ok(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
 }
 
-fn write_line(out: &mut dyn Write, payload: &Value) -> std::io::Result<()> {
+fn write_line<T: std::fmt::Display + ?Sized>(
+    out: &mut dyn Write,
+    payload: &T,
+) -> std::io::Result<()> {
     writeln!(out, "{payload}")?;
     out.flush()
 }
@@ -987,6 +1074,88 @@ mod tests {
     use serde_json::{Value, json};
 
     use crate::serve::tests::{PROGRAM, scratch};
+
+    #[test]
+    fn legacy_answer_bytes_include_the_envelope_and_text_twin() {
+        use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
+
+        const EXPECTED: &str = r#"{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"null","type":"text"}],"isError":false,"structuredContent":null}}"#;
+        for bytes in [EXPECTED.len(), EXPECTED.len() - 1] {
+            let limits = CompilerLimits {
+                answer_bytes: bytes as u64,
+                ..CompilerLimits::default()
+            };
+            let request = CompilerRequest::new(limits.validate().unwrap());
+            let result = super::prepare_legacy_tool_response(&request, &json!(7), Value::Null);
+            if bytes == EXPECTED.len() {
+                assert_eq!(result.unwrap(), EXPECTED);
+                request.try_publish().unwrap();
+            } else {
+                let error = CompilerError::BudgetExceeded {
+                    accounting_version: 1,
+                    limits,
+                };
+                assert_eq!(result, Err(super::QueryError::Compiler(error.clone())));
+                assert_eq!(request.try_publish(), Err(error));
+            }
+        }
+    }
+
+    #[test]
+    fn refused_modern_responses_preserve_workspace_membership() {
+        use wizc::compiler_control::{CompilerLimits, CompilerProfile, CompilerRequest};
+
+        let file = scratch("modern_budget.wzi", "fn main() {}\n");
+        let mut workspaces =
+            super::Workspaces::confined(std::path::Path::new(&file).parent().unwrap());
+        let limit = CompilerLimits {
+            answer_bytes: 0,
+            ..CompilerLimits::default()
+        }
+        .validate()
+        .unwrap();
+        let request = CompilerRequest::new(limit);
+        let refused = workspaces.call_prepared_with_request(
+            &request,
+            "open",
+            &json!({"file": file}),
+            |value| super::prepare_modern_tool_response(&request, &json!(1), value),
+        );
+        assert!(matches!(
+            refused,
+            Err(super::QueryError::Compiler(
+                wizc::compiler_control::CompilerError::BudgetExceeded { .. }
+            ))
+        ));
+        assert!(workspaces.open.is_empty());
+
+        let opened = workspaces.call("open", &json!({"file": file})).unwrap();
+        let handle = opened["workspace"].clone();
+        let request = CompilerRequest::new(limit);
+        assert!(
+            workspaces
+                .call_prepared_with_request(
+                    &request,
+                    super::CLOSE_WORKSPACE,
+                    &json!({"workspace": handle}),
+                    |value| super::prepare_modern_tool_response(&request, &json!(2), value),
+                )
+                .is_err()
+        );
+        assert_eq!(workspaces.open.len(), 1);
+
+        let request = CompilerRequest::new(CompilerProfile::default());
+        workspaces
+            .call_prepared_with_request(
+                &request,
+                super::CLOSE_WORKSPACE,
+                &json!({"workspace": handle}),
+                |value| super::prepare_modern_tool_response(&request, &json!(3), value),
+            )
+            .unwrap();
+        assert!(workspaces.open.is_empty());
+        assert!(!request.cancel_handle().cancel());
+    }
 
     fn talk(messages: &[Value]) -> Vec<Value> {
         let mut input = String::new();
@@ -1292,6 +1461,7 @@ mod tests {
             workspaces
                 .call("diagnostics", &json!({}))
                 .expect_err("no implicit current workspace")
+                .to_string()
                 .contains("workspace")
         );
 
@@ -1308,6 +1478,7 @@ mod tests {
             workspaces
                 .call("diagnostics", &json!({ "workspace": first_handle }))
                 .expect_err("closed handles stay closed")
+                .to_string()
                 .contains("closed workspace")
         );
         assert!(
@@ -1330,10 +1501,15 @@ mod tests {
             .call("open", &json!({ "file": "never-read.wzi" }))
             .expect_err("capacity is enforced before more state is created");
         assert!(
-            error.contains(&super::MAX_WORKSPACES.to_string()),
+            error
+                .to_string()
+                .contains(&super::MAX_WORKSPACES.to_string()),
             "{error}"
         );
-        assert!(error.contains(super::CLOSE_WORKSPACE), "{error}");
+        assert!(
+            error.to_string().contains(super::CLOSE_WORKSPACE),
+            "{error}"
+        );
     }
 
     #[test]

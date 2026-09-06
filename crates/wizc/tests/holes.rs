@@ -4,12 +4,8 @@ use wizc::api::Session;
 use wizc::project;
 
 fn session(source: &str) -> Session {
-    let modules = vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )];
-    Session::from_modules(modules, 0)
+    let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
+    Session::from_modules(modules, 0).unwrap()
 }
 
 const PROGRAM: &str = include_str!("fixtures/embedded/programs/holes/session-01.wzi");
@@ -113,7 +109,7 @@ fn written_and_cursor_holes_share_the_complete_refinement_policy() {
     let offset = source.find("???").unwrap() as u32;
     let written = session(source);
     assert!(!written.checked.has_errors());
-    let hole = written.fits("main.wzi", offset).unwrap();
+    let hole = written.fits("main.wzi", offset).unwrap().unwrap();
     assert_eq!(
         hole.fits
             .iter()
@@ -129,11 +125,19 @@ fn written_and_cursor_holes_share_the_complete_refinement_policy() {
     let expected = serde_json::to_value(&hole.fits).unwrap();
     let cursor = session(&source.replace("???", ""));
     assert_eq!(
-        serde_json::to_value(cursor.fits("main.wzi", offset).unwrap().fits).unwrap(),
+        serde_json::to_value(cursor.fits("main.wzi", offset).unwrap().unwrap().fits).unwrap(),
         expected
     );
     assert_eq!(
-        serde_json::to_value(cursor.context_for("main.wzi", offset).unwrap().hole.fits).unwrap(),
+        serde_json::to_value(
+            cursor
+                .context_for("main.wzi", offset)
+                .unwrap()
+                .unwrap()
+                .hole
+                .fits
+        )
+        .unwrap(),
         expected
     );
 }
@@ -180,9 +184,15 @@ fn a_hole_never_suggests_the_function_it_is_in() {
 fn fits_answers_for_the_hole_under_a_cursor() {
     let session = session(PROGRAM);
     let offset = PROGRAM.find("???").expect("a hole") as u32;
-    let hole = session.fits("main.wzi", offset + 1).expect("a hole");
+    let hole = session
+        .fits("main.wzi", offset + 1)
+        .unwrap()
+        .expect("a hole");
     assert_eq!(hole.expected, "User");
-    assert!(session.fits("main.wzi", 0).is_none(), "not on a hole");
+    assert!(
+        session.fits("main.wzi", 0).unwrap().is_none(),
+        "not on a hole"
+    );
 }
 
 #[test]
@@ -250,18 +260,21 @@ fn the_cursor_is_a_hole_even_where_none_is_written() {
     assert_eq!(
         session
             .expected_type("main.wzi", after("let n: Int = "))
+            .unwrap()
             .as_deref(),
         Some("Int")
     );
     assert_eq!(
         session
             .expected_type("main.wzi", after("let who = greet("))
+            .unwrap()
             .as_deref(),
         Some("User")
     );
     // And the fuller answer is there too: effects, scope, and what would fit.
     let hole = session
         .hole_at("main.wzi", after("let who = greet("))
+        .unwrap()
         .expect("a hole");
     assert_eq!(hole.expected, "User");
     assert!(hole.allowed_effects.contains(&"io".to_string()));
@@ -278,8 +291,13 @@ fn a_position_with_no_answer_says_so() {
             "fixtures/embedded/templates/holes/a_position_with_no_answer_says_so-01.wzi"
         ))
         .expect("between") as u32;
-    assert!(session.expected_type("main.wzi", nowhere).is_none());
-    assert!(session.expected_type("nowhere.wzi", 0).is_none());
+    assert!(
+        session
+            .expected_type("main.wzi", nowhere)
+            .unwrap()
+            .is_none()
+    );
+    assert!(session.expected_type("nowhere.wzi", 0).unwrap().is_none());
 }
 
 const DOCUMENTED: &str =
@@ -292,7 +310,10 @@ fn context_for_a_hole_is_assembled_by_the_compiler() {
     // written nearby. That is a compiler question, so it is a compiler query.
     let session = session(DOCUMENTED);
     let at = DOCUMENTED.find("???").expect("a hole") as u32;
-    let context = session.context_for("main.wzi", at).expect("a context");
+    let context = session
+        .context_for("main.wzi", at)
+        .unwrap()
+        .expect("a context");
 
     assert_eq!(context.hole.expected, "User");
     let enclosing = context.enclosing.expect("the function it is inside");
@@ -322,7 +343,10 @@ fn context_reaches_the_types_a_type_is_built_from() {
     );
     let session = session(source);
     let at = source.find("???").expect("a hole") as u32;
-    let context = session.context_for("main.wzi", at).expect("a context");
+    let context = session
+        .context_for("main.wzi", at)
+        .unwrap()
+        .expect("a context");
     let related: Vec<&str> = context.related.iter().map(|d| d.what.as_str()).collect();
     assert!(related.contains(&"struct Line"), "{related:?}");
     assert!(
@@ -339,7 +363,10 @@ fn context_answers_where_no_hole_is_written() {
     );
     let session = session(source);
     let at = source.find("-> User {\n    ").expect("a body") as u32 + 15;
-    let context = session.context_for("main.wzi", at).expect("a context");
+    let context = session
+        .context_for("main.wzi", at)
+        .unwrap()
+        .expect("a context");
     assert_eq!(context.hole.expected, "User");
     assert!(
         context.related.iter().any(|d| d.what == "struct User"),
@@ -347,7 +374,7 @@ fn context_answers_where_no_hole_is_written() {
         context.related.iter().map(|d| &d.what).collect::<Vec<_>>()
     );
     assert!(
-        session.context_for("main.wzi", 0).is_none(),
+        session.context_for("main.wzi", 0).unwrap().is_none(),
         "not a value position"
     );
 }

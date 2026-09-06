@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::materialize::{append_format, append_text};
 
 struct ParamView {
     name: Option<String>,
@@ -30,20 +31,20 @@ impl<'a> Walk<'a> {
         args: Vec<ast::Arg>,
         receiver: MethodReceiver,
         span: Span,
-    ) {
+    ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let MethodReceiver {
                 expr: base,
                 ty,
                 optional,
             } = receiver;
-            let inout = checker.method_receiver_is_inout(target);
+            let inout = checker.method_receiver_is_inout(target)?;
             if inout && optional {
                 checker.error(
                     "inout-through-optional",
                     span,
                     "`?.` cannot mutate through an Option — match on it first",
-                );
+                )?;
             }
             walk.function_call(
                 expr,
@@ -51,18 +52,22 @@ impl<'a> Walk<'a> {
                 args,
                 Some(CallReceiver::Known(base, ty)),
                 span,
-            );
+            )?;
             if inout && !optional {
-                walk.discard();
-                walk.place(base, true);
+                walk.discard()?;
+                walk.place(base, true)?;
             }
-        });
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
-    fn function_arguments(&mut self, mut state: FunctionCall) {
+    fn function_arguments(&mut self, mut state: FunctionCall) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let Some(arg) = state.args.get(state.next) else {
-                walk.finish_function(state);
-                return;
+                walk.finish_function(state)?;
+                return Ok(());
             };
             let index = state.next;
             state.next += 1;
@@ -77,25 +82,27 @@ impl<'a> Walk<'a> {
                             "positional-after-label",
                             span,
                             "positional arguments go before labeled ones",
-                        );
+                        )?;
                     }
                     let selected = index + offset;
                     if selected >= state.params.len() {
                         let takes = state.params.len();
-                        checker.error(
-                            "arity",
-                            span,
-                            format!(
-                                "this takes {takes} argument{}, and there {} {}",
-                                if takes == 1 { "" } else { "s" },
-                                if state.args.len() + offset == 1 {
-                                    "is"
-                                } else {
-                                    "are"
-                                },
-                                state.args.len() + offset
-                            ),
-                        );
+                        checker.error_with("arity", span, |budget| {
+                            budget.work(2)?;
+                            format_text(
+                                budget,
+                                format_args!(
+                                    "this takes {takes} argument{}, and there {} {}",
+                                    if takes == 1 { "" } else { "s" },
+                                    if state.args.len() + offset == 1 {
+                                        "is"
+                                    } else {
+                                        "are"
+                                    },
+                                    state.args.len() + offset
+                                ),
+                            )
+                        })?;
                         mark_extra = true;
                         None
                     } else {
@@ -104,35 +111,64 @@ impl<'a> Walk<'a> {
                 }
                 Some(label) => {
                     state.seen_label = true;
-                    let selected = state
-                        .params
-                        .iter()
-                        .position(|param| param.name.as_deref() == Some(&label.text));
-                    if selected.is_none() {
-                        let mut message = format!("no parameter named `{}`", label.text);
-                        let names: Vec<_> = state
-                            .params
-                            .iter()
-                            .filter_map(|param| param.name.as_deref())
-                            .collect();
-                        if state.params.iter().all(|param| param.name.is_none()) {
-                            message = "built-in functions take positional arguments".to_string();
-                        } else if !names.is_empty() {
-                            message.push_str(&format!(" — parameters are: {}", names.join(", ")));
+                    let mut selected = None;
+                    for (index, param) in state.params.iter().enumerate() {
+                        checker.budget.work(1)?;
+                        if let Some(name) = &param.name
+                            && crate::compiler_control::materialize::text_eq(
+                                checker.budget,
+                                name,
+                                &label.text,
+                            )?
+                        {
+                            selected = Some(index);
+                            break;
                         }
-                        checker.error("unknown-label", label.span, message);
+                    }
+                    if selected.is_none() {
+                        let mut message = String::new();
+                        let mut capacity = 0;
+                        for param in &state.params {
+                            checker.budget.work(1)?;
+                            if let Some(name) = &param.name {
+                                if message.is_empty() {
+                                    append_format(
+                                        checker.budget,
+                                        &mut message,
+                                        &mut capacity,
+                                        format_args!(
+                                            "no parameter named `{}` — parameters are: ",
+                                            label.text
+                                        ),
+                                    )?;
+                                } else {
+                                    append_text(checker.budget, &mut message, &mut capacity, ", ")?;
+                                }
+                                append_text(checker.budget, &mut message, &mut capacity, name)?;
+                            }
+                        }
+                        if message.is_empty() {
+                            append_text(
+                                checker.budget,
+                                &mut message,
+                                &mut capacity,
+                                "built-in functions take positional arguments",
+                            )?;
+                        }
+                        checker.error("unknown-label", label.span, &message)?;
+                        checker.budget.work(1)?;
+                        drop(message);
                     }
                     selected
                 }
             };
-            let parameter = parameter.filter(|&index| {
-                if state.filled[index].is_some() {
-                    checker.error("duplicate-arg", span, "this parameter is already given");
-                    false
-                } else {
-                    true
+            let parameter = match parameter {
+                Some(index) if state.filled[index].is_some() => {
+                    checker.error("duplicate-arg", span, "this parameter is already given")?;
+                    None
                 }
-            });
+                selected => selected,
+            };
             if let Some(parameter) = parameter {
                 let param = &state.params[parameter];
                 if param.inout && !arg.is_ref {
@@ -140,37 +176,45 @@ impl<'a> Walk<'a> {
                         "inout-needs-ref",
                         span,
                         "this parameter is inout — pass it as `&name` so the mutation is visible",
-                    );
+                    )?;
                 }
                 if !param.inout && arg.is_ref {
-                    checker.error("ref-not-inout", span, "`&` is only for inout parameters");
+                    checker.error("ref-not-inout", span, "`&` is only for inout parameters")?;
                 }
-                let expected = param.ty.clone();
+                let expected = checker.copy_ty(&param.ty)?;
                 let nonescaping = param.nonescaping;
                 let is_ref = arg.is_ref;
                 state.filled[parameter] = Some(ArgSource::Given(index as u32));
-                walk.function_arguments(state);
+                walk.function_arguments(state)?;
                 if is_ref {
                     walk.next(move |checker, walk| {
-                        let ty = walk.take();
-                        checker.unify_at(&ty, &expected, span, "this inout argument");
-                    });
-                    walk.place(value, true);
+                        let ty = walk.take()?;
+                        checker.unify_at(&ty, &expected, span, "this inout argument")?;
+
+                        Ok(())
+                    })?;
+                    walk.place(value, true)?;
                 } else {
-                    walk.discard();
-                    walk.argument(value, Some(expected), nonescaping);
+                    walk.discard()?;
+                    walk.argument(value, Some(expected), nonescaping)?;
                 }
             } else {
-                walk.function_arguments(state);
+                walk.function_arguments(state)?;
                 walk.next(move |checker, walk| {
-                    let ty = walk.take();
+                    let ty = walk.take()?;
                     if mark_extra {
-                        checker.u.mark(&ty);
+                        checker.mark(&ty)?;
                     }
-                });
-                walk.argument(value, None, false);
+
+                    Ok(())
+                })?;
+                walk.argument(value, None, false)?;
             }
-        });
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
     pub(in super::super) fn function_call(
         &mut self,
@@ -179,7 +223,7 @@ impl<'a> Walk<'a> {
         args: Vec<ast::Arg>,
         receiver: Option<CallReceiver>,
         span: Span,
-    ) {
+    ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let params: Vec<ParamView>;
             let ret: Ty;
@@ -191,62 +235,81 @@ impl<'a> Walk<'a> {
                         checker.error(
                             "private-item",
                             span,
-                            format!("`{}` is private to its module — mark it `pub`", info.name),
-                        );
+                            format_args!(
+                                "`{}` is private to its module — mark it `pub`",
+                                info.name
+                            ),
+                        )?;
                     }
-                    let bounds = info.bounds.clone();
-                    let what = info.name.clone();
-                    generic_args = checker.instantiate_for_call(expr, &bounds, &what, span);
-                    params = info
-                        .params
-                        .iter()
-                        .map(|p| ParamView {
-                            name: p.label.clone(),
+                    generic_args =
+                        checker.instantiate_for_call(expr, &info.bounds, &info.name, span)?;
+                    params = materialize::sequence(checker.budget, &info.params, |p| {
+                        checker.budget.nodes(1)?;
+                        Ok(ParamView {
+                            name: p
+                                .label
+                                .as_ref()
+                                .map(|name| {
+                                    crate::compiler_control::materialize::copy_text(
+                                        checker.budget,
+                                        name,
+                                    )
+                                })
+                                .transpose()?,
                             inout: p.inout,
-                            ty: p.ty.instantiate(&generic_args),
+                            ty: checker.instantiate_ty(&p.ty, &generic_args)?,
                             default: p.default,
                             nonescaping: p.nonescaping,
                         })
-                        .collect();
-                    ret = info.ret.instantiate(&generic_args);
+                    })?;
+                    ret = checker.instantiate_ty(&info.ret, &generic_args)?;
                 }
                 CallTarget::Builtin(id) => {
                     let sig = checker.world.builtin(id);
-                    let bounds = checker.builtin_bounds(id);
-                    generic_args = checker.instantiate_for_call(expr, &bounds, sig.name, span);
+                    let bounds = checker.builtin_bounds(id)?;
+                    generic_args = checker.instantiate_for_call(expr, &bounds, sig.name, span)?;
                     match sig.kind {
-                        Builtin::MapNew => checker.obligations.push(
-                            generic_args[0].clone(),
+                        Builtin::MapNew => checker.push_obligation(
+                            checker.copy_ty(&generic_args[0])?,
                             span,
                             Requirement::MapKey,
-                        ),
-                        Builtin::SetNew => checker.obligations.push(
-                            generic_args[0].clone(),
+                        )?,
+                        Builtin::SetNew => checker.push_obligation(
+                            checker.copy_ty(&generic_args[0])?,
                             span,
                             Requirement::SetElement,
-                        ),
+                        )?,
                         _ => {}
                     }
-                    params = sig
-                        .params
-                        .iter()
-                        .enumerate()
-                        .map(|(i, t)| ParamView {
+                    let mut built = Vec::new();
+                    crate::compiler_control::materialize::reserve_vec(
+                        checker.budget,
+                        &mut built,
+                        &mut 0,
+                        sig.params.len(),
+                    )?;
+                    for (i, ty) in sig.params.iter().enumerate() {
+                        checker.budget.work(1)?;
+                        checker.budget.nodes(1)?;
+                        built.push(ParamView {
                             name: None,
                             inout: i == 0 && sig.first_inout,
-                            ty: t.instantiate(&generic_args),
+                            ty: checker.instantiate_ty(ty, &generic_args)?,
                             default: None,
                             // No builtin takes a closure; every one that looks like
                             // it does is the Wizzy prelude.
                             nonescaping: false,
-                        })
-                        .collect();
-                    ret = sig.ret.instantiate(&generic_args);
+                        });
+                    }
+                    params = built;
+                    ret = checker.instantiate_ty(&sig.ret, &generic_args)?;
                 }
                 _ => unreachable!("check_fn_call handles fns and builtins"),
             }
 
-            let filled = vec![None; params.len()];
+            let filled = materialize::sequence(checker.budget, &params, |_| Ok(None))?;
+            checker.budget.work(1)?;
+            checker.budget.nodes(1)?;
             let mut state = FunctionCall {
                 expr,
                 target,
@@ -263,7 +326,7 @@ impl<'a> Walk<'a> {
             let mut context = None;
             if let Some(receiver) = &state.receiver {
                 if state.params.is_empty() {
-                    checker.error("arity", span, "this function takes no arguments");
+                    checker.error("arity", span, "this function takes no arguments")?;
                 } else {
                     let param = &state.params[0];
                     match receiver {
@@ -272,37 +335,47 @@ impl<'a> Walk<'a> {
                             &param.ty,
                             checker.ast.expr(*expr).span,
                             "the receiver",
-                        ),
+                        )?,
                         CallReceiver::Contextual(expr) => {
-                            context =
-                                Some((*expr, param.ty.clone(), param.inout, param.nonescaping))
+                            context = Some((
+                                *expr,
+                                checker.copy_ty(&param.ty)?,
+                                param.inout,
+                                param.nonescaping,
+                            ))
                         }
                     }
                     state.filled[0] = Some(ArgSource::Receiver);
                 }
             }
-            walk.function_arguments(state);
+            walk.function_arguments(state)?;
             if let Some((expr, expected, inout, nonescaping)) = context {
                 if inout {
                     walk.next(move |checker, walk| {
-                        let ty = walk.take();
+                        let ty = walk.take()?;
                         checker.unify_at(
                             &ty,
                             &expected,
                             checker.ast.expr(expr).span,
                             "the receiver",
-                        );
-                    });
-                    walk.place(expr, true);
+                        )?;
+
+                        Ok(())
+                    })?;
+                    walk.place(expr, true)?;
                 } else {
-                    walk.discard();
-                    walk.argument(expr, Some(expected), nonescaping);
+                    walk.discard()?;
+                    walk.argument(expr, Some(expected), nonescaping)?;
                 }
             }
-        });
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
 
-    fn finish_function(&mut self, state: FunctionCall) {
+    fn finish_function(&mut self, state: FunctionCall) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let FunctionCall {
                 expr,
@@ -317,7 +390,14 @@ impl<'a> Walk<'a> {
                 ..
             } = state;
             let mut sources = Vec::new();
+            crate::compiler_control::materialize::reserve_vec(
+                checker.budget,
+                &mut sources,
+                &mut 0,
+                params.len(),
+            )?;
             for (i, (param, slot)) in params.iter().zip(&filled).enumerate() {
+                checker.budget.work(1)?;
                 match slot {
                     Some(source) => sources.push(*source),
                     None => match param.default {
@@ -327,15 +407,27 @@ impl<'a> Walk<'a> {
                             // names, so there is nothing to put in backticks:
                             // `#3` reads like a name the caller could have
                             // written, and there is no such name.
-                            let message = match &param.name {
-                                Some(name) => format!("missing argument `{name}`"),
-                                None => format!(
-                                    "missing the {} argument, which is {}",
-                                    ordinal(i + 1),
-                                    checker.show(&param.ty)
-                                ),
-                            };
-                            checker.error("missing-arg", span, message);
+                            match &param.name {
+                                Some(name) => checker.error(
+                                    "missing-arg",
+                                    span,
+                                    format_args!("missing argument `{name}`"),
+                                )?,
+                                None => {
+                                    let ordinal = ordinal_in(checker.budget, i + 1)?;
+                                    let shown = checker.show(&param.ty)?;
+                                    checker.error(
+                                        "missing-arg",
+                                        span,
+                                        format_args!(
+                                            "missing the {ordinal} argument, which is {shown}"
+                                        ),
+                                    )?;
+                                    checker.budget.work(2)?;
+                                    drop(ordinal);
+                                    drop(shown);
+                                }
+                            }
                             sources.push(ArgSource::Given(u32::MAX));
                         }
                     },
@@ -350,18 +442,22 @@ impl<'a> Walk<'a> {
                 .map(|receiver| match receiver {
                     CallReceiver::Known(expr, _) | CallReceiver::Contextual(expr) => *expr,
                 });
-            checker.check_exclusivity(&args, held_receiver, span);
+            checker.check_exclusivity(&args, held_receiver, span)?;
             checker.insert_call_res(
                 expr,
                 CallRes {
                     target,
                     args: sources,
                 },
-            );
-            checker.call_type_args.push((expr, generic_args));
+            )?;
+            checker.push_call_type_args(expr, generic_args)?;
             // A call result can be larger than its parts by more than a constant
             // ([ADR-0121]), so the ceiling is charged where the growth happens.
-            walk.result(checker.bounded_type(ret, span, "this call's result"));
-        });
+            walk.result(checker.bounded_type(ret, span, "this call's result")?)?;
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
 }

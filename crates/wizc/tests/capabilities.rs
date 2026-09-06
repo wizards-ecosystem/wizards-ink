@@ -9,11 +9,10 @@ use wizc::runtime::SimulationDriver;
 use wizc::vm;
 
 fn analyzed(source: &str) -> Vec<ModuleData> {
-    project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )])
+    project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap()
 }
 
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
@@ -22,7 +21,7 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 
 fn checked(source: &str) -> (Vec<ModuleData>, Checked) {
     let modules = analyzed(source);
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     let found: Vec<&wizc::diagnostics::Diagnostic> = checked
         .module_tables()
         .iter()
@@ -34,7 +33,7 @@ fn checked(source: &str) -> (Vec<ModuleData>, Checked) {
 
 fn codes(source: &str) -> Vec<String> {
     let modules = analyzed(source);
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     checked
         .module_tables()
         .iter()
@@ -114,7 +113,7 @@ fn every_other_entry_signature_is_refused() {
     ] {
         assert_code(source, "main-signature");
         let modules = analyzed(source);
-        let checked = project::check_modules(&modules, 0);
+        let checked = project::check_modules(&modules, 0).unwrap();
         assert!(
             checked.main_entry().is_none(),
             "a refused signature keeps its ABI unguessed:\n{source}"

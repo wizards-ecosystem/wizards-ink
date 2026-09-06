@@ -105,7 +105,7 @@ pub struct ModuleUnit<'a> {
     pub path: String,
     pub source: &'a str,
     pub ast: &'a ast::Module,
-    assembly: Option<&'a std::sync::Arc<()>>,
+    assembly: Option<&'a std::sync::Arc<crate::project::AnalysisIdentity>>,
 }
 
 impl<'a> ModuleUnit<'a> {

@@ -11,7 +11,7 @@ const COLLISIONS: &[&str] = &[
 ];
 
 fn module(name: &str, source: &str) -> ModuleData {
-    let module = project::analyze_source(name, name, source.to_string());
+    let module = project::analyze_source(name, name, source.to_string()).unwrap();
     assert!(
         module.syntax_diagnostics().is_empty(),
         "{:?}",
@@ -22,6 +22,7 @@ fn module(name: &str, source: &str) -> ModuleData {
 
 fn codes(modules: &[ModuleData]) -> Vec<&'static str> {
     project::check_modules(modules, 0)
+        .unwrap()
         .module_tables()
         .iter()
         .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
@@ -83,7 +84,7 @@ fn ambiguous_imported_variants_name_their_local_type_bindings() {
             ),
         ),
     ];
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     let diagnostic = checked.module_tables()[0]
         .diagnostics
         .iter()
@@ -106,7 +107,7 @@ fn imported_variant_case_guidance_uses_the_local_type_binding() {
         ),
         module("lexer", TYPE_IMPORT_LEXER),
     ];
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     let diagnostic = checked.module_tables()[0]
         .diagnostics
         .iter()
@@ -168,7 +169,8 @@ fn a_rejected_import_answers_and_binds_nothing() {
             "fixtures/embedded/programs/imports/a_rejected_import_answers_and_binds_nothing-02.wzi"
         )
         .to_string(),
-    );
+    )
+    .unwrap();
     assert_eq!(codes(&[written]), Vec::<&str>::new());
     assert_eq!(
         rejected
@@ -188,6 +190,7 @@ fn a_rejected_import_answers_and_binds_nothing() {
             "fixtures/embedded/programs/imports/a_rejected_import_answers_and_binds_nothing-03.wzi"
         )
         .to_string(),
-    );
+    )
+    .unwrap();
     assert_eq!(codes(&[collides]), Vec::<&str>::new());
 }

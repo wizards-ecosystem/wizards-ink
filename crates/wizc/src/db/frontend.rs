@@ -1,0 +1,187 @@
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
+use crate::lower::{self, Lowered};
+use crate::project::{AnalysisIdentity, ModuleData};
+use crate::syntax::lexer::{self, Lexed};
+use crate::syntax::parser::{self, Parsed};
+
+use super::accounting::{CompletedPhase, ModuleKey, PhaseKey, PhaseValue, SourceKey};
+use super::operation;
+use super::phase::{self, PhaseMeter};
+use super::{Db, ModuleFile, SourceFile};
+
+fn source_key(db: &dyn Db, file: SourceFile) -> SourceKey {
+    let (request, _) = operation::context(db);
+    operation::outcome(db, request.source_key_guard(file.path(db), file.text(db)))
+}
+
+fn module_key(db: &dyn Db, module: ModuleFile) -> ModuleKey {
+    let (request, _) = operation::context(db);
+    let view = operation::outcome(db, super::input::module_view(&request, db, module));
+    operation::outcome(
+        db,
+        request.module_key_guard(view.path, view.text, view.name, view.is_prelude),
+    )
+}
+
+pub(super) fn lex(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
+    phase::get_or_memo(db, PhaseKey::Lex(source_key(db, file)), || {
+        lex_memo(db, file)
+    })
+}
+
+pub(super) fn parse(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
+    phase::get_or_memo(db, PhaseKey::Parse(source_key(db, file)), || {
+        parse_memo(db, file)
+    })
+}
+
+pub(super) fn lower(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
+    phase::get_or_memo(db, PhaseKey::Lower(source_key(db, file)), || {
+        lower_memo(db, file)
+    })
+}
+
+pub(super) fn analyze(db: &dyn Db, module: ModuleFile) -> Arc<CompletedPhase> {
+    phase::get_or_memo(db, PhaseKey::Analyze(module_key(db, module)), || {
+        analyze_memo(db, module)
+    })
+}
+
+pub(super) fn lexed(node: &CompletedPhase) -> Arc<Lexed> {
+    match &node.value {
+        PhaseValue::Lex(value) => value.clone(),
+        _ => unreachable!("lexical query returned another phase"),
+    }
+}
+
+pub(super) fn parsed(node: &CompletedPhase) -> Arc<Parsed> {
+    match &node.value {
+        PhaseValue::Parse(value) => value.clone(),
+        _ => unreachable!("parser query returned another phase"),
+    }
+}
+
+pub(super) fn lowered(node: &CompletedPhase) -> Arc<Lowered> {
+    match &node.value {
+        PhaseValue::Lower(value) => value.clone(),
+        _ => unreachable!("lowering query returned another phase"),
+    }
+}
+
+pub(super) fn analyzed(node: &CompletedPhase) -> Arc<ModuleData> {
+    match &node.value {
+        PhaseValue::Analyze(value) => value.clone(),
+        _ => unreachable!("analysis query returned another phase"),
+    }
+}
+
+#[salsa::tracked(returns(clone), no_eq)]
+fn lex_memo(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
+    db.query_counters().lex.fetch_add(1, Ordering::Relaxed);
+    let key = PhaseKey::Lex(source_key(db, file));
+    if let Some(node) = phase::retained(db, &key) {
+        return node;
+    }
+    let meter = operation::outcome(db, PhaseMeter::begin(db, key));
+    let value = operation::outcome(db, lexer::lex_with_meter(file.text(db), &meter));
+    operation::outcome(db, meter.finish(PhaseValue::Lex(Arc::new(value)), []))
+}
+
+#[salsa::tracked(returns(clone), no_eq)]
+fn parse_memo(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
+    db.query_counters().parse.fetch_add(1, Ordering::Relaxed);
+    let key = PhaseKey::Parse(source_key(db, file));
+    if let Some(node) = phase::retained(db, &key) {
+        return node;
+    }
+    let meter = operation::outcome(db, PhaseMeter::begin(db, key));
+    let dependency = lex(db, file);
+    let lexed = lexed(&dependency);
+    let value = operation::outcome(db, parser::parse_with_meter(file.text(db), &lexed, &meter));
+    operation::outcome(
+        db,
+        meter.finish(PhaseValue::Parse(Arc::new(value)), [dependency]),
+    )
+}
+
+#[salsa::tracked(returns(clone), no_eq)]
+fn lower_memo(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
+    db.query_counters().lower.fetch_add(1, Ordering::Relaxed);
+    let key = PhaseKey::Lower(source_key(db, file));
+    if let Some(node) = phase::retained(db, &key) {
+        return node;
+    }
+    let meter = operation::outcome(db, PhaseMeter::begin(db, key));
+    let lex_dependency = lex(db, file);
+    let parse_dependency = parse(db, file);
+    let lexed = lexed(&lex_dependency);
+    let parsed = parsed(&parse_dependency);
+    let value = operation::outcome(
+        db,
+        lower::lower_with_meter(file.text(db), &lexed, &parsed.tree, &meter),
+    );
+    operation::outcome(
+        db,
+        meter.finish(
+            PhaseValue::Lower(Arc::new(value)),
+            [lex_dependency, parse_dependency],
+        ),
+    )
+}
+
+#[salsa::tracked(returns(clone), no_eq)]
+fn analyze_memo(db: &dyn Db, module: ModuleFile) -> Arc<CompletedPhase> {
+    db.query_counters().analyze.fetch_add(1, Ordering::Relaxed);
+    let input = module_key(db, module);
+    let key = PhaseKey::Analyze(input.clone());
+    if let Some(node) = phase::retained(db, &key) {
+        return node;
+    }
+    let meter = operation::outcome(db, PhaseMeter::begin(db, key));
+    let dependency = lower(db, module.source(db));
+    let value = operation::outcome(db, module_value(&meter, &input, &dependency));
+    operation::outcome(
+        db,
+        meter.finish(PhaseValue::Analyze(Arc::new(value)), [dependency]),
+    )
+}
+
+fn module_value(
+    meter: &PhaseMeter<'_>,
+    input: &ModuleKey,
+    lower: &CompletedPhase,
+) -> Result<ModuleData, CompilerError> {
+    let [lex, parse] = lower.dependencies.as_slice() else {
+        return Err(meter.stop_error(CompilerError::Invalidated));
+    };
+    meter.work(1)?;
+    meter.nodes(2)?;
+    meter.storage(9 * LOGICAL_SLOT_BYTES)?;
+    let name = meter.copy_text(&input.name)?;
+    let path = meter.copy_text(&input.original_path)?;
+    let source = meter.copy_text(&input.source.text)?;
+    meter.poll()?;
+    Ok(ModuleData::from_analysis(
+        name,
+        path,
+        source,
+        AnalysisIdentity::new(
+            Arc::clone(&input.name),
+            Arc::clone(&input.original_path),
+            Arc::clone(&input.source.text),
+            lexed(lex),
+            parsed(parse),
+            lowered(lower),
+        ),
+        input.is_prelude,
+    ))
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod analyze_tests;

@@ -11,94 +11,152 @@ pub(super) struct Frame {
     expected: Ty,
     current_pat: PatId,
     current: Vec<NamedBinding>,
+    current_capacity: u64,
     first: Option<Vec<NamedBinding>>,
     shared: Shared,
 }
 
+fn contains(budget: &dyn Budget, bindings: &[NamedBinding], name: &str) -> CheckResult<bool> {
+    for binding in bindings {
+        budget.work(1)?;
+        if text_eq(budget, &binding.name, name)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 impl Patterns<'_, '_> {
-    pub(super) fn start_alternatives(&mut self, alts: Vec<PatId>, expected: Ty, shared: Shared) {
+    pub(super) fn start_alternatives(
+        &mut self,
+        alts: Vec<PatId>,
+        expected: Ty,
+        shared: Shared,
+    ) -> CheckResult<()> {
+        self.checker.budget.work(1)?;
         let mut remaining = alts.into_iter();
         let Some(first) = remaining.next() else {
-            return;
+            return Ok(());
         };
-        self.alternatives.push(Frame {
+        let frame = Frame {
             remaining,
-            expected: expected.clone(),
+            expected: self.checker.copy_ty(&expected)?,
             current_pat: first,
             current: Vec::new(),
+            current_capacity: 0,
             first: None,
             shared: None,
-        });
-        self.pending.push(Step::Alternative);
-        self.pattern(first, expected, shared);
+        };
+        push(
+            self.checker.budget,
+            &mut self.alternatives,
+            &mut self.alternatives_capacity,
+            frame,
+        )?;
+        self.push_step(Step::Alternative)?;
+        self.pattern(first, expected, shared)
     }
 
-    pub(super) fn finish_alternative(&mut self) {
+    pub(super) fn finish_alternative(&mut self) -> CheckResult<()> {
+        self.checker.budget.work(1)?;
         let mut frame = self.alternatives.pop().expect("an active or-pattern");
         if let Some(first) = &frame.first {
             for binding in &frame.current {
-                if !first.iter().any(|expected| expected.name == binding.name) {
-                    self.binding_mismatch(&binding.name, binding.span);
+                self.checker.budget.work(1)?;
+                if !contains(self.checker.budget, first, &binding.name)? {
+                    self.binding_mismatch(&binding.name, binding.span)?;
                 }
             }
             for binding in first {
-                if !frame.current.iter().any(|found| found.name == binding.name) {
+                self.checker.budget.work(1)?;
+                if !contains(self.checker.budget, &frame.current, &binding.name)? {
                     self.binding_mismatch(
                         &binding.name,
                         self.checker.ast.pat(frame.current_pat).span,
-                    );
+                    )?;
                 }
             }
+            self.checker.budget.work(frame.current.len() as u64)?;
             frame.current.clear();
         } else {
-            frame.shared = Some(std::rc::Rc::new(
-                frame
-                    .current
-                    .iter()
-                    .filter_map(|binding| binding.slot.map(|slot| (binding.name.clone(), slot)))
-                    .collect(),
-            ));
+            let mut bindings = Vec::new();
+            let mut capacity = 0;
+            for binding in &frame.current {
+                self.checker.budget.work(1)?;
+                if let Some(slot) = binding.slot {
+                    let name = copy_text(self.checker.budget, &binding.name)?;
+                    push(
+                        self.checker.budget,
+                        &mut bindings,
+                        &mut capacity,
+                        (name, slot),
+                    )?;
+                }
+            }
+            self.checker.budget.nodes(1)?;
+            frame.shared = Some(std::rc::Rc::new(bindings));
             frame.first = Some(std::mem::take(&mut frame.current));
+            frame.current_capacity = 0;
         }
+        self.checker.budget.work(1)?;
         if let Some(next) = frame.remaining.next() {
-            let expected = frame.expected.clone();
+            let expected = self.checker.copy_ty(&frame.expected)?;
             let shared = frame.shared.clone();
             frame.current_pat = next;
-            self.alternatives.push(frame);
-            self.pending.push(Step::Alternative);
-            self.pattern(next, expected, shared);
+            push(
+                self.checker.budget,
+                &mut self.alternatives,
+                &mut self.alternatives_capacity,
+                frame,
+            )?;
+            self.push_step(Step::Alternative)?;
+            self.pattern(next, expected, shared)?;
         } else if let Some(parent) = self.alternatives.last_mut() {
             for binding in frame.first.expect("a completed first alternative") {
-                if !parent
-                    .current
-                    .iter()
-                    .any(|found| found.name == binding.name)
-                {
-                    parent.current.push(binding);
+                self.checker.budget.work(1)?;
+                if !contains(self.checker.budget, &parent.current, &binding.name)? {
+                    push(
+                        self.checker.budget,
+                        &mut parent.current,
+                        &mut parent.current_capacity,
+                        binding,
+                    )?;
                 }
             }
         }
+        Ok(())
     }
 
-    pub(super) fn record_name(&mut self, name: &str, span: Span, slot: Option<u32>) -> bool {
+    pub(super) fn record_name(
+        &mut self,
+        name: &str,
+        span: Span,
+        slot: Option<u32>,
+    ) -> CheckResult<bool> {
+        self.checker.budget.work(1)?;
         let Some(frame) = self.alternatives.last_mut() else {
-            return false;
+            return Ok(false);
         };
-        if !frame.current.iter().any(|binding| binding.name == name) {
-            frame.current.push(NamedBinding {
-                name: name.to_owned(),
-                span,
-                slot,
-            });
+        if !contains(self.checker.budget, &frame.current, name)? {
+            let name = copy_text(self.checker.budget, name)?;
+            push(
+                self.checker.budget,
+                &mut frame.current,
+                &mut frame.current_capacity,
+                NamedBinding { name, span, slot },
+            )?;
         }
-        true
+        Ok(true)
     }
 
-    pub(super) fn binding_mismatch(&mut self, name: &str, span: Span) {
+    pub(super) fn binding_mismatch(&mut self, name: &str, span: Span) -> CheckResult<()> {
         self.checker.error(
             "or-pattern-bindings",
             span,
-            format!("`{name}` is not bound by every alternative of this or-pattern"),
-        );
+            format_text(
+                self.checker.budget,
+                format_args!("`{name}` is not bound by every alternative of this or-pattern"),
+            )?,
+        )
     }
 }

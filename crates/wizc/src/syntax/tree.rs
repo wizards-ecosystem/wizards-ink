@@ -106,7 +106,6 @@ impl SyntaxTree {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::syntax::{lexer, parser};
 
     #[test]
     fn reconstruction_preserves_tokens_trivia_and_recovery() {
@@ -116,8 +115,8 @@ mod tests {
             "fn main() {\n    let text = \"界 {1 + 2}\"\n}\n",
             "fn main() { let value = [1, @, 2] }\n",
         ] {
-            let lexed = lexer::lex(source);
-            let parsed = parser::parse(source, &lexed);
+            let lexed = crate::syntax::lex(source).unwrap();
+            let parsed = crate::syntax::parse(source).unwrap();
             assert_eq!(parsed.tree.reconstruct(&lexed, source), source);
         }
     }
@@ -127,7 +126,7 @@ mod tests {
         std::thread::spawn(|| {
             const DEPTH: usize = 20_000;
             let source = format!("{}value{}", "(".repeat(DEPTH), ")".repeat(DEPTH));
-            let lexed = lexer::lex(&source);
+            let lexed = crate::syntax::lex(&source).unwrap();
             let mut nodes = vec![Node {
                 kind: NodeKind::NameExpr,
                 span: lexed.tokens[DEPTH].span,

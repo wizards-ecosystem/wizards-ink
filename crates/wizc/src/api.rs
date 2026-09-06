@@ -15,25 +15,34 @@ use line_index::{LineIndex, TextSize};
 use serde::Serialize;
 
 use crate::ast::{self, ExprId};
-use crate::check::traits::Trait;
+use crate::check::traits::TraitSet;
 use crate::check::types::{EnumId, FnId, ModuleId, StructId, Ty, display};
 use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
 use crate::check::{
     CallTarget, CaptureSource, Checked, IndexKind, NameRes, PatRes, index_projection,
 };
+use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use crate::db::{AnalysisPurpose, AnalysisRole};
 use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
 use crate::span::Span;
 use crate::syntax::token::TokenKind;
 use crate::{ModuleFile, Program, QueryCounts, RootDatabase, SourceFile};
 
+mod diagnostics;
 mod edit;
+mod load;
+mod positions;
 mod rename;
+mod view;
 
+pub use diagnostics::workspace_diagnostics_with_request;
 use edit::InputSlots;
 pub use edit::PreparedSessionEdit;
+pub use positions::SourcePositions;
+pub use view::ProgramView;
 
-pub use rename::{FileRename, RenameFailure, WorkspaceChange, WorkspaceEdits};
+pub use rename::{FileRename, RenameError, RenameFailure, WorkspaceChange, WorkspaceEdits};
 
 /// One open program: its sources, and everything the checker learned.
 pub struct Session {
@@ -45,6 +54,7 @@ pub struct Session {
     module_files: Vec<InputSlots<ModuleFile>>,
     revisions: Vec<u64>,
     complete_project: bool,
+    role: AnalysisRole,
 }
 
 /// A point in a file, as an editor thinks of it.
@@ -275,196 +285,35 @@ pub struct HoleAt {
     pub fits: Vec<Fit>,
 }
 
+fn publish_default<T>(
+    work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
+) -> Result<T, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let value = work(&request)?;
+    request.try_publish()?;
+    Ok(value)
+}
+
 impl Session {
-    /// Opens an entry file and everything it imports.
-    pub fn open(entry: &Path) -> Result<Session, project::LoadError> {
-        Session::open_file_with_sources(entry, &[])
-    }
-
-    /// Opens a program with editor-held source taking precedence over disk.
-    pub fn open_with_sources(
-        entry: &Path,
-        sources: &[(String, String)],
-    ) -> Result<Session, project::LoadError> {
-        Session::open_file_with_sources(entry, sources)
-    }
-
-    /// Opens a program through a retained source-directory capability.
-    #[cfg(not(target_family = "wasm"))]
-    pub fn open_confined_with_sources(
-        root: &project::ConfinedSourceRoot,
-        entry: &Path,
-        sources: &[(String, String)],
-    ) -> Result<Session, project::LoadError> {
-        let db = RootDatabase::default();
-        let mut module_files = Vec::new();
-        let modules = project::load_program_confined_with_analyzer(
-            root,
-            entry,
-            sources,
-            &mut |name, path, source, is_prelude| {
-                let source = SourceFile::new(&db, path.to_string(), source);
-                let module = ModuleFile::new(&db, source, name.to_string(), is_prelude);
-                module_files.push(module);
-                (*crate::analyze(&db, module)).clone()
-            },
-        )?;
-        Ok(Session::assemble_database(
-            db,
-            module_files,
-            modules,
-            0,
-            false,
-        ))
-    }
-
-    /// Opens a whole project directory.
-    pub fn open_project(root: &Path) -> Result<Session, project::LoadError> {
-        Session::open_root_with_sources(root, &[])
-    }
-
-    /// Opens a project with editor-held source taking precedence over disk.
-    pub fn open_project_with_sources(
-        root: &Path,
-        sources: &[(String, String)],
-    ) -> Result<Session, project::LoadError> {
-        Session::open_root_with_sources(root, sources)
-    }
-
-    /// Opens a project through a retained source-directory capability.
-    #[cfg(not(target_family = "wasm"))]
-    pub fn open_project_confined_with_sources(
-        confined: &project::ConfinedSourceRoot,
-        root: &Path,
-        sources: &[(String, String)],
-    ) -> Result<Session, project::LoadError> {
-        let db = RootDatabase::default();
-        let mut module_files = Vec::new();
-        let (modules, entry) = project::load_project_confined_with_analyzer(
-            confined,
-            root,
-            sources,
-            &mut |name, path, source, is_prelude| {
-                let source = SourceFile::new(&db, path.to_string(), source);
-                let module = ModuleFile::new(&db, source, name.to_string(), is_prelude);
-                module_files.push(module);
-                (*crate::analyze(&db, module)).clone()
-            },
-        )?;
-        Ok(Session::assemble_database(
-            db,
-            module_files,
-            modules,
-            entry,
-            true,
-        ))
-    }
-
-    pub fn from_modules(modules: Vec<ModuleData>, entry: usize) -> Session {
-        Session::assemble(modules, entry, false)
-    }
-
-    fn open_file_with_sources(
-        entry: &Path,
-        sources: &[(String, String)],
-    ) -> Result<Session, project::LoadError> {
-        let db = RootDatabase::default();
-        let mut module_files = Vec::new();
-        let modules = project::load_program_with_analyzer(
-            entry,
-            sources,
-            &mut |name, path, source, is_prelude| {
-                let source = SourceFile::new(&db, path.to_string(), source);
-                let module = ModuleFile::new(&db, source, name.to_string(), is_prelude);
-                module_files.push(module);
-                (*crate::analyze(&db, module)).clone()
-            },
-        )?;
-        Ok(Session::assemble_database(
-            db,
-            module_files,
-            modules,
-            0,
-            false,
-        ))
-    }
-
-    fn open_root_with_sources(
-        root: &Path,
-        sources: &[(String, String)],
-    ) -> Result<Session, project::LoadError> {
-        let db = RootDatabase::default();
-        let mut module_files = Vec::new();
-        let (modules, entry) = project::load_project_with_analyzer(
-            root,
-            sources,
-            &mut |name, path, source, is_prelude| {
-                let source = SourceFile::new(&db, path.to_string(), source);
-                let module = ModuleFile::new(&db, source, name.to_string(), is_prelude);
-                module_files.push(module);
-                (*crate::analyze(&db, module)).clone()
-            },
-        )?;
-        Ok(Session::assemble_database(
-            db,
-            module_files,
-            modules,
-            entry,
-            true,
-        ))
-    }
-
-    fn assemble(modules: Vec<ModuleData>, entry: usize, complete_project: bool) -> Session {
-        let modules = project::with_prelude(modules);
-        let db = RootDatabase::default();
-        let module_files: Vec<ModuleFile> = modules
-            .iter()
-            .map(|module| {
-                let source = SourceFile::new(&db, module.path.clone(), module.source.clone());
-                ModuleFile::new(&db, source, module.name.clone(), module.is_prelude())
-            })
-            .collect();
-        let modules: Vec<ModuleData> = module_files
-            .iter()
-            .map(|module| (*crate::analyze(&db, *module)).clone())
-            .collect();
-        Session::assemble_database(db, module_files, modules, entry, complete_project)
-    }
-
-    fn assemble_database(
-        db: RootDatabase,
-        module_files: Vec<ModuleFile>,
-        modules: Vec<ModuleData>,
-        entry: usize,
-        complete_project: bool,
-    ) -> Session {
-        let program = Program::new(&db, module_files.clone(), entry as u32);
-        let checked = crate::check_program(&db, program);
-        let revisions = vec![0; modules.len()];
-        Session {
-            modules,
-            checked,
-            entry,
-            db,
-            program: InputSlots::new(program),
-            module_files: module_files.into_iter().map(InputSlots::new).collect(),
-            revisions,
-            complete_project,
-        }
-    }
-
     /// Re-checks after an edit through the persistent query database.
-    pub fn edit(&mut self, file: &str, source: String) -> bool {
-        let Some(prepared) = self.prepare_edit(file, source) else {
-            return false;
+    pub fn edit(&mut self, file: &str, source: String) -> Result<bool, CompilerError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let Some(prepared) = self.prepare_edit_with_request(&request, file, source)? else {
+            request.try_publish()?;
+            return Ok(false);
         };
+        request.try_publish()?;
         prepared.commit();
-        true
+        Ok(true)
     }
 
     /// Replaces a rebuilt program while retaining per-file revision stamps.
-    pub fn refresh_from(&mut self, next: Session) {
-        self.prepare_refresh(next).commit();
+    pub fn refresh_from(&mut self, next: Session) -> Result<(), CompilerError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let prepared = self.prepare_refresh_with_request(&request, next)?;
+        request.try_publish()?;
+        prepared.commit();
+        Ok(())
     }
 
     /// Actual query work, including preparations that were later discarded.
@@ -472,39 +321,70 @@ impl Session {
         self.db.query_counts()
     }
 
+    pub fn view(&self) -> ProgramView<'_> {
+        ProgramView::new(&self.modules, &self.checked)
+    }
+
     /// Which module a caller's file names. Never the prelude: it is not a
     /// file anyone has, so it is not one anyone can ask about.
     pub fn index_of(&self, file: &str) -> Option<usize> {
-        self.modules
-            .iter()
-            .position(|m| !m.is_prelude() && (project::same_file(&m.path, file) || m.name == file))
+        self.view().index_of(file)
     }
 
     pub fn source(&self, file: &str) -> Option<&str> {
-        self.index_of(file).map(|i| self.modules[i].source.as_str())
+        self.view().source(file)
     }
 
-    pub fn local_imports(&self, file: &str) -> Option<Vec<String>> {
-        self.index_of(file)
-            .map(|index| project::local_imports(self.modules[index].ast()))
+    pub fn local_imports(&self, file: &str) -> Result<Option<Vec<String>>, CompilerError> {
+        publish_default(|request| self.local_imports_with_request(request, file))
+    }
+
+    pub fn local_imports_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Option<Vec<String>>, CompilerError> {
+        request.poll()?;
+        let Some(index) = self.index_of(file) else {
+            return Ok(None);
+        };
+        Ok(Some(project::local_imports(
+            request,
+            self.modules[index].ast(),
+        )?))
     }
 
     /// The imports an edit would name, without changing this coherent revision.
-    pub fn local_imports_after_edit(&self, file: &str, source: String) -> Option<Vec<String>> {
-        let index = self.index_of(file)?;
+    pub fn local_imports_after_edit(
+        &self,
+        file: &str,
+        source: String,
+    ) -> Result<Option<Vec<String>>, CompilerError> {
+        publish_default(|request| self.local_imports_after_edit_with_request(request, file, source))
+    }
+
+    pub fn local_imports_after_edit_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        source: String,
+    ) -> Result<Option<Vec<String>>, CompilerError> {
+        request.poll()?;
+        let Some(index) = self.index_of(file) else {
+            return Ok(None);
+        };
         if self.modules[index].source == source {
-            return self.local_imports(file);
+            return self.local_imports_with_request(request, file);
         }
         let db = RootDatabase::default();
         let source_file = SourceFile::new(&db, self.modules[index].path.clone(), source);
-        let module_file = ModuleFile::new(
-            &db,
-            source_file,
-            self.modules[index].name.clone(),
-            self.modules[index].is_prelude(),
-        );
-        let module = crate::analyze(&db, module_file);
-        Some(project::local_imports(module.ast()))
+        let module_file = ModuleFile::new(&db, source_file, self.modules[index].name.clone());
+        let role = AnalysisRole {
+            root: self.role.root.clone(),
+            purpose: AnalysisPurpose::ImportDiscovery,
+        };
+        let module = request.analyze_in(&db, module_file, &role)?;
+        Ok(Some(project::local_imports(request, module.ast())?))
     }
 
     /// The revision of a source in this coherent session snapshot.
@@ -536,11 +416,16 @@ impl Session {
 
     // ---- diagnostics ----
 
-    /// Every diagnostic in the program, syntax first: a file that does not
-    /// parse gets no type errors, because they would be about a tree nobody
-    /// wrote.
+    /// Syntax and semantic diagnostics in module and source order.
     pub fn diagnostics(&self) -> Vec<FileDiagnostic> {
-        diagnostics_of(&self.modules, &self.checked)
+        self.view().diagnostics()
+    }
+
+    pub fn diagnostics_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<Vec<FileDiagnostic>, CompilerError> {
+        self.view().diagnostics_with_request(request)
     }
 
     // ---- positions ----
@@ -582,17 +467,7 @@ impl Session {
 
     /// The reverse: a byte offset as an editor would point at it.
     pub fn at_utf16(&self, file: &str, offset: u32) -> Option<At> {
-        let source = self.source(file)?;
-        inside(source, offset)?;
-        let lines = LineIndex::new(source);
-        let wide = lines.to_wide(
-            line_index::WideEncoding::Utf16,
-            lines.line_col(TextSize::new(offset)),
-        )?;
-        Some(At {
-            line: wide.line,
-            column: wide.col,
-        })
+        self.view().at_utf16(file, offset)
     }
 
     fn locate(&self, index: usize, span: Span) -> Location {
@@ -824,11 +699,20 @@ impl Session {
     /// compiler already answers it. One mechanism: the cursor is a hole.
     /// Where a hole does not parse, the type of what is already here is the
     /// next best answer, and bidirectional checking makes it the same one.
-    pub fn expected_type(&self, file: &str, offset: u32) -> Option<String> {
-        match self.hole_at(file, offset) {
+    pub fn expected_type(&self, file: &str, offset: u32) -> Result<Option<String>, CompilerError> {
+        publish_default(|request| self.expected_type_with_request(request, file, offset))
+    }
+
+    pub fn expected_type_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<String>, CompilerError> {
+        Ok(match self.hole_at_with_request(request, file, offset)? {
             Some(hole) => Some(hole.expected),
             None => self.type_at(file, offset),
-        }
+        })
     }
 
     /// Whether a value written here would be a value of its own.
@@ -852,23 +736,25 @@ impl Session {
     /// Every file the program is made of. Not the prelude: it is nobody's to
     /// open, edit, or see listed.
     pub fn files(&self) -> Vec<String> {
-        self.modules
-            .iter()
-            .filter(|m| !m.is_prelude())
-            .map(|m| m.path.clone())
-            .collect()
+        self.view().files()
     }
 
     /// What a `???` written at this position would be — type, effects, and
     /// what would fill it — without the `???` having to be written.
-    pub fn hole_at(&self, file: &str, offset: u32) -> Option<HoleAt> {
-        let found = self.probe(file, offset, |probe, file, at| {
+    pub fn hole_at(&self, file: &str, offset: u32) -> Result<Option<HoleAt>, CompilerError> {
+        publish_default(|request| self.hole_at_with_request(request, file, offset))
+    }
+
+    pub fn hole_at_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<HoleAt>, CompilerError> {
+        let found = self.probe(request, file, offset, |probe, file, at| {
             probe.written_hole(file, at).map(|(hole, _)| hole)
         })?;
-        // A hole whose type nothing pins down is not an answer about this
-        // position — it is the probe saying the position is not one where a
-        // value goes. The caller has a better answer than `{error}`.
-        settled(&found.expected).then_some(found)
+        Ok(found.filter(|found| settled(&found.expected)))
     }
 
     /// Writes `???` at a position and asks the resulting program the question.
@@ -877,35 +763,45 @@ impl Session {
     /// hole's type names that session's declarations.
     fn probe<T>(
         &self,
+        request: &CompilerRequest,
         file: &str,
         offset: u32,
         ask: impl Fn(&Session, &str, u32) -> Option<T>,
-    ) -> Option<T> {
-        let index = self.index_of(file)?;
+    ) -> Result<Option<T>, CompilerError> {
+        request.poll()?;
+        let Some(index) = self.index_of(file) else {
+            return Ok(None);
+        };
         if !self.value_position(index, offset) {
-            return None;
+            return Ok(None);
         }
-        self.with_inserted(file, offset, HOLE, |probe, file, at| {
-            ask(probe, file, at + 1)
+        self.with_inserted(request, file, offset, HOLE, |probe, file, at| {
+            Ok(ask(probe, file, at + 1))
         })
     }
 
     fn with_inserted<T>(
         &self,
+        request: &CompilerRequest,
         file: &str,
         offset: u32,
         inserted: &str,
-        ask: impl Fn(&Session, &str, u32) -> Option<T>,
-    ) -> Option<T> {
-        let index = self.index_of(file)?;
+        ask: impl Fn(&Session, &str, u32) -> Result<Option<T>, CompilerError>,
+    ) -> Result<Option<T>, CompilerError> {
+        request.poll()?;
+        let Some(index) = self.index_of(file) else {
+            return Ok(None);
+        };
         let source = &self.modules[index].source;
         let at = offset as usize;
         if at > source.len() || !source.is_char_boundary(at) {
-            return None;
+            return Ok(None);
         }
         let mut probed = source.clone();
         probed.insert_str(at, inserted);
-        let modules: Vec<ModuleData> = self
+        let db = RootDatabase::default();
+        let role = self.speculation_role(index, offset, inserted);
+        let modules = self
             .modules
             .iter()
             .enumerate()
@@ -915,11 +811,34 @@ impl Session {
                 } else {
                     module.source.clone()
                 };
-                project::reanalyze_source(module, &module.name, &module.path, source)
+                project::reanalyze_source(
+                    request,
+                    &db,
+                    &role,
+                    module,
+                    &module.name,
+                    &module.path,
+                    source,
+                )
             })
-            .collect();
-        let probe = Session::from_modules(modules, self.entry);
+            .collect::<Result<Vec<_>, _>>()?;
+        let probe = Session::assemble(request, role, modules, self.entry, false)?;
         ask(&probe, file, offset)
+    }
+
+    fn speculation_role(&self, index: usize, offset: u32, inserted: &str) -> AnalysisRole {
+        let file = project::file_key(&self.modules[index].path);
+        AnalysisRole {
+            root: self.role.root.clone(),
+            purpose: AnalysisPurpose::Speculation {
+                selection: format!(
+                    "{}:{file}:{offset}:{}:{inserted}",
+                    file.len(),
+                    inserted.len()
+                )
+                .into(),
+            },
+        }
     }
 
     /// What a function written here is allowed to do: the enclosing function's
@@ -1607,24 +1526,61 @@ impl Session {
     /// There are no methods in Wizzy — `x.f(y)` *is* `f(x, y)` — so this is
     /// not a separate namespace to maintain. Qualifiers, receiver modes,
     /// bounds, and UFCS candidates use the checker's laws one token early.
-    pub fn members(&self, file: &str, offset: u32) -> Vec<Symbol> {
-        self.member_context(file, offset).unwrap_or_default()
+    pub fn members(&self, file: &str, offset: u32) -> Result<Vec<Symbol>, CompilerError> {
+        publish_default(|request| self.members_with_request(request, file, offset))
+    }
+
+    pub fn members_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+    ) -> Result<Vec<Symbol>, CompilerError> {
+        Ok(self
+            .member_context_with_request(request, file, offset)?
+            .unwrap_or_default())
     }
 
     /// A member position and its legal candidates, including an empty set.
-    pub fn member_context(&self, file: &str, offset: u32) -> Option<Vec<Symbol>> {
-        self.member_context_inner(file, offset, true)
+    pub fn member_context(
+        &self,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
+        publish_default(|request| self.member_context_with_request(request, file, offset))
+    }
+
+    pub fn member_context_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
+        self.member_context_inner(request, file, offset, true)
     }
 
     fn member_context_inner(
         &self,
+        request: &CompilerRequest,
         file: &str,
         offset: u32,
         allow_probe: bool,
-    ) -> Option<Vec<Symbol>> {
-        let index = self.index_of(file)?;
-        let source = self.source(file)?;
-        let access = member_access(source, offset)?;
+    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
+        request.poll()?;
+        let Some(index) = self.index_of(file) else {
+            return Ok(None);
+        };
+        let source = &self.modules[index].source;
+        let Some(head) = source.get(..offset as usize) else {
+            return Ok(None);
+        };
+        let role = self.speculation_role(index, offset, "member-access");
+        let db = RootDatabase::default();
+        let input = SourceFile::new(&db, self.modules[index].path.clone(), head.to_string());
+        let lexed = request.lex_in(&db, input, &role)?;
+        let Some(access) = member_access(head, &lexed) else {
+            return Ok(None);
+        };
         let tables = &self.checked.module_tables[index];
         let mut out = Vec::new();
         let mut enum_qualifier = false;
@@ -1632,9 +1588,10 @@ impl Session {
             && let Some(qualifier) = &access.qualifier
             && let Some(target) = self.member_module_qualifier(index, qualifier)
         {
-            return Some(
-                self.module_members(target, self.type_position(index, access.operator.start)),
-            );
+            return Ok(Some(self.module_members(
+                target,
+                self.type_position(index, access.operator.start),
+            )));
         }
         if !access.optional
             && let Some(qualifier) = &access.qualifier
@@ -1662,12 +1619,13 @@ impl Session {
             for ty in qualifier_value_tys {
                 for name in self.checked.world.ufcs_names(module_id(index), &ty) {
                     out.extend(self.dot_candidates(
+                        request,
                         module_id(index),
                         &name,
                         &ty,
                         ReceiverUse::Read,
                         caller_bounds,
-                    ));
+                    )?);
                 }
             }
             let variant_names: std::collections::HashSet<String> = out
@@ -1681,19 +1639,19 @@ impl Session {
             let mut seen = std::collections::HashSet::new();
             out.retain(|symbol| seen.insert((symbol.name.clone(), symbol.kind, symbol.ty.clone())));
             out.sort_by(|left, right| left.name.cmp(&right.name).then(left.ty.cmp(&right.ty)));
-            return Some(out);
+            return Ok(Some(out));
         }
         if enum_qualifier {
             out.sort_by(|a, b| a.name.cmp(&b.name));
-            return Some(out);
+            return Ok(Some(out));
         }
         let receiver = self.member_receiver(index, &access);
         let Some(receiver) = receiver else {
             if allow_probe && out.is_empty() {
-                return self.probe_member_context(file, offset);
+                return self.probe_member_context(request, file, offset);
             }
             out.sort_by(|a, b| a.name.cmp(&b.name));
-            return Some(out);
+            return Ok(Some(out));
         };
 
         let map_place = (!access.optional)
@@ -1709,19 +1667,19 @@ impl Session {
                 Some(place) => place.ty.clone(),
                 None => {
                     if allow_probe {
-                        return self.probe_member_context(file, offset);
+                        return self.probe_member_context(request, file, offset);
                     }
                     out.sort_by(|a, b| a.name.cmp(&b.name));
-                    return Some(out);
+                    return Ok(Some(out));
                 }
             },
         };
         if access.optional {
             let Ty::Enum(id, args) = &ty else {
-                return Some(Vec::new());
+                return Ok(Some(Vec::new()));
             };
             if *id != self.checked.world.option || args.len() != 1 {
-                return Some(Vec::new());
+                return Ok(Some(Vec::new()));
             }
             ty = args[0].clone();
         }
@@ -1730,7 +1688,7 @@ impl Session {
             .as_ref()
             .is_some_and(|place| !place.direct && !place.mutable)
         {
-            return Some(out);
+            return Ok(Some(out));
         }
         if place_only {
             ty = map_place
@@ -1754,23 +1712,25 @@ impl Session {
             .unwrap_or(&[]);
         for name in self.checked.world.ufcs_names(module_id(index), &ty) {
             out.extend(self.dot_candidates(
+                request,
                 module_id(index),
                 &name,
                 &ty,
                 receiver_use,
                 caller_bounds,
-            ));
+            )?);
         }
         if let Some(place) = map_place.filter(|place| place.direct && place.mutable) {
             self.extend_fields(module_id(index), &place.ty, &mut out);
             for name in self.checked.world.ufcs_names(module_id(index), &place.ty) {
                 out.extend(self.dot_candidates(
+                    request,
                     module_id(index),
                     &name,
                     &place.ty,
                     ReceiverUse::Inout,
                     caller_bounds,
-                ));
+                )?);
             }
         }
         let variant_names: std::collections::HashSet<String> = out
@@ -1799,34 +1759,46 @@ impl Session {
             ))
         });
         out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.ty.cmp(&b.ty)));
-        Some(out)
+        Ok(Some(out))
     }
 
-    fn probe_member_context(&self, file: &str, offset: u32) -> Option<Vec<Symbol>> {
-        self.with_inserted(file, offset, "member_probe", |probe, file, at| {
-            probe.member_context_inner(file, at, false)
+    fn probe_member_context(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
+        self.with_inserted(request, file, offset, "member_probe", |probe, file, at| {
+            probe.member_context_inner(request, file, at, false)
         })
     }
 
     fn dot_candidates(
         &self,
+        request: &CompilerRequest,
         module: ModuleId,
         name: &str,
         receiver: &Ty,
         receiver_use: ReceiverUse,
-        caller_bounds: &[BTreeSet<Trait>],
-    ) -> Vec<Symbol> {
+        caller_bounds: &[TraitSet],
+    ) -> Result<Vec<Symbol>, CompilerError> {
         let world = &self.checked.world;
-        let found =
-            world.ufcs_candidates_for_use(module, name, receiver, receiver_use, caller_bounds);
+        let found = world.ufcs_candidates_for_use_in(
+            module,
+            name,
+            receiver,
+            receiver_use,
+            caller_bounds,
+            request.control(),
+        )?;
         if !found.functions.is_empty() {
-            return found
+            return Ok(found
                 .functions
                 .into_iter()
                 .map(|id| self.function_member(id))
-                .collect();
+                .collect());
         }
-        found
+        Ok(found
             .builtins
             .into_iter()
             .map(|id| {
@@ -1840,7 +1812,7 @@ impl Session {
                     declared_at: None,
                 }
             })
-            .collect()
+            .collect())
     }
 
     fn function_member(&self, id: FnId) -> Symbol {
@@ -2088,10 +2060,21 @@ impl Session {
 
     /// The hole at a position, if the cursor is on one.
     /// The hole at this position, whether or not one is written there.
-    pub fn fits(&self, file: &str, offset: u32) -> Option<HoleAt> {
-        self.written_hole(file, offset)
-            .map(|(hole, _)| hole)
-            .or_else(|| self.hole_at(file, offset))
+    pub fn fits(&self, file: &str, offset: u32) -> Result<Option<HoleAt>, CompilerError> {
+        publish_default(|request| self.fits_with_request(request, file, offset))
+    }
+
+    pub fn fits_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<HoleAt>, CompilerError> {
+        request.poll()?;
+        match self.written_hole(file, offset) {
+            Some((hole, _)) => Ok(Some(hole)),
+            None => self.hole_at_with_request(request, file, offset),
+        }
     }
 
     fn written_hole(&self, file: &str, offset: u32) -> Option<(HoleAt, Ty)> {
@@ -2106,13 +2089,24 @@ impl Session {
 
     /// What a `???` at this position needs to be filled — types, scope, and
     /// the declarations that bear on it.
-    pub fn context_for(&self, file: &str, offset: u32) -> Option<HoleContext> {
-        // A probed hole lives in a throwaway session, and its type names that
-        // session's declarations — so the context is assembled *there*, where
-        // the type and the world agree, rather than carried across.
+    pub fn context_for(
+        &self,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<HoleContext>, CompilerError> {
+        publish_default(|request| self.context_for_with_request(request, file, offset))
+    }
+
+    pub fn context_for_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<HoleContext>, CompilerError> {
+        request.poll()?;
         match self.written_context(file, offset) {
-            Some(context) => Some(context),
-            None => self.probe(file, offset, Session::written_context),
+            Some(context) => Ok(Some(context)),
+            None => self.probe(request, file, offset, Session::written_context),
         }
     }
 
@@ -2409,9 +2403,29 @@ impl Session {
     }
 
     /// The canonical formatting of a file, or the diagnostic that stopped it.
-    pub fn format(&self, file: &str) -> Option<Result<String, Vec<Diagnostic>>> {
-        let index = self.index_of(file)?;
-        Some(crate::fmt::format(&self.modules[index].source))
+    pub fn format(&self, file: &str) -> Result<Option<String>, crate::fmt::FormatError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let formatted = self.format_with_request(&request, file)?;
+        request.try_publish()?;
+        Ok(formatted)
+    }
+
+    pub fn format_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Option<String>, crate::fmt::FormatError> {
+        request.poll()?;
+        let Some(index) = self.index_of(file) else {
+            return Ok(None);
+        };
+        let db = RootDatabase::default();
+        Ok(Some(crate::fmt::format_file_with_request(
+            request,
+            &db,
+            &self.modules[index].path,
+            &self.modules[index].source,
+        )?))
     }
 
     /// What a call target is, as a value.
@@ -2524,9 +2538,7 @@ fn module_id(index: usize) -> crate::check::types::ModuleId {
     crate::check::types::ModuleId((index + crate::check::world::STD_MODULES) as u32)
 }
 
-fn member_access(source: &str, offset: u32) -> Option<MemberAccess> {
-    let head = source.get(..offset as usize)?;
-    let lexed = crate::syntax::lexer::lex(head);
+fn member_access(head: &str, lexed: &crate::syntax::lexer::Lexed) -> Option<MemberAccess> {
     let mut index = lexed.tokens.len();
     let mut trailing_trivia = false;
     let mut newline_after = false;
@@ -2616,35 +2628,17 @@ fn member_trivia(kind: TokenKind) -> bool {
     )
 }
 
-/// Every diagnostic in a checked program, syntax first: a file that does not
-/// parse gets no type errors, because they would be about a tree nobody wrote.
-///
-/// Free of `Session` so the CLI can answer with the same code rather than a
-/// second rendering that drifts.
+/// Syntax and semantic diagnostics from the shared program projection.
 pub fn diagnostics_of(modules: &[ModuleData], checked: &Checked) -> Vec<FileDiagnostic> {
-    let mut all = Vec::new();
-    for (index, module) in modules.iter().enumerate() {
-        // Both halves, always. A file that does not parse still elaborates —
-        // that is what the resilient parser and the marked core are for
-        // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)) — and holding
-        // the semantic diagnostics back meant one missing bracket hid every
-        // type error in the file, while `wzi serve` answered about them
-        // happily. A frontend that knows less than the query behind it is the
-        // drift the query API exists to prevent.
-        let mut found = module.syntax_diagnostics();
-        found.extend(checked.module_tables[index].diagnostics.iter().cloned());
-        found.sort_by_key(|d| (d.span.start, d.span.end));
-        let lines = LineIndex::new(&module.source);
-        for diagnostic in found {
-            all.push(FileDiagnostic {
-                file: module.path.clone(),
-                start: at(&lines, diagnostic.span.start),
-                end: at(&lines, diagnostic.span.end),
-                diagnostic,
-            });
-        }
-    }
-    all
+    ProgramView::new(modules, checked).diagnostics()
+}
+
+pub fn diagnostics_of_with_request(
+    request: &CompilerRequest,
+    modules: &[ModuleData],
+    checked: &Checked,
+) -> Result<Vec<FileDiagnostic>, CompilerError> {
+    ProgramView::new(modules, checked).diagnostics_with_request(request)
 }
 
 /// Diagnostics as SARIF 2.1.0, for code scanning and CI interop.

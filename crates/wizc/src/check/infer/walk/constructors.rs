@@ -1,4 +1,5 @@
 use super::*;
+use crate::compiler_control::materialize::{append_format, append_text};
 
 struct StructCall {
     expr: ExprId,
@@ -20,34 +21,44 @@ impl<'a> Walk<'a> {
         index: u32,
         args: Vec<ast::Arg>,
         span: Span,
-    ) {
+    ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            if checker.sealed_enum(enm, span) { walk.result(Ty::Error); walk.ignored_arguments(args); return; }
+            if checker.sealed_enum(enm, span)? { walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?; walk.ignored_arguments(args)?; return Ok(()); }
             let info = checker.world.enum_info(enm);
-            let name = info.variants[index as usize].0.clone();
-            let bounds = info.bounds.clone();
-            let generic_args = checker.instantiate_for_call(expr, &bounds, &name, span);
-            let payload: Vec<_> = info.variants[index as usize].1.iter().map(|ty| ty.instantiate(&generic_args)).collect();
+            let name = crate::compiler_control::materialize::copy_text(checker.budget, &info.variants[index as usize].0)?;
+            let generic_args = checker.instantiate_for_call(expr, &info.bounds, &name, span)?;
+            let payload = materialize::instantiate_tys(checker.budget, &info.variants[index as usize].1, &generic_args)?;
             if payload.is_empty() {
-                checker.error("variant-arity", span, format!("`{name}` carries no values and is already a value; write `{name}` without `()`"));
-                walk.result(Ty::Enum(enm, generic_args)); walk.ignored_arguments(args); return;
+                checker.error("variant-arity", span, format_args!("`{name}` carries no values and is already a value; write `{name}` without `()`"))?;
+                walk.result(materialize::enum_type(checker.budget, enm, generic_args)?)?; walk.ignored_arguments(args)?; return Ok(());
             }
             if args.len() != payload.len() {
-                checker.error("arity", span, format!("`{name}` carries {} value{}, found {}", payload.len(), if payload.len() == 1 { "" } else { "s" }, args.len()));
+                checker.error_with("arity", span, |budget| {
+                    budget.work(2)?;
+                    format_text(budget, format_args!("`{name}` carries {} value{}, found {}", payload.len(), if payload.len() == 1 { "" } else { "s" }, args.len()))
+                })?;
             }
             let count = args.len();
             walk.next(move |checker, walk| {
-                checker.insert_call_res(expr, CallRes { target: CallTarget::Variant(enm, index), args: (0..count).map(|index| ArgSource::Given(index as u32)).collect() });
-                walk.result(Ty::Enum(enm, generic_args));
-            });
+                checker.insert_call_res(expr, CallRes { target: CallTarget::Variant(enm, index), args: materialize::given_args(checker.budget, count)? })?;
+                walk.result(materialize::enum_type(checker.budget, enm, generic_args)?)?;
+
+Ok(())
+})?;
             for (index, arg) in args.into_iter().enumerate().rev() {
-                let expected = payload.get(index).cloned();
+                let expected = checker.copy_optional_ty(payload.get(index))?;
                 walk.next(move |checker, walk| {
-                    if arg.label.is_some() { checker.error("unexpected-label", checker.ast.expr(arg.value).span, "enum variants take positional values"); }
-                    walk.discard(); walk.argument(arg.value, expected, false);
-                });
+                    if arg.label.is_some() { checker.error("unexpected-label", checker.ast.expr(arg.value).span, "enum variants take positional values")?; }
+                    walk.discard()?; walk.argument(arg.value, expected, false)?;
+
+Ok(())
+})?;
             }
-        });
+
+Ok(())
+})?;
+
+        Ok(())
     }
 
     pub(super) fn struct_variant_call(
@@ -58,18 +69,50 @@ impl<'a> Walk<'a> {
         candidates: Vec<(EnumId, u32)>,
         args: Vec<ast::Arg>,
         span: Span,
-    ) {
+    ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-        let [variant] = candidates.as_slice() else {
-            walk.result(checker.ambiguous_variant(&name, &candidates, span)); walk.ignored_arguments(args); return;
-        };
-        let fields: Vec<_> = checker.world.struct_info(structure).fields.iter().map(|(name, _)| name).collect();
-        let struct_shape = args.is_empty() && fields.is_empty() || args.iter().any(|arg| {
-            arg.label.is_some() || matches!(&checker.ast.expr(arg.value).kind, ExprKind::Name(name) if fields.contains(&name))
-        });
-        if struct_shape { walk.struct_call(expr, structure, args, span); }
-        else { walk.variant_call(expr, variant.0, variant.1, args, span); }
-        });
+            let [variant] = candidates.as_slice() else {
+                walk.result(checker.ambiguous_variant(&name, &candidates, span)?)?;
+                walk.ignored_arguments(args)?;
+                return Ok(());
+            };
+            let fields = &checker.world.struct_info(structure).fields;
+            let mut struct_shape = args.is_empty() && fields.is_empty();
+            if !struct_shape {
+                for arg in &args {
+                    checker.budget.work(1)?;
+                    if arg.label.is_some() {
+                        struct_shape = true;
+                        break;
+                    }
+                    if let ExprKind::Name(name) = &checker.ast.expr(arg.value).kind {
+                        for (field, _) in fields {
+                            checker.budget.work(1)?;
+                            if crate::compiler_control::materialize::text_eq(
+                                checker.budget,
+                                field,
+                                name,
+                            )? {
+                                struct_shape = true;
+                                break;
+                            }
+                        }
+                        if struct_shape {
+                            break;
+                        }
+                    }
+                }
+            }
+            if struct_shape {
+                walk.struct_call(expr, structure, args, span)?;
+            } else {
+                walk.variant_call(expr, variant.0, variant.1, args, span)?;
+            }
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
 
     pub(in super::super) fn struct_call(
@@ -78,23 +121,26 @@ impl<'a> Walk<'a> {
         id: StructId,
         args: Vec<ast::Arg>,
         span: Span,
-    ) {
+    ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            if checker.sealed_struct(id, span) {
-                walk.result(Ty::Error);
-                walk.ignored_arguments(args);
-                return;
+            if checker.sealed_struct(id, span)? {
+                walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                walk.ignored_arguments(args)?;
+                return Ok(());
             }
             let info = checker.world.struct_info(id);
-            let name = info.name.clone();
-            let bounds = info.bounds.clone();
-            let generic_args = checker.instantiate_for_call(expr, &bounds, &name, span);
-            let fields: Vec<_> = info
-                .fields
-                .iter()
-                .map(|(name, ty)| (name.clone(), ty.instantiate(&generic_args)))
-                .collect();
-            let sources = vec![None; fields.len()];
+            let name = crate::compiler_control::materialize::copy_text(checker.budget, &info.name)?;
+            let generic_args = checker.instantiate_for_call(expr, &info.bounds, &name, span)?;
+            let fields = materialize::sequence(checker.budget, &info.fields, |(name, ty)| {
+                checker.budget.nodes(1)?;
+                Ok((
+                    crate::compiler_control::materialize::copy_text(checker.budget, name)?,
+                    checker.instantiate_ty(ty, &generic_args)?,
+                ))
+            })?;
+            let sources = materialize::sequence(checker.budget, &fields, |_| Ok(None))?;
+            checker.budget.work(1)?;
+            checker.budget.nodes(1)?;
             walk.struct_arguments(StructCall {
                 expr,
                 id,
@@ -105,74 +151,118 @@ impl<'a> Walk<'a> {
                 generic_args,
                 sources,
                 next: 0,
-            });
-        });
+            })?;
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
 
-    fn struct_arguments(&mut self, mut state: StructCall) {
+    fn struct_arguments(&mut self, mut state: StructCall) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let Some(arg) = state.args.get(state.next) else {
-                let missing: Vec<_> = state
-                    .fields
-                    .iter()
-                    .zip(&state.sources)
-                    .filter(|(_, source)| source.is_none())
-                    .map(|((name, _), _)| name.as_str())
-                    .collect();
-                if !missing.is_empty() {
-                    checker.error(
-                        "missing-fields",
-                        state.span,
-                        format!("`{}` is missing: {}", state.name, missing.join(", ")),
-                    );
+                let mut message = String::new();
+                let mut capacity = 0;
+                for ((name, _), source) in state.fields.iter().zip(&state.sources) {
+                    checker.budget.work(1)?;
+                    if source.is_none() {
+                        if message.is_empty() {
+                            append_format(
+                                checker.budget,
+                                &mut message,
+                                &mut capacity,
+                                format_args!("`{}` is missing: ", state.name),
+                            )?;
+                        } else {
+                            append_text(checker.budget, &mut message, &mut capacity, ", ")?;
+                        }
+                        append_text(checker.budget, &mut message, &mut capacity, name)?;
+                    }
+                }
+                if !message.is_empty() {
+                    checker.error("missing-fields", state.span, &message)?;
+                }
+                checker.budget.work(1)?;
+                drop(message);
+                let mut sources = Vec::new();
+                let mut capacity = 0;
+                for source in state.sources {
+                    checker.budget.work(1)?;
+                    if let Some(source) = source {
+                        let required = sources
+                            .len()
+                            .checked_add(1)
+                            .ok_or_else(|| checker.budget.overflow_error())?;
+                        crate::compiler_control::materialize::reserve_vec(
+                            checker.budget,
+                            &mut sources,
+                            &mut capacity,
+                            required,
+                        )?;
+                        sources.push(source);
+                    }
                 }
                 checker.insert_call_res(
                     state.expr,
                     CallRes {
                         target: CallTarget::StructCtor(state.id),
-                        args: state.sources.into_iter().flatten().collect(),
+                        args: sources,
                     },
-                );
-                walk.result(Ty::Struct(state.id, state.generic_args));
-                return;
+                )?;
+                walk.result(materialize::struct_type(
+                    checker.budget,
+                    state.id,
+                    state.generic_args,
+                )?)?;
+                return Ok(());
             };
             let index = state.next;
             state.next += 1;
             let value = arg.value;
             let span = checker.ast.expr(value).span;
-            let label = arg
-                .label
-                .as_ref()
-                .map(|label| (label.text.as_str(), label.span))
-                .or_else(|| {
-                    let ExprKind::Name(name) = &checker.ast.expr(value).kind else {
-                        return None;
-                    };
-                    state
-                        .fields
-                        .iter()
-                        .any(|(field, _)| field == name)
-                        .then_some((name.as_str(), span))
-                });
+            let label = if let Some(label) = &arg.label {
+                Some((label.text.as_str(), label.span))
+            } else if let ExprKind::Name(name) = &checker.ast.expr(value).kind {
+                let mut found = None;
+                for (field, _) in &state.fields {
+                    checker.budget.work(1)?;
+                    if crate::compiler_control::materialize::text_eq(checker.budget, field, name)? {
+                        found = Some((name.as_str(), span));
+                        break;
+                    }
+                }
+                found
+            } else {
+                None
+            };
             let expected = if let Some((label, label_span)) = label {
-                match state.fields.iter().position(|(name, _)| name == label) {
+                let mut selected = None;
+                for (index, (name, _)) in state.fields.iter().enumerate() {
+                    checker.budget.work(1)?;
+                    if crate::compiler_control::materialize::text_eq(checker.budget, name, label)? {
+                        selected = Some(index);
+                        break;
+                    }
+                }
+                match selected {
                     Some(field) => {
                         if state.sources[field].is_some() {
                             checker.error(
                                 "duplicate-arg",
                                 label_span,
-                                format!("field `{label}` is given twice"),
-                            );
+                                format_args!("field `{label}` is given twice"),
+                            )?;
                         }
                         state.sources[field] = Some(ArgSource::Given(index as u32));
-                        Some(state.fields[field].1.clone())
+                        Some(checker.copy_ty(&state.fields[field].1)?)
                     }
                     None => {
                         checker.error(
                             "unknown-field",
                             label_span,
-                            format!("`{}` has no field `{label}`", state.name),
-                        );
+                            format_args!("`{}` has no field `{label}`", state.name),
+                        )?;
                         None
                     }
                 }
@@ -180,16 +270,20 @@ impl<'a> Walk<'a> {
                 checker.error(
                     "labels-required",
                     span,
-                    format!(
+                    format_args!(
                         "`{0}` construction labels every field — `{0}(field: value)`",
                         state.name
                     ),
-                );
+                )?;
                 None
             };
-            walk.struct_arguments(state);
-            walk.discard();
-            walk.argument(value, expected, false);
-        });
+            walk.struct_arguments(state)?;
+            walk.discard()?;
+            walk.argument(value, expected, false)?;
+
+            Ok(())
+        })?;
+
+        Ok(())
     }
 }

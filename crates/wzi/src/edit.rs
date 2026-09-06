@@ -82,7 +82,7 @@ fn commit_changes_with(
         };
         if metadata.file_type().is_symlink() {
             let rollback = rollback_changes(&mut staged);
-            return Err(Failure {
+            return Err(Failure::Message {
                 code: "source-symlink",
                 message: format!(
                     "{} is a symbolic link; {}; no edits were committed",
@@ -93,7 +93,7 @@ fn commit_changes_with(
         }
         if !metadata.is_file() {
             let rollback = rollback_changes(&mut staged);
-            return Err(Failure {
+            return Err(Failure::Message {
                 code: "source-not-regular",
                 message: format!(
                     "{} is not a regular file; {}; no edits were committed",
@@ -114,7 +114,7 @@ fn commit_changes_with(
             .any(|item: &StagedChange<'_>| item.source == source)
         {
             let rollback = rollback_changes(&mut staged);
-            return Err(Failure {
+            return Err(Failure::Message {
                 code: "duplicate-source",
                 message: format!(
                     "{} is named by more than one edit; {}; no edits were committed",
@@ -127,7 +127,7 @@ fn commit_changes_with(
             Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => {
                 let rollback = rollback_changes(&mut staged);
-                return Err(Failure {
+                return Err(Failure::Message {
                     code: "source-busy",
                     message: format!(
                         "{} is locked by another edit; {}; no edits were committed",
@@ -151,7 +151,7 @@ fn commit_changes_with(
         };
         if permissions.readonly() {
             let rollback = rollback_changes(&mut staged);
-            return Err(Failure {
+            return Err(Failure::Message {
                 code: "source-read-only",
                 message: format!(
                     "{} is read-only; {}; no edits were committed",
@@ -314,7 +314,7 @@ fn commit_changes_with(
     let final_sync = sync_directories(&staged);
     if !cleanup.is_empty() {
         cleanup.extend(final_sync);
-        return Err(Failure {
+        return Err(Failure::Message {
             code: "cannot-clean-transaction",
             message: format!(
                 "edits were committed, but transaction files remain: {}",
@@ -773,7 +773,7 @@ fn sync_failure(
     } else {
         format!("; {}", rollback_summary(&rollback))
     };
-    Failure {
+    Failure::Message {
         code: "cannot-sync-transaction",
         message: format!(
             "cannot synchronize {phase}: {}; {state}{recovery}",
@@ -852,7 +852,7 @@ fn remove_claimed(path: &Path, identity: &same_file::Handle, failures: &mut Vec<
 }
 
 fn stale_source(path: &Path, rollback: Vec<String>) -> Failure {
-    Failure {
+    Failure::Message {
         code: "stale-source",
         message: format!(
             "{} changed while edits were being prepared; {}; no edits were committed",
@@ -864,7 +864,7 @@ fn stale_source(path: &Path, rollback: Vec<String>) -> Failure {
 
 fn commit_failure(path: &Path, error: std::io::Error, rollback: Vec<String>) -> Failure {
     let rollback = rollback_summary(&rollback);
-    Failure {
+    Failure::Message {
         code: "cannot-commit-edits",
         message: format!(
             "cannot commit edits at {}: {error}; {rollback}",
@@ -1015,7 +1015,7 @@ mod tests {
                 source: "second after".to_string(),
             },
         ])
-        .unwrap_or_else(|failure| panic!("{}", failure.message));
+        .unwrap_or_else(|failure| panic!("{}", failure.message()));
 
         assert_eq!(
             std::fs::read_to_string(&first).expect("first"),
@@ -1080,7 +1080,7 @@ mod tests {
             source: "fixed source".to_string(),
         }])
         .expect_err("stale source must fail");
-        assert_eq!(error.code, "stale-source");
+        assert_eq!(error.code(), "stale-source");
         assert_eq!(
             std::fs::read_to_string(&path).expect("source"),
             "edited after analysis"
@@ -1117,7 +1117,7 @@ mod tests {
             source: "fixed".to_string(),
         }])
         .expect_err("a competing edit must fail");
-        assert_eq!(error.code, "source-busy");
+        assert_eq!(error.code(), "source-busy");
         drop(held);
         assert_eq!(std::fs::read_to_string(&path).expect("source"), "original");
         std::fs::remove_dir_all(&root).expect("cleanup");
@@ -1149,7 +1149,7 @@ mod tests {
             source: "fixed".to_string(),
         }])
         .expect_err("a read-only source must fail");
-        assert_eq!(error.code, "source-read-only");
+        assert_eq!(error.code(), "source-read-only");
         assert_eq!(std::fs::read_to_string(&path).expect("source"), "original");
         std::fs::set_permissions(&path, original_permissions).expect("restore permissions");
         std::fs::remove_dir_all(&root).expect("cleanup");
@@ -1182,7 +1182,7 @@ mod tests {
             source: "fixed".to_string(),
         }])
         .expect_err("an unresolved source link must fail");
-        assert_eq!(error.code, "source-symlink");
+        assert_eq!(error.code(), "source-symlink");
         assert!(
             std::fs::symlink_metadata(&link)
                 .expect("link metadata")
@@ -1231,14 +1231,14 @@ mod tests {
             },
         )
         .expect_err("a racing source link must fail");
-        assert_eq!(error.code, "stale-source");
+        assert_eq!(error.code(), "stale-source");
         assert!(
             std::fs::symlink_metadata(&path)
                 .expect("link metadata")
                 .file_type()
                 .is_symlink(),
             "{}",
-            error.message
+            error.message()
         );
         assert_eq!(std::fs::read_to_string(&path).expect("source"), "original");
         assert_eq!(std::fs::read_to_string(&alias).expect("alias"), "original");
@@ -1275,7 +1275,7 @@ mod tests {
             },
         )
         .expect_err("a stale source must fail");
-        assert_eq!(error.code, "stale-source");
+        assert_eq!(error.code(), "stale-source");
         assert_eq!(std::fs::read_to_string(&path).expect("source"), "newcomer");
         let names: Vec<_> = std::fs::read_dir(&root)
             .expect("directory")
@@ -1314,12 +1314,12 @@ mod tests {
             }
         })
         .expect_err("the replaced destination must fail");
-        assert_eq!(error.code, "cannot-commit-edits");
+        assert_eq!(error.code(), "cannot-commit-edits");
         assert_eq!(
             std::fs::read_to_string(&first).expect("newcomer"),
             "newcomer",
             "{}",
-            error.message
+            error.message()
         );
         let retained: Vec<_> = std::fs::read_dir(&root)
             .expect("directory")
@@ -1371,9 +1371,9 @@ mod tests {
             "fixed"
         );
         assert!(
-            error.message.contains("changed identity"),
+            error.message().contains("changed identity"),
             "{}",
-            error.message
+            error.message()
         );
         std::fs::remove_dir_all(&root).expect("cleanup");
     }
@@ -1428,7 +1428,7 @@ mod tests {
         )
         .expect_err("a last-boundary replacement must fail");
 
-        assert_eq!(error.code, "cannot-commit-edits", "{}", error.message);
+        assert_eq!(error.code(), "cannot-commit-edits", "{}", error.message());
         assert_eq!(
             std::fs::read_to_string(&path).expect("newcomer"),
             "newcomer"
@@ -1465,7 +1465,7 @@ mod tests {
         )
         .expect_err("replaced stage must abort the commit");
 
-        assert_eq!(error.code, "cannot-commit-edits", "{}", error.message);
+        assert_eq!(error.code(), "cannot-commit-edits", "{}", error.message());
         assert_eq!(std::fs::read_to_string(&path).expect("source"), "original");
         assert_eq!(
             std::fs::read_to_string(transaction_path(&root, ".wzi-stage-")).expect("newcomer"),
@@ -1502,8 +1502,8 @@ mod tests {
         )
         .expect_err("replaced rollback must abort the commit");
 
-        assert_eq!(error.code, "stale-source", "{}", error.message);
-        assert!(!path.exists(), "{}", error.message);
+        assert_eq!(error.code(), "stale-source", "{}", error.message());
+        assert!(!path.exists(), "{}", error.message());
         assert_eq!(
             std::fs::read_to_string(transaction_path(&root, ".wzi-rollback-")).expect("newcomer"),
             "newcomer"
@@ -1512,7 +1512,7 @@ mod tests {
             std::fs::read_to_string(&retained).expect("retained original"),
             "original"
         );
-        assert!(error.message.contains("current entry was retained"));
+        assert!(error.message().contains("current entry was retained"));
         std::fs::remove_dir_all(&root).expect("cleanup");
     }
 
@@ -1539,7 +1539,7 @@ mod tests {
         )
         .expect_err("a changed source must fail");
 
-        assert_eq!(error.code, "stale-source", "{}", error.message);
+        assert_eq!(error.code(), "stale-source", "{}", error.message());
         assert_eq!(
             std::fs::read_to_string(&path).expect("source"),
             "concurrent"
@@ -1580,7 +1580,7 @@ mod tests {
         ];
 
         let error = commit_changes(&changes).expect_err("aliases must be rejected");
-        assert_eq!(error.code, "duplicate-source");
+        assert_eq!(error.code(), "duplicate-source");
         assert_eq!(std::fs::read_to_string(&old).expect("source"), "original");
         assert_eq!(std::fs::read_to_string(&alias).expect("alias"), "original");
         std::fs::remove_dir_all(&root).expect("cleanup");

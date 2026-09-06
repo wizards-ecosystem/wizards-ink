@@ -64,7 +64,11 @@ fn load(path: &Path) -> Result<(Vec<ModuleData>, usize), String> {
     } else {
         let source = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
         Ok((
-            project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]),
+            project::with_prelude(vec![
+                project::analyze_source("main", "main.wzi", source)
+                    .map_err(|error| error.to_string())?,
+            ])
+            .map_err(|error| error.to_string())?,
             0,
         ))
     }
@@ -126,7 +130,7 @@ fn main() -> Result<(), String> {
     }
 
     let (modules, entry) = load(&path)?;
-    let checked = project::check_modules(&modules, entry);
+    let checked = project::check_modules(&modules, entry).map_err(|error| error.to_string())?;
     let diagnostics: Vec<_> = checked
         .module_tables()
         .iter()

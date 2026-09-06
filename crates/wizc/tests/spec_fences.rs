@@ -13,7 +13,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use wizc::syntax::{lexer, parser};
+use wizc::syntax;
 
 const VALID_MODULE: &str =
     include_str!("fixtures/embedded/programs/spec_fences/a_small_module_parses-01.wzi");
@@ -247,8 +247,8 @@ fn extract_wzi_fences(text: &str) -> Result<Vec<Fence>, Vec<MarkdownError>> {
 }
 
 fn parser_diagnostics(source: &str) -> Vec<(usize, &'static str)> {
-    let lexed = lexer::lex(source);
-    let parsed = parser::parse(source, &lexed);
+    let lexed = syntax::lex(source).unwrap();
+    let parsed = syntax::parse(source).unwrap();
     wizc::syntax::diagnostics(&lexed, &parsed)
         .into_iter()
         .map(|diagnostic| {

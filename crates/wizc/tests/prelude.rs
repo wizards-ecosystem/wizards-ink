@@ -11,10 +11,10 @@ fn program(sources: &[(&str, &str)]) -> Session {
     let modules = sources
         .iter()
         .map(|(name, source)| {
-            project::analyze_source(name, &format!("{name}.wzi"), source.to_string())
+            project::analyze_source(name, &format!("{name}.wzi"), source.to_string()).unwrap()
         })
         .collect();
-    Session::from_modules(modules, 0)
+    Session::from_modules(modules, 0).unwrap()
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn a_module_named_prelude_is_an_ordinary_module() {
         "{:?}",
         session.files()
     );
-    assert!(session.format("prelude.wzi").is_some());
+    assert!(session.format("prelude.wzi").unwrap().is_some());
 }
 
 #[test]
@@ -94,9 +94,9 @@ fn the_compilers_prelude_is_not_a_file_anyone_can_ask_about() {
         ),
     )]);
     assert!(!session.files().iter().any(|f| f.contains("prelude")));
-    assert!(session.format("<prelude>").is_none());
-    assert!(session.expected_type("<prelude>", 0).is_none());
-    assert!(session.fits("<prelude>", 0).is_none());
+    assert!(session.format("<prelude>").unwrap().is_none());
+    assert!(session.expected_type("<prelude>", 0).unwrap().is_none());
+    assert!(session.fits("<prelude>", 0).unwrap().is_none());
     assert!(session.diagnostics().is_empty());
 }
 
@@ -173,7 +173,7 @@ fn expected_type_never_answers_with_a_sentinel() {
     );
     let session = program(&[("main", source)]);
     for offset in 0..source.len() as u32 {
-        if let Some(ty) = session.expected_type("main.wzi", offset) {
+        if let Some(ty) = session.expected_type("main.wzi", offset).unwrap() {
             assert!(
                 !ty.contains("{error}") && ty != "_",
                 "offset {offset} answered `{ty}`"
@@ -215,6 +215,6 @@ fn ordering_keys_are_visible_to_tools() {
 fn the_documented_inventory_is_generated_from_the_compiler() {
     assert_eq!(
         include_str!("../../../docs/spec/prelude-inventory.md"),
-        wizc::inventory::standard_inventory_markdown()
+        wizc::inventory::standard_inventory_markdown().unwrap()
     );
 }

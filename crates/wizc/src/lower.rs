@@ -1,13 +1,29 @@
 use crate::ast::*;
-use crate::diagnostics::{Applicability, Diagnostic, TextEdit};
+use crate::compiler_control::CompilerError;
+use crate::db::phase::{PhaseMeter, scan};
+use crate::diagnostics::{Applicability, Diagnostic};
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::{Child, NodeId, SyntaxTree};
 
+mod build;
 mod finish;
+mod items;
+mod patterns;
+mod public;
+pub use public::lower;
+mod text;
+mod types;
 mod walk;
+
+#[cfg(test)]
+mod metering_tests;
+
+use NodeKind as N;
+use TokenKind as T;
+use build::{collect, push};
 
 #[derive(Debug)]
 pub struct Lowered {
@@ -15,39 +31,310 @@ pub struct Lowered {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-pub fn lower(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Lowered {
-    let mut lowerer = Lowerer {
-        source,
-        lexed,
-        tree,
-        module: Module::default(),
-        diagnostics: Vec::new(),
-        closure_owner: ItemId::Item(0),
-        next_closure: 0,
-        pending: Vec::new(),
-        completed: Vec::new(),
-    };
-    lowerer.module(tree.root);
-    Lowered {
+pub(crate) fn lower_with_meter(
+    source: &str,
+    lexed: &Lexed,
+    tree: &SyntaxTree,
+    meter: &PhaseMeter<'_>,
+) -> Result<Lowered, CompilerError> {
+    let mut lowerer = Lowerer::new(source, lexed, tree, meter)?;
+    lowerer.module(tree.root)?;
+    meter.nodes(1)?;
+    meter.poll()?;
+    Ok(Lowered {
         module: lowerer.module,
         diagnostics: lowerer.diagnostics,
-    }
+    })
 }
 
-struct Lowerer<'s> {
+struct Lowerer<'s, 'm, 'db> {
     source: &'s str,
     lexed: &'s Lexed,
     tree: &'s SyntaxTree,
+    meter: &'m PhaseMeter<'db>,
     module: Module,
     diagnostics: Vec<Diagnostic>,
     closure_owner: ItemId,
     next_closure: u32,
     pending: Vec<walk::Step>,
     completed: Vec<walk::Built>,
+    capacity: build::Capacities,
 }
 
-use NodeKind as N;
-use TokenKind as T;
+impl<'s, 'm, 'db> Lowerer<'s, 'm, 'db> {
+    fn new(
+        source: &'s str,
+        lexed: &'s Lexed,
+        tree: &'s SyntaxTree,
+        meter: &'m PhaseMeter<'db>,
+    ) -> Result<Self, CompilerError> {
+        meter.nodes(1)?;
+        Ok(Self {
+            source,
+            lexed,
+            tree,
+            meter,
+            module: Module::default(),
+            diagnostics: Vec::new(),
+            closure_owner: ItemId::Item(0),
+            next_closure: 0,
+            pending: Vec::new(),
+            completed: Vec::new(),
+            capacity: build::Capacities::default(),
+        })
+    }
+
+    fn span(&self, node: NodeId) -> Result<Span, CompilerError> {
+        self.meter.work(1)?;
+        Ok(self.tree.node(node).span)
+    }
+
+    fn docs(&self, node: NodeId) -> Result<String, CompilerError> {
+        let start = self.span(node)?.start;
+        let mut left = 0;
+        let mut right = self.lexed.tokens.len();
+        while left < right {
+            self.meter.work(1)?;
+            let middle = left + (right - left) / 2;
+            if self.lexed.tokens[middle].span.start < start {
+                left = middle + 1;
+            } else {
+                right = middle;
+            }
+        }
+        if left >= self.lexed.tokens.len() {
+            return Ok(String::new());
+        }
+        let mut lines = Vec::new();
+        let mut capacity = 0;
+        let mut index = left;
+        let mut newlines = 0;
+        while index > 0 {
+            index -= 1;
+            self.meter.work(1)?;
+            let token = self.lexed.tokens[index];
+            match token.kind {
+                T::Whitespace => {}
+                T::Newline => {
+                    newlines += 1;
+                    if newlines > 1 {
+                        break;
+                    }
+                }
+                T::DocComment => {
+                    newlines = 0;
+                    let mut text = token.span.text(self.source);
+                    while !text.is_empty() {
+                        self.meter.work(1)?;
+                        if !matches!(text.as_bytes()[text.len() - 1], b'\r' | b'\n') {
+                            break;
+                        }
+                        text = &text[..text.len() - 1];
+                    }
+                    if scan::starts_with(self.meter, text, "///")? {
+                        text = &text[3..];
+                    }
+                    if scan::starts_with(self.meter, text, " ")? {
+                        text = &text[1..];
+                    }
+                    push(self.meter, &mut lines, &mut capacity, text)?;
+                }
+                _ => break,
+            }
+        }
+        let mut output = String::new();
+        let mut output_capacity = 0;
+        for (index, line) in lines.into_iter().rev().enumerate() {
+            self.meter.work(1)?;
+            if index != 0 {
+                self.meter
+                    .append_text(&mut output, &mut output_capacity, "\n")?;
+            }
+            self.meter
+                .append_text(&mut output, &mut output_capacity, line)?;
+        }
+        Ok(output)
+    }
+
+    fn name(&self, token: crate::syntax::token::Token) -> Result<Name, CompilerError> {
+        self.meter.nodes(1)?;
+        Ok(Name {
+            text: self.meter.copy_text(token.span.text(self.source))?,
+            span: token.span,
+        })
+    }
+
+    fn idents(&self, node: NodeId) -> Result<Vec<Name>, CompilerError> {
+        let mut children = self.children(node)?;
+        let mut names = Vec::new();
+        let mut capacity = 0;
+        while let Some(token) = children.next_token()? {
+            if token.kind.is_word() {
+                push(self.meter, &mut names, &mut capacity, self.name(token)?)?;
+            }
+        }
+        Ok(names)
+    }
+
+    fn item_name(&self, node: NodeId) -> Result<Name, CompilerError> {
+        if let Some(declaration) = self.item_declaration(node)?
+            && let Some(token) = self.find_token(node, |token| {
+                token.span.start >= declaration.span.end && token.kind.is_word()
+            })?
+        {
+            return self.name(token);
+        }
+        self.meter.nodes(1)?;
+        let start = self.span(node)?.start;
+        Ok(Name {
+            text: String::new(),
+            span: Span::new(start, start),
+        })
+    }
+
+    fn first_ident(&self, node: NodeId) -> Result<Option<Name>, CompilerError> {
+        Ok(self.idents(node)?.into_iter().next())
+    }
+
+    fn member_name(&self, node: NodeId) -> Result<Option<Name>, CompilerError> {
+        self.find_token(node, |token| token.kind.is_word())?
+            .map(|token| self.name(token))
+            .transpose()
+    }
+
+    fn has(&self, node: NodeId, kind: TokenKind) -> Result<bool, CompilerError> {
+        Ok(self.token_of(node, kind)?.is_some())
+    }
+
+    fn item_declaration(
+        &self,
+        node: NodeId,
+    ) -> Result<Option<crate::syntax::token::Token>, CompilerError> {
+        let kind = self.kind(node)?;
+        self.find_token(node, |token| match kind {
+            N::StructItem => matches!(token.kind, T::Struct | T::Resource),
+            N::EnumItem => token.kind == T::Enum,
+            N::FnItem => token.kind == T::Fn,
+            N::ConstItem => token.kind == T::Let,
+            N::EffectItem => token.kind == T::Effect,
+            _ => false,
+        })
+    }
+
+    fn item_has_prefix(&self, node: NodeId, kind: TokenKind) -> Result<bool, CompilerError> {
+        let Some(declaration) = self.item_declaration(node)? else {
+            return Ok(false);
+        };
+        Ok(self
+            .find_token(node, |token| {
+                token.span.end <= declaration.span.start && token.kind == kind
+            })?
+            .is_some())
+    }
+
+    fn expr_after(&self, node: NodeId, marker: TokenKind) -> Result<Option<NodeId>, CompilerError> {
+        self.expr_after_offset(
+            node,
+            self.token_of(node, marker)?.map(|token| token.span.end),
+        )
+    }
+
+    fn expr_after_offset(
+        &self,
+        node: NodeId,
+        at: Option<u32>,
+    ) -> Result<Option<NodeId>, CompilerError> {
+        let at = at.unwrap_or(0);
+        let mut children = self.children(node)?;
+        while let Some(child) = children.next_node()? {
+            if is_expr_kind(self.kind(child)?) && self.span(child)?.start >= at {
+                return Ok(Some(child));
+            }
+        }
+        Ok(None)
+    }
+
+    fn expr_children(&self, node: NodeId) -> Result<Vec<NodeId>, CompilerError> {
+        self.nodes(node, is_expr_kind)
+    }
+
+    fn type_child(&self, node: NodeId) -> Result<Option<NodeId>, CompilerError> {
+        let mut children = self.children(node)?;
+        while let Some(child) = children.next_node()? {
+            if is_type_kind(self.kind(child)?) {
+                return Ok(Some(child));
+            }
+        }
+        Ok(None)
+    }
+
+    fn pat_child(&self, node: NodeId) -> Result<Option<NodeId>, CompilerError> {
+        let mut children = self.children(node)?;
+        while let Some(child) = children.next_node()? {
+            if is_pat_kind(self.kind(child)?) {
+                return Ok(Some(child));
+            }
+        }
+        Ok(None)
+    }
+
+    fn missing_expr(&mut self, span: Span) -> Result<ExprId, CompilerError> {
+        self.alloc_expr(ExprKind::Missing, span)
+    }
+    fn lower_expr_opt(
+        &mut self,
+        node: Option<NodeId>,
+        fallback: Span,
+    ) -> Result<ExprId, CompilerError> {
+        match node {
+            Some(node) => self.lower_expr(node),
+            None => self.missing_expr(fallback),
+        }
+    }
+
+    fn lower_expr(&mut self, node: NodeId) -> Result<ExprId, CompilerError> {
+        Ok(self
+            .walk(walk::Input::new(
+                self.meter,
+                walk::Role::Expr,
+                Some(node),
+                self.span(node)?,
+            )?)?
+            .expr())
+    }
+
+    fn lower_pat(&mut self, node: NodeId) -> Result<PatId, CompilerError> {
+        Ok(self
+            .walk(walk::Input::new(
+                self.meter,
+                walk::Role::Pat,
+                Some(node),
+                self.span(node)?,
+            )?)?
+            .pat())
+    }
+
+    fn string_parts(&mut self, node: NodeId) -> Result<Vec<StrPart>, CompilerError> {
+        Ok(self
+            .walk(walk::Input::new(
+                self.meter,
+                walk::Role::StringParts,
+                Some(node),
+                self.span(node)?,
+            )?)?
+            .parts())
+    }
+
+    fn multiline_string_indent(&self, node: NodeId) -> Result<Option<String>, CompilerError> {
+        let Some(close) = self.token_of(node, T::StringClose)? else {
+            return Ok(None);
+        };
+        let start = scan::line_start(self.meter, self.source, close.span.start as usize)?;
+        Ok(Some(self.meter.copy_text(
+            &self.source[start..close.span.start as usize],
+        )?))
+    }
+}
 
 fn is_expr_kind(kind: NodeKind) -> bool {
     matches!(
@@ -108,891 +395,6 @@ fn is_pat_kind(kind: NodeKind) -> bool {
     )
 }
 
-impl<'s> Lowerer<'s> {
-    // ---- small helpers ----
-
-    fn error(&mut self, code: &'static str, span: Span, message: impl Into<String>) {
-        self.diagnostics
-            .push(Diagnostic::error(code, span, message));
-    }
-
-    fn span(&self, node: NodeId) -> Span {
-        self.tree.node(node).span
-    }
-
-    /// The `///` lines written directly above an item, with the marker and one
-    /// leading space removed. A blank line or any other token between them and
-    /// the item ends the run — documentation belongs to what it sits on.
-    fn docs(&self, node: NodeId) -> String {
-        let start = self.span(node).start;
-        // Tokens are in source order, so this is a search rather than a scan.
-        // It runs once per item and the scan was the length of the file, so a
-        // file's items cost their own number squared: 16,000 of them spent 3.6
-        // seconds here against 17 milliseconds in the parser.
-        let first = self
-            .lexed
-            .tokens
-            .partition_point(|token| token.span.start < start);
-        if first >= self.lexed.tokens.len() {
-            return String::new();
-        }
-        let mut lines: Vec<&str> = Vec::new();
-        let mut index = first;
-        let mut newlines = 0;
-        while index > 0 {
-            index -= 1;
-            match self.lexed.tokens[index].kind {
-                T::Whitespace => {}
-                T::Newline => {
-                    newlines += 1;
-                    if newlines > 1 {
-                        break;
-                    }
-                }
-                T::DocComment => {
-                    newlines = 0;
-                    let text = self.lexed.tokens[index].span.text(self.source);
-                    let text = text.trim_end_matches(['\r', '\n']);
-                    let text = text.strip_prefix("///").unwrap_or(text);
-                    lines.push(text.strip_prefix(' ').unwrap_or(text));
-                }
-                _ => break,
-            }
-        }
-        lines.reverse();
-        lines.join("\n")
-    }
-
-    /// The names written in a node.
-    ///
-    /// A reserved word counts: the parser takes one where a name belongs and
-    /// reports it there, so the field or label still has the name the author
-    /// wrote and the rest of the program elaborates around it. Dropping it
-    /// here would turn one reported mistake into several unreported ones.
-    fn idents(&self, node: NodeId) -> Vec<Name> {
-        self.tree
-            .tokens(self.lexed, node)
-            .filter(|token| token.kind.is_word())
-            .map(|t| Name {
-                text: t.span.text(self.source).to_string(),
-                span: t.span,
-            })
-            .collect()
-    }
-
-    /// The name of an item, marked when there is none.
-    ///
-    /// A half-typed item is the common case while someone is typing, and
-    /// dropping it took its body with it: `fn (a: Int) { let b = zzz }`
-    /// reported only the missing name, and nothing in the body was ever
-    /// checked. A marked name is empty, which no identifier is, so the item is
-    /// registered and checked and nothing can refer to it
-    /// ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
-    fn item_name(&self, node: NodeId) -> Name {
-        self.item_declaration(node)
-            .and_then(|declaration| {
-                self.tree
-                    .tokens(self.lexed, node)
-                    .find(|token| token.span.start >= declaration.span.end && token.kind.is_word())
-            })
-            .map(|token| Name {
-                text: token.span.text(self.source).to_string(),
-                span: token.span,
-            })
-            .unwrap_or_else(|| Name {
-                text: String::new(),
-                span: Span::new(self.span(node).start, self.span(node).start),
-            })
-    }
-
-    fn first_ident(&self, node: NodeId) -> Option<Name> {
-        self.idents(node).into_iter().next()
-    }
-
-    fn member_name(&self, node: NodeId) -> Option<Name> {
-        self.tree
-            .tokens(self.lexed, node)
-            .find(|token| token.kind.is_word())
-            .map(|token| Name {
-                text: token.span.text(self.source).to_string(),
-                span: token.span,
-            })
-    }
-
-    fn has(&self, node: NodeId, kind: TokenKind) -> bool {
-        self.tree.has_token(self.lexed, node, kind)
-    }
-
-    fn item_declaration(&self, node: NodeId) -> Option<crate::syntax::token::Token> {
-        let kind = self.tree.kind(node);
-        self.tree
-            .tokens(self.lexed, node)
-            .find(|token| match kind {
-                N::StructItem => matches!(token.kind, T::Struct | T::Resource),
-                N::EnumItem => token.kind == T::Enum,
-                N::FnItem => token.kind == T::Fn,
-                N::ConstItem => token.kind == T::Let,
-                N::EffectItem => token.kind == T::Effect,
-                _ => false,
-            })
-            .copied()
-    }
-
-    fn item_has_prefix(&self, node: NodeId, kind: TokenKind) -> bool {
-        let Some(declaration) = self.item_declaration(node) else {
-            return false;
-        };
-        self.tree
-            .tokens(self.lexed, node)
-            .any(|token| token.span.end <= declaration.span.start && token.kind == kind)
-    }
-
-    /// The expression written after `marker` among this node's children.
-    ///
-    /// The value of a `let`, the body of a match arm and the subject of a
-    /// `for` are each *the expression after a token*, not "the first
-    /// expression-ish child". The difference shows only when something before
-    /// it did not parse: `let @ = f()` made the mark the value and dropped
-    /// `f()` along with everything wrong inside it, which is the absence this
-    /// design is against
-    /// ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
-    fn expr_after(&self, node: NodeId, marker: TokenKind) -> Option<NodeId> {
-        let at = self
-            .tree
-            .token_of(self.lexed, node, marker)
-            .map(|t| t.span.end);
-        self.expr_after_offset(node, at)
-    }
-
-    /// The first expression child at or after `at`, or — when there is no `at`
-    /// at all — the first one there is.
-    ///
-    /// A missing marker is a missing token, not a missing expression. `let a
-    /// zzz` has no `=`, and dropping the whole initialiser with it meant the
-    /// name in it was never resolved and the mistake in it never reported:
-    /// deleting the line produced exactly the same diagnostics. ADR-0029 says
-    /// the tree elaborates, so what survived is lowered where it stands.
-    fn expr_after_offset(&self, node: NodeId, at: Option<u32>) -> Option<NodeId> {
-        let at = at.unwrap_or(0);
-        self.tree
-            .child_nodes(node)
-            .find(|n| is_expr_kind(self.tree.kind(*n)) && self.span(*n).start >= at)
-    }
-
-    fn expr_children(&self, node: NodeId) -> Vec<NodeId> {
-        self.tree
-            .child_nodes(node)
-            .filter(|n| is_expr_kind(self.tree.kind(*n)))
-            .collect()
-    }
-
-    fn type_child(&self, node: NodeId) -> Option<NodeId> {
-        self.tree
-            .child_nodes(node)
-            .find(|n| is_type_kind(self.tree.kind(*n)))
-    }
-
-    fn pat_child(&self, node: NodeId) -> Option<NodeId> {
-        self.tree
-            .child_nodes(node)
-            .find(|n| is_pat_kind(self.tree.kind(*n)))
-    }
-
-    fn alloc_expr(&mut self, kind: ExprKind, span: Span) -> ExprId {
-        let closure = matches!(kind, ExprKind::Closure { .. });
-        self.module.exprs.push(Expr { kind, span });
-        let expr = ExprId(self.module.exprs.len() as u32 - 1);
-        if closure {
-            let id = ClosureId::new(self.closure_owner, self.next_closure);
-            self.next_closure += 1;
-            self.module.record_closure(expr, id);
-        }
-        expr
-    }
-
-    fn alloc_pat(&mut self, kind: PatKind, span: Span) -> PatId {
-        self.module.pats.push(Pat { kind, span });
-        PatId(self.module.pats.len() as u32 - 1)
-    }
-
-    fn alloc_type(&mut self, kind: TypeRefKind, span: Span) -> TypeId {
-        self.module.types.push(TypeRef { kind, span });
-        TypeId(self.module.types.len() as u32 - 1)
-    }
-
-    fn missing_expr(&mut self, span: Span) -> ExprId {
-        self.alloc_expr(ExprKind::Missing, span)
-    }
-
-    fn lower_expr_opt(&mut self, node: Option<NodeId>, fallback: Span) -> ExprId {
-        match node {
-            Some(n) => self.lower_expr(n),
-            None => self.missing_expr(fallback),
-        }
-    }
-
-    // ---- items ----
-
-    fn module(&mut self, root: NodeId) {
-        let mut next_item = 0u32;
-        let mut saw_main = false;
-        for child in self.tree.child_nodes(root).collect::<Vec<_>>() {
-            let kind = self.tree.kind(child);
-            if !matches!(
-                kind,
-                N::ImportItem
-                    | N::StructItem
-                    | N::EnumItem
-                    | N::FnItem
-                    | N::ConstItem
-                    | N::TestItem
-                    | N::EffectItem
-            ) {
-                continue;
-            }
-            let is_main = kind == N::FnItem && !saw_main && self.item_name(child).text == "main";
-            self.closure_owner = if is_main {
-                saw_main = true;
-                ItemId::Main
-            } else {
-                let owner = ItemId::Item(next_item);
-                next_item += 1;
-                owner
-            };
-            self.next_closure = 0;
-
-            match kind {
-                N::ImportItem => self.import_item(child),
-                N::StructItem => self.struct_item(child),
-                N::EnumItem => self.enum_item(child),
-                N::FnItem => self.fn_item(child),
-                N::ConstItem => self.const_item(child),
-                N::TestItem => self.test_item(child),
-                N::EffectItem => self.effect_item(child),
-                _ => unreachable!("only item nodes reach item lowering"),
-            }
-        }
-    }
-
-    fn import_item(&mut self, node: NodeId) {
-        let binding_node = self.tree.node_of(node, N::ImportBinding);
-        let binding = binding_node.and_then(|binding| {
-            let marker_end = self
-                .tree
-                .token_of(self.lexed, binding, T::As)
-                .map(|token| token.span.end)?;
-            self.tree
-                .tokens(self.lexed, binding)
-                .find(|token| token.span.start >= marker_end && token.kind.is_word())
-                .map(|token| Name {
-                    text: token.span.text(self.source).to_string(),
-                    span: token.span,
-                })
-        });
-        let declaration_end = self
-            .tree
-            .token_of(self.lexed, node, T::Import)
-            .map(|token| token.span.end)
-            .unwrap_or(self.span(node).start);
-        let path = self
-            .tree
-            .tokens(self.lexed, node)
-            .filter(|token| token.kind.is_word() && token.span.start >= declaration_end)
-            .map(|token| Name {
-                text: token.span.text(self.source).to_string(),
-                span: token.span,
-            })
-            .collect::<Vec<_>>();
-        let span = self.span(node);
-        if binding_node.is_none()
-            && let Some(last) = path.last()
-            && last.span.end == span.end
-        {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "missing-import-alias",
-                    span,
-                    format!("every import names its binding — write `as {}`", last.text),
-                )
-                .with_fixit(
-                    format!("bind this module as `{}`", last.text),
-                    vec![TextEdit {
-                        span: Span::new(last.span.end, last.span.end),
-                        replacement: format!(" as {}", last.text),
-                    }],
-                    Applicability::MachineApplicable,
-                ),
-            );
-        }
-        self.module.items.push(Item::Import(Import {
-            path,
-            binding,
-            span,
-        }));
-    }
-
-    fn generics(&self, node: NodeId) -> Vec<GenericParam> {
-        let Some(list) = self.tree.node_of(node, N::GenericParamList) else {
-            return Vec::new();
-        };
-        self.tree
-            .nodes_of(list, N::GenericParam)
-            .filter_map(|param| {
-                let mut names = self.idents(param).into_iter();
-                // A half-typed `fn a<in` reaches here with nothing named yet.
-                let name = names.next()?;
-                Some(GenericParam {
-                    name,
-                    bounds: names.collect(),
-                })
-            })
-            .collect()
-    }
-
-    fn struct_item(&mut self, node: NodeId) {
-        let is_pub = self.item_has_prefix(node, T::Pub);
-        let name = self.item_name(node);
-        let generics = self.generics(node);
-        let mut fields = Vec::new();
-        for field in self.tree.nodes_of(node, N::FieldDef).collect::<Vec<_>>() {
-            let Some(field_name) = self.first_ident(field) else {
-                continue;
-            };
-            let ty = self.lower_type_opt(self.type_child(field), self.span(field));
-            fields.push(Field {
-                name: field_name,
-                ty,
-            });
-        }
-        let span = self.span(node);
-        self.module.items.push(Item::Struct(StructDef {
-            docs: self.docs(node),
-            is_resource: self
-                .item_declaration(node)
-                .is_some_and(|token| token.kind == T::Resource),
-            is_opaque: self.item_has_prefix(node, T::Opaque),
-            name,
-            generics,
-            fields,
-            is_pub,
-            span,
-        }));
-    }
-
-    fn enum_item(&mut self, node: NodeId) {
-        let is_pub = self.item_has_prefix(node, T::Pub);
-        let name = self.item_name(node);
-        let generics = self.generics(node);
-        let mut variants = Vec::new();
-        for variant in self.tree.nodes_of(node, N::VariantDef).collect::<Vec<_>>() {
-            let Some(variant_name) = self.first_ident(variant) else {
-                continue;
-            };
-            let payload = self
-                .tree
-                .child_nodes(variant)
-                .filter(|n| is_type_kind(self.tree.kind(*n)))
-                .collect::<Vec<_>>()
-                .into_iter()
-                .map(|t| self.lower_type(t))
-                .collect();
-            variants.push(Variant {
-                name: variant_name,
-                payload,
-            });
-        }
-        let span = self.span(node);
-        self.module.items.push(Item::Enum(EnumDef {
-            docs: self.docs(node),
-            is_opaque: self.item_has_prefix(node, T::Opaque),
-            name,
-            generics,
-            variants,
-            is_pub,
-            span,
-        }));
-    }
-
-    fn fn_item(&mut self, node: NodeId) {
-        let is_pub = self.item_has_prefix(node, T::Pub);
-        let name = self.item_name(node);
-        let generics = self.generics(node);
-        let params = self
-            .tree
-            .node_of(node, N::ParamList)
-            .map(|list| self.fn_params(list))
-            .unwrap_or_default();
-        let ret_node = self.type_child(node);
-        let ret = ret_node.map(|t| self.lower_type(t));
-        let uses = self
-            .tree
-            .node_of(node, N::UsesClause)
-            .map(|clause| self.uses_clause(clause));
-        let sig_end = ret_node
-            .map(|t| self.span(t).end)
-            .or_else(|| {
-                self.tree
-                    .node_of(node, N::ParamList)
-                    .map(|p| self.span(p).end)
-            })
-            .unwrap_or(name.span.end);
-        let body = match self.tree.node_of(node, N::Block) {
-            Some(block) => self.lower_expr(block),
-            None => self.missing_expr(self.span(node)),
-        };
-        let span = self.span(node);
-        self.module.items.push(Item::Fn(FnDef {
-            site: self.closure_owner,
-            docs: self.docs(node),
-            name,
-            generics,
-            params,
-            ret,
-            uses,
-            sig_end,
-            body,
-            is_pub,
-            span,
-        }));
-    }
-
-    fn uses_clause(&mut self, node: NodeId) -> UsesClause {
-        let effects = self
-            .tree
-            .nodes_of(node, N::EffectPath)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .map(|path| EffectPath {
-                segments: self.idents(path),
-                span: self.span(path),
-            })
-            .collect();
-        UsesClause {
-            effects,
-            span: self.span(node),
-        }
-    }
-
-    fn effect_item(&mut self, node: NodeId) {
-        let is_pub = self.item_has_prefix(node, T::Pub);
-        let Some(path) = self.tree.node_of(node, N::EffectPath) else {
-            return;
-        };
-        let span = self.span(node);
-        self.module.items.push(Item::Effect(EffectDef {
-            path: self.idents(path),
-            is_pub,
-            span,
-        }));
-    }
-
-    fn fn_params(&mut self, list: NodeId) -> Vec<Param> {
-        let mut params = Vec::new();
-        for param in self.tree.nodes_of(list, N::Param).collect::<Vec<_>>() {
-            let pattern = self
-                .pat_child(param)
-                .map(|pat| self.lower_pat(pat))
-                .unwrap_or_else(|| self.alloc_pat(PatKind::Missing, self.span(param)));
-            let inout = self.has(param, T::Inout);
-            let ty = self.lower_type_opt(self.type_child(param), self.span(param));
-            let default = self
-                .expr_children(param)
-                .first()
-                .map(|&e| self.lower_expr(e));
-            params.push(Param {
-                pattern,
-                inout,
-                ty,
-                default,
-            });
-        }
-        params
-    }
-
-    fn const_item(&mut self, node: NodeId) {
-        let is_pub = self.item_has_prefix(node, T::Pub);
-        let name = self.item_name(node);
-        let ty = self.type_child(node).map(|t| self.lower_type(t));
-        let value = self.lower_expr_opt(self.expr_after(node, T::Eq), self.span(node));
-        let span = self.span(node);
-        self.module.items.push(Item::Const(ConstDef {
-            docs: self.docs(node),
-            name,
-            ty,
-            value,
-            is_pub,
-            span,
-        }));
-    }
-
-    fn test_item(&mut self, node: NodeId) {
-        let span = self.span(node);
-        let name = match self.tree.node_of(node, N::StringExpr) {
-            Some(string) => {
-                let parts = self.string_parts(string);
-                let mut name = String::new();
-                for part in parts {
-                    match part {
-                        StrPart::Text(text) => name.push_str(&text),
-                        StrPart::Hole { .. } => {
-                            self.error(
-                                "test-name-hole",
-                                self.span(string),
-                                "test names are plain strings — no `{}` holes",
-                            );
-                        }
-                    }
-                }
-                name
-            }
-            None => String::new(),
-        };
-        let body = match self.tree.node_of(node, N::Block) {
-            Some(block) => self.lower_expr(block),
-            None => self.missing_expr(span),
-        };
-        self.module
-            .items
-            .push(Item::Test(TestDef { name, body, span }));
-    }
-
-    // ---- statements ----
-
-    fn require_assign_target(&mut self, target: ExprId, compound: bool) {
-        let mut pending = vec![(target, compound)];
-        while let Some((target, compound)) = pending.pop() {
-            let expr = self.module.expr(target);
-            match &expr.kind {
-                ExprKind::Name(_) | ExprKind::Missing => {}
-                ExprKind::Field {
-                    base,
-                    optional: false,
-                    ..
-                }
-                | ExprKind::Index { base, .. } => pending.push((*base, false)),
-                ExprKind::Tuple(elems) if !compound && !elems.is_empty() => {
-                    pending.extend(elems.iter().rev().map(|&elem| (elem, false)));
-                }
-                _ => self.error(
-                    "invalid-assign-target",
-                    expr.span,
-                    "only a variable, a field path, an index, or a tuple of those can be assigned",
-                ),
-            }
-        }
-    }
-
-    // ---- expressions ----
-
-    fn lower_expr(&mut self, node: NodeId) -> ExprId {
-        self.walk(walk::Input::new(
-            walk::Role::Expr,
-            Some(node),
-            self.span(node),
-        ))
-        .expr()
-    }
-
-    /// `-` applied to an integer literal, parsed with the sign attached.
-    ///
-    /// `None` when the token is not an integer literal — a negated float or
-    /// name is an ordinary negation.
-    fn negated_int(&mut self, node: NodeId) -> Option<ExprKind> {
-        let token = self.tree.tokens(self.lexed, node).next().copied()?;
-        if token.kind != T::Int {
-            return None;
-        }
-        let digits: String = token
-            .span
-            .text(self.source)
-            .chars()
-            .filter(|c| *c != '_')
-            .collect();
-        match format!("-{digits}").parse::<i64>() {
-            Ok(n) => Some(ExprKind::Int(n)),
-            Err(_) => {
-                self.error(
-                    "int-literal-range",
-                    token.span,
-                    "integer literal does not fit in Int (64-bit signed)",
-                );
-                Some(ExprKind::Missing)
-            }
-        }
-    }
-
-    fn literal(&mut self, node: NodeId) -> ExprKind {
-        let Some(token) = self.tree.tokens(self.lexed, node).next().copied() else {
-            return ExprKind::Missing;
-        };
-        let text = token.span.text(self.source);
-        match token.kind {
-            T::Int => {
-                let digits: String = text.chars().filter(|c| *c != '_').collect();
-                match digits.parse::<i64>() {
-                    Ok(n) => ExprKind::Int(n),
-                    Err(_) => {
-                        self.error(
-                            "int-literal-range",
-                            token.span,
-                            "integer literal does not fit in Int (64-bit signed)",
-                        );
-                        ExprKind::Missing
-                    }
-                }
-            }
-            T::Float => {
-                let digits: String = text.chars().filter(|c| *c != '_').collect();
-                // A literal too large to hold rounds to infinity, and silently
-                // reading it as 0.0 — which is what the fallback used to do —
-                // is the furthest possible thing from what was written. Too
-                // small rounds to zero, which is the same mistake pointing the
-                // other way: `1e-400` was read as `0` with nothing said.
-                let underflowed = |n: f64| {
-                    n == 0.0
-                        && digits
-                            .split(['e', 'E'])
-                            .next()
-                            .is_some_and(|mantissa| mantissa.contains(|c| ('1'..='9').contains(&c)))
-                };
-                match digits.parse::<f64>() {
-                    Ok(n) if n.is_finite() && !underflowed(n) => ExprKind::Float(n),
-                    _ => {
-                        self.error(
-                            "float-literal-range",
-                            token.span,
-                            "this literal is outside what Float can hold (64-bit IEEE 754)",
-                        );
-                        ExprKind::Missing
-                    }
-                }
-            }
-            T::True => ExprKind::Bool(true),
-            T::False => ExprKind::Bool(false),
-            _ => ExprKind::Missing,
-        }
-    }
-
-    fn string_parts(&mut self, node: NodeId) -> Vec<StrPart> {
-        self.walk(walk::Input::new(
-            walk::Role::StringParts,
-            Some(node),
-            self.span(node),
-        ))
-        .parts()
-    }
-
-    fn multiline_string_indent(&self, node: NodeId) -> Option<String> {
-        let close = self.tree.token_of(self.lexed, node, T::StringClose)?;
-        let before = &self.source[..close.span.start as usize];
-        let line_start = before.rfind(['\n', '\r']).map_or(0, |index| index + 1);
-        Some(self.source[line_start..close.span.start as usize].to_string())
-    }
-
-    // ---- patterns ----
-
-    fn lower_pat(&mut self, node: NodeId) -> PatId {
-        self.walk(walk::Input::new(
-            walk::Role::Pat,
-            Some(node),
-            self.span(node),
-        ))
-        .pat()
-    }
-
-    fn finish_pat(&mut self, node: NodeId, children: Vec<PatId>) -> PatKind {
-        let span = self.span(node);
-        match self.tree.kind(node) {
-            N::PathPat => {
-                let segments = self.idents(node);
-                let args = self.tree.node_of(node, N::PatArgList).map(|list| {
-                    let has_rest = self.tree.node_of(list, N::RestPat).is_some();
-                    let mut args = Vec::new();
-                    for (arg, pat) in self.tree.nodes_of(list, N::PatArg).zip(children) {
-                        let label = if self.has(arg, T::Colon) {
-                            self.first_ident(arg)
-                        } else {
-                            None
-                        };
-                        args.push(PatArg { label, pat });
-                    }
-                    PatArgs { args, has_rest }
-                });
-                if segments.len() == 1 && segments[0].text == "_" {
-                    let refused = match args {
-                        Some(args) => {
-                            self.error("wildcard-args", span, "`_` takes no arguments");
-                            args.args.into_iter().map(|arg| arg.pat).collect()
-                        }
-                        None => Vec::new(),
-                    };
-                    PatKind::Wildcard(refused)
-                } else {
-                    PatKind::Path { segments, args }
-                }
-            }
-            N::TuplePat => PatKind::Tuple(children),
-            N::LiteralPat => self.literal_pat(node),
-            N::RangePat => match self.pattern_ints(node) {
-                None => PatKind::Missing,
-                Some(ints) => {
-                    let inclusive = self.has(node, T::DotDotEq);
-                    let lo = ints.first().copied().unwrap_or(0);
-                    let hi = ints.get(1).copied().unwrap_or(lo);
-                    let empty = if inclusive { lo > hi } else { lo >= hi };
-                    if empty {
-                        self.error("empty-range-pattern", span, "this range matches nothing");
-                    }
-                    PatKind::Range { lo, hi, inclusive }
-                }
-            },
-            N::OrPat => PatKind::Or(children),
-            _ => PatKind::Missing,
-        }
-    }
-
-    /// The signed integer literals a pattern writes, in order, or `None` if
-    /// one of them is not an `Int`.
-    ///
-    /// The sign belongs to the number: `-9223372036854775808` is an `Int` and
-    /// `9223372036854775808` is not, so parsing the digits and negating
-    /// afterwards would reject the one value only this spelling can reach. A
-    /// literal that really does not fit is reported where it is written —
-    /// reading it as 0 instead, which is what this used to do, made
-    /// `99999999999999999999..=100` silently mean `0..=100`.
-    fn pattern_ints(&mut self, node: NodeId) -> Option<Vec<i64>> {
-        let tokens: Vec<crate::syntax::token::Token> =
-            self.tree.tokens(self.lexed, node).copied().collect();
-        let mut out = Vec::new();
-        let mut negative = false;
-        let mut whole = true;
-        for token in tokens {
-            match token.kind {
-                T::Minus => negative = true,
-                T::Int => {
-                    let digits: String = token
-                        .span
-                        .text(self.source)
-                        .chars()
-                        .filter(|c| *c != '_')
-                        .collect();
-                    let text = if negative {
-                        format!("-{digits}")
-                    } else {
-                        digits
-                    };
-                    match text.parse::<i64>() {
-                        Ok(n) => out.push(n),
-                        Err(_) => {
-                            self.error(
-                                "int-literal-range",
-                                token.span,
-                                "integer literal does not fit in Int (64-bit signed)",
-                            );
-                            whole = false;
-                        }
-                    }
-                    negative = false;
-                }
-                _ => {}
-            }
-        }
-        whole.then_some(out)
-    }
-
-    fn literal_pat(&mut self, node: NodeId) -> PatKind {
-        let Some(token) = self.tree.tokens(self.lexed, node).next().copied() else {
-            return PatKind::Missing;
-        };
-        match token.kind {
-            T::Int | T::Minus => match self.pattern_ints(node).as_deref() {
-                Some([n]) => PatKind::LitInt(*n),
-                _ => PatKind::Missing,
-            },
-            T::True => PatKind::LitBool(true),
-            T::False => PatKind::LitBool(false),
-            _ => PatKind::Missing,
-        }
-    }
-
-    // ---- types ----
-
-    fn lower_type_opt(&mut self, node: Option<NodeId>, fallback: Span) -> TypeId {
-        match node {
-            Some(n) => self.lower_type(n),
-            None => self.alloc_type(TypeRefKind::Missing, fallback),
-        }
-    }
-
-    fn lower_type(&mut self, node: NodeId) -> TypeId {
-        enum Step {
-            Enter(NodeId),
-            Finish(NodeId, usize),
-        }
-
-        let mut pending = vec![Step::Enter(node)];
-        let mut values = Vec::new();
-        while let Some(step) = pending.pop() {
-            match step {
-                Step::Enter(node) => {
-                    pending.push(Step::Finish(node, values.len()));
-                    let parent = match self.tree.kind(node) {
-                        N::PathType => self.tree.node_of(node, N::TypeArgList),
-                        N::TupleType | N::FnType | N::OptionalType => Some(node),
-                        _ => None,
-                    };
-                    if let Some(parent) = parent {
-                        let mut children: Vec<_> = self
-                            .tree
-                            .child_nodes(parent)
-                            .filter(|&child| is_type_kind(self.tree.kind(child)))
-                            .collect();
-                        if self.tree.kind(node) == N::OptionalType {
-                            children.truncate(1);
-                        }
-                        pending.extend(children.into_iter().rev().map(Step::Enter));
-                    }
-                }
-                Step::Finish(node, start) => {
-                    let span = self.span(node);
-                    let mut children = values.split_off(start);
-                    let kind = match self.tree.kind(node) {
-                        N::PathType => TypeRefKind::Path {
-                            segments: self.idents(node),
-                            args: children,
-                        },
-                        N::TupleType => TypeRefKind::Tuple(children),
-                        N::OptionalType => TypeRefKind::Optional(
-                            children
-                                .pop()
-                                .unwrap_or_else(|| self.alloc_type(TypeRefKind::Missing, span)),
-                        ),
-                        N::FnType => {
-                            let ret = if self.has(node, T::Arrow) {
-                                children.pop()
-                            } else {
-                                None
-                            };
-                            let uses = self
-                                .tree
-                                .node_of(node, N::UsesClause)
-                                .map(|clause| self.uses_clause(clause));
-                            TypeRefKind::Fn {
-                                params: children,
-                                ret,
-                                uses,
-                            }
-                        }
-                        _ => TypeRefKind::Missing,
-                    };
-                    values.push(self.alloc_type(kind, span));
-                }
-            }
-        }
-        values.pop().expect("the root type was lowered")
-    }
-}
-
 fn binop(kind: TokenKind) -> Option<BinOp> {
     Some(match kind {
         T::Plus => BinOp::Add,
@@ -1013,206 +415,55 @@ fn binop(kind: TokenKind) -> Option<BinOp> {
     })
 }
 
-fn strip_first_line_ending(text: &str) -> &str {
-    text.strip_prefix("\r\n")
-        .or_else(|| text.strip_prefix(['\r', '\n']))
-        .unwrap_or(text)
-}
-
-fn strip_multiline_indent(text: &str, indent: &str, at_line_start: &mut bool) -> String {
-    let mut output = String::with_capacity(text.len());
-    let mut offset = 0;
-    while offset < text.len() {
-        let rest = &text[offset..];
-        if *at_line_start {
-            let leading = rest
-                .char_indices()
-                .take_while(|(_, c)| matches!(c, ' ' | '\t'))
-                .map(|(index, c)| index + c.len_utf8())
-                .last()
-                .unwrap_or(0);
-            let after = &rest[leading..];
-            if leading > 0 && after.starts_with(['\r', '\n']) {
-                offset += leading;
-                continue;
-            }
-            if rest.starts_with(indent) {
-                offset += indent.len();
-            }
-            *at_line_start = false;
-            if offset == text.len() {
-                break;
-            }
-        }
-
-        let rest = &text[offset..];
-        if rest.starts_with("\r\n") {
-            output.push('\n');
-            offset += 2;
-            *at_line_start = true;
-        } else if rest.starts_with(['\r', '\n']) {
-            output.push('\n');
-            offset += 1;
-            *at_line_start = true;
-        } else {
-            let c = rest.chars().next().expect("text remains");
-            output.push(c);
-            offset += c.len_utf8();
-        }
-    }
-    output
-}
-
-fn unescape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => match chars.next() {
-                Some('n') => out.push('\n'),
-                Some('t') => out.push('\t'),
-                Some('r') => out.push('\r'),
-                Some('0') => out.push('\0'),
-                Some('\\') => out.push('\\'),
-                Some('"') => out.push('"'),
-                Some('u') => {
-                    if chars.peek() == Some(&'{') {
-                        chars.next();
-                        let mut hex = String::new();
-                        while let Some(&d) = chars.peek() {
-                            if d == '}' {
-                                chars.next();
-                                break;
-                            }
-                            hex.push(d);
-                            chars.next();
-                        }
-                        // The lexer refuses an escape that names no character,
-                        // so this only runs for a program that already will not
-                        // check. Silence here is what let one vanish from the
-                        // string instead: the replacement character is what a
-                        // reader can see.
-                        out.push(
-                            u32::from_str_radix(&hex, 16)
-                                .ok()
-                                .and_then(char::from_u32)
-                                .unwrap_or(char::REPLACEMENT_CHARACTER),
-                        );
-                    }
-                }
-                Some(other) => out.push(other),
-                None => {}
-            },
-            '{' if chars.peek() == Some(&'{') => {
-                chars.next();
-                out.push('{');
-            }
-            '}' if chars.peek() == Some(&'}') => {
-                chars.next();
-                out.push('}');
-            }
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
-fn parse_format_spec(spec: &str) -> Result<FormatSpec, String> {
-    let mut out = FormatSpec::default();
-    let mut chars = spec.chars().peekable();
-
-    match chars.peek() {
-        Some('<') => {
-            out.align = Some(Align::Left);
-            chars.next();
-        }
-        Some('>') => {
-            out.align = Some(Align::Right);
-            chars.next();
-        }
-        Some('^') => {
-            out.align = Some(Align::Center);
-            chars.next();
-        }
-        _ => {}
-    }
-    if chars.peek() == Some(&'+') {
-        out.plus = true;
-        chars.next();
-    }
-    if chars.peek() == Some(&'0') {
-        out.zero = true;
-        chars.next();
-    }
-    let mut width = String::new();
-    while chars.peek().is_some_and(|c| c.is_ascii_digit()) {
-        width.push(chars.next().unwrap());
-    }
-    if !width.is_empty() {
-        let value = width
-            .parse()
-            .map_err(|_| "width is too large".to_string())?;
-        if value > MAX_FORMAT_COUNT {
-            return Err(format!("width exceeds the maximum of {MAX_FORMAT_COUNT}"));
-        }
-        out.width = Some(value);
-    } else if out.zero {
-        return Err("`0` must be followed by a width, e.g. `{n:08}`".to_string());
-    }
-    if chars.peek() == Some(&',') {
-        out.comma = true;
-        chars.next();
-    }
-    if chars.peek() == Some(&'.') {
-        chars.next();
-        let mut prec = String::new();
-        while chars.peek().is_some_and(|c| c.is_ascii_digit()) {
-            prec.push(chars.next().unwrap());
-        }
-        if prec.is_empty() {
-            return Err("`.` must be followed by a precision, e.g. `{price:.2}`".to_string());
-        }
-        let value = prec
-            .parse()
-            .map_err(|_| "precision is too large".to_string())?;
-        if value > MAX_FORMAT_COUNT {
-            return Err(format!(
-                "precision exceeds the maximum of {MAX_FORMAT_COUNT}"
-            ));
-        }
-        out.precision = Some(value);
-    }
-    out.kind = match chars.next() {
-        None => None,
-        Some('x') => Some(FmtKind::HexLower),
-        Some('X') => Some(FmtKind::HexUpper),
-        Some('b') => Some(FmtKind::Binary),
-        Some('e') => Some(FmtKind::Scientific),
-        Some('%') => Some(FmtKind::Percent),
-        Some(other) => {
-            return Err(format!(
-                "`{other}` is not part of a format spec — the grammar is \
-                 [align][sign][0][width][,][.prec][type]"
-            ));
-        }
-    };
-    if let Some(rest) = chars.next() {
-        return Err(format!("unexpected `{rest}` after the format type letter"));
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::syntax::tree::Node;
-    use crate::syntax::{lexer, parser};
     use std::collections::HashSet;
 
+    fn lower(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Lowered {
+        crate::db::phase::with_test_meter(Default::default(), source, |meter, _| {
+            lower_with_meter(source, lexed, tree, meter)
+        })
+        .0
+        .unwrap()
+    }
+
+    fn with_lowerer<T>(
+        source: &str,
+        lexed: &Lexed,
+        tree: &SyntaxTree,
+        work: impl FnOnce(&mut Lowerer<'_, '_, '_>) -> T,
+    ) -> T {
+        crate::db::phase::with_test_meter(Default::default(), source, |meter, _| {
+            let mut lowerer = Lowerer::new(source, lexed, tree, meter)?;
+            lowerer.closure_owner = ItemId::Main;
+            Ok(work(&mut lowerer))
+        })
+        .0
+        .unwrap()
+    }
+
+    fn parse_format_spec(spec: &str) -> Result<FormatSpec, String> {
+        crate::db::phase::with_test_meter(Default::default(), spec, |meter, _| {
+            text::parse_format_spec(meter, spec)
+        })
+        .0
+        .unwrap()
+    }
+
+    fn unescape(text: &str) -> String {
+        crate::db::phase::with_test_meter(Default::default(), text, |meter, _| {
+            text::unescape(meter, text)
+        })
+        .0
+        .unwrap()
+    }
+
     fn lower_ok(source: &str) -> Module {
-        let lexed = lexer::lex(source);
+        let lexed = crate::syntax::lex(source).unwrap();
         assert_eq!(lexed.diagnostics, vec![]);
-        let parsed = parser::parse(source, &lexed);
+        let parsed = crate::syntax::parse(source).unwrap();
         assert_eq!(parsed.diagnostics, vec![]);
         let lowered = lower(source, &lexed, &parsed.tree);
         assert_eq!(
@@ -1224,8 +475,8 @@ mod tests {
     }
 
     fn lower_codes(source: &str) -> Vec<&'static str> {
-        let lexed = lexer::lex(source);
-        let parsed = parser::parse(source, &lexed);
+        let lexed = crate::syntax::lex(source).unwrap();
+        let parsed = crate::syntax::parse(source).unwrap();
         lower(source, &lexed, &parsed.tree)
             .diagnostics
             .into_iter()
@@ -1238,7 +489,7 @@ mod tests {
         std::thread::spawn(|| {
             const DEPTH: usize = 20_000;
             let source = "Item";
-            let lexed = lexer::lex(source);
+            let lexed = crate::syntax::lex(source).unwrap();
             let span = lexed.tokens[0].span;
             for (leaf, branch) in [(N::PathType, N::OptionalType), (N::PathPat, N::TuplePat)] {
                 let mut nodes = vec![Node {
@@ -1257,46 +508,37 @@ mod tests {
                     nodes,
                     root: NodeId(DEPTH as u32),
                 };
-                let mut lowerer = Lowerer {
-                    source,
-                    lexed: &lexed,
-                    tree: &tree,
-                    module: Module::default(),
-                    diagnostics: Vec::new(),
-                    closure_owner: ItemId::Main,
-                    next_closure: 0,
-                    pending: Vec::new(),
-                    completed: Vec::new(),
-                };
-                if branch == N::OptionalType {
-                    let mut id = lowerer.lower_type(tree.root);
-                    for _ in 0..DEPTH {
-                        let TypeRefKind::Optional(inner) = lowerer.module.ty(id).kind else {
-                            panic!("an optional layer was lost");
-                        };
-                        id = inner;
+                with_lowerer(source, &lexed, &tree, |lowerer| {
+                    if branch == N::OptionalType {
+                        let mut id = lowerer.lower_type(tree.root).unwrap();
+                        for _ in 0..DEPTH {
+                            let TypeRefKind::Optional(inner) = lowerer.module.ty(id).kind else {
+                                panic!("an optional layer was lost");
+                            };
+                            id = inner;
+                        }
+                        assert!(matches!(
+                            &lowerer.module.ty(id).kind,
+                            TypeRefKind::Path { segments, args }
+                                if segments[0].text == "Item" && args.is_empty()
+                        ));
+                    } else {
+                        let mut id = lowerer.lower_pat(tree.root).unwrap();
+                        for _ in 0..DEPTH {
+                            let PatKind::Tuple(children) = &lowerer.module.pat(id).kind else {
+                                panic!("a tuple pattern layer was lost");
+                            };
+                            assert_eq!(children.len(), 1);
+                            id = children[0];
+                        }
+                        assert!(matches!(
+                            &lowerer.module.pat(id).kind,
+                            PatKind::Path { segments, args }
+                                if segments[0].text == "Item" && args.is_none()
+                        ));
                     }
-                    assert!(matches!(
-                        &lowerer.module.ty(id).kind,
-                        TypeRefKind::Path { segments, args }
-                            if segments[0].text == "Item" && args.is_empty()
-                    ));
-                } else {
-                    let mut id = lowerer.lower_pat(tree.root);
-                    for _ in 0..DEPTH {
-                        let PatKind::Tuple(children) = &lowerer.module.pat(id).kind else {
-                            panic!("a tuple pattern layer was lost");
-                        };
-                        assert_eq!(children.len(), 1);
-                        id = children[0];
-                    }
-                    assert!(matches!(
-                        &lowerer.module.pat(id).kind,
-                        PatKind::Path { segments, args }
-                            if segments[0].text == "Item" && args.is_none()
-                    ));
-                }
-                assert!(lowerer.diagnostics.is_empty());
+                    assert!(lowerer.diagnostics.is_empty());
+                });
             }
         })
         .join()
@@ -1306,50 +548,45 @@ mod tests {
     #[test]
     fn assignment_paths_keep_diagnostic_order_on_an_ordinary_stack() {
         std::thread::spawn(|| {
-            let lexed = lexer::lex("");
-            let tree = parser::parse("", &lexed).tree;
-            let mut lowerer = Lowerer {
-                source: "",
-                lexed: &lexed,
-                tree: &tree,
-                module: Module::default(),
-                diagnostics: Vec::new(),
-                closure_owner: ItemId::Main,
-                next_closure: 0,
-                pending: Vec::new(),
-                completed: Vec::new(),
-            };
-            let first = Span { start: 1, end: 2 };
-            let second = Span { start: 3, end: 4 };
-            let bad = lowerer.alloc_expr(ExprKind::Int(1), first);
-            let mut path = bad;
-            for _ in 0..20_000 {
-                path = lowerer.alloc_expr(
-                    ExprKind::Field {
-                        base: path,
-                        name: Name {
-                            text: "field".into(),
-                            span: first,
-                        },
-                        optional: false,
-                    },
-                    first,
+            let lexed = crate::syntax::lex("").unwrap();
+            let tree = crate::syntax::parse("").unwrap().tree.clone();
+            with_lowerer("", &lexed, &tree, |lowerer| {
+                let first = Span { start: 1, end: 2 };
+                let second = Span { start: 3, end: 4 };
+                let bad = lowerer.alloc_expr(ExprKind::Int(1), first).unwrap();
+                let mut path = bad;
+                for _ in 0..20_000 {
+                    path = lowerer
+                        .alloc_expr(
+                            ExprKind::Field {
+                                base: path,
+                                name: Name {
+                                    text: "field".into(),
+                                    span: first,
+                                },
+                                optional: false,
+                            },
+                            first,
+                        )
+                        .unwrap();
+                }
+                let other = lowerer.alloc_expr(ExprKind::Int(2), second).unwrap();
+                let tuple = lowerer
+                    .alloc_expr(ExprKind::Tuple(vec![path, other]), first)
+                    .unwrap();
+                lowerer.require_assign_target(tuple, false).unwrap();
+                assert_eq!(
+                    lowerer
+                        .diagnostics
+                        .iter()
+                        .map(|d| (d.code, d.span))
+                        .collect::<Vec<_>>(),
+                    vec![
+                        ("invalid-assign-target", first),
+                        ("invalid-assign-target", second)
+                    ]
                 );
-            }
-            let other = lowerer.alloc_expr(ExprKind::Int(2), second);
-            let tuple = lowerer.alloc_expr(ExprKind::Tuple(vec![path, other]), first);
-            lowerer.require_assign_target(tuple, false);
-            assert_eq!(
-                lowerer
-                    .diagnostics
-                    .iter()
-                    .map(|d| (d.code, d.span))
-                    .collect::<Vec<_>>(),
-                vec![
-                    ("invalid-assign-target", first),
-                    ("invalid-assign-target", second)
-                ]
-            );
+            });
         })
         .join()
         .expect("assignment validation fits the ordinary thread stack");
@@ -1384,8 +621,8 @@ mod tests {
             "opaque enum Choice {}\n",
             "pub opaque resource opaque {}\n",
         );
-        let lexed = lexer::lex(source);
-        let parsed = parser::parse(source, &lexed);
+        let lexed = crate::syntax::lex(source).unwrap();
+        let parsed = crate::syntax::parse(source).unwrap();
         assert_eq!(
             parsed
                 .diagnostics
@@ -1422,8 +659,8 @@ mod tests {
     #[test]
     fn item_keywords_recover_as_names_without_becoming_modifiers() {
         fn recovered_item(source: &str) -> Item {
-            let lexed = lexer::lex(source);
-            let parsed = parser::parse(source, &lexed);
+            let lexed = crate::syntax::lex(source).unwrap();
+            let parsed = crate::syntax::parse(source).unwrap();
             assert_eq!(
                 parsed
                     .diagnostics
@@ -1486,8 +723,8 @@ mod tests {
     #[test]
     fn item_modifiers_are_recognized_only_before_the_declaration_keyword() {
         fn recovered_item(source: &str) -> Item {
-            let lexed = lexer::lex(source);
-            let parsed = parser::parse(source, &lexed);
+            let lexed = crate::syntax::lex(source).unwrap();
+            let parsed = crate::syntax::parse(source).unwrap();
             assert_eq!(
                 parsed
                     .diagnostics
@@ -1566,8 +803,8 @@ mod tests {
         );
 
         let source = "import as.module as pub\n";
-        let lexed = lexer::lex(source);
-        let parsed = parser::parse(source, &lexed);
+        let lexed = crate::syntax::lex(source).unwrap();
+        let parsed = crate::syntax::parse(source).unwrap();
         assert_eq!(
             parsed
                 .diagnostics
@@ -1599,8 +836,8 @@ mod tests {
         let source = include_str!(
             "../tests/fixtures/embedded/templates/imports/a_bare_import_names_its_binding-01.wzi"
         );
-        let lexed = lexer::lex(source);
-        let parsed = parser::parse(source, &lexed);
+        let lexed = crate::syntax::lex(source).unwrap();
+        let parsed = crate::syntax::parse(source).unwrap();
         assert!(parsed.diagnostics.is_empty());
         let lowered = lower(source, &lexed, &parsed.tree);
         assert_eq!(lowered.diagnostics.len(), 1);
@@ -1625,8 +862,8 @@ mod tests {
         );
 
         let crlf = "import std.fs  // keep\r\n";
-        let lexed = lexer::lex(crlf);
-        let parsed = parser::parse(crlf, &lexed);
+        let lexed = crate::syntax::lex(crlf).unwrap();
+        let parsed = crate::syntax::parse(crlf).unwrap();
         let lowered = lower(crlf, &lexed, &parsed.tree);
         assert_eq!(
             crate::diagnostics::apply(crlf, &lowered.diagnostics[0].fixits[0].edits).as_deref(),
@@ -1699,7 +936,7 @@ mod tests {
         std::thread::spawn(|| {
             const DEPTH: usize = 20_000;
             let source = "0";
-            let lexed = lexer::lex(source);
+            let lexed = crate::syntax::lex(source).unwrap();
             let span = lexed.tokens[0].span;
             let mut nodes = vec![Node {
                 kind: N::LiteralExpr,
@@ -1728,35 +965,26 @@ mod tests {
                 });
             }
             let tree = SyntaxTree { nodes, root };
-            let mut lowerer = Lowerer {
-                source,
-                lexed: &lexed,
-                tree: &tree,
-                module: Module::default(),
-                diagnostics: Vec::new(),
-                closure_owner: ItemId::Main,
-                next_closure: 0,
-                pending: Vec::new(),
-                completed: Vec::new(),
-            };
-            let mut expr = lowerer.lower_expr(root);
-            assert!(lowerer.diagnostics.is_empty());
-            assert_eq!(lowerer.module.exprs.len(), 2 * DEPTH + 1);
-            for ordinal in (0..DEPTH).rev() {
-                assert_eq!(
-                    lowerer.module.closure_id(expr),
-                    ClosureId::new(ItemId::Main, ordinal as u32)
-                );
-                let ExprKind::Closure { body, .. } = lowerer.module.expr(expr).kind else {
-                    panic!("a closure")
-                };
-                let ExprKind::Block(block) = &lowerer.module.expr(body).kind else {
-                    panic!("a closure body")
-                };
-                assert!(block.stmts.is_empty());
-                expr = block.tail.expect("the nested closure or literal");
-            }
-            assert!(matches!(lowerer.module.expr(expr).kind, ExprKind::Int(0)));
+            with_lowerer(source, &lexed, &tree, |lowerer| {
+                let mut expr = lowerer.lower_expr(root).unwrap();
+                assert!(lowerer.diagnostics.is_empty());
+                assert_eq!(lowerer.module.exprs.len(), 2 * DEPTH + 1);
+                for ordinal in (0..DEPTH).rev() {
+                    assert_eq!(
+                        lowerer.module.closure_id(expr),
+                        ClosureId::new(ItemId::Main, ordinal as u32)
+                    );
+                    let ExprKind::Closure { body, .. } = lowerer.module.expr(expr).kind else {
+                        panic!("a closure")
+                    };
+                    let ExprKind::Block(block) = &lowerer.module.expr(body).kind else {
+                        panic!("a closure body")
+                    };
+                    assert!(block.stmts.is_empty());
+                    expr = block.tail.expect("the nested closure or literal");
+                }
+                assert!(matches!(lowerer.module.expr(expr).kind, ExprKind::Int(0)));
+            });
         })
         .join()
         .expect("expression lowering fits the ordinary thread stack");
@@ -1771,8 +999,8 @@ mod tests {
                 inner = format!("match 0 {{ \"{{{inner}}}\" => 0 }}");
             }
             let source = format!("fn main() {{\n    {inner}\n}}\n");
-            let lexed = lexer::lex(&source);
-            let parsed = parser::parse(&source, &lexed);
+            let lexed = crate::syntax::lex(&source).unwrap();
+            let parsed = crate::syntax::parse(&source).unwrap();
             assert!(lexed.diagnostics.is_empty());
             assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
             let lowered = lower(&source, &lexed, &parsed.tree);

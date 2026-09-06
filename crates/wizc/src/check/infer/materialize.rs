@@ -1,0 +1,501 @@
+use super::*;
+use crate::compiler_control::LOGICAL_SLOT_BYTES;
+use crate::compiler_control::allocation::prepare_box;
+use crate::compiler_control::materialize::{copy_text, reserve_vec};
+
+mod patterns;
+pub(super) use patterns::{copy_pat_args, copy_pat_kind};
+
+fn record(budget: &dyn Budget) -> CheckResult<()> {
+    budget.work(1)?;
+    budget.nodes(1)
+}
+
+pub(super) fn sequence<T, U>(
+    budget: &dyn Budget,
+    values: &[T],
+    mut copy: impl FnMut(&T) -> CheckResult<U>,
+) -> CheckResult<Vec<U>> {
+    let mut output = Vec::new();
+    reserve_vec(budget, &mut output, &mut 0, values.len())?;
+    for value in values {
+        budget.work(1)?;
+        output.push(copy(value)?);
+    }
+    budget.poll()?;
+    Ok(output)
+}
+
+pub(super) fn copy_value_def(budget: &dyn Budget, value: &ValueDef) -> CheckResult<ValueDef> {
+    record(budget)?;
+    Ok(match value {
+        ValueDef::Fns(values) => ValueDef::Fns(values.copy_in(budget)?),
+        ValueDef::Const(id) => ValueDef::Const(*id),
+        ValueDef::Builtins(values) => {
+            ValueDef::Builtins(sequence(budget, values, |value| Ok(*value))?)
+        }
+        ValueDef::Variant(id, variant) => ValueDef::Variant(*id, *variant),
+    })
+}
+
+pub(super) fn copy_function_value(
+    budget: &dyn Budget,
+    functions: &crate::check::world::FunctionSet,
+) -> CheckResult<ValueDef> {
+    record(budget)?;
+    Ok(ValueDef::Fns(functions.copy_in(budget)?))
+}
+
+pub(super) fn copy_name(budget: &dyn Budget, value: &ast::Name) -> CheckResult<ast::Name> {
+    record(budget)?;
+    Ok(ast::Name {
+        text: copy_text(budget, &value.text)?,
+        span: value.span,
+    })
+}
+
+pub(super) fn copy_arg(budget: &dyn Budget, value: &ast::Arg) -> CheckResult<ast::Arg> {
+    record(budget)?;
+    Ok(ast::Arg {
+        label: value
+            .label
+            .as_ref()
+            .map(|name| copy_name(budget, name))
+            .transpose()?,
+        value: value.value,
+        is_ref: value.is_ref,
+    })
+}
+
+pub(super) fn copy_args(budget: &dyn Budget, values: &[ast::Arg]) -> CheckResult<Vec<ast::Arg>> {
+    sequence(budget, values, |value| copy_arg(budget, value))
+}
+
+pub(super) fn without_arg(
+    budget: &dyn Budget,
+    values: Vec<ast::Arg>,
+    excluded: usize,
+) -> CheckResult<Vec<ast::Arg>> {
+    let mut output = Vec::new();
+    let count = values.len() - usize::from(excluded < values.len());
+    reserve_vec(budget, &mut output, &mut 0, count)?;
+    for (index, value) in values.into_iter().enumerate() {
+        budget.work(1)?;
+        if index != excluded {
+            output.push(value);
+        }
+    }
+    Ok(output)
+}
+
+pub(super) fn copy_tys(budget: &dyn Budget, values: &[Ty]) -> CheckResult<Vec<Ty>> {
+    sequence(budget, values, |value| value.copy_in(budget))
+}
+
+pub(super) fn instantiate_tys(
+    budget: &dyn Budget,
+    values: &[Ty],
+    args: &[Ty],
+) -> CheckResult<Vec<Ty>> {
+    sequence(budget, values, |value| value.instantiate_in(args, budget))
+}
+
+pub(super) fn copy_optional_ty(budget: &dyn Budget, value: Option<&Ty>) -> CheckResult<Option<Ty>> {
+    budget.work(1)?;
+    value.map(|value| value.copy_in(budget)).transpose()
+}
+
+pub(super) fn given_args(budget: &dyn Budget, count: usize) -> CheckResult<Vec<ArgSource>> {
+    let mut output = Vec::new();
+    reserve_vec(budget, &mut output, &mut 0, count)?;
+    for index in 0..count {
+        budget.work(1)?;
+        let index = u32::try_from(index).map_err(|_| budget.overflow_error())?;
+        output.push(ArgSource::Given(index));
+    }
+    Ok(output)
+}
+
+pub(super) fn call_targets(
+    budget: &dyn Budget,
+    found: UfcsCandidates,
+) -> CheckResult<Vec<CallTarget>> {
+    let count = found
+        .functions
+        .len()
+        .checked_add(found.builtins.len())
+        .ok_or_else(|| budget.overflow_error())?;
+    let mut output = Vec::new();
+    reserve_vec(budget, &mut output, &mut 0, count)?;
+    for target in found
+        .functions
+        .into_iter()
+        .map(CallTarget::Fn)
+        .chain(found.builtins.into_iter().map(CallTarget::Builtin))
+    {
+        budget.work(1)?;
+        output.push(target);
+    }
+    Ok(output)
+}
+
+pub(super) fn possible_targets(
+    budget: &dyn Budget,
+    probes: &[(CallTarget, ProbeOutcome)],
+) -> CheckResult<Vec<CallTarget>> {
+    let mut output = Vec::new();
+    let mut capacity = 0;
+    for (target, probe) in probes {
+        budget.work(1)?;
+        if probe.is_possible() {
+            let required = output
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+            reserve_vec(budget, &mut output, &mut capacity, required)?;
+            budget.work(1)?;
+            output.push(*target);
+        }
+    }
+    Ok(output)
+}
+
+pub(super) fn used_bindings<'a>(
+    budget: &dyn Budget,
+    probes: impl IntoIterator<Item = &'a ProbeOutcome>,
+    only_possible: bool,
+) -> CheckResult<Vec<(usize, usize)>> {
+    let mut output = Vec::new();
+    let mut capacity = 0;
+    for probe in probes {
+        budget.work(1)?;
+        if only_possible && !probe.is_possible() {
+            continue;
+        }
+        let required = output
+            .len()
+            .checked_add(probe.used.len())
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, &mut output, &mut capacity, required)?;
+        for binding in &probe.used {
+            budget.work(1)?;
+            output.push(*binding);
+        }
+    }
+    let count = u64::try_from(output.len()).map_err(|_| budget.overflow_error())?;
+    budget.work(
+        count
+            .checked_mul(2)
+            .ok_or_else(|| budget.overflow_error())?,
+    )?;
+    budget.sort(
+        count,
+        count
+            .checked_mul(16)
+            .ok_or_else(|| budget.overflow_error())?,
+    )?;
+    output.sort_unstable();
+    let mut retained = 0;
+    for index in 0..output.len() {
+        budget.work(1)?;
+        let value = output[index];
+        let duplicate = if retained == 0 {
+            false
+        } else {
+            budget.work(2)?;
+            output[retained - 1] == value
+        };
+        if !duplicate {
+            budget.work(1)?;
+            output[retained] = value;
+            retained += 1;
+        }
+    }
+    output.truncate(retained);
+    budget.poll()?;
+    Ok(output)
+}
+
+pub(super) fn copy_arms(
+    budget: &dyn Budget,
+    values: &[ast::MatchArm],
+) -> CheckResult<Vec<ast::MatchArm>> {
+    sequence(budget, values, |value| {
+        record(budget)?;
+        Ok(ast::MatchArm {
+            pat: value.pat,
+            guard: value.guard,
+            body: value.body,
+        })
+    })
+}
+
+pub(super) fn copy_stmt(budget: &dyn Budget, value: &ast::Stmt) -> CheckResult<ast::Stmt> {
+    record(budget)?;
+    let kind = match &value.kind {
+        ast::StmtKind::Let {
+            mutable,
+            target,
+            ty,
+            value,
+        } => ast::StmtKind::Let {
+            mutable: *mutable,
+            target: *target,
+            ty: *ty,
+            value: *value,
+        },
+        ast::StmtKind::Assign { target, op, value } => ast::StmtKind::Assign {
+            target: *target,
+            op: *op,
+            value: *value,
+        },
+        ast::StmtKind::Expr(expr) => ast::StmtKind::Expr(*expr),
+        ast::StmtKind::Loop(kind) => ast::StmtKind::Loop(match kind {
+            ast::LoopKind::Iter {
+                inout,
+                pat,
+                iterable,
+                body,
+            } => ast::LoopKind::Iter {
+                inout: *inout,
+                pat: *pat,
+                iterable: *iterable,
+                body: *body,
+            },
+            ast::LoopKind::While { condition, body } => ast::LoopKind::While {
+                condition: *condition,
+                body: *body,
+            },
+            ast::LoopKind::Infinite { body } => ast::LoopKind::Infinite { body: *body },
+        }),
+        ast::StmtKind::Assert { cond, message } => ast::StmtKind::Assert {
+            cond: *cond,
+            message: *message,
+        },
+    };
+    Ok(ast::Stmt {
+        kind,
+        span: value.span,
+    })
+}
+
+pub(super) fn copy_expr_kind(budget: &dyn Budget, value: &ExprKind) -> CheckResult<ExprKind> {
+    record(budget)?;
+    Ok(match value {
+        ExprKind::Missing => ExprKind::Missing,
+        ExprKind::Hole => ExprKind::Hole,
+        ExprKind::Break => ExprKind::Break,
+        ExprKind::Continue => ExprKind::Continue,
+        ExprKind::Return(value) => ExprKind::Return(*value),
+        ExprKind::Int(value) => ExprKind::Int(*value),
+        ExprKind::Float(value) => ExprKind::Float(*value),
+        ExprKind::Bool(value) => ExprKind::Bool(*value),
+        ExprKind::Name(value) => ExprKind::Name(copy_text(budget, value)?),
+        ExprKind::Str(parts) => ExprKind::Str(sequence(budget, parts, |part| {
+            record(budget)?;
+            Ok(match part {
+                StrPart::Text(value) => StrPart::Text(copy_text(budget, value)?),
+                StrPart::Hole {
+                    expr,
+                    source_text,
+                    format,
+                } => {
+                    if format.is_some() {
+                        record(budget)?;
+                    }
+                    StrPart::Hole {
+                        expr: *expr,
+                        source_text: copy_text(budget, source_text)?,
+                        format: *format,
+                    }
+                }
+            })
+        })?),
+        ExprKind::Field {
+            base,
+            name,
+            optional,
+        } => ExprKind::Field {
+            base: *base,
+            name: copy_name(budget, name)?,
+            optional: *optional,
+        },
+        ExprKind::MethodCall {
+            base,
+            name,
+            type_args,
+            args,
+            optional,
+            access_span,
+            open_paren_span,
+        } => ExprKind::MethodCall {
+            base: *base,
+            name: copy_name(budget, name)?,
+            type_args: sequence(budget, type_args, |value| Ok(*value))?,
+            args: copy_args(budget, args)?,
+            optional: *optional,
+            access_span: *access_span,
+            open_paren_span: *open_paren_span,
+        },
+        ExprKind::Call {
+            callee,
+            type_args,
+            args,
+        } => ExprKind::Call {
+            callee: *callee,
+            type_args: sequence(budget, type_args, |value| Ok(*value))?,
+            args: copy_args(budget, args)?,
+        },
+        ExprKind::Index { base, index } => ExprKind::Index {
+            base: *base,
+            index: *index,
+        },
+        ExprKind::Range {
+            start,
+            end,
+            inclusive,
+        } => ExprKind::Range {
+            start: *start,
+            end: *end,
+            inclusive: *inclusive,
+        },
+        ExprKind::Unary { op, operand } => ExprKind::Unary {
+            op: *op,
+            operand: *operand,
+        },
+        ExprKind::Binary { op, lhs, rhs } => ExprKind::Binary {
+            op: *op,
+            lhs: *lhs,
+            rhs: *rhs,
+        },
+        ExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => ExprKind::If {
+            cond: *cond,
+            then_branch: *then_branch,
+            else_branch: *else_branch,
+        },
+        ExprKind::Match { scrutinee, arms } => ExprKind::Match {
+            scrutinee: *scrutinee,
+            arms: copy_arms(budget, arms)?,
+        },
+        ExprKind::Block(block) => ExprKind::Block(ast::Block {
+            stmts: sequence(budget, &block.stmts, |value| copy_stmt(budget, value))?,
+            tail: block.tail,
+        }),
+        ExprKind::Closure { params, ret, body } => ExprKind::Closure {
+            params: sequence(budget, params, |value| {
+                record(budget)?;
+                Ok(ast::ClosureParam {
+                    pattern: value.pattern,
+                    ty: value.ty,
+                })
+            })?,
+            ret: *ret,
+            body: *body,
+        },
+        ExprKind::Try(value) => ExprKind::Try(*value),
+        ExprKind::Spawn(value) => ExprKind::Spawn(*value),
+        ExprKind::Scope {
+            body,
+            deterministic,
+        } => ExprKind::Scope {
+            body: *body,
+            deterministic: *deterministic,
+        },
+        ExprKind::List(values) => ExprKind::List(sequence(budget, values, |value| Ok(*value))?),
+        ExprKind::MapLit(values) => ExprKind::MapLit(sequence(budget, values, |value| Ok(*value))?),
+        ExprKind::Tuple(values) => ExprKind::Tuple(sequence(budget, values, |value| Ok(*value))?),
+    })
+}
+
+fn boxed(budget: &dyn Budget, value: Ty) -> CheckResult<Box<Ty>> {
+    budget.storage(LOGICAL_SLOT_BYTES)?;
+    Ok(prepare_box(budget)?.write(value))
+}
+
+pub(super) fn scalar_type(budget: &dyn Budget, value: Ty) -> CheckResult<Ty> {
+    budget.work(1)?;
+    if !matches!(
+        value,
+        Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Never | Ty::Error
+    ) {
+        return Err(budget.stop_error(CompilerError::Invalidated));
+    }
+    budget.nodes(1)?;
+    Ok(value)
+}
+
+pub(super) fn list_of(budget: &dyn Budget, value: Ty) -> CheckResult<Ty> {
+    record(budget)?;
+    Ok(Ty::List(boxed(budget, value)?))
+}
+
+pub(super) fn map_of(budget: &dyn Budget, key: Ty, value: Ty) -> CheckResult<Ty> {
+    record(budget)?;
+    Ok(Ty::Map(boxed(budget, key)?, boxed(budget, value)?))
+}
+
+pub(super) fn task_of(budget: &dyn Budget, value: Ty) -> CheckResult<Ty> {
+    record(budget)?;
+    Ok(Ty::Task(boxed(budget, value)?))
+}
+
+pub(super) fn function_type(budget: &dyn Budget, params: Vec<Ty>, ret: Ty) -> CheckResult<Ty> {
+    record(budget)?;
+    Ok(Ty::Fn(params, boxed(budget, ret)?))
+}
+
+pub(super) fn tuple_type(budget: &dyn Budget, values: Vec<Ty>) -> CheckResult<Ty> {
+    record(budget)?;
+    Ok(Ty::Tuple(values))
+}
+
+pub(super) fn struct_type(budget: &dyn Budget, id: StructId, args: Vec<Ty>) -> CheckResult<Ty> {
+    record(budget)?;
+    Ok(Ty::Struct(id, args))
+}
+
+pub(super) fn enum_type(budget: &dyn Budget, id: EnumId, args: Vec<Ty>) -> CheckResult<Ty> {
+    record(budget)?;
+    Ok(Ty::Enum(id, args))
+}
+
+pub(super) fn option_of(budget: &dyn Budget, id: EnumId, value: Ty) -> CheckResult<Ty> {
+    record(budget)?;
+    let mut args = Vec::new();
+    reserve_vec(budget, &mut args, &mut 0, 1)?;
+    budget.work(1)?;
+    args.push(value);
+    Ok(Ty::Enum(id, args))
+}
+
+pub(super) fn result_of(budget: &dyn Budget, id: EnumId, ok: Ty, err: Ty) -> CheckResult<Ty> {
+    record(budget)?;
+    let mut args = Vec::new();
+    reserve_vec(budget, &mut args, &mut 0, 2)?;
+    budget.work(2)?;
+    args.push(ok);
+    args.push(err);
+    Ok(Ty::Enum(id, args))
+}
+
+pub(super) fn variant_value_type(
+    budget: &dyn Budget,
+    world: &World,
+    id: EnumId,
+    variant: u32,
+    args: &[Ty],
+) -> CheckResult<Ty> {
+    budget.work(1)?;
+    let info = world.enum_info(id);
+    let result = enum_type(budget, id, copy_tys(budget, args)?)?;
+    let payload = instantiate_tys(budget, &info.variants[variant as usize].1, args)?;
+    if payload.is_empty() {
+        Ok(result)
+    } else {
+        function_type(budget, payload, result)
+    }
+}

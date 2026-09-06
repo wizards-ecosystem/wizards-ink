@@ -1,0 +1,250 @@
+use super::*;
+use crate::compiler_control::materialize::text_eq;
+
+impl Checker<'_> {
+    pub(super) fn resolve_name(&mut self, name: &str) -> CheckResult<Resolved> {
+        if let Some(local) = self.resolve_local_name(name)? {
+            return Ok(local);
+        }
+        self.resolve_nonlocal_name(name)
+    }
+
+    pub(super) fn resolve_field_base_name(
+        &mut self,
+        name: &str,
+        member: &str,
+    ) -> CheckResult<Resolved> {
+        if let Some(local) = self.resolve_local_name(name)? {
+            return Ok(local);
+        }
+        self.budget.lookup(name.len() as u64)?;
+        self.budget.lookup(member.len() as u64)?;
+        if let Some(def) = self
+            .world
+            .field_type_qualifier_for_member(self.module_id, name, member)
+        {
+            return Ok(match def {
+                TypeDef::Enum(id) => Resolved::EnumType(id),
+                TypeDef::Struct(id) => Resolved::StructType(id),
+            });
+        }
+        self.resolve_nonlocal_name(name)
+    }
+
+    fn resolve_local_name(&mut self, name: &str) -> CheckResult<Option<Resolved>> {
+        Ok(self
+            .lookup_local(name)?
+            .map(|(res, ty, _, _, _)| Resolved::Value(res, ty)))
+    }
+
+    fn resolve_nonlocal_name(&mut self, name: &str) -> CheckResult<Resolved> {
+        let world = self.world;
+        let module = world.module(self.module_id);
+        self.budget.lookup(name.len() as u64)?;
+        if let Some(def) = module.values.get(name) {
+            return self.value_def_to_resolved(materialize::copy_value_def(self.budget, def)?);
+        }
+        self.budget.lookup(name.len() as u64)?;
+        if let Some(&id) = module.imports.get(name) {
+            return Ok(Resolved::Module(id));
+        }
+        self.budget.lookup(name.len() as u64)?;
+        if let Some(&marked) = module.marked_imports.get(name) {
+            return Ok(Resolved::MarkedImport(marked));
+        }
+        let variants = world.bare_variants(self.module_id, name);
+        if !variants.is_empty() {
+            self.budget.lookup(name.len() as u64)?;
+            return Ok(match module.types.get(name).copied() {
+                Some(TypeDef::Struct(id)) => Resolved::StructVariants(id, variants),
+                _ => Resolved::BareVariants(variants),
+            });
+        }
+        self.budget.lookup(name.len() as u64)?;
+        if let Some(def) = world.prelude_values.get(name) {
+            self.budget.lookup(name.len() as u64)?;
+            if world.prelude_fns.contains_key(name)
+                && !matches!(def, ValueDef::Builtins(set) if set.is_empty())
+            {
+                return Ok(Resolved::AmbiguousBuiltin);
+            }
+            return self.value_def_to_resolved(materialize::copy_value_def(self.budget, def)?);
+        }
+        self.budget.lookup(name.len() as u64)?;
+        if let Some(set) = world.prelude_fns.get(name) {
+            let value = materialize::copy_function_value(self.budget, set)?;
+            return self.value_def_to_resolved(value);
+        }
+        self.budget.lookup(name.len() as u64)?;
+        if let Some(def) = module.types.get(name) {
+            return Ok(match *def {
+                TypeDef::Enum(id) => Resolved::EnumType(id),
+                TypeDef::Struct(id) => Resolved::StructType(id),
+            });
+        }
+        self.budget.lookup(name.len() as u64)?;
+        Ok(world
+            .prelude_enum(name)
+            .map_or(Resolved::Unknown, Resolved::EnumType))
+    }
+
+    pub(super) fn resolve_call_name(&mut self, name: &str) -> CheckResult<Resolved> {
+        let bounds = self.obligations.len();
+        let resolved = self.resolve_name(name)?;
+        self.obligations
+            .discard_lookup_bounds(bounds, self.budget)?;
+        Ok(resolved)
+    }
+
+    pub(super) fn value_def_to_resolved(&mut self, def: ValueDef) -> CheckResult<Resolved> {
+        self.budget.work(1)?;
+        let world = self.world;
+        Ok(match def {
+            ValueDef::Fns(set) if set.len() != 1 => Resolved::AmbiguousBuiltin,
+            ValueDef::Fns(set) => {
+                let id = set[0];
+                let info = world.fn_info(id);
+                let args = self.instantiate(&info.bounds, &info.name)?;
+                let params = materialize::sequence(self.budget, &info.params, |param| {
+                    self.instantiate_ty(&param.ty, &args)
+                })?;
+                let ret = self.instantiate_ty(&info.ret, &args)?;
+                Resolved::Value(NameRes::Fn(id), self.function_type(params, ret)?)
+            }
+            ValueDef::Const(id) => {
+                let ty = match self.const_tys.get(id.0 as usize) {
+                    Some(ty) => self.copy_ty(ty)?,
+                    None => materialize::scalar_type(self.budget, Ty::Error)?,
+                };
+                Resolved::Value(NameRes::Const(id), ty)
+            }
+            ValueDef::Builtins(set) => {
+                if set.len() == 1 {
+                    let sig = world.builtin(set[0]);
+                    let bounds = self.builtin_bounds(set[0])?;
+                    let args = self.instantiate(&bounds, sig.name)?;
+                    let params = materialize::sequence(self.budget, &sig.params, |param| {
+                        self.instantiate_ty(param, &args)
+                    })?;
+                    let ret = self.instantiate_ty(&sig.ret, &args)?;
+                    Resolved::Value(NameRes::Builtin(set[0]), self.function_type(params, ret)?)
+                } else {
+                    Resolved::AmbiguousBuiltin
+                }
+            }
+            ValueDef::Variant(enm, index) => {
+                let info = world.enum_info(enm);
+                let args = self.instantiate(&info.bounds, &info.name)?;
+                let ty = materialize::variant_value_type(self.budget, world, enm, index, &args)?;
+                Resolved::Value(NameRes::Variant(enm, index), ty)
+            }
+        })
+    }
+
+    pub(super) fn shares_name_with_prelude(&self, name: &str) -> CheckResult<bool> {
+        self.budget.lookup(name.len() as u64)?;
+        if self.world.prelude_fns.contains_key(name) {
+            return Ok(true);
+        }
+        self.budget.lookup(name.len() as u64)?;
+        Ok(
+            matches!(self.world.prelude_values.get(name), Some(ValueDef::Builtins(set)) if !set.is_empty()),
+        )
+    }
+
+    pub(super) fn labelled_first<'args>(
+        &self,
+        name: &str,
+        args: &'args [ast::Arg],
+    ) -> CheckResult<Result<Option<&'args ast::Arg>, ()>> {
+        self.budget.lookup(name.len() as u64)?;
+        let own = self
+            .world
+            .module(self.module_id)
+            .values
+            .get(name)
+            .map_or(&[][..], ValueDef::fns);
+        let mut ids = materialize::sequence(self.budget, own, |id| {
+            self.budget.work(1)?;
+            self.budget.nodes(1)?;
+            Ok(*id)
+        })?;
+        let mut ids_capacity =
+            crate::compiler_control::logical_capacity_growth(0, ids.len() as u64)
+                .ok_or_else(|| self.budget.overflow_error())?;
+        self.budget.lookup(name.len() as u64)?;
+        if let Some(prelude) = self.world.prelude_fns.get(name) {
+            let required = ids
+                .len()
+                .checked_add(prelude.len())
+                .ok_or_else(|| self.budget.overflow_error())?;
+            reserve_vec(self.budget, &mut ids, &mut ids_capacity, required)?;
+            for id in prelude {
+                self.budget.work(1)?;
+                self.budget.nodes(1)?;
+                ids.push(*id);
+            }
+        }
+        let mut firsts = Vec::new();
+        let mut capacity = 0;
+        for id in ids {
+            self.budget.work(1)?;
+            if let Some(label) = self
+                .world
+                .fn_info(id)
+                .params
+                .first()
+                .and_then(|param| param.label.as_deref())
+            {
+                let required = firsts
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| self.budget.overflow_error())?;
+                reserve_vec(self.budget, &mut firsts, &mut capacity, required)?;
+                firsts.push(label);
+            }
+        }
+        let mut named = Vec::new();
+        let mut named_capacity = 0;
+        let mut seen: Vec<&str> = Vec::new();
+        let mut seen_capacity = 0;
+        for arg in args {
+            self.budget.work(1)?;
+            let Some(label) = &arg.label else {
+                continue;
+            };
+            let mut found = false;
+            for first in &firsts {
+                if text_eq(self.budget, first, &label.text)? {
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                continue;
+            }
+            let mut duplicate = false;
+            for previous in &seen {
+                if text_eq(self.budget, previous, &label.text)? {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if !duplicate {
+                let required = seen
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| self.budget.overflow_error())?;
+                reserve_vec(self.budget, &mut seen, &mut seen_capacity, required)?;
+                reserve_vec(self.budget, &mut named, &mut named_capacity, required)?;
+                seen.push(&label.text);
+                named.push(arg);
+            }
+        }
+        Ok(match named.as_slice() {
+            [] => Ok(None),
+            [one] => Ok(Some(*one)),
+            _ => Err(()),
+        })
+    }
+}

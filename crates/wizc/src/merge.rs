@@ -13,13 +13,16 @@
 //! neither branch approved.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
+use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
-use crate::syntax::lexer::{self, Lexed};
-use crate::syntax::parser;
+use crate::syntax::lexer::Lexed;
+use crate::syntax::parser::Parsed;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::{NodeId, SyntaxTree};
+use crate::{RootDatabase, SourceFile};
 
 /// One function's clause, found by the name it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,48 +43,75 @@ pub enum Outcome {
 }
 
 /// Merges two versions of one file.
-pub fn merge(base: &str, ours: &str, theirs: &str) -> Outcome {
-    if ours == theirs {
-        return Outcome::Merged(ours.to_string());
+pub fn merge(base: &str, ours: &str, theirs: &str) -> Result<Outcome, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let db = RootDatabase::default();
+    let result = merge_with_request(&request, &db, base, ours, theirs)?;
+    request.try_publish()?;
+    Ok(result)
+}
+
+fn merge_with_request(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+) -> Result<Outcome, CompilerError> {
+    for source in [base, ours, theirs] {
+        request.admit_source("<merge>", source)?;
     }
-    let (base_lexed, base_tree) = analyze(base);
-    let (ours_lexed, ours_tree) = analyze(ours);
-    let (theirs_lexed, theirs_tree) = analyze(theirs);
+    if ours == theirs {
+        return Ok(Outcome::Merged(request.control().copy_text(ours)?));
+    }
+    let (base_lexed, base_parsed) = analyze(request, db, base)?;
+    let (ours_lexed, ours_parsed) = analyze(request, db, ours)?;
+    let (theirs_lexed, theirs_parsed) = analyze(request, db, theirs)?;
     if !base_lexed.diagnostics.is_empty()
         || !ours_lexed.diagnostics.is_empty()
         || !theirs_lexed.diagnostics.is_empty()
     {
-        return Outcome::Conflict("a side does not lex");
+        return Ok(Outcome::Conflict("a side does not lex"));
     }
 
-    let base_clauses = clauses(base, &base_lexed, &base_tree);
-    let ours_clauses = clauses(ours, &ours_lexed, &ours_tree);
-    let theirs_clauses = clauses(theirs, &theirs_lexed, &theirs_tree);
+    let base_clauses = clauses(base, &base_lexed, &base_parsed.tree);
+    let ours_clauses = clauses(ours, &ours_lexed, &ours_parsed.tree);
+    let theirs_clauses = clauses(theirs, &theirs_lexed, &theirs_parsed.tree);
     if ours_clauses.is_empty() != theirs_clauses.is_empty() {
-        return Outcome::Conflict("a clause here is not one this driver can rewrite");
+        return Ok(Outcome::Conflict(
+            "a clause here is not one this driver can rewrite",
+        ));
     }
 
     // Everything but the clauses has to be identical, token for token.
     if skeleton(ours, &ours_clauses) != skeleton(theirs, &theirs_clauses) {
-        return Outcome::Conflict("the two sides changed more than effect clauses");
+        return Ok(Outcome::Conflict(
+            "the two sides changed more than effect clauses",
+        ));
     }
     if ours_clauses.len() != theirs_clauses.len() {
-        return Outcome::Conflict("the two sides declare different functions");
+        return Ok(Outcome::Conflict(
+            "the two sides declare different functions",
+        ));
     }
 
     // Rebuild ours, replacing each clause with the set merge. Back to front, so
     // earlier spans stay valid.
-    let mut merged = ours.to_string();
+    let mut merged = request.control().copy_text(ours)?;
     for (mine, yours) in ours_clauses.iter().zip(&theirs_clauses).rev() {
         if mine.name != yours.name || mine.public != yours.public {
-            return Outcome::Conflict("the two sides declare different functions");
+            return Ok(Outcome::Conflict(
+                "the two sides declare different functions",
+            ));
         }
         let Some(original) = unique_clause(&base_clauses, &mine.name) else {
-            return Outcome::Conflict("the base does not declare the same functions");
+            return Ok(Outcome::Conflict(
+                "the base does not declare the same functions",
+            ));
         };
         let effects = match merge_effects(original, mine, yours) {
             Ok(effects) => effects,
-            Err(why) => return Outcome::Conflict(why),
+            Err(why) => return Ok(Outcome::Conflict(why)),
         };
         let replacement = if effects.is_empty() {
             String::new()
@@ -96,7 +126,7 @@ pub fn merge(base: &str, ours: &str, theirs: &str) -> Outcome {
             &replacement,
         );
     }
-    Outcome::Merged(merged)
+    Ok(Outcome::Merged(merged))
 }
 
 fn unique_clause<'a>(clauses: &'a [Clause], name: &str) -> Option<&'a Clause> {
@@ -131,10 +161,17 @@ fn merge_effects(
     Ok(merged)
 }
 
-fn analyze(source: &str) -> (Lexed, SyntaxTree) {
-    let lexed = lexer::lex(source);
-    let parsed = parser::parse(source, &lexed);
-    (lexed, parsed.tree)
+fn analyze(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    source: &str,
+) -> Result<(Arc<Lexed>, Arc<Parsed>), CompilerError> {
+    let file = SourceFile::new(
+        db,
+        request.control().copy_text("<merge>")?,
+        request.control().copy_text(source)?,
+    );
+    Ok((request.lex(db, file)?, request.parse(db, file)?))
 }
 
 /// Every function's clause, in source order. A function with no clause still
@@ -266,14 +303,14 @@ mod tests {
     use super::*;
 
     fn merged(base: &str, ours: &str, theirs: &str) -> String {
-        match merge(base, ours, theirs) {
+        match merge(base, ours, theirs).unwrap() {
             Outcome::Merged(text) => text,
             Outcome::Conflict(why) => panic!("expected a merge, got a conflict: {why}"),
         }
     }
 
     fn conflicted(base: &str, ours: &str, theirs: &str) -> &'static str {
-        match merge(base, ours, theirs) {
+        match merge(base, ours, theirs).unwrap() {
             Outcome::Merged(text) => panic!("expected a conflict, got:\n{text}"),
             Outcome::Conflict(why) => why,
         }

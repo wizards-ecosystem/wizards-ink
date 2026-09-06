@@ -13,6 +13,87 @@ fn idempotent(source: &str) -> String {
 }
 
 #[test]
+fn input_and_output_share_the_source_byte_limit() {
+    let source = "fn main(){}";
+    let expected = "fn main() {}\n";
+    let total = (source.len() + expected.len()) as u64;
+    let request = |operation_source_bytes| {
+        CompilerRequest::new(
+            crate::compiler_control::CompilerLimits {
+                operation_source_bytes,
+                ..crate::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        )
+    };
+    let exact = request(total);
+    assert_eq!(
+        format_with_request(&exact, &RootDatabase::default(), source).unwrap(),
+        expected
+    );
+    exact.try_publish().unwrap();
+    let short = request(total - 1);
+    assert!(matches!(
+        format_with_request(&short, &RootDatabase::default(), source),
+        Err(FormatError::Compiler(CompilerError::BudgetExceeded { .. }))
+    ));
+    assert!(matches!(
+        short.try_publish(),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+}
+
+#[test]
+fn shared_formatting_keeps_distinct_file_identities_for_identical_bytes() {
+    let source = "fn main(){}";
+    let expected = "fn main() {}\n";
+    let per_file = (source.len() + expected.len()) as u64;
+    let request = |operation_source_bytes| {
+        CompilerRequest::new(
+            crate::compiler_control::CompilerLimits {
+                operation_source_bytes,
+                ..crate::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        )
+    };
+    let db = RootDatabase::default();
+    let exact = request(2 * per_file);
+    assert_eq!(
+        format_file_with_request(&exact, &db, "first.wzi", source).unwrap(),
+        expected
+    );
+    assert_eq!(exact.control().usage().operation_source_bytes, per_file);
+    assert_eq!(
+        format_file_with_request(&exact, &db, "first.wzi", expected).unwrap(),
+        expected
+    );
+    assert_eq!(exact.control().usage().operation_source_bytes, per_file);
+    assert_eq!(
+        format_file_with_request(&exact, &db, "second.wzi", source).unwrap(),
+        expected
+    );
+    assert_eq!(exact.control().usage().operation_source_bytes, 2 * per_file);
+    exact.try_publish().unwrap();
+
+    let short = request(2 * per_file - 1);
+    assert_eq!(
+        format_file_with_request(&short, &db, "first.wzi", source).unwrap(),
+        expected
+    );
+    assert!(matches!(
+        format_file_with_request(&short, &db, "second.wzi", source),
+        Err(FormatError::Compiler(CompilerError::BudgetExceeded { .. }))
+    ));
+    assert!(matches!(
+        short.try_publish(),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+}
+
+#[test]
 fn legal_nesting_formats_on_an_ordinary_stack() {
     std::thread::spawn(|| {
         let sources = [

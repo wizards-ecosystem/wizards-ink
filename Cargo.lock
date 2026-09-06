@@ -1157,6 +1157,7 @@ dependencies = [
  "clap",
  "getrandom",
  "same-file",
+ "serde",
  "serde_json",
  "wizc",
  "wizrt",

@@ -1,0 +1,570 @@
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
+
+use super::copy::{BeforeImage, Key};
+use super::materialize::{Controlled, Materializer, Measure, Reservation};
+#[cfg(test)]
+use super::materialize::{Ordinary, ordinary};
+use super::retire::Retirement;
+use super::undo::{Field, Included, MapEntry, Popped, Restore, Truncate};
+use super::{Journal, JournalStorage, MapStorage, Undo};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
+
+struct Edit<'a, M> {
+    policy: &'a M,
+    undo: &'a mut u64,
+    target: &'a mut u64,
+}
+
+impl<T: 'static> Journal<T> {
+    fn prepare_undo<R: Restore<T> + 'static, M: Materializer>(
+        &mut self,
+        edit: &mut Edit<'_, M>,
+    ) -> Result<Option<M::Box<R>>, M::Error> {
+        if !self.active() {
+            return Ok(None);
+        }
+        edit.policy.record()?;
+        edit.policy.grow(&mut self.undo, edit.undo, 1)?;
+        edit.policy.prepare_box().map(Some)
+    }
+
+    fn update_with<U: 'static, F: Fn(&mut T) -> &mut U + 'static, M: Measure<U>>(
+        &mut self,
+        at: F,
+        update: impl FnOnce(&mut U) -> Result<(), M::Error>,
+        copy: impl FnOnce(&U) -> Result<U, M::Error>,
+        mut edit: Edit<'_, M>,
+    ) -> Result<(), M::Error> {
+        edit.policy.work(1)?;
+        let reservation = self.prepare_undo::<Field<F, U>, _>(&mut edit)?;
+        let value = at(&mut self.value);
+        if let Some(reservation) = reservation {
+            let old = copy(value)?;
+            let commit = edit.policy.retirement(&old)?;
+            let index = self.undo.len();
+            self.undo.push(Undo {
+                restore: reservation.write(Field { at, old }),
+                commit: edit.policy.debt(commit),
+                rollback: None,
+            });
+            update(value)?;
+            let rollback = edit.policy.retirement(value)?;
+            self.undo[index].rollback = edit.policy.debt(rollback);
+            Ok(())
+        } else {
+            update(value)
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::check) fn update<U: Clone + 'static>(
+        &mut self,
+        at: impl Fn(&mut T) -> &mut U + 'static,
+        update: impl FnOnce(&mut U),
+    ) {
+        ordinary(self.update_with(
+            at,
+            |value| {
+                update(value);
+                Ok(())
+            },
+            |value| Ok(value.clone()),
+            Edit {
+                policy: &Ordinary,
+                undo: &mut 0,
+                target: &mut 0,
+            },
+        ));
+    }
+
+    pub(in crate::check) fn update_in<U: BeforeImage + Retirement + 'static>(
+        &mut self,
+        at: impl Fn(&mut T) -> &mut U + 'static,
+        update: impl FnOnce(&mut U) -> Result<(), CompilerError>,
+        budget: &dyn Budget,
+        storage: &mut JournalStorage,
+    ) -> Result<(), CompilerError> {
+        self.update_with(
+            at,
+            update,
+            |value| value.copy_in(budget),
+            Edit {
+                policy: &Controlled(budget),
+                undo: &mut storage.undo,
+                target: &mut 0,
+            },
+        )
+    }
+
+    fn append_with<U: 'static, F: Fn(&mut T) -> &mut Vec<U> + 'static, M: Materializer>(
+        &mut self,
+        at: F,
+        count: usize,
+        introduced: u64,
+        append: impl FnOnce(&mut Vec<U>),
+        mut edit: Edit<'_, M>,
+    ) -> Result<(), M::Error> {
+        edit.policy.work(count)?;
+        let reservation = self.prepare_undo::<Truncate<F>, _>(&mut edit)?;
+        let target = at(&mut self.value);
+        edit.policy.grow(target, edit.target, count)?;
+        let length = target.len();
+        if let Some(reservation) = reservation {
+            let rollback = edit.policy.add(1, introduced)?;
+            self.undo.push(Undo {
+                restore: reservation.write(Truncate { at, length }),
+                commit: edit.policy.debt(1),
+                rollback: edit.policy.debt(rollback),
+            });
+        }
+        append(target);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(in crate::check) fn push<U: 'static>(
+        &mut self,
+        at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
+        value: U,
+    ) {
+        ordinary(self.append_with(
+            at,
+            1,
+            0,
+            |target| target.push(value),
+            Edit {
+                policy: &Ordinary,
+                undo: &mut 0,
+                target: &mut 0,
+            },
+        ));
+    }
+
+    pub(in crate::check) fn push_in<U: Retirement + 'static>(
+        &mut self,
+        at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
+        value: U,
+        budget: &dyn Budget,
+        storage: &mut JournalStorage,
+        capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        let introduced = if self.active() {
+            value.retirement_work_in(budget)?
+        } else {
+            0
+        };
+        self.append_with(
+            at,
+            1,
+            introduced,
+            |target| target.push(value),
+            Edit {
+                policy: &Controlled(budget),
+                undo: &mut storage.undo,
+                target: capacity,
+            },
+        )
+    }
+
+    #[cfg(test)]
+    pub(in crate::check) fn extend<U: 'static>(
+        &mut self,
+        at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
+        values: impl IntoIterator<Item = U>,
+    ) {
+        ordinary(self.append_with(
+            at,
+            0,
+            0,
+            |target| target.extend(values),
+            Edit {
+                policy: &Ordinary,
+                undo: &mut 0,
+                target: &mut 0,
+            },
+        ));
+    }
+
+    pub(in crate::check) fn extend_in<U: Retirement + 'static>(
+        &mut self,
+        at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
+        values: Vec<U>,
+        budget: &dyn Budget,
+        storage: &mut JournalStorage,
+        capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        let mut introduced = 0;
+        if self.active() {
+            for value in &values {
+                introduced =
+                    super::retire::add(budget, introduced, value.retirement_work_in(budget)?)?;
+            }
+        }
+        budget.work(1)?;
+        self.append_with(
+            at,
+            values.len(),
+            introduced,
+            |target| target.extend(values),
+            Edit {
+                policy: &Controlled(budget),
+                undo: &mut storage.undo,
+                target: capacity,
+            },
+        )
+    }
+
+    fn pop_with<U: 'static, F: Fn(&mut T) -> &mut Vec<U> + 'static, M: Measure<U>>(
+        &mut self,
+        at: F,
+        copy: impl FnOnce(&U) -> Result<U, M::Error>,
+        mut edit: Edit<'_, M>,
+    ) -> Result<Option<U>, M::Error> {
+        edit.policy.work(1)?;
+        if at(&mut self.value).is_empty() {
+            return Ok(None);
+        }
+        let reservation = self.prepare_undo::<Popped<F, U>, _>(&mut edit)?;
+        let target = at(&mut self.value);
+        if let Some(reservation) = reservation {
+            let old = copy(target.last().expect("nonempty journal target"))?;
+            let commit = edit.policy.retirement(&old)?;
+            self.undo.push(Undo {
+                restore: reservation.write(Popped { at, old }),
+                commit: edit.policy.debt(commit),
+                rollback: edit.policy.debt(0),
+            });
+        }
+        Ok(target.pop())
+    }
+
+    #[cfg(test)]
+    pub(in crate::check) fn pop<U: Clone + 'static>(
+        &mut self,
+        at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
+    ) -> Option<U> {
+        ordinary(self.pop_with(
+            at,
+            |value| Ok(value.clone()),
+            Edit {
+                policy: &Ordinary,
+                undo: &mut 0,
+                target: &mut 0,
+            },
+        ))
+    }
+
+    pub(in crate::check) fn pop_in<U: BeforeImage + Retirement + 'static>(
+        &mut self,
+        at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
+        budget: &dyn Budget,
+        storage: &mut JournalStorage,
+    ) -> Result<Option<U>, CompilerError> {
+        self.pop_with(
+            at,
+            |value| value.copy_in(budget),
+            Edit {
+                policy: &Controlled(budget),
+                undo: &mut storage.undo,
+                target: &mut 0,
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn insert_with<K: Eq + Hash + 'static, V: 'static, F, M>(
+        &mut self,
+        at: F,
+        key: K,
+        value: V,
+        copy_key: impl FnOnce(&K) -> Result<K, M::Error>,
+        key_bytes: u64,
+        map_storage: &MapStorage,
+        mut edit: Edit<'_, M>,
+    ) -> Result<(), M::Error>
+    where
+        F: Fn(&mut T) -> &mut HashMap<K, V> + 'static,
+        M: Materializer + Measure<K> + Measure<V>,
+    {
+        edit.policy.lookup(key_bytes)?;
+        let exists = at(&mut self.value).contains_key(&key);
+        if !exists {
+            edit.policy.record()?;
+        }
+        let reservation = self.prepare_undo::<MapEntry<F, K, V>, _>(&mut edit)?;
+        let target = at(&mut self.value);
+        edit.policy.map_insert(target, map_storage, !exists)?;
+        if let Some(reservation) = reservation {
+            let inserted_key = copy_key(&key)?;
+            let key_work = edit.policy.retirement(&key)?;
+            let inserted_key_work = edit.policy.retirement(&inserted_key)?;
+            let introduced = edit.policy.retirement(&value)?;
+            edit.policy.lookup(key_bytes)?;
+            let old_work = match target.get(&key) {
+                Some(old) => edit.policy.retirement(old)?,
+                None => 0,
+            };
+            let commit = edit.policy.add(2, edit.policy.add(key_work, old_work)?)?;
+            let lookup = edit.policy.add(1, key_bytes)?;
+            let mut rollback = edit.policy.add(
+                2,
+                edit.policy
+                    .add(lookup, edit.policy.add(key_work, introduced)?)?,
+            )?;
+            if exists {
+                edit.policy.dispose(inserted_key_work)?;
+            } else {
+                rollback = edit
+                    .policy
+                    .add(rollback, edit.policy.add(1, inserted_key_work)?)?;
+            }
+            edit.policy.lookup(key_bytes)?;
+            let mut restore = reservation.write(MapEntry {
+                at,
+                key,
+                old: None,
+                credit: None,
+            });
+            restore.old = target.insert(inserted_key, value);
+            self.undo.push(Undo {
+                restore,
+                commit: edit.policy.debt(commit),
+                rollback: edit.policy.debt(rollback),
+            });
+        } else {
+            if exists {
+                let incoming_key = edit.policy.retirement(&key)?;
+                edit.policy.lookup(key_bytes)?;
+                let old = target.get(&key).expect("existing journal map entry");
+                let old = edit.policy.retirement(old)?;
+                edit.policy.dispose(edit.policy.add(incoming_key, old)?)?;
+            }
+            edit.policy.lookup(key_bytes)?;
+            target.insert(key, value);
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(in crate::check) fn insert<K: Eq + Hash + Clone + 'static, V: 'static>(
+        &mut self,
+        at: impl Fn(&mut T) -> &mut HashMap<K, V> + 'static,
+        key: K,
+        value: V,
+    ) {
+        ordinary(self.insert_with(
+            at,
+            key,
+            value,
+            |key| Ok(key.clone()),
+            0,
+            &MapStorage::default(),
+            Edit {
+                policy: &Ordinary,
+                undo: &mut 0,
+                target: &mut 0,
+            },
+        ));
+    }
+
+    pub(in crate::check) fn insert_in<K: Key + Retirement + 'static, V: Retirement + 'static>(
+        &mut self,
+        at: impl Fn(&mut T) -> &mut HashMap<K, V> + 'static,
+        key: K,
+        value: V,
+        budget: &dyn Budget,
+        storage: &mut JournalStorage,
+        map_storage: &MapStorage,
+    ) -> Result<(), CompilerError> {
+        let bytes = key.bytes();
+        self.insert_with(
+            at,
+            key,
+            value,
+            |key| key.copy_in(budget),
+            bytes,
+            map_storage,
+            Edit {
+                policy: &Controlled(budget),
+                undo: &mut storage.undo,
+                target: &mut 0,
+            },
+        )
+    }
+
+    fn remove_with<K: Eq + Hash + 'static, V: 'static, F, M>(
+        &mut self,
+        at: F,
+        key: K,
+        key_bytes: u64,
+        map_storage: &MapStorage,
+        mut edit: Edit<'_, M>,
+    ) -> Result<(), M::Error>
+    where
+        F: Fn(&mut T) -> &mut HashMap<K, V> + 'static,
+        M: Materializer + Measure<K> + Measure<V>,
+    {
+        edit.policy.lookup(key_bytes)?;
+        if !at(&mut self.value).contains_key(&key) {
+            edit.policy.dispose(edit.policy.retirement(&key)?)?;
+            return Ok(());
+        }
+        let reservation = self.prepare_undo::<MapEntry<F, K, V>, _>(&mut edit)?;
+        let target = at(&mut self.value);
+        let credit = edit
+            .policy
+            .map_remove(target, map_storage, reservation.is_some())?;
+        let key_work = edit.policy.retirement(&key)?;
+        edit.policy.lookup(key_bytes)?;
+        let (resident, old) = target
+            .get_key_value(&key)
+            .expect("existing journal map entry");
+        let resident_work = edit.policy.retirement(resident)?;
+        let old_work = edit.policy.retirement(old)?;
+        let immediate = edit.policy.add(1, resident_work)?;
+        if let Some(reservation) = reservation {
+            // The operational MapStorage remains alive throughout selected settlement.
+            let credit_work = if credit.is_some() { 4 } else { 1 };
+            let commit = edit.policy.add(
+                credit_work,
+                edit.policy.add(1, edit.policy.add(key_work, old_work)?)?,
+            )?;
+            let rollback = edit.policy.add(
+                credit_work,
+                edit.policy.add(1, edit.policy.add(1, key_bytes)?)?,
+            )?;
+            edit.policy.dispose(immediate)?;
+            edit.policy.lookup(key_bytes)?;
+            let mut restore = reservation.write(MapEntry {
+                at,
+                key,
+                old: None,
+                credit,
+            });
+            restore.old = target.remove(&restore.key);
+            self.undo.push(Undo {
+                restore,
+                commit: edit.policy.debt(commit),
+                rollback: edit.policy.debt(rollback),
+            });
+        } else {
+            edit.policy.dispose(
+                edit.policy
+                    .add(immediate, edit.policy.add(key_work, old_work)?)?,
+            )?;
+            edit.policy.lookup(key_bytes)?;
+            target.remove(&key);
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(in crate::check) fn remove<K: Eq + Hash + Clone + 'static, V: 'static>(
+        &mut self,
+        at: impl Fn(&mut T) -> &mut HashMap<K, V> + 'static,
+        key: K,
+    ) {
+        ordinary(self.remove_with(
+            at,
+            key,
+            0,
+            &MapStorage::default(),
+            Edit {
+                policy: &Ordinary,
+                undo: &mut 0,
+                target: &mut 0,
+            },
+        ));
+    }
+
+    pub(in crate::check) fn remove_in<K: Key + Retirement + 'static, V: Retirement + 'static>(
+        &mut self,
+        at: impl Fn(&mut T) -> &mut HashMap<K, V> + 'static,
+        key: K,
+        budget: &dyn Budget,
+        storage: &mut JournalStorage,
+        map_storage: &MapStorage,
+    ) -> Result<(), CompilerError> {
+        let bytes = key.bytes();
+        self.remove_with(
+            at,
+            key,
+            bytes,
+            map_storage,
+            Edit {
+                policy: &Controlled(budget),
+                undo: &mut storage.undo,
+                target: &mut 0,
+            },
+        )
+    }
+
+    fn include_with<K: Eq + Hash + 'static, F, M: Measure<K>>(
+        &mut self,
+        at: F,
+        key: K,
+        copy_key: impl FnOnce(&K) -> Result<K, M::Error>,
+        key_bytes: u64,
+        mut edit: Edit<'_, M>,
+    ) -> Result<(), M::Error>
+    where
+        F: Fn(&mut T) -> &mut HashSet<K> + 'static,
+    {
+        edit.policy.lookup(key_bytes)?;
+        if at(&mut self.value).contains(&key) {
+            edit.policy.dispose(edit.policy.retirement(&key)?)?;
+            return Ok(());
+        }
+        edit.policy.record()?;
+        let reservation = self.prepare_undo::<Included<F, K>, _>(&mut edit)?;
+        let target = at(&mut self.value);
+        edit.policy.set(target, edit.target, 1)?;
+        if let Some(reservation) = reservation {
+            let inserted_key = copy_key(&key)?;
+            let commit = edit.policy.retirement(&key)?;
+            let inserted = edit.policy.retirement(&inserted_key)?;
+            let lookup = edit.policy.add(1, key_bytes)?;
+            let rollback = edit.policy.add(
+                1,
+                edit.policy
+                    .add(lookup, edit.policy.add(commit, inserted)?)?,
+            )?;
+            let restore = reservation.write(Included { at, key });
+            edit.policy.lookup(key_bytes)?;
+            target.insert(inserted_key);
+            self.undo.push(Undo {
+                restore,
+                commit: edit.policy.debt(commit),
+                rollback: edit.policy.debt(rollback),
+            });
+        } else {
+            edit.policy.lookup(key_bytes)?;
+            target.insert(key);
+        }
+        Ok(())
+    }
+
+    pub(in crate::check) fn include_in<K: Key + Retirement + 'static>(
+        &mut self,
+        at: impl Fn(&mut T) -> &mut HashSet<K> + 'static,
+        value: K,
+        budget: &dyn Budget,
+        storage: &mut JournalStorage,
+        capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        let bytes = value.bytes();
+        self.include_with(
+            at,
+            value,
+            |key| key.copy_in(budget),
+            bytes,
+            Edit {
+                policy: &Controlled(budget),
+                undo: &mut storage.undo,
+                target: capacity,
+            },
+        )
+    }
+}

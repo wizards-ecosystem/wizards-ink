@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+use wizc::compiler_control::CompilerError;
 use wizc::interp::ModuleUnit;
 use wizc::project::{self, ModuleData};
 
@@ -44,7 +45,7 @@ fn a_scaffolded_project_checks_runs_and_tests() {
         modules.iter().any(|m| m.is_prelude()),
         "a program is assembled with the prelude"
     );
-    let checked = project::check_modules(&modules, entry);
+    let checked = project::check_modules(&modules, entry).unwrap();
     assert!(!checked.has_errors());
 
     let units = units(&modules);
@@ -73,7 +74,7 @@ fn a_single_file_program_is_assembled_the_same_way() {
     let root = scaffold("single");
     let modules = project::load_program(&root.join("src/main.wzi")).expect("a program");
     assert!(modules.iter().any(|m| m.is_prelude()));
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors());
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -153,7 +154,7 @@ fn two_files_cannot_be_the_same_module() {
         )
         .expect("write");
     }
-    let Err(error) = project::load_project(&root) else {
+    let Err(CompilerError::Load(error)) = project::load_project(&root) else {
         panic!("two modules named `foo` were both loaded");
     };
     assert_eq!(error.code, "duplicate-module");
@@ -184,7 +185,8 @@ fn loading_one_test_file_cannot_hide_a_duplicate_project_module() {
     )
     .expect("test entry");
 
-    let Err(error) = project::load_program(&root.join("tests/main_test.wzi")) else {
+    let Err(CompilerError::Load(error)) = project::load_program(&root.join("tests/main_test.wzi"))
+    else {
         panic!("the import was allowed to choose one duplicate module")
     };
     assert_eq!(error.code, "duplicate-module");
@@ -210,7 +212,7 @@ fn loading_the_duplicate_test_module_itself_is_still_ambiguous() {
     )
     .expect("test module");
 
-    let Err(error) = project::load_program(&root.join("tests/foo.wzi")) else {
+    let Err(CompilerError::Load(error)) = project::load_program(&root.join("tests/foo.wzi")) else {
         panic!("the test entry silently shadowed the source module")
     };
     assert_eq!(error.code, "duplicate-module");
@@ -229,7 +231,7 @@ fn a_project_source_path_that_is_not_a_directory_is_a_load_error() {
     std::fs::create_dir_all(&root).expect("project root");
     std::fs::write(root.join("src"), "not a directory").expect("source path");
 
-    let Err(error) = project::load_project(&root) else {
+    let Err(CompilerError::Load(error)) = project::load_project(&root) else {
         panic!("the invalid source path was treated as an absent directory")
     };
     assert_eq!(error.code, "cannot-read");
@@ -258,7 +260,7 @@ fn a_non_unicode_module_filename_is_a_load_error() {
     )
     .expect("this filesystem accepts a non-UTF-8 filename");
 
-    let Err(error) = project::load_project(&root) else {
+    let Err(CompilerError::Load(error)) = project::load_project(&root) else {
         panic!("the lossy filename became a module identity")
     };
     assert_eq!(error.code, "invalid-module-path");
@@ -285,7 +287,7 @@ fn imported_variants_stay_qualified_in_expressions_and_patterns() {
     .expect("main");
 
     let (modules, entry) = project::load_project(&root).expect("project");
-    let checked = project::check_modules(&modules, entry);
+    let checked = project::check_modules(&modules, entry).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
     wizc::vm::run_main(
         &checked,
@@ -302,7 +304,7 @@ fn imported_variants_stay_qualified_in_expressions_and_patterns() {
     )
     .expect("unqualified main");
     let (modules, entry) = project::load_project(&root).expect("project");
-    let checked = project::check_modules(&modules, entry);
+    let checked = project::check_modules(&modules, entry).unwrap();
     assert!(checked.module_tables().iter().any(|table| {
         table
             .diagnostics
@@ -316,7 +318,7 @@ fn imported_variants_stay_qualified_in_expressions_and_patterns() {
     )
     .expect("lowercase main");
     let (modules, entry) = project::load_project(&root).expect("project");
-    let checked = project::check_modules(&modules, entry);
+    let checked = project::check_modules(&modules, entry).unwrap();
     assert!(checked.module_tables().iter().any(|table| {
         table.diagnostics.iter().any(|diagnostic| {
             diagnostic.code == "variant-case" && diagnostic.message.contains("domain.Color.Red")

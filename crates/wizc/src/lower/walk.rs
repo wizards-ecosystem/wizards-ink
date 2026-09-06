@@ -24,8 +24,14 @@ pub(super) struct Input {
 }
 
 impl Input {
-    pub(super) fn new(role: Role, node: Option<NodeId>, span: Span) -> Self {
-        Self { role, node, span }
+    pub(super) fn new(
+        meter: &PhaseMeter<'_>,
+        role: Role,
+        node: Option<NodeId>,
+        span: Span,
+    ) -> Result<Self, CompilerError> {
+        meter.nodes(1)?;
+        Ok(Self { role, node, span })
     }
 }
 
@@ -56,21 +62,18 @@ impl Built {
         };
         value
     }
-
     pub(super) fn pat(self) -> PatId {
         let Self::Pat(value) = self else {
             unreachable!("a pattern result")
         };
         value
     }
-
     pub(super) fn ty(self) -> TypeId {
         let Self::Type(value) = self else {
             unreachable!("a type result")
         };
         value
     }
-
     pub(super) fn parts(self) -> Vec<StrPart> {
         let Self::Parts(value) = self else {
             unreachable!("string parts")
@@ -79,283 +82,382 @@ impl Built {
     }
 }
 
-impl Lowerer<'_> {
-    pub(super) fn walk(&mut self, input: Input) -> Built {
+impl Lowerer<'_, '_, '_> {
+    pub(super) fn walk(&mut self, input: Input) -> Result<Built, CompilerError> {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("lower.walk");
         let boundary = self.pending.len();
         let results = self.completed.len();
-        self.pending.push(Step::Enter(input));
+        self.meter.nodes(1)?;
+        push(
+            self.meter,
+            &mut self.pending,
+            &mut self.capacity.pending,
+            Step::Enter(input),
+        )?;
         while self.pending.len() > boundary {
+            self.meter.work(1)?;
             match self.pending.pop().expect("a lowering continuation") {
-                Step::Enter(input) => self.enter(input),
+                Step::Enter(input) => self.enter(input)?,
                 Step::Finish(input, start) => {
-                    let children = self.completed.split_off(start);
-                    let value = self.finish(input, children);
-                    self.completed.push(value);
+                    let children = build::split(self.meter, &mut self.completed, start)?;
+                    let value = self.finish(input, children)?;
+                    push(
+                        self.meter,
+                        &mut self.completed,
+                        &mut self.capacity.completed,
+                        value,
+                    )?;
                 }
             }
         }
         debug_assert_eq!(self.completed.len(), results + 1);
-        self.completed.pop().expect("the lowered root")
+        Ok(self.completed.pop().expect("the lowered root"))
     }
 
-    fn enter(&mut self, input: Input) {
+    fn enter(&mut self, input: Input) -> Result<(), CompilerError> {
         let Some(node) = input.node else {
+            self.meter.nodes(1)?;
             let value = match input.role {
-                Role::Expr => Built::Expr(self.missing_expr(input.span)),
-                Role::Pat => Built::Pat(self.alloc_pat(PatKind::Missing, input.span)),
-                Role::Type => Built::Type(self.alloc_type(TypeRefKind::Missing, input.span)),
+                Role::Expr => Built::Expr(self.missing_expr(input.span)?),
+                Role::Pat => Built::Pat(self.alloc_pat(PatKind::Missing, input.span)?),
+                Role::Type => Built::Type(self.alloc_type(TypeRefKind::Missing, input.span)?),
                 Role::Args => Built::Args(Vec::new()),
                 Role::ClosureParams => Built::Params(Vec::new()),
                 _ => unreachable!("only optional children may be absent"),
             };
-            self.completed.push(value);
-            return;
+            return push(
+                self.meter,
+                &mut self.completed,
+                &mut self.capacity.completed,
+                value,
+            );
         };
         if matches!(input.role, Role::Type) {
-            let ty = self.lower_type(node);
-            self.completed.push(Built::Type(ty));
-            return;
+            let ty = self.lower_type(node)?;
+            self.meter.nodes(1)?;
+            return push(
+                self.meter,
+                &mut self.completed,
+                &mut self.capacity.completed,
+                Built::Type(ty),
+            );
         }
         if matches!(input.role, Role::Expr)
-            && self.tree.kind(node) == N::UnaryExpr
-            && !self.has(node, T::Bang)
-            && let Some(child) = self.expr_children(node).first().copied()
-            && self.tree.kind(child) == N::LiteralExpr
-            && let Some(kind) = self.negated_int(child)
+            && self.kind(node)? == N::UnaryExpr
+            && !self.has(node, T::Bang)?
+            && let Some(child) = self.expr_children(node)?.first().copied()
+            && self.kind(child)? == N::LiteralExpr
+            && let Some(kind) = self.negated_int(child)?
         {
-            let expr = self.alloc_expr(kind, self.span(node));
-            self.completed.push(Built::Expr(expr));
-            return;
+            let expr = self.alloc_expr(kind, self.span(node)?)?;
+            self.meter.nodes(1)?;
+            return push(
+                self.meter,
+                &mut self.completed,
+                &mut self.capacity.completed,
+                Built::Expr(expr),
+            );
         }
-        let children = self.dependencies(input, node);
-        self.pending.push(Step::Finish(input, self.completed.len()));
-        self.pending
-            .extend(children.into_iter().rev().map(Step::Enter));
+        let children = self.dependencies(input, node)?;
+        self.meter.nodes(1)?;
+        push(
+            self.meter,
+            &mut self.pending,
+            &mut self.capacity.pending,
+            Step::Finish(input, self.completed.len()),
+        )?;
+        for child in children.into_iter().rev() {
+            self.meter.work(1)?;
+            self.meter.nodes(1)?;
+            push(
+                self.meter,
+                &mut self.pending,
+                &mut self.capacity.pending,
+                Step::Enter(child),
+            )?;
+        }
+        Ok(())
     }
 
-    fn dependencies(&self, input: Input, node: NodeId) -> Vec<Input> {
-        let span = self.span(node);
-        let required = |role, node| Input::new(role, node, span);
-        let expr = |node| required(Role::Expr, node);
+    fn dependency(
+        &self,
+        children: &mut Vec<Input>,
+        capacity: &mut u64,
+        role: Role,
+        node: Option<NodeId>,
+        span: Span,
+    ) -> Result<(), CompilerError> {
+        let input = Input::new(self.meter, role, node, span)?;
+        push(self.meter, children, capacity, input)
+    }
+
+    fn dependencies(&self, input: Input, node: NodeId) -> Result<Vec<Input>, CompilerError> {
+        let span = self.span(node)?;
+        let mut children = Vec::new();
+        let mut capacity = 0;
+        macro_rules! add {
+            ($role:expr, $node:expr) => {
+                self.dependency(&mut children, &mut capacity, $role, $node, span)?
+            };
+        }
         match input.role {
-            Role::Expr => self.expr_dependencies(node),
-            Role::Pat => match self.tree.kind(node) {
-                N::PathPat => self
-                    .tree
-                    .node_of(node, N::PatArgList)
-                    .into_iter()
-                    .flat_map(|list| self.tree.nodes_of(list, N::PatArg))
-                    .map(|arg| Input::new(Role::Pat, self.pat_child(arg), self.span(arg)))
-                    .collect(),
-                N::TuplePat | N::OrPat => self
-                    .tree
-                    .child_nodes(node)
-                    .filter(|&child| is_pat_kind(self.tree.kind(child)))
-                    .map(|child| required(Role::Pat, Some(child)))
-                    .collect(),
-                N::LiteralPat => self
-                    .tree
-                    .node_of(node, N::StringExpr)
-                    .into_iter()
-                    .map(|string| required(Role::StringParts, Some(string)))
-                    .collect(),
-                _ => Vec::new(),
+            Role::Expr => return self.expr_dependencies(node),
+            Role::Pat => match self.kind(node)? {
+                N::PathPat => {
+                    if let Some(list) = self.node_of(node, N::PatArgList)? {
+                        for arg in self.nodes(list, |kind| kind == N::PatArg)? {
+                            self.meter.work(1)?;
+                            self.dependency(
+                                &mut children,
+                                &mut capacity,
+                                Role::Pat,
+                                self.pat_child(arg)?,
+                                self.span(arg)?,
+                            )?;
+                        }
+                    }
+                }
+                N::TuplePat | N::OrPat => {
+                    for pat in self.nodes(node, is_pat_kind)? {
+                        self.meter.work(1)?;
+                        add!(Role::Pat, Some(pat));
+                    }
+                }
+                N::LiteralPat => {
+                    if let Some(string) = self.node_of(node, N::StringExpr)? {
+                        add!(Role::StringParts, Some(string));
+                    }
+                }
+                _ => {}
             },
             Role::Block => {
-                let children: Vec<_> = self.tree.child_nodes(node).collect();
-                children
-                    .iter()
-                    .enumerate()
-                    .map(|(index, &child)| {
-                        let cut_short = children
-                            .get(index + 1)
-                            .is_some_and(|&next| self.tree.kind(next) == N::ErrorTree);
-                        Input::new(Role::Stmt { cut_short }, Some(child), self.span(child))
-                    })
-                    .collect()
+                let nodes = self.nodes(node, |_| true)?;
+                for (index, &child) in nodes.iter().enumerate() {
+                    self.meter.work(1)?;
+                    let cut_short = match nodes.get(index + 1) {
+                        Some(&next) => self.kind(next)? == N::ErrorTree,
+                        None => false,
+                    };
+                    self.dependency(
+                        &mut children,
+                        &mut capacity,
+                        Role::Stmt { cut_short },
+                        Some(child),
+                        self.span(child)?,
+                    )?;
+                }
             }
-            Role::Stmt { .. } => self.stmt_dependencies(node),
-            Role::Args => self
-                .tree
-                .nodes_of(node, N::Arg)
-                .map(|arg| required(Role::Arg, Some(arg)))
-                .collect(),
+            Role::Stmt { .. } => return self.stmt_dependencies(node),
+            Role::Args => {
+                for arg in self.nodes(node, |kind| kind == N::Arg)? {
+                    self.meter.work(1)?;
+                    add!(Role::Arg, Some(arg));
+                }
+            }
             Role::Arg => {
-                let target = self.tree.node_of(node, N::RefExpr).unwrap_or(node);
-                vec![Input::new(
+                let target = self.node_of(node, N::RefExpr)?.unwrap_or(node);
+                self.dependency(
+                    &mut children,
+                    &mut capacity,
                     Role::Expr,
-                    self.expr_children(target).first().copied(),
-                    self.span(target),
-                )]
+                    self.expr_children(target)?.first().copied(),
+                    self.span(target)?,
+                )?;
             }
-            Role::ClosureParams => self
-                .tree
-                .nodes_of(node, N::Param)
-                .map(|param| required(Role::ClosureParam, Some(param)))
-                .collect(),
+            Role::ClosureParams => {
+                for param in self.nodes(node, |kind| kind == N::Param)? {
+                    self.meter.work(1)?;
+                    add!(Role::ClosureParam, Some(param));
+                }
+            }
             Role::ClosureParam => {
-                let mut children = vec![required(Role::Pat, self.pat_child(node))];
-                if let Some(ty) = self.type_child(node) {
-                    children.push(required(Role::Type, Some(ty)));
+                add!(Role::Pat, self.pat_child(node)?);
+                if let Some(ty) = self.type_child(node)? {
+                    add!(Role::Type, Some(ty));
                 }
-                children
             }
-            Role::StringParts => self
-                .tree
-                .nodes_of(node, N::StringHole)
-                .map(|hole| required(Role::StringHole, Some(hole)))
-                .collect(),
-            Role::StringHole => vec![expr(self.expr_children(node).first().copied())],
-            Role::MatchArm => {
-                let mut children = vec![required(Role::Pat, self.pat_child(node))];
-                if let Some(guard) = self
-                    .tree
-                    .node_of(node, N::MatchGuard)
-                    .and_then(|guard| self.expr_children(guard).first().copied())
-                {
-                    children.push(expr(Some(guard)));
+            Role::StringParts => {
+                for hole in self.nodes(node, |kind| kind == N::StringHole)? {
+                    self.meter.work(1)?;
+                    add!(Role::StringHole, Some(hole));
                 }
-                children.push(expr(self.expr_after(node, T::FatArrow)));
-                children
+            }
+            Role::StringHole => {
+                add!(Role::Expr, self.expr_children(node)?.first().copied());
+            }
+            Role::MatchArm => {
+                add!(Role::Pat, self.pat_child(node)?);
+                if let Some(guard) = self.node_of(node, N::MatchGuard)?
+                    && let Some(expr) = self.expr_children(guard)?.first().copied()
+                {
+                    add!(Role::Expr, Some(expr));
+                }
+                add!(Role::Expr, self.expr_after(node, T::FatArrow)?);
             }
             Role::Type => unreachable!("type lowering has its own iterative arena walk"),
         }
+        Ok(children)
     }
 
-    fn expr_dependencies(&self, node: NodeId) -> Vec<Input> {
-        let span = self.span(node);
-        let required = |role, node| Input::new(role, node, span);
-        let expr = |node| required(Role::Expr, node);
-        let expressions = self.expr_children(node);
-        match self.tree.kind(node) {
-            N::StringExpr => vec![required(Role::StringParts, Some(node))],
+    fn expr_dependencies(&self, node: NodeId) -> Result<Vec<Input>, CompilerError> {
+        let span = self.span(node)?;
+        let expressions = self.expr_children(node)?;
+        let mut children = Vec::new();
+        let mut capacity = 0;
+        macro_rules! add {
+            ($role:expr, $node:expr) => {
+                self.dependency(&mut children, &mut capacity, $role, $node, span)?
+            };
+        }
+        match self.kind(node)? {
+            N::StringExpr => {
+                add!(Role::StringParts, Some(node));
+            }
             N::ParenExpr
             | N::UnaryExpr
             | N::FieldExpr
             | N::TryExpr
             | N::SpawnExpr
-            | N::ScopeExpr => vec![expr(expressions.first().copied())],
-            N::TupleExpr | N::ListExpr => expressions
-                .into_iter()
-                .map(|node| expr(Some(node)))
-                .collect(),
-            N::MapExpr => self
-                .tree
-                .nodes_of(node, N::MapEntry)
-                .flat_map(|entry| {
-                    let nodes = self.expr_children(entry);
-                    [
-                        Input::new(Role::Expr, nodes.first().copied(), self.span(entry)),
-                        Input::new(Role::Expr, nodes.get(1).copied(), self.span(entry)),
-                    ]
-                })
-                .collect(),
-            N::BinaryExpr | N::IndexExpr | N::RangeExpr => vec![
-                expr(expressions.first().copied()),
-                expr(expressions.get(1).copied()),
-            ],
+            | N::ScopeExpr => {
+                add!(Role::Expr, expressions.first().copied());
+            }
+            N::TupleExpr | N::ListExpr => {
+                for expr in expressions {
+                    self.meter.work(1)?;
+                    add!(Role::Expr, Some(expr));
+                }
+            }
+            N::MapExpr => {
+                for entry in self.nodes(node, |kind| kind == N::MapEntry)? {
+                    self.meter.work(1)?;
+                    let nodes = self.expr_children(entry)?;
+                    self.dependency(
+                        &mut children,
+                        &mut capacity,
+                        Role::Expr,
+                        nodes.first().copied(),
+                        self.span(entry)?,
+                    )?;
+                    self.dependency(
+                        &mut children,
+                        &mut capacity,
+                        Role::Expr,
+                        nodes.get(1).copied(),
+                        self.span(entry)?,
+                    )?;
+                }
+            }
+            N::BinaryExpr | N::IndexExpr | N::RangeExpr => {
+                add!(Role::Expr, expressions.first().copied());
+                add!(Role::Expr, expressions.get(1).copied());
+            }
             N::CallExpr => {
-                let mut children: Vec<_> = self
-                    .tree
-                    .node_of(node, N::TypeArgList)
-                    .into_iter()
-                    .flat_map(|args| self.tree.child_nodes(args))
-                    .filter(|child| is_type_kind(self.tree.kind(*child)))
-                    .map(|ty| required(Role::Type, Some(ty)))
-                    .collect();
-                children.push(required(Role::Args, self.tree.node_of(node, N::ArgList)));
-                let callee = expressions.first().copied();
-                let target = match callee {
-                    Some(callee) if self.tree.kind(callee) == N::FieldExpr => {
-                        self.expr_children(callee).first().copied()
+                if let Some(args) = self.node_of(node, N::TypeArgList)? {
+                    for ty in self.nodes(args, is_type_kind)? {
+                        self.meter.work(1)?;
+                        add!(Role::Type, Some(ty));
+                    }
+                }
+                add!(Role::Args, self.node_of(node, N::ArgList)?);
+                let target = match expressions.first().copied() {
+                    Some(callee) if self.kind(callee)? == N::FieldExpr => {
+                        self.expr_children(callee)?.first().copied()
                     }
                     other => other,
                 };
-                children.push(expr(target));
-                children
+                add!(Role::Expr, target);
             }
             N::IfExpr => {
-                let mut children = vec![
-                    expr(expressions.first().copied()),
-                    expr(expressions.get(1).copied()),
-                ];
-                if let Some(other) = expressions.get(2) {
-                    children.push(expr(Some(*other)));
+                add!(Role::Expr, expressions.first().copied());
+                add!(Role::Expr, expressions.get(1).copied());
+                if let Some(&other) = expressions.get(2) {
+                    add!(Role::Expr, Some(other));
                 }
-                children
             }
             N::MatchExpr => {
-                let mut children = vec![expr(expressions.first().copied())];
-                children.extend(
-                    self.tree
-                        .nodes_of(node, N::MatchArm)
-                        .map(|arm| required(Role::MatchArm, Some(arm))),
-                );
-                children
+                add!(Role::Expr, expressions.first().copied());
+                for arm in self.nodes(node, |kind| kind == N::MatchArm)? {
+                    self.meter.work(1)?;
+                    add!(Role::MatchArm, Some(arm));
+                }
             }
             N::ClosureExpr => {
-                let mut children = vec![required(
-                    Role::ClosureParams,
-                    self.tree.node_of(node, N::ParamList),
-                )];
-                if let Some(ty) = self.type_child(node) {
-                    children.push(required(Role::Type, Some(ty)));
+                add!(Role::ClosureParams, self.node_of(node, N::ParamList)?);
+                if let Some(ty) = self.type_child(node)? {
+                    add!(Role::Type, Some(ty));
                 }
-                children.push(expr(self.tree.node_of(node, N::Block)));
-                children
+                add!(Role::Expr, self.node_of(node, N::Block)?);
             }
-            N::ReturnStmt => expressions
-                .first()
-                .into_iter()
-                .map(|&node| expr(Some(node)))
-                .collect(),
-            N::Block => vec![required(Role::Block, Some(node))],
-            _ => Vec::new(),
+            N::ReturnStmt => {
+                if let Some(&expr) = expressions.first() {
+                    add!(Role::Expr, Some(expr));
+                }
+            }
+            N::Block => {
+                add!(Role::Block, Some(node));
+            }
+            _ => {}
         }
+        Ok(children)
     }
 
-    fn stmt_dependencies(&self, node: NodeId) -> Vec<Input> {
-        let span = self.span(node);
-        let required = |role, node| Input::new(role, node, span);
-        let expr = |node| required(Role::Expr, node);
-        let expressions = self.expr_children(node);
-        match self.tree.kind(node) {
-            N::LetStmt => {
-                let mut children = vec![required(Role::Pat, self.pat_child(node))];
-                if let Some(ty) = self.type_child(node) {
-                    children.push(required(Role::Type, Some(ty)));
-                }
-                children.push(expr(self.expr_after(node, T::Eq)));
-                children
-            }
-            N::AssignStmt => vec![
-                expr(expressions.first().copied()),
-                expr(expressions.get(1).copied()),
-            ],
-            N::ExprStmt => vec![expr(expressions.first().copied())],
-            N::ForStmt => vec![
-                expr(self.tree.node_of(node, N::Block)),
-                required(Role::Pat, self.pat_child(node)),
-                expr(self.expr_after(node, T::In)),
-            ],
-            N::WhileStmt => {
-                let condition = self.tree.child_nodes(node).find(|child| {
-                    is_expr_kind(self.tree.kind(*child)) && self.tree.kind(*child) != N::Block
-                });
-                vec![expr(self.tree.node_of(node, N::Block)), expr(condition)]
-            }
-            N::LoopStmt => vec![expr(self.tree.node_of(node, N::Block))],
-            N::BreakStmt | N::ContinueStmt | N::ReturnStmt => vec![expr(Some(node))],
-            N::AssertStmt => {
-                let mut children = vec![expr(expressions.first().copied())];
-                if let Some(message) = expressions.get(1) {
-                    children.push(expr(Some(*message)));
-                }
-                children
-            }
-            _ => Vec::new(),
+    fn stmt_dependencies(&self, node: NodeId) -> Result<Vec<Input>, CompilerError> {
+        let span = self.span(node)?;
+        let expressions = self.expr_children(node)?;
+        let mut children = Vec::new();
+        let mut capacity = 0;
+        macro_rules! add {
+            ($role:expr, $node:expr) => {
+                self.dependency(&mut children, &mut capacity, $role, $node, span)?
+            };
         }
+        match self.kind(node)? {
+            N::LetStmt => {
+                add!(Role::Pat, self.pat_child(node)?);
+                if let Some(ty) = self.type_child(node)? {
+                    add!(Role::Type, Some(ty));
+                }
+                add!(Role::Expr, self.expr_after(node, T::Eq)?);
+            }
+            N::AssignStmt => {
+                add!(Role::Expr, expressions.first().copied());
+                add!(Role::Expr, expressions.get(1).copied());
+            }
+            N::ExprStmt => {
+                add!(Role::Expr, expressions.first().copied());
+            }
+            N::ForStmt => {
+                add!(Role::Expr, self.node_of(node, N::Block)?);
+                add!(Role::Pat, self.pat_child(node)?);
+                add!(Role::Expr, self.expr_after(node, T::In)?);
+            }
+            N::WhileStmt => {
+                let mut nodes = self.children(node)?;
+                let mut condition = None;
+                while let Some(child) = nodes.next_node()? {
+                    if is_expr_kind(self.kind(child)?) && self.kind(child)? != N::Block {
+                        condition = Some(child);
+                        break;
+                    }
+                }
+                add!(Role::Expr, self.node_of(node, N::Block)?);
+                add!(Role::Expr, condition);
+            }
+            N::LoopStmt => {
+                add!(Role::Expr, self.node_of(node, N::Block)?);
+            }
+            N::BreakStmt | N::ContinueStmt | N::ReturnStmt => {
+                add!(Role::Expr, Some(node));
+            }
+            N::AssertStmt => {
+                add!(Role::Expr, expressions.first().copied());
+                if let Some(&message) = expressions.get(1) {
+                    add!(Role::Expr, Some(message));
+                }
+            }
+            _ => {}
+        }
+        Ok(children)
     }
 }

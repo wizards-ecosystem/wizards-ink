@@ -29,17 +29,16 @@ fn assert_failure(failure: Option<&interp::Panic>, source: &str, expected: bool)
 fn run_fixture(source: &str, output: &str, failed: bool) {
     use runtime::RuntimeDriver;
 
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_owned(),
-    )]);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+    ])
+    .unwrap();
     assert!(
         modules
             .iter()
             .all(|module| module.syntax_diagnostics().is_empty())
     );
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "{:?}", checked.module_tables());
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
     let launch = Launch::unflagged(&checked);

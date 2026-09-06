@@ -46,11 +46,10 @@ fn backends() -> &'static [bool] {
 }
 
 fn load(source: &str) -> (Vec<ModuleData>, Checked) {
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )]);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
     for module in &modules {
         assert!(
             module.syntax_diagnostics().is_empty(),
@@ -58,7 +57,7 @@ fn load(source: &str) -> (Vec<ModuleData>, Checked) {
             module.syntax_diagnostics()
         );
     }
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     assert!(
         !checked.has_errors(),
         "{:?}",

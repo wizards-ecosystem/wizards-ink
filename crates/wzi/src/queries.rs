@@ -6,18 +6,67 @@
 //! supports through [`Service`], rather than exposing every catalogue entry.
 //!
 //! Catalogued `members` answers with a list, so "no member access" and "no
-//! candidates" both answer `[]`; LSP asks [`Service::member_context`], which
+//! candidates" both answer `[]`; LSP asks [`Service::member_context_with_request`], which
 //! keeps them apart. Widening the wire answer is an [ADR-0110] schema change.
 
+#[cfg(test)]
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use wizc::api::Session;
+use wizc::api::{FileDiagnostic, ProgramView, Session, SourcePositions};
+#[cfg(test)]
+use wizc::compiler_control::CompilerProfile;
+use wizc::compiler_control::{CompilerError, CompilerRequest};
 
 #[path = "queries/edit.rs"]
 mod edit;
 use edit::BufferChange;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum QueryError {
+    Request(String),
+    Compiler(CompilerError),
+}
+
+impl From<String> for QueryError {
+    fn from(message: String) -> Self {
+        Self::Request(message)
+    }
+}
+
+impl From<&str> for QueryError {
+    fn from(message: &str) -> Self {
+        Self::Request(message.to_string())
+    }
+}
+
+impl From<CompilerError> for QueryError {
+    fn from(error: CompilerError) -> Self {
+        Self::Compiler(error)
+    }
+}
+
+impl std::fmt::Display for QueryError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Request(message) => formatter.write_str(message),
+            Self::Compiler(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for QueryError {}
+
+impl serde::Serialize for QueryError {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Request(message) => serializer.serialize_str(message),
+            Self::Compiler(CompilerError::Load(error)) => serializer.serialize_str(&error.message),
+            Self::Compiler(error) => serde::Serialize::serialize(error, serializer),
+        }
+    }
+}
 
 /// A workspace: one session per program the client has opened. An editor has
 /// several files open at once, and opening the second must not blind the
@@ -35,6 +84,91 @@ pub struct Service {
 struct OpenProgram {
     target: ProgramTarget,
     session: Session,
+}
+
+#[derive(Clone, Copy)]
+enum WorkspacePrograms<'a> {
+    Published(&'a [OpenProgram]),
+    Prepared(&'a [ProgramView<'a>]),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct WorkspaceView<'a> {
+    programs: WorkspacePrograms<'a>,
+    current: Option<usize>,
+}
+
+impl<'a> WorkspaceView<'a> {
+    fn len(self) -> usize {
+        match self.programs {
+            WorkspacePrograms::Published(programs) => programs.len(),
+            WorkspacePrograms::Prepared(programs) => programs.len(),
+        }
+    }
+
+    fn get(self, index: usize) -> Option<ProgramView<'a>> {
+        match self.programs {
+            WorkspacePrograms::Published(programs) => {
+                programs.get(index).map(|program| program.session.view())
+            }
+            WorkspacePrograms::Prepared(programs) => programs.get(index).copied(),
+        }
+    }
+
+    pub(crate) fn sessions(self) -> impl ExactSizeIterator<Item = ProgramView<'a>> {
+        (0..self.len()).map(move |index| self.get(index).expect("workspace membership"))
+    }
+
+    fn find(self, file: &str) -> Option<usize> {
+        self.current
+            .filter(|index| {
+                self.get(*index)
+                    .is_some_and(|program| program.index_of(file).is_some())
+            })
+            .or_else(|| {
+                (0..self.len()).rposition(|index| {
+                    self.get(index)
+                        .is_some_and(|program| program.index_of(file).is_some())
+                })
+            })
+    }
+
+    pub(crate) fn session_of(self, file: &str) -> Option<ProgramView<'a>> {
+        self.get(self.find(file)?)
+    }
+
+    pub(crate) fn positions_with_request<'r>(
+        self,
+        request: &'r CompilerRequest,
+        file: &str,
+    ) -> Result<Option<SourcePositions<'r>>, QueryError> {
+        request.poll()?;
+        if let Some(program) = self.current.and_then(|index| self.get(index))
+            && let Some(positions) = program.positions_with_request(request, file)?
+        {
+            return Ok(Some(positions));
+        }
+        for index in (0..self.len()).rev() {
+            request.poll()?;
+            if let Some(program) = self.get(index)
+                && let Some(positions) = program.positions_with_request(request, file)?
+            {
+                return Ok(Some(positions));
+            }
+        }
+        request.poll()?;
+        Ok(None)
+    }
+
+    pub(crate) fn diagnostics(
+        self,
+        request: &CompilerRequest,
+    ) -> Result<Vec<FileDiagnostic>, QueryError> {
+        Ok(wizc::api::workspace_diagnostics_with_request(
+            request,
+            self.sessions(),
+        )?)
+    }
 }
 
 #[derive(Clone)]
@@ -324,8 +458,12 @@ impl Service {
         root.admit(path).map_err(|error| error.message)
     }
 
-    fn load_target(&self, target: &ProgramTarget) -> Result<Session, wizc::project::LoadError> {
-        target.load_confined(&self.buffers, self.root.as_ref())
+    fn load_target(
+        &self,
+        request: &CompilerRequest,
+        target: &ProgramTarget,
+    ) -> Result<Session, CompilerError> {
+        target.load_confined(request, &self.buffers, self.root.as_ref())
     }
 
     /// The session that knows a file, if any.
@@ -333,12 +471,23 @@ impl Service {
         self.find(file).map(|index| &self.programs[index].session)
     }
 
-    pub fn member_context(
+    pub(crate) fn view(&self) -> WorkspaceView<'_> {
+        WorkspaceView {
+            programs: WorkspacePrograms::Published(&self.programs),
+            current: self.current,
+        }
+    }
+
+    pub(crate) fn member_context_with_request(
         &self,
+        request: &CompilerRequest,
         file: &str,
         offset: u32,
-    ) -> Result<Option<Vec<wizc::api::Symbol>>, String> {
-        Ok(self.for_file(file)?.member_context(file, offset))
+    ) -> Result<Option<Vec<wizc::api::Symbol>>, QueryError> {
+        request.poll()?;
+        Ok(self
+            .for_file(file)?
+            .member_context_with_request(request, file, offset)?)
     }
 
     /// Every open program, so a whole-workspace answer misses nothing.
@@ -348,11 +497,48 @@ impl Service {
 
     /// Opens a program from source the client is holding, which may never have
     /// been written to disk.
-    pub fn open_buffer(&mut self, file: &str, source: String) -> Result<(), String> {
-        self.change_buffer(BufferChange::Open {
-            file: file.to_string(),
-            source,
-        })
+    #[cfg(test)]
+    pub fn open_buffer(&mut self, file: &str, source: String) -> Result<(), QueryError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        self.open_buffer_with_request(&request, file, source)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_buffer_with_request(
+        &mut self,
+        request: &CompilerRequest,
+        file: &str,
+        source: String,
+    ) -> Result<(), QueryError> {
+        self.open_buffer_prepared_with_request(request, file, source, || Ok(()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_buffer_prepared_with_request<R>(
+        &mut self,
+        request: &CompilerRequest,
+        file: &str,
+        source: String,
+        prepare: impl FnOnce() -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        self.open_buffer_view_prepared_with_request(request, file, source, |_| prepare())
+    }
+
+    pub(crate) fn open_buffer_view_prepared_with_request<R>(
+        &mut self,
+        request: &CompilerRequest,
+        file: &str,
+        source: String,
+        prepare: impl FnOnce(WorkspaceView<'_>) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        self.change_buffer_view_prepared_with_request(
+            request,
+            BufferChange::Open {
+                file: file.to_string(),
+                source,
+            },
+            prepare,
+        )
     }
 
     /// Forgets a document the client closed.
@@ -360,24 +546,48 @@ impl Service {
     /// Only the program it *anchors* goes with it: closing a module someone
     /// peeked at must not take the file that imports it, which is still open
     /// in front of the user.
-    pub fn close(&mut self, file: &str) -> Result<(), String> {
-        self.change_buffer(BufferChange::Close {
-            file: file.to_string(),
-        })
+    #[cfg(test)]
+    pub fn close(&mut self, file: &str) -> Result<(), QueryError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        self.close_with_request(&request, file)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn close_with_request(
+        &mut self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<(), QueryError> {
+        self.close_prepared_with_request(request, file, || Ok(()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn close_prepared_with_request<R>(
+        &mut self,
+        request: &CompilerRequest,
+        file: &str,
+        prepare: impl FnOnce() -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        self.close_view_prepared_with_request(request, file, |_| prepare())
+    }
+
+    pub(crate) fn close_view_prepared_with_request<R>(
+        &mut self,
+        request: &CompilerRequest,
+        file: &str,
+        prepare: impl FnOnce(WorkspaceView<'_>) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        self.change_buffer_view_prepared_with_request(
+            request,
+            BufferChange::Close {
+                file: file.to_string(),
+            },
+            prepare,
+        )
     }
 
     fn find(&self, file: &str) -> Option<usize> {
-        self.current
-            .filter(|index| {
-                self.programs
-                    .get(*index)
-                    .is_some_and(|program| program.session.index_of(file).is_some())
-            })
-            .or_else(|| {
-                self.programs
-                    .iter()
-                    .rposition(|program| program.session.index_of(file).is_some())
-            })
+        self.view().find(file)
     }
 
     fn affected(&self, file: &str) -> Vec<usize> {
@@ -391,104 +601,66 @@ impl Service {
     /// Runs one query. `Err` is a message for the client, never a panic: a
     /// service that dies on a malformed request is a service an editor cannot
     /// keep open.
-    pub fn call(&mut self, method: &str, params: &Value) -> Result<Value, String> {
+    #[cfg(test)]
+    pub fn call(&mut self, method: &str, params: &Value) -> Result<Value, QueryError> {
         self.call_with_transport(method, params, &[])
     }
 
     /// Permits names owned by a frontend wrapper without copying its payload.
+    #[cfg(test)]
     pub(crate) fn call_with_transport(
         &mut self,
         method: &str,
         params: &Value,
         transport_params: &[&str],
-    ) -> Result<Value, String> {
-        let Some(query) = QUERIES.iter().find(|query| query.name == method) else {
-            return if method.is_empty() {
-                Err("a request needs a `method`".to_string())
-            } else {
-                Err(format!("no query `{method}`"))
-            };
-        };
-        let object = params
-            .as_object()
-            .ok_or_else(|| format!("`{method}` parameters must be an object"))?;
-        if let Some(name) = object.keys().find(|name| {
-            !query.params.iter().any(|param| param.name == name.as_str())
-                && !transport_params.contains(&name.as_str())
-        }) {
-            return Err(format!("`{method}` has no `{name}` parameter"));
+    ) -> Result<Value, QueryError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        if transport_params.is_empty() {
+            self.call_with_request(&request, method, params)
+        } else {
+            self.call_prepared_with_request(&request, method, params, transport_params, Ok)
         }
-        if let Some(param) = query
-            .params
-            .iter()
-            .find(|param| param.rule == ParamRule::Required && !object.contains_key(param.name))
-        {
-            return Err(format!("`{method}` needs `{}`", param.name));
-        }
-        for param in query.params {
-            let Some(value) = object.get(param.name) else {
-                continue;
-            };
-            let valid = match param.kind {
-                ParamType::String => value.is_string(),
-                ParamType::Position => value.as_u64().is_some(),
-            };
-            if !valid {
-                let expected = match param.kind {
-                    ParamType::String => "a string",
-                    ParamType::Position => "a non-negative integer",
-                };
-                return Err(format!(
-                    "`{method}` parameter `{}` must be {expected}",
-                    param.name
-                ));
-            }
-        }
-        for (index, param) in query.params.iter().enumerate() {
-            let ParamRule::ExactlyOne(group) = param.rule else {
-                continue;
-            };
-            if query.params[..index]
-                .iter()
-                .any(|earlier| earlier.rule == ParamRule::ExactlyOne(group))
-            {
-                continue;
-            }
-            let members: Vec<_> = query
-                .params
-                .iter()
-                .filter(|member| member.rule == ParamRule::ExactlyOne(group))
-                .map(|member| member.name)
-                .collect();
-            let supplied = members
-                .iter()
-                .filter(|name| object.contains_key(**name))
-                .count();
-            if supplied != 1 {
-                let names = members
-                    .iter()
-                    .map(|name| format!("`{name}`"))
-                    .collect::<Vec<_>>()
-                    .join(" or ");
-                return Err(format!("{method} needs exactly one of {names}"));
-            }
-        }
-        match query.kind {
+    }
+
+    #[cfg(test)]
+    pub(crate) fn call_with_request(
+        &mut self,
+        request: &CompilerRequest,
+        method: &str,
+        params: &Value,
+    ) -> Result<Value, QueryError> {
+        self.call_prepared_with_request(request, method, params, &[], Ok)
+    }
+
+    pub(crate) fn call_prepared_with_request<R>(
+        &mut self,
+        request: &CompilerRequest,
+        method: &str,
+        params: &Value,
+        transport_params: &[&str],
+        prepare: impl FnOnce(Value) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        request.poll()?;
+        let kind = validate_query(method, params, transport_params)?;
+        match kind {
             QueryKind::Open => {
                 // Opening a file that is already covered is a no-op, not a
                 // second copy that `edit` will never reach.
                 if let Some(file) = params.get("file").and_then(Value::as_str)
                     && let Some(index) = self.find(file)
                 {
+                    let response =
+                        prepare(json!({ "files": self.programs[index].session.files() }))?;
+                    request.try_publish()?;
                     self.current = Some(index);
-                    return Ok(json!({ "files": self.programs[index].session.files() }));
+                    return Ok(response);
                 }
                 let target = if let Some(file) = params.get("file") {
                     ProgramTarget::File(PathBuf::from(value_text(file, "file")?))
                 } else if let Some(root) = params.get("root") {
                     ProgramTarget::Project(PathBuf::from(value_text(root, "root")?))
                 } else {
-                    return Err("open needs exactly one of `file` or `root`".to_string());
+                    return Err("open needs exactly one of `file` or `root`".into());
                 };
                 match &target {
                     ProgramTarget::File(path) | ProgramTarget::Project(path) => self.admit(path)?,
@@ -499,10 +671,13 @@ impl Service {
                     .iter()
                     .position(|program| program.target.same_as(&target))
                 {
+                    let response =
+                        prepare(json!({ "files": self.programs[index].session.files() }))?;
+                    request.try_publish()?;
                     self.current = Some(index);
-                    return Ok(json!({ "files": self.programs[index].session.files() }));
+                    return Ok(response);
                 }
-                let session = self.load_target(&target).map_err(|error| error.message)?;
+                let session = self.load_target(request, &target)?;
                 let files = session.files();
                 let retained: Vec<_> = self
                     .programs
@@ -514,42 +689,65 @@ impl Service {
                         _ => true,
                     })
                     .collect();
-                self.programs.reserve(1);
+                let mut capacity = 0;
+                let required = self.programs.len() + 1;
+                request.reserve_vec(&mut self.programs, &mut capacity, required)?;
+                let response = prepare(json!({ "files": files }))?;
+                request.try_publish()?;
                 let mut retained = retained.into_iter();
                 self.programs
                     .retain(|_| retained.next().expect("prepared membership"));
                 self.programs.push(OpenProgram { target, session });
                 self.current = Some(self.programs.len() - 1);
-                Ok(json!({ "files": files }))
+                Ok(response)
             }
             QueryKind::Edit => {
                 let file = value_text(params.get("file").ok_or("edit needs `file`")?, "file")?;
                 let source =
                     value_text(params.get("source").ok_or("edit needs `source`")?, "source")?;
-                self.change_buffer(BufferChange::Edit {
-                    file: file.to_string(),
-                    source: source.to_string(),
-                })?;
-                Ok(json!({ "ok": true }))
+                self.change_buffer_prepared_with_request(
+                    request,
+                    BufferChange::Edit {
+                        file: file.to_string(),
+                        source: source.to_string(),
+                    },
+                    || prepare(json!({ "ok": true })),
+                )
+            }
+            kind => {
+                let value = self.read_query(request, kind, params)?;
+                let response = prepare(value)?;
+                request.try_publish()?;
+                Ok(response)
+            }
+        }
+    }
+
+    pub(crate) fn read_with_request(
+        &self,
+        request: &CompilerRequest,
+        method: &str,
+        params: &Value,
+        transport_params: &[&str],
+    ) -> Result<Value, QueryError> {
+        request.poll()?;
+        let kind = validate_query(method, params, transport_params)?;
+        self.read_query(request, kind, params)
+    }
+
+    fn read_query(
+        &self,
+        request: &CompilerRequest,
+        kind: QueryKind,
+        params: &Value,
+    ) -> Result<Value, QueryError> {
+        match kind {
+            QueryKind::Open | QueryKind::Edit => {
+                Err("a read-only query cannot open or edit a program".into())
             }
             QueryKind::Diagnostics => {
                 self.any_open()?;
-                let mut all = Vec::new();
-                let mut seen = HashSet::new();
-                for session in self.sessions() {
-                    for diagnostic in session.diagnostics() {
-                        let identity = (
-                            wizc::project::file_key(&diagnostic.file),
-                            diagnostic.start,
-                            diagnostic.end,
-                            diagnostic.diagnostic.clone(),
-                        );
-                        if seen.insert(identity) {
-                            all.push(diagnostic);
-                        }
-                    }
-                }
-                Ok(json!(all))
+                Ok(json!(self.view().diagnostics(request)?))
             }
             QueryKind::TypeAt => {
                 let (file, offset) = self.position(params)?;
@@ -559,7 +757,9 @@ impl Service {
             QueryKind::ExpectedType => {
                 let (file, offset) = self.position(params)?;
                 let session = self.for_file(&file)?;
-                Ok(json!({ "expected_type": session.expected_type(&file, offset) }))
+                Ok(
+                    json!({ "expected_type": session.expected_type_with_request(request, &file, offset)? }),
+                )
             }
             QueryKind::AllowedEffects => {
                 let (file, offset) = self.position(params)?;
@@ -574,7 +774,7 @@ impl Service {
             QueryKind::Members => {
                 let (file, offset) = self.position(params)?;
                 let session = self.for_file(&file)?;
-                Ok(json!(session.members(&file, offset)))
+                Ok(json!(session.members_with_request(request, &file, offset)?))
             }
             QueryKind::Hover => {
                 let (file, offset) = self.position(params)?;
@@ -594,9 +794,14 @@ impl Service {
                 )?;
                 let session = self.for_file(&file)?;
                 session
-                    .rename(&file, offset, new_name)
+                    .rename_with_request(request, &file, offset, new_name)
                     .map(|change| json!(change))
-                    .map_err(|failure| format!("{}: {}", failure.code, failure.message))
+                    .map_err(|failure| match failure {
+                        wizc::api::RenameError::Rejected(failure) => {
+                            QueryError::Request(format!("{}: {}", failure.code, failure.message))
+                        }
+                        wizc::api::RenameError::Compiler(error) => QueryError::Compiler(error),
+                    })
             }
             QueryKind::Holes => {
                 self.any_open()?;
@@ -609,12 +814,14 @@ impl Service {
             QueryKind::Fits => {
                 let (file, offset) = self.position(params)?;
                 let session = self.for_file(&file)?;
-                Ok(json!(session.fits(&file, offset)))
+                Ok(json!(session.fits_with_request(request, &file, offset)?))
             }
             QueryKind::ContextFor => {
                 let (file, offset) = self.position(params)?;
                 let session = self.for_file(&file)?;
-                Ok(json!(session.context_for(&file, offset)))
+                Ok(json!(
+                    session.context_for_with_request(request, &file, offset)?
+                ))
             }
             QueryKind::Effects => {
                 self.any_open()?;
@@ -627,10 +834,13 @@ impl Service {
             QueryKind::Format => {
                 let file = value_text(params.get("file").ok_or("format needs `file`")?, "file")?;
                 let session = self.for_file(file)?;
-                match session.format(file) {
-                    Some(Ok(text)) => Ok(json!({ "text": text })),
-                    Some(Err(diagnostics)) => Ok(json!({ "diagnostics": diagnostics })),
-                    None => Err(format!("`{file}` is not open")),
+                match session.format_with_request(request, file) {
+                    Ok(Some(text)) => Ok(json!({ "text": text })),
+                    Err(wizc::fmt::FormatError::Diagnostics(diagnostics)) => {
+                        Ok(json!({ "diagnostics": diagnostics }))
+                    }
+                    Err(wizc::fmt::FormatError::Compiler(error)) => Err(error.into()),
+                    Ok(None) => Err(format!("`{file}` is not open").into()),
                 }
             }
             QueryKind::Explain => {
@@ -695,17 +905,22 @@ impl OpenProgram {
 impl ProgramTarget {
     fn load_confined(
         &self,
+        request: &CompilerRequest,
         sources: &[(String, String)],
         confined: Option<&wizc::project::ConfinedSourceRoot>,
-    ) -> Result<Session, wizc::project::LoadError> {
+    ) -> Result<Session, CompilerError> {
         match self {
             ProgramTarget::File(file) => match confined {
-                Some(root) => Session::open_confined_with_sources(root, file, sources),
-                None => Session::open_with_sources(file, sources),
+                Some(root) => {
+                    Session::open_confined_with_sources_with_request(request, root, file, sources)
+                }
+                None => Session::open_with_sources_with_request(request, file, sources),
             },
             ProgramTarget::Project(project) => match confined {
-                Some(root) => Session::open_project_confined_with_sources(root, project, sources),
-                None => Session::open_project_with_sources(project, sources),
+                Some(root) => Session::open_project_confined_with_sources_with_request(
+                    request, root, project, sources,
+                ),
+                None => Session::open_project_with_sources_with_request(request, project, sources),
             },
             ProgramTarget::Virtual(file) => {
                 let source = sources
@@ -717,7 +932,7 @@ impl ProgramTarget {
                         path: file.clone(),
                         message: format!("virtual document `{file}` has no open buffer"),
                     })?;
-                Ok(virtual_session(file, source))
+                virtual_session(request, file, source)
             }
         }
     }
@@ -760,7 +975,11 @@ impl ProgramTarget {
     }
 }
 
-fn virtual_session(file: &str, source: String) -> Session {
+fn virtual_session(
+    request: &CompilerRequest,
+    file: &str,
+    source: String,
+) -> Result<Session, CompilerError> {
     let name = if wizc::project::is_virtual_uri(file) {
         "buffer".to_string()
     } else {
@@ -769,14 +988,93 @@ fn virtual_session(file: &str, source: String) -> Session {
             .map(|stem| stem.to_string_lossy().into_owned())
             .unwrap_or_else(|| "buffer".to_string())
     };
-    let modules = vec![wizc::project::analyze_source(&name, file, source)];
-    Session::from_modules(modules, 0)
+    let db = wizc::RootDatabase::default();
+    let modules = vec![wizc::project::analyze_source_with_request(
+        request, &db, &name, file, source,
+    )?];
+    Session::from_modules_with_request(request, modules, 0)
 }
 
 impl Default for Service {
     fn default() -> Self {
         Service::new()
     }
+}
+
+fn validate_query(
+    method: &str,
+    params: &Value,
+    transport_params: &[&str],
+) -> Result<QueryKind, QueryError> {
+    let Some(query) = QUERIES.iter().find(|query| query.name == method) else {
+        return if method.is_empty() {
+            Err("a request needs a `method`".into())
+        } else {
+            Err(format!("no query `{method}`").into())
+        };
+    };
+    let object = params
+        .as_object()
+        .ok_or_else(|| format!("`{method}` parameters must be an object"))?;
+    if let Some(name) = object.keys().find(|name| {
+        !query.params.iter().any(|param| param.name == name.as_str())
+            && !transport_params.contains(&name.as_str())
+    }) {
+        return Err(format!("`{method}` has no `{name}` parameter").into());
+    }
+    if let Some(param) = query
+        .params
+        .iter()
+        .find(|param| param.rule == ParamRule::Required && !object.contains_key(param.name))
+    {
+        return Err(format!("`{method}` needs `{}`", param.name).into());
+    }
+    for param in query.params {
+        let Some(value) = object.get(param.name) else {
+            continue;
+        };
+        let valid = match param.kind {
+            ParamType::String => value.is_string(),
+            ParamType::Position => value.as_u64().is_some(),
+        };
+        if !valid {
+            let expected = match param.kind {
+                ParamType::String => "a string",
+                ParamType::Position => "a non-negative integer",
+            };
+            return Err(format!("`{method}` parameter `{}` must be {expected}", param.name).into());
+        }
+    }
+    for (index, param) in query.params.iter().enumerate() {
+        let ParamRule::ExactlyOne(group) = param.rule else {
+            continue;
+        };
+        if query.params[..index]
+            .iter()
+            .any(|earlier| earlier.rule == ParamRule::ExactlyOne(group))
+        {
+            continue;
+        }
+        let members: Vec<_> = query
+            .params
+            .iter()
+            .filter(|member| member.rule == ParamRule::ExactlyOne(group))
+            .map(|member| member.name)
+            .collect();
+        let supplied = members
+            .iter()
+            .filter(|name| object.contains_key(**name))
+            .count();
+        if supplied != 1 {
+            let names = members
+                .iter()
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(" or ");
+            return Err(format!("{method} needs exactly one of {names}").into());
+        }
+    }
+    Ok(query.kind)
 }
 
 fn value_text<'a>(value: &'a Value, name: &str) -> Result<&'a str, String> {
@@ -822,13 +1120,106 @@ mod tests {
     }
 
     #[test]
+    fn controlled_positions_keep_current_then_reverse_workspace_selection() {
+        let session = |name, path, source: &str| {
+            Session::from_modules(
+                vec![wizc::project::analyze_source(name, path, source.to_string()).unwrap()],
+                0,
+            )
+            .unwrap()
+        };
+        let first = session(
+            "first",
+            "./shared.wzi",
+            "// \u{e9}\u{1f600}\nfn main() {}\n",
+        );
+        let last = session("last", "shared.wzi", "// abcdef\nfn main() {}\n");
+        let other = session("other", "other.wzi", "fn main() {}\n");
+        let programs = [first.view(), last.view(), other.view()];
+        let request = CompilerRequest::new(CompilerProfile::default());
+        for (current, column) in [(Some(0), 6), (Some(1), 9), (Some(2), 9), (None, 9)] {
+            let view = WorkspaceView {
+                programs: WorkspacePrograms::Prepared(&programs),
+                current,
+            };
+            let positions = view
+                .positions_with_request(&request, "./shared.wzi")
+                .unwrap()
+                .unwrap();
+            let (_, end) = positions.utf16_span(wizc::span::Span::new(0, 9)).unwrap();
+            assert_eq!(end, wizc::api::At { line: 0, column });
+            assert_eq!(
+                Some(end),
+                view.session_of("./shared.wzi")
+                    .unwrap()
+                    .at_utf16("./shared.wzi", 9)
+            );
+        }
+        request.try_publish().unwrap();
+    }
+
+    #[test]
+    fn read_composition_leaves_one_publication_to_its_caller() {
+        let service = Service::new();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        assert!(matches!(
+            service.read_with_request(&request, "open", &json!({ "file": "unused.wzi" }), &[]),
+            Err(QueryError::Request(_))
+        ));
+        assert!(
+            service
+                .read_with_request(&request, "explained", &json!({}), &[])
+                .unwrap()
+                .is_array()
+        );
+        let explained = service
+            .read_with_request(&request, "explain", &json!({ "code": "unknown-name" }), &[])
+            .unwrap();
+        assert_eq!(explained["code"], "unknown-name");
+        request.try_publish().unwrap();
+        assert!(!request.cancel_handle().cancel());
+        assert!(service.programs.is_empty());
+    }
+
+    #[test]
+    fn a_small_request_refuses_an_open_without_publishing_its_buffer() {
+        let mut service = Service::new();
+        let limits = wizc::compiler_control::CompilerLimits {
+            work: 0,
+            ..wizc::compiler_control::CompilerLimits::V1
+        };
+        let request = CompilerRequest::new(limits.validate().unwrap());
+        let error = service
+            .open_buffer_with_request(&request, "untitled:limited", "fn main() {}".to_string())
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+        ));
+        let serialized = serde_json::to_value(&error).unwrap();
+        assert_eq!(serialized["code"], "compiler-budget-exceeded");
+        assert_eq!(serialized["limits"]["work"], 0);
+        assert!(service.buffers.is_empty());
+        assert!(service.programs.is_empty());
+        assert_eq!(service.current, None);
+        service
+            .open_buffer("untitled:limited", "fn main() {}".to_string())
+            .unwrap();
+        assert_eq!(service.programs.len(), 1);
+    }
+
+    #[test]
     fn a_virtual_target_never_fabricates_a_missing_buffer() {
         let target = ProgramTarget::Virtual("untitled:missing.wzi".to_string());
-        let error = match target.load_confined(&[], None) {
+        let error = match target.load_confined(
+            &CompilerRequest::new(CompilerProfile::default()),
+            &[],
+            None,
+        ) {
             Ok(_) => panic!("a virtual document exists only while its buffer does"),
             Err(error) => error,
         };
-        assert_eq!(error.code, "missing-buffer");
+        assert_eq!(error.code(), "missing-buffer");
     }
 
     #[test]
@@ -1092,7 +1483,9 @@ mod tests {
             .open_buffer(&duplicate.to_string_lossy(), "fn main() {}\n".to_string())
             .expect_err("duplicate module must refuse the reload");
         assert!(
-            error.contains("two files are both module `main`"),
+            error
+                .to_string()
+                .contains("two files are both module `main`"),
             "{error}"
         );
         assert!(service.session_of(&duplicate.to_string_lossy()).is_none());
@@ -1149,7 +1542,7 @@ mod tests {
             )
             .expect_err("capability-relative reload refuses the outside link");
         assert!(
-            error.contains("cannot read") || error.contains("outside"),
+            error.to_string().contains("cannot read") || error.to_string().contains("outside"),
             "{error}"
         );
         assert!(service.session_of(&secret.to_string_lossy()).is_none());
@@ -1157,6 +1550,7 @@ mod tests {
             service
                 .call("format", &json!({ "file": "secret" }))
                 .expect_err("outside module was never published")
+                .to_string()
                 .contains("not open")
         );
 
@@ -1270,7 +1664,9 @@ mod tests {
             )
             .expect_err("ambiguous import must refuse the graph reload");
         assert!(
-            error.contains("two files are both module `extra`"),
+            error
+                .to_string()
+                .contains("two files are both module `extra`"),
             "{error}"
         );
 
@@ -1288,6 +1684,13 @@ mod tests {
         let after_rename = after
             .rename(&entry.to_string_lossy(), 3, "start")
             .expect_err("rename contract remains unchanged");
+        let (
+            wizc::api::RenameError::Rejected(rename),
+            wizc::api::RenameError::Rejected(after_rename),
+        ) = (rename, after_rename)
+        else {
+            panic!("both rename refusals remain semantic");
+        };
         assert_eq!(after_rename.code, rename.code);
         assert_eq!(after_rename.message, rename.message);
 
@@ -1330,39 +1733,49 @@ mod tests {
 
         let mut service = Service::new();
         assert_eq!(
-            service.call("diagnostics", &json!([])).unwrap_err(),
+            service
+                .call("diagnostics", &json!([]))
+                .unwrap_err()
+                .to_string(),
             "`diagnostics` parameters must be an object"
         );
         assert_eq!(
             service
                 .call("diagnostics", &json!({ "surprise": true }))
-                .unwrap_err(),
+                .unwrap_err()
+                .to_string(),
             "`diagnostics` has no `surprise` parameter"
         );
         assert_eq!(
             service
                 .call("typeAt", &json!({ "file": "x", "line": 0 }))
-                .unwrap_err(),
+                .unwrap_err()
+                .to_string(),
             "`typeAt` needs `column`"
         );
         assert_eq!(
             service
                 .call("open", &json!({ "file": "x", "root": "y" }))
-                .unwrap_err(),
+                .unwrap_err()
+                .to_string(),
             "open needs exactly one of `file` or `root`"
         );
         assert_eq!(
-            service.call("open", &json!({})).unwrap_err(),
+            service.call("open", &json!({})).unwrap_err().to_string(),
             "open needs exactly one of `file` or `root`"
         );
         assert_eq!(
             service
                 .call("typeAt", &json!({ "file": "x", "line": -1, "column": 0 }),)
-                .unwrap_err(),
+                .unwrap_err()
+                .to_string(),
             "`typeAt` parameter `line` must be a non-negative integer"
         );
         assert_eq!(
-            service.call("format", &json!({ "file": 7 })).unwrap_err(),
+            service
+                .call("format", &json!({ "file": 7 }))
+                .unwrap_err()
+                .to_string(),
             "`format` parameter `file` must be a string"
         );
     }

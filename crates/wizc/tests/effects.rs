@@ -6,16 +6,12 @@ use wizc::check::Checked;
 use wizc::project;
 
 fn check(source: &str) -> (Checked, String) {
-    let modules = vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )];
+    let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     for module in &modules {
         let diagnostics = module.syntax_diagnostics();
         assert!(diagnostics.is_empty(), "syntax: {diagnostics:?}");
     }
-    let checked = project::check_modules(&modules, 0);
+    let checked = project::check_modules(&modules, 0).unwrap();
     (checked, source.to_string())
 }
 
@@ -67,12 +63,8 @@ fn the_full_capture_summary_keeps_behavior_unknown_and_provenance() {
     let source = include_str!(
         "fixtures/embedded/programs/effects/the_full_capture_summary_keeps_behavior_unknown_and_provenance-01.wzi"
     );
-    let modules = vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )];
-    let session = Session::from_modules(modules, 0);
+    let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
+    let session = Session::from_modules(modules, 0).unwrap();
     let rows = session.effects();
     let wait = rows.iter().find(|row| row.function == "wait").unwrap();
     assert!(wait.effects.is_empty());
@@ -92,13 +84,17 @@ fn the_full_capture_summary_keeps_behavior_unknown_and_provenance() {
     );
 
     let marked = Session::from_modules(
-        vec![project::analyze_source(
-            "main",
-            "main.wzi",
-            "fn unfinished() -> Int { ??? }".to_string(),
-        )],
+        vec![
+            project::analyze_source(
+                "main",
+                "main.wzi",
+                "fn unfinished() -> Int { ??? }".to_string(),
+            )
+            .unwrap(),
+        ],
         0,
-    );
+    )
+    .unwrap();
     assert!(marked.effects()[0].unknown);
 }
 
@@ -538,7 +534,8 @@ fn effect_visibility_is_module_scoped() {
             "fixtures/embedded/programs/effects/effect_visibility_is_module_scoped-01.wzi"
         )
         .to_string(),
-    );
+    )
+    .unwrap();
     let user = wizc::project::analyze_source(
         "main",
         "main.wzi",
@@ -546,8 +543,9 @@ fn effect_visibility_is_module_scoped() {
             "fixtures/embedded/programs/effects/effect_visibility_is_module_scoped-02.wzi"
         )
         .to_string(),
-    );
-    let checked = wizc::project::check_modules(&[private, user], 1);
+    )
+    .unwrap();
+    let checked = wizc::project::check_modules(&[private, user], 1).unwrap();
     let found: Vec<&str> = checked
         .module_tables()
         .iter()
@@ -565,7 +563,7 @@ fn imported_effect_namespaces_expose_exactly_their_public_members() {
             "fixtures/embedded/programs/effects/imported_effect_namespaces_expose_exactly_their_public_members-01.wzi"
         )
         .to_string(),
-    );
+    ).unwrap();
     let user = wizc::project::analyze_source(
         "main",
         "main.wzi",
@@ -573,8 +571,8 @@ fn imported_effect_namespaces_expose_exactly_their_public_members() {
             "fixtures/embedded/programs/effects/imported_effect_namespaces_expose_exactly_their_public_members-02.wzi"
         )
         .to_string(),
-    );
-    let checked = wizc::project::check_modules(&[library, user], 1);
+    ).unwrap();
+    let checked = wizc::project::check_modules(&[library, user], 1).unwrap();
     let found: Vec<&str> = checked
         .module_tables()
         .iter()
@@ -589,7 +587,7 @@ fn imported_effect_namespaces_expose_exactly_their_public_members() {
             "fixtures/embedded/programs/effects/imported_effect_namespaces_expose_exactly_their_public_members-03.wzi"
         )
         .to_string(),
-    );
+    ).unwrap();
     let user = wizc::project::analyze_source(
         "main",
         "main.wzi",
@@ -597,8 +595,8 @@ fn imported_effect_namespaces_expose_exactly_their_public_members() {
             "fixtures/embedded/programs/effects/imported_effect_namespaces_expose_exactly_their_public_members-04.wzi"
         )
         .to_string(),
-    );
-    let checked = wizc::project::check_modules(&[library, user], 1);
+    ).unwrap();
+    let checked = wizc::project::check_modules(&[library, user], 1).unwrap();
     let found: Vec<&str> = checked
         .module_tables()
         .iter()
@@ -631,7 +629,8 @@ fn unrelated_modules_may_own_equal_effect_paths() {
             "fixtures/embedded/programs/effects/unrelated_modules_may_own_equal_effect_paths-01.wzi"
         )
         .to_string(),
-    );
+    )
+    .unwrap();
     let second = wizc::project::analyze_source(
         "second",
         "second.wzi",
@@ -639,8 +638,9 @@ fn unrelated_modules_may_own_equal_effect_paths() {
             "fixtures/embedded/programs/effects/unrelated_modules_may_own_equal_effect_paths-02.wzi"
         )
         .to_string(),
-    );
-    let checked = wizc::project::check_modules(&[first, second], 0);
+    )
+    .unwrap();
+    let checked = wizc::project::check_modules(&[first, second], 0).unwrap();
     let found: Vec<&str> = checked
         .module_tables()
         .iter()
@@ -735,10 +735,10 @@ fn check_project(modules: &[(&str, &str)]) -> Checked {
     let loaded: Vec<_> = modules
         .iter()
         .map(|(name, source)| {
-            project::analyze_source(name, &format!("{name}.wzi"), (*source).to_string())
+            project::analyze_source(name, &format!("{name}.wzi"), (*source).to_string()).unwrap()
         })
         .collect();
-    project::check_modules(&loaded, 0)
+    project::check_modules(&loaded, 0).unwrap()
 }
 
 fn project_codes(modules: &[(&str, &str)]) -> Vec<&'static str> {
@@ -818,10 +818,10 @@ fn authority_follows_a_shadowed_fall_through() {
     let loaded: Vec<_> = modules
         .iter()
         .map(|(name, source)| {
-            project::analyze_source(name, &format!("{name}.wzi"), (*source).to_string())
+            project::analyze_source(name, &format!("{name}.wzi"), (*source).to_string()).unwrap()
         })
         .collect();
-    let session = Session::from_modules(loaded, 1);
+    let session = Session::from_modules(loaded, 1).unwrap();
     let effects_of = |module: &str, function: &str| {
         session
             .effects()

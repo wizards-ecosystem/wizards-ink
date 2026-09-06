@@ -18,11 +18,13 @@ fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
 fn run(source: &str) -> (String, String) {
     let source = source.to_string();
     std::thread::spawn(move || {
-        let modules =
-            project::with_prelude(vec![project::analyze_source("main", "main.wzi", source)]);
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
         let syntax = modules[0].syntax_diagnostics();
         assert!(syntax.is_empty(), "{syntax:?}");
-        let checked = project::check_modules(&modules, 0);
+        let checked = project::check_modules(&modules, 0).unwrap();
         assert!(
             checked.module_tables()[0].diagnostics.is_empty(),
             "{:?}",
@@ -53,12 +55,11 @@ fn output(source: &str) -> String {
 
 /// The diagnostics a program produces, without running it.
 fn diagnostics(source: &str) -> Vec<String> {
-    let modules = project::with_prelude(vec![project::analyze_source(
-        "main",
-        "main.wzi",
-        source.to_string(),
-    )]);
-    let checked = project::check_modules(&modules, 0);
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
     checked.module_tables()[0]
         .diagnostics
         .iter()
