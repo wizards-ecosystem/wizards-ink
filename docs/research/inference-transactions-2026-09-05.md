@@ -199,3 +199,6 @@ hole-shape matching remains distinct from finite overlap unification. User-decla
 interface obligations are G-046 under ADR-0133. G-020's required platform evidence and
 G-023 through G-028 remain open. The local Windows GNU evidence does not open the
 surface batch or declare M1, Foundation or public-launch acceptance held.
+
+G-021 and G-022 were declared held on 2026-09-06
+([declaration record](milestone-declarations-2026-09-06.md)).

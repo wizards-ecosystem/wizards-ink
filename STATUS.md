@@ -10,7 +10,7 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 
 | Fact | State | Evidence |
 | --- | --- | --- |
-| Program milestone | M0 (law reconciliation) is in progress; no milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
+| Program milestone | M0 (law reconciliation) held on 2026-09-06 ([declaration](docs/research/milestone-declarations-2026-09-06.md)); M1 (Foundation repair) in progress; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
 | Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root; nothing narrows it below the entry and no standard-library operation takes one, so authority below the entry is still ambient | [ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) |
 | Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal that runs on both backends, not a compiler that builds the compiler | [readiness record](docs/research/self-hosting-readiness-2026-09-01.md) |
 | Packages | Not built: no resolver, lockfile, registry, or build plugins; `wzi.toml` is parsed by nothing | [ROADMAP.md](ROADMAP.md#m2-authority-package-and-interop-vertical-slice) |
@@ -43,9 +43,10 @@ than a maturity claim ([tooling](docs/design/tooling.md)).
 
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
 Ubuntu CLI check and a nightly differential/rehearsal soak. The
-[latest local gate](docs/research/compiler-budgets-2026-09-06.md#gate)
-passes on Windows GNU. Inspected hosted jobs were refused before any step ran because
-of account payment/spending restrictions; current platform qualification remains open.
+[latest local gate](docs/research/milestone-declarations-2026-09-06.md#the-gate)
+passes on Windows GNU and on Linux under WSL; macOS has never been exercised. Inspected
+hosted jobs were refused before any step ran because of account payment/spending
+restrictions; hosted platform qualification remains open.
 
 ## Implemented but experimental or incomplete
 
@@ -59,6 +60,12 @@ of account payment/spending restrictions; current platform qualification remains
   editor operations it supports. One answer differs in precision: catalogued `members`
   returns a list, so a position that is no member access and one whose receiver admits
   nothing both answer empty, while LSP keeps that distinction.
+
+- **Inference transactions and checker ownership.** One transaction owns every
+  speculative checker mutation, and probing, patterns, exclusivity, marks, hole fits
+  and trait obligations each have one state owner with unit tests; G-021 and G-022 are
+  held ([declaration](docs/research/milestone-declarations-2026-09-06.md),
+  [record](docs/research/inference-transactions-2026-09-05.md)).
 
 - **Compiler budgets.** Every compiler operation runs under a declared profile of
   work, logical storage, diagnostic and answer limits, with source, module, import and
@@ -82,8 +89,10 @@ of account payment/spending restrictions; current platform qualification remains
   Windows. [The implementation record](docs/research/guest-depth-runtime-2026-09-05.md)
   records the independent reference comparisons, call-transfer controls and passing
   combined Windows Rust gate. Feature/MSRV/target checks, fresh CLI corpus and site
-  examples, and local package verification also pass. Hosted platform qualification
-  and final integration remain open. G-027 is not declared held.
+  examples, and local package verification also pass. The runtime checkout was
+  integrated into `main` on 2026-09-06, and G-027 is held on the local Windows GNU and
+  Linux gates ([declaration](docs/research/milestone-declarations-2026-09-06.md)); hosted platform qualification is a recorded
+  limitation.
 
 ## Specified but not implemented
 
@@ -154,10 +163,13 @@ specifies and builds it; until then the reserved spellings are landing sites, no
   an unfinished audit does not establish a clean correctness claim.
 - **Compiler stack acceptance.** Source-dependent compiler traversals use worklists,
   and the CLI and integration harnesses no longer allocate oversized stacks. Complete
-  compiler and service cases pass on ordinary Windows threads. G-020 remains open for
-  the combined repository and cross-platform gate; sampled frame-address measurements
-  are observations, not total stack bounds
-  ([repair evidence](docs/research/compiler-stack-repair-2026-09-05.md)).
+  compiler and service cases pass on ordinary Windows and Linux threads, and G-020 is
+  held on those local gates ([declaration](docs/research/milestone-declarations-2026-09-06.md)). The hosted
+  matrix has never run, and sampled frame-address measurements are observations, not
+  total stack bounds ([repair evidence](docs/research/compiler-stack-repair-2026-09-05.md)).
+  The measurement runner behind the `stack-profile` feature did not compile between
+  `32557e8` and `07218f6`, because the plain Clippy gate never builds it; the contributor
+  gate now names the feature-enabled check.
 - **VM teardown drains without a budget.** During execution every deferred-drop drain
   keeps ADR-0018's per-turn budget, including at task retirement. Teardown drains what is
   left in one step, because no turn remains to charge it to. `unbudgeted_drained` in

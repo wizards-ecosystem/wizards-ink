@@ -306,3 +306,11 @@ same complete suite: 1,595 passed, zero failed and three existing ignored tests 
 The earlier extended and site records retain their original raw source and executable
 identities; this follow-up does not relabel them. This explanatory paragraph postdates
 their documentation captures and the Rust gate's working-tree snapshot.
+
+## Declaration, 2026-09-06
+
+The runtime checkout was integrated into `main` on 2026-09-06, and G-027 was declared held
+the same day on the local Windows GNU and Linux gates of the
+[declaration record](milestone-declarations-2026-09-06.md); hosted platform qualification
+stays the recorded limitation, and the sentences above that call G-027 open describe the
+state at their own dates.

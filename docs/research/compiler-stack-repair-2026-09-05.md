@@ -116,3 +116,11 @@ was refused at GitHub's account billing/spending preflight; every job had zero e
 steps. It establishes no platform result. The
 [foundation preparation record](foundation-preparation-2026-09-04.md) owns that final
 validation record and the broader completion boundary.
+
+## Declaration, 2026-09-06
+
+G-020 was declared held on 2026-09-06 on the local Windows GNU and Linux gates of the
+[declaration record](milestone-declarations-2026-09-06.md); the hosted matrix stays the
+recorded limitation, and the sentences above that call G-020 open describe the state at
+their own dates. The `stack-profile` runner did not compile between `32557e8` and
+`07218f6`, which is after every measurement above was taken.

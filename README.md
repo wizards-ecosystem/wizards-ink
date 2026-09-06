@@ -15,7 +15,7 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 
 | Fact | State | Evidence |
 | --- | --- | --- |
-| Program milestone | M0 (law reconciliation) is in progress; no milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
+| Program milestone | M0 (law reconciliation) held on 2026-09-06 ([declaration](docs/research/milestone-declarations-2026-09-06.md)); M1 (Foundation repair) in progress; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
 | Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root; nothing narrows it below the entry and no standard-library operation takes one, so authority below the entry is still ambient | [ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) |
 | Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal that runs on both backends, not a compiler that builds the compiler | [readiness record](docs/research/self-hosting-readiness-2026-09-01.md) |
 | Packages | Not built: no resolver, lockfile, registry, or build plugins; `wzi.toml` is parsed by nothing | [ROADMAP.md](ROADMAP.md#m2-authority-package-and-interop-vertical-slice) |

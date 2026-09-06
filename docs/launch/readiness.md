@@ -50,8 +50,8 @@ one immutable commit. Nothing about Gate 1 is a public action.
 
 ### Compiler
 
-- [ ] No 256 MiB stack wrapper remains.
-- [ ] Speculative inference has one auditable transaction invariant.
+- [x] No 256 MiB stack wrapper remains.
+- [x] Speculative inference has one auditable transaction invariant.
 - [ ] Fuzzing and resource-exhaustion gates are green.
 - [ ] Unsafe runtime paths pass the expanded evidence matrix.
 - [ ] Compiler service scale meets the published internal thresholds.

@@ -21,6 +21,7 @@ dispositions below.
 
 | Report | Pillar stress-tested | Biggest findings |
 | --- | --- | --- |
+| [milestone-declarations-2026-09-06.md](milestone-declarations-2026-09-06.md) | The owner's declaration of M0 and the held M1 rows | M0, G-020, G-021, G-022, G-027, G-080, G-091 and G-122 are held at one revision on local Windows GNU and Linux gates, after the tests the rows named were added; hosted CI, macOS, and the remaining M1 rows stay open |
 | [compiler-budgets-2026-09-06.md](compiler-budgets-2026-09-06.md) | G-024 declared per-operation compiler limits and the interrupted effect-checker split | Typed work, storage, diagnostic and answer refusal across the query spine; the budget exposed a quadratic parser event insertion and a trait table solved per question, both repaired; frontend controls and stress-CI ceilings remain open |
 | [guest-depth-runtime-2026-09-05.md](guest-depth-runtime-2026-09-05.md) | G-027 runtime implementation and scoped acceptance | Independent reference and transition controls and the combined Windows Rust gate pass; the record scopes current validation, with platform qualification and final integration open |
 | [guest-depth-budget-2026-09-05.md](guest-depth-budget-2026-09-05.md) | G-027 guest-call budget and host failure contract | Preserves the accepted law checkpoint and original fourteen-case plan; later implementation evidence is recorded separately |
