@@ -1,4 +1,4 @@
-//! `wzi fmt` — one canonical style, no options.
+//! `wzi fmt`: one canonical style, no options.
 //!
 //! The formatter reads the lossless syntax tree and re-emits the program from
 //! scratch: every layout decision is the formatter's, so two programs with the
@@ -79,10 +79,10 @@ impl std::error::Error for FormatError {
     }
 }
 
-/// The one column limit. Not configurable — see docs/design/tooling.md.
+/// The one column limit. Not configurable: see docs/design/tooling.md.
 pub const MAX_WIDTH: usize = 90;
 
-/// A width nothing reaches — used to render string-hole expressions flat when
+/// A width nothing reaches, used to render string-hole expressions flat when
 /// they do not contain a block whose statements require newline separators.
 ///
 /// Large rather than `usize::MAX` because [doc::Arena::render] measures in
@@ -221,7 +221,7 @@ impl<'a> Builder<'a> {
         self.lexed.tokens[index].span.text(self.source)
     }
 
-    /// Significant children in source order — trivia and newlines are dropped,
+    /// Significant children in source order: trivia and newlines are dropped,
     /// because layout is regenerated rather than copied.
     fn kids(&self, node: NodeId) -> FResult<Buffer<Kid>> {
         let mut kids = Buffer::new();
@@ -411,7 +411,7 @@ impl<'a> Builder<'a> {
 
     /// Comments sitting just before a closing delimiter, kept inside it.
     /// The comments between what was last emitted and `target`, or `None`
-    /// when there are none — which is what tells an empty pair of brackets
+    /// when there are none, which is what tells an empty pair of brackets
     /// holding a comment from one holding nothing at all.
     fn closing_comments(&mut self, target: usize) -> FResult<Option<DocId>> {
         Ok({
@@ -472,13 +472,13 @@ impl<'a> Builder<'a> {
     /// documents.
     ///
     /// The line ending is the whole point. A `//` comment runs to the end of
-    /// its line, so whatever a caller emitted after this went *inside* it —
+    /// its line, so whatever a caller emitted after this went *inside* it:
     /// `break_parent` breaks the enclosing groups but does not end anything.
     /// That is how a separator comma, a chain's next link, and a binary
     /// operator all came to be commented out.
     ///
     /// `None` when there is no comment, so a caller can tell "nothing here"
-    /// from "a line was ended" — the difference decides whether it still owes a
+    /// from "a line was ended": the difference decides whether it still owes a
     /// line break of its own.
     fn trailing_comment(&mut self) -> FResult<Option<DocId>> {
         Ok({
@@ -532,7 +532,7 @@ impl<'a> Builder<'a> {
                 self.meter.work(1)?;
                 if i > 0 {
                     // A soft break rather than a hard one: a piece that already
-                    // ended its own line — one ending in a comment, say — would
+                    // ended its own line (one ending in a comment, say) would
                     // otherwise be followed by a blank one.
                     let sep = if piece.blank_before {
                         self.arena.blank()?
@@ -587,7 +587,7 @@ impl<'a> Builder<'a> {
     }
 
     /// `import std.fs as fs`, `pub effect fs.read`: keywords spaced, dots flush.
-    /// Spacing follows the previous *significant* token, never the raw one —
+    /// Spacing follows the previous *significant* token, never the raw one:
     /// whitespace in the input must not survive into the output.
     fn dotted_path(&mut self, node: NodeId) -> FResult<DocId> {
         Ok({
@@ -632,7 +632,7 @@ impl<'a> Builder<'a> {
     }
 
     /// `struct`/`enum`: a header, then newline-separated members in braces.
-    /// Tokens are emitted strictly in source order — deferring the `{` past the
+    /// Tokens are emitted strictly in source order: deferring the `{` past the
     /// members would let their comments be collected twice, once into the header.
     fn declaration_with_members(
         &mut self,
@@ -804,8 +804,8 @@ impl<'a> Builder<'a> {
                 }
             }
             // The signature decides as one, so it breaks where a signature should
-            // break: at its parameters. Unless something else in it *must* break —
-            // a comment carries a hard line — in which case the parameters are not
+            // break: at its parameters. Unless something else in it *must* break (
+            // a comment carries a hard line) in which case the parameters are not
             // the reason and must not be the casualty, and get their decision back.
             let mut forced = false;
             for (i, doc) in sig.iter().enumerate() {
@@ -931,8 +931,8 @@ impl<'a> Builder<'a> {
             }
             sort_paths(self.meter, &mut paths)?;
             // A comma list like any other, rather than one text node with no break
-            // in it. An effect row is the one construct a *machine* grows — `wzi
-            // fix` maintains it and `wzi merge` resolves a conflict to the union —
+            // in it. An effect row is the one construct a *machine* grows (`wzi
+            // fix` maintains it and `wzi merge` resolves a conflict to the union)
             // so it is the one most likely to arrive too wide, and it was the only
             // thing the formatter emitted past 90 columns.
             let rendered = if paths.is_empty() {
@@ -972,7 +972,7 @@ impl<'a> Builder<'a> {
                     self.arena.group(all)?
                 } else {
                     // The first path stays on the `uses` line. spec/01 continues a
-                    // line that ends with a comma, and `uses` is not one — so a
+                    // line that ends with a comma, and `uses` is not one, so a
                     // break straight after the keyword ends the clause instead, and
                     // the result does not parse.
                     let space = self.arena.text(" ")?;
@@ -1220,7 +1220,7 @@ impl<'a> Builder<'a> {
         self.walk(node, walk::Emit::Expr(stmt_pos))
     }
 
-    /// Tokens with no spacing between them — names, literals, dotted paths.
+    /// Tokens with no spacing between them: names, literals, dotted paths.
     fn tokens_flush(&mut self, node: NodeId) -> FResult<DocId> {
         Ok({
             let mut parts = Buffer::new();
@@ -1368,7 +1368,7 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// `open a, b, c close` — flat when it fits, one element per line with a
+    /// `open a, b, c close`: flat when it fits, one element per line with a
     /// trailing comma when it does not.
     fn comma_list(
         &mut self,

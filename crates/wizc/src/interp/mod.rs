@@ -258,7 +258,7 @@ impl TestOutcome {
 ///
 /// The output is captured per test rather than written straight through.
 /// Sharing one stream meant everything printed arrived in a single block
-/// before any result line, with nothing to say which test wrote which line —
+/// before any result line, with nothing to say which test wrote which line:
 /// and the block's order and the result lines' order were not even the same.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TestRun {
@@ -515,7 +515,7 @@ fn unit_of<'a>(units: &'a [ModuleUnit<'a>], module: ModuleId) -> &'a ModuleUnit<
     let index = module.0 as usize - crate::check::world::STD_MODULES;
     units.get(index).unwrap_or_else(|| {
         panic!(
-            "every module the checker saw needs a unit to run — assemble the program with `project::with_prelude`"
+            "every module the checker saw needs a unit to run: assemble the program with `project::with_prelude`"
         )
     })
 }

@@ -1,4 +1,4 @@
-//! One name, several functions — resolved on the first argument.
+//! One name, several functions: resolved on the first argument.
 //!
 //! [spec/05](../../../docs/spec/05-functions.md) always said a dot-call
 //! resolves among in-scope functions whose *first parameter* matches, and that
@@ -137,7 +137,7 @@ fn map_is_one_name_on_two_containers() {
 #[test]
 fn a_pub_clause_may_reserve_headroom() {
     // A `pub` clause is a promise about what a function may ever do, and
-    // widening one is a major version ([ADR-0034]) — so reserving headroom is
+    // widening one is a major version ([ADR-0034]), so reserving headroom is
     // deliberate, and reporting it would be reporting the deliberate act. An
     // audit found the alternative (a warning) fought two other mechanisms:
     // `wzi fix` narrowed the clause back, and `--deny-warnings` failed CI.
@@ -321,7 +321,7 @@ fn a_private_function_does_not_leave_its_module_by_dot_call() {
 #[test]
 fn a_qualified_call_resolves_inside_the_module_it_names() {
     // An adversarial audit found `m.f(x)` resolving among the *caller's*
-    // candidates once `f` was overloaded — so a private local function, a
+    // candidates once `f` was overloaded, so a private local function, a
     // builtin, or the prelude could silently answer for the module named.
     let session = program(&[
         (
@@ -392,7 +392,7 @@ fn a_qualified_overload_needs_a_resolved_first_argument() {
 fn a_module_with_two_resources_can_have_both_consumed_from_outside() {
     // The use case ADR-0037 §2 exists for: `std.fs` needs a `FileHandle` and a
     // `Dir`. UFCS is module-local, so `fs.close(h)` is the only way a consumer
-    // ends one — and it was the path the qualified-call bug broke.
+    // ends one, and it was the path the qualified-call bug broke.
     let session = program(&[
         (
             "main",
@@ -415,7 +415,7 @@ fn a_module_with_two_resources_can_have_both_consumed_from_outside() {
 #[test]
 fn main_is_the_entry_point_so_there_is_one() {
     // Two `main`s with disjoint first parameters passed the overlap test, and
-    // every consumer of `main` went through `sole_fn()` — so entry-point
+    // every consumer of `main` went through `sole_fn()`, so entry-point
     // validation silently never ran and `wzi capabilities` reported nothing.
     assert_eq!(
         codes(include_str!(
@@ -503,7 +503,7 @@ const LABELLED: &str = include_str!(
 ///
 /// Resolution keys on the first *parameter*, and the argument filling it is
 /// not always the first one written. It used to refuse the call outright,
-/// which contradicted [spec/05](../../../docs/spec/05-functions.md) — labels
+/// which contradicted [spec/05](../../../docs/spec/05-functions.md): labels
 /// are the caller's choice, never a restriction.
 #[test]
 fn a_labelled_first_argument_still_picks_an_overload() {
@@ -552,7 +552,7 @@ fn main() uses io {{
 ///
 /// A label may be written anywhere ([spec/05](../../../docs/spec/05-functions.md)),
 /// so `f(a: 1, b: true)` and `f(b: true, a: 1)` are one call. Taking the
-/// first label in source order made them two different functions — quietly,
+/// first label in source order made them two different functions, quietly,
 /// with no diagnostic, on a program that checked clean.
 #[test]
 fn labels_that_name_two_candidates_first_are_ambiguous() {
@@ -1525,7 +1525,7 @@ fn an_optional_callable_field_ambiguity_does_not_offer_a_false_fix() {
     assert!(
         diagnostic
             .message
-            .ends_with(" — choose one inside a `match` so `None` still short-circuits"),
+            .ends_with(". Choose one inside a `match` so `None` still short-circuits"),
         "{diagnostic:?}"
     );
     assert!(diagnostic.fixits.is_empty(), "{diagnostic:?}");

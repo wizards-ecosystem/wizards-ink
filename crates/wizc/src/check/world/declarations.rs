@@ -36,7 +36,7 @@ pub(super) fn resolve_bounds_with<M: Policy>(
                     bound.span,
                     || {
                         meter.format(format_args!(
-                            "no trait `{}` — v0.2 derives Show, Eq, Ord, Hash, and Data structurally",
+                            "no trait `{}`: v0.2 derives Show, Eq, Ord, Hash, and Data structurally",
                             bound.text
                         ))
                     },
@@ -57,8 +57,8 @@ pub(super) fn resolve_bounds_with<M: Policy>(
 /// The key an item is registered under.
 ///
 /// Normally its name. An item whose name the parser could not read still has a
-/// body, and that body still has mistakes in it worth reporting — ADR-0029 says
-/// the tree elaborates — so it is registered too, under a key no identifier can
+/// body, and that body still has mistakes in it worth reporting (ADR-0029 says
+/// the tree elaborates) so it is registered too, under a key no identifier can
 /// spell. Nothing resolves to it, and two of them are not duplicates of each
 /// other, because the key is where the missing name would have been.
 ///

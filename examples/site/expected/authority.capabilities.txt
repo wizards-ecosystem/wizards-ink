@@ -3,7 +3,7 @@ running it can:
   io
 
 calling its public API can:
-  nothing — no compiler-reported authority
+  nothing: no compiler-reported authority
 
 running its tests can:
   fs.read

@@ -79,7 +79,7 @@ Ok(())
                         if compound && matches!(checker.ast.expr(target).kind, ExprKind::Index { .. })
                             && checker.tables.index_kind.get(&target) == Some(&IndexKind::MapKey)
                         {
-                            checker.error("map-compound", span, "map entries update with `m[k] = ...` — a compound read could find nothing")?;
+                            checker.error("map-compound", span, "map entries update with `m[k] = ...`: a compound read could find nothing")?;
                         }
 
 Ok(())
@@ -156,11 +156,11 @@ Ok(())
                     let ty = walk.take()?;
                     let is_range = matches!(checker.shallow(&ty)?, Ty::Struct(id, _) if id == checker.world.range);
                     if write {
-                        checker.error("no-string-position-write", span, "String positions are not assignable — named slices return values; build a replacement String and assign the whole variable")?;
+                        checker.error("no-string-position-write", span, "String positions are not assignable: named slices return values; build a replacement String and assign the whole variable")?;
                     } else if is_range {
-                        checker.error("no-string-slice", span, "a bracket does not say whether its unit is code points or bytes — use `text.slice(range)` or `text.byte_slice(range)`")?;
+                        checker.error("no-string-slice", span, "a bracket does not say whether its unit is code points or bytes: use `text.slice(range)` or `text.byte_slice(range)`")?;
                     } else {
-                        checker.error("no-string-index", span, "strings aren't bracket-indexable — iterate `chars()` or use `s.slice(range)` / `s.byte_slice(range)`")?;
+                        checker.error("no-string-index", span, "strings aren't bracket-indexable: iterate `chars()` or use `s.slice(range)` / `s.byte_slice(range)`")?;
                     }
                     walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
 
@@ -175,7 +175,7 @@ Ok(())
                 checker.error(
                     "cannot-infer",
                     span,
-                    "the type here isn't known yet — add an annotation",
+                    "the type here isn't known yet: add an annotation",
                 )?;
                 self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
             }

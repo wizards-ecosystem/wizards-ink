@@ -2,9 +2,9 @@
 //!
 //! Locals keep the slot numbers the checker already assigned, so slot *is*
 //! register; temporaries stack above them and are released at each statement
-//! boundary. Everything the checker decided — which name resolves to what,
-//! which call target, which arm of a `?.`, which parameter each argument fills
-//! — is read out of `ModuleTables` rather than worked out again.
+//! boundary. Everything the checker decided (which name resolves to what,
+//! which call target, which arm of a `?.`, which parameter each argument fills)
+//! is read out of `ModuleTables` rather than worked out again.
 //!
 //! Evaluation order is the tree-walker's, exactly: receiver, then arguments in
 //! source order, then defaults in parameter order. Two backends that disagree
@@ -59,11 +59,11 @@ fn compile_validated(
 ) -> Result<Program, crate::interp::ExecutionError> {
     // The checker adds the prelude to what it checks whether or not a caller
     // did, so a caller that then runs the program is one module short of the
-    // code it compiled — a silent index off the end, once.
+    // code it compiled: a silent index off the end, once.
     assert_eq!(
         units.len(),
         checked.module_tables.len(),
-        "every module the checker saw needs a unit to run — assemble the program with `project::with_prelude`"
+        "every module the checker saw needs a unit to run: assemble the program with `project::with_prelude`"
     );
     let mut compiler = Compiler {
         checked,
@@ -159,7 +159,7 @@ fn compile_validated(
 }
 
 /// Everything one body needs to be compiled. `info_key` is the checker's key
-/// for the frame layout — a closure's is its expression, not its block.
+/// for the frame layout: a closure's is its expression, not its block.
 struct BodyPlan {
     module: ModuleId,
     body: ExprId,
@@ -939,7 +939,7 @@ impl<'a> Compiler<'a> {
         self.release(mark);
     }
 
-    /// Closes every scope down to `depth` — what a jump out of a scope block
+    /// Closes every scope down to `depth`: what a jump out of a scope block
     /// owes before it leaves.
     fn exit_scopes(&mut self, depth: u32, span: Span) {
         for _ in depth..self.frame().scopes {

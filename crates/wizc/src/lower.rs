@@ -389,7 +389,7 @@ fn is_pat_kind(kind: NodeKind) -> bool {
         // As for expressions and types: a pattern the parser could not read is
         // still one of the pieces. Dropping it made `(1.5, b)` a one-element
         // tuple pattern, so the author was told their two-element pattern takes
-        // one piece apart — a mistake they had not made, on top of the one they
+        // one piece apart: a mistake they had not made, on top of the one they
         // had ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
         | N::ErrorTree
     )

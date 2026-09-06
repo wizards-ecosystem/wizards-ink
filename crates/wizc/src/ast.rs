@@ -59,7 +59,7 @@ impl Module {
 
     /// Whether junk after this expression ended its statement early. Such a
     /// value was never deliberately discarded, so `unused-result` about it
-    /// would be the vaguer of two diagnostics for one mistake — the rule
+    /// would be the vaguer of two diagnostics for one mistake: the rule
     /// [`Parser::err_here`](syntax/parser.rs) already follows.
     pub fn cut_short(&self, id: ExprId) -> bool {
         match self.cut_short_with(id, || Ok::<(), std::convert::Infallible>(())) {
@@ -155,7 +155,7 @@ pub enum Item {
     Effect(EffectDef),
 }
 
-/// `effect ai` — declaring an effect (and, implicitly, every namespace above it).
+/// `effect ai`: declaring an effect (and, implicitly, every namespace above it).
 #[derive(Clone, Debug)]
 pub struct EffectDef {
     pub path: Vec<Name>,
@@ -267,7 +267,7 @@ pub struct FnDef {
     pub params: Vec<Param>,
     pub ret: Option<TypeId>,
     pub uses: Option<UsesClause>,
-    /// End of the signature proper — where a machine-written `uses` clause
+    /// End of the signature proper: where a machine-written `uses` clause
     /// goes, and where an existing one is replaced from.
     pub sig_end: u32,
     pub body: ExprId,
@@ -310,7 +310,7 @@ pub struct Expr {
 #[derive(Clone, Debug)]
 pub enum ExprKind {
     Missing,
-    /// `???` — a typed hole: the compiler knows what belongs here, and says
+    /// `???`, a typed hole: the compiler knows what belongs here, and says
     /// so ([docs/design/compiler-architecture.md]).
     Hole,
     /// `return`, `break` and `continue` are expressions of type `Never`
@@ -377,7 +377,7 @@ pub enum ExprKind {
         body: ExprId,
     },
     Try(ExprId),
-    /// `spawn e` — the operand is lowered into a no-argument closure, so it
+    /// `spawn e`: the operand is lowered into a no-argument closure, so it
     /// captures exactly the way any escaping closure does.
     Spawn(ExprId),
     /// Every task spawned inside a scope finishes before it leaves.
@@ -591,7 +591,7 @@ pub enum TypeRefKind {
     },
 }
 
-/// A validated `{expr:spec}` format spec — `[align][sign][0][width][,][.prec][type]`.
+/// A validated `{expr:spec}` format spec: `[align][sign][0][width][,][.prec][type]`.
 pub const MAX_FORMAT_COUNT: u32 = u16::MAX as u32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]

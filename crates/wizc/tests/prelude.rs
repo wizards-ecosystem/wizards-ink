@@ -55,7 +55,7 @@ fn a_module_named_prelude_is_an_ordinary_module() {
 
 #[test]
 fn nothing_a_module_named_prelude_defines_is_published() {
-    // `other` imports nothing, so it sees nothing — the prelude publish is
+    // `other` imports nothing, so it sees nothing: the prelude publish is
     // the compiler's, and a filename cannot claim it.
     let session = program(&[
         (
@@ -118,7 +118,7 @@ fn a_definition_in_the_prelude_is_not_a_place_to_jump_to() {
 #[test]
 fn a_first_argument_that_fits_nothing_says_so() {
     // The prelude function is one more overload candidate, held to the same
-    // first-argument test — it used to be forwarded to unconditionally, which
+    // first-argument test, it used to be forwarded to unconditionally, which
     // turned a good `no-overload` into a type mismatch against `List<{error}>`.
     let session = program(&[(
         "main",

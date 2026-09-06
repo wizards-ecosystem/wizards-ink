@@ -101,7 +101,7 @@ struct Keyed<K: Hash, V> {
 Bounds are checked wherever a generic is used, against the resolved type arguments:
 
 ```text
-error: `Map<String, Int>` must be ordered here — `largest` needs it — but `Map<String, Int>` does not
+error: `Map<String, Int>` must be ordered here: `largest` needs it, but `Map<String, Int>` does not
 ```
 
 ## `sort` and `sort_by_key`

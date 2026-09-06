@@ -1,4 +1,4 @@
-//! `wzi mcp` — the Model Context Protocol over the same queries.
+//! `wzi mcp`: the Model Context Protocol over the same queries.
 //!
 //! An agent's loop is generate → compile → read structured diagnostics → fix,
 //! so the tools it needs are the ones an IDE needs, in a different envelope

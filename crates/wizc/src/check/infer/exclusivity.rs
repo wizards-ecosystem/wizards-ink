@@ -152,7 +152,7 @@ impl<'a> Exclusivity<'a> {
                         "exclusivity",
                         span,
                         format_args!(
-                            "`{}` is passed inout twice with overlapping paths — two inout paths must be statically disjoint fields",
+                            "`{}` is passed inout twice with overlapping paths: two inout paths must be statically disjoint fields",
                             left.name
                         ),
                     )?;

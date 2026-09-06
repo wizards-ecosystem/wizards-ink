@@ -3,7 +3,7 @@
 //! These are written as paths from the source file, so a reader following one
 //! in an editor or on a forge lands where it says. That makes the number of
 //! `../` a fact about how deep the file sits, and thirty-three of them were
-//! one level short — three dots from `src/check/` reach `crates/docs`,
+//! one level short: three dots from `src/check/` reach `crates/docs`,
 //! which has never existed. Nothing checked, so nothing said.
 
 use std::path::{Path, PathBuf};
@@ -68,7 +68,7 @@ fn a_doc_link_points_at_something() {
     }
     assert!(
         checked > 20,
-        "only {checked} links found — is the scan working?"
+        "only {checked} links found: is the scan working?"
     );
     assert!(
         dangling.is_empty(),

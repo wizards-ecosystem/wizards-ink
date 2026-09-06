@@ -89,7 +89,7 @@ impl Lowerer<'_, '_, '_> {
             let mut diagnostic = self.meter.diagnostic(
                 "missing-import-alias",
                 span,
-                format_args!("every import names its binding — write `as {}`", last.text),
+                format_args!("every import names its binding: write `as {}`", last.text),
             )?;
             let replacement = self.meter.format_text(format_args!(" as {}", last.text))?;
             self.meter.fixit(
@@ -351,7 +351,7 @@ impl Lowerer<'_, '_, '_> {
                     StrPart::Hole { .. } => self.error(
                         "test-name-hole",
                         self.span(string)?,
-                        format_args!("test names are plain strings — no `{{}}` holes"),
+                        format_args!("test names are plain strings: no `{{}}` holes"),
                     )?,
                 }
             }

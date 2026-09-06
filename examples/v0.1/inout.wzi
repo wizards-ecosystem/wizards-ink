@@ -1,4 +1,4 @@
-// inout: a function that mutates its caller's variable — explicit at both ends.
+// inout: a function that mutates its caller's variable: explicit at both ends.
 
 fn sort(list: inout List<Int>) {
     // Insertion sort, in place

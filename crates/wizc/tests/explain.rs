@@ -114,12 +114,12 @@ fn explanations_name_the_current_collection_and_reserved_surfaces() {
 ///
 /// [every_explained_code_is_one_the_compiler_emits] catches an explanation for
 /// a code that no longer exists. Nothing caught a code with no explanation, and
-/// fifteen accumulated — including `hole`, which is one of the language's
+/// fifteen accumulated, including `hole`, which is one of the language's
 /// distinctive features.
 ///
 /// A code reaches this by being *emitted*: the programs below are the ones that
 /// draw it. A code with neither an entry here nor an explanation is still
-/// missed, which is what the list above is for — but a code that any of these
+/// missed, which is what the list above is for, but a code that any of these
 /// programs produces cannot slip through.
 #[test]
 fn nothing_these_programs_report_is_left_unexplained() {

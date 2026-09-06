@@ -664,7 +664,7 @@ fn finite_float_arithmetic_is_exactly_ieee() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/float_arithmetic_is_exactly_ieee-01.wzi"
     );
-    // `a` is 2^53: adding one rounds away, which is the whole point — no
+    // `a` is 2^53: adding one rounds away, which is the whole point: no
     // extended precision, no reassociation, no FMA contraction.
     assert_eq!(
         run(source),

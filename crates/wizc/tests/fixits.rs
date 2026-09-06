@@ -6,7 +6,7 @@
 //! writing; this catches it before anyone runs the tool.
 //!
 //! "Machine applicable" is the whole claim being tested. A `MaybeIncorrect`
-//! fix-it — `count++` becoming `count += 1`, which guesses at intent — is
+//! fix-it (`count++` becoming `count += 1`, which guesses at intent) is
 //! deliberately not applied and deliberately not checked here.
 
 use wizc::diagnostics::{Applicability, Diagnostic, TextEdit};

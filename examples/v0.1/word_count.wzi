@@ -1,4 +1,4 @@
-// A small CLI: arguments, file reading, a Map accumulator — wc for words.
+// A small CLI: arguments, file reading, a Map accumulator: wc for words.
 //
 //   wzi run word_count.wzi -- input.txt
 

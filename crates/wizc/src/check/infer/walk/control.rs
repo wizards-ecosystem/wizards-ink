@@ -87,12 +87,12 @@ impl<'a> Walk<'a> {
                                 other => {
                                     let shown = checker.show(&other)?;
                                     checker.error(
-                                    "numeric-op",
-                                    stmt.span,
-                                    format_args!(
-                                        "compound assignment is numeric — this target is {shown}"
-                                    ),
-                                )?;
+                                        "numeric-op",
+                                        stmt.span,
+                                        format_args!(
+                                            "compound assignment is numeric: this target is {shown}"
+                                        ),
+                                    )?;
                                     checker.budget.work(1)?;
                                     drop(shown);
                                 }

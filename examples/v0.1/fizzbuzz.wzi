@@ -1,4 +1,4 @@
-// FizzBuzz — match as an expression, tuple patterns, ranges, interpolation,
+// FizzBuzz: match as an expression, tuple patterns, ranges, interpolation,
 // and a top-level constant.
 
 let limit = 100

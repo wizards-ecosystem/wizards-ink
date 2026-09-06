@@ -271,7 +271,7 @@ Ok(())
                     "labels-required",
                     span,
                     format_args!(
-                        "`{0}` construction labels every field — `{0}(field: value)`",
+                        "`{0}` construction labels every field: `{0}(field: value)`",
                         state.name
                     ),
                 )?;

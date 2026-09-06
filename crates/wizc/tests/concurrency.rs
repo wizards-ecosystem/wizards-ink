@@ -1,7 +1,7 @@
 //! Structured concurrency: green threads on the VM.
 //!
-//! Scheduling here is deterministic — one thread, a FIFO ready queue, fuel
-//! counted at call entries and loop back-edges — so every interleaving these
+//! Scheduling here is deterministic (one thread, a FIFO ready queue, fuel
+//! counted at call entries and loop back-edges) so every interleaving these
 //! tests record is a fact about the design, not a race that happened to go one
 //! way.
 
@@ -287,7 +287,7 @@ fn sort_by_key_callbacks_may_suspend() {
 #[test]
 fn no_builtin_calls_back_into_wizzy_any_more() {
     // `Option.map` was the last one. It is a prelude function now, so its
-    // callback runs on the Wizzy stack and parks like anything else — the
+    // callback runs on the Wizzy stack and parks like anything else: the
     // host-stack edge is closed rather than narrowed.
     let (out, panic) = run(include_str!(
         "fixtures/embedded/programs/concurrency/no_builtin_calls_back_into_wizzy_any_more-01.wzi"

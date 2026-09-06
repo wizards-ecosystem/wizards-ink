@@ -340,7 +340,7 @@ impl Checker<'_> {
             let message = if matches!(shown, Ty::Var(_) | Ty::Error) {
                 copy_text(
                     self.budget,
-                    "nothing here says what `???` should be — annotate it, or fill in enough around it that the compiler can tell",
+                    "nothing here says what `???` should be: annotate it, or fill in enough around it that the compiler can tell",
                 )?
             } else {
                 format_text(
@@ -407,7 +407,7 @@ impl Checker<'_> {
                     self.error(
                         "cannot-infer",
                         span,
-                        "the type here can't be inferred — add an annotation",
+                        "the type here can't be inferred: add an annotation",
                     )?;
                 }
             }
@@ -627,7 +627,7 @@ pub(super) fn absent_value_in(
         }
         if same {
             return Ok(Some(
-                " — Wizzy has no null: an absent value is `None`, and a type that may be absent is `Option<T>`",
+                ". Wizzy has no null: an absent value is `None`, and a type that may be absent is `Option<T>`",
             ));
         }
     }

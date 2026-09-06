@@ -1,7 +1,7 @@
 // DESIGN SKETCH: AI as an ordinary package.
 // Delivered by: ADR-0008 declared effects, ROADMAP v0.3 packages.
 //
-// AI is an ordinary effectful library — `effect ai` is DECLARED BY THE LIBRARY, not
+// AI is an ordinary effectful library: `effect ai` is DECLARED BY THE LIBRARY, not
 // built into the compiler. The core language works perfectly with no AI provider.
 
 import ai as ai        // a third-party package; declares `effect ai` and needs caps.net
@@ -23,7 +23,7 @@ fn classify(client: ai.Client, ticket: Ticket) -> Result<Category, ai.Error>
 {
     // The tag protocol is deliberately deferred; this sketch interpolates text fields
     // and makes no claim about the future wire representation of non-scalar values.
-    // The return type constrains the answer to one of four variants — or ai.Error.
+    // The return type constrains the answer to one of four variants, or ai.Error.
     client.ask<Category>(prompt"Classify this support ticket: {ticket.subject}\n{ticket.body}")
 }
 

@@ -1,8 +1,8 @@
 //! A guarantee names its evidence class where it is claimed.
 //!
 //! [ADR-0042](../../../docs/decisions/0042-theory-sequencing.md) §3. The rule
-//! it replaced — "each theorem lands before or with the feature it guarantees"
-//! — was a rule about sequencing enforced by whoever remembered, and it went
+//! it replaced, "each theorem lands before or with the feature it guarantees",
+//! was a rule about sequencing enforced by whoever remembered, and it went
 //! unnoticed for a version and a half. A rule about prose enforced by whoever
 //! remembers is the same rule in a smaller font, so this is the check: a
 //! paragraph that claims something is proven says which kind of evidence it
@@ -28,7 +28,7 @@ const CLAIMS: &[&str] = &[
     "deadlock freedom",
 ];
 
-/// The six classes, as ADR-0125 amends ADR-0042, written in backticks — and
+/// The six classes, as ADR-0125 amends ADR-0042, written in backticks, and
 /// `cited`, which marks a result published by someone else.
 const CLASSES: &[&str] = &[
     "`implemented`",
@@ -168,15 +168,15 @@ fn a_guarantee_names_its_evidence() {
             unnamed.extend(here.into_iter().skip(allowed));
         } else if here.len() < allowed {
             improved.push(format!(
-                "{file}: {} left, OUTSTANDING still says {allowed} — lower it",
+                "{file}: {} left, OUTSTANDING still says {allowed}: lower it",
                 here.len()
             ));
         }
     }
     assert!(
         unnamed.is_empty(),
-        "ADR-0042 §3: a guarantee names its class — `specified`, `argued`, \
-         `mechanized` or `assumed` — in the paragraph that claims it.\n{}",
+        "ADR-0042 §3: a guarantee names its class (`specified`, `argued`, \
+         `mechanized` or `assumed`) in the paragraph that claims it.\n{}",
         unnamed.join("\n")
     );
     assert!(

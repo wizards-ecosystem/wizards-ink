@@ -1,7 +1,7 @@
 # Task list
 
 Programs to ask for, per [ADR-0041](../docs/decisions/0041-evidence-source.md). Each is
-stated as *what the program should do*, never as *which feature to use* — naming the
+stated as *what the program should do*, never as *which feature to use*, naming the
 feature would tell the generator the answer, and whether the language leads someone to the
 right construct is most of what is being measured.
 
@@ -23,7 +23,7 @@ which it did.
 
 ## Failure and absence
 
-9. Look up a value that may not be there, and print a default when it is not — twice, once
+9. Look up a value that may not be there, and print a default when it is not, twice, once
    where the default is cheap and once where computing it is expensive.
 10. Read two files and combine them, reporting *which* one failed when either does.
 11. Validate a record with several fields and report **every** problem, not just the first.
@@ -36,7 +36,7 @@ which it did.
 14. Model a tree of comments where each comment may have replies, and count them all.
 15. Model a state machine with four states and print the sequence of transitions a list of
     events causes.
-16. Represent a value that is either a number, a string, a list of them, or nothing — and
+16. Represent a value that is either a number, a string, a list of them, or nothing, and
     print it back in a readable form.
 
 ## Mutation and ownership
@@ -48,7 +48,7 @@ which it did.
 
 ## Effects and honesty
 
-21. Write a function that is pure, and one that reads a file, and one that calls both —
+21. Write a function that is pure, and one that reads a file, and one that calls both, 
     and let the compiler tell you what to write on each signature.
 22. Write a program where a helper's effects change after an edit, and observe what the
     compiler asks you to do.
@@ -64,7 +64,7 @@ which it did.
 
 ## Resources
 
-27. Open something that must be closed, use it, and close it — including on the path where
+27. Open something that must be closed, use it, and close it, including on the path where
     an operation in the middle fails.
 28. Hold two such things at once and close both, in the right order.
 

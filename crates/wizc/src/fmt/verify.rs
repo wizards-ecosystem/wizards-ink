@@ -33,7 +33,7 @@ pub(super) fn verify(
             "fmt-unstable",
             crate::span::Span::new(0, 0),
             format_args!(
-                "`wzi fmt` refused to rewrite this file: {reason}. This is a formatter bug — please report it with the file."
+                "`wzi fmt` refused to rewrite this file: {reason}. This is a formatter bug: please report it with the file."
             ),
         )?;
         let diagnostics = Buffer::from_iter(meter, [diagnostic])?.into_vec();

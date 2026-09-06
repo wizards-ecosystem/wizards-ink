@@ -616,7 +616,7 @@ impl<'a> Walk<'a> {
             message: "moved here".to_string(),
         });
         diagnostic.fixits.push(crate::diagnostics::FixIt {
-            message: "a linear value is not copyable — use it before the move, or have the callee give it back".to_string(),
+            message: "a linear value is not copyable: use it before the move, or have the callee give it back".to_string(),
             edits: Vec::new(),
             applicability: crate::diagnostics::Applicability::MaybeIncorrect,
         });
@@ -659,7 +659,7 @@ impl<'a> Walk<'a> {
                 let (message, help) = if self.in_spawn {
                     (
                         "a spawned task cannot take a linear value with it",
-                        "a task's captures are copies — consume the value before spawning, or send data over a channel",
+                        "a task's captures are copies: consume the value before spawning, or send data over a channel",
                     )
                 } else {
                     (

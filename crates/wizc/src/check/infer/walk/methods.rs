@@ -87,7 +87,7 @@ impl<'a> Walk<'a> {
                                     "type-as-value",
                                     span,
                                     format_args!(
-                                        "`{module_name}.{0}` is an enum — construct it with \
+                                        "`{module_name}.{0}` is an enum: construct it with \
                                          `{module_name}.{0}.Variant(...)`",
                                         name.text
                                     ),
@@ -518,7 +518,7 @@ impl<'a> Walk<'a> {
                 "cannot-infer",
                 state.input.call.span,
                 format_args!(
-                    "the receiver's type isn't known yet, so `{}` can't be resolved — annotate it",
+                    "the receiver's type isn't known yet, so `{}` can't be resolved: annotate it",
                     state.input.name.text
                 ),
             )?;

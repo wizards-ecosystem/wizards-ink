@@ -24,7 +24,7 @@ pub struct TextEdit {
 
 /// Applies a set of edits to a source file, or `None` if they cannot be.
 ///
-/// `None` for two overlapping edits — which of them wins would be a coin toss —
+/// `None` for two overlapping edits (which of them wins would be a coin toss)
 /// and for any span that is not a character boundary of this text, since a fix
 /// for one file cannot be applied to another. Rightmost first, so earlier spans
 /// still index the text they were measured against.
@@ -109,7 +109,7 @@ impl Diagnostic {
 /// One file, prepared to render diagnostics against.
 ///
 /// Building the line index is the length of the file, so building one per
-/// diagnostic costs their product — and a file that does not compile is
+/// diagnostic costs their product, and a file that does not compile is
 /// exactly the file with many diagnostics in it. Eight thousand of them on a
 /// 64 KB file took three and a half seconds to print and a sixth of a second
 /// to work out.
@@ -180,7 +180,7 @@ impl<'a> Source<'a> {
     }
 
     /// The line `line` sits on, found through the index rather than by counting
-    /// lines from the top of the file — which was the other half of the same
+    /// lines from the top of the file, which was the other half of the same
     /// product.
     fn line_text(&self, line: u32) -> &str {
         match self.index.line(line) {
@@ -335,7 +335,7 @@ fn byte_of(text: &str, n: usize) -> usize {
 /// A byte offset that is certainly inside `source`.
 ///
 /// `render` is public and takes a span the caller chose, so a span from another
-/// file — or one built by hand — reaches it. Answering about the wrong place is
+/// file (or one built by hand) reaches it. Answering about the wrong place is
 /// a poor diagnostic; killing the process is not a diagnostic at all.
 fn clamped(source: &str, offset: u32) -> line_index::TextSize {
     let mut offset = (offset as usize).min(source.len());
@@ -350,7 +350,7 @@ mod tests {
     use super::*;
 
     /// `é` is two bytes, so a column counted in bytes lands one past the
-    /// thing it points at — and further with every character before it.
+    /// thing it points at, and further with every character before it.
     const LINE: &str = "let s = \"hé\" + wrong";
 
     fn at_wrong() -> Span {
@@ -534,8 +534,8 @@ let bcd = 2
 
     /// A caret lands under the thing it points at, on a terminal.
     ///
-    /// Padding was counted in characters, so a line of four CJK ideographs —
-    /// two columns each — put the caret four columns to the left of what it
+    /// Padding was counted in characters, so a line of four CJK ideographs (
+    /// two columns each) put the caret four columns to the left of what it
     /// pointed at.
     #[test]
     fn a_caret_is_padded_in_columns() {
@@ -548,7 +548,7 @@ let bcd = 2
         );
         let source_line = rendered.lines().nth(2).expect("the source line");
         let caret_line = rendered.lines().nth(3).expect("the caret line");
-        // Columns before the mark, which is not the byte offset of it — the
+        // Columns before the mark, which is not the byte offset of it: the
         // source line is where those two differ, and that is the whole point.
         let columns_before =
             |text: &str, mark: char| display_width(&text[..text.find(mark).expect("the mark")]);

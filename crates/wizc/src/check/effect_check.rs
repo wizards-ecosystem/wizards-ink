@@ -2,7 +2,7 @@
 //! exact private clause or public authority ceiling.
 //!
 //! Inference is set-based and rank-1 (Koka/Flix's shape). A function's effect is
-//! its **ground** set — what its own body and its non-polymorphic callees do —
+//! its **ground** set (what its own body and its non-polymorphic callees do)
 //! plus a set of **parameter positions** it forwards: `map(xs, f)` has whatever
 //! effects `f` has, and writes nothing in its signature to say so. Only the
 //! ground set is rendered, which is why a bare-looking higher-order signature is
@@ -11,8 +11,8 @@
 //! The rank-1 boundary is where a function value stops being an argument: a
 //! function value that is stored, returned, or otherwise escapes must be
 //! authority-free, because a bare `fn` type in data constrains authority, not
-//! the other behavior facets. Effect rows in types — the
-//! escape hatch for storing an effectful callback — arrive with v0.3.
+//! the other behavior facets. Effect rows in types (the
+//! escape hatch for storing an effectful callback) arrive with v0.3.
 
 mod report;
 mod slots;

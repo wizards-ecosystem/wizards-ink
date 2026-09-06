@@ -240,7 +240,7 @@ impl<'s> Parser<'s, '_, '_> {
         }
         // A keyword where a name goes is the name the author meant to
         // write. Saying `expected an identifier` leaves them looking at a
-        // word that plainly is one, so say which word and why — and take it,
+        // word that plainly is one, so say which word and why, and take it,
         // so recovery keeps the surrounding construct intact.
         if kind == T::Ident && self.nth(0)? != T::Ident && self.nth(0)?.is_word() {
             let diagnostic = self.name_keyword_diagnostic()?;
@@ -251,7 +251,7 @@ impl<'s> Parser<'s, '_, '_> {
         // Past the nesting bound the parser is no longer reading the program
         // that was written, so every token it expects after that is about its
         // own recovery. One breach produced 113 more sentences, every one of
-        // them asking for a closing paren — which is the amplification the
+        // them asking for a closing paren, which is the amplification the
         // bound exists to prevent, moved from the stack into the output.
         if self.reported_too_deep {
             return Ok(());
@@ -389,7 +389,7 @@ impl<'s> Parser<'s, '_, '_> {
             }
             _ if self.text_is(text, "actor")? => "actors arrive with `Shared<T>` in v0.3",
             _ if self.text_is(text, "extern")? => {
-                "foreign code is a `component`, not a linked symbol — ADR-0026"
+                "foreign code is a `component`, not a linked symbol (ADR-0026)"
             }
             _ => return Ok(None),
         }))
@@ -422,13 +422,13 @@ impl<'s> Parser<'s, '_, '_> {
         let text = self.cur_text()?;
         let span = self.cur_span()?;
         match text {
-        _ if self.text_is(text, "do")? => self.meter.diagnostic("no-do-while", span, format_args!("Wizzy has no `do while` loop — use `loop` with an internal `break`")),
-        _ if self.text_is(text, "where")? => self.meter.diagnostic("no-where-clause", span, format_args!("Wizzy has no `where` clauses — write bounds inline as `T: Ord`; match guards use `if`")),
-        _ if self.text_is(text, "defer")? => self.meter.diagnostic("no-defer", span, format_args!("Wizzy has no `defer` — a resource binding is closed automatically when its scope exits")),
-        _ if self.text_is(text, "trait")? || self.text_is(text, "impl")? => self.meter.diagnostic("no-user-traits", span, format_args!("Wizzy has no `{text}` declarations — Eq, Ord, Hash, and Show are derived structurally")),
-        _ if self.text_is(text, "unsafe")? => self.meter.diagnostic("no-unsafe", span, format_args!("Wizzy has no `unsafe` escape hatch — foreign authority belongs behind a component boundary")),
+        _ if self.text_is(text, "do")? => self.meter.diagnostic("no-do-while", span, format_args!("Wizzy has no `do while` loop: use `loop` with an internal `break`")),
+        _ if self.text_is(text, "where")? => self.meter.diagnostic("no-where-clause", span, format_args!("Wizzy has no `where` clauses: write bounds inline as `T: Ord`; match guards use `if`")),
+        _ if self.text_is(text, "defer")? => self.meter.diagnostic("no-defer", span, format_args!("Wizzy has no `defer`: a resource binding is closed automatically when its scope exits")),
+        _ if self.text_is(text, "trait")? || self.text_is(text, "impl")? => self.meter.diagnostic("no-user-traits", span, format_args!("Wizzy has no `{text}` declarations: Eq, Ord, Hash, and Show are derived structurally")),
+        _ if self.text_is(text, "unsafe")? => self.meter.diagnostic("no-unsafe", span, format_args!("Wizzy has no `unsafe` escape hatch: foreign authority belongs behind a component boundary")),
         _ => match self.decided(text)? {
-            Some(what) => self.meter.diagnostic("reserved-word", span, format_args!("`{text}` is reserved — {what}")),
+            Some(what) => self.meter.diagnostic("reserved-word", span, format_args!("`{text}` is reserved: {what}")),
             None => self.meter.diagnostic("reserved-word", span, format_args!("`{text}` is reserved for a future version of Wizzy")),
         },
     }
@@ -459,8 +459,8 @@ impl<'s> Parser<'s, '_, '_> {
     /// Consumes one construct, brackets matched, leaving the closer that
     /// belongs to whoever called down here.
     ///
-    /// A construct is not always one token followed by brackets — `List<Int>`
-    /// and `f(x)` both start with a name — so this stops only where nothing
+    /// A construct is not always one token followed by brackets (`List<Int>`
+    /// and `f(x)` both start with a name) so this stops only where nothing
     /// is about to open. Stopping at the name left `<Int>` behind, and every
     /// enclosing `>` then failed in turn: one refusal became 259 diagnostics.
     fn skip_balanced(&mut self, angles: bool) -> Result<(), CompilerError> {
@@ -805,7 +805,7 @@ impl<'s> Parser<'s, '_, '_> {
         Ok(())
     }
 
-    /// `effect ai` — a module declaring an effect its primitives carry. The
+    /// `effect ai`: a module declaring an effect its primitives carry. The
     /// compiler has no built-in effect list (docs/design/effects.md).
     fn effect_item(&mut self) -> Result<(), CompilerError> {
         let m = self.open()?;
@@ -1079,7 +1079,7 @@ pub fn continues_before(kind: TokenKind, flush_right: bool) -> bool {
 
 fn infix_bp(kind: TokenKind) -> Option<(u8, u8)> {
     Some(match kind {
-        // Loosest, and its right side is parsed at 0 — the bounds of a range
+        // Loosest, and its right side is parsed at 0: the bounds of a range
         // are whole expressions, so `a + 1..b * 2` is the range anyone reading
         // it expects.
         T::DotDot | T::DotDotEq => (1, 0),
@@ -1626,7 +1626,7 @@ mod tests {
         assert_eq!(tree.child_nodes(block).count(), 2);
     }
 
-    /// A header may wrap before `->`, `uses`, or `{` — the formatter's own
+    /// A header may wrap before `->`, `uses`, or `{`: the formatter's own
     /// output does, for a signature too long for one line. Nothing inside a
     /// body may, because nothing inside a body has a header to wrap.
     #[test]

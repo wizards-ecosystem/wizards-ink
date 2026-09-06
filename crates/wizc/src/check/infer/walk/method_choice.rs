@@ -47,7 +47,7 @@ impl<'a> Walk<'a> {
                                 &mut message,
                                 &mut capacity,
                                 format_args!(
-                                    " — a map entry reads as {shown}, and only an `inout` first parameter takes its {place}"
+                                    ". A map entry reads as {shown}, and only an `inout` first parameter takes its {place}"
                                 ),
                             )?;
                             checker.budget.work(1)?;
@@ -57,7 +57,7 @@ impl<'a> Walk<'a> {
                             checker.budget,
                             &mut message,
                             &mut capacity,
-                            " — a nested map entry is a place, so it needs an `inout` first parameter",
+                            ". A nested map entry is a place, so it needs an `inout` first parameter",
                         )?,
                         None => {
                             if let Some(suggestion) =
@@ -67,7 +67,7 @@ impl<'a> Walk<'a> {
                                     checker.budget,
                                     &mut message,
                                     &mut capacity,
-                                    format_args!(" — did you mean `{suggestion}`?"),
+                                    format_args!(". Did you mean `{suggestion}`?"),
                                 )?;
                                 checker.budget.work(1)?;
                                 drop(suggestion);
@@ -109,7 +109,7 @@ impl<'a> Walk<'a> {
                     "ambiguous-call",
                     input.name.span,
                     format_args!(
-                        "`{}` matches more than one in-scope function — qualify the call",
+                        "`{}` matches more than one in-scope function: qualify the call",
                         input.name.text
                     ),
                 )?;
@@ -179,7 +179,7 @@ impl<'a> Walk<'a> {
                      function taking {shown} first{}",
                     name.text,
                     if optional {
-                        " — choose one inside a `match` so `None` still short-circuits"
+                        ". Choose one inside a `match` so `None` still short-circuits"
                     } else {
                         ""
                     }

@@ -152,7 +152,7 @@ fn v03_examples_check_clean() {
 fn the_prelude_holds_itself_to_the_corpus_standard() {
     // The prelude is Wizzy source like any other, so it checks clean, is
     // already in canonical format, and carries the effect clause inference
-    // would write — a prelude that failed its own standards would be the one
+    // would write: a prelude that failed its own standards would be the one
     // place the language got an exemption.
     let mut modules = wizc::project::with_prelude(Vec::new()).unwrap();
     let module = modules.pop().expect("the compiler supplies its prelude");

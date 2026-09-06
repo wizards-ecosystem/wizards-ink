@@ -68,8 +68,8 @@ pub(crate) fn optimize(program: &mut Program, unwinding: &[Vec<Reg>]) {
             .flatten()
             .map(|drop| drop.slot)
             .collect();
-        // A borrowed root must keep its value while the borrow is live — a
-        // callee's borrowed parameter reads it — so it never transfers.
+        // A borrowed root must keep its value while the borrow is live (a
+        // callee's borrowed parameter reads it) so it never transfers.
         let borrowed_roots: Vec<Reg> = body
             .code
             .iter()

@@ -81,7 +81,7 @@ fn overlap(name: &str, span: Span) -> Diagnostic {
         "exclusivity",
         span,
         format!(
-            "`{name}` is passed inout twice with overlapping paths — two inout paths must be statically disjoint fields"
+            "`{name}` is passed inout twice with overlapping paths: two inout paths must be statically disjoint fields"
         ),
     )
 }

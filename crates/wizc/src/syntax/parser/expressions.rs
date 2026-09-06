@@ -195,7 +195,7 @@ impl Parser<'_, '_, '_> {
                         "comparison-chain",
                         format_args!(
                             "{}",
-                            "comparison operators do not chain — write `a < b && b < c`"
+                            "comparison operators do not chain: write `a < b && b < c`"
                         ),
                     )?;
                 }
@@ -204,7 +204,7 @@ impl Parser<'_, '_, '_> {
                         "ambiguous-minus",
                         format_args!(
                             "{}",
-                            "`-` flush against its right operand only reads as negation — \
+                            "`-` flush against its right operand only reads as negation: \
                              write `a - b` for subtraction, or start a new line"
                         ),
                     )?;

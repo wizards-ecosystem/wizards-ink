@@ -1,7 +1,7 @@
 //! The CLI, driven the way a person drives it.
 //!
 //! Every command takes a file, a project directory, or nothing at all, and
-//! the three used to disagree — a `wzi new` project could not be checked, run
+//! the three used to disagree: a `wzi new` project could not be checked, run
 //! or tested, and nothing here noticed because nothing here existed.
 
 use std::path::{Path, PathBuf};
@@ -699,7 +699,7 @@ fn format_rejects_a_directory_without_sources() {
 /// A caller that asked for JSON gets JSON when the tool fails.
 ///
 /// It used to get prose on stderr and an empty stdout, so the only way to learn
-/// anything from a failed run was to parse English — which is the one thing the
+/// anything from a failed run was to parse English, which is the one thing the
 /// JSON twin exists to prevent ([docs/design/tooling.md] rule 1).
 #[test]
 fn a_failure_is_reported_in_the_format_that_was_asked_for() {
@@ -818,7 +818,7 @@ fn a_project_name_that_is_not_a_name_is_refused_before_anything_is_written() {
 /// `--format` names what the caller asked for, and `--json` names the twin.
 ///
 /// `--format` had a default of `human`, which made a written `--format human`
-/// indistinguishable from an absent one — so `--json --format human` gave JSON,
+/// indistinguishable from an absent one, so `--json --format human` gave JSON,
 /// the opposite of what the comment beside it claimed.
 #[test]
 fn an_explicit_format_wins_over_the_json_twin() {
@@ -874,7 +874,7 @@ fn a_sarif_uri_encodes_every_reserved_character() {
 
 /// `--allow` and `--deny-all` are the only security surface the CLI has, and
 /// they are tested here rather than only in the library because the failure
-/// mode that matters is a flag parsed and not applied — which every
+/// mode that matters is a flag parsed and not applied, which every
 /// library-level test would still pass.
 ///
 /// The check is exhaustive rather than best-effort: `main` takes no parameters,
@@ -1054,7 +1054,7 @@ fn an_empty_capability_report_claims_no_authority_not_purity() {
     assert!(output.status.success(), "{}", out(&output));
     let text = out(&output);
     assert!(
-        text.contains("nothing — no compiler-reported authority"),
+        text.contains("nothing: no compiler-reported authority"),
         "{text}"
     );
     assert!(!text.contains("pure"), "{text}");
@@ -1162,7 +1162,7 @@ fn every_json_command_answers_in_json_on_a_broken_program() {
 ///
 /// Every test used to write to one shared stream, so everything printed
 /// arrived in a single block before any result line, with nothing to say which
-/// test wrote which line — and the results were grouped passes-then-failures,
+/// test wrote which line, and the results were grouped passes-then-failures,
 /// so the two orders did not even match. Output is captured per test now:
 /// results in source order, and a failure carries what its own test printed.
 #[test]
@@ -1227,7 +1227,7 @@ fn a_failing_test_carries_its_own_output() {
 }
 
 /// `--filter` selects by name, and a filter nothing matches is a failure
-/// rather than a clean run of no tests — the one answer a test command must
+/// rather than a clean run of no tests: the one answer a test command must
 /// never give.
 #[test]
 fn a_filter_selects_tests_by_name() {
@@ -1317,10 +1317,10 @@ fn an_incomplete_summary_is_never_rendered_authority_free() {
     let output = wzi(&root, &["effects"]);
     let text = out(&output);
     assert!(
-        text.contains("helper — nothing found yet (incomplete"),
+        text.contains("helper: nothing found yet (incomplete"),
         "{text}"
     );
-    assert!(text.contains("main — io (incomplete"), "{text}");
+    assert!(text.contains("main: io (incomplete"), "{text}");
     assert!(!text.contains("authority-free"), "{text}");
 
     let output = wzi(&root, &["capabilities"]);

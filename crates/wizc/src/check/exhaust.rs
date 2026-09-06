@@ -75,7 +75,7 @@ pub fn check_match(
             diagnostics.push(Diagnostic::error(
                 "unreachable-arm",
                 arm_span,
-                "this arm can never match — everything it covers is already handled above",
+                "this arm can never match: everything it covers is already handled above",
             ));
         }
         if arm.guard.is_none() {
@@ -88,7 +88,7 @@ pub fn check_match(
         diagnostics.push(Diagnostic::error(
             "non-exhaustive",
             span,
-            format!("this match is missing cases — for example: {missing}"),
+            format!("this match is missing cases, for example: {missing}"),
         ));
     }
 }
@@ -743,7 +743,7 @@ mod tests {
                 messages,
                 [(
                     "non-exhaustive",
-                    format!("this match is missing cases — for example: {witness}").as_str()
+                    format!("this match is missing cases, for example: {witness}").as_str()
                 )],
             );
         })

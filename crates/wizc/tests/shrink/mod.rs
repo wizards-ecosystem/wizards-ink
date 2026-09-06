@@ -3,8 +3,8 @@
 //! A random test that reports the input it happened to generate reports a
 //! puzzle: most of a hundred-statement program has nothing to do with why it
 //! failed, and the reader has to find out which part does. Delta debugging
-//! answers that mechanically — drop a chunk, ask whether it still fails, keep
-//! the drop if it does — so what arrives is a bug report.
+//! answers that mechanically (drop a chunk, ask whether it still fails, keep
+//! the drop if it does) so what arrives is a bug report.
 //!
 //! Over *pieces* rather than lines or bytes, because a generator emits pieces:
 //! a `for` statement is one thing it wrote, and half of one is never a program.
@@ -18,7 +18,7 @@
 /// Each pass tries dropping every chunk of one size; when a pass drops nothing,
 /// the size halves, and the search ends after a pass at size one drops nothing.
 /// A candidate that stopped being a valid program simply does not fail, so the
-/// predicate needs no separate notion of validity — which is why every caller's
+/// predicate needs no separate notion of validity, which is why every caller's
 /// `fails` must answer `false` rather than panicking on nonsense.
 pub fn smallest<T: Clone>(pieces: &[T], fails: impl Fn(&[T]) -> bool) -> Vec<T> {
     let mut kept = pieces.to_vec();

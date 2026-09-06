@@ -43,7 +43,7 @@ impl<'a> Walk<'a> {
                 checker.error(
                     "inout-through-optional",
                     span,
-                    "`?.` cannot mutate through an Option — match on it first",
+                    "`?.` cannot mutate through an Option: match on it first",
                 )?;
             }
             walk.function_call(
@@ -137,7 +137,7 @@ impl<'a> Walk<'a> {
                                         &mut message,
                                         &mut capacity,
                                         format_args!(
-                                            "no parameter named `{}` — parameters are: ",
+                                            "no parameter named `{}`. Parameters are: ",
                                             label.text
                                         ),
                                     )?;
@@ -175,7 +175,7 @@ impl<'a> Walk<'a> {
                     checker.error(
                         "inout-needs-ref",
                         span,
-                        "this parameter is inout — pass it as `&name` so the mutation is visible",
+                        "this parameter is inout: pass it as `&name` so the mutation is visible",
                     )?;
                 }
                 if !param.inout && arg.is_ref {
@@ -235,10 +235,7 @@ impl<'a> Walk<'a> {
                         checker.error(
                             "private-item",
                             span,
-                            format_args!(
-                                "`{}` is private to its module — mark it `pub`",
-                                info.name
-                            ),
+                            format_args!("`{}` is private to its module: mark it `pub`", info.name),
                         )?;
                     }
                     generic_args =

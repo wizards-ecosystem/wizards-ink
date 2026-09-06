@@ -1,4 +1,4 @@
-//! `wzi serve` — the query service over stdio.
+//! `wzi serve`: the query service over stdio.
 //!
 //! One JSON object per line in, one per line out. No framing to get wrong, no
 //! transport to install: a shell pipeline, a test, or an agent can all speak it

@@ -63,7 +63,7 @@ impl Parser<'_, '_, '_> {
                 }
                 if self.at(T::QuestionQuestion)? {
                     self.err_here(
-                        "optional-type-nesting",format_args!("{}", "`??` is the or-else operator, not two optional-type suffixes — write the outer layer as `Option<T?>`"),
+                        "optional-type-nesting",format_args!("{}", "`??` is the or-else operator, not two optional-type suffixes: write the outer layer as `Option<T?>`"),
                     )?;
                     self.advance()?;
                 }

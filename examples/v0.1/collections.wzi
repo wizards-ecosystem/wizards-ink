@@ -1,4 +1,4 @@
-// Lists and maps — literals, iteration, map/filter, Option-returning lookups.
+// Lists and maps: literals, iteration, map/filter, Option-returning lookups.
 
 fn main() uses io {
     // Lists
@@ -26,7 +26,7 @@ fn main() uses io {
         print("{name} is {age}")
     }
 
-    // Lookup is an Option — ?? supplies the default
+    // Lookup is an Option: ?? supplies the default
     let ada = ages["ada"] ?? 0
     print("ada: {ada}")
 }

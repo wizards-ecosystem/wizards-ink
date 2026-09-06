@@ -1,6 +1,6 @@
 //! The differential gate: the bytecode VM and the tree-walker are two backends
 //! over one meaning, so every program must produce byte-identical output on
-//! both — including the text of a panic and the frames of its stack trace.
+//! both, including the text of a panic and the frames of its stack trace.
 
 use std::path::{Path, PathBuf};
 
@@ -1235,7 +1235,7 @@ fn every_test_block_agrees() {
                 continue;
             }
             // One comparison covers all three of what used to be compared
-            // separately — and covers each test's *own* output, which sharing
+            // separately, and covers each test's *own* output, which sharing
             // one stream had made impossible to check.
             assert_eq!(walked, compiled, "{}", path.display());
         }
@@ -2146,7 +2146,7 @@ fn sort_by_key_and_desc_agree() {
 
 /// A value nests as deep as the program that built it, and nothing bounds
 /// that. Comparing, ordering or printing a deep one walked the Rust stack off
-/// its end — a process abort, no Wizzy panic, no diagnostic — while *building*
+/// its end (a process abort, no Wizzy panic, no diagnostic) while *building*
 /// it was fine. Building a value you cannot then compare or print is not a
 /// language, so all three traversals are iterative.
 #[test]
@@ -2168,7 +2168,7 @@ fn a_deeply_nested_value_can_be_compared_and_printed() {
 /// `a..=b` is the range from `a` to `b`, and `b` may be `Int.MAX`.
 ///
 /// The upper bound used to be materialised eagerly as `end + 1`, so every
-/// inclusive range touching `Int.MAX` trapped — including a one-element one.
+/// inclusive range touching `Int.MAX` trapped, including a one-element one.
 /// A range that is perfectly well defined is not an overflow, and this test
 /// once asserted the trap as if it were.
 #[test]
@@ -2210,8 +2210,8 @@ fn min_and_max_agree_with_less_than() {
 /// spec/03 guarantees a map remembers the order its entries were inserted in,
 /// and a map used as a *key* is still a map when it is read back.
 ///
-/// Keys are sorted so that hashing agrees with equality — two maps holding the
-/// same entries are the same key however they were built — and rebuilding the
+/// Keys are sorted so that hashing agrees with equality: two maps holding the
+/// same entries are the same key however they were built, and rebuilding the
 /// value from that sorted form made the sort observable.
 #[test]
 fn a_map_used_as_a_key_keeps_its_order() {
@@ -2262,8 +2262,8 @@ fn an_empty_range_is_empty_and_a_backwards_slice_is_not() {
 ///
 /// "assertion failed" alone is the least useful sentence a test suite can
 /// print: the caret already says which assert, and the values are the part
-/// nobody has. Both sides are evaluated once, left then right — which is what
-/// comparing them did anyway — and rendered the way interpolation renders
+/// nobody has. Both sides are evaluated once, left then right (which is what
+/// comparing them did anyway) and rendered the way interpolation renders
 /// them, so there is one notion of what a value looks like.
 ///
 /// The two backends build the text by different routes, the tree-walker by

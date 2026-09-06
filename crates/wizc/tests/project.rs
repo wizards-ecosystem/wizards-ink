@@ -1,7 +1,7 @@
 //! A whole project, loaded the way the CLI loads one.
 //!
 //! `load_project` once returned its modules without the prelude, and the only
-//! symptom was an index off the end of the units list while compiling — from
+//! symptom was an index off the end of the units list while compiling, from
 //! a command nothing exercised.
 
 use std::path::PathBuf;
@@ -83,7 +83,7 @@ fn a_single_file_program_is_assembled_the_same_way() {
 /// will answer to.
 ///
 /// `load_program` asked whether `A.wzi` existed and NTFS said yes for `a.wzi`,
-/// then registered the module under the *import's* spelling — while
+/// then registered the module under the *import's* spelling, while
 /// `load_project` named it from the file. The same tree gave opposite answers
 /// depending on which way it was loaded, and a program that "worked" here could
 /// not build on Linux.

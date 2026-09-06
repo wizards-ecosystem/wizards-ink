@@ -14,9 +14,9 @@ impl Checker<'_> {
         Ok(match self.resolve_name(name)? {
             // A default is evaluated where the *caller* stands, before the
             // frame it would belong to exists, so no parameter or local is in
-            // scope in one. The names resolve — the parameters are declared
+            // scope in one. The names resolve: the parameters are declared
             // before their defaults are checked, so that a default may be
-            // written in terms of its own type — and every other const rule
+            // written in terms of its own type, and every other const rule
             // let a bare name through, so the checker promised a value the
             // backends then indexed a frame for and did not find.
             Resolved::Value(NameRes::Local(_) | NameRes::Capture(_), _) if self.const_mode => {
@@ -26,7 +26,7 @@ impl Checker<'_> {
                     format_text(
                         self.budget,
                         format_args!(
-                            "`{name}` is not in scope here — a default argument is evaluated \
+                            "`{name}` is not in scope here: a default argument is evaluated \
                          before the call, so it cannot read a parameter or a local"
                         ),
                     )?,
@@ -67,7 +67,7 @@ impl Checker<'_> {
                         format_text(
                             self.budget,
                             format_args!(
-                                "`{name}` is a non-escaping function parameter — call it or \
+                                "`{name}` is a non-escaping function parameter: call it or \
                              pass it along; storing or returning one needs an effect row \
                              in its type, which arrives in v0.3"
                             ),
@@ -94,7 +94,7 @@ impl Checker<'_> {
                 self.error(
                     "type-as-value",
                     span,
-                    format_text(self.budget, format_args!("`{enum_name}` is a type — construct a value with `{enum_name}.Variant(...)`"))?,
+                    format_text(self.budget, format_args!("`{enum_name}` is a type: construct a value with `{enum_name}.Variant(...)`"))?,
                 )?;
                 materialize::scalar_type(self.budget, Ty::Error)?
             }
@@ -105,7 +105,7 @@ impl Checker<'_> {
                     format_text(
                         self.budget,
                         format_args!(
-                            "`{name}` is a module — use one of its items, like `{name}.item`"
+                            "`{name}` is a module: use one of its items, like `{name}.item`"
                         ),
                     )?,
                 )?;
@@ -117,7 +117,7 @@ impl Checker<'_> {
                     "ambiguous-name",
                     span,
                     format_text(self.budget, format_args!(
-                        "`{name}` is several functions, and a value can only be one of them — call it here, or wrap the one you mean: fn(x) {{ {name}(x) }}"
+                        "`{name}` is several functions, and a value can only be one of them: call it here, or wrap the one you mean: fn(x) {{ {name}(x) }}"
                     ))?,
                 )?;
                 materialize::scalar_type(self.budget, Ty::Error)?
@@ -126,7 +126,7 @@ impl Checker<'_> {
                 // A reserved word is not a name the author got wrong; it is a
                 // name they are not allowed yet, and the parser said so where
                 // they wrote it. Saying `cannot find where` on top of that
-                // invents a second mistake — and an unknown name stops effect
+                // invents a second mistake, and an unknown name stops effect
                 // checking, so the invented one hid a real diagnostic.
                 if reserved_in(self.budget, name)? {
                     return materialize::scalar_type(self.budget, Ty::Error);
@@ -139,26 +139,16 @@ impl Checker<'_> {
                 // A bare variant name is the mistake this language invites:
                 // patterns take one, and `Some`, `None`, `Ok` and `Err` are
                 // written bare because the prelude exports them. Edit distance
-                // answered with whatever was spelled nearest — `Red` suggested
-                // the prelude's `get` — which points away from the fix.
+                // answered with whatever was spelled nearest: `Red` suggested
+                // the prelude's `get`, which points away from the fix.
                 if let Some(help) = absent_value_in(self.budget, name)? {
                     append_text(self.budget, &mut message, &mut capacity, help)?;
                 } else if let Some(qualified) = self.variant_named(name)? {
-                    append_text(
-                        self.budget,
-                        &mut message,
-                        &mut capacity,
-                        " — did you mean `",
-                    )?;
+                    append_text(self.budget, &mut message, &mut capacity, ". Did you mean `")?;
                     append_text(self.budget, &mut message, &mut capacity, &qualified)?;
                     append_text(self.budget, &mut message, &mut capacity, "`?")?;
                 } else if let Some(suggestion) = self.suggest(name)? {
-                    append_text(
-                        self.budget,
-                        &mut message,
-                        &mut capacity,
-                        " — did you mean `",
-                    )?;
+                    append_text(self.budget, &mut message, &mut capacity, ". Did you mean `")?;
                     append_text(self.budget, &mut message, &mut capacity, &suggestion)?;
                     append_text(self.budget, &mut message, &mut capacity, "`?")?;
                 }
@@ -275,7 +265,7 @@ impl Checker<'_> {
                 self.error(
                     "cannot-infer",
                     span,
-                    "the type here isn't known yet — add an annotation",
+                    "the type here isn't known yet: add an annotation",
                 )?;
                 materialize::scalar_type(self.budget, Ty::Error)?
             }
@@ -286,7 +276,7 @@ impl Checker<'_> {
                     name.span,
                     format_text(
                         self.budget,
-                        format_args!("{shown} has no fields — functions are called with `()`"),
+                        format_args!("{shown} has no fields: functions are called with `()`"),
                     )?,
                 )?;
                 materialize::scalar_type(self.budget, Ty::Error)?
@@ -315,7 +305,7 @@ impl Checker<'_> {
         }
     }
 
-    /// `base` shaped like `module.EnumName` — the qualified enum for
+    /// `base` shaped like `module.EnumName`: the qualified enum for
     /// cross-module variant access.
     pub(super) fn module_enum_base(
         &mut self,
@@ -370,7 +360,7 @@ impl Checker<'_> {
                 span,
                 format_text(
                     self.budget,
-                    format_args!("`{module_name}.{name}` is private — mark it `pub`"),
+                    format_args!("`{module_name}.{name}` is private: mark it `pub`"),
                 )?,
             )?;
         }
@@ -458,7 +448,7 @@ impl Checker<'_> {
         };
         self.error("sealed-representation", span,
             format_text(self.budget, format_args!(
-                "`{qualification}.{name}` has a sealed representation outside module `{module_name}` — use its public operations; {guidance}"
+                "`{qualification}.{name}` has a sealed representation outside module `{module_name}`: use its public operations; {guidance}"
             ))?)?;
         Ok(())
     }
@@ -495,7 +485,7 @@ impl Checker<'_> {
                     format_text(
                         self.budget,
                         format_args!(
-                            "`{module_name}.{0}` is an enum — write `{module_name}.{0}.Variant`",
+                            "`{module_name}.{0}` is an enum: write `{module_name}.{0}.Variant`",
                             name.text
                         ),
                     )?,
@@ -529,10 +519,7 @@ impl Checker<'_> {
                         span,
                         format_text(
                             self.budget,
-                            format_args!(
-                                "`{module_name}.{}` is private — mark it `pub`",
-                                name.text
-                            ),
+                            format_args!("`{module_name}.{}` is private: mark it `pub`", name.text),
                         )?,
                     )?;
                 }

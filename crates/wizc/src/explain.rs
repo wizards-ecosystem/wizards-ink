@@ -5,7 +5,7 @@
 //! again. Wizzy's rarest errors are the ones where a habit from another
 //! language is simply not how this one works, so those are explained first.
 //!
-//! Codes with no long form yet answer honestly rather than guessing —
+//! Codes with no long form yet answer honestly rather than guessing:
 //! `wzi explain --list` says which have one.
 
 /// The explanation for a diagnostic code, if one is written.
@@ -185,7 +185,7 @@ See docs/spec/05-functions.md and docs/design/effects.md.",
 A call has more arguments than the function has parameters, or fewer.
 
 The count in the message includes the receiver: `xs.sort(f)` supplies two arguments,
-because `a.f(b)` *is* `f(a, b)` — there is no separate method concept
+because `a.f(b)` *is* `f(a, b)`: there is no separate method concept
 ([spec/05](../../../docs/spec/05-functions.md)).
 
 That is also the usual cause of this error. Wizzy's `sort` takes a list and nothing else:
@@ -211,7 +211,7 @@ See docs/spec/05-functions.md.",
 Two parts of one call reach the same storage, and one of them is mutating it.
 
 `f(&x)` *moves* `x` out of its place for the duration of the call and writes the result
-back when it returns ([ADR-0003](../../../docs/decisions/0003-value-semantics-inout.md)) — so
+back when it returns ([ADR-0003](../../../docs/decisions/0003-value-semantics-inout.md)), so
 while the call runs there is nothing there to read. The rule that keeps that invisible is
 that nothing else in the same call may touch it:
 
@@ -277,7 +277,7 @@ Arithmetic was applied to something that is not a number.
 
 `+ - * / %` are built in and purely numeric, on `Int` and `Float`
 ([ADR-0021](../../../docs/decisions/0021-calls-and-constants.md)). No user-written function
-ever hides behind an operator symbol, and `Int` and `Float` never mix implicitly — write
+ever hides behind an operator symbol, and `Int` and `Float` never mix implicitly: write
 `Float(n)` to convert.
 
 There is no string `+`. Build strings by interpolation:
@@ -300,8 +300,8 @@ See docs/spec/04-expressions-and-control-flow.md and docs/spec/07-errors.md.",
         "\
 A clause names an effect nothing can perform yet.
 
-An effect reaches a function through a **primitive** — `print` carries `io`,
-`fs.read_text` carries `fs.read` — and every primitive today is a compiler builtin.
+An effect reaches a function through a **primitive** (`print` carries `io`,
+`fs.read_text` carries `fs.read`) and every primitive today is a compiler builtin.
 Declaring an effect gives the name a home; it does not conjure something that performs it.
 
     effect ai
@@ -311,13 +311,13 @@ Declaring an effect gives the name a home; it does not conjure something that pe
     }
 
 This is deliberately *not* `dead-effect`. That one means the body does not happen to
-reach the effect, and its fix — drop the clause — is right. Here no body can reach it, so
+reach the effect, and its fix (drop the clause) is right. Here no body can reach it, so
 dropping the clause would undo what the author meant, and `wzi fix` leaves it alone for
 exactly that reason.
 
 Two things make it go away, and neither is a new rule. A `pub` function may reserve the
 effect already, because a public clause is a promise about the future
-([ADR-0034](../../../docs/decisions/0034-effect-versioning.md)) — so this is silent on a
+([ADR-0034](../../../docs/decisions/0034-effect-versioning.md)), so this is silent on a
 `pub` signature. And when capability values arrive in v0.3, a capability is a value that
 performs an effect, which is the primitive that has been missing.
 
@@ -349,7 +349,7 @@ The effects are right, but not spelled the way the compiler spells them.
 
 There is one canonical form for any set of effects: sorted, and rolled up so
 that `fs.read, fs.write` becomes `fs` when the namespace has nothing else in it.
-One set, one spelling — which is what lets `wzi fmt` and `wzi fix` agree without
+One set, one spelling, which is what lets `wzi fmt` and `wzi fix` agree without
 `wzi fmt` knowing anything about effects, and what stops a merge conflict on a
 line no human wrote.
 
@@ -364,8 +364,8 @@ An effectful function value is being stored, returned, or otherwise kept.
 
 A bare `fn` type in *parameter* position is effect-polymorphic: `map(xs, f)` has
 whatever effects `f` has, and neither signature says a word about it. But a bare
-`fn` type in *data* means authority-free, so a function value that escapes — into
-a struct, a list, a return — must not exercise authority. That does not mean
+`fn` type in *data* means authority-free, so a function value that escapes (into
+a struct, a list, a return) must not exercise authority. That does not mean
 referentially pure: state, suspension, termination, determinism, and uncertainty
 are separate behavior facets.
 
@@ -382,7 +382,7 @@ to a parameter the callee only calls:
 
 A parameter is not an escape hatch by itself. `fn keep(f: fn() -> Int) -> fn()
 -> Int { f }` returns what it was given, so what goes in escapes; and a `fn`
-nested inside a parameter's type — `List<fn() -> Int>` — is data position, so a
+nested inside a parameter's type (`List<fn() -> Int>`) is data position, so a
 collection of handlers is not expressible either. What matters is whether the
 callee can keep it, not where it sits in the signature.
 
@@ -393,7 +393,7 @@ See docs/design/effects.md and docs/spec/05-functions.md.",
         "\
 A resource was used after it was given away.
 
-A `resource` is a value the world holds exactly once — a file handle, a socket,
+A `resource` is a value the world holds exactly once: a file handle, a socket,
 a transaction. Passing one to a function that takes it *by value* moves it, and
 what is left behind is nothing at all.
 
@@ -402,7 +402,7 @@ what is left behind is nothing at all.
     close(f)                // error: `f` was already moved
 
 Reading a field (`f.name`) and passing it `inout` (`record(&f, x)`) both borrow
-without consuming, so use it before the move — or have the callee hand it back.
+without consuming, so use it before the move, or have the callee hand it back.
 
 See docs/spec/12-resources.md.",
     ),
@@ -448,8 +448,8 @@ A float literal names a value `Float` cannot hold.
 `Float` is IEEE 754 binary64
 ([ADR-0013](../../../docs/decisions/0013-numeric-semantics.md)), so the largest finite
 value is about 1.8e308 and `1e400` is not a number it can be. Rounding it to infinity
-would make the literal mean something nobody wrote, and reading it as 0.0 — which this
-used to do, silently — is further still.
+would make the literal mean something nobody wrote, and reading it as 0.0 (which this
+used to do, silently) is further still.
 
     let big = 1e400        // error
     let big = 1e308        // fine
@@ -466,10 +466,10 @@ An expression, type or pattern nests deeper than Wizzy will follow.
 
 The compiler reads a program into a tree, and every pass after the parser
 walks that tree the same way the parser built it. A bound on how deep the
-tree may go is what keeps a pathological file a diagnostic rather than a hang
-— or, further in, a stack the compiler runs off the end of.
+tree may go is what keeps a pathological file a diagnostic rather than a hang,
+or, further in, a stack the compiler runs off the end of.
 
-The ceiling is around 256 levels — around, because what encloses a construct
+The ceiling is around 256 levels: around, because what encloses a construct
 counts toward it too. Nothing written by hand comes near it; a file that hits it
 is almost always generated, and the answer is the same either way:
 
@@ -479,7 +479,7 @@ is almost always generated, and the answer is the same either way:
     let deep = [[inner]]
 
 Give the inner part a name and use the name. The rest of the file is still
-parsed and checked — only the over-deep construct is skipped.",
+parsed and checked: only the over-deep construct is skipped.",
     ),
     (
         "type-size-limit",
@@ -526,7 +526,7 @@ A type leads back to itself with no way out, so it holds no values.
 
 Building a `Node` needs a `Node`. The type has a name and can never have a
 value, and every function that claims to return one is a promise nothing can
-keep. This is not about size — every aggregate is behind one pointer already —
+keep. This is not about size (every aggregate is behind one pointer already)
 it is about whether the recursion ever bottoms out.
 
 Put something that can be empty in the way:
@@ -550,8 +550,8 @@ An `enum` bottoms out through a variant that does not recurse, which is what
 Generic indirection does not help by itself: if `Box<T>` holds a `T`, then
 `struct A { b: Box<A> }` still needs an `A` to build an `A`.
 
-An uninhabited type that does *not* recurse — an empty `enum`, or a struct
-holding one — is a deliberate choice and is left alone.
+An uninhabited type that does *not* recurse (an empty `enum`, or a struct
+holding one) is a deliberate choice and is left alone.
 
 See docs/spec/03-types.md.",
     ),
@@ -584,7 +584,7 @@ See docs/spec/12-resources.md.",
         "\
 A closure tried to capture a resource.
 
-A closure runs somewhere else, and what it captures it captures as data — a copy
+A closure runs somewhere else, and what it captures it captures as data: a copy
 for an escaping closure, a shared cell for a non-escaping one. A resource is the
 one thing there is only one of, so neither is possible.
 
@@ -597,8 +597,8 @@ See docs/spec/12-resources.md and docs/spec/05-functions.md.",
         "\
 `spawn` needs an enclosing `scope`.
 
-`scope { }` is what makes concurrency safe: leaving it — normally, by `return`,
-by `break`, or by a panic — first waits for every task it started. No task can
+`scope { }` is what makes concurrency safe: leaving it (normally, by `return`,
+by `break`, or by a panic) first waits for every task it started. No task can
 outlive its scope, so no task can leak.
 
     scope {
@@ -798,7 +798,7 @@ See docs/spec/07-errors.md.",
 A `match` does not cover every case.
 
 Exhaustiveness is checked structurally, and the error names a value that would
-reach no arm — that witness is the point: it tells you which case you forgot
+reach no arm: that witness is the point: it tells you which case you forgot
 rather than only that you forgot one.
 
     match result {
@@ -876,7 +876,7 @@ See docs/spec/02-bindings-and-mutation.md.",
         "\
 `&` was passed to a parameter that is not `inout`.
 
-`&` is not a general reference operator — Wizzy has no references. It marks the
+`&` is not a general reference operator: Wizzy has no references. It marks the
 one place a call can write back into your variable, so it may only appear where
 the callee asked for it.
 
@@ -921,7 +921,7 @@ is non-escaping, and may capture and mutate freely:
     scores.for_each(fn(s) { total += s })    // fine
 
 For state that has to live longer, take and return it instead of mutating a
-capture — the reducer shape:
+capture, the reducer shape:
 
     fn(state: State, event: Event) -> State
 
@@ -948,7 +948,7 @@ See docs/spec/02-bindings-and-mutation.md.",
         "\
 A name is already defined in this scope.
 
-Shadowing works, but it needs a new scope — an inner block, a match arm, a loop
+Shadowing works, but it needs a new scope: an inner block, a match arm, a loop
 body. Redefining a name beside its first definition is almost always a mistake
 rather than an intention.
 
@@ -1008,7 +1008,7 @@ See docs/spec/08-strings.md and docs/spec/10-traits.md.",
     (
         "escaping-fn-param",
         "\
-A non-escaping closure captured a variable it then mutated — or an escaping one
+A non-escaping closure captured a variable it then mutated, or an escaping one
 tried to.
 
 A closure a function only *calls* may capture enclosing `var`s and write through
@@ -1132,7 +1132,7 @@ See docs/spec/03-types.md.",
 No binding, function, constant, or type by that name is visible here.
 
 If it lives in another module, bind that module explicitly with
-`import path.to.module as module` — Wizzy has no ambient globals beyond
+`import path.to.module as module`: Wizzy has no ambient globals beyond
 the prelude, so everything a file can reach is written at the top of it.
 
 See docs/spec/09-modules.md.",
@@ -1228,8 +1228,8 @@ See docs/spec/09-modules.md.",
 This effect is declared but not `pub`, so it cannot be named from another
 module.
 
-Effects are declared like anything else — the compiler hard-codes no list of
-them — which means they follow the same visibility rules.
+Effects are declared like anything else (the compiler hard-codes no list of
+them) which means they follow the same visibility rules.
 
 See docs/design/effects.md.",
     ),
@@ -1284,7 +1284,7 @@ nothing to resolve on: there is no one function to take.
     let f = describe            // ambiguous-name: which one?
     let f = fn(p: Pixel) -> String { describe(p) }
 
-The same error appears at a call whose first argument cannot be found — every
+The same error appears at a call whose first argument cannot be found: every
 argument labelled, and no label naming any candidate's first parameter. A label
 is the parameter's real name, so the fix is to use one that exists, or to pass
 the first argument by position.
@@ -1315,7 +1315,7 @@ See docs/spec/05-functions.md.",
         "\
 Two types had to be the same and were not.
 
-Wizzy has no implicit conversions at all — not `Int` to `Float`, not anything to
+Wizzy has no implicit conversions at all: not `Int` to `Float`, not anything to
 `String`. `Float(n)` and `Int(x)` convert explicitly, and interpolation is how a
 value becomes text.
 
@@ -1347,7 +1347,7 @@ See docs/spec/09-modules.md.",
 
 It is a *warning* rather than an error, because a body in progress is not a
 broken one. Everything around it is still checked, and the message says what
-type belongs there — or says that nothing has pinned one down yet, which is
+type belongs there, or says that nothing has pinned one down yet, which is
 also an answer rather than a failure.
 
 `wzi serve` and `wzi mcp` answer `fits` with what is in scope that would go
@@ -1371,8 +1371,8 @@ See docs/spec/05-functions.md.",
         "\
 This struct has no field by that name.
 
-Field names are fixed at the declaration — there is no dynamic access and no
-way to add one later — so the set this could be is written down in one place.
+Field names are fixed at the declaration (there is no dynamic access and no
+way to add one later) so the set this could be is written down in one place.
 
 See docs/spec/03-types.md.",
     ),
@@ -1440,7 +1440,7 @@ See docs/spec/03-types.md.",
 A `?.` path cannot be assigned to.
 
 `a?.b` produces `None` when `a` is `None`, so a write through one would have
-somewhere to go only sometimes — and an assignment that silently does nothing
+somewhere to go only sometimes, and an assignment that silently does nothing
 is the bug `?.` exists to prevent. Match on the `Option` and write through the
 binding.
 
@@ -1466,7 +1466,7 @@ See docs/spec/08-strings.md.",
 A character that is not part of the format-spec grammar.
 
 The grammar is `[align][sign][0][width][,][.prec][type]`, and the type letters
-are terminal — nothing follows them. Keeping it closed is what lets it be
+are terminal: nothing follows them. Keeping it closed is what lets it be
 extended later without changing what anything already written means.
 
 See docs/spec/08-strings.md.",
@@ -1476,7 +1476,7 @@ See docs/spec/08-strings.md.",
         "\
 A range pattern whose start is past its end, which matches nothing.
 
-An empty range is legal to *iterate* — `for i in 0..n` with `n == 0` runs its
+An empty range is legal to *iterate*: `for i in 0..n` with `n == 0` runs its
 body no times, and that is ordinary. As a pattern it is different: an arm that
 can never match is an arm the author meant to write differently.
 
@@ -1521,8 +1521,8 @@ A name was bound and never mentioned again.
 `_` discards a value without binding it. Prefix a real name with `_` when it
 must remain referable but is intentionally unused: `let _reason = reason()` or
 `for _index in 0..n`. It is a warning rather than an error because an
-unfinished body is in progress rather than broken — the same reason `???` is
-one — and `wzi check --deny-warnings` is what makes it fatal in CI.
+unfinished body is in progress rather than broken (the same reason `???` is
+one) and `wzi check --deny-warnings` is what makes it fatal in CI.
 
 Two exemptions, both because `_` would mean something else there: a parameter
 is the caller's contract rather than the body's choice, and a linear binding is
@@ -1560,7 +1560,7 @@ See docs/spec/01-lexical.md.",
         "\
 The left of an `=` is not a place.
 
-A place is a variable, a field path, an index, or a tuple of those — something
+A place is a variable, a field path, an index, or a tuple of those: something
 with a location to write to. A call's result and a literal have none.
 
 See docs/spec/02-bindings-and-mutation.md.",
@@ -1605,7 +1605,7 @@ See docs/spec/03-types.md.",
         "\
 A struct declares one field name twice.
 
-Fields are matched by name — at construction, in patterns, and in `.` access —
+Fields are matched by name (at construction, in patterns, and in `.` access)
 so two with one name would make every mention ambiguous.
 
 See docs/spec/03-types.md.",
@@ -1637,7 +1637,7 @@ See docs/spec/03-types.md.",
 
 A one-element tuple would be a wrapper indistinguishable from what it wraps
 everywhere except its type, and the trailing comma that spells it in some
-languages is allowed everywhere in Wizzy — so it could not spell anything.
+languages is allowed everywhere in Wizzy, so it could not spell anything.
 
 See docs/spec/03-types.md.",
     ),

@@ -1,4 +1,4 @@
-//! `wzi doc` — the documentation a program already carries.
+//! `wzi doc`: the documentation a program already carries.
 //!
 //! Everything here is read from the checker: signatures come from the resolved
 //! types, effect facts and declared ceilings from the checked program, prose
@@ -6,7 +6,7 @@
 //! so a page cannot disagree with what the compiler would say
 //! ([docs/design/tooling.md]).
 //!
-//! One self-contained HTML file, no assets and no scripts — a documentation
+//! One self-contained HTML file, no assets and no scripts: a documentation
 //! site that needs a build step is a documentation site nobody regenerates.
 
 use serde::Serialize;
@@ -241,7 +241,7 @@ pub fn render(session: &Session, private: bool) -> String {
 
     if modules.is_empty() {
         page.push_str(
-            "<p class=\"empty\">Nothing public to document yet — <code>--private</code> \
+            "<p class=\"empty\">Nothing public to document yet: <code>--private</code> \
              renders what a module keeps to itself as well.</p>",
         );
     }
@@ -266,11 +266,11 @@ pub fn render(session: &Session, private: bool) -> String {
                     format!("uses {}", escape(&entry.effects.join(", ")))
                 };
                 page.push_str(&format!(
-                    "<p class=\"uses\">inferred: {found} — incomplete, a hole or unresolved call may add more</p>"
+                    "<p class=\"uses\">inferred: {found} (incomplete: a hole or unresolved call may add more)</p>"
                 ));
             } else if entry.effects.is_empty() && entry.kind == "fn" {
                 page.push_str(
-                    "<p class=\"authority-free\">inferred authority: none — this does not imply purity</p>",
+                    "<p class=\"authority-free\">inferred authority: none. This does not imply purity</p>",
                 );
             } else if !entry.effects.is_empty() {
                 page.push_str(&format!(
@@ -333,7 +333,7 @@ fn braced(generic_names: &[String], lines: &str) -> String {
     }
 }
 
-/// Escapes for both text and attribute position — a module name reaches both.
+/// Escapes for both text and attribute position: a module name reaches both.
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")

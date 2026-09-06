@@ -30,7 +30,7 @@ impl Lowerer<'_, '_, '_> {
                             StrPart::Hole { .. } => self.error(
                                 "pattern-string-hole",
                                 self.span(string)?,
-                                format_args!("string patterns are literal — no `{{}}` holes"),
+                                format_args!("string patterns are literal: no `{{}}` holes"),
                             )?,
                         }
                     }
@@ -187,7 +187,7 @@ impl Lowerer<'_, '_, '_> {
                     self.error(
                         "one-tuple",
                         span,
-                        format_args!("a one-element tuple does not exist — remove the comma"),
+                        format_args!("a one-element tuple does not exist: remove the comma"),
                     )?;
                     return Ok(elems[0]);
                 }

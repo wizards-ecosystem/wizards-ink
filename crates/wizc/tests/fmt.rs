@@ -209,7 +209,7 @@ fn v01_examples_are_canonical_and_stable() {
 }
 
 /// Every example rewritten with hostile whitespace still formats back to the
-/// canonical text — the formatter's output cannot depend on its input's layout,
+/// canonical text: the formatter's output cannot depend on its input's layout,
 /// only on its syntax.
 #[test]
 fn layout_noise_is_erased() {

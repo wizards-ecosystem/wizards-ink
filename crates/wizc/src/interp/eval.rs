@@ -234,7 +234,7 @@ impl<'a> Interp<'a> {
     fn new_frame(&self, module: ModuleId, body: ExprId) -> Frame {
         // Every body the checker walks is recorded, so a missing one is not a
         // body. This used to fall back to a frame of no slots, which is the
-        // right frame for a compile-time expression — see [Self::const_frame] —
+        // right frame for a compile-time expression (see [Self::const_frame])
         // and quietly the wrong one for anything else: a default argument that
         // read a parameter got an index out of bounds several steps later
         // instead of a diagnostic.
@@ -257,7 +257,7 @@ impl<'a> Interp<'a> {
     /// A frame for a compile-time expression, which has no locals.
     ///
     /// A constant's value and a default argument are evaluated where the
-    /// *caller* stands, outside any body — nothing in one can bind a name, and
+    /// *caller* stands, outside any body: nothing in one can bind a name, and
     /// [const_mode](crate::check::infer) refuses anything that would read one.
     /// So the empty frame is the answer here rather than a fallback.
     fn const_frame(&self, module: ModuleId) -> Frame {
@@ -575,7 +575,7 @@ impl<'a> Interp<'a> {
                         }
                         // `MIN % -1` is 0, and 0 is an `Int`. `checked_rem`
                         // refuses it because the instruction it shares with
-                        // division traps on the quotient — which is not this
+                        // division traps on the quotient, which is not this
                         // expression's answer, and
                         // [ADR-0013](../../../../docs/decisions/0013-numeric-semantics.md)
                         // traps on overflow, not on arithmetic that fits.
@@ -788,8 +788,8 @@ impl<'a> Interp<'a> {
     /// Reading the root out first would make the slot a second owner, and
     /// every COW uniqueness check under it would then copy a collection the program
     /// asked to update in place: `xs.push(x)` in a loop cost the length of
-    /// `xs` each time. So the root is *taken* — a cell is borrowed where it
-    /// lives, a direct slot is emptied for the duration — and the uniqueness
+    /// `xs` each time. So the root is *taken* (a cell is borrowed where it
+    /// lives, a direct slot is emptied for the duration) and the uniqueness
     /// [ADR-0010](../../../../docs/decisions/0010-memory-optimized-rc.md) counts
     /// on survives the write.
     fn place_write(

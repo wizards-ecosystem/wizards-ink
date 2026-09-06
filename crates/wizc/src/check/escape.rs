@@ -2,10 +2,10 @@
 //!
 //! [spec/05](../../../../docs/spec/05-functions.md): *"A closure parameter is
 //! **non-escaping** unless the function stores or returns it (the compiler
-//! infers this — nothing to write)."* This is that inference. It decides
+//! infers this: nothing to write)."* This is that inference. It decides
 //! whether a closure written at a call site captures enclosing `var`s as cells
-//! it can still reach — which is sound only when the closure dies with the
-//! call — or as the immutable copies an escaping closure gets.
+//! it can still reach, which is sound only when the closure dies with the
+//! call, or as the immutable copies an escaping closure gets.
 //!
 //! The rule is one line: **a parameter is non-escaping when every mention of it
 //! in the body is the callee of a direct call outside a nested closure or
@@ -33,7 +33,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 
 /// Which of `params` no closure can outlive, by index.
 ///
-/// Names that are not `fn`-typed are answered `false` and never consulted —
+/// Names that are not `fn`-typed are answered `false` and never consulted,
 /// only a closure argument asks.
 pub fn nonescaping_params(
     request: &CompilerRequest,

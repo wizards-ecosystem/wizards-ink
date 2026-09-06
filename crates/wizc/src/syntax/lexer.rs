@@ -17,7 +17,7 @@ pub struct Lexed {
 // Each frame is one nesting level; Hole tracks bracket depth so `}` at depth 0
 // closes the hole and `:` at depth 0 starts a format spec.
 enum Frame {
-    /// `from_escape` marks a string opened by a `\"` inside a hole — a
+    /// `from_escape` marks a string opened by a `\"` inside a hole: a
     /// mistake already reported. Only such a string reads its own `\"` as the
     /// close, which is the best reading of a program that is certainly wrong
     /// and changes nothing about one that is not.
@@ -243,7 +243,7 @@ impl<'s> Lexer<'s, '_, '_> {
         match c {
             // A line ends at LF, at CRLF, or at a lone CR. Statements are
             // newline-terminated, so which byte sequences end a line decides
-            // what the program *is* — and a lone CR read as whitespace turned a
+            // what the program *is*, and a lone CR read as whitespace turned a
             // whole file into one line, which reported a baffling error about
             // the first statement and nothing about the rest.
             '\r' => {
@@ -322,7 +322,7 @@ impl<'s> Lexer<'s, '_, '_> {
                     let mut diagnostic = self.meter.diagnostic(
                         "no-path-colons",
                         span,
-                        format_args!("Wizzy paths are written with `.` — `std.io`, not `std::io`"),
+                        format_args!("Wizzy paths are written with `.`: `std.io`, not `std::io`"),
                     )?;
                     let mut fixit_capacity = 0;
                     let replacement = self.meter.copy_text(".")?;
@@ -404,7 +404,7 @@ impl<'s> Lexer<'s, '_, '_> {
                     Span::new(start, self.pos),
                     format_args!(
                         "{}",
-                        "Wizzy has no block comments — remove this `*/`; comments use `//`"
+                        "Wizzy has no block comments: remove this `*/`; comments use `//`"
                     ),
                 )?;
                 self.emit(TokenKind::Error, start)?;
@@ -498,7 +498,7 @@ impl<'s> Lexer<'s, '_, '_> {
                 self.meter.fixit(
                     &mut diagnostic,
                     &mut fixit_capacity,
-                    format_args!("remove it — statements end at newlines"),
+                    format_args!("remove it: statements end at newlines"),
                     [(span, replacement)],
                     Applicability::MachineApplicable,
                 )?;
@@ -506,7 +506,7 @@ impl<'s> Lexer<'s, '_, '_> {
                 self.emit(TokenKind::Error, start)?;
             }
             // Inside a hole you are writing code, not string text, so a quote
-            // needs no escape — but every interpolation that came before this
+            // needs no escape, but every interpolation that came before this
             // one made escaping it a habit. Skipping the `\` rather than
             // marking it lets the string it guards lex normally: the same
             // mistake used to draw six errors, five of them about the wreckage
@@ -531,13 +531,13 @@ impl<'s> Lexer<'s, '_, '_> {
             '@' | '#' | '$' | '\'' | '`' | '~' | '^' | '\\' => {
                 let message = match c {
                     '@' => {
-                        "Wizzy has no attributes — diagnostics are answered in code, not suppressed with `@`"
+                        "Wizzy has no attributes: diagnostics are answered in code, not suppressed with `@`"
                     }
                     '#' => "comments start with `//`; `#` has no syntax in Wizzy",
                     '$' => "string interpolation is `{expression}`, without `$`",
-                    '\'' => "Wizzy has no Char literals — use a one-character String like `\"x\"`",
+                    '\'' => "Wizzy has no Char literals: use a one-character String like `\"x\"`",
                     '`' => {
-                        "backticks quote neither strings nor identifiers — use `raw\"...\"` for a raw String or a canonical name"
+                        "backticks quote neither strings nor identifiers: use `raw\"...\"` for a raw String or a canonical name"
                     }
                     '~' => "`~` is permanently unavailable; use the named `Int.bit_not` function",
                     '^' => "`^` is permanently unavailable; use the named `Int.bit_xor` function",
@@ -598,7 +598,7 @@ impl<'s> Lexer<'s, '_, '_> {
             "hidden-character",
             span,
             format_args!(
-                "U+{:04X} is {what}, which {does} — the source reads differently from how it lexes",
+                "U+{:04X} is {what}, which {does}: the source reads differently from how it lexes",
                 c as u32
             ),
         )?;
@@ -617,7 +617,7 @@ impl<'s> Lexer<'s, '_, '_> {
             Hides::RawText => self.meter.fixit(
                 &mut diagnostic,
                 &mut fixit_capacity,
-                format_args!("a raw string has no escapes — write `{escape}` in a plain string"),
+                format_args!("a raw string has no escapes: write `{escape}` in a plain string"),
                 [],
                 Applicability::MaybeIncorrect,
             )?,
@@ -654,9 +654,9 @@ impl<'s> Lexer<'s, '_, '_> {
         };
         let span = Span::new(start, self.pos);
         let message = if closed {
-            "Wizzy has no block comments — a comment is `//` to the end of the line"
+            "Wizzy has no block comments: a comment is `//` to the end of the line"
         } else {
-            "Wizzy has no block comments, and this one has no `*/` — everything after it is inside it"
+            "Wizzy has no block comments, and this one has no `*/`: everything after it is inside it"
         };
         let mut diagnostic =
             self.meter
@@ -774,7 +774,7 @@ impl<'s> Lexer<'s, '_, '_> {
                 None => {
                     self.error_span(
                         "multiline-string-opener",
-                        Span::new(start, self.pos), format_args!("{}", "a triple-quoted string starts its content on the next line — put a newline after `\"\"\"`"),
+                        Span::new(start, self.pos), format_args!("{}", "a triple-quoted string starts its content on the next line: put a newline after `\"\"\"`"),
                     )?;
                     (self.pos, false)
                 }
@@ -982,10 +982,7 @@ impl<'s> Lexer<'s, '_, '_> {
                     self.error_span(
                         "stray-brace",
                         Span::new(brace, self.pos),
-                        format_args!(
-                            "{}",
-                            "lone `}` in a string — write `}}` for a literal brace"
-                        ),
+                        format_args!("{}", "lone `}` in a string: write `}}` for a literal brace"),
                     )?;
                 }
                 // A string whose opening quote was escaped closes on an
@@ -1051,7 +1048,7 @@ impl<'s> Lexer<'s, '_, '_> {
                 "multiline-string-closer",
                 Span::new(close, close + 3),
                 format_args!(
-                    "the closing `\"\"\"` starts its line — put only indentation before it"
+                    "the closing `\"\"\"` starts its line: put only indentation before it"
                 ),
             )?;
             return Ok(());
@@ -1174,7 +1171,7 @@ impl<'s> Lexer<'s, '_, '_> {
                         "invalid-escape",
                         Span::new(start, self.pos),
                         format_args!(
-                            "U+{} is not a character — the largest is U+10FFFF, and \
+                            "U+{} is not a character: the largest is U+10FFFF, and \
                              U+D800 to U+DFFF are halves of a surrogate pair",
                             uppercase
                         ),
@@ -1475,7 +1472,7 @@ mod tests {
         }
         assert_eq!(
             lex("`").diagnostics[0].message,
-            "backticks quote neither strings nor identifiers — use `raw\"...\"` for a raw String or a canonical name"
+            "backticks quote neither strings nor identifiers: use `raw\"...\"` for a raw String or a canonical name"
         );
         for (source, message) in [
             (
@@ -1600,7 +1597,7 @@ mod tests {
     }
 
     /// Escaping a quote inside a hole is the habit every other interpolation
-    /// taught, and it used to draw six errors — five about the wreckage of the
+    /// taught, and it used to draw six errors: five about the wreckage of the
     /// first.
     #[test]
     fn an_escaped_quote_in_a_hole_is_one_error_each_and_nothing_else() {

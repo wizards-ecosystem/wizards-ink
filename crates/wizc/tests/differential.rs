@@ -6,8 +6,8 @@
 //! them: byte-identical output, and byte-identical panic text when they trap.
 //!
 //! Well-typed is the point and the difficulty. Random tokens never check, so
-//! they never reach a backend at all; these are built type-first — an expression
-//! is generated *for* a type — so every program compiles by construction and the
+//! they never reach a backend at all; these are built type-first (an expression
+//! is generated *for* a type) so every program compiles by construction and the
 //! generator never has to guess. Anything that fails to check is a generator
 //! bug, and the test says so rather than skipping it.
 //!
@@ -123,7 +123,7 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
                 // comes out of a declared type.
                 9 => format!("{}.a", expr(rng, Ty::Rec, depth - 1, scope)),
                 // A call to a function written in Wizzy, and one taking a
-                // closure — which is the position `check::escape` decides
+                // closure, which is the position `check::escape` decides
                 // about. `apply` only calls its parameter, so the closure is
                 // non-escaping and may capture.
                 11 => format!("twice({})", expr(rng, Ty::Int, depth - 1, scope)),
@@ -134,7 +134,7 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
                 ),
                 // The same call the other way round: `a.f(b)` *is* `f(a, b)`,
                 // so both spellings have to reach the same code. Parenthesised,
-                // because postfix binds tighter than a prefix `-` — `-1.twice()`
+                // because postfix binds tighter than a prefix `-`: `-1.twice()`
                 // is `-(1.twice())`, which puts a negative literal's magnitude
                 // out of range.
                 13 => format!("({}).twice()", expr(rng, Ty::Int, depth - 1, scope)),
@@ -236,7 +236,7 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
                 2 => format!("\"<{{{}}}>\"", expr(rng, Ty::Float, depth - 1, scope)),
                 // A hole holding something that takes its own lines everywhere
                 // else. A string cannot hold a newline, so these are where the
-                // formatter has to find another way to say it — and where it
+                // formatter has to find another way to say it, and where it
                 // once said something that did not parse.
                 3 => format!(
                     "\"<{{match {} {{ 0 => {}, _ => {} }}}}>\"",
@@ -246,7 +246,7 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
                 ),
                 4 => format!("label({})", expr(rng, Ty::Rec, depth - 1, scope)),
                 // Rendering a declared value is what `render_debug` is for, and
-                // the two backends share it — so what this catches is a
+                // the two backends share it, so what this catches is a
                 // disagreement about the value that reaches it.
                 5 => format!(
                     "\"<{{{}}}|{{{}}}>\"",
@@ -306,7 +306,7 @@ fn expr(rng: &mut Rng, ty: Ty, depth: usize, scope: &Scope) -> String {
 /// to do that.
 type Scope = Vec<(String, Ty)>;
 
-/// One statement per `push`, which is how the generator already writes them —
+/// One statement per `push`, which is how the generator already writes them:
 /// a `for` or an `if` arrives as one multi-line piece, and that piece is the
 /// unit the shrinker may keep or drop.
 struct Statements(Vec<String>);
@@ -368,7 +368,7 @@ fn program(rng: &mut Rng) -> Vec<String> {
             // An `inout` call: `f(&x)` moves `x` out of its place, runs, and
             // writes the result back, so nothing else in the call may touch it.
             // The place is a name nothing has bound yet, and the argument is
-            // generated before it enters scope — so the exclusivity rule holds
+            // generated before it enters scope, so the exclusivity rule holds
             // by construction rather than by filtering afterwards.
             5 => {
                 let name = format!("v{}", scope.len());
@@ -381,8 +381,8 @@ fn program(rng: &mut Rng) -> Vec<String> {
                 scope.push((name, Ty::Int));
             }
             // A copy, mutated, with both printed. Value semantics is the
-            // language's central promise — a mutation is never visible through
-            // another variable — and it is where an ownership-threading VM and
+            // language's central promise (a mutation is never visible through
+            // another variable) and it is where an ownership-threading VM and
             // a tree-walker most easily part company: one may reuse a buffer in
             // place where the other copies.
             4 => {
@@ -467,7 +467,7 @@ fn outcome(source: &str) -> Result<Ran, String> {
         let checked = project::check_modules(&modules, 0).unwrap();
         for tables in checked.module_tables() {
             // Errors only. A warning says the program is unfinished, not that
-            // it does not check — and a generator that binds a name it then
+            // it does not check, and a generator that binds a name it then
             // chooses not to read has written an unfinished program, which
             // still runs and is still worth running on both backends.
             let refused: Vec<&wizc::diagnostics::Diagnostic> = tables
@@ -591,7 +591,7 @@ fn native_outcome(source: &str) -> Result<NativeRan, String> {
     .expect("the compiler thread finishes")
 }
 
-/// The same, for a program the generator wrote — where anything but a run is
+/// The same, for a program the generator wrote, where anything but a run is
 /// a generator bug and the test says so rather than skipping it.
 fn both(source: &str) -> Ran {
     outcome(source).unwrap_or_else(|why| panic!("the generator wrote a program that {why}"))
@@ -662,8 +662,8 @@ fn the_two_backends_agree_on_programs_nobody_wrote() {
             }
         }
     }
-    // Traps are the interesting half — division by zero and overflow are where
-    // two backends most easily disagree — so a run that never reaches one is a
+    // Traps are the interesting half (division by zero and overflow are where
+    // two backends most easily disagree) so a run that never reaches one is a
     // run that tested less than it looks like it did.
     assert!(ran >= 700, "only {ran} programs");
     assert!(
@@ -743,7 +743,7 @@ fn formatting_does_not_change_what_a_program_does() {
                  --- before\n{source}\n--- after\n{formatted}"
             );
             // A panic names where it happened, and formatting moves code to
-            // other lines, so the *location* is expected to differ — what must
+            // other lines, so the *location* is expected to differ: what must
             // not is which panic it is.
             assert_eq!(
                 first_line(&before.1),
@@ -833,7 +833,7 @@ fn a_failure_shrinks_to_the_statement_that_caused_it() {
 ///
 /// Statements read names earlier ones bound, so most single deletions break
 /// the rest. The rule is "still fails", and a candidate that no longer checks
-/// does not fail — which is the whole reason [outcome] returns a result rather
+/// does not fail, which is the whole reason [outcome] returns a result rather
 /// than panicking.
 #[test]
 fn shrinking_will_not_break_the_program_it_is_shrinking() {

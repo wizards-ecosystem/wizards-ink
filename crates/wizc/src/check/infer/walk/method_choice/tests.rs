@@ -139,7 +139,7 @@ fn parameter_and_missing_field_messages_keep_declaration_order() {
         vec![
             (
                 "unknown-label",
-                "no parameter named `wrong` — parameters are: left, right"
+                "no parameter named `wrong`. Parameters are: left, right"
             ),
             ("missing-arg", "missing argument `left`"),
             ("missing-arg", "missing argument `right`"),
@@ -253,7 +253,7 @@ fn ambiguous_method_projection_preserves_fixit_order_and_diagnostic_quota() {
                 let mut expected = "`act` is both a field of Holder holding `fn(Int) -> Int` and an in-scope function taking Holder first".to_owned();
                 if optional {
                     expected
-                        .push_str(" — choose one inside a `match` so `None` still short-circuits");
+                        .push_str(". Choose one inside a `match` so `None` still short-circuits");
                     assert!(diagnostic.fixits.is_empty());
                 } else {
                     assert_eq!(diagnostic.fixits.len(), 2);

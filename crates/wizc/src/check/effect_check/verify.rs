@@ -39,11 +39,11 @@ pub(super) fn has_hole(
 ///
 /// The comparison is against the clause *as written*, not against its
 /// canonical form, so `uses fs.read, fs.write` is corrected to `uses fs` rather
-/// than quietly accepted. One effect set, one spelling — which is what lets
+/// than quietly accepted. One effect set, one spelling, which is what lets
 /// `wzi fmt` and `wzi fix` agree without `wzi fmt` knowing the effect forest.
 /// `effects_erased` says whether any walk erased a function value's effects to
 /// make its type fit. What the analysis knows is then an under-estimate, and an
-/// under-estimate can only ever make a clause look too generous — which is
+/// under-estimate can only ever make a clause look too generous, which is
 /// exactly what happened: `main` calling a closure that prints was told it
 /// claims `io` and never uses it, and offered a fix that deletes a correct
 /// clause. `missing-effect` stays, because an effect the analysis *did* find is
@@ -51,7 +51,7 @@ pub(super) fn has_hole(
 ///
 /// It arrives as an argument because it is a fact the walks produced. It used
 /// to be recovered by searching the finished diagnostics for the code the walk
-/// pushes — one pass reading another's prose to learn what it had computed.
+/// pushes: one pass reading another's prose to learn what it had computed.
 pub(super) fn clauses(
     budget: &dyn Budget,
     world: &World,
@@ -174,7 +174,7 @@ fn public_canonical(
             let message = format_text(
                 budget,
                 format_args!(
-                    "`{}` spells its public authority ceiling the long way — write `{clause}`",
+                    "`{}` spells its public authority ceiling the long way: write `{clause}`",
                     info.name
                 ),
             )?;
@@ -414,7 +414,7 @@ fn private_diagnostic(
                     let message = format_text(
                         budget,
                         format_args!(
-                            "`{}` spells its effects the long way — every effect under `{rendered}` applies",
+                            "`{}` spells its effects the long way: every effect under `{rendered}` applies",
                             info.name
                         ),
                     )?;
@@ -477,7 +477,7 @@ fn private_diagnostic(
             info,
             &wanted,
             format_args!(
-                "an effect reaches a function through a primitive, and every primitive is a builtin today — a declared effect waits on capability values (v0.3)"
+                "an effect reaches a function through a primitive, and every primitive is a builtin today: a declared effect waits on capability values (v0.3)"
             ),
             Applicability::MaybeIncorrect,
         )?;
@@ -489,7 +489,7 @@ fn private_diagnostic(
                 &mut diagnostic,
                 info,
                 &wanted,
-                format_args!("drop the clause — a bare signature is a proof of authority freedom"),
+                format_args!("drop the clause: a bare signature is a proof of authority freedom"),
                 Applicability::MachineApplicable,
             )?;
         } else {
@@ -498,7 +498,7 @@ fn private_diagnostic(
                 &mut diagnostic,
                 info,
                 &wanted,
-                format_args!("write `{wanted}` — `wzi fix` does this for you"),
+                format_args!("write `{wanted}`: `wzi fix` does this for you"),
                 Applicability::MachineApplicable,
             )?;
         }

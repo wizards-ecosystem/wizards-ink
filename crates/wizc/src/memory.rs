@@ -1,4 +1,4 @@
-//! `wzi explain-memory` — what the memory engine decided, and where.
+//! `wzi explain-memory`: what the memory engine decided, and where.
 //!
 //! Every decision here is one the compiler actually made, read back out of
 //! the code it emitted rather than predicted from the source. What the engine
@@ -32,8 +32,8 @@ pub fn stop_runtime_counters() {
 /// One place the engine decided not to copy.
 #[derive(Clone, Serialize)]
 pub struct Decision {
-    /// `threaded` — a `&` argument, moved out of its place and put back.
-    /// `written` — an assignment through a path, which threads the same way.
+    /// `threaded`: a `&` argument, moved out of its place and put back.
+    /// `written`: an assignment through a path, which threads the same way.
     pub kind: &'static str,
     /// The place as it is written in the source.
     pub place: String,
@@ -122,7 +122,7 @@ pub fn render(report: &[FnMemory]) -> String {
             .to_string();
     }
     for entry in report {
-        text.push_str(&format!("{} — {}\n", entry.function, short(&entry.at)));
+        text.push_str(&format!("{}: {}\n", entry.function, short(&entry.at)));
         let width = entry
             .decisions
             .iter()

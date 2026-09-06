@@ -286,7 +286,7 @@ impl Patterns<'_, '_> {
             }
             // Nothing is known about the value, and that was already
             // reported where it became unknown. The pattern still binds its
-            // names — marked — so the arm's body is checked rather than
+            // names (marked) so the arm's body is checked rather than
             // complaining about names the reader can plainly see
             // ([ADR-0029](../../../../../../docs/decisions/0029-marked-core.md)).
             (other, Some(_), _) => {
@@ -415,7 +415,7 @@ impl Patterns<'_, '_> {
             self.checker.error(
                 "rest-in-variant",
                 span,
-                "`..` is for struct patterns — variant payloads are positional",
+                "`..` is for struct patterns: variant payloads are positional",
             )?;
         }
         let mut labeled = false;
@@ -430,7 +430,7 @@ impl Patterns<'_, '_> {
             self.checker.error(
                 "label-in-variant",
                 span,
-                "variant payloads are positional — labels are for struct patterns",
+                "variant payloads are positional: labels are for struct patterns",
             )?;
         }
         if pat_args.args.len() != payload.len() {

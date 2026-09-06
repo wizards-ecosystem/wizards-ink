@@ -1,4 +1,4 @@
-//! `wzi serve` — every query, over the wire, on the real binary.
+//! `wzi serve`: every query, over the wire, on the real binary.
 //!
 //! `queries.rs` is the layer the CLI, the LSP, the JSON-RPC service and the MCP
 //! server all sit on ([docs/design/tooling.md] rule 2: anything the compiler
@@ -6,7 +6,7 @@
 //! panicked or answered with nonsense would have been found by whichever
 //! frontend happened to call it first.
 //!
-//! One JSON object per line in, one per line out — the shape a shell pipeline
+//! One JSON object per line in, one per line out: the shape a shell pipeline
 //! or an agent speaks, so this test speaks it too.
 
 use std::process::{Command, Output, Stdio};
@@ -151,8 +151,8 @@ fn every_query_answers() {
 /// Every query, asked with nothing, with the wrong types, and about a position
 /// that is not in the file.
 ///
-/// An agent driving this does not know the shapes in advance — finding them out
-/// is what the banner is for — so being asked wrongly is the normal case, and
+/// An agent driving this does not know the shapes in advance (finding them out
+/// is what the banner is for) so being asked wrongly is the normal case, and
 /// every one of them has to be an answer rather than a crash.
 #[test]
 fn a_query_asked_wrongly_is_answered_wrongly_and_not_fatally() {

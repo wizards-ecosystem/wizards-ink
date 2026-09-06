@@ -784,7 +784,7 @@ fn cleanup_runs_newest_first() {
 
 #[test]
 fn an_implicit_close_carries_its_effects() {
-    // `go` never prints, but the `close` its `return` runs does — and a `uses`
+    // `go` never prints, but the `close` its `return` runs does, and a `uses`
     // clause tells the whole truth or it is not a proof.
     assert!(
         codes(include_str!(
@@ -968,7 +968,7 @@ fn a_resource_needs_a_close_that_takes_it() {
         .find(|d| d.code == "resource-without-close")
         .map(|d| d.message.clone())
         .expect("a diagnostic");
-    // Two resources in one module is fine now — each needs its own `close`,
+    // Two resources in one module is fine now: each needs its own `close`,
     // and this module wrote only one ([ADR-0037] §2).
     assert!(
         about.contains("no `close` in this module takes a `B`"),
@@ -987,8 +987,8 @@ fn one_mistake_is_one_error() {
 }
 
 /// A trap raised by a statement rather than by one of its operands still
-/// unwinds. The two backends name the raise differently — the VM by the
-/// statement, the tree walker by the place it was writing — so the checker
+/// unwinds. The two backends name the raise differently (the VM by the
+/// statement, the tree walker by the place it was writing) so the checker
 /// plans both, and the register the plan owns survives the release pass that
 /// would otherwise see it as dead on the way into a panic.
 #[test]

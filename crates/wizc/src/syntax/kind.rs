@@ -37,7 +37,7 @@ pub enum NodeKind {
 
     NameExpr,
     LiteralExpr,
-    /// `???` — a typed hole.
+    /// `???`: a typed hole.
     HoleExpr,
     StringExpr,
     StringHole,

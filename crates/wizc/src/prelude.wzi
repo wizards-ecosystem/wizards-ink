@@ -1,5 +1,5 @@
 // The prelude: library functions written in Wizzy rather than built into the
-// compiler. A function here is an ordinary function — its effects are inferred
+// compiler. A function here is an ordinary function, its effects are inferred
 // like any other, and a callback it takes runs on the Wizzy stack, so a
 // callback that blocks parks like anything else.
 

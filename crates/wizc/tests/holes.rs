@@ -211,7 +211,7 @@ fn one_hole_does_not_cascade() {
 fn a_hole_never_cascades() {
     // Every one of these leaves something unknown that is not the hole itself:
     // an operand type, a whole expression, a type argument. The unknown is the
-    // hole's, so it is the hole that gets reported — once, as a warning.
+    // hole's, so it is the hole that gets reported, once, as a warning.
     let source = include_str!("fixtures/embedded/programs/holes/a_hole_never_cascades-01.wzi");
     let session = session(source);
     let found = session.diagnostics();
@@ -248,7 +248,7 @@ fn a_hole_nothing_pins_down_says_so() {
 fn the_cursor_is_a_hole_even_where_none_is_written() {
     // `expectedType` used to answer only inside an expression, because that is
     // where a type lives. Between tokens the question is what a `???` written
-    // here would be — which the compiler already answers, so nothing new had
+    // here would be, which the compiler already answers, so nothing new had
     // to be invented.
     let source = include_str!(
         "fixtures/embedded/programs/holes/the_cursor_is_a_hole_even_where_none_is_written-01.wzi"
@@ -306,7 +306,7 @@ const DOCUMENTED: &str =
 #[test]
 fn context_for_a_hole_is_assembled_by_the_compiler() {
     // What a reader needs to fill a gap is the declaration of the type that
-    // belongs there and the shape of what could fill it — not whatever is
+    // belongs there and the shape of what could fill it: not whatever is
     // written nearby. That is a compiler question, so it is a compiler query.
     let session = session(DOCUMENTED);
     let at = DOCUMENTED.find("???").expect("a hole") as u32;
@@ -399,8 +399,8 @@ fn an_unpinned_hole_is_the_only_thing_reported() {
 
 #[test]
 fn a_partly_known_hole_still_shows_what_is_known() {
-    // Marking has to happen after the answer, or `fn(Int) -> _` — which says
-    // exactly what is and is not settled — becomes `fn(Int) -> {error}`.
+    // Marking has to happen after the answer, or `fn(Int) -> _` (which says
+    // exactly what is and is not settled) becomes `fn(Int) -> {error}`.
     let found = session(include_str!(
         "fixtures/embedded/programs/holes/a_partly_known_hole_still_shows_what_is_known-01.wzi"
     ))

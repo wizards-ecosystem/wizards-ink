@@ -204,7 +204,7 @@ fn assigning_unknown_name_suggests() {
         assert!(
             check_messages(source)
                 .iter()
-                .any(|m| m.contains("did you mean `counter`")),
+                .any(|m| m.contains("Did you mean `counter`")),
             "{source}"
         );
     }
@@ -465,7 +465,7 @@ fn exclusivity_enforced() {
 fn a_closure_is_an_access_to_what_it_captures() {
     // A non-escaping closure captures an enclosing `var` by reference
     // ([spec/05] §closure capture), so a closure written in a call that also
-    // passes that variable `inout` reads — or writes — storage the call is
+    // passes that variable `inout` reads (or writes) storage the call is
     // holding. An audit found the VM handing such a closure the `()` hole
     // ownership threading leaves behind, and crashing on it.
     for source in [
@@ -492,7 +492,7 @@ fn a_closure_is_an_access_to_what_it_captures() {
 }
 
 /// core.md §4: the walk that finds what a call reads must be total over the
-/// term syntax — a form it does not visit is a form that can read storage
+/// term syntax: a form it does not visit is a form that can read storage
 /// while the call holds it.
 ///
 /// A path stopped at the place it named and never looked at the subscripts it
@@ -532,7 +532,7 @@ fn a_subscript_inside_a_path_is_an_access_too() {
 fn exclusivity_is_about_storage_not_about_names() {
     // "No other access to *overlapping storage*" (spec 02). A disjoint field
     // is not overlapping storage, so reading one while the other is inout is
-    // allowed — it used to be rejected for sharing a name.
+    // allowed: it used to be rejected for sharing a name.
     assert_clean(include_str!(
         "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-01.wzi"
     ));
@@ -550,7 +550,7 @@ fn exclusivity_is_about_storage_not_about_names() {
         "exclusivity",
     );
     // A receiver taken by value is not storage the call holds, so reading it
-    // again is not a violation — it used to be one for any dot-call.
+    // again is not a violation: it used to be one for any dot-call.
     assert_clean(include_str!(
         "fixtures/embedded/programs/check/exclusivity_is_about_storage_not_about_names-04.wzi"
     ));
@@ -761,7 +761,7 @@ fn try_takes_one_operand_not_the_line() {
 }
 
 /// A chain is postfix, so it still binds tighter than `try` and is marked
-/// once — the property the prefix form was chosen for.
+/// once: the property the prefix form was chosen for.
 #[test]
 fn try_still_covers_a_whole_chain() {
     assert_clean(include_str!(
@@ -769,7 +769,7 @@ fn try_still_covers_a_whole_chain() {
     ));
 }
 
-/// And the forms that do work are untouched — a `try` with nothing after it
+/// And the forms that do work are untouched: a `try` with nothing after it
 /// needs no parentheses.
 #[test]
 fn a_try_with_nothing_after_it_is_ordinary() {
@@ -855,7 +855,7 @@ fn nonescaping_closures_may_mutate_captures() {
 #[test]
 fn escaping_closures_cannot_mutate_captures() {
     // spec/05 names this error. It used to come out as `immutable`, telling the
-    // author to declare `var` on a variable already declared `var` — which
+    // author to declare `var` on a variable already declared `var`, which
     // sends them looking for a typo instead of at the closure.
     assert_code(
         include_str!(
@@ -901,7 +901,7 @@ fn a_callback_captured_by_a_returned_closure_is_escaping() {
 ///
 /// Both halves matter. Losing the first makes the accumulator idiom the spec
 /// prints uncompilable. Losing the second let a closure stored in a struct keep
-/// a live reference into a frame that had already returned — through which
+/// a live reference into a frame that had already returned, through which
 /// `inout` handed it the uninitialised hole, and a program that checked clean
 /// put `()` into a `List<Int>`.
 #[test]
@@ -996,7 +996,7 @@ fn string_positions_require_explicit_units() {
     let codes = check_codes(old_positions);
     assert_eq!(codes, vec!["no-string-slice", "no-string-slice"]);
     let messages = check_messages(old_positions);
-    let slice_message = "a bracket does not say whether its unit is code points or bytes — use `text.slice(range)` or `text.byte_slice(range)`";
+    let slice_message = "a bracket does not say whether its unit is code points or bytes: use `text.slice(range)` or `text.byte_slice(range)`";
     assert_eq!(messages, vec![slice_message, slice_message]);
     assert_clean(include_str!(
         "fixtures/embedded/programs/check/string_positions_require_explicit_units-03.wzi"
@@ -1316,7 +1316,7 @@ fn a_pattern_may_name_a_negative_int() {
 
 #[test]
 fn a_range_pattern_covers_the_whole_signed_span() {
-    // Both halves written out, so the only gap is the interior one — and the
+    // Both halves written out, so the only gap is the interior one, and the
     // witness is the value in it.
     let codes = check_codes(include_str!(
         "fixtures/embedded/programs/check/a_range_pattern_covers_the_whole_signed_span-01.wzi"
@@ -1377,7 +1377,7 @@ fn literal_codes(source: &str) -> Vec<String> {
 /// `Int.MIN` has one spelling and it has to work.
 ///
 /// A negated literal was a negation applied to a magnitude, and the magnitude
-/// of `Int.MIN` is one past `Int.MAX` — so the only value that needs this
+/// of `Int.MIN` is one past `Int.MAX`, so the only value that needs this
 /// spelling was refused as out of range. `pattern_ints` already carried the
 /// sign into the parse, and the expression form now does too.
 #[test]
@@ -1401,8 +1401,8 @@ fn the_smallest_int_can_be_written() {
     }
 }
 
-/// spec/01: a literal outside what binary64 holds is an error, not an infinity
-/// — and not a zero either.
+/// spec/01: a literal outside what binary64 holds is an error, not an infinity,
+/// and not a zero either.
 ///
 /// Overflow was refused and underflow was not, so `1e-400` was read as `0.0`
 /// with nothing said. That is the same mistake pointing the other way, and the
@@ -1483,8 +1483,8 @@ fn an_escape_that_names_no_character_is_refused() {
 ///
 /// The matrix kept a range row only when it contained the range being tested,
 /// so `0..=4` and `5..=9` together did not cover `0..=9` and a third arm
-/// spelling it looked useful. The direction was safe — a false negative, never
-/// a false `unreachable` — but it is the one the reader notices.
+/// spelling it looked useful. The direction was safe (a false negative, never
+/// a false `unreachable`) but it is the one the reader notices.
 #[test]
 fn a_range_covered_by_a_union_of_arms_is_unreachable() {
     assert_code(
@@ -1556,18 +1556,18 @@ fn a_name_that_is_never_used_says_so() {
 }
 
 /// A `resource` binding is its own lifetime: it is closed when the scope it was
-/// bound in ends, so a name never mentioned again is doing its whole job — and
+/// bound in ends, so a name never mentioned again is doing its whole job, and
 /// `_` there would say discard it now, which is a different program.
 #[test]
 fn a_resource_bound_and_left_alone_is_not_unused() {
-    // A `return` is a non-local exit, where cleanup is implicit — so this
+    // A `return` is a non-local exit, where cleanup is implicit, so this
     // closes `h` without ever naming it again, which is the whole point.
     assert_clean(include_str!(
         "fixtures/embedded/programs/check/a_resource_bound_and_left_alone_is_not_unused-01.wzi"
     ));
 }
 
-/// Wizzy has no null, and edit distance has nothing near `null` to offer — so
+/// Wizzy has no null, and edit distance has nothing near `null` to offer, so
 /// the one thing the reader needs to hear is the one thing a spelling
 /// suggestion cannot say.
 #[test]
@@ -1687,8 +1687,8 @@ fn collection_constructor_arity_is_checked() {
 
 /// `pub` means nothing if a public signature can hand out a private type.
 ///
-/// `pub fn make() -> Closed` used to be accepted, and the importing module —
-/// refused the name `Closed` — could hold one and read every field of it.
+/// `pub fn make() -> Closed` used to be accepted, and the importing module (
+/// refused the name `Closed`) could hold one and read every field of it.
 /// Privacy a single public function undoes is not privacy.
 #[test]
 fn a_public_signature_cannot_name_a_private_type() {

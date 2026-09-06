@@ -74,7 +74,7 @@ fn both(source: &str) -> (String, Duration, Duration) {
 ///
 /// A ratio of two sizes reads like the better test and is the worse one: the
 /// durations are milliseconds, so a busy machine turns it flaky. The margin
-/// here is what makes it reliable instead — 50,000 pushes take about a tenth
+/// here is what makes it reliable instead: 50,000 pushes take about a tenth
 /// of a second per backend, and copying the list each time is 1.25 billion
 /// element copies, which is minutes. The budget catches the shape of the bug
 /// rather than a regression of any particular size: between a tenth of a
@@ -170,13 +170,13 @@ fn codes(source: &str) -> Vec<&'static str> {
         .collect()
 }
 
-/// Nothing in the call may read the place — in *any* expression form.
+/// Nothing in the call may read the place, in *any* expression form.
 ///
 /// This is the whole of what makes the move safe rather than merely fast: the
 /// value is gone from its slot between the take and the writeback, and
 /// [Checker::check_exclusivity]'s walker is what says nothing looks. The
 /// walker had four blind spots, and each one let a program that checks clean
-/// put `()` into a `List<Int>` — one of them crashed the interpreter on
+/// put `()` into a `List<Int>`: one of them crashed the interpreter on
 /// `unreachable!` afterwards. The walker is exhaustive now, so a new
 /// expression form cannot compile until it has been considered; these are the
 /// four that were missing, plus the one case that was covered.

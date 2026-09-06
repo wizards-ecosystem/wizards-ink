@@ -301,7 +301,7 @@ pub(super) fn parse_format_spec(
             return bad_format(
                 meter,
                 format_args!(
-                    "`{other}` is not part of a format spec — the grammar is [align][sign][0][width][,][.prec][type]"
+                    "`{other}` is not part of a format spec: the grammar is [align][sign][0][width][,][.prec][type]"
                 ),
             );
         }

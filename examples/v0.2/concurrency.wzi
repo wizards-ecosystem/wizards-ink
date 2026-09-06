@@ -1,5 +1,5 @@
 // Structured concurrency: green threads that cannot outlive their `scope`.
-// There is no `async`, no `await`, and no colored function type — every
+// There is no `async`, no `await`, and no colored function type: every
 // function here is an ordinary one.
 
 import std.io as io
@@ -23,8 +23,8 @@ fn fetch_friends(id: Int) -> Int {
 }
 
 // Three fetches that do not depend on each other, started together and joined
-// where their results are needed. Leaving the scope — normally, by `return`, or
-// by a panic — first waits for every task it started.
+// where their results are needed. Leaving the scope (normally, by `return`, or
+// by a panic) first waits for every task it started.
 fn dashboard(id: Int) -> Page {
     scope {
         let profile = spawn fetch_profile(id)

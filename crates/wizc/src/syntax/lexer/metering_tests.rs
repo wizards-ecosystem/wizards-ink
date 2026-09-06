@@ -194,7 +194,7 @@ fn diagnostic_refusal_is_a_control_error_before_message_or_fixit_creation() {
     assert_eq!(diagnostic.code, "no-semicolons");
     assert_eq!(diagnostic.message, "Wizzy has no semicolons");
     let fixit = &diagnostic.fixits[0];
-    assert_eq!(fixit.message, "remove it — statements end at newlines");
+    assert_eq!(fixit.message, "remove it: statements end at newlines");
     assert_eq!(fixit.applicability, Applicability::MachineApplicable);
     assert_eq!(fixit.edits[0].span, Span::new(0, 1));
     assert_eq!(fixit.edits[0].replacement, "");

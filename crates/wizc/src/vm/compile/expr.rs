@@ -180,7 +180,7 @@ impl<'a> Compiler<'a> {
                     .enumerate()
                     .map(|(index, source)| {
                         // Exactly the tree-walker's rule: a non-escaping closure
-                        // shares the frame's cell, an escaping one takes a copy —
+                        // shares the frame's cell, an escaping one takes a copy:
                         // boxed only when it mutates what it captured.
                         let boxed = capture_cells.contains(&(index as u32));
                         match (source, escaping, boxed) {

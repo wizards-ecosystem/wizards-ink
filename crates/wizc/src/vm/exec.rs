@@ -1,6 +1,6 @@
 //! The machine: one dispatch loop over an explicit frame stack.
 //!
-//! Guest frames are data, not Rust stack frames — a call pushes a window onto
+//! Guest frames are data, not Rust stack frames: a call pushes a window onto
 //! one contiguous register stack and keeps looping. That is what makes a
 //! context switch nothing but returning to the loop, which is how green threads
 //! will work without any assembly ([docs/design/concurrency.md]).
@@ -79,7 +79,7 @@ struct DeliveryTarget {
 ///
 /// They travel as a group because they are one instruction's payload. Passed
 /// one by one they pushed `call` past the argument count clippy warns at, and
-/// the warning was answered with an `#[allow]` — the lint was right, and the
+/// the warning was answered with an `#[allow]`: the lint was right, and the
 /// argument window was an unnamed `(Reg, u32)` besides.
 #[derive(Clone, Copy)]
 struct Invocation {
@@ -264,7 +264,7 @@ struct PendingNativeTask {
     stack: Rc<Vec<StackEntry>>,
 }
 
-/// Where a live scheduler slot is. A finished thread has no slot at all —
+/// Where a live scheduler slot is. A finished thread has no slot at all:
 /// its answer moved into the handle callers hold.
 enum TaskState {
     Running,
@@ -2724,8 +2724,8 @@ impl<'a> Vm<'a> {
             let caller_frame = self.frames.last().expect("caller");
             let caller = caller_frame.base;
             let module = self.program.body(caller_frame.body).module;
-            // The callee can invalidate the place it was handed — shortening
-            // the list the inout argument pointed into — so writing back is a
+            // The callee can invalidate the place it was handed (shortening
+            // the list the inout argument pointed into) so writing back is a
             // second chance to trap, not a formality.
             if let Err(failure) = self.write_place(
                 frame,
@@ -2763,8 +2763,8 @@ impl<'a> Vm<'a> {
 
     /// Empties the argument window into the call.
     ///
-    /// A window register is dead the moment the call reads it — writebacks
-    /// read the *callee's* parameters — so moving keeps an argument uniquely
+    /// A window register is dead the moment the call reads it (writebacks
+    /// read the *callee's* parameters) so moving keeps an argument uniquely
     /// held all the way to the callee, which is what makes `inout` free. A
     /// blocking op is the exception: it parks by rewinding onto its own
     /// instruction, so its window has to survive to be read again.
@@ -3162,7 +3162,7 @@ impl<'a> Vm<'a> {
     /// Rewrites the value at a place.
     ///
     /// The value comes out of its root first, so what the walk uniquifies is
-    /// held nowhere else and each hop costs nothing — writing through a place
+    /// held nowhere else and each hop costs nothing: writing through a place
     /// is the same ownership threading a `&` argument gets. The root is put
     /// back even when the walk traps, because a trap can be caught by a scope
     /// above and the place still has to hold a value.
@@ -3209,8 +3209,8 @@ impl<'a> Vm<'a> {
 
     /// Moves the value at a path out of `target`, leaving a hole behind.
     ///
-    /// Every hop on the way is uniquified exactly once — the design's
-    /// uniquify-chain — so a nested `&a.b[i].c` costs one clone per shared
+    /// Every hop on the way is uniquified exactly once (the design's
+    /// uniquify-chain) so a nested `&a.b[i].c` costs one clone per shared
     /// hop rather than a copy-out and copy-in of every level.
     fn take_projected(
         &mut self,
@@ -4521,7 +4521,7 @@ impl<'a> Vm<'a> {
 
     // ---- the scheduling builtins ----
 
-    /// `Some` when the builtin is a scheduling primitive — the machine runs
+    /// `Some` when the builtin is a scheduling primitive: the machine runs
     /// those itself, because only the machine can park the caller. `Ok(None)`
     /// inside means the thread parked and the instruction will run again.
     fn concurrency(

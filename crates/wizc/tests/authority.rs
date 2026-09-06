@@ -119,7 +119,7 @@ fn an_effect_nobody_declared_cannot_be_granted() {
 #[test]
 fn a_wrong_clause_does_not_stop_the_manifest() {
     // A manifest reads the *inferred* effects, and a wrong `uses` clause is the
-    // declaration disagreeing with that inference — the inference is complete
+    // declaration disagreeing with that inference: the inference is complete
     // either way. Refusing to answer was the wall a marked calculus rules out
     // ([ADR-0029]).
     let session = any_session(include_str!(

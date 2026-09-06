@@ -4,7 +4,7 @@ fn fmt(source: &str) -> String {
     format(source).expect("formats cleanly")
 }
 
-/// Formatting twice must equal formatting once — the property `wzi fmt` lives on.
+/// Formatting twice must equal formatting once: the property `wzi fmt` lives on.
 fn idempotent(source: &str) -> String {
     let once = fmt(source);
     let twice = fmt(&once);
@@ -369,7 +369,7 @@ fn an_effect_row_in_a_type_keeps_its_parentheses() {
 /// A signature too long for one line breaks at its parameters.
 ///
 /// It used to break inside the return type instead, leaving the parameters
-/// on a 94-column line — and the result did not parse, because the trailing
+/// on a 94-column line, and the result did not parse, because the trailing
 /// comma the formatter emits was rejected between angle brackets. Both ends
 /// of that are fixed: the list breaks in the right place, and a trailing
 /// comma is allowed in every comma-separated list Wizzy has.
@@ -394,7 +394,7 @@ fn a_signature_that_fits_stays_on_one_line() {
 #[test]
 fn a_return_type_breaks_only_when_nothing_else_can() {
     // No parameters to break, so the type arguments are the only give in the
-    // line — and the trailing comma there has to be legal, or the formatter
+    // line, and the trailing comma there has to be legal, or the formatter
     // writes a file the parser rejects.
     let out = idempotent(
         "fn nothing_to_break() -> Map<String, List<Map<String, List<Result<Map<String, Int>, Int>>>>> {\n    Map<String, List<Map<String, List<Result<Map<String, Int>, Int>>>>>()\n}\n",
@@ -511,7 +511,7 @@ fn a_comment_after_the_parameter_list_leaves_it_alone() {
 /// A generic parameter list is a comma-separated list like any other.
 ///
 /// It took no trailing comma and no newlines, so the formatter's own output
-/// for five type parameters was a file the parser rejected — `fmt --check`
+/// for five type parameters was a file the parser rejected: `fmt --check`
 /// caught it, which is the verify pass doing its job and the grammar not
 /// doing its part.
 #[test]
@@ -529,7 +529,7 @@ fn a_long_generic_parameter_list_formats_and_parses() {
 /// A `//` comment runs to the end of its line, so nothing may follow it there.
 ///
 /// `trailing_comment` emitted `break_parent`, which breaks enclosing groups but
-/// does not end a line — so the separator comma of a list, the next link of a
+/// does not end a line, so the separator comma of a list, the next link of a
 /// chain, and a binary operator were all written *inside* the comment. The
 /// worst of them produced a file that parsed and meant something else; the rest
 /// produced files that did not parse. `fmt`'s own verify caught them all and
@@ -584,7 +584,7 @@ fn trailing_chain_operators_are_canonicalised_to_leading() {
 
 /// An effect row breaks like every other comma list.
 ///
-/// It was one text node with no break in it, so it simply ran off the line —
+/// It was one text node with no break in it, so it simply ran off the line,
 /// the only thing the formatter emitted past 90 columns. It is also the one
 /// construct a *machine* grows: `wzi fix` maintains it and `wzi merge` resolves
 /// a conflict to the union, so rows only ever get wider.
@@ -619,7 +619,7 @@ fn a_wide_effect_row_breaks_at_its_commas() {
 /// Ninety *columns*, not ninety characters.
 ///
 /// Width was counted in Unicode scalar values, so a CJK ideograph and most
-/// emoji — two columns each — counted as one, and a combining mark counted as
+/// emoji (two columns each) counted as one, and a combining mark counted as
 /// one instead of none. A line of 40 emoji measured 81 and printed at 121; a
 /// line of 30 accented letters measured 71 and was broken when the flat form
 /// would have fitted in 62.
@@ -637,7 +637,7 @@ fn a_column_is_a_column() {
         "121 columns went out flat:\n{formatted}"
     );
     // The string itself is 82 columns and nothing can break inside one, so the
-    // line it sits on is allowed past 90 — every other line is not.
+    // line it sits on is allowed past 90: every other line is not.
     for line in formatted.lines().filter(|l| !l.contains('\u{4e2d}')) {
         assert!(line.width() <= 90, "{} columns: {line:?}", line.width());
     }
@@ -701,7 +701,7 @@ fn a_byte_order_mark_and_crlf_are_canonicalised() {
 /// never grows indentation.
 ///
 /// The expression in a hole is rendered at a width nothing reaches, which stops
-/// every *soft* break — but a nested `if` or `match` takes its own lines
+/// every *soft* break, but a nested `if` or `match` takes its own lines
 /// whatever the width, and a newline is followed by the indentation the next
 /// line begins with. Only the newline was replaced, so `else { if` came back as
 /// `else {` and five spaces: whitespace the formatter put inside a string.
@@ -717,7 +717,7 @@ fn a_hole_is_flattened_including_its_indentation() {
 
     // A `match` in a hole keeps the commas Wizzy also accepts between arms.
     // It always takes its own lines everywhere else, and a newline is the only
-    // separator it has there — so flattening ran two arms together and the
+    // separator it has there, so flattening ran two arms together and the
     // result did not parse. `wzi fmt` caught its own output and refused the
     // file, which is how a `match` in a string came to be unformattable.
     let with_match = "fn f(n: Int) -> String {\n    \"{match n { 0 => 1, _ => 2 }}\"\n}\n";

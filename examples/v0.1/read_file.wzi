@@ -1,4 +1,4 @@
-// Reading a file with std.fs — effectful, fallible, honest about both.
+// Reading a file with std.fs: effectful, fallible, honest about both.
 
 import std.fs as fs
 

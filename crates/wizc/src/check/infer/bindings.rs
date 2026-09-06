@@ -319,7 +319,7 @@ impl Checker<'_> {
                 "unused-binding",
                 binding.decl,
                 format_args!(
-                    "`{}` is never used — write `_` if that is deliberate",
+                    "`{}` is never used: write `_` if that is deliberate",
                     binding.name
                 ),
             )?;
@@ -498,7 +498,7 @@ impl Checker<'_> {
                 format_text(
                     self.budget,
                     format_args!(
-                        "`{name}` is already defined in this scope — shadowing needs a new scope"
+                        "`{name}` is already defined in this scope: shadowing needs a new scope"
                     ),
                 )?,
             )?;
@@ -557,7 +557,7 @@ impl Checker<'_> {
                 format_text(
                     self.budget,
                     format_args!(
-                        "`{name}` is already defined in this scope — shadowing needs a new scope"
+                        "`{name}` is already defined in this scope: shadowing needs a new scope"
                     ),
                 )?,
             )?;

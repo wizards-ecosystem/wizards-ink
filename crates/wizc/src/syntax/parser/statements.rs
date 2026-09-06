@@ -116,7 +116,7 @@ impl Parser<'_, '_, '_> {
                         self.advance()?;
                         work.push(Step::Statement(Frame::LoopBody(mark)))?;
                         if !self.at(T::LBrace)? {
-                            self.err_here("loop-has-condition",format_args!("{}", "`loop` takes no condition — use `while condition` for a pre-test loop"))?;
+                            self.err_here("loop-has-condition",format_args!("{}", "`loop` takes no condition: use `while condition` for a pre-test loop"))?;
                             if !self.at_eof()? {
                                 work.push(Step::Parse(Rule::Expression(0)))?;
                             }

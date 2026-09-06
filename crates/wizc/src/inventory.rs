@@ -65,8 +65,8 @@ pub fn standard_inventory_with_request(
             name: (*name).to_string(),
             signature: type_signature(name).to_string(),
             implementation: "type",
-            authority: "—".to_string(),
-            behavior: "—".to_string(),
+            authority: "none".to_string(),
+            behavior: "none".to_string(),
             deterministic_scope: "allowed",
         });
     }
@@ -75,8 +75,8 @@ pub fn standard_inventory_with_request(
         name: "Error".to_string(),
         signature: "type Error".to_string(),
         implementation: "type",
-        authority: "—".to_string(),
-        behavior: "—".to_string(),
+        authority: "none".to_string(),
+        behavior: "none".to_string(),
         deterministic_scope: "allowed",
     });
 
@@ -136,8 +136,8 @@ pub fn standard_inventory_with_request(
             name: name.clone(),
             signature,
             implementation: "variant",
-            authority: "—".to_string(),
-            behavior: "—".to_string(),
+            authority: "none".to_string(),
+            behavior: "none".to_string(),
             deterministic_scope: "allowed",
         });
     }
@@ -436,7 +436,7 @@ fn list<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
 fn shown(value: impl Into<String>) -> String {
     let value = value.into();
     if value.is_empty() {
-        "—".to_string()
+        "none".to_string()
     } else {
         value
     }

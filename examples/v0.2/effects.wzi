@@ -35,7 +35,7 @@ fn retry(times: Int, attempt: fn() -> Bool) -> Bool uses time {
 fn main() uses env, fs.read, io, time {
     let total = score(120, 8)
 
-    // The closure reaches fs.read, so `main` pays for it — through `retry`,
+    // The closure reaches fs.read, so `main` pays for it, through `retry`,
     // which says nothing about fs at all.
     let warm = retry(2, fn() { cached("no-such-cache.bin") })
 

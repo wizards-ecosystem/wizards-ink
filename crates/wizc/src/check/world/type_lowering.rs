@@ -35,7 +35,7 @@ impl World {
                                 diagnostics.push(Diagnostic::error(
                                     "effect-in-type",
                                     clause.span,
-                                    "a function type cannot carry an effect row yet — effect-typed \
+                                    "a function type cannot carry an effect row yet: effect-typed \
                                      function values arrive with the capability runtime in v0.3",
                                 ));
                             }

@@ -1,7 +1,7 @@
 //! Which types can hold a value at all.
 //!
-//! `struct A { a: A }` is not a size problem — every aggregate is already
-//! behind an `Rc` — it is an inhabitation problem: building an `A` needs an
+//! `struct A { a: A }` is not a size problem. Every aggregate is already
+//! behind an `Rc`. It is an inhabitation problem: building an `A` needs an
 //! `A`, so the program can name the type and never produce one. The check is
 //! a least fixed point, and generic parameters make it a fixed point over
 //! *functions* rather than booleans: `struct Box<T> { t: T }` is inhabited
@@ -18,7 +18,7 @@
 //! reads as uninhabited and the answer is the truth. From true, a cycle reads
 //! as inhabited and the answer is what the type would be if its recursion
 //! bottomed out. A type that is uninhabited both ways is uninhabited for some
-//! *other* reason — an empty `enum` in a field, say — which is a deliberate
+//! *other* reason (an empty `enum` in a field, say) which is a deliberate
 //! thing and none of this pass's business.
 
 mod formula;

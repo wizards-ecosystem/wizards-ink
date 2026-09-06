@@ -222,7 +222,7 @@ pub struct ModuleTables {
     /// Caller ownership after explicit argument evaluation, before transfer.
     pub pre_call_drops: HashMap<ast::ExprId, Vec<linear::Drop>>,
     /// Every binding the module introduces, with the range it is visible
-    /// over — what a query needs to answer "what is in scope here".
+    /// over: what a query needs to answer "what is in scope here".
     pub bindings: Vec<Binding>,
     /// Every `???` in the module, and the type that belongs there.
     pub holes: Vec<Hole>,
@@ -375,7 +375,7 @@ pub enum CaptureSource {
 }
 
 /// Checks a loaded program. `modules` come in dependency-safe order with the
-/// entry last is not required — imports are resolved by name.
+/// entry last is not required: imports are resolved by name.
 /// Checks a program, which always includes the prelude.
 ///
 /// The prelude goes last, so every module a caller passed keeps its id and its
@@ -593,7 +593,7 @@ fn check_all(
     }
     // Effects are inferred whatever else went wrong. Skipping the analysis on
     // a program that does not check made `wzi effects` and `wzi capabilities`
-    // report `pure` and `nothing` for a program that reads files and prints —
+    // report `pure` and `nothing` for a program that reads files and prints:
     // an understatement, which is the dangerous direction for a manifest, and
     // the wall a marked calculus rules out
     // ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).

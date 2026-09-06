@@ -1,4 +1,4 @@
-//! `wzi repl` — a session is a program that keeps growing.
+//! `wzi repl`: a session is a program that keeps growing.
 //!
 //! There is no second evaluator here and no special "REPL semantics". Each
 //! entry is appended to one accumulating source file, the whole thing is
@@ -12,7 +12,7 @@
 //! over**, and what held it is renamed rather than lost. Wizzy has no
 //! shadowing, which is right in a file and wrong at a prompt, where every
 //! session is an experiment. Renaming rather than deleting is what keeps
-//! `:source` a file that does what the session did — the statements that ran
+//! `:source` a file that does what the session did: the statements that ran
 //! against the old value still run against it.
 
 use std::io::Write;
@@ -29,7 +29,7 @@ use crate::{RootDatabase, SourceFile};
 
 /// One accumulating program, plus the machine state its statements have built.
 pub struct Repl {
-    /// Items — `fn`, `struct`, `enum`, `let` at the top — in the order given.
+    /// Items (`fn`, `struct`, `enum`, `let` at the top) in the order given.
     items: Vec<String>,
     /// Statements inside `fn main()`, likewise.
     statements: Vec<String>,
@@ -53,7 +53,7 @@ pub struct Repl {
 ///
 /// Two fields rather than one string. Deciding what an entry *was* is a test on
 /// the diagnostic, and the code used to reach `feed` glued to the front of the
-/// rendered text with a NUL between them, to be split apart again — structured
+/// rendered text with a NUL between them, to be split apart again: structured
 /// data flattened into a string and re-parsed, in a compiler whose diagnostics
 /// are structured data first. It also could not survive a message containing a
 /// NUL, which a Wizzy string literal may hold.
@@ -64,7 +64,7 @@ pub struct Rejection {
     pub text: String,
     /// The name the entry could not have, when the session already holds it.
     /// Read from the diagnostic's span rather than out of the prose that
-    /// renders it — which name is taken is a fact, and facts travel as facts.
+    /// renders it: which name is taken is a fact, and facts travel as facts.
     taken: Option<String>,
 }
 
@@ -203,7 +203,7 @@ impl Repl {
         self.last_failure.as_ref()
     }
 
-    /// Feeds one entry — one line, or a block that took several — to the
+    /// Feeds one entry (one line, or a block that took several) to the
     /// session.
     pub fn feed(&mut self, entry: &str) -> Result<Answer, CompilerError> {
         let request = CompilerRequest::new(CompilerProfile::default());
@@ -332,7 +332,7 @@ impl Repl {
     ///
     /// A name already in use is a mistake in a file and an experiment at a
     /// prompt, where a session is a thing being rewritten. The old value is
-    /// still there under its new name — the statements that used it ran
+    /// still there under its new name: the statements that used it ran
     /// against it, and rewriting their history to say otherwise would make
     /// `:source` a file that does something else.
     ///
@@ -437,7 +437,7 @@ impl Repl {
 
         // Where this entry begins: the first instruction compiled from source
         // at or after it. Every opcode carries the span it came from, so the
-        // boundary is a fact about the program rather than a guess — and
+        // boundary is a fact about the program rather than a guess, and
         // register numbers, which shift as a session gains bindings, do not
         // come into it.
         let (items, statements) = renamed
@@ -452,7 +452,7 @@ impl Repl {
             return Err(error);
         }
         self.commit_rename(renamed);
-        // An entry that compiles to nothing — a comment — has nothing to run.
+        // An entry that compiles to nothing (a comment) has nothing to run.
         let Some(from) = from else {
             self.clause = clause;
             return Ok(EntryAnswer::Published(Answer::Quiet));
@@ -606,11 +606,11 @@ impl Repl {
         }
         // Before anything about types: a `return` in the session's `main`
         // would end the session, and the session keeps going. A valid session
-        // never holds one, so finding one means this entry wrote it — which
+        // never holds one, so finding one means this entry wrote it, which
         // is worth saying whether or not the entry also fails to check.
         if returns_from_main(&modules[0].lowered.module) {
             return Err(Rejection::bare(
-                "error: `return` would end the session, which keeps going — bind the value instead",
+                "error: `return` would end the session, which keeps going: bind the value instead",
             )
             .into());
         }
@@ -761,8 +761,8 @@ fn lex(
 /// Over tokens, not over text: a comment or a string that happens to hold the
 /// word is prose, and an interpolation hole is code, so `"{x}"` is renamed and
 /// `"x"` is not. Renaming every identifier of a given spelling at once renames
-/// a coarser set than resolution would — a parameter elsewhere with the same
-/// name goes with it — which is still the same program, because it renames
+/// a coarser set than resolution would (a parameter elsewhere with the same
+/// name goes with it) which is still the same program, because it renames
 /// that name's every occurrence too. `fresh_name` is what makes it safe.
 fn rename(
     entry: &str,
@@ -809,8 +809,8 @@ fn first_kind(
     Ok(Some((tokens[at].kind, flush_right)))
 }
 
-/// Whether an entry is still open — a brace, paren or bracket it has not
-/// closed — so the session should keep reading before it decides anything.
+/// Whether an entry is still open (a brace, paren or bracket it has not
+/// closed) so the session should keep reading before it decides anything.
 pub fn incomplete(text: &str) -> Result<bool, CompilerError> {
     let request = CompilerRequest::new(CompilerProfile::default());
     let db = RootDatabase::default();
@@ -864,7 +864,7 @@ fn incomplete_with_request(
     }
     // Rule 2: ending on something that continues the line. Bracket depth was
     // the whole test here, which is one of the four rules
-    // [spec/01](../../../docs/spec/01-lexical.md) states — so `let x = 1 +`
+    // [spec/01](../../../docs/spec/01-lexical.md) states, so `let x = 1 +`
     // was a finished entry the session then complained about.
     if kinds
         .last()
@@ -916,7 +916,7 @@ pub fn run(
 ) -> std::io::Result<()> {
     writeln!(
         out,
-        "Wizzy {} — :help for commands",
+        "Wizzy {}. :help for commands",
         env!("CARGO_PKG_VERSION")
     )?;
     let mut line = String::new();
@@ -1606,7 +1606,7 @@ mod tests {
     fn a_value_with_no_text_form_is_still_bound() {
         let mut repl = Repl::new();
         printed(&mut repl, "let f = fn(x: Int) -> Int { x }");
-        // A closure has no `Show`, so there is nothing to print — but the
+        // A closure has no `Show`, so there is nothing to print, but the
         // binding is worth keeping.
         assert_eq!(printed(&mut repl, "f(41) + 1"), "42\n");
     }
@@ -1639,7 +1639,7 @@ mod tests {
     }
 
     /// What held the name keeps its value, so the statements that ran against
-    /// it still do — which is what makes `:source` a file that does what the
+    /// it still do, which is what makes `:source` a file that does what the
     /// session did.
     #[test]
     fn what_held_the_name_keeps_its_value() {

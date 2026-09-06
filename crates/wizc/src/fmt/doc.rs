@@ -21,7 +21,7 @@ enum Node {
     Line,
     /// Nothing when flat, a newline when broken.
     SoftLine,
-    /// Ends the line, in either mode — unless it is already ended, because
+    /// Ends the line, in either mode, unless it is already ended, because
     /// ending an ended line is not a second line break. [Blank] is how a doc
     /// asks for an empty one.
     ///
@@ -36,7 +36,7 @@ enum Node {
     BreakParent,
     /// A space, but only when something is already on this line.
     SoftSpace,
-    /// `(broken, flat)` — a trailing comma that appears only in broken layout.
+    /// `(broken, flat)`: a trailing comma that appears only in broken layout.
     IfBreak(&'static str, &'static str),
     Concat(Buffer<DocId>),
     Indent(DocId),
@@ -47,7 +47,7 @@ pub struct Arena<'a> {
     meter: &'a dyn Budget,
     nodes: Buffer<Node>,
     /// Per node: whether it has to be laid out broken. Usually because it holds
-    /// a break that is not optional, and sometimes because a caller decided —
+    /// a break that is not optional, and sometimes because a caller decided:
     /// so the flag is named for what it means rather than for the commoner of
     /// the two reasons it becomes true.
     must_break: Buffer<bool>,
@@ -192,7 +192,7 @@ impl<'a> Arena<'a> {
                             col += 1;
                         } else {
                             // Ending a line that is already ended is not a second
-                            // line break — [Blank] is how a doc asks for an empty
+                            // line break: [Blank] is how a doc asks for an empty
                             // line, and a trailing comment ends its own, so a block
                             // closing after one left a blank before its `}`. The
                             // indent is still this node's: the `}` sits a level out
@@ -287,7 +287,7 @@ impl<'a> Arena<'a> {
         })
     }
 
-    /// Whether `start` — and everything after it up to the next real break —
+    /// Whether `start` (and everything after it up to the next real break)
     /// fits in `remaining` columns.
     fn fits(
         &self,
@@ -361,7 +361,7 @@ impl<'a> Arena<'a> {
 ///
 /// Not how many characters it has. A CJK ideograph and most emoji take two
 /// columns and a combining mark takes none, so counting characters left a line
-/// of 40 emoji measured as 81 and printed at 121 — and broke a line of 30
+/// of 40 emoji measured as 81 and printed at 121, and broke a line of 30
 /// accented letters that would have fitted. The promise is one canonical style
 /// at 90 *columns* (UAX #11).
 fn width_of(meter: &dyn Budget, text: &str) -> FResult<usize> {

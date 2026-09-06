@@ -238,7 +238,7 @@ fn an_authority_free_callback_costs_nothing() {
 
 #[test]
 fn a_user_written_higher_order_function_stays_polymorphic() {
-    // `run` has a bare signature but is NOT pure — it is polymorphic, and the
+    // `run` has a bare signature but is NOT pure: it is polymorphic, and the
     // effect lands on whoever supplies the function.
     let source = include_str!(
         "fixtures/embedded/programs/effects/a_user_written_higher_order_function_stays_polymorphic-01.wzi"
@@ -330,7 +330,7 @@ fn a_module_may_declare_its_own_effect() {
     // Declaring an effect does not conjure a primitive that carries it, and
     // that is not the same defect as a clause this body happens not to reach:
     // *no* body can reach `ai`, so "claims it but never uses it" describes a
-    // mistake the author did not make and the fix — drop the clause — is the
+    // mistake the author did not make and the fix (drop the clause) is the
     // one thing they must not do.
     let found = codes(source);
     assert!(found.contains(&"unperformable-effect"), "{found:?}");

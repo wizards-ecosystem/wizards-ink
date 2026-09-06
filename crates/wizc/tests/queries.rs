@@ -385,7 +385,7 @@ fn a_dot_offers_what_can_follow_it() {
     let session = session(source);
 
     // A struct offers its fields, then every function whose first parameter it
-    // fits — there are no methods, so this is the same UFCS resolution the
+    // fits: there are no methods, so this is the same UFCS resolution the
     // checker does, asked one token early.
     let after = nth(source, "{p.shift", 0) + 3;
     let names: Vec<String> = session
@@ -432,7 +432,7 @@ fn away_from_a_dot_there_are_no_members() {
     );
 }
 
-/// One name, several functions — and a dot offers the one that fits.
+/// One name, several functions, and a dot offers the one that fits.
 ///
 /// The lookup took the first function in the world with the name, so the
 /// answer depended on declaration order: a `Sound` was offered `describe`
@@ -491,7 +491,7 @@ fn a_dot_offers_nothing_when_no_overload_takes_the_receiver() {
 ///
 /// `LineIndex` panics on an offset past the end, and an editor asks about the
 /// position after the last character every time a cursor sits at the end of a
-/// line — which took the whole language server down with it. And an offset
+/// line, which took the whole language server down with it. And an offset
 /// that *is* in the file can still be past the end of the line it was asked
 /// about, in which case every query answered confidently about a later one.
 #[test]
@@ -524,7 +524,7 @@ fn a_column_inside_a_character_is_no_position() {
 /// A dot offers what a call here could reach, and nothing else.
 ///
 /// The lookup searched every function in the program by name, so it offered
-/// one from another module — which the checker then refuses — and printed its
+/// one from another module (which the checker then refuses) and printed its
 /// signature, which for a private function is not the reader's to see.
 #[test]
 fn a_dot_does_not_offer_another_modules_function() {
@@ -555,7 +555,7 @@ fn a_dot_does_not_offer_another_modules_function() {
 /// `m[k]` denotes two things and [spec/03](../../../docs/spec/03-types.md)
 /// says both: a lookup, which is `Option<V>`, and a place, which is the `V`.
 /// Only the lookup was ever asked, so `push(&m[k], 1)` worked and
-/// `m[k].push(1)` did not — the one identity [spec/05] leads with.
+/// `m[k].push(1)` did not: the one identity [spec/05] leads with.
 #[test]
 fn a_map_entry_is_both_a_lookup_and_a_place() {
     let source = include_str!(
@@ -661,7 +661,7 @@ fn map_entry_dot_calls_reject_the_two_invalid_receiver_identities() {
         value,
         vec![(
             "unknown-method",
-            "no in-scope function `len` takes Option<List<Int>> first — a map entry reads as \
+            "no in-scope function `len` takes Option<List<Int>> first. A map entry reads as \
              Option<List<Int>>, and only an `inout` first parameter takes its List<Int>"
                 .to_string()
         )]
@@ -675,7 +675,7 @@ fn map_entry_dot_calls_reject_the_two_invalid_receiver_identities() {
         option,
         vec![(
             "unknown-method",
-            "no in-scope function `mutate` takes Option<List<Int>> first — a map entry reads as \
+            "no in-scope function `mutate` takes Option<List<Int>> first. A map entry reads as \
              Option<List<Int>>, and only an `inout` first parameter takes its List<Int>"
                 .to_string()
         )]
@@ -686,7 +686,7 @@ fn map_entry_dot_calls_reject_the_two_invalid_receiver_identities() {
         "fixtures/embedded/programs/queries/map_entry_dot_calls_reject_invalid_receiver_identities-03.wzi"
     ));
     let nested_note =
-        " — a nested map entry is a place, so it needs an `inout` first parameter".to_string();
+        ". A nested map entry is a place, so it needs an `inout` first parameter".to_string();
     assert_eq!(
         reported(&derived),
         vec![
@@ -772,7 +772,7 @@ fn receiver_home_functions_stay_out_of_bare_prelude_overloads() {
         session
             .diagnostics()
             .iter()
-            .any(|diagnostic| diagnostic.diagnostic.message.contains("did you mean `map`")),
+            .any(|diagnostic| diagnostic.diagnostic.message.contains("Did you mean `map`")),
         "{:?}",
         session.diagnostics()
     );

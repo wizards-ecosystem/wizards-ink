@@ -46,7 +46,7 @@ pub struct World {
     pub prelude_values: HashMap<String, ValueDef>,
     /// What the prelude module itself defines, beside the builtins in
     /// `prelude_values`. Two shelves because a `ValueDef` is either builtins or
-    /// functions, and a name could one day be both — no name is today, so
+    /// functions, and a name could one day be both: no name is today, so
     /// merging them would mean inventing a variant for a case that does not
     /// exist.
     pub prelude_fns: HashMap<String, FunctionSet>,
@@ -127,7 +127,7 @@ pub enum TypeDef {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ValueDef {
-    /// One name, one or more functions — resolved on the first argument's
+    /// One name, one or more functions, resolved on the first argument's
     /// type ([ADR-0037](../../../../docs/decisions/0037-surface-forks.md) §2).
     Fns(FunctionSet),
     Const(ConstId),
@@ -139,7 +139,7 @@ impl ValueDef {
     /// The function this name means, when it means exactly one.
     ///
     /// A name that carries several is resolved on its first argument, which
-    /// only a call site can do — every other caller wants the sole one.
+    /// only a call site can do: every other caller wants the sole one.
     pub fn sole_fn(&self) -> Option<FnId> {
         match self {
             ValueDef::Fns(set) if set.len() == 1 => Some(set[0]),
@@ -216,7 +216,7 @@ pub struct FnInfo {
     /// The `///` lines written above it.
     pub docs: String,
     pub generics: u32,
-    /// What the author called them, in order — the IR uses indices, and a
+    /// What the author called them, in order: the IR uses indices, and a
     /// diagnostic that says `T0` is one the author cannot read.
     pub generic_names: Vec<String>,
     pub bounds: Vec<TraitSet>,
@@ -381,7 +381,7 @@ enum ReceiverCandidateScope {
     Dot,
 }
 
-/// Interpreter dispatch tag — one per builtin implementation.
+/// Interpreter dispatch tag: one per builtin implementation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Builtin {
     ListNew,
@@ -1154,14 +1154,14 @@ impl World {
                 (
                     format!("no `close` in this module takes a `{name}`"),
                     format!(
-                        "write `fn close(r: {name})` — one parameter, by value; a name carries one `close` per resource"
+                        "write `fn close(r: {name})`: one parameter, by value; a name carries one `close` per resource"
                     ),
                 )
             } else {
                 (
                     format!("`{name}` is a resource, so this module needs a `close`"),
                     format!(
-                        "write `fn close(r: {name})` — a `return` or a failing `try` abandons the value to it"
+                        "write `fn close(r: {name})`: a `return` or a failing `try` abandons the value to it"
                     ),
                 )
             };
@@ -1229,7 +1229,7 @@ impl World {
                     "private-in-public",
                     span,
                     format!(
-                        "`{name}` is private to this module, so it cannot appear in {what} — \
+                        "`{name}` is private to this module, so it cannot appear in {what}: \
                          mark `{name}` `pub`, or keep this out of the module's surface"
                     ),
                 ));
@@ -1359,7 +1359,7 @@ impl World {
                         ),
                         _ => (
                             format!("`{}` is already defined, and takes no parameters", b.name),
-                            "this one — a name carries several functions only when a first parameter tells them apart".to_string(),
+                            "this one: a name carries several functions only when a first parameter tells them apart".to_string(),
                         ),
                     };
                     let mut diagnostic = Diagnostic::error("duplicate-name", b.name_span, why)
@@ -1379,7 +1379,7 @@ impl World {
     }
 
     /// Publishes the prelude module's public functions, so they are in scope
-    /// everywhere without an import — the same standing as `Some` or `print`.
+    /// everywhere without an import: the same standing as `Some` or `print`.
     pub fn is_prelude(&self, module: ModuleId) -> bool {
         self.prelude_module == Some(module)
     }
@@ -1681,7 +1681,7 @@ impl World {
         diagnostics.push(Diagnostic::error(
             "map-key-type",
             span,
-            format!("`{shown}` cannot be a map key — {detail}"),
+            format!("`{shown}` cannot be a map key: {detail}"),
         ));
     }
 
@@ -1750,7 +1750,7 @@ impl World {
                         "private-effect",
                         path.span,
                         format!(
-                            "effect `{text}` is private to module `{owner}` — mark it \
+                            "effect `{text}` is private to module `{owner}`: mark it \
                              `pub effect {declared_path}` there to use it here"
                         ),
                     ));
@@ -1762,7 +1762,7 @@ impl World {
                     "unknown-effect",
                     path.span,
                     format!(
-                        "no effect `{text}` is declared — an effect is declared by the module \
+                        "no effect `{text}` is declared: an effect is declared by the module \
                          that owns its primitives, with `effect {text}`"
                     ),
                 )),
@@ -2096,7 +2096,7 @@ impl World {
                                 "private-item",
                                 span,
                                 format!(
-                                    "`{}.{}` is private — mark it `pub` to use it here",
+                                    "`{}.{}` is private: mark it `pub` to use it here",
                                     alias.text, type_name.text
                                 ),
                             ));
@@ -2203,7 +2203,7 @@ impl World {
             "missing-bound",
             span,
             format!(
-                "`{shown}` must {} here — `{owner}` needs it — but it does not",
+                "`{shown}` must {} here: `{owner}` needs it, but it does not",
                 wanted.requirement()
             ),
         ));

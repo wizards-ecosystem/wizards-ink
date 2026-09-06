@@ -1,7 +1,7 @@
 //! A type that leads back to itself with no way out holds no values.
 //!
 //! The rule is inhabitation, not size: every aggregate is behind one pointer,
-//! so `struct A { a: A }` is not too big — it is impossible. Because a
+//! so `struct A { a: A }` is not too big: it is impossible. Because a
 //! generic parameter can carry the recursion (`struct A { b: Box<A> }`), the
 //! answer for a definition is a function of its parameters rather than a
 //! boolean, which is what [wizc::check::inhabited] computes.
@@ -197,7 +197,7 @@ fn the_rejection_points_at_the_name() {
 /// A type that is uninhabited for some *other* reason is not this pass's
 /// business.
 ///
-/// `A` holds a `Void`, so it holds no values — and it also mentions itself
+/// `A` holds a `Void`, so it holds no values, and it also mentions itself
 /// through a `List`, which bottoms out perfectly well. Reporting on the
 /// strength of "uninhabited and cyclic" blamed the recursion and offered a fix
 /// (`hold it behind a List<A>`) that the type had already taken.
@@ -218,7 +218,7 @@ fn a_recursive_type_holding_an_empty_enum_is_still_left_alone() {
 /// The exact answer is a monotone function of the parameters and `and`
 /// multiplies clause counts, so k of these cost 2^k: sixteen took four
 /// minutes. The formula widens to "inhabited" past a bound instead, which can
-/// only miss a type that holds no values — never reject one that does.
+/// only miss a type that holds no values, never reject one that does.
 #[test]
 fn independent_choices_do_not_multiply() {
     let mut source = String::from(include_str!(

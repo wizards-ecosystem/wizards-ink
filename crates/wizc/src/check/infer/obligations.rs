@@ -248,7 +248,7 @@ impl Context<'_> {
                         "unused-result",
                         span,
                         format_text(self.budget, format_args!(
-                            "this {shown} value is unused — a discarded value is written `let _ = ...`{}",
+                            "this {shown} value is unused: a discarded value is written `let _ = ...`{}",
                             if self.world.holds_resource_in(self.budget, &obligation.ty)? {
                                 ", except a resource, which has to be consumed"
                             } else {
@@ -284,7 +284,7 @@ impl Context<'_> {
                         format_text(
                             self.budget,
                             format_args!(
-                                "`{shown}` has no text form — `{blamed}` is a type parameter without a `Show` bound"
+                                "`{shown}` has no text form: `{blamed}` is a type parameter without a `Show` bound"
                             ),
                         )?
                     } else if text_eq(self.budget, &blamed, &shown)? {
@@ -293,7 +293,7 @@ impl Context<'_> {
                         format_text(
                             self.budget,
                             format_args!(
-                                "`{shown}` has no text form — `{blamed}` inside it has none"
+                                "`{shown}` has no text form: `{blamed}` inside it has none"
                             ),
                         )?
                     };
@@ -385,9 +385,7 @@ impl Context<'_> {
                         span,
                         format_text(
                             self.budget,
-                            format_args!(
-                                "`{shown}` must {requirement} here — {why} — but {detail}"
-                            ),
+                            format_args!("`{shown}` must {requirement} here: {why}, but {detail}"),
                         )?,
                     )?,
                 )?;
@@ -417,12 +415,12 @@ impl Context<'_> {
             {
                 format_text(
                     self.budget,
-                    format_args!("hex and binary formats need Int — this is {shown}"),
+                    format_args!("hex and binary formats need Int: this is {shown}"),
                 )?
             }
             Some(ast::FmtKind::Scientific | ast::FmtKind::Percent) if !is_float => format_text(
                 self.budget,
-                format_args!("`e` and `%` formats need Float — this is {shown}"),
+                format_args!("`e` and `%` formats need Float: this is {shown}"),
             )?,
             Some(kind)
                 if spec.comma
@@ -441,11 +439,11 @@ impl Context<'_> {
             }
             _ if spec.precision.is_some() && !is_float => format_text(
                 self.budget,
-                format_args!("`.N` fixes decimal digits on Float — this is {shown}"),
+                format_args!("`.N` fixes decimal digits on Float: this is {shown}"),
             )?,
             _ if (spec.comma || spec.plus || spec.zero) && !is_num => format_text(
                 self.budget,
-                format_args!("`,`, `+`, and zero-padding are numeric — this is {shown}"),
+                format_args!("`,`, `+`, and zero-padding are numeric: this is {shown}"),
             )?,
             _ => return Ok(None),
         };

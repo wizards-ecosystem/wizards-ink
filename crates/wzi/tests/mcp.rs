@@ -1,4 +1,4 @@
-//! `wzi mcp` — the query service in the shape an agent's client expects.
+//! `wzi mcp`: the query service in the shape an agent's client expects.
 //!
 //! The tool list is generated from the same table `wzi serve` advertises, so
 //! the two cannot disagree about what exists. What they can disagree about is

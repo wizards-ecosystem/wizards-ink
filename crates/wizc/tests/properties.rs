@@ -6,14 +6,14 @@
 //! test them is to stop choosing the input:
 //!
 //! 1. **Nothing panics.** A compiler that aborts on bad input has no
-//!    diagnostics to give, and every frontend — the CLI, the LSP, the harness —
+//!    diagnostics to give, and every frontend (the CLI, the LSP, the harness)
 //!    dies with it.
 //! 2. **The tree is lossless.** `reconstruct` must return the source byte for
 //!    byte, for text that does not parse as much as for text that does. It is
 //!    what `wzi fmt` stands on.
 //! 3. **Formatting is idempotent.** The formatter verifies its own output
 //!    parses and says the same thing ([fmt::verify]), but nothing checks that
-//!    running it twice is running it once — and a formatter that oscillates
+//!    running it twice is running it once, and a formatter that oscillates
 //!    makes every diff a lie.
 //! 4. **Success is stable.** Output the formatter accepted must itself be
 //!    formattable. A file that formats once and is then refused would trap
@@ -36,7 +36,7 @@ fn format_source(source: &str) -> Result<String, Vec<wizc::diagnostics::Diagnost
     }
 }
 
-/// splitmix64 — the generator the interpreter seeds its randomness with, so a
+/// splitmix64: the generator the interpreter seeds its randomness with, so a
 /// failing case reproduces from its seed and nothing else.
 struct Rng(u64);
 
@@ -157,7 +157,7 @@ const PIECES: &[&str] = &[
     "/// d\n",
 ];
 
-/// Soup, in the pieces it was made of — so a failure can be narrowed to the
+/// Soup, in the pieces it was made of, so a failure can be narrowed to the
 /// few that cause it rather than reported as the hundred that surround them.
 fn source(rng: &mut Rng, pieces: usize) -> Vec<&'static str> {
     (0..pieces).map(|_| rng.pick(PIECES)).collect()
@@ -232,8 +232,8 @@ fn item(rng: &mut Rng) -> String {
 /// A comment on the end of the line just written, sometimes.
 ///
 /// The generator used to place comments only as whole statements, so the
-/// positions that carry a comment *into* a construct — after an opening brace,
-/// after a block's tail expression — were never generated, and three formatter
+/// positions that carry a comment *into* a construct (after an opening brace,
+/// after a block's tail expression) were never generated, and three formatter
 /// defects lived there: an own-line comment was pulled onto the brace line, a
 /// block holding one still measured as fitting and left its `}` on the last
 /// statement's line, and a comment on a tail expression left a blank line
@@ -406,7 +406,7 @@ fn formatting_twice_is_formatting_once() {
     // A property that never fired is a property nobody tested.
     assert!(
         checked > 50,
-        "only {checked} generated programs formatted — the generator is producing nothing usable"
+        "only {checked} generated programs formatted: the generator is producing nothing usable"
     );
 }
 
@@ -533,7 +533,7 @@ fn the_checker_survives_a_program_that_did_not_parse() {
 /// Every comment in the output is the last thing on its line.
 ///
 /// A `//` comment runs to the end of its line, so anything the formatter emits
-/// after one on the same line is *inside* it — code commented out by the tool
+/// after one on the same line is *inside* it: code commented out by the tool
 /// that was asked to lay it out. Three of those were found by hand in one
 /// audit: a list's separating comma, a chain's next link, and a binary
 /// operator. This is the property they all break, checked by lexing the output

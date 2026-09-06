@@ -44,7 +44,7 @@ fn total(l: inout Ledger) -> Int uses io {
 }
 
 // Two resources open at once, and a `try` between them. The failing path
-// abandons whatever is still live, newest first — so `b` never leaks when
+// abandons whatever is still live, newest first, so `b` never leaks when
 // opening the second ledger fails.
 fn combine(first: String, second: String) -> Result<Int, String> uses io {
     var a = try open(first)

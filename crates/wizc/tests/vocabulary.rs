@@ -1,7 +1,7 @@
 //! The keyword and reserved-word lists in the spec are the ones the lexer has.
 //!
 //! Design docs are law here, so a word the compiler refuses and the spec does
-//! not name is a rule the compiler invented. Six had drifted in — `query`,
+//! not name is a rule the compiler invented. Six had drifted in: `query`,
 //! `requires`, `ensures`, `spec`, `fip`, `component` were all rejected as
 //! identifiers with nothing in [spec/01](../../../docs/spec/01-lexical.md) to
 //! say why. Kept in step by a test rather than by whoever remembers, because

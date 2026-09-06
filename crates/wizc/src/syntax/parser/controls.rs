@@ -73,7 +73,7 @@ impl Parser<'_, '_, '_> {
                         at_else,
                         format_args!(
                             "{}",
-                            "`else` continues the line its `}` is on — write `} else {`"
+                            "`else` continues the line its `}` is on: write `} else {`"
                         ),
                     )?;
                     self.meter.fixit(

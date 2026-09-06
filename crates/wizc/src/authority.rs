@@ -1,11 +1,11 @@
 //! Authority: what a program may do, computed rather than promised.
 //!
-//! Layer 4 of [docs/design/authority.md] — a manifest is **derived from the
+//! Layer 4 of [docs/design/authority.md]: a manifest is **derived from the
 //! effect system**, so it cannot lie. Layer 3 is the launch flags below, which
 //! shrink what a program is permitted before it starts.
 //!
 //! A flag is enforced entirely before `main`: a program that would exceed it
-//! does not start. Nothing traps at runtime, and nothing needs to — the
+//! does not start. Nothing traps at runtime, and nothing needs to: the
 //! effects a run can have are the ones the clause proves it has. What that
 //! check admits it now also materializes, as the [`Launch`] carrying the root
 //! capability. Attenuating that root is still Layer 2 work and unbuilt.
@@ -43,8 +43,8 @@ pub struct Manifest {
     pub package: Vec<Requirement>,
     /// What `wzi test` can do.
     ///
-    /// A `test` block may do whatever the program declares — that is the
-    /// point of one — so its body carries no clause of its own. It is still
+    /// A `test` block may do whatever the program declares (that is the
+    /// point of one) so its body carries no clause of its own. It is still
     /// code that runs on a machine, and an auditor reading a dependency needs
     /// to know: a test that reads a file and posts it is a test that reads a
     /// file and posts it.
@@ -54,7 +54,7 @@ pub struct Manifest {
     /// Why this manifest might understate, when it might.
     ///
     /// A manifest is derived from *inferred* effects, so a wrong `uses` clause
-    /// does not weaken it — the clause is what is wrong, and the inference is
+    /// does not weaken it: the clause is what is wrong, and the inference is
     /// what the manifest reads. An unresolved call is different: its effects
     /// are unknown, so anything downstream of it is missing.
     /// ([ADR-0029](../../../docs/decisions/0029-marked-core.md))
@@ -122,7 +122,7 @@ fn incomplete_summary(session: &Session) -> Option<String> {
 /// Computes a program's authority from its effects.
 ///
 /// Only **ground** effects count. A `retry(f)` middleware forwards whatever its
-/// caller passes and absorbs nothing, so it contributes nothing — which is why
+/// caller passes and absorbs nothing, so it contributes nothing, which is why
 /// the categories are sound rather than best-effort.
 pub fn manifest(session: &Session) -> Manifest {
     let unsound = unsoundness(session);
@@ -218,7 +218,7 @@ fn is_full_authority(path: &str) -> bool {
 }
 
 /// What a launch was allowed to do. `None` means every effect the program
-/// declares — no flag, no attenuation.
+/// declares: no flag, no attenuation.
 #[derive(Clone, Debug, Default)]
 pub struct Allowance {
     pub effects: Option<BTreeSet<String>>,

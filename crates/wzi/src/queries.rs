@@ -376,7 +376,7 @@ pub const QUERIES: &[Query] = &[
     Query {
         kind: QueryKind::Fits,
         name: "fits",
-        summary: "The same, for the position under a cursor — whether or not a `???` \
+        summary: "The same, for the position under a cursor, whether or not a `???` \
                   is written there. A cursor is a hole.",
         params: &[
             text("file", ParamRule::Required, "path"),
@@ -387,7 +387,7 @@ pub const QUERIES: &[Query] = &[
     Query {
         kind: QueryKind::ContextFor,
         name: "contextFor",
-        summary: "Everything that bears on the gap at a position: the type that belongs                   there, what is in scope, what would fit, and the declarations a reader                   needs — the expected type's own, and every candidate's.",
+        summary: "Everything that bears on the gap at a position: the type that belongs                   there, what is in scope, what would fit, and the declarations a reader                   needs: the expected type's own, and every candidate's.",
         params: &[
             text("file", ParamRule::Required, "path"),
             position("line", "zero-based line"),
@@ -868,7 +868,7 @@ impl Service {
 
     fn any_open(&self) -> Result<(), String> {
         if self.programs.is_empty() {
-            return Err("no program is open — call `open` first".to_string());
+            return Err("no program is open: call `open` first".to_string());
         }
         Ok(())
     }

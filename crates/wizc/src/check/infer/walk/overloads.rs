@@ -178,7 +178,7 @@ Ok(())
                     "cannot-infer",
                     span,
                     format_args!(
-                        "the type here isn't known yet, so `{}` can't be resolved — annotate it",
+                        "the type here isn't known yet, so `{}` can't be resolved: annotate it",
                         state.name
                     ),
                 )?;
@@ -231,13 +231,20 @@ Ok(())
             }
             _ => {
                 if unresolved {
-                    checker.error("cannot-infer", span, format_args!("the type here isn't known yet, so `{}` can't be resolved — annotate it", state.name))?;
+                    checker.error(
+                        "cannot-infer",
+                        span,
+                        format_args!(
+                            "the type here isn't known yet, so `{}` can't be resolved: annotate it",
+                            state.name
+                        ),
+                    )?;
                 } else {
                     checker.error(
                         "ambiguous-call",
                         span,
                         format_args!(
-                            "`{}` is ambiguous here — qualify or annotate the argument",
+                            "`{}` is ambiguous here: qualify or annotate the argument",
                             state.name
                         ),
                     )?;
@@ -269,7 +276,7 @@ Ok(())
                 checker.error(
                     "inout-needs-ref",
                     checker.ast.expr(arg.value).span,
-                    "this parameter is inout — pass it as `&name`",
+                    "this parameter is inout: pass it as `&name`",
                 )?;
             }
         } else if call.args.first().is_some_and(|arg| arg.is_ref) {
@@ -401,7 +408,7 @@ Ok(())
                     "cannot-infer",
                     span,
                     format_args!(
-                        "the type here isn't known yet, so `{name}` can't be resolved — annotate it"
+                        "the type here isn't known yet, so `{name}` can't be resolved: annotate it"
                     ),
                 )?;
                 walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;

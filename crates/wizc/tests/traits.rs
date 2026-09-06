@@ -252,7 +252,7 @@ fn a_generic_key_needs_a_hash_bound() {
     ));
 }
 
-/// A map used as a key hashes by content, not by insertion order — the same
+/// A map used as a key hashes by content, not by insertion order: the same
 /// rule its `==` already follows.
 #[test]
 fn map_keys_ignore_insertion_order() {

@@ -14,7 +14,7 @@ impl Checker<'_> {
                         self.error(
                             "no-string-plus",
                             span,
-                            "`+` is numeric — combine strings with interpolation: \"{a}{b}\"",
+                            "`+` is numeric: combine strings with interpolation: \"{a}{b}\"",
                         )?;
                         Ty::Error
                     }
@@ -23,7 +23,7 @@ impl Checker<'_> {
                         self.error(
                             "cannot-infer",
                             span,
-                            "the operand types aren't known yet — add an annotation",
+                            "the operand types aren't known yet: add an annotation",
                         )?;
                         Ty::Error
                     }
@@ -33,7 +33,7 @@ impl Checker<'_> {
                         // it sent a reader looking for a numeric conversion,
                         // which is not the problem they have.
                         let aside = if matches!(other, Ty::Int | Ty::Float) {
-                            " — Int and Float never mix implicitly"
+                            ". Int and Float never mix implicitly"
                         } else {
                             ""
                         };
@@ -93,7 +93,7 @@ impl Checker<'_> {
             "type-size-limit",
             span,
             format_text(self.budget, format_args!(
-                "{what} is larger than Wizzy will infer — name the shape with a `struct` or an `enum`"
+                "{what} is larger than Wizzy will infer: name the shape with a `struct` or an `enum`"
             ))?,
         )?;
         materialize::scalar_type(self.budget, Ty::Error)
@@ -256,7 +256,7 @@ impl Checker<'_> {
                                 format_text(
                                     self.budget,
                                     format_args!(
-                                        "`{name}` is immutable — declare it with `var` to mutate it"
+                                        "`{name}` is immutable: declare it with `var` to mutate it"
                                     ),
                                 )?,
                             ),
@@ -287,7 +287,7 @@ impl Checker<'_> {
                     append_text(self.budget, &mut message, &mut capacity, help)?;
                 } else if let Some(suggestion) = self.suggest(name)? {
                     let help =
-                        format_text(self.budget, format_args!(" — did you mean `{suggestion}`?"))?;
+                        format_text(self.budget, format_args!(". Did you mean `{suggestion}`?"))?;
                     append_text(self.budget, &mut message, &mut capacity, &help)?;
                 }
                 self.error("unknown-name", span, message)?;

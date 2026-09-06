@@ -3,7 +3,7 @@
 //! Wizzy's operators never run user code ([ADR-0021]), so `Show`, `Eq`, `Ord`
 //! `Hash`, `Data`, and `Copy` are supplied by the compiler and derived **structurally**: a type
 //! has one exactly when everything it is made of has it. There is nothing to
-//! write and nothing to forget — and because derivation is structural, the
+//! write and nothing to forget, and because derivation is structural, the
 //! answer is the same on every backend.
 //!
 //! They exist as *names* so that generic code can ask for them: a type

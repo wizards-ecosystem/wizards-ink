@@ -75,7 +75,7 @@ impl Ty {
         matches!(self, Ty::Tuple(elems) if elems.is_empty())
     }
 
-    /// Substitutes `Param(i)` with `args[i]` — instantiating a generic signature.
+    /// Substitutes `Param(i)` with `args[i]`, instantiating a generic signature.
     pub fn instantiate(&self, args: &[Ty]) -> Ty {
         ordinary(walk::instantiate(self, args, &Ordinary))
     }
@@ -135,7 +135,7 @@ impl Ty {
 pub const MAX_TYPE_NODES: usize = 512;
 
 /// Unification over inference variables. `Never` and `Error` unify with anything
-/// without binding — divergence and prior errors never cascade.
+/// without binding: divergence and prior errors never cascade.
 ///
 /// Neither pins a variable, and an error must not: pinning one to `Error` makes
 /// every later use of it unify silently, so a second, unrelated mistake about

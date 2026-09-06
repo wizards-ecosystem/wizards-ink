@@ -570,7 +570,7 @@ impl std::fmt::Display for BuildError {
             }
             Self::MissingMain => formatter.write_str("program has no `fn main()`"),
             Self::UnsupportedEntryCapability => formatter.write_str(
-                "portable bytecode v1 cannot encode the host-provided `Caps` this entry takes — \
+                "portable bytecode v1 cannot encode the host-provided `Caps` this entry takes: \
                  `wzi run` executes this program, a zero-parameter `fn main()` remains portable, \
                  and the portable capability ABI is later versioned v0.3 work",
             ),

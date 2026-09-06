@@ -97,7 +97,7 @@ impl Walker<'_> {
                         self.budget,
                         format_args!(
                             "`{name}` forwards parameter-dependent cleanup effects, so it cannot \
-                         be used as a value — call it here, or wrap it in a closure"
+                         be used as a value: call it here, or wrap it in a closure"
                         ),
                     )
                 } else {
@@ -105,7 +105,7 @@ impl Walker<'_> {
                         self.budget,
                         format_args!(
                             "`{name}` forwards parameter-dependent effects, so it cannot \
-                         be used as a value — call it directly, or wrap it in a closure"
+                         be used as a value: call it directly, or wrap it in a closure"
                         ),
                     )
                 }
@@ -141,7 +141,7 @@ impl Walker<'_> {
                 let message = format_text(
                     self.budget,
                     format_args!(
-                        "this function value {what}, so it cannot be stored or returned — a bare \
+                        "this function value {what}, so it cannot be stored or returned: a bare \
                      `fn` type in data means authority-free, and effect rows in types arrive in v0.3"
                     ),
                 )?;

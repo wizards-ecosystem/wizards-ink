@@ -16,7 +16,7 @@ fn witnesses_keep_constructor_and_column_order() {
 
     assert_eq!(
         messages,
-        ["this match is missing cases — for example: (false, true)"]
+        ["this match is missing cases, for example: (false, true)"]
     );
 }
 

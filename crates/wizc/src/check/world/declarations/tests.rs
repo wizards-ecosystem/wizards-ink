@@ -141,7 +141,7 @@ fn rejected_bound_keeps_diagnostic_order_and_later_valid_bounds() {
     assert_eq!(diagnostics[1].span, Span::new(18, 18));
     assert_eq!(
         diagnostics[0].message,
-        "no trait `Missing` — v0.2 derives Show, Eq, Ord, Hash, and Data structurally"
+        "no trait `Missing`: v0.2 derives Show, Eq, Ord, Hash, and Data structurally"
     );
     let mut ordinary_diagnostics = Vec::new();
     assert_eq!(

@@ -1,7 +1,7 @@
 //! Effects: the static labels a `uses` clause renders.
 //!
 //! The compiler has no built-in effect list ([docs/design/effects.md]). Effects
-//! are *declared* — by the std modules that own the primitives, and by any
+//! are *declared*: by the std modules that own the primitives, and by any
 //! module writing `effect ai`. Declaring `fs.read` also declares the namespace
 //! `fs`, which is what makes `uses fs` a rollup of everything under it.
 
@@ -121,7 +121,7 @@ mod tests {
     }
 
     /// `io` is a real effect a primitive carries. Once someone declares
-    /// `io.extra` it is also a namespace — but it must never roll up, or
+    /// `io.extra` it is also a namespace, but it must never roll up, or
     /// `uses io.extra` would silently mean `uses io`.
     #[test]
     fn a_declared_effect_never_rolls_up_into_its_own_name() {
@@ -131,7 +131,7 @@ mod tests {
             .declare_in("ai.ask", ModuleId(6), true)
             .expect("its own namespace");
         // `ai` is a real effect, not just a namespace, so its only child must
-        // not roll up into it — that would let `uses ai.ask` mean `uses ai`.
+        // not roll up into it: that would let `uses ai.ask` mean `uses ai`.
         assert_eq!(effects.render(&EffectSet::of([ask])), "ai.ask");
         assert_eq!(effects.render(&EffectSet::of([ai])), "ai");
         assert_ne!(

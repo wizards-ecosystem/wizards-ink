@@ -85,7 +85,7 @@ pub enum TokenKind {
     QuestionQuestion,
     QuestionDot,
     Question,
-    /// `???` — a typed hole ([docs/design/compiler-architecture.md]).
+    /// `???`: a typed hole ([docs/design/compiler-architecture.md]).
     Hole,
     Arrow,
     FatArrow,

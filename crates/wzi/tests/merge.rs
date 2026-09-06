@@ -1,8 +1,8 @@
-//! `wzi merge` — the git merge driver, driven the way git drives it.
+//! `wzi merge`: the git merge driver, driven the way git drives it.
 //!
 //! `merge.rs` has tests for the decision; this has tests for the *driver*,
 //! which is the part with consequences. Git hands it four paths, reads the exit
-//! status, and then leaves on disk whatever the driver wrote — so a driver that
+//! status, and then leaves on disk whatever the driver wrote, so a driver that
 //! exits wrong, or declines without writing anything, hands back a
 //! clean-looking file with one branch's work missing from it. That failure is
 //! silent, and it is the one this file is here to stop.
@@ -135,7 +135,7 @@ fn identical_sides_need_no_thought() {
 /// Declining is not the same as doing nothing.
 ///
 /// Git marks the path unmerged and leaves whatever is on disk, so a driver that
-/// refuses without writing hands back the pre-merge file — which looks clean and
+/// refuses without writing hands back the pre-merge file, which looks clean and
 /// is missing the other branch's work.
 #[test]
 fn declining_still_leaves_something_on_disk() {
@@ -226,7 +226,7 @@ fn a_missing_git_fallback_still_publishes_both_sides() {
     );
 }
 
-/// A side the lexer cannot read is a conflict, not a crash — and the file is
+/// A side the lexer cannot read is a conflict, not a crash, and the file is
 /// still left with both sides in it.
 #[test]
 fn a_side_that_does_not_lex_is_a_conflict() {
@@ -332,7 +332,7 @@ fn the_result_goes_where_it_was_asked_to_go() {
     );
 }
 
-/// A path that is not there is a message and an exit status, not a panic —
+/// A path that is not there is a message and an exit status, not a panic:
 /// during a merge, of all times.
 #[test]
 fn a_missing_side_is_reported() {

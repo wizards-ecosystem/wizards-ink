@@ -6,7 +6,7 @@
 //!
 //! The rule is narrow on purpose. If the two sides differ **anywhere except**
 //! their `uses` clauses, the driver declines and git falls back to conflict
-//! markers — a merge driver that guesses at real code is worse than no merge
+//! markers: a merge driver that guesses at real code is worse than no merge
 //! driver. If the only disagreement is the clauses, it emits the code with the
 //! three-way set merge. Removals therefore remain removals. Divergent additions
 //! to public headroom are refused because their union is a public contract that
@@ -226,7 +226,7 @@ fn clauses(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Vec<Clause> {
 }
 
 /// Whether a clause holds a comment, which is text one side wrote and the
-/// other did not — cutting the clause out would hide that difference.
+/// other did not: cutting the clause out would hide that difference.
 fn clause_has_comment(lexed: &Lexed, tree: &SyntaxTree, clause: NodeId) -> bool {
     let span = tree.node(clause).span;
     lexed.tokens.iter().any(|token| {
@@ -255,7 +255,7 @@ fn effect_paths(source: &str, tree: &SyntaxTree, clause: NodeId) -> Vec<String> 
 
 /// Where a clause would start: just after the last thing the *signature* said.
 ///
-/// Walking back from the body over whitespace is not enough — a comment
+/// Walking back from the body over whitespace is not enough: a comment
 /// between the signature and the brace would swallow the clause, and a clause
 /// inside a comment is a clause that silently does not exist.
 fn signature_end(lexed: &Lexed, tree: &SyntaxTree, item: NodeId) -> Option<u32> {

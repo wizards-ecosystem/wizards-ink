@@ -5,7 +5,7 @@ fn main() uses io {
     let price = 19.994
     let qty = 3
 
-    // Interpolation works in every string — no prefix to forget
+    // Interpolation works in every string: no prefix to forget
     print("Hello {name}, that's {qty} items at {price:.2} each")
 
     // Format specs: width, alignment, zero-padding

@@ -84,7 +84,7 @@ impl SyntaxTree {
         self.token_of(lexed, id, kind).is_some()
     }
 
-    /// Reassembles the exact source text — the losslessness contract.
+    /// Reassembles the exact source text: the losslessness contract.
     pub fn reconstruct(&self, lexed: &Lexed, source: &str) -> String {
         let mut out = String::with_capacity(source.len());
         let mut pending = vec![self.node(self.root).children.iter()];

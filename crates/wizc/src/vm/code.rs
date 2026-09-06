@@ -2,11 +2,11 @@
 //!
 //! Registers are frame-local slots on one contiguous per-task value stack, and
 //! arithmetic opcodes are chosen at compile time from the checked type
-//! (`AddInt` vs `AddFloat`) — no tags to test, no inline caches, because Wizzy
+//! (`AddInt` vs `AddFloat`): no tags to test, no inline caches, because Wizzy
 //! is not a dynamic language ([docs/design/compiler-architecture.md]).
 //!
-//! Anything whose *meaning* is already settled — projecting through a path,
-//! comparing values, formatting a hole, a builtin — is one opcode that calls
+//! Anything whose *meaning* is already settled (projecting through a path,
+//! comparing values, formatting a hole, a builtin) is one opcode that calls
 //! the same code the tree-walker calls. The VM changes how a program is
 //! sequenced, never what it means.
 
@@ -85,9 +85,9 @@ pub enum Op {
     /// `dst`, index into the string pool.
     Str(Reg, u32),
     Unit(Reg),
-    /// `dst`, `src` — duplicates a value whose source remains live.
+    /// `dst`, `src`: duplicates a value whose source remains live.
     Dup(Reg, Reg),
-    /// `dst`, `src` — transfers the last use without changing its refcount.
+    /// `dst`, `src`: transfers the last use without changing its refcount.
     Move(Reg, Reg),
     /// Ends one register's ownership at its CFG-proven last use.
     Release(Reg),
@@ -161,25 +161,25 @@ pub enum Op {
 
     // ---- projection ----
     /// `dst`, base register, index into the path table. A missing map key
-    /// reads as `None` — this is `m[k]` as an expression.
+    /// reads as `None`: this is `m[k]` as an expression.
     ReadPath(Reg, Reg, u32),
     /// Projects from the last use of the base and moves through unique hops.
     TakeReadPath(Reg, Reg, u32),
     /// The same walk, but as a *place*: `&m[k]` reads the value itself, and a
     /// missing key is a trap rather than a `None`.
     ReadPlace(Reg, Reg, u32),
-    /// Root, path, value — rewrites the binding through the path.
+    /// Root, path, value: rewrites the binding through the path.
     WritePath(Root, u32, Reg),
     /// Writes the last use of the new value.
     TakeWritePath(Root, u32, Reg),
-    /// Root, target path, tuple, source path — transfers one tuple-assignment
+    /// Root, target path, tuple, source path: transfers one tuple-assignment
     /// leaf while leaving a hole the source temporary can unwind around.
     TupleWrite(Root, u32, Reg, u32),
-    /// Root, path — walks a place for its trap alone. A place is checked
+    /// Root, path: walks a place for its trap alone. A place is checked
     /// where it is written and taken from only once the call is ready to run,
     /// so nothing can run in between and read the hole.
     CheckPlace(Root, u32),
-    /// `dst`, root, path — the same walk, but it *moves* the value out and
+    /// `dst`, root, path: the same walk, but it *moves* the value out and
     /// leaves a hole the writeback fills. `f(&x)` is ownership threading
     /// (`x = f(x_owned)`), so what the callee gets is uniquely held and
     /// mutating it in place is not a copy ([docs/design/memory.md]).
@@ -198,7 +198,7 @@ pub enum Op {
     CallDefault(Reg, BodyId),
 
     // ---- strings ----
-    /// `dst`, first part register, count — parts render in display form.
+    /// `dst`, first part register, count: parts render in display form.
     Concat(Reg, Reg, u32),
     /// `dst`, source, index into the format-spec table.
     Format(Reg, Reg, u32),
@@ -361,12 +361,12 @@ pub struct Program {
 /// Where one capture of a closure comes from, and how it is held.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CaptureSrc {
-    /// Shares the enclosing frame's cell — a non-escaping closure, which may
+    /// Shares the enclosing frame's cell: a non-escaping closure, which may
     /// mutate what it captured.
     LocalShared(u32),
-    /// A fresh cell around the current value — escaping, but mutated inside.
+    /// A fresh cell around the current value: escaping, but mutated inside.
     LocalBoxed(u32),
-    /// An immutable copy taken at creation — the ordinary escaping case.
+    /// An immutable copy taken at creation: the ordinary escaping case.
     LocalCopy(u32),
     LocalMove(u32),
     CaptureShared(u32),

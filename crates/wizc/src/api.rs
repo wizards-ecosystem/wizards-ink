@@ -1,7 +1,7 @@
 //! The compiler as a queryable service.
 //!
 //! Traditional compilers serve one client: a human running a batch build.
-//! Wizzy assumes five — human, IDE, CI, static analyzer, and agent — and the
+//! Wizzy assumes five (human, IDE, CI, static analyzer, and agent) and the
 //! batch and persistent-tooling paths are thin frontends over the queries here
 //! ([docs/design/compiler-architecture.md]). Nothing in this module derives a
 //! fact of its own: it reads what the checker already knew, which is the rule
@@ -138,8 +138,8 @@ pub struct FnEffects {
     /// A `pub` clause is a promise about what a function may ever do, so
     /// reserving headroom is deliberate and legal
     /// ([ADR-0034](../../../docs/decisions/0034-effect-versioning.md)). It is
-    /// reported here rather than as a diagnostic, because it is not a mistake
-    /// — but a reader still has to be able to see it.
+    /// reported here rather than as a diagnostic, because it is not a mistake,
+    /// but a reader still has to be able to see it.
     pub reserved: Vec<String>,
     /// Parameters this function forwards its callers' effects through.
     pub forwards: Vec<String>,
@@ -236,7 +236,7 @@ fn referenced_types(ty: &Ty) -> Vec<crate::check::types::StructId> {
 /// Whether a rendered type says anything.
 ///
 /// `{error}` is the checker's sentinel for a type it could not work out, and
-/// a bare `_` is a hole that nothing pinned down — neither is an answer about
+/// a bare `_` is a hole that nothing pinned down. Neither is an answer about
 /// a position. A type with an unknown *part*, like `fn(Int) -> _`, is.
 fn settled(ty: &str) -> bool {
     ty != "_" && !ty.contains("{error}")
@@ -278,7 +278,7 @@ pub struct Definition {
 pub struct HoleAt {
     pub at: Location,
     pub expected: String,
-    /// What a function written here may do — the enclosing `uses` clause.
+    /// What a function written here may do: the enclosing `uses` clause.
     pub allowed_effects: Vec<String>,
     pub in_scope: Vec<Symbol>,
     /// Ranked: what already has the type first, then what would after a call.
@@ -500,7 +500,7 @@ impl Session {
         best.map(|(id, _)| id)
     }
 
-    /// The smallest pattern covering an offset — a `let` name, a match
+    /// The smallest pattern covering an offset: a `let` name, a match
     /// binding. Patterns are not expressions, so a cursor on one would
     /// otherwise answer with the whole block it sits in.
     fn pat_at(&self, index: usize, offset: u32) -> Option<ast::PatId> {
@@ -520,7 +520,7 @@ impl Session {
     }
 
     /// What a call at this position resolves to. A direct call's callee is not
-    /// an ordinary name — resolution happens on the call — so hover and
+    /// an ordinary name (resolution happens on the call) so hover and
     /// go-to-definition have to ask the call.
     fn callee_at(&self, index: usize, offset: u32) -> Option<CallTarget> {
         let module = &self.modules[index].lowered.module;
@@ -600,7 +600,7 @@ impl Session {
 
     /// Every expression covering an offset, narrowest first. A direct call's
     /// callee has no type of its own, so the answer for a position is the
-    /// nearest enclosing expression that does — not silence.
+    /// nearest enclosing expression that does, not silence.
     fn widening(&self, index: usize, offset: u32) -> impl Iterator<Item = ExprId> + '_ {
         let module = &self.modules[index].lowered.module;
         let mut found: Vec<(ExprId, u32)> = module
@@ -640,7 +640,7 @@ impl Session {
 
     // ---- the queries ----
 
-    /// The type of the expression at a position — what a hover shows, and what
+    /// The type of the expression at a position: what a hover shows, and what
     /// an agent asks before writing the next token.
     pub fn type_at(&self, file: &str, offset: u32) -> Option<String> {
         let index = self.index_of(file)?;
@@ -648,7 +648,7 @@ impl Session {
             return Some(self.show(&ty));
         }
         // A direct call's callee is resolved on the call, not as a name, so
-        // ask the call — otherwise the answer widens past it to the call's own
+        // ask the call. Otherwise the answer widens past it to the call's own
         // result type, which is about a different thing.
         if let Some(target) = self.callee_at(index, offset)
             && let Some(ty) = self.target_type(target)
@@ -695,7 +695,7 @@ impl Session {
     /// The type this position has to produce.
     ///
     /// The question is what a value *written here* would have to be, which is
-    /// what a `???` written here would be — so that is what is asked, and the
+    /// what a `???` written here would be, so that is what is asked, and the
     /// compiler already answers it. One mechanism: the cursor is a hole.
     /// Where a hole does not parse, the type of what is already here is the
     /// next best answer, and bidirectional checking makes it the same one.
@@ -721,7 +721,7 @@ impl Session {
     /// here, and asking again costs a whole re-check for an answer the tree
     /// already has. A value of its own goes at an expression's very start, in
     /// the gaps a block leaves between its statements, or outside every
-    /// expression — and a half-written statement leaves exactly such a gap.
+    /// expression, and a half-written statement leaves exactly such a gap.
     fn value_position(&self, index: usize, offset: u32) -> bool {
         let module = &self.modules[index].lowered.module;
         match self.expr_at(index, offset) {
@@ -739,8 +739,8 @@ impl Session {
         self.view().files()
     }
 
-    /// What a `???` written at this position would be — type, effects, and
-    /// what would fill it — without the `???` having to be written.
+    /// What a `???` written at this position would be: type, effects, and
+    /// what would fill it, without the `???` having to be written.
     pub fn hole_at(&self, file: &str, offset: u32) -> Result<Option<HoleAt>, CompilerError> {
         publish_default(|request| self.hole_at_with_request(request, file, offset))
     }
@@ -954,7 +954,7 @@ impl Session {
         // The prelude keeps its builtins and its Wizzy-written functions on
         // separate shelves, and this read one of them: `map` and `filter` are
         // written in Wizzy, so nothing that asks what is in scope could see
-        // them — including completion, which is how an agent finds its way.
+        // them, including completion, which is how an agent finds its way.
         for (name, set) in &self.checked.world.prelude_fns {
             out.push(self.value_symbol(name, &ValueDef::Fns(set.clone())));
         }
@@ -990,7 +990,7 @@ impl Session {
                 declared_at: None,
             });
         }
-        // Stable by name, keeping the first of each run — which, for bindings,
+        // Stable by name, keeping the first of each run, which, for bindings,
         // is the innermost.
         let mut seen = std::collections::HashSet::new();
         out.retain(|symbol| seen.insert((symbol.name.clone(), symbol.kind)));
@@ -1495,7 +1495,7 @@ impl Session {
         use crate::check::world::TypeDef;
         let world = &self.checked.world;
         // One dispatch. There were two, and the first also cloned the item's
-        // doc comment to discard it a line later — [Symbol] has nowhere to put
+        // doc comment to discard it a line later: [Symbol] has nowhere to put
         // one.
         let (kind, module, span) = match def {
             TypeDef::Struct(id) => {
@@ -1523,7 +1523,7 @@ impl Session {
     /// What can follow a member or path access here: public module items,
     /// accessible fields or variants, and legal receiver-callable functions.
     ///
-    /// There are no methods in Wizzy — `x.f(y)` *is* `f(x, y)` — so this is
+    /// There are no methods in Wizzy (`x.f(y)` *is* `f(x, y)`) so this is
     /// not a separate namespace to maintain. Qualifiers, receiver modes,
     /// bounds, and UFCS candidates use the checker's laws one token early.
     pub fn members(&self, file: &str, offset: u32) -> Result<Vec<Symbol>, CompilerError> {
@@ -1995,8 +1995,8 @@ impl Session {
         // The narrowest expression is not always the one with a type: a
         // direct call's callee has none of its own, so widen until something
         // does rather than answering nothing.
-        // A marked type is not an answer — `{error}` says only that the
-        // compiler already complained, which the diagnostic said better — so
+        // A marked type is not an answer: `{error}` says only that the
+        // compiler already complained, which the diagnostic said better, so
         // widening continues past one. An enclosing expression usually has a
         // real type, and where nothing does, hover says nothing.
         let ty = self
@@ -2087,7 +2087,7 @@ impl Session {
         Some((self.describe_hole(index, &hole), hole.ty))
     }
 
-    /// What a `???` at this position needs to be filled — types, scope, and
+    /// What a `???` at this position needs to be filled: types, scope, and
     /// the declarations that bear on it.
     pub fn context_for(
         &self,
@@ -2119,8 +2119,8 @@ impl Session {
 
         let mut related: Vec<Definition> = Vec::new();
         let mut seen_types = BTreeSet::new();
-        // The type that belongs here, and the types its fields are built from
-        // — a reader needs the shape, not the whole graph.
+        // The type that belongs here, and the types its fields are built from:
+        // a reader needs the shape, not the whole graph.
         for id in referenced_types(&ty) {
             self.push_type(module_id(index), id, &mut related, &mut seen_types);
         }
@@ -2656,7 +2656,7 @@ pub fn sarif(found: &[FileDiagnostic], sources: &[(String, String)]) -> serde_js
 
 /// A failure to run at all, as SARIF.
 ///
-/// SARIF has a place for this — an invocation that was not successful, with a
+/// SARIF has a place for this: an invocation that was not successful, with a
 /// notification saying why. A CI consumer that gets prose on stderr instead has
 /// nothing to show and no way to tell this apart from a clean run.
 pub fn sarif_failure(code: &str, message: &str) -> serde_json::Value {

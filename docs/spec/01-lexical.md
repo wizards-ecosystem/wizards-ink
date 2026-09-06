@@ -20,7 +20,7 @@ There are no block comments. `/* ... */` is a compile error naming itself, the w
 two arithmetic operators it otherwise is, it produces errors about anything but itself:
 
 ```text
-error: Wizzy has no block comments — a comment is `//` to the end of the line
+error: Wizzy has no block comments: a comment is `//` to the end of the line
    2 │     /* a note */
        ^^^^^^^^^^^^
        = help: write `//`

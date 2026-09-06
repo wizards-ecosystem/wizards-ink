@@ -217,7 +217,7 @@ impl<'c, 'a> Patterns<'c, 'a> {
             self.checker.error(
                 "refutable-binder",
                 span,
-                "this pattern can fail to match — binders accept only names, `_`, tuples, and structs",
+                "this pattern can fail to match: binders accept only names, `_`, tuples, and structs",
             )?;
         }
         Ok(())
@@ -548,7 +548,7 @@ impl<'c, 'a> Patterns<'c, 'a> {
                     format_text(
                         self.checker.budget,
                         format_args!(
-                            "pattern for `{}` is missing: {} — or add `..`",
+                            "pattern for `{}` is missing: {}, or add `..`",
                             input.name, missing
                         ),
                     )?,

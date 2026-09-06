@@ -734,9 +734,9 @@ pub struct FnValue {
 
 #[derive(Clone, Debug)]
 pub enum Capture {
-    /// Shared with the enclosing frame — non-escaping closures.
+    /// Shared with the enclosing frame: non-escaping closures.
     Cell(Heap<RefCell<Value>>),
-    /// An immutable copy taken at creation — escaping closures.
+    /// An immutable copy taken at creation: escaping closures.
     Snapshot(Value),
 }
 
@@ -751,10 +751,10 @@ impl Capture {
 
 /// The total order `Ord` supplies: numeric for `Int` and finite `Float`, byte order
 /// for `String`, lexicographic for products, and declaration order for enum
-/// variants. `Desc` reverses its payload's order. Maps have no order — the checker
+/// variants. `Desc` reverses its payload's order. Maps have no order: the checker
 /// rejects them.
 pub fn compare_values(desc: EnumId, a: &Value, b: &Value) -> Ordering {
-    // Depth-first, left to right, first difference wins — the same order the
+    // Depth-first, left to right, first difference wins, the same order the
     // recursive form had, on an explicit stack so a deep value cannot end the
     // process. `Lengths` is what `compare_all` did after its loop: two
     // sequences that agree elementwise are ordered by how many elements they
@@ -1312,7 +1312,7 @@ impl<T: HeapPayload> HeapPayload for RefCell<T> {
 /// Iterative, like [compare_values] and [render_debug]. A value nests as deep
 /// as the program that built it, and nothing bounds that: a hundred thousand
 /// `Cons` cells build fine, and comparing two of them walked the Rust stack off
-/// its end — a process abort with no Wizzy panic and no diagnostic. Building a
+/// its end: a process abort with no Wizzy panic and no diagnostic. Building a
 /// value you cannot then compare or print is not a language.
 pub fn values_equal(a: &Value, b: &Value) -> bool {
     let mut work = vec![(a, b)];
@@ -1419,7 +1419,7 @@ pub fn render_display(value: &Value, world: &World) -> String {
 pub fn render_debug(value: &Value, world: &World) -> String {
     // Everything still to write, innermost last. A composite value expands into
     // its own punctuation and its children, which is what the recursive form's
-    // `format!` did — the pieces are just named now instead of nested.
+    // `format!` did: the pieces are just named now instead of nested.
     enum Piece<'v> {
         Value(&'v Value),
         Key(KeyRef<'v>),
@@ -1427,7 +1427,7 @@ pub fn render_debug(value: &Value, world: &World) -> String {
         Text(&'static str),
     }
     /// `count` items separated by `", "`, pushed so they come back out in the
-    /// order they were written — a stack pops backwards.
+    /// order they were written: a stack pops backwards.
     fn push_commas<'v>(
         work: &mut Vec<Piece<'v>>,
         count: usize,
@@ -1636,7 +1636,7 @@ pub fn render_debug(value: &Value, world: &World) -> String {
 ///
 /// `Int` and `Float` never mix implicitly ([spec/03](../../../../docs/spec/03-types.md)),
 /// so a language that prints `2.0` as `2` prints two different types the same
-/// way — and the reader of the output has no way to tell which they are looking
+/// way, and the reader of the output has no way to tell which they are looking
 /// at. A finite `Float` always carries a point or an exponent.
 ///
 /// Rust's `Debug` for `f64` is that shape and its `Display` is not: it keeps
@@ -1713,7 +1713,7 @@ fn render_percent_shortest(magnitude: f64) -> String {
     format!("{}.{}", &digits[..point], &digits[point..])
 }
 
-/// Applies a `{expr:spec}` format spec — `[align][sign][0][width][,][.prec][type]`.
+/// Applies a `{expr:spec}` format spec: `[align][sign][0][width][,][.prec][type]`.
 pub(crate) fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> String {
     let (mut core, suffix, negative, numeric) = match value {
         Value::Int(n) => {

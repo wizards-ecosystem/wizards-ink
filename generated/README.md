@@ -5,8 +5,8 @@ programs against the specification and the compiler; the harness
 ([crates/wizc/tests/generated.rs](../crates/wizc/tests/generated.rs)) runs everything they
 write through `check`, `fmt`, `run` and `test` on both backends and sorts what fails.
 
-This exists because every "revisit if" in the decision corpus asks for the same thing —
-*a program that should work and does not* — and nothing else in the project produces one.
+This exists because every "revisit if" in the decision corpus asks for the same thing (
+*a program that should work and does not*) and nothing else in the project produces one.
 The acceptance corpus is seventeen programs written by the language's own designers to
 demonstrate the design, and adoption is deliberately not the success metric. Without this,
 the condition that reopens a decision can never fire.
@@ -19,7 +19,7 @@ The point is to reproduce the position a new user is in, so the context is *rest
 and the restriction is the experiment:
 
 - **Allowed**: [docs/spec/](../docs/spec/), `wzi explain <code>`, the compiler's own
-  diagnostics, and the query API (`wzi serve` — `typeAt`, `expectedType`, `members`,
+  diagnostics, and the query API (`wzi serve`: `typeAt`, `expectedType`, `members`,
   `fits`, `holes`). Iterating against the compiler is not cheating; it is the thesis
   ([vision.md](../docs/vision.md)) that a compiler which can answer *what can legally
   appear here* replaces a training corpus.
@@ -32,7 +32,7 @@ and the restriction is the experiment:
 
 ## Recording a run
 
-`runs/` holds one file per run, and it *is* checked in — the findings are the point, and
+`runs/` holds one file per run, and it *is* checked in: the findings are the point, and
 they must survive the population that produced them.
 
 ```
@@ -43,11 +43,11 @@ volume:    <programs generated>
 passing:   <n> of <volume>
 context:   spec + diagnostics + queries      (or: what was actually allowed)
 
-## Bucket 1 — compiler bugs
+## Bucket 1: compiler bugs
 ...
-## Bucket 2 — a diagnostic that did not teach
+## Bucket 2: a diagnostic that did not teach
 ...
-## Bucket 3 — the language made this hard to say
+## Bucket 3: the language made this hard to say
 ...
 ```
 
@@ -60,11 +60,11 @@ across models is not.
 
 | Bucket | Means | What happens |
 | --- | --- | --- |
-| 1 — compiler bug | a crash, a backend divergence, a formatter that will not read its own output | the harness fails the build; fix it |
-| 2 — a diagnostic that did not teach | the program is wrong and the message did not say how to fix it | fix the diagnostic |
-| 3 — the language made this hard to say | the program is reasonable and Wizzy has no good way to write it | **this is the evidence**; it reopens a decision |
+| 1: compiler bug | a crash, a backend divergence, a formatter that will not read its own output | the harness fails the build; fix it |
+| 2: a diagnostic that did not teach | the program is wrong and the message did not say how to fix it | fix the diagnostic |
+| 3: the language made this hard to say | the program is reasonable and Wizzy has no good way to write it | **this is the evidence**; it reopens a decision |
 
-Only bucket 1 is decided mechanically — a crash is a crash. Buckets 2 and 3 are a
+Only bucket 1 is decided mechanically: a crash is a crash. Buckets 2 and 3 are a
 judgement, which is why the harness reports rejection codes rather than guessing: one
 program rejected for a code is a user error, and forty rejected for the same code is a
 finding.

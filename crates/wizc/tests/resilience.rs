@@ -167,8 +167,8 @@ fn a_file_with_an_unreadable_character_is_not_formatted() {
 /// written.
 ///
 /// The parser only noticed reserved words where an *expression* goes, so a
-/// field called `where` produced "expected an identifier" — about a word that
-/// plainly is one — and then several more complaints as the construct fell
+/// field called `where` produced "expected an identifier": about a word that
+/// plainly is one, and then several more complaints as the construct fell
 /// apart around it. It now says which word and why, takes it as the name it
 /// was meant to be, and the rest of the program elaborates.
 #[test]
@@ -246,7 +246,7 @@ fn a_reserved_word_is_a_name_in_every_position() {
 /// A reserved word is not an undefined name.
 ///
 /// The parser says the word is reserved; name resolution said `cannot find`
-/// about the same word, which is a mistake the author did not make — and an
+/// about the same word, which is a mistake the author did not make, and an
 /// unknown name stops effect checking, so the invented diagnostic hid a real
 /// one.
 #[test]
@@ -262,7 +262,7 @@ fn a_reserved_word_does_not_become_an_unknown_name() {
 /// A chain is nesting too.
 ///
 /// `a + b + c` leans left and is built by a loop rather than by recursion, so
-/// the depth counter never saw it — while every pass after the parser walks
+/// the depth counter never saw it, while every pass after the parser walks
 /// the tree the way the parser did not. Four hundred thousand terms
 /// overflowed the stack with no diagnostic at all, which is the one outcome
 /// the bound exists to prevent. So does a long `else if`, which recursed
@@ -329,8 +329,8 @@ fn a_chain_a_person_might_write_is_fine() {
 ///
 /// It used to be two: recursive descent counted its own frames, and the Pratt
 /// loop counted chain links separately, each bounded at the same limit. Their
-/// product was legal — 250 chained links inside 200 nested parens is a tree
-/// 50,455 deep — and every pass after the parser walked it off the end of the
+/// product was legal: 250 chained links inside 200 nested parens is a tree
+/// 50,455 deep, and every pass after the parser walked it off the end of the
 /// stack, with no diagnostic at all. Both now count into the same place.
 #[test]
 fn nesting_is_bounded_by_depth_not_by_one_axis_at_a_time() {
@@ -464,7 +464,7 @@ fn one_mistake_is_reported_once() {
 /// An unresolved callee is a mark, not a wall.
 ///
 /// `g(1, zzz)` reported only the missing `g`, so deleting the whole call
-/// produced exactly the same diagnostics — the arguments contributed nothing.
+/// produced exactly the same diagnostics: the arguments contributed nothing.
 /// ADR-0029: the tree elaborates.
 #[test]
 fn the_arguments_of_an_unknown_call_are_still_checked() {
@@ -491,7 +491,7 @@ fn the_arguments_of_an_unknown_call_are_still_checked() {
 /// its else branch and was blamed for producing no value, the else body was
 /// swallowed by statement recovery, and the closing brace of the function was
 /// reparented to the module. spec/01 does not continue a line onto an `else`,
-/// so it is an error — but refusing to read it is what turned one into four.
+/// so it is an error, but refusing to read it is what turned one into four.
 #[test]
 fn an_else_on_its_own_line_is_read_anyway() {
     let source = include_str!(
@@ -539,7 +539,7 @@ fn an_else_on_its_own_line_is_read_anyway() {
 /// mistakes in it worth reporting.
 ///
 /// Every unnamed item was dropped whole, so `fn (a: Int) { let b = zzz }`
-/// reported only the missing name — a half-typed item is the common case while
+/// reported only the missing name: a half-typed item is the common case while
 /// someone is typing, and nothing inside one was ever checked. ADR-0029: the
 /// tree elaborates.
 #[test]
@@ -610,7 +610,7 @@ fn an_unnamed_item_is_not_offered_as_a_name() {
 
 /// One mistake, one diagnostic. A statement the parser had to cut short did
 /// not deliberately discard its value, so `unused-result` about it is the
-/// vaguer of the two — and it sorts one column ahead of the cause, so it was
+/// vaguer of the two, and it sorts one column ahead of the cause, so it was
 /// also the first thing read.
 #[test]
 fn junk_that_ends_a_statement_is_the_whole_complaint() {
@@ -645,7 +645,7 @@ fn junk_that_ends_a_statement_is_the_whole_complaint() {
     }
 }
 
-/// The statement's own errors are not what is withheld — only the claim that
+/// The statement's own errors are not what is withheld: only the claim that
 /// its value was thrown away.
 #[test]
 fn a_cut_short_statement_still_reports_what_is_wrong_inside_it() {
@@ -691,7 +691,7 @@ fn a_body_that_did_not_parse_reports_no_unused_bindings() {
 }
 
 /// And a name bound with nothing known about it was put in scope by the
-/// compiler so the body would not report a name the author did write — whether
+/// compiler so the body would not report a name the author did write, whether
 /// it is a binding at all is what was not known.
 #[test]
 fn a_marked_binding_is_not_reported_unused() {

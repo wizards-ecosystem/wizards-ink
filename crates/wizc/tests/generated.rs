@@ -3,13 +3,13 @@
 //! Every "revisit if" in the corpus asks for the same evidence: *a program that
 //! should work and does not*. Nothing produces it. The acceptance corpus is
 //! seventeen programs written by the language's own designers as design tests,
-//! and adoption is deliberately not the success metric — so the condition that
+//! and adoption is deliberately not the success metric, so the condition that
 //! reopens a decision can never fire, and a design error that would surface in
 //! the hundredth program cannot surface in seventeen written to demonstrate the
 //! design.
 //!
 //! This is where that evidence comes from. Agents write Wizzy against the spec,
-//! the compiler's queries and its diagnostics — the situation a new user is in,
+//! the compiler's queries and its diagnostics: the situation a new user is in,
 //! and *not* the situation of someone with the examples in front of them. This
 //! file is the other half: it runs what comes back through the whole toolchain
 //! on both backends, and sorts what fails.
@@ -23,7 +23,7 @@
 //! it is a stress population, not an acceptance corpus, and a program that
 //! exposes a real defect graduates into `examples/` individually with a human
 //! reason attached ([ADR-0016](../../../docs/decisions/0016-corpus-split-and-gates.md)).
-//! With no population present every test here passes and says so — the harness
+//! With no population present every test here passes and says so: the harness
 //! is the instrument, and an instrument with nothing to measure is not a
 //! failure.
 
@@ -37,7 +37,7 @@ use wizc::{fmt, interp, vm};
 enum Verdict {
     /// Checks, formats, runs, and both backends agree.
     Passes,
-    /// The compiler crashed. Always a compiler bug — bucket 1.
+    /// The compiler crashed. Always a compiler bug: bucket 1.
     Crashed(String),
     /// The two backends printed different things. Bucket 1.
     BackendsDisagree { vm: String, tree_walk: String },
@@ -261,7 +261,7 @@ fn the_generated_population_is_triaged() {
         bugs.join("\n")
     );
 
-    // Buckets 2 and 3 do not fail the build — they are evidence, and which
+    // Buckets 2 and 3 do not fail the build: they are evidence, and which
     // bucket a rejection belongs in is a judgement a reader makes. What the
     // harness owes is the pattern: forty programs rejected for one code is a
     // finding about the language, and one is a user error.
@@ -278,7 +278,7 @@ fn the_generated_population_is_triaged() {
 /// The harness itself works, whether or not a population is present.
 ///
 /// Without this, an empty `generated/` would make every run green and nothing
-/// would ever have been tested — which is the failure mode the instrument
+/// would ever have been tested, which is the failure mode the instrument
 /// exists to avoid.
 #[test]
 fn the_harness_sorts_what_it_is_given() {
