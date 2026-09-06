@@ -35,7 +35,9 @@ pub(crate) use loading::{
 pub(crate) use materialize::copy_modules;
 pub(crate) use provenance::AnalysisIdentity;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(target_family = "wasm"))]
+use std::path::PathBuf;
 use std::sync::Arc;
 
 #[cfg(not(target_family = "wasm"))]
