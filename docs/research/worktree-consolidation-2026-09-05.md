@@ -186,3 +186,19 @@ draft. The repository remains private, and remote main remains at `360f0a11`.
 Concurrent branding edits and the owner's `ecosystem_todo.md` were preserved.
 The active G-024 compiler work still needs implementation and integration; retiring
 the obsolete folders does not complete the Foundation goal or declare a release.
+
+## Final integration of the runtime checkout, 2026-09-06
+
+The active `wizards-ink-g027-runtime` checkout carried the interrupted G-024
+compiler-limit change set. It was completed in place, committed as
+`98ac661` on top of the branding commit `c9865e1`, fast-forwarded into `main`, and
+recorded in [compiler-budgets-2026-09-06.md](compiler-budgets-2026-09-06.md). The
+worktree folder and its local `codex/g027-runtime` branch were then removed with
+`git worktree remove` and `git branch -d`; the branch head is reachable from `main`.
+
+Preparation [PR 10](https://github.com/wizards-ecosystem/wizards-ink/pull/10) was
+recorded as merged by GitHub when `main` was pushed past its head at `03b06b6`. Git now
+registers only the `wizards-ink` main checkout, and the local branch list is only
+`main`. Remote branches were `main` and `prelaunch-foundation` at the time of writing;
+the retirement of `prelaunch-foundation` is an owner-side deletion once the merged
+PR's branch is no longer wanted. The repository remains private.
