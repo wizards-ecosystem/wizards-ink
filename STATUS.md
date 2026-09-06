@@ -200,10 +200,14 @@ nothing about variance across machines. Full method and every retained run are i
 
 ## Release readiness
 
-The `wzi` and `wizc` names were reserved on crates.io as version `0.0.0` on 2026-08-29
-by `limbwizard`. These placeholder reservations are not released toolchains; the
-[official wzi record](https://crates.io/api/v1/crates/wzi) and
-[official wizc record](https://crates.io/api/v1/crates/wizc) were checked on 2026-09-05.
+All four crate names are reserved on crates.io as version `0.0.0` by `limbwizard`: `wzi`
+and `wizc` on 2026-08-29, `wizrt` and `wizrun` on 2026-09-06. These placeholder
+reservations are not released toolchains; the
+[official wzi record](https://crates.io/api/v1/crates/wzi),
+[official wizc record](https://crates.io/api/v1/crates/wizc),
+[official wizrt record](https://crates.io/api/v1/crates/wizrt) and
+[official wizrun record](https://crates.io/api/v1/crates/wizrun) were checked on
+2026-09-06.
 There is no toolchain release, deployed site or released editor integration.
 Publication waits on
 [Gate 2, the public preview](docs/launch/readiness.md#gate-2-public-preview), which comes

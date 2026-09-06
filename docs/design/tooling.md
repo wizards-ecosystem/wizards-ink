@@ -226,16 +226,18 @@ permanently and publicly, because compiling on the user's machine is how it dist
 None of this reaches an outsider before Wizzy goes public. It is plumbing built ahead of that
 decision, not a substitute for it, and the decision is not a tooling one.
 
-The exception is the *name*. crates.io has one global namespace, first-come and permanent, and
-`wzi` and `wizc` are unclaimed today. Claiming them requires publishing something (a
-placeholder would do), which makes it the only part of distribution with a reason to happen
-before launch. Recorded here as a standing risk rather than a task: as of 2026-08-29 it is
-accepted, not mitigated.
+The exception is the *name*. crates.io has one global namespace, first-come and permanent,
+and claiming a name requires publishing something, which makes it the only part of
+distribution with a reason to happen before launch. All four names are claimed as `0.0.0`
+placeholders: `wzi` and `wizc` on 2026-08-29, `wizrt` and `wizrun` on 2026-09-06. Each
+placeholder carries no implementation and says so in its own README. Trusted Publishing
+below needs a hand-published first version of every crate regardless, so these four
+publications are that bootstrap and not a separate errand.
 
 | Channel | State |
 | --- | --- |
 | GitHub Releases | Six native targets (Linux gnu/musl x64, Linux arm64, macOS x64/arm64, Windows x64) built on `v*` tags by `.github/workflows/release.yml`. **Shipped, unexercised**: no tag has run it yet. |
-| crates.io | `cargo install wzi`, the detached `wizrun` runner, the `wizc` compiler library, and the `wizrt` portable runtime. All four crates carry publication metadata. **Gated on the repository going public**; names unreserved. |
+| crates.io | `cargo install wzi`, the detached `wizrun` runner, the `wizc` compiler library, and the `wizrt` portable runtime. All four crates carry publication metadata, and all four names are reserved at `0.0.0`. **Gated on the repository going public.** |
 | Script installer | Deferred. It is not worth owning before the first tagged release proves the archives are right. |
 | System package managers | Post-preview (G-118): project-maintained Homebrew tap, WinGet and Scoop manifests, and a Nix package consume the exact GitHub Release archive and SHA-256. They are distribution channels, not alternate builds or binary sources. |
 
