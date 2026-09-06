@@ -1,0 +1,10 @@
+   Compiling wizc v0.0.1 (C:\Users\isaac\AppData\Local\Temp\wzwt\crates\wizc)
+   Compiling wzi v0.0.1 (C:\Users\isaac\AppData\Local\Temp\wzwt\crates\wzi)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.49s
+     Running unittests examples\stack_profile.rs (C:\Users\isaac\AppData\Local\Temp\wzwt-target\debug\examples\stack_profile-4a017756641f099c.exe)
+
+running 1 test
+test protocols_answer_on_an_ordinary_spawned_thread ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 102 filtered out; finished in 21.14s
+

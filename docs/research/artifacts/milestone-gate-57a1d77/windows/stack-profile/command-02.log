@@ -1,0 +1,9 @@
+   Compiling wizc v0.0.1 (C:\Users\isaac\AppData\Local\Temp\wzwt\crates\wizc)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.25s
+     Running tests\ordinary_stack.rs (C:\Users\isaac\AppData\Local\Temp\wzwt-target\debug\deps\ordinary_stack-3d0bd7340671df06.exe)
+
+running 1 test
+test public_compiler_calls_complete_on_an_ordinary_spawned_thread ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.77s
+

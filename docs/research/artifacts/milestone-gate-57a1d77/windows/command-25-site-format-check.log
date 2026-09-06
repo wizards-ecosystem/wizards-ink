@@ -1,0 +1,4 @@
+[WARN] Unsupported engine: wanted: {"node":">=22.20.0"} (current: {"node":"v22.13.1","pnpm":"11.25.0"})
+$ prettier --check .
+Checking formatting...
+All matched files use Prettier code style!

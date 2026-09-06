@@ -1,0 +1,9 @@
+   Compiling wzi v0.0.1 (/home/limb06/wzwt-src/crates/wzi)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.52s
+     Running unittests examples/stack_profile.rs (target/debug/examples/stack_profile-887f5c60e232f55d)
+
+running 1 test
+test protocols_answer_on_an_ordinary_spawned_thread ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 105 filtered out; finished in 17.42s
+

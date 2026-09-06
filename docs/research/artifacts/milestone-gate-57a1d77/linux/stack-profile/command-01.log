@@ -1,0 +1,10 @@
+   Compiling wizc v0.0.1 (/home/limb06/wzwt-src/crates/wizc)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 20.37s
+     Running unittests src/lib.rs (target/debug/deps/wizc-b63ac82b7650b608)
+
+running 2 tests
+test stack_profile::tests::nested_measurements_and_unwind_restore_the_parent ... ok
+test stack_profile::tests::overlapping_threads_have_independent_records ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 825 filtered out; finished in 0.00s
+

@@ -1,0 +1,2290 @@
+{
+  "calibration": {
+    "included_in_overall_maximum": true,
+    "method": "Two fixed nested calls keep 256-byte local buffers live across sampling. The buffers are optimization hints, not a guaranteed frame-size increment.",
+    "sites": [
+      "calibration.baseline",
+      "calibration.nested"
+    ]
+  },
+  "cargo_profile": "dev",
+  "commit": "57a1d77403942d6c5146d3875437d13e87941962",
+  "limitations": "Displacements of a non-inlined helper's local marker from a same-thread baseline. Includes instrumentation and compiler layout effects; excludes unsampled transient peaks and uninstrumented dependencies. Not a stack pointer, allocated capacity, high-water mark, or upper bound. black_box and inline(never) are best-effort compiler hints.",
+  "metric": "max_observed_frame_address_displacement_bytes",
+  "runs": [
+    {
+      "reports": [
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "lsp/maximal-type-nesting",
+          "max_observed_frame_address_displacement_bytes": 167344,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 167344,
+              "max_signed_displacement_bytes": -146256,
+              "min_signed_displacement_bytes": -167344,
+              "samples": 413
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 55104,
+              "max_signed_displacement_bytes": -55104,
+              "min_signed_displacement_bytes": -55104,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 68736,
+              "max_signed_displacement_bytes": -68736,
+              "min_signed_displacement_bytes": -68736,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 87888,
+              "max_signed_displacement_bytes": -87888,
+              "min_signed_displacement_bytes": -87888,
+              "samples": 2
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 107728,
+              "max_signed_displacement_bytes": -95808,
+              "min_signed_displacement_bytes": -107728,
+              "samples": 21
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 62080,
+              "max_signed_displacement_bytes": -62080,
+              "min_signed_displacement_bytes": -62080,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 53056,
+              "max_signed_displacement_bytes": -53056,
+              "min_signed_displacement_bytes": -53056,
+              "samples": 1
+            },
+            "service.lsp": {
+              "max_observed_frame_address_displacement_bytes": 32944,
+              "max_signed_displacement_bytes": -32944,
+              "min_signed_displacement_bytes": -32944,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 147184,
+              "max_signed_displacement_bytes": -95200,
+              "min_signed_displacement_bytes": -147184,
+              "samples": 48
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "mcp/maximal-type-nesting",
+          "max_observed_frame_address_displacement_bytes": 134096,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 134096,
+              "max_signed_displacement_bytes": -113008,
+              "min_signed_displacement_bytes": -134096,
+              "samples": 413
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 45216,
+              "max_signed_displacement_bytes": -45216,
+              "min_signed_displacement_bytes": -45216,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 58848,
+              "max_signed_displacement_bytes": -58848,
+              "min_signed_displacement_bytes": -58848,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 78000,
+              "max_signed_displacement_bytes": -78000,
+              "min_signed_displacement_bytes": -78000,
+              "samples": 2
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 85552,
+              "max_signed_displacement_bytes": -78448,
+              "min_signed_displacement_bytes": -85552,
+              "samples": 21
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 49504,
+              "max_signed_displacement_bytes": -49504,
+              "min_signed_displacement_bytes": -49504,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 41968,
+              "max_signed_displacement_bytes": -41968,
+              "min_signed_displacement_bytes": -41968,
+              "samples": 1
+            },
+            "service.mcp": {
+              "max_observed_frame_address_displacement_bytes": 9072,
+              "max_signed_displacement_bytes": -9072,
+              "min_signed_displacement_bytes": -9072,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 125008,
+              "max_signed_displacement_bytes": -85312,
+              "min_signed_displacement_bytes": -125008,
+              "samples": 48
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "serve/maximal-type-nesting",
+          "max_observed_frame_address_displacement_bytes": 131712,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 131712,
+              "max_signed_displacement_bytes": -110624,
+              "min_signed_displacement_bytes": -131712,
+              "samples": 413
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 42848,
+              "max_signed_displacement_bytes": -42848,
+              "min_signed_displacement_bytes": -42848,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 56480,
+              "max_signed_displacement_bytes": -56480,
+              "min_signed_displacement_bytes": -56480,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 75632,
+              "max_signed_displacement_bytes": -75632,
+              "min_signed_displacement_bytes": -75632,
+              "samples": 2
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 83152,
+              "max_signed_displacement_bytes": -76048,
+              "min_signed_displacement_bytes": -83152,
+              "samples": 21
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 47136,
+              "max_signed_displacement_bytes": -47136,
+              "min_signed_displacement_bytes": -47136,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 39600,
+              "max_signed_displacement_bytes": -39600,
+              "min_signed_displacement_bytes": -39600,
+              "samples": 1
+            },
+            "service.serve": {
+              "max_observed_frame_address_displacement_bytes": 8976,
+              "max_signed_displacement_bytes": -8976,
+              "min_signed_displacement_bytes": -8976,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 122608,
+              "max_signed_displacement_bytes": -82944,
+              "min_signed_displacement_bytes": -122608,
+              "samples": 48
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "lsp/maximal-list-nesting",
+          "max_observed_frame_address_displacement_bytes": 167344,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 167344,
+              "max_signed_displacement_bytes": -146256,
+              "min_signed_displacement_bytes": -167344,
+              "samples": 1428
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 55104,
+              "max_signed_displacement_bytes": -55104,
+              "min_signed_displacement_bytes": -55104,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 68736,
+              "max_signed_displacement_bytes": -68736,
+              "min_signed_displacement_bytes": -68736,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 87888,
+              "max_signed_displacement_bytes": -87888,
+              "min_signed_displacement_bytes": -87888,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 107728,
+              "max_signed_displacement_bytes": -95808,
+              "min_signed_displacement_bytes": -107728,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 62080,
+              "max_signed_displacement_bytes": -62080,
+              "min_signed_displacement_bytes": -62080,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 53056,
+              "max_signed_displacement_bytes": -53056,
+              "min_signed_displacement_bytes": -53056,
+              "samples": 1
+            },
+            "service.lsp": {
+              "max_observed_frame_address_displacement_bytes": 32944,
+              "max_signed_displacement_bytes": -32944,
+              "min_signed_displacement_bytes": -32944,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 147184,
+              "max_signed_displacement_bytes": -95200,
+              "min_signed_displacement_bytes": -147184,
+              "samples": 39
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "mcp/maximal-list-nesting",
+          "max_observed_frame_address_displacement_bytes": 134096,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 134096,
+              "max_signed_displacement_bytes": -113008,
+              "min_signed_displacement_bytes": -134096,
+              "samples": 1428
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 45216,
+              "max_signed_displacement_bytes": -45216,
+              "min_signed_displacement_bytes": -45216,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 58848,
+              "max_signed_displacement_bytes": -58848,
+              "min_signed_displacement_bytes": -58848,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 78000,
+              "max_signed_displacement_bytes": -78000,
+              "min_signed_displacement_bytes": -78000,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 85552,
+              "max_signed_displacement_bytes": -78448,
+              "min_signed_displacement_bytes": -85552,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 49504,
+              "max_signed_displacement_bytes": -49504,
+              "min_signed_displacement_bytes": -49504,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 41968,
+              "max_signed_displacement_bytes": -41968,
+              "min_signed_displacement_bytes": -41968,
+              "samples": 1
+            },
+            "service.mcp": {
+              "max_observed_frame_address_displacement_bytes": 9072,
+              "max_signed_displacement_bytes": -9072,
+              "min_signed_displacement_bytes": -9072,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 125008,
+              "max_signed_displacement_bytes": -85312,
+              "min_signed_displacement_bytes": -125008,
+              "samples": 39
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "serve/maximal-list-nesting",
+          "max_observed_frame_address_displacement_bytes": 131712,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 131712,
+              "max_signed_displacement_bytes": -110624,
+              "min_signed_displacement_bytes": -131712,
+              "samples": 1428
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 42848,
+              "max_signed_displacement_bytes": -42848,
+              "min_signed_displacement_bytes": -42848,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 56480,
+              "max_signed_displacement_bytes": -56480,
+              "min_signed_displacement_bytes": -56480,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 75632,
+              "max_signed_displacement_bytes": -75632,
+              "min_signed_displacement_bytes": -75632,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 83152,
+              "max_signed_displacement_bytes": -76048,
+              "min_signed_displacement_bytes": -83152,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 47136,
+              "max_signed_displacement_bytes": -47136,
+              "min_signed_displacement_bytes": -47136,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 39600,
+              "max_signed_displacement_bytes": -39600,
+              "min_signed_displacement_bytes": -39600,
+              "samples": 1
+            },
+            "service.serve": {
+              "max_observed_frame_address_displacement_bytes": 8976,
+              "max_signed_displacement_bytes": -8976,
+              "min_signed_displacement_bytes": -8976,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 122608,
+              "max_signed_displacement_bytes": -82944,
+              "min_signed_displacement_bytes": -122608,
+              "samples": 39
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "lsp/maximal-group-nesting",
+          "max_observed_frame_address_displacement_bytes": 167344,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 167344,
+              "max_signed_displacement_bytes": -146256,
+              "min_signed_displacement_bytes": -167344,
+              "samples": 416
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 55104,
+              "max_signed_displacement_bytes": -55104,
+              "min_signed_displacement_bytes": -55104,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 68736,
+              "max_signed_displacement_bytes": -68736,
+              "min_signed_displacement_bytes": -68736,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 87888,
+              "max_signed_displacement_bytes": -87888,
+              "min_signed_displacement_bytes": -87888,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 107728,
+              "max_signed_displacement_bytes": -95808,
+              "min_signed_displacement_bytes": -107728,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 62080,
+              "max_signed_displacement_bytes": -62080,
+              "min_signed_displacement_bytes": -62080,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 53056,
+              "max_signed_displacement_bytes": -53056,
+              "min_signed_displacement_bytes": -53056,
+              "samples": 1
+            },
+            "service.lsp": {
+              "max_observed_frame_address_displacement_bytes": 32944,
+              "max_signed_displacement_bytes": -32944,
+              "min_signed_displacement_bytes": -32944,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 147184,
+              "max_signed_displacement_bytes": -95200,
+              "min_signed_displacement_bytes": -147184,
+              "samples": 39
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "mcp/maximal-group-nesting",
+          "max_observed_frame_address_displacement_bytes": 134096,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 134096,
+              "max_signed_displacement_bytes": -113008,
+              "min_signed_displacement_bytes": -134096,
+              "samples": 416
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 45216,
+              "max_signed_displacement_bytes": -45216,
+              "min_signed_displacement_bytes": -45216,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 58848,
+              "max_signed_displacement_bytes": -58848,
+              "min_signed_displacement_bytes": -58848,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 78000,
+              "max_signed_displacement_bytes": -78000,
+              "min_signed_displacement_bytes": -78000,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 85552,
+              "max_signed_displacement_bytes": -78448,
+              "min_signed_displacement_bytes": -85552,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 49504,
+              "max_signed_displacement_bytes": -49504,
+              "min_signed_displacement_bytes": -49504,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 41968,
+              "max_signed_displacement_bytes": -41968,
+              "min_signed_displacement_bytes": -41968,
+              "samples": 1
+            },
+            "service.mcp": {
+              "max_observed_frame_address_displacement_bytes": 9072,
+              "max_signed_displacement_bytes": -9072,
+              "min_signed_displacement_bytes": -9072,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 125008,
+              "max_signed_displacement_bytes": -85312,
+              "min_signed_displacement_bytes": -125008,
+              "samples": 39
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "serve/maximal-group-nesting",
+          "max_observed_frame_address_displacement_bytes": 131712,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 131712,
+              "max_signed_displacement_bytes": -110624,
+              "min_signed_displacement_bytes": -131712,
+              "samples": 416
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 42848,
+              "max_signed_displacement_bytes": -42848,
+              "min_signed_displacement_bytes": -42848,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 56480,
+              "max_signed_displacement_bytes": -56480,
+              "min_signed_displacement_bytes": -56480,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 75632,
+              "max_signed_displacement_bytes": -75632,
+              "min_signed_displacement_bytes": -75632,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 83152,
+              "max_signed_displacement_bytes": -76048,
+              "min_signed_displacement_bytes": -83152,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 47136,
+              "max_signed_displacement_bytes": -47136,
+              "min_signed_displacement_bytes": -47136,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 39600,
+              "max_signed_displacement_bytes": -39600,
+              "min_signed_displacement_bytes": -39600,
+              "samples": 1
+            },
+            "service.serve": {
+              "max_observed_frame_address_displacement_bytes": 8976,
+              "max_signed_displacement_bytes": -8976,
+              "min_signed_displacement_bytes": -8976,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 122608,
+              "max_signed_displacement_bytes": -82944,
+              "min_signed_displacement_bytes": -122608,
+              "samples": 39
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "lsp/inferred-type-node-limit",
+          "max_observed_frame_address_displacement_bytes": 167344,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 167344,
+              "max_signed_displacement_bytes": -146256,
+              "min_signed_displacement_bytes": -167344,
+              "samples": 5526
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 55104,
+              "max_signed_displacement_bytes": -55104,
+              "min_signed_displacement_bytes": -55104,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 68736,
+              "max_signed_displacement_bytes": -68736,
+              "min_signed_displacement_bytes": -68736,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 87888,
+              "max_signed_displacement_bytes": -87888,
+              "min_signed_displacement_bytes": -87888,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 107728,
+              "max_signed_displacement_bytes": -95808,
+              "min_signed_displacement_bytes": -107728,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 62080,
+              "max_signed_displacement_bytes": -62080,
+              "min_signed_displacement_bytes": -62080,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 53056,
+              "max_signed_displacement_bytes": -53056,
+              "min_signed_displacement_bytes": -53056,
+              "samples": 1
+            },
+            "service.lsp": {
+              "max_observed_frame_address_displacement_bytes": 32944,
+              "max_signed_displacement_bytes": -32944,
+              "min_signed_displacement_bytes": -32944,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 147184,
+              "max_signed_displacement_bytes": -95200,
+              "min_signed_displacement_bytes": -147184,
+              "samples": 38
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "mcp/inferred-type-node-limit",
+          "max_observed_frame_address_displacement_bytes": 134096,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 134096,
+              "max_signed_displacement_bytes": -113008,
+              "min_signed_displacement_bytes": -134096,
+              "samples": 5526
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 45216,
+              "max_signed_displacement_bytes": -45216,
+              "min_signed_displacement_bytes": -45216,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 58848,
+              "max_signed_displacement_bytes": -58848,
+              "min_signed_displacement_bytes": -58848,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 78000,
+              "max_signed_displacement_bytes": -78000,
+              "min_signed_displacement_bytes": -78000,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 85552,
+              "max_signed_displacement_bytes": -78448,
+              "min_signed_displacement_bytes": -85552,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 49504,
+              "max_signed_displacement_bytes": -49504,
+              "min_signed_displacement_bytes": -49504,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 41968,
+              "max_signed_displacement_bytes": -41968,
+              "min_signed_displacement_bytes": -41968,
+              "samples": 1
+            },
+            "service.mcp": {
+              "max_observed_frame_address_displacement_bytes": 9072,
+              "max_signed_displacement_bytes": -9072,
+              "min_signed_displacement_bytes": -9072,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 125008,
+              "max_signed_displacement_bytes": -85312,
+              "min_signed_displacement_bytes": -125008,
+              "samples": 38
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "serve/inferred-type-node-limit",
+          "max_observed_frame_address_displacement_bytes": 131712,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 131712,
+              "max_signed_displacement_bytes": -110624,
+              "min_signed_displacement_bytes": -131712,
+              "samples": 5526
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 42848,
+              "max_signed_displacement_bytes": -42848,
+              "min_signed_displacement_bytes": -42848,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 56480,
+              "max_signed_displacement_bytes": -56480,
+              "min_signed_displacement_bytes": -56480,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 75632,
+              "max_signed_displacement_bytes": -75632,
+              "min_signed_displacement_bytes": -75632,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 83152,
+              "max_signed_displacement_bytes": -76048,
+              "min_signed_displacement_bytes": -83152,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 47136,
+              "max_signed_displacement_bytes": -47136,
+              "min_signed_displacement_bytes": -47136,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 39600,
+              "max_signed_displacement_bytes": -39600,
+              "min_signed_displacement_bytes": -39600,
+              "samples": 1
+            },
+            "service.serve": {
+              "max_observed_frame_address_displacement_bytes": 8976,
+              "max_signed_displacement_bytes": -8976,
+              "min_signed_displacement_bytes": -8976,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 122608,
+              "max_signed_displacement_bytes": -82944,
+              "min_signed_displacement_bytes": -122608,
+              "samples": 38
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "lsp/native-scalar-loop",
+          "max_observed_frame_address_displacement_bytes": 167344,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 167344,
+              "max_signed_displacement_bytes": -146256,
+              "min_signed_displacement_bytes": -167344,
+              "samples": 469
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 55104,
+              "max_signed_displacement_bytes": -55104,
+              "min_signed_displacement_bytes": -55104,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 108928,
+              "max_signed_displacement_bytes": -68736,
+              "min_signed_displacement_bytes": -108928,
+              "samples": 2
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 87888,
+              "max_signed_displacement_bytes": -87888,
+              "min_signed_displacement_bytes": -87888,
+              "samples": 3
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 107728,
+              "max_signed_displacement_bytes": -95808,
+              "min_signed_displacement_bytes": -107728,
+              "samples": 21
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 62080,
+              "max_signed_displacement_bytes": -62080,
+              "min_signed_displacement_bytes": -62080,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 53056,
+              "max_signed_displacement_bytes": -53056,
+              "min_signed_displacement_bytes": -53056,
+              "samples": 1
+            },
+            "service.lsp": {
+              "max_observed_frame_address_displacement_bytes": 32944,
+              "max_signed_displacement_bytes": -32944,
+              "min_signed_displacement_bytes": -32944,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 147184,
+              "max_signed_displacement_bytes": -95200,
+              "min_signed_displacement_bytes": -147184,
+              "samples": 46
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "mcp/native-scalar-loop",
+          "max_observed_frame_address_displacement_bytes": 134096,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 134096,
+              "max_signed_displacement_bytes": -113008,
+              "min_signed_displacement_bytes": -134096,
+              "samples": 469
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 45216,
+              "max_signed_displacement_bytes": -45216,
+              "min_signed_displacement_bytes": -45216,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 99040,
+              "max_signed_displacement_bytes": -58848,
+              "min_signed_displacement_bytes": -99040,
+              "samples": 2
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 78000,
+              "max_signed_displacement_bytes": -78000,
+              "min_signed_displacement_bytes": -78000,
+              "samples": 3
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 85552,
+              "max_signed_displacement_bytes": -78448,
+              "min_signed_displacement_bytes": -85552,
+              "samples": 21
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 49504,
+              "max_signed_displacement_bytes": -49504,
+              "min_signed_displacement_bytes": -49504,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 41968,
+              "max_signed_displacement_bytes": -41968,
+              "min_signed_displacement_bytes": -41968,
+              "samples": 1
+            },
+            "service.mcp": {
+              "max_observed_frame_address_displacement_bytes": 9072,
+              "max_signed_displacement_bytes": -9072,
+              "min_signed_displacement_bytes": -9072,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 125008,
+              "max_signed_displacement_bytes": -85312,
+              "min_signed_displacement_bytes": -125008,
+              "samples": 46
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "serve/native-scalar-loop",
+          "max_observed_frame_address_displacement_bytes": 131712,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 131712,
+              "max_signed_displacement_bytes": -110624,
+              "min_signed_displacement_bytes": -131712,
+              "samples": 469
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 42848,
+              "max_signed_displacement_bytes": -42848,
+              "min_signed_displacement_bytes": -42848,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 96672,
+              "max_signed_displacement_bytes": -56480,
+              "min_signed_displacement_bytes": -96672,
+              "samples": 2
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 75632,
+              "max_signed_displacement_bytes": -75632,
+              "min_signed_displacement_bytes": -75632,
+              "samples": 3
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 83152,
+              "max_signed_displacement_bytes": -76048,
+              "min_signed_displacement_bytes": -83152,
+              "samples": 21
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 47136,
+              "max_signed_displacement_bytes": -47136,
+              "min_signed_displacement_bytes": -47136,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 39600,
+              "max_signed_displacement_bytes": -39600,
+              "min_signed_displacement_bytes": -39600,
+              "samples": 1
+            },
+            "service.serve": {
+              "max_observed_frame_address_displacement_bytes": 8976,
+              "max_signed_displacement_bytes": -8976,
+              "min_signed_displacement_bytes": -8976,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 122608,
+              "max_signed_displacement_bytes": -82944,
+              "min_signed_displacement_bytes": -122608,
+              "samples": 46
+            }
+          }
+        }
+      ],
+      "thread_kind": "executable_main"
+    },
+    {
+      "reports": [
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "lsp/maximal-type-nesting",
+          "max_observed_frame_address_displacement_bytes": 167344,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 167344,
+              "max_signed_displacement_bytes": -146256,
+              "min_signed_displacement_bytes": -167344,
+              "samples": 413
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 55104,
+              "max_signed_displacement_bytes": -55104,
+              "min_signed_displacement_bytes": -55104,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 68736,
+              "max_signed_displacement_bytes": -68736,
+              "min_signed_displacement_bytes": -68736,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 87888,
+              "max_signed_displacement_bytes": -87888,
+              "min_signed_displacement_bytes": -87888,
+              "samples": 2
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 107728,
+              "max_signed_displacement_bytes": -95808,
+              "min_signed_displacement_bytes": -107728,
+              "samples": 21
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 62080,
+              "max_signed_displacement_bytes": -62080,
+              "min_signed_displacement_bytes": -62080,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 53056,
+              "max_signed_displacement_bytes": -53056,
+              "min_signed_displacement_bytes": -53056,
+              "samples": 1
+            },
+            "service.lsp": {
+              "max_observed_frame_address_displacement_bytes": 32944,
+              "max_signed_displacement_bytes": -32944,
+              "min_signed_displacement_bytes": -32944,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 147184,
+              "max_signed_displacement_bytes": -95200,
+              "min_signed_displacement_bytes": -147184,
+              "samples": 48
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "mcp/maximal-type-nesting",
+          "max_observed_frame_address_displacement_bytes": 134096,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 134096,
+              "max_signed_displacement_bytes": -113008,
+              "min_signed_displacement_bytes": -134096,
+              "samples": 413
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 45216,
+              "max_signed_displacement_bytes": -45216,
+              "min_signed_displacement_bytes": -45216,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 58848,
+              "max_signed_displacement_bytes": -58848,
+              "min_signed_displacement_bytes": -58848,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 78000,
+              "max_signed_displacement_bytes": -78000,
+              "min_signed_displacement_bytes": -78000,
+              "samples": 2
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 85552,
+              "max_signed_displacement_bytes": -78448,
+              "min_signed_displacement_bytes": -85552,
+              "samples": 21
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 49504,
+              "max_signed_displacement_bytes": -49504,
+              "min_signed_displacement_bytes": -49504,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 41968,
+              "max_signed_displacement_bytes": -41968,
+              "min_signed_displacement_bytes": -41968,
+              "samples": 1
+            },
+            "service.mcp": {
+              "max_observed_frame_address_displacement_bytes": 9072,
+              "max_signed_displacement_bytes": -9072,
+              "min_signed_displacement_bytes": -9072,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 125008,
+              "max_signed_displacement_bytes": -85312,
+              "min_signed_displacement_bytes": -125008,
+              "samples": 48
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "serve/maximal-type-nesting",
+          "max_observed_frame_address_displacement_bytes": 131712,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 131712,
+              "max_signed_displacement_bytes": -110624,
+              "min_signed_displacement_bytes": -131712,
+              "samples": 413
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 42848,
+              "max_signed_displacement_bytes": -42848,
+              "min_signed_displacement_bytes": -42848,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 56480,
+              "max_signed_displacement_bytes": -56480,
+              "min_signed_displacement_bytes": -56480,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 75632,
+              "max_signed_displacement_bytes": -75632,
+              "min_signed_displacement_bytes": -75632,
+              "samples": 2
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 83152,
+              "max_signed_displacement_bytes": -76048,
+              "min_signed_displacement_bytes": -83152,
+              "samples": 21
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 47136,
+              "max_signed_displacement_bytes": -47136,
+              "min_signed_displacement_bytes": -47136,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 39600,
+              "max_signed_displacement_bytes": -39600,
+              "min_signed_displacement_bytes": -39600,
+              "samples": 1
+            },
+            "service.serve": {
+              "max_observed_frame_address_displacement_bytes": 8976,
+              "max_signed_displacement_bytes": -8976,
+              "min_signed_displacement_bytes": -8976,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 122608,
+              "max_signed_displacement_bytes": -82944,
+              "min_signed_displacement_bytes": -122608,
+              "samples": 48
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "lsp/maximal-list-nesting",
+          "max_observed_frame_address_displacement_bytes": 167344,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 167344,
+              "max_signed_displacement_bytes": -146256,
+              "min_signed_displacement_bytes": -167344,
+              "samples": 1428
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 55104,
+              "max_signed_displacement_bytes": -55104,
+              "min_signed_displacement_bytes": -55104,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 68736,
+              "max_signed_displacement_bytes": -68736,
+              "min_signed_displacement_bytes": -68736,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 87888,
+              "max_signed_displacement_bytes": -87888,
+              "min_signed_displacement_bytes": -87888,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 107728,
+              "max_signed_displacement_bytes": -95808,
+              "min_signed_displacement_bytes": -107728,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 62080,
+              "max_signed_displacement_bytes": -62080,
+              "min_signed_displacement_bytes": -62080,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 53056,
+              "max_signed_displacement_bytes": -53056,
+              "min_signed_displacement_bytes": -53056,
+              "samples": 1
+            },
+            "service.lsp": {
+              "max_observed_frame_address_displacement_bytes": 32944,
+              "max_signed_displacement_bytes": -32944,
+              "min_signed_displacement_bytes": -32944,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 147184,
+              "max_signed_displacement_bytes": -95200,
+              "min_signed_displacement_bytes": -147184,
+              "samples": 39
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "mcp/maximal-list-nesting",
+          "max_observed_frame_address_displacement_bytes": 134096,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 134096,
+              "max_signed_displacement_bytes": -113008,
+              "min_signed_displacement_bytes": -134096,
+              "samples": 1428
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 45216,
+              "max_signed_displacement_bytes": -45216,
+              "min_signed_displacement_bytes": -45216,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 58848,
+              "max_signed_displacement_bytes": -58848,
+              "min_signed_displacement_bytes": -58848,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 78000,
+              "max_signed_displacement_bytes": -78000,
+              "min_signed_displacement_bytes": -78000,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 85552,
+              "max_signed_displacement_bytes": -78448,
+              "min_signed_displacement_bytes": -85552,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 49504,
+              "max_signed_displacement_bytes": -49504,
+              "min_signed_displacement_bytes": -49504,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 41968,
+              "max_signed_displacement_bytes": -41968,
+              "min_signed_displacement_bytes": -41968,
+              "samples": 1
+            },
+            "service.mcp": {
+              "max_observed_frame_address_displacement_bytes": 9072,
+              "max_signed_displacement_bytes": -9072,
+              "min_signed_displacement_bytes": -9072,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 125008,
+              "max_signed_displacement_bytes": -85312,
+              "min_signed_displacement_bytes": -125008,
+              "samples": 39
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "serve/maximal-list-nesting",
+          "max_observed_frame_address_displacement_bytes": 131712,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 131712,
+              "max_signed_displacement_bytes": -110624,
+              "min_signed_displacement_bytes": -131712,
+              "samples": 1428
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 42848,
+              "max_signed_displacement_bytes": -42848,
+              "min_signed_displacement_bytes": -42848,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 56480,
+              "max_signed_displacement_bytes": -56480,
+              "min_signed_displacement_bytes": -56480,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 75632,
+              "max_signed_displacement_bytes": -75632,
+              "min_signed_displacement_bytes": -75632,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 83152,
+              "max_signed_displacement_bytes": -76048,
+              "min_signed_displacement_bytes": -83152,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 47136,
+              "max_signed_displacement_bytes": -47136,
+              "min_signed_displacement_bytes": -47136,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 39600,
+              "max_signed_displacement_bytes": -39600,
+              "min_signed_displacement_bytes": -39600,
+              "samples": 1
+            },
+            "service.serve": {
+              "max_observed_frame_address_displacement_bytes": 8976,
+              "max_signed_displacement_bytes": -8976,
+              "min_signed_displacement_bytes": -8976,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 122608,
+              "max_signed_displacement_bytes": -82944,
+              "min_signed_displacement_bytes": -122608,
+              "samples": 39
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "lsp/maximal-group-nesting",
+          "max_observed_frame_address_displacement_bytes": 167344,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 167344,
+              "max_signed_displacement_bytes": -146256,
+              "min_signed_displacement_bytes": -167344,
+              "samples": 416
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 55104,
+              "max_signed_displacement_bytes": -55104,
+              "min_signed_displacement_bytes": -55104,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 68736,
+              "max_signed_displacement_bytes": -68736,
+              "min_signed_displacement_bytes": -68736,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 87888,
+              "max_signed_displacement_bytes": -87888,
+              "min_signed_displacement_bytes": -87888,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 107728,
+              "max_signed_displacement_bytes": -95808,
+              "min_signed_displacement_bytes": -107728,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 62080,
+              "max_signed_displacement_bytes": -62080,
+              "min_signed_displacement_bytes": -62080,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 53056,
+              "max_signed_displacement_bytes": -53056,
+              "min_signed_displacement_bytes": -53056,
+              "samples": 1
+            },
+            "service.lsp": {
+              "max_observed_frame_address_displacement_bytes": 32944,
+              "max_signed_displacement_bytes": -32944,
+              "min_signed_displacement_bytes": -32944,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 147184,
+              "max_signed_displacement_bytes": -95200,
+              "min_signed_displacement_bytes": -147184,
+              "samples": 39
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "mcp/maximal-group-nesting",
+          "max_observed_frame_address_displacement_bytes": 134096,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 134096,
+              "max_signed_displacement_bytes": -113008,
+              "min_signed_displacement_bytes": -134096,
+              "samples": 416
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 45216,
+              "max_signed_displacement_bytes": -45216,
+              "min_signed_displacement_bytes": -45216,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 58848,
+              "max_signed_displacement_bytes": -58848,
+              "min_signed_displacement_bytes": -58848,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 78000,
+              "max_signed_displacement_bytes": -78000,
+              "min_signed_displacement_bytes": -78000,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 85552,
+              "max_signed_displacement_bytes": -78448,
+              "min_signed_displacement_bytes": -85552,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 49504,
+              "max_signed_displacement_bytes": -49504,
+              "min_signed_displacement_bytes": -49504,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 41968,
+              "max_signed_displacement_bytes": -41968,
+              "min_signed_displacement_bytes": -41968,
+              "samples": 1
+            },
+            "service.mcp": {
+              "max_observed_frame_address_displacement_bytes": 9072,
+              "max_signed_displacement_bytes": -9072,
+              "min_signed_displacement_bytes": -9072,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 125008,
+              "max_signed_displacement_bytes": -85312,
+              "min_signed_displacement_bytes": -125008,
+              "samples": 39
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "serve/maximal-group-nesting",
+          "max_observed_frame_address_displacement_bytes": 131712,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 131712,
+              "max_signed_displacement_bytes": -110624,
+              "min_signed_displacement_bytes": -131712,
+              "samples": 416
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 42848,
+              "max_signed_displacement_bytes": -42848,
+              "min_signed_displacement_bytes": -42848,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 56480,
+              "max_signed_displacement_bytes": -56480,
+              "min_signed_displacement_bytes": -56480,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 75632,
+              "max_signed_displacement_bytes": -75632,
+              "min_signed_displacement_bytes": -75632,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 83152,
+              "max_signed_displacement_bytes": -76048,
+              "min_signed_displacement_bytes": -83152,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 47136,
+              "max_signed_displacement_bytes": -47136,
+              "min_signed_displacement_bytes": -47136,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 39600,
+              "max_signed_displacement_bytes": -39600,
+              "min_signed_displacement_bytes": -39600,
+              "samples": 1
+            },
+            "service.serve": {
+              "max_observed_frame_address_displacement_bytes": 8976,
+              "max_signed_displacement_bytes": -8976,
+              "min_signed_displacement_bytes": -8976,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 122608,
+              "max_signed_displacement_bytes": -82944,
+              "min_signed_displacement_bytes": -122608,
+              "samples": 39
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "lsp/inferred-type-node-limit",
+          "max_observed_frame_address_displacement_bytes": 167344,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 167344,
+              "max_signed_displacement_bytes": -146256,
+              "min_signed_displacement_bytes": -167344,
+              "samples": 5526
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 55104,
+              "max_signed_displacement_bytes": -55104,
+              "min_signed_displacement_bytes": -55104,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 68736,
+              "max_signed_displacement_bytes": -68736,
+              "min_signed_displacement_bytes": -68736,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 87888,
+              "max_signed_displacement_bytes": -87888,
+              "min_signed_displacement_bytes": -87888,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 107728,
+              "max_signed_displacement_bytes": -95808,
+              "min_signed_displacement_bytes": -107728,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 62080,
+              "max_signed_displacement_bytes": -62080,
+              "min_signed_displacement_bytes": -62080,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 53056,
+              "max_signed_displacement_bytes": -53056,
+              "min_signed_displacement_bytes": -53056,
+              "samples": 1
+            },
+            "service.lsp": {
+              "max_observed_frame_address_displacement_bytes": 32944,
+              "max_signed_displacement_bytes": -32944,
+              "min_signed_displacement_bytes": -32944,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 147184,
+              "max_signed_displacement_bytes": -95200,
+              "min_signed_displacement_bytes": -147184,
+              "samples": 38
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "mcp/inferred-type-node-limit",
+          "max_observed_frame_address_displacement_bytes": 134096,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 134096,
+              "max_signed_displacement_bytes": -113008,
+              "min_signed_displacement_bytes": -134096,
+              "samples": 5526
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 45216,
+              "max_signed_displacement_bytes": -45216,
+              "min_signed_displacement_bytes": -45216,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 58848,
+              "max_signed_displacement_bytes": -58848,
+              "min_signed_displacement_bytes": -58848,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 78000,
+              "max_signed_displacement_bytes": -78000,
+              "min_signed_displacement_bytes": -78000,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 85552,
+              "max_signed_displacement_bytes": -78448,
+              "min_signed_displacement_bytes": -85552,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 49504,
+              "max_signed_displacement_bytes": -49504,
+              "min_signed_displacement_bytes": -49504,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 41968,
+              "max_signed_displacement_bytes": -41968,
+              "min_signed_displacement_bytes": -41968,
+              "samples": 1
+            },
+            "service.mcp": {
+              "max_observed_frame_address_displacement_bytes": 9072,
+              "max_signed_displacement_bytes": -9072,
+              "min_signed_displacement_bytes": -9072,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 125008,
+              "max_signed_displacement_bytes": -85312,
+              "min_signed_displacement_bytes": -125008,
+              "samples": 38
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "serve/inferred-type-node-limit",
+          "max_observed_frame_address_displacement_bytes": 131712,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 131712,
+              "max_signed_displacement_bytes": -110624,
+              "min_signed_displacement_bytes": -131712,
+              "samples": 5526
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 42848,
+              "max_signed_displacement_bytes": -42848,
+              "min_signed_displacement_bytes": -42848,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 56480,
+              "max_signed_displacement_bytes": -56480,
+              "min_signed_displacement_bytes": -56480,
+              "samples": 1
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 75632,
+              "max_signed_displacement_bytes": -75632,
+              "min_signed_displacement_bytes": -75632,
+              "samples": 1
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 83152,
+              "max_signed_displacement_bytes": -76048,
+              "min_signed_displacement_bytes": -83152,
+              "samples": 19
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 47136,
+              "max_signed_displacement_bytes": -47136,
+              "min_signed_displacement_bytes": -47136,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 39600,
+              "max_signed_displacement_bytes": -39600,
+              "min_signed_displacement_bytes": -39600,
+              "samples": 1
+            },
+            "service.serve": {
+              "max_observed_frame_address_displacement_bytes": 8976,
+              "max_signed_displacement_bytes": -8976,
+              "min_signed_displacement_bytes": -8976,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 122608,
+              "max_signed_displacement_bytes": -82944,
+              "min_signed_displacement_bytes": -122608,
+              "samples": 38
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "lsp/native-scalar-loop",
+          "max_observed_frame_address_displacement_bytes": 167344,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 167344,
+              "max_signed_displacement_bytes": -146256,
+              "min_signed_displacement_bytes": -167344,
+              "samples": 469
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 55104,
+              "max_signed_displacement_bytes": -55104,
+              "min_signed_displacement_bytes": -55104,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 108928,
+              "max_signed_displacement_bytes": -68736,
+              "min_signed_displacement_bytes": -108928,
+              "samples": 2
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 87888,
+              "max_signed_displacement_bytes": -87888,
+              "min_signed_displacement_bytes": -87888,
+              "samples": 3
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 107728,
+              "max_signed_displacement_bytes": -95808,
+              "min_signed_displacement_bytes": -107728,
+              "samples": 21
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 62080,
+              "max_signed_displacement_bytes": -62080,
+              "min_signed_displacement_bytes": -62080,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 53056,
+              "max_signed_displacement_bytes": -53056,
+              "min_signed_displacement_bytes": -53056,
+              "samples": 1
+            },
+            "service.lsp": {
+              "max_observed_frame_address_displacement_bytes": 32944,
+              "max_signed_displacement_bytes": -32944,
+              "min_signed_displacement_bytes": -32944,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 147184,
+              "max_signed_displacement_bytes": -95200,
+              "min_signed_displacement_bytes": -147184,
+              "samples": 46
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "mcp/native-scalar-loop",
+          "max_observed_frame_address_displacement_bytes": 134096,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 134096,
+              "max_signed_displacement_bytes": -113008,
+              "min_signed_displacement_bytes": -134096,
+              "samples": 469
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 45216,
+              "max_signed_displacement_bytes": -45216,
+              "min_signed_displacement_bytes": -45216,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 99040,
+              "max_signed_displacement_bytes": -58848,
+              "min_signed_displacement_bytes": -99040,
+              "samples": 2
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 78000,
+              "max_signed_displacement_bytes": -78000,
+              "min_signed_displacement_bytes": -78000,
+              "samples": 3
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 85552,
+              "max_signed_displacement_bytes": -78448,
+              "min_signed_displacement_bytes": -85552,
+              "samples": 21
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 49504,
+              "max_signed_displacement_bytes": -49504,
+              "min_signed_displacement_bytes": -49504,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 41968,
+              "max_signed_displacement_bytes": -41968,
+              "min_signed_displacement_bytes": -41968,
+              "samples": 1
+            },
+            "service.mcp": {
+              "max_observed_frame_address_displacement_bytes": 9072,
+              "max_signed_displacement_bytes": -9072,
+              "min_signed_displacement_bytes": -9072,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 125008,
+              "max_signed_displacement_bytes": -85312,
+              "min_signed_displacement_bytes": -125008,
+              "samples": 46
+            }
+          }
+        },
+        {
+          "arch": "x86_64",
+          "debug_assertions": true,
+          "label": "serve/native-scalar-loop",
+          "max_observed_frame_address_displacement_bytes": 131712,
+          "os": "windows",
+          "sites": {
+            "calibration.baseline": {
+              "max_observed_frame_address_displacement_bytes": 368,
+              "max_signed_displacement_bytes": -368,
+              "min_signed_displacement_bytes": -368,
+              "samples": 1
+            },
+            "calibration.nested": {
+              "max_observed_frame_address_displacement_bytes": 672,
+              "max_signed_displacement_bytes": -672,
+              "min_signed_displacement_bytes": -672,
+              "samples": 1
+            },
+            "check.infer": {
+              "max_observed_frame_address_displacement_bytes": 131712,
+              "max_signed_displacement_bytes": -110624,
+              "min_signed_displacement_bytes": -131712,
+              "samples": 469
+            },
+            "fmt.build": {
+              "max_observed_frame_address_displacement_bytes": 42848,
+              "max_signed_displacement_bytes": -42848,
+              "min_signed_displacement_bytes": -42848,
+              "samples": 1
+            },
+            "fmt.render": {
+              "max_observed_frame_address_displacement_bytes": 96672,
+              "max_signed_displacement_bytes": -56480,
+              "min_signed_displacement_bytes": -96672,
+              "samples": 2
+            },
+            "fmt.walk": {
+              "max_observed_frame_address_displacement_bytes": 75632,
+              "max_signed_displacement_bytes": -75632,
+              "min_signed_displacement_bytes": -75632,
+              "samples": 3
+            },
+            "lower.walk": {
+              "max_observed_frame_address_displacement_bytes": 83152,
+              "max_signed_displacement_bytes": -76048,
+              "min_signed_displacement_bytes": -83152,
+              "samples": 21
+            },
+            "query.edit": {
+              "max_observed_frame_address_displacement_bytes": 47136,
+              "max_signed_displacement_bytes": -47136,
+              "min_signed_displacement_bytes": -47136,
+              "samples": 1
+            },
+            "query.hover": {
+              "max_observed_frame_address_displacement_bytes": 39600,
+              "max_signed_displacement_bytes": -39600,
+              "min_signed_displacement_bytes": -39600,
+              "samples": 1
+            },
+            "service.serve": {
+              "max_observed_frame_address_displacement_bytes": 8976,
+              "max_signed_displacement_bytes": -8976,
+              "min_signed_displacement_bytes": -8976,
+              "samples": 1
+            },
+            "syntax.parse": {
+              "max_observed_frame_address_displacement_bytes": 122608,
+              "max_signed_displacement_bytes": -82944,
+              "min_signed_displacement_bytes": -122608,
+              "samples": 46
+            }
+          }
+        }
+      ],
+      "thread_kind": "default_spawned"
+    }
+  ],
+  "rust_min_stack_present": false,
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: x86_64-pc-windows-gnu\nrelease: 1.97.1\nLLVM version: 22.1.6",
+  "schema_version": 1,
+  "provenance": {
+    "status": "stable",
+    "source_manifest": "wzi-dev-sources.json",
+    "sources_before_build_sha256": "2f99ca8cbed2bff15cbea39aca14fb61bb0f0d5d9557b171dc674f10fad1fd21",
+    "sources_after_build_sha256": "2f99ca8cbed2bff15cbea39aca14fb61bb0f0d5d9557b171dc674f10fad1fd21",
+    "sources_after_execution_sha256": "2f99ca8cbed2bff15cbea39aca14fb61bb0f0d5d9557b171dc674f10fad1fd21",
+    "binary_path": "C:\\Users\\isaac\\AppData\\Local\\Temp\\wzwt-target\\debug\\examples\\stack_profile.exe",
+    "binary_before_execution_sha256": "dd3b270ff7da8ab5ff2cb4d090e0005f7b859eabf215b74e9607cfe3ec62aa98",
+    "binary_after_execution_sha256": "dd3b270ff7da8ab5ff2cb4d090e0005f7b859eabf215b74e9607cfe3ec62aa98",
+    "working_tree_dirty": false
+  }
+}

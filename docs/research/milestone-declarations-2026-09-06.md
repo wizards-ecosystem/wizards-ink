@@ -12,7 +12,7 @@ remain law over both.
 
 | Binding | Value |
 | --- | --- |
-| Source revision | The commit that carries this record. A gate cannot name the commit it is part of, so that revision's own gate run is retained by the commit that follows it, in `artifacts/` beside this file, and the base revision `d013356` and the acceptance-test revision `4ca7d58` were gated first, as recorded under [the gate](#the-gate). |
+| Source revision | `57a1d77`, the commit that carries this record. A gate cannot name the commit it is part of, so that revision's own gate run is retained by the commit that follows it, in `artifacts/` beside this file, and the base revision `d013356` and the acceptance-test revision `4ca7d58` were gated first, as recorded under [the gate](#the-gate). |
 | Required tests | The M0 gate as the roadmap states it: `cargo fmt --all -- --check`, Clippy with warnings denied, the acceptance corpus, the site checks, and the program tests in `crates/wizc/tests/program.rs`, `records.rs` and `thesis.rs`; and, because hosted CI does not run, a local runner that executes every `ci.yml` job a Windows GNU host can execute. |
 | Compatibility promise | None. The tree is in greenfield incubation under [ADR-0126](../decisions/0126-stability-is-earned-in-stages.md); no baseline exists and nothing before Gate 1 owes anyone a migration. |
 | Artifacts | None. There is no toolchain release, deployed site or published crate. |
@@ -114,9 +114,14 @@ the declaration revision's retained run and is not archived separately.
 
 ### Declaration revision
 
-The commit that carries this record is gated by the same runner on Windows GNU, and by the
-Linux clone including the stack-profile runner; both are retained by the following
-commit under `artifacts/`, which also adds the links here.
+The commit that carries this record is `57a1d77`. Its gate is retained in
+[`artifacts/milestone-gate-57a1d77/`](artifacts/milestone-gate-57a1d77/README.md), added
+by the commit that follows it, with every log, its digest, and the runner itself.
+
+| Run | Result |
+| --- | --- |
+| Windows GNU, the CI-equivalent runner, 26 checks in a clean detached worktree ([gate.json](artifacts/milestone-gate-57a1d77/windows/gate.json)) | Every check passed. `cargo test --locked --no-fail-fast`: 1,960 passed, 0 failed, 3 ignored across 75 result groups; `scripts/stack_profile.py` completed in 222 seconds with its output retained |
+| Linux, WSL2 Ubuntu clone on the same machine, kernel 6.18.33.2-microsoft-standard-WSL2, rustc 1.97.1 ([linux.json](artifacts/milestone-gate-57a1d77/linux/linux.json)) | Format and Clippy clean; `cargo test --locked --no-fail-fast`: 1,978 passed, 0 failed, 3 ignored; `scripts/stack_profile.py` completed with its output retained |
 
 ## Limitations
 

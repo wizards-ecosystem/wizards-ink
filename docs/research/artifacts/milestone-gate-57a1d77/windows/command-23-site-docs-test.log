@@ -1,0 +1,218 @@
+[WARN] Unsupported engine: wanted: {"node":">=22.20.0"} (current: {"node":"v22.13.1","pnpm":"11.25.0"})
+✓ Lockfile passes supply-chain policies (verified 1d ago)
+Lockfile is up to date, resolution step is skipped
+Already up to date
+
+Done in 928ms using pnpm v11.25.0
+[WARN] Unsupported engine: wanted: {"node":">=22.20.0"} (current: {"node":"v22.13.1","pnpm":"11.25.0"})
+$ node --test scripts/agent-skill.test.mjs scripts/machine-docs.test.mjs scripts/probe-deployment.test.mjs scripts/stage-docs.test.mjs scripts/site.test.mjs
+TAP version 13
+# Subtest: the portable skill has valid identity and no missing local references
+ok 1 - the portable skill has valid identity and no missing local references
+  ---
+  duration_ms: 7.6758
+  ...
+# Subtest: the generated language reference has no drift
+ok 2 - the generated language reference has no drift
+  ---
+  duration_ms: 4.6426
+  ...
+# Subtest: the skill installs cleanly in Codex and Claude project layouts
+ok 3 - the skill installs cleanly in Codex and Claude project layouts
+  ---
+  duration_ms: 1161.786
+  ...
+# Subtest: public documentation identity fails closed on placeholders
+ok 4 - public documentation identity fails closed on placeholders
+  ---
+  duration_ms: 0.995
+  ...
+# Subtest: release identities share the complete SemVer contract
+ok 5 - release identities share the complete SemVer contract
+  ---
+  duration_ms: 1.2867
+  ...
+# Subtest: a release snapshot records deterministic file hashes
+ok 6 - a release snapshot records deterministic file hashes
+  ---
+  duration_ms: 19.9058
+  ...
+# Subtest: an existing version with different bytes is never overwritten
+ok 7 - an existing version with different bytes is never overwritten
+  ---
+  duration_ms: 48.3243
+  ...
+# Subtest: snapshot records and payload maps require canonical identities
+ok 8 - snapshot records and payload maps require canonical identities
+  ---
+  duration_ms: 1.8649
+  ...
+# Subtest: retention verifies all old-version bytes before adding the snapshot
+ok 9 - retention verifies all old-version bytes before adding the snapshot
+  ---
+  duration_ms: 68.7061
+  ...
+# Subtest: each retained version survives a later download failure and retry
+ok 10 - each retained version survives a later download failure and retry
+  ---
+  duration_ms: 75.4671
+  ...
+# Subtest: an index write failure retries only an exact complete snapshot
+ok 11 - an index write failure retries only an exact complete snapshot
+  ---
+  duration_ms: 67.1991
+  ...
+# Subtest: an unindexed version cannot alias a different directory spelling
+ok 12 - an unindexed version cannot alias a different directory spelling
+  ---
+  duration_ms: 18.1204
+  ...
+# Subtest: protected noindex and public deployments bind the requested release and every snapshot payload
+ok 13 - protected noindex and public deployments bind the requested release and every snapshot payload
+  ---
+  duration_ms: 67.0347
+  ...
+# Subtest: the public artifact also passes through the protected pre-promotion check
+ok 14 - the public artifact also passes through the protected pre-promotion check
+  ---
+  duration_ms: 21.561
+  ...
+# Subtest: missing release inputs and stale local identity fail before any request in both profiles
+ok 15 - missing release inputs and stale local identity fail before any request in both profiles
+  ---
+  duration_ms: 35.7225
+  ...
+# Subtest: a changed local snapshot payload is refused before any request
+ok 16 - a changed local snapshot payload is refused before any request
+  ---
+  duration_ms: 16.8633
+  ...
+# Subtest: both profiles reject stale source, wrong version, and wrong language in the deployed manifest
+ok 17 - both profiles reject stale source, wrong version, and wrong language in the deployed manifest
+  ---
+  duration_ms: 68.5775
+  ...
+# Subtest: both profiles reject an incomplete index, including a missing historical entry
+ok 18 - both profiles reject an incomplete index, including a missing historical entry
+  ---
+  duration_ms: 66.4686
+  ...
+# Subtest: both profiles reject changed payloads and a self-consistent replacement manifest
+ok 19 - both profiles reject changed payloads and a self-consistent replacement manifest
+  ---
+  duration_ms: 49.6425
+  ...
+# Subtest: missing deployed snapshot files do not pass as available routes
+ok 20 - missing deployed snapshot files do not pass as available routes
+  ---
+  duration_ms: 12.0881
+  ...
+# Subtest: current assets must match the artifact and its requested indexing profile
+ok 21 - current assets must match the artifact and its requested indexing profile
+  ---
+  duration_ms: 56.1354
+  ...
+# Subtest: Access requires secrets, anonymous denial, and successful credentialed content
+ok 22 - Access requires secrets, anonymous denial, and successful credentialed content
+  ---
+  duration_ms: 45.3619
+  ...
+# Subtest: credentialed content requests reject redirects and propagate request failures
+ok 23 - credentialed content requests reject redirects and propagate request failures
+  ---
+  duration_ms: 19.9464
+  ...
+# Subtest: HTTP and HTTPS canonical redirects preserve the query and receive no credentials
+ok 24 - HTTP and HTTPS canonical redirects preserve the query and receive no credentials
+  ---
+  duration_ms: 37.0306
+  ...
+# Subtest: every displayed example has canonical source and verified artifacts
+ok 25 - every displayed example has canonical source and verified artifacts
+  ---
+  duration_ms: 8.1763
+  ...
+# Subtest: BASE_PATH must be a URL path
+ok 26 - BASE_PATH must be a URL path
+  ---
+  duration_ms: 0.4276
+  ...
+# Subtest: publication switches indexing and the preview-card format
+ok 27 - publication switches indexing and the preview-card format
+  ---
+  duration_ms: 0.1278
+  ...
+# Subtest: canonical watch inputs include every mapped source family
+ok 28 - canonical watch inputs include every mapped source family
+  ---
+  duration_ms: 0.1336
+  ...
+# Subtest: published copy does not use em dashes
+ok 29 - published copy does not use em dashes
+  ---
+  duration_ms: 131.8209
+  ...
+# Subtest: the wzi grammar emits scopes for representative current syntax
+ok 30 - the wzi grammar emits scopes for representative current syntax
+  ---
+  duration_ms: 71.5197
+  ...
+# Subtest: the route manifest covers every audited Markdown source
+ok 31 - the route manifest covers every audited Markdown source
+  ---
+  duration_ms: 301.5649
+  ...
+# Subtest: duplicate sources and routes fail closed
+ok 32 - duplicate sources and routes fail closed
+  ---
+  duration_ms: 0.3563
+  ...
+# Subtest: Markdown links are parsed, rewritten, and keep anchors
+ok 33 - Markdown links are parsed, rewritten, and keep anchors
+  ---
+  duration_ms: 9.9652
+  ...
+# Subtest: machine transformation keeps the title and targets Markdown twins
+ok 34 - machine transformation keeps the title and targets Markdown twins
+  ---
+  duration_ms: 2.3565
+  ...
+# Subtest: staging output has stable bytes for identical input
+ok 35 - staging output has stable bytes for identical input
+  ---
+  duration_ms: 2.4502
+  ...
+# Subtest: embedded document titles cannot create a second page H1
+ok 36 - embedded document titles cannot create a second page H1
+  ---
+  duration_ms: 1.2941
+  ...
+# Subtest: a repository directory without a README becomes a GitHub tree link
+ok 37 - a repository directory without a README becomes a GitHub tree link
+  ---
+  duration_ms: 1.6105
+  ...
+# Subtest: raw evidence Markdown keeps its repository link and bytes
+ok 38 - raw evidence Markdown keeps its repository link and bytes
+  ---
+  duration_ms: 41.0371
+  ...
+# Subtest: encoded Windows traversal cannot escape the repository
+ok 39 - encoded Windows traversal cannot escape the repository
+  ---
+  duration_ms: 1.7663
+  ...
+# Subtest: reviewed aliases preserve stale canonical inbound anchors
+ok 40 - reviewed aliases preserve stale canonical inbound anchors
+  ---
+  duration_ms: 1.1199
+  ...
+1..40
+# tests 40
+# suites 0
+# pass 40
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1285.0256
