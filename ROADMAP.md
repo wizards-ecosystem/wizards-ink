@@ -508,12 +508,11 @@ tells a replayable draw from a secret; it lands before `net` does, because the f
 network service will need a session token and must not reach for the replayable name
 ([prelude inventory](docs/spec/prelude-inventory.md)).
 
-**Named downstream consumers:** [Courier](courier_needs.md) and
-[Conclave](conclave_needs.md) supply requirements and future test opportunities for
-the existing G-110 backend and package/interop crucibles. Their
+**Named downstream consumers:** Courier and Conclave supply requirements and future
+test opportunities for the existing G-110 backend and package/interop crucibles. Their
 [Foundation acceptance mapping](docs/research/consumer-foundation-handoff-2026-09-05.md)
-groups shared requirements under existing rows and preserves the trusted-core and
-ordinary-library split. Ink owns bounded standalone language fixtures; the owner
+groups shared requirements under existing rows, indexes every WC and WZ identifier, and
+preserves the trusted-core and ordinary-library split. Ink owns bounded standalone language fixtures; the owner
 will write the applications. No external corpus-green result, project delivery or
 notification is an Ink prerequisite or assignment. M1 and the G-072 entry still
 precede host implementation; consumer qualification, baseline and public gates stay

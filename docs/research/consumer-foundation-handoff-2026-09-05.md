@@ -1,10 +1,13 @@
 # Courier and Conclave Foundation acceptance mapping
 
-This maps the owner-supplied [Courier handoff](../../courier_needs.md) and
-[Conclave handoff](../../conclave_needs.md) into existing [roadmap](../../ROADMAP.md)
-owners. It records consumer requirements and planned acceptance, not implemented
-capabilities or an opened consumer/language gate. The original handoffs retain their
-own wording and identifiers; neither is a second Ink roadmap or a language decision.
+This maps the owner-supplied Courier and Conclave handoffs into existing
+[roadmap](../../ROADMAP.md) owners. It records consumer requirements and planned
+acceptance, not implemented capabilities or an opened consumer/language gate. The
+handoff texts were staged in this repository while the mapping was written and were
+removed once it was complete; `wizards-courier/docs/wizzy-handoff.md` and
+`wizards-conclave/docs/wizzy-handoff.md` remain their owning registers, and this
+document is Ink's whole record of what they ask for. Neither is a second Ink roadmap
+or a language decision.
 The owner will write Courier and Conclave. Ink owns its language/runtime/library
 work and bounded standalone language fixtures; this mapping assigns it no work in
 either project, dependent-project delivery schedule, notification duty or consumer
@@ -55,6 +58,61 @@ identifiers name shared cross-feature requirements. Consumer priorities stay
 in their own registers: Courier GATE/P0/P1/P2 and Conclave GATE/P0/P1 are not Ink
 milestones and are not interchangeable.
 
+## Requirement index
+
+The identifiers the table groups, so a later receipt or roadmap note can name one
+without reopening a consumer register. Priorities are the consumers' own: Courier
+`GATE` blocks its first running instance, `P0` a corpus-green claim on Linux and
+Windows, `P1` a studio switching over; Conclave `GATE` is a language-readiness
+prerequisite, `P0` a privilege or data-integrity boundary, `P1` correctness, liveness
+or deterministic cleanup. They order those projects, not Ink milestones, and a lower
+priority never licenses omitting a dependency of an implemented consumer.
+
+| ID | Priority | Required capability |
+| --- | --- | --- |
+| WC-001 | GATE | Spawn with argv never re-joined, required cwd, replaced environment, separately drainable stdout and stderr, exit as a sum of normal exit, signal death and failure to start |
+| WC-002 | GATE | Children bound to the structured-concurrency scope that started them; terminate then kill, with a signal before the kill |
+| WC-003 | GATE | Loopback TCP listener on an ephemeral port whose number is learned back, with concurrent per-connection read and write and leak-free close |
+| WC-004 | GATE | JSON encode and decode including a line-delimited streaming form; malformed input refused; re-encoding stable |
+| WC-005 | GATE | Atomic file replacement and an advisory exclusive lock proving a single writer |
+| WC-006 | GATE | Append a complete line and flush it to stable storage, with the flush's failure reported |
+| WC-007 | GATE | A monotonic clock, a UTC wall clock formatted RFC 3339 with milliseconds, and a timeout on a task or channel receive |
+| WC-008 | GATE | Canonicalization resolving symlinks, a path's type without following its final component, and a containment predicate over both |
+| WC-009 | GATE | Platform-qualified process identity (pid plus start time), an is-alive check, and kill-by-identity that never kills a reused pid |
+| WC-010 | P0 | Kill-on-parent-death for spawned children: Job Object with kill-on-close on Windows, new session plus parent-death signal on Linux |
+| WC-011 | GATE | HMAC-SHA256 over `Bytes`, constant-time comparison, and cryptographically secure random bytes |
+| WC-012 | P0 | Create a file readable and writable by the owner only on both platforms, and report when that cannot be guaranteed |
+| WC-013 | P1 | List a directory; read a file's size and modification time |
+| WC-014 | P0 | Incremental read of a child's stdout and stderr as lines while it runs |
+| WC-015 | P2 | `Bytes` as a value type |
+| WC-016 | P2 | A decision on where OS privilege primitives live: Landlock, AppContainer |
+| WC-017 | P1 | Running a Wizzy program without the Rust toolchain present |
+| WZ-001 | GATE | Exact, explicit OS process launch with separate pipes and typed status |
+| WZ-002 | GATE | Child and descendant lifetime bound to structured ownership |
+| WZ-003 | GATE | Owned local listener and connection byte I/O |
+| WZ-004 | GATE | Bounded HTTP request/response library in ordinary Wizzy |
+| WZ-005 | GATE | JSON and bounded incremental NDJSON framing |
+| WZ-006 | GATE | Cryptographic byte digest, SHA-256 class |
+| WZ-007 | P1 | Dates, durations, parsing, formatting and arithmetic |
+| WZ-008 | P0 | Atomic replace, writer lock, file and directory durability barriers |
+| WZ-009 | P1 | OS interrupt and terminate observation |
+| WZ-010 | GATE, closed by the consumer | Accepted placement of privilege mechanisms; a decision only, not a platform implementation or a security qualification |
+| WZ-011 | GATE | An obtainable runnable language package without a compiler toolchain; first subject Windows |
+| WZ-012 | P1 | Live incremental child-output reads |
+| WZ-013 | P1 | Cross-instance observation of qualified process identity |
+| WZ-014 | P0 | Link-aware path resolution, final-component type and containment mechanisms |
+| WZ-015 | P0 | Append-only byte writes, partial-write reporting and synchronization |
+| WZ-016 | P0 | File and tree removal with explicit failure |
+| WZ-017 | P1 | Idempotent directory creation with parents |
+| WZ-018 | P0 | Metadata and object identity from opened handles |
+| WZ-019 | P1 | Executed-program build identity |
+| WZ-020 | P0 | Secure entropy, fixed-time verification, private secret resources and peer-bound channels |
+
+Courier needs neither `std.http` nor a native C-ABI store for its first wire and log
+design, and neither consumer needs multicore, actors or `Shared<T>` before these
+primitives exist. Neither omission narrows M2's independent package, interop, native
+and component gates.
+
 ## Reconciliation of stale or overly broad handoff claims
 
 - Courier's statement that JSON has no roadmap row is too broad.
@@ -97,6 +155,24 @@ filesystem, environment or wall-clock APIs. M3 declaration, M4's eventual fixed
 point and M5's public gate remain distinct; this mapping schedules no self-hosting
 implementation or public action.
 
+What each owner gains from the pressure, and the design mistake the consumer would
+otherwise make plausible:
+
+| Existing Ink work | Pressure it should exercise | Avoided mistake |
+| --- | --- | --- |
+| M0 law reconciliation | One consistent account of effects, resources, cleanup and failure | Starting host APIs against contradictory laws |
+| G-047 stored-function effect rows | HTTP handlers, callback-bearing host APIs, service routing | Losing authority information when a callable is stored |
+| G-048, G-049 numerics and `Bytes` | All binary I/O, framing, digest and secret interfaces | Treating text or integer lists as the permanent byte representation |
+| G-051, G-092 Transfer and cancellation-atomic ownership | Pipes, sockets, files, accepted connections and authority handoff | Duplicated or lost handles during cancellation races |
+| G-091 failure-domain table | Launch failure, process death, panic, cancellation and cleanup | One subsystem inventing an incompatible failure model |
+| G-072 threat model | Child restriction, roots, revocation, secret channels, native authority | Attenuation implemented before the analysis it depends on |
+| G-070 capability-taking primitives | File, process, network, time and random operations with explicit authority | Root effect permission mistaken for scoped object authority |
+| G-073, G-076 package graph and provenance | Pinned standalone distribution and exact build inputs | A package name or ambient checkout treated as source identity |
+| G-077 to G-079 foreign boundaries | Any platform or native dependency actually selected | Hiding trusted or opaque native assumptions behind a language API |
+| G-081 host and data semantics | Paths, case, links, clocks, signals, process lifecycle, encoding, hashing | Platform differences erased into generic success |
+| G-082 target driver and dependency budgets | The process, file and socket host seam and the packaged runtime | Duplicating drivers or importing host-tooling assumptions into every runtime |
+| G-090 supervision | Structured reporting and isolation of service and child failures | Treating a panic as an ordinary recoverable refusal |
+
 Before a host slice ships, accepted API examples and the owning spec/design must
 settle resource ownership, suspension/wakeup, cancellation, short I/O and cleanup
 failure; file/directory durability and fault scope; process/descendant identity and
@@ -124,7 +200,9 @@ standalone language fixtures; neither complete external corpus nor a running Cou
 or Conclave becomes an Ink gate prerequisite. The existing four Ink crucibles retain
 their own acceptance. Consumer corpora remain in their source repositories; this
 mapping does not fetch dependencies through sibling paths or copy application logic
-into Ink. The detailed handoffs retain their source locations and proof boundaries.
+into Ink. The consumer registers named above retain their own wording, priorities and
+proof boundaries; where this mapping and a register disagree, the register governs its
+own project and this document governs the Ink reading of it.
 
 Any later owner-supplied consumer receipt names original WC/WZ IDs, accepted contract, one reachable Ink
 revision and actual artifacts, backends/target tuple, exact commands, consumed

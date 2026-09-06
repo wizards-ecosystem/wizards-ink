@@ -121,14 +121,6 @@ const excludedExact = new Map([
     "git-excluded local working note shared across ecosystem checkouts",
   ],
   [
-    "courier_needs.md",
-    "downstream requirements remain repository evidence; the research mapping owns site context",
-  ],
-  [
-    "conclave_needs.md",
-    "downstream requirements remain repository evidence; the research mapping owns site context",
-  ],
-  [
     "README.md",
     "repository landing copy is linked as evidence but is not the site status source",
   ],
