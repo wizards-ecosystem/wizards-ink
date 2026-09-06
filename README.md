@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/brand/ink-header.png" alt="The Wizard's Ink, home of Wizzy" width="100%">
+</p>
+
 # Wizzy
 
 <!-- thesis:start -->

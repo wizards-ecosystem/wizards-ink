@@ -20,7 +20,7 @@ const structuredData = {
   "@context": "https://schema.org",
   "@type": "SoftwareSourceCode",
   name: "Wizzy",
-  alternateName: "Wizards Ink",
+  alternateName: "The Wizard's Ink",
   description:
     "An experimental, pre-0.1, source-only language that moves safety, ownership, concurrency, and authority reasoning into the compiler.",
   ...(canonical ? { url: canonical } : {}),
@@ -41,7 +41,12 @@ const structuredData = {
   <section class="hero" aria-labelledby="hero-title">
     <div class="shell hero-grid">
       <div>
-        <p class="eyebrow">Wizzy · Wizards Ink</p>
+        <img
+          class="hero-brand"
+          src={sitePath("brand/ink-lockup.png")}
+          alt="The Wizard's Ink"
+        />
+        <p class="eyebrow">Wizzy · The Wizard's Ink</p>
         <h1 id="hero-title">
           More leverage, <span>less source-level bookkeeping.</span>
         </h1>

@@ -18,7 +18,7 @@ export const socialImageWidth = 1200;
 export const socialImageHeight = 630;
 
 // `--wiz-paper` in src/styles/tokens.css, for the browser chrome.
-export const themeColor = { light: "#fffaf0", dark: "#100d15" };
+export const themeColor = { light: "#f7f6f2", dark: "#232522" };
 
 export function sitePublic(env = process.env) {
   const value = env.SITE_PUBLIC ?? "";

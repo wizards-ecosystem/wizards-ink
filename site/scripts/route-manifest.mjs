@@ -111,6 +111,10 @@ const excludedExact = new Map([
   ["AGENTS.md", "contributor operating instructions, not reader documentation"],
   ["CLAUDE.md", "tool-specific contributor instructions"],
   [
+    "ecosystem_todo.md",
+    "git-excluded local working note shared across ecosystem checkouts",
+  ],
+  [
     "courier_needs.md",
     "downstream requirements remain repository evidence; the research mapping owns site context",
   ],

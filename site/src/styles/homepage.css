@@ -19,6 +19,7 @@ body {
 h1,
 h2,
 h3 {
+  font-family: var(--wiz-display);
   text-wrap: balance;
 }
 
@@ -90,15 +91,16 @@ select:focus-visible {
   gap: 0.5rem;
   color: var(--wiz-ink);
   font-size: 1.15rem;
-  font-weight: 820;
+  font-family: var(--wiz-display);
+  font-weight: 650;
   letter-spacing: -0.03em;
   text-decoration: none;
 }
 
 .wordmark-mark {
-  width: 1.15rem;
-  height: 1.15rem;
-  color: var(--wiz-violet);
+  width: 1.8rem;
+  height: 1.8rem;
+  border-radius: 0.3rem;
 }
 
 .primary-nav {
@@ -157,13 +159,22 @@ select:focus-visible {
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(var(--wiz-border) 1px, transparent 1px),
-    linear-gradient(90deg, var(--wiz-border) 1px, transparent 1px);
-  background-size: 3.5rem 3.5rem;
+    radial-gradient(circle at 18% 28%, var(--wiz-accent-soft), transparent 34%),
+    radial-gradient(circle at 76% 64%, var(--wiz-focus-soft), transparent 30%);
   content: "";
-  opacity: 0.17;
+  opacity: 0.5;
   mask-image: linear-gradient(to bottom, black, transparent 82%);
   pointer-events: none;
+}
+
+.hero-brand {
+  display: block;
+  width: min(100%, 30rem);
+  margin: -1.2rem 0 1rem;
+  border: 1px solid var(--wiz-border);
+  border-radius: var(--wiz-radius);
+  background: #f7f6f2;
+  padding: 0.6rem 1rem;
 }
 
 .hero-grid {
@@ -188,9 +199,10 @@ select:focus-visible {
 .hero h1 {
   max-width: 13ch;
   margin: 0;
-  font-size: clamp(3rem, 7.4vw, 6.5rem);
-  line-height: 0.96;
-  letter-spacing: -0.065em;
+  font-size: clamp(3rem, 7vw, 6.2rem);
+  font-weight: 540;
+  line-height: 0.98;
+  letter-spacing: -0.045em;
 }
 
 .hero h1 span {
@@ -492,6 +504,10 @@ select:focus-visible {
 
   .hero {
     padding-top: 3.5rem;
+  }
+
+  .hero-brand {
+    margin-top: -0.75rem;
   }
 
   .hero-grid,

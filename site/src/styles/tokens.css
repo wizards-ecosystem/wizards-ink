@@ -1,68 +1,98 @@
+@font-face {
+  font-family: "Newsreader";
+  src: url("/brand/newsreader-normal.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Newsreader";
+  src: url("/brand/newsreader-italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 200 800;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Instrument Sans";
+  src: url("/brand/instrument-sans.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light;
-  --wiz-ink: #211a27;
-  --wiz-ink-muted: #665d6d;
-  --wiz-paper: #fffaf0;
-  --wiz-paper-raised: #fffdf8;
-  --wiz-paper-soft: #f3ecde;
-  --wiz-violet: #5d32a8;
-  --wiz-violet-deep: #32185f;
-  --wiz-violet-soft: #e9ddff;
-  --wiz-gold: #a15400;
-  --wiz-gold-soft: #f8dfae;
-  --wiz-verified: #116b62;
-  --wiz-verified-soft: #cde9e2;
-  --wiz-danger: #ac2d43;
-  --wiz-border: #d8cfbd;
-  --wiz-shadow: 0 16px 50px rgb(50 24 95 / 0.1);
-  --wiz-radius-sm: 0.4rem;
-  --wiz-radius: 0.75rem;
-  --wiz-radius-lg: 1.15rem;
-  --wiz-font:
-    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-    "Helvetica Neue", Arial, sans-serif;
+  --wiz-ink: #272522;
+  --wiz-ink-muted: #625f59;
+  --wiz-paper: #f7f6f2;
+  --wiz-paper-raised: #ffffff;
+  --wiz-paper-soft: #ece8df;
+  --wiz-accent: #7a303b;
+  --wiz-accent-strong: #61242e;
+  --wiz-accent-soft: #f0dadd;
+  --wiz-focus: #285e63;
+  --wiz-focus-soft: #d9e9e8;
+  --wiz-verified: #35633b;
+  --wiz-verified-soft: #dcebdc;
+  --wiz-danger: #8d2f3e;
+  --wiz-border: #d8d3c9;
+  --wiz-shadow: 0 16px 50px rgb(39 37 34 / 0.1);
+  --wiz-radius-sm: 0.35rem;
+  --wiz-radius: 0.7rem;
+  --wiz-radius-lg: 1rem;
+  --wiz-font: "Instrument Sans", system-ui, sans-serif;
+  --wiz-display: "Newsreader", Georgia, serif;
   --wiz-mono:
     "Cascadia Code", "IBM Plex Mono", "JetBrains Mono", ui-monospace,
     SFMono-Regular, Consolas, monospace;
   --wiz-tap: 2.75rem;
+
+  /* Compatibility aliases while the site moves from palette names to roles. */
+  --wiz-violet: var(--wiz-accent);
+  --wiz-violet-deep: var(--wiz-accent-strong);
+  --wiz-violet-soft: var(--wiz-accent-soft);
+  --wiz-gold: var(--wiz-focus);
+  --wiz-gold-soft: var(--wiz-focus-soft);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --wiz-ink: #f3eee7;
-  --wiz-ink-muted: #bdb3c7;
-  --wiz-paper: #100d15;
-  --wiz-paper-raised: #18131f;
-  --wiz-paper-soft: #241d2b;
-  --wiz-violet: #b58ae9;
-  --wiz-violet-deep: #ddc8ff;
-  --wiz-violet-soft: #332249;
-  --wiz-gold: #f2b85e;
-  --wiz-gold-soft: #3f2e18;
-  --wiz-verified: #75c8ba;
-  --wiz-verified-soft: #163f3b;
-  --wiz-danger: #ff8195;
-  --wiz-border: #3d3446;
+  --wiz-ink: #f7f6f2;
+  --wiz-ink-muted: #c9c4ba;
+  --wiz-paper: #232522;
+  --wiz-paper-raised: #2d302c;
+  --wiz-paper-soft: #383b36;
+  --wiz-accent: #e2a3ac;
+  --wiz-accent-strong: #e2a3ac;
+  --wiz-accent-soft: #482f34;
+  --wiz-focus: #e3c477;
+  --wiz-focus-soft: #4b4027;
+  --wiz-verified: #afc9ae;
+  --wiz-verified-soft: #304332;
+  --wiz-danger: #e6a0aa;
+  --wiz-border: #4a4d47;
   --wiz-shadow: 0 20px 60px rgb(0 0 0 / 0.32);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --wiz-ink: #f3eee7;
-    --wiz-ink-muted: #bdb3c7;
-    --wiz-paper: #100d15;
-    --wiz-paper-raised: #18131f;
-    --wiz-paper-soft: #241d2b;
-    --wiz-violet: #b58ae9;
-    --wiz-violet-deep: #ddc8ff;
-    --wiz-violet-soft: #332249;
-    --wiz-gold: #f2b85e;
-    --wiz-gold-soft: #3f2e18;
-    --wiz-verified: #75c8ba;
-    --wiz-verified-soft: #163f3b;
-    --wiz-danger: #ff8195;
-    --wiz-border: #3d3446;
+    --wiz-ink: #f7f6f2;
+    --wiz-ink-muted: #c9c4ba;
+    --wiz-paper: #232522;
+    --wiz-paper-raised: #2d302c;
+    --wiz-paper-soft: #383b36;
+    --wiz-accent: #e2a3ac;
+    --wiz-accent-strong: #e2a3ac;
+    --wiz-accent-soft: #482f34;
+    --wiz-focus: #e3c477;
+    --wiz-focus-soft: #4b4027;
+    --wiz-verified: #afc9ae;
+    --wiz-verified-soft: #304332;
+    --wiz-danger: #e6a0aa;
+    --wiz-border: #4a4d47;
     --wiz-shadow: 0 20px 60px rgb(0 0 0 / 0.32);
   }
 }

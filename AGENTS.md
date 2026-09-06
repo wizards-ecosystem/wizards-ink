@@ -1,6 +1,6 @@
 # Wizzy: Working Standards
 
-Wizzy (Wizards Ink) is a new programming language. These standards apply to every
+Wizzy (The Wizard's Ink) is a new programming language. These standards apply to every
 contributor, human or AI. Design docs are law:
 
 - `docs/decisions/`: every design decision (ADRs). Never contradict one; supersede it

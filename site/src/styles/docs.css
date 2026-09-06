@@ -3,41 +3,41 @@
   --sl-font-mono: var(--wiz-mono);
   --sl-content-width: 46rem;
   --sl-text-5xl: clamp(2.15rem, 5vw, 3.45rem);
-  --sl-color-white: #fffdf8;
-  --sl-color-gray-1: #f3eee7;
-  --sl-color-gray-2: #d8cfe0;
-  --sl-color-gray-3: #a69bab;
-  --sl-color-gray-4: #877c8c;
-  --sl-color-gray-5: #342c3a;
-  --sl-color-gray-6: #201925;
-  --sl-color-black: #100d15;
-  --sl-color-accent-low: #2a1b3e;
-  --sl-color-accent: #bd94ef;
-  --sl-color-accent-high: #eadcff;
-  --sl-color-bg: #100d15;
-  --sl-color-bg-nav: rgb(16 13 21 / 0.96);
-  --sl-color-bg-sidebar: #15111b;
-  --sl-color-hairline-light: #3d3446;
-  --sl-color-hairline: #2d2634;
+  --sl-color-white: #f7f6f2;
+  --sl-color-gray-1: #f7f6f2;
+  --sl-color-gray-2: #c9c4ba;
+  --sl-color-gray-3: #aaa69d;
+  --sl-color-gray-4: #777a72;
+  --sl-color-gray-5: #383b36;
+  --sl-color-gray-6: #2d302c;
+  --sl-color-black: #232522;
+  --sl-color-accent-low: #482f34;
+  --sl-color-accent: #e2a3ac;
+  --sl-color-accent-high: #f4d8dd;
+  --sl-color-bg: #232522;
+  --sl-color-bg-nav: rgb(35 37 34 / 0.96);
+  --sl-color-bg-sidebar: #292b28;
+  --sl-color-hairline-light: #4a4d47;
+  --sl-color-hairline: #3d403a;
 }
 
 :root[data-theme="light"] {
-  --sl-color-white: #211a27;
-  --sl-color-gray-1: #342c3a;
-  --sl-color-gray-2: #5f5565;
-  --sl-color-gray-3: #746a77;
-  --sl-color-gray-4: #b1a795;
-  --sl-color-gray-5: #e5ddce;
-  --sl-color-gray-6: #f5eee2;
-  --sl-color-black: #fffdf8;
-  --sl-color-accent-low: #e9ddff;
-  --sl-color-accent: #5d32a8;
-  --sl-color-accent-high: #32185f;
-  --sl-color-bg: #fffaf0;
-  --sl-color-bg-nav: rgb(255 250 240 / 0.96);
-  --sl-color-bg-sidebar: #f8f1e5;
-  --sl-color-hairline-light: #d8cfbd;
-  --sl-color-hairline: #e6dece;
+  --sl-color-white: #272522;
+  --sl-color-gray-1: #272522;
+  --sl-color-gray-2: #514e49;
+  --sl-color-gray-3: #625f59;
+  --sl-color-gray-4: #aaa59b;
+  --sl-color-gray-5: #d8d3c9;
+  --sl-color-gray-6: #ece8df;
+  --sl-color-black: #ffffff;
+  --sl-color-accent-low: #f0dadd;
+  --sl-color-accent: #7a303b;
+  --sl-color-accent-high: #61242e;
+  --sl-color-bg: #f7f6f2;
+  --sl-color-bg-nav: rgb(247 246 242 / 0.96);
+  --sl-color-bg-sidebar: #f0ede6;
+  --sl-color-hairline-light: #d8d3c9;
+  --sl-color-hairline: #e4dfd6;
 }
 
 html {
@@ -63,8 +63,13 @@ header.header {
 }
 
 .site-title {
-  font-weight: 820;
+  font-family: var(--wiz-display);
+  font-weight: 650;
   letter-spacing: -0.035em;
+}
+
+.content-panel :is(h1, h2, h3) {
+  font-family: var(--wiz-display);
 }
 
 .site-title::after {
