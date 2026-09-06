@@ -100,7 +100,7 @@ fn lsp(source: &str) {
         input.extend(body);
     }
     let mut output = Vec::new();
-    crate::lsp::run(&mut Cursor::new(input), &mut output).expect("ordinary LSP calls");
+    crate::lsp::run(Cursor::new(input), &mut output).expect("ordinary LSP calls");
     let mut rest = output.as_slice();
     let mut responses = Vec::<Value>::new();
     while !rest.is_empty() {

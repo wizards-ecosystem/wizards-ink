@@ -44,10 +44,13 @@ Before opening a pull request, make sure the tree is clean:
 ```sh
 cargo fmt --all
 cargo clippy --all-targets --locked -- -D warnings
+cargo clippy --all-targets --features stack-profile --locked -- -D warnings
 cargo test --locked
 ```
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs those three, then runs
+The third line matters because `--all-targets` skips the example behind that feature,
+which is the G-020 measurement runner.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs those four, then runs
 the tests again on Linux, macOS, and Windows, because the two backends are gated to produce
 byte-identical output and diagnostics are rendered to a fixed width, and neither promise
 survives being checked on one platform. It also verifies the crates.io tarballs, the
