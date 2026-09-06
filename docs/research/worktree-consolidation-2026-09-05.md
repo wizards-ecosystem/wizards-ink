@@ -199,6 +199,5 @@ worktree folder and its local `codex/g027-runtime` branch were then removed with
 Preparation [PR 10](https://github.com/wizards-ecosystem/wizards-ink/pull/10) was
 recorded as merged by GitHub when `main` was pushed past its head at `03b06b6`. Git now
 registers only the `wizards-ink` main checkout, and the local branch list is only
-`main`. Remote branches were `main` and `prelaunch-foundation` at the time of writing;
-the retirement of `prelaunch-foundation` is an owner-side deletion once the merged
-PR's branch is no longer wanted. The repository remains private.
+`main`. The merged `prelaunch-foundation` remote branch was deleted later the same day,
+so remote branches are only `main`. The repository remains private.
