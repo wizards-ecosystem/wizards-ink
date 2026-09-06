@@ -1,0 +1,74 @@
+{
+    "commit":  "32557e8111abd330d3c11a41d8938bf9b07ad6ef",
+    "tree":  "dirty",
+    "rustc":  "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+    "os":  "Microsoft Windows NT 10.0.26200.0",
+    "processors":  24,
+    "recorded":  "2026-09-06T17:28:10Z",
+    "runs":  [
+                 {
+                     "cancellation":  {
+                                          "answer_after_cancel_ns":  186800,
+                                          "outcome":  "compiler-cancelled",
+                                          "ran_ns":  25580500,
+                                          "signalled":  true
+                                      },
+                     "cold_errors":  0,
+                     "cold_open_ns":  341891600,
+                     "fits_candidates":  20,
+                     "fits_ns":  336269700,
+                     "format_changed":  false,
+                     "format_ns":  42187100,
+                     "function_edit_checks":  1,
+                     "function_edit_ns":  130807800,
+                     "lines":  10093,
+                     "modules":  9,
+                     "rename_edits":  2,
+                     "rename_files":  1,
+                     "rename_ns":  357185200,
+                     "source_bytes":  152642,
+                     "target_lines":  10000,
+                     "type_at":  "Int",
+                     "type_at_ns":  24700,
+                     "warm_noop_checks":  0,
+                     "warm_noop_edit_ns":  253200,
+                     "wall_seconds":  1.6918385
+                 },
+                 {
+                     "cancellation":  {
+                                          "answer_after_cancel_ns":  338800,
+                                          "outcome":  "compiler-cancelled",
+                                          "ran_ns":  25215200,
+                                          "signalled":  true
+                                      },
+                     "cold_open":  {
+                                       "code":  "compiler-budget-exceeded",
+                                       "message":  "compiler operation exceeded its declared resource limits"
+                                   },
+                     "cold_open_ns":  3107404400,
+                     "lines":  100885,
+                     "modules":  81,
+                     "source_bytes":  1527832,
+                     "target_lines":  100000,
+                     "wall_seconds":  3.1625473
+                 },
+                 {
+                     "cancellation":  {
+                                          "answer_after_cancel_ns":  311000,
+                                          "outcome":  "compiler-cancelled",
+                                          "ran_ns":  25448400,
+                                          "signalled":  true
+                                      },
+                     "cold_open":  {
+                                       "code":  "compiler-budget-exceeded",
+                                       "message":  "compiler operation exceeded its declared resource limits"
+                                   },
+                     "cold_open_ns":  4368778800,
+                     "lines":  1002500,
+                     "modules":  796,
+                     "source_bytes":  15224797,
+                     "target_lines":  1000000,
+                     "wall_seconds":  4.6691904
+                 }
+             ]
+}

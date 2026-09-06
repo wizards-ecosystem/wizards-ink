@@ -57,6 +57,12 @@ const exactRoutes = [
     "design/evidence/memory-results",
     "Memory gate results",
   ],
+  ["benchmarks/scale/README.md", "design/evidence/scale", "Scale evidence"],
+  [
+    "benchmarks/scale/RESULTS.md",
+    "design/evidence/scale-results",
+    "Scale measurement results",
+  ],
 ];
 
 const routeGroups = [

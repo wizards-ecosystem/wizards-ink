@@ -53,8 +53,8 @@ of account payment/spending restrictions; current platform qualification remains
   VM/native differential tests, but there is no user-facing native-output command.
 - **Query spine routing.** The CLI and the shared service both run on the persistent query
   spine, with atomic preparation/publication and the reviewed Salsa 0.28.2 migration.
-  Finer-grained checker invalidation is later tooling work in the
-  [program map](ROADMAP.md#program-map).
+  Finer-grained checker invalidation is funded work under G-028 in the
+  [program map](ROADMAP.md#program-map): a one-token edit re-checks the whole program.
 - **Compiler-question catalogue.** The service and MCP share one catalogue; LSP maps the
   editor operations it supports. One answer differs in precision: catalogued `members`
   returns a list, so a position that is no member access and one whose receiver admits
@@ -68,7 +68,10 @@ of account payment/spending restrictions; current platform qualification remains
   and both are repaired. The profile is the default `V1` in every frontend today: no CLI,
   LSP or MCP control sets another. The language server honors `$/cancelRequest`
   for the request in flight or one still queued; no stress-CI ceiling is recorded
-  ([implementation record](docs/research/compiler-budgets-2026-09-06.md)).
+  ([implementation record](docs/research/compiler-budgets-2026-09-06.md)). The
+  ceilings were recalibrated on 2026-09-06 so the [scale measurement](benchmarks/scale/RESULTS.md)
+  admits its 1M-line target; that measurement also shows an edit, a completion or a
+  rename re-checking the whole program, which funds finer checker invalidation.
 
 - **Guest-call budget.** G-027 now implements validated
   default/explicit profiles, per-task admission, typed host failures, CLI controls,

@@ -22,8 +22,8 @@ value. The accounting version is 1 and the supported ceiling is `CompilerLimits:
 | `modules` | 4,096 | module admission |
 | `import_edges` | 65,536 | import admission |
 | `program_targets` | 128 | program target admission |
-| `work` | 2^28 | every metered step, sort, lookup and capacity copy |
-| `storage` | 1 GiB | every logical node (64 bytes) and slot (8 bytes) reserved |
+| `work` | 2^32 | every metered step, sort, lookup and capacity copy |
+| `storage` | 32 GiB | every logical node (64 bytes) and slot (8 bytes) reserved |
 | `diagnostics` | 1,024 | every diagnostic rendered |
 | `answer_bytes` | 16 MiB | every answer materialized for a caller |
 
@@ -128,6 +128,33 @@ Cost of checking 2,000 items, work and logical storage in bytes, after analysis:
 
 Scaling stayed linear before and after; the memo removes a constant factor of four to
 five. The `const_stack` suite at 20,000 constants passes under `V1` after the repair.
+
+### A table was solved per asking module
+
+The first scale measurement ([benchmarks/scale](../../benchmarks/scale/RESULTS.md))
+found the function-body phase growing with the number of modules: 6.6 MB of logical
+storage per module at 16 modules and 10.9 MB at 48, while every other phase scaled
+linearly. The memo above keyed solved tables by the asking module, and a table depends
+on the asking module only through the opaque nominals that module owns, so every
+module owning none re-solved an identical table over every struct and enum in the
+world. The memo now keys a table by the trait and by the asking module only when that
+module owns an opaque nominal; the owner set is computed where the shapes settle. With
+the change the phase costs 4.3 MB per module at both sizes, and a 48-module project
+costs 697 MB of logical storage instead of 1,013 MB.
+
+### The first ceilings refused the scale gate
+
+The original `V1` ceilings were 2^28 work and 1 GiB of storage. Under them the scale
+measurement refused the 100K-line and 1M-line projects during the cold open, and a
+probe showed the storage ceiling tripping at about 64 modules, roughly 80K lines,
+with work at forty percent of its ceiling. After the memo repair a module of 1,260
+generated lines costs about 14.5 MB of logical storage and 1.35 million work, so the
+roadmap's largest scale target, one million lines in about 800 modules, needs about
+12 GB of storage and 1.1 billion work. `V1` is recalibrated to 2^32 work and 32 GiB of
+storage: the next powers of two above twice that need. The ceilings remain absolute,
+so a pathological input now runs longer before refusal than it did, which is the cost
+of admitting the sizes the gate names; a ceiling proportional to the admitted source
+would be the principled successor and is not designed here.
 
 ## Gate
 
