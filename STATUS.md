@@ -43,7 +43,7 @@ than a maturity claim ([tooling](docs/design/tooling.md)).
 
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
 Ubuntu CLI check and a nightly differential/rehearsal soak. The
-[latest local preparation](docs/research/guest-depth-runtime-2026-09-05.md#combined-windows-rust-gate)
+[latest local gate](docs/research/compiler-budgets-2026-09-06.md#gate)
 passes on Windows GNU. Inspected hosted jobs were refused before any step ran because
 of account payment/spending restrictions; current platform qualification remains open.
 
