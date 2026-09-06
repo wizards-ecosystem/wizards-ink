@@ -21,6 +21,7 @@ dispositions below.
 
 | Report | Pillar stress-tested | Biggest findings |
 | --- | --- | --- |
+| [compiler-budgets-2026-09-06.md](compiler-budgets-2026-09-06.md) | G-024 declared per-operation compiler limits and the interrupted effect-checker split | Typed work, storage, diagnostic and answer refusal across the query spine; the budget exposed a quadratic parser event insertion and a trait table solved per question, both repaired; frontend controls and stress-CI ceilings remain open |
 | [guest-depth-runtime-2026-09-05.md](guest-depth-runtime-2026-09-05.md) | G-027 runtime implementation and scoped acceptance | Independent reference and transition controls and the combined Windows Rust gate pass; the record scopes current validation, with platform qualification and final integration open |
 | [guest-depth-budget-2026-09-05.md](guest-depth-budget-2026-09-05.md) | G-027 guest-call budget and host failure contract | Preserves the accepted law checkpoint and original fourteen-case plan; later implementation evidence is recorded separately |
 | [editor-publication-2026-09-05.md](editor-publication-2026-09-05.md) | Atomic editor updates and Salsa 0.28.2 query ownership | Prepared Session/service publication, bounded input reuse and required dependency API migration; combined tests pass while compiler budgets and cancellation remain open |

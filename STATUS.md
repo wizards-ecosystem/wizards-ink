@@ -38,7 +38,7 @@ than a maturity claim ([tooling](docs/design/tooling.md)).
 | Concurrency | Green tasks, scopes, channels, cancellation, deterministic simulation | One host thread; no shared mutable state; VM only |
 | Collections | Insertion-ordered maps and sets over one tombstoned representation | Maps never reach the native tier by design |
 | Tooling | Every command in the [CLI reference](site/src/content/docs/reference/cli.md); `wzi --help` at the same revision is the fact | No released editor integration |
-| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); compiler work/byte budgets and cancellation remain open |
+| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); every query now runs under [declared compiler limits](docs/research/compiler-budgets-2026-09-06.md), and frontend cancellation wiring remains open |
 | Portable bytecode | A verified, budgeted scalar contract and a detached runner | A closed subset, not the whole language |
 
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
@@ -59,6 +59,15 @@ of account payment/spending restrictions; current platform qualification remains
   editor operations it supports. One answer differs in precision: catalogued `members`
   returns a list, so a position that is no member access and one whose receiver admits
   nothing both answer empty, while LSP keeps that distinction.
+
+- **Compiler budgets.** Every compiler operation runs under a declared profile of
+  work, logical storage, diagnostic and answer limits, with source, module, import and
+  target admission, and stops with a typed `compiler-budget-exceeded`, `compiler-cancelled`
+  or `compiler-allocation-failed` outcome instead of an abort. The accounting exposed two
+  superlinear paths, a parser event insertion and a trait table solved per question,
+  and both are repaired. The profile is the default `V1` in every frontend today: no CLI,
+  LSP or MCP control sets another, and no stress-CI ceiling is recorded
+  ([implementation record](docs/research/compiler-budgets-2026-09-06.md)).
 
 - **Guest-call budget.** G-027 now implements validated
   default/explicit profiles, per-task admission, typed host failures, CLI controls,
