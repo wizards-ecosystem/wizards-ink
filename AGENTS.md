@@ -7,6 +7,9 @@ contributor, human or AI. Design docs are law:
   (process in `CONTRIBUTING.md`).
 - `docs/spec/`: the v0.1 language spec. `docs/design/`: decided architecture.
 - `examples/v0.1/` is the acceptance corpus: every program there must work.
+- `docs/research/`: prior investigation and handoffs. Before deciding how to implement a
+  phase or chunk, read the ADRs, spec, and research that cover it; when the work lands,
+  update the docs it changed before calling it done.
 
 ## Absolutes
 
