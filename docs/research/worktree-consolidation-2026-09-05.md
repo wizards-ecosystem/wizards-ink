@@ -1,5 +1,11 @@
 # Worktree reconciliation, 2026-09-05
 
+The obsolete-worktree cleanup is complete: only `wizards-ink` and the active
+`wizards-ink-g027-runtime` checkout remain. Eighteen obsolete folders, fifteen
+local component branches and seven remote component/dependency branches were
+retired after exact evidence retention. The [completed retirement record](#completed-obsolete-worktree-retirement)
+below distinguishes that result from the original dated inventories.
+
 The owner asked what the `wizards-ink-*` folders in Documents contain and whether
 they must all be merged. They are Git worktrees: separate working directories for
 branches or detached checkpoints in this repository. The main working directory
@@ -150,3 +156,33 @@ Local main, the active `wizards-ink-g027-runtime` checkout, remote main, the pri
 preparation branch and draft PR 10 remain. Durable retention and a fresh exact
 status/content check precede the actual removal. No repository visibility,
 publication or milestone declaration is part of this cleanup.
+
+## Completed obsolete-worktree retirement
+
+Retention checkpoint `bba403ba818f27cb7bbb2623b2a74314b608fd92` is in local main
+and the private preparation branch. Its second parent preserves the superseded
+Salsa dependency commit `dcf65dcbad020eeed1442335d6f117dc6b8fac22`; its compiler
+source is unchanged from `1cfabc2`. Both retention archives were verified against
+the committed bytes and pushed history before any obsolete folder was removed.
+
+The [execution archive](artifacts/prelaunch-retirement-execution-2026-09-05/README.md)
+retains a fresh check immediately before each of the eighteen removals, including
+all 1,769 noncache records. Every named directory stayed within the explicit
+Documents allowlist. The readback confirms that only main and the active compiler
+worktree remain. Required source, original commits and unique task evidence survive
+in the preparation history and archives; disposable build products follow the
+recorded exact-binary-replay limitation.
+
+Fifteen local branches and seven remote branches were retired at their recorded
+heads. The remote deletion used one atomic update with an explicit expected head
+for every ref. Corresponding tracking refs are gone. Local branches are now only
+`main` and `codex/g027-runtime`; remote branches are only `main` and
+`prelaunch-foundation`. Other refs and tags were outside this cleanup.
+
+Dependency [PR 6](https://github.com/wizards-ecosystem/wizards-ink/pull/6) is closed
+as superseded by the integrated Salsa migration. Preparation
+[PR 10](https://github.com/wizards-ecosystem/wizards-ink/pull/10) remains open and
+draft. The repository remains private, and remote main remains at `360f0a11`.
+Concurrent branding edits and the owner's `ecosystem_todo.md` were preserved.
+The active G-024 compiler work still needs implementation and integration; retiring
+the obsolete folders does not complete the Foundation goal or declare a release.
