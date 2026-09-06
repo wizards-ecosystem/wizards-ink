@@ -1,6 +1,6 @@
 mod formula;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use crate::check::traits::{Trait, TraitSet};
 use crate::check::types::Ty;
@@ -244,7 +244,22 @@ impl World {
         meter.work(1)?;
         meter.poll()?;
         self.resource_shapes = next;
-        self.trait_tables.settle();
+        let mut owners = HashSet::new();
+        let mut capacity = 0;
+        for (module, opaque) in self
+            .structs
+            .iter()
+            .map(|info| (info.module, info.is_opaque))
+            .chain(self.enums.iter().map(|info| (info.module, info.is_opaque)))
+        {
+            meter.work(1)?;
+            if opaque {
+                meter.grow_set(&mut owners, &mut capacity, 1)?;
+                owners.insert(module);
+            }
+        }
+        meter.poll()?;
+        self.trait_tables.settle(owners);
         Ok(())
     }
 

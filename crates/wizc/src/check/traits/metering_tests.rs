@@ -264,3 +264,34 @@ fn owned_blame_transfers_the_first_failing_child_and_preserves_opacity() {
     assert!(!checked_holds(&world, ModuleId(0), &ty, Trait::Copy));
     assert!(!checked_holds(&world, ModuleId(1), &ty, Trait::Copy));
 }
+
+#[test]
+fn modules_owning_no_opaque_nominal_share_one_solved_table() {
+    let mut world = empty_world();
+    world.structs.push(structure(0, vec![Ty::Int]));
+    settle(&mut world);
+    let ty = Ty::Struct(StructId(0), Vec::new());
+    fn bill(world: &World, from: ModuleId, ty: &Ty) -> CompilerUsage {
+        let budget = CompilerControl::new(CompilerProfile::default());
+        assert!(holds_from_in(&budget, world, from, ty, Trait::Copy, &[]).unwrap());
+        budget.usage()
+    }
+    let solved = bill(&world, ModuleId(0), &ty);
+    let shared = bill(&world, ModuleId(1), &ty);
+    let again = bill(&world, ModuleId(2), &ty);
+    assert!(solved.storage > shared.storage);
+    assert_eq!(shared, again);
+
+    world.structs[0].module = ModuleId(1);
+    world.structs[0].is_opaque = true;
+    settle(&mut world);
+    let owner = bill(&world, ModuleId(1), &ty);
+    let outsider = bill(&world, ModuleId(2), &ty);
+    let outsider_again = bill(&world, ModuleId(3), &ty);
+    // The owner and the first outsider each solve a table; later outsiders and
+    // the owner asking again find theirs.
+    assert!(owner.storage > outsider_again.storage);
+    assert!(outsider.storage > outsider_again.storage);
+    assert_eq!(bill(&world, ModuleId(4), &ty), outsider_again);
+    assert!(bill(&world, ModuleId(1), &ty).storage < owner.storage);
+}

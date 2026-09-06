@@ -29,8 +29,8 @@ fn serialized_stops_preserve_the_full_profile_and_error_kind() {
                 "modules": 4_096,
                 "import_edges": 65_536,
                 "program_targets": 128,
-                "work": 268_435_456,
-                "storage": 1_073_741_824,
+                "work": 4_294_967_296u64,
+                "storage": 34_359_738_368u64,
                 "diagnostics": 1_024,
                 "answer_bytes": 16_777_216
             }
@@ -83,8 +83,8 @@ fn default_profile_is_the_explicit_v1_profile() {
         modules: 4_096,
         import_edges: 65_536,
         program_targets: 128,
-        work: 268_435_456,
-        storage: 1_073_741_824,
+        work: 4_294_967_296,
+        storage: 34_359_738_368,
         diagnostics: 1_024,
         answer_bytes: 16_777_216,
     };
@@ -108,8 +108,8 @@ fn each_limit_accepts_zero_and_refuses_one_above_its_range() {
         (LimitField::ProgramTargets, 128, |l, n| {
             l.program_targets = n
         }),
-        (LimitField::Work, 268_435_456, |l, n| l.work = n),
-        (LimitField::Storage, 1_073_741_824, |l, n| l.storage = n),
+        (LimitField::Work, 4_294_967_296, |l, n| l.work = n),
+        (LimitField::Storage, 34_359_738_368, |l, n| l.storage = n),
         (LimitField::Diagnostics, 1_024, |l, n| l.diagnostics = n),
         (LimitField::AnswerBytes, 16_777_216, |l, n| {
             l.answer_bytes = n

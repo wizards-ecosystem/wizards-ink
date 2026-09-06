@@ -36,8 +36,8 @@ impl CompilerLimits {
         modules: 4_096,
         import_edges: 65_536,
         program_targets: 128,
-        work: 268_435_456,
-        storage: 1_024 * 1_048_576,
+        work: 4_294_967_296,
+        storage: 32 * 1_073_741_824,
         diagnostics: 1_024,
         answer_bytes: 16 * 1_048_576,
     };
