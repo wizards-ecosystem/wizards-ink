@@ -117,3 +117,36 @@ untracked `ecosystem_todo.md` is owner work and remains untouched. The final cle
 still requires verified runtime integration, durable retention of uncovered
 evidence, reachable pushed history, and a fresh local/remote ref and PR review.
 No folder or ref is removed by this inventory.
+
+## Retention before obsolete-folder retirement
+
+Source checkpoint `583a4a28b2727171e64afbf9bd16c7263eb8cb4c` completed the G-027
+implementation and recorded its local gates. The subsequent history-only merge
+`1cfabc219910fc4018c60b3183c3614e3ea57eeb` retained the three original Ty, pattern
+and probe commits without changing that reviewed tree. Both are in local main
+and the private preparation branch. The earlier pending-history observations
+above keep their original scope; that preservation requirement is now satisfied.
+
+The [final retirement archive](artifacts/prelaunch-retirement-2026-09-05/README.md)
+retains a fresh audit of the 18 obsolete worktrees and the eleven intermediate
+contract records it found still uncovered. Its verifier checks all 25 payloads
+and 1,753 joins to already retained source and evidence. Every obsolete worktree
+HEAD is an ancestor of the preparation checkpoint. The deliberate comparison
+overlays remain evidence, and the audit records which disposable binaries lose
+exact-byte replay when their folders are removed.
+
+The [ref disposition and checkpoint gate](artifacts/prelaunch-ref-retirement-2026-09-05/README.md)
+preserve the exact branch/PR observations, the superseded dependency PR source,
+and the required Rust checks for this documentation/evidence checkpoint.
+Those checks cover the existing 1,608 compiler inputs at `1cfabc2`: formatting
+and all-target Clippy pass; 1,595 tests pass, with zero failures and three existing
+ignored tests across 74 summaries. They do not cover the new G-024 implementation
+being developed in the remaining active worktree or concurrent branding work.
+
+The retirement set is the 18 obsolete folders in that audit, 15 local component
+branches and six corresponding remote component branches. The separate Salsa
+dependency PR and its remote branch have a recorded supersession disposition.
+Local main, the active `wizards-ink-g027-runtime` checkout, remote main, the private
+preparation branch and draft PR 10 remain. Durable retention and a fresh exact
+status/content check precede the actual removal. No repository visibility,
+publication or milestone declaration is part of this cleanup.
