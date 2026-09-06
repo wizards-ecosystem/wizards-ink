@@ -26,7 +26,10 @@ An **effect** in source is a nominal authority kind running a function may exerc
 `io`, `fs.read`, `fs.write`, `net`, `proc`, `time`, `random`, and `ambient`
 ([authority.md](authority.md)). Authority is transitive: a function has the union of its
 own exercised kinds and those of everything it calls, including kinds reached through a
-handed capability.
+handed capability. `random` is the replayable generator; the secure source is `std.secrets`
+under the sibling effect `secrets`, decided by
+[ADR-0139](../decisions/0139-secrets-are-minted-under-their-own-effect.md) and landing at
+M2, so a manifest tells a replayable draw from a minted secret.
 
 The compiler's full capture summary is larger. It retains nominal origin/provenance,
 higher-order capture variables, unknown/top, and `state`, `suspend`, `nondeterministic`,
@@ -111,8 +114,9 @@ data**. The rule (Flix's, proven livable):
   it lands, an effectful function value may be called, bound, or passed as an argument,
   but not stored or returned. Behavior facets remain exact for a concrete value and become
   unknown when a structural annotation erases them.
-- Trait method declarations may carry `uses` bounds (an authority budget implementations
-  must fit).
+- Interface requirements may carry `uses` ceilings that every conformance must fit
+  ([ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md)); they arrive
+  with explicit interfaces at M1.
 
 ## Machine-maintenance hygiene
 

@@ -1,9 +1,12 @@
 # Scale measurement results
 
 Every number here is one sample from one machine, read from the retained records
-beside this file. The method is in [README.md](README.md). Nothing here is a gate
-result: [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
-stays open until published thresholds exist and hold.
+beside this file. The method and the two published tiers are in
+[README.md](README.md#thresholds). Nothing here declares a gate held: the 2026-09-06
+record meets every Tier A bound at 100K lines and misses Tier B's edit and completion
+bounds at 1M lines, and
+[G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) is held
+only when the owner declares it.
 
 ## 2026-09-06
 

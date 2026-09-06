@@ -61,14 +61,22 @@ pub struct Manifest {
     pub unsound: Option<String>,
 }
 
-/// Whether a diagnostic code is only about a written `uses` clause.
+/// Whether a diagnostic leaves the inference complete.
 ///
-/// These say the *declaration* disagrees with the inference. The inference
-/// itself is complete, so the manifest is as sound as on a clean program.
-fn only_about_a_clause(code: &str) -> bool {
+/// The clause codes say the *declaration* disagrees with the inference, and a
+/// rejected import is a mark with exact recovery: the binding is taken as if
+/// the alias were written
+/// ([ADR-0119](../../../docs/decisions/0119-a-rejected-import-is-a-mark.md)).
+/// In both cases the inference itself is complete, so the manifest is as
+/// sound as on a clean program.
+fn leaves_inference_complete(code: &str) -> bool {
     matches!(
         code,
-        "missing-effect" | "dead-effect" | "wrong-effects" | "uncanonical-effects"
+        "missing-effect"
+            | "dead-effect"
+            | "wrong-effects"
+            | "uncanonical-effects"
+            | "missing-import-alias"
     )
 }
 
@@ -79,7 +87,7 @@ pub fn unsoundness(session: &Session) -> Option<String> {
         .iter()
         .filter(|entry| entry.diagnostic.severity == crate::diagnostics::Severity::Error)
         .map(|entry| entry.diagnostic.code)
-        .filter(|code| !only_about_a_clause(code))
+        .filter(|code| !leaves_inference_complete(code))
         .collect();
     if let Some(first) = blocking.first() {
         return Some(format!(

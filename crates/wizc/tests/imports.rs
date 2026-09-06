@@ -194,3 +194,83 @@ fn a_rejected_import_answers_and_binds_nothing() {
     .unwrap();
     assert_eq!(codes(&[collides]), Vec::<&str>::new());
 }
+
+/// [ADR-0119] widened to what it says: every query answers for a rejected
+/// import exactly as it would with the fix-it applied. Hover, definition,
+/// allowed effects, the effect tree, and the capability manifest agree between
+/// the written import and the bare one; only the syntax diagnostic differs.
+#[test]
+fn a_rejected_import_answers_every_query_like_the_fixed_one() {
+    const WRITTEN: &str = include_str!(
+        "fixtures/embedded/programs/imports/a_rejected_import_answers_and_binds_nothing-01.wzi"
+    );
+    const BARE: &str = include_str!(
+        "fixtures/embedded/programs/imports/a_rejected_import_answers_and_binds_nothing-02.wzi"
+    );
+
+    fn session(source: &str) -> wizc::api::Session {
+        let module = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
+        wizc::api::Session::from_modules(vec![module], 0).unwrap()
+    }
+    fn offset(source: &str, needle: &str) -> u32 {
+        source.find(needle).expect("the needle is in the fixture") as u32
+    }
+    fn hover_facts(
+        session: &wizc::api::Session,
+        source: &str,
+        needle: &str,
+    ) -> Option<(String, Option<String>, Vec<String>, String)> {
+        session
+            .hover("main.wzi", offset(source, needle))
+            .map(|hover| (hover.what, hover.ty, hover.effects, hover.docs))
+    }
+    fn definition_text(
+        session: &wizc::api::Session,
+        source: &str,
+        needle: &str,
+    ) -> Option<(String, String)> {
+        session
+            .definition("main.wzi", offset(source, needle))
+            .map(|location| {
+                let text = session
+                    .index_of(&location.file)
+                    .map(|index| session.text_of(index, location.span))
+                    .unwrap_or_default();
+                (location.file, text)
+            })
+    }
+
+    let written = session(WRITTEN);
+    let bare = session(BARE);
+    for needle in ["fs.read_text", "read_text(\"a.txt\")", "print("] {
+        assert_eq!(
+            hover_facts(&written, WRITTEN, needle),
+            hover_facts(&bare, BARE, needle),
+            "hover at {needle:?}"
+        );
+    }
+    assert_eq!(
+        definition_text(&written, WRITTEN, "read_text(\"a.txt\")"),
+        definition_text(&bare, BARE, "read_text(\"a.txt\")")
+    );
+    assert_eq!(
+        written.allowed_effects("main.wzi", offset(WRITTEN, "print(")),
+        bare.allowed_effects("main.wzi", offset(BARE, "print("))
+    );
+    assert_eq!(
+        serde_json::to_value(written.effects()).unwrap(),
+        serde_json::to_value(bare.effects()).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(wizc::authority::manifest(&written)).unwrap(),
+        serde_json::to_value(wizc::authority::manifest(&bare)).unwrap()
+    );
+    assert!(written.diagnostics().is_empty());
+    assert_eq!(
+        bare.diagnostics()
+            .iter()
+            .map(|found| found.diagnostic.code)
+            .collect::<Vec<_>>(),
+        vec!["missing-import-alias"]
+    );
+}

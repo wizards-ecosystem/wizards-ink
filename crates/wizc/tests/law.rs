@@ -55,6 +55,262 @@ fn every_matrix_row_is_complete_and_uniquely_indexed() {
     );
 }
 
+/// The pages a reader reaches without the evidence trail, plus the trail's
+/// own prose: root pages, everything under `docs/` except raw artifacts, and
+/// the authored site. Staged copies are generated from these and skipped.
+fn reference_surfaces() -> Vec<PathBuf> {
+    let root = root();
+    let mut out: Vec<PathBuf> = [
+        "README.md",
+        "STATUS.md",
+        "ROADMAP.md",
+        "GOVERNANCE.md",
+        "CONTRIBUTING.md",
+        "SUPPORT.md",
+        "SECURITY.md",
+        "site/src/pages/index.astro",
+    ]
+    .into_iter()
+    .map(|name| root.join(name))
+    .collect();
+    let mut stack = vec![root.join("docs"), root.join("site/src/content/docs")];
+    while let Some(dir) = stack.pop() {
+        let name = dir
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        if matches!(name.as_deref(), Some("artifacts" | "canonical")) {
+            continue;
+        }
+        for entry in std::fs::read_dir(&dir).expect("documentation directory") {
+            let path = entry.expect("directory entry").path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "md" || extension == "mdx")
+            {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn decision_numbers() -> BTreeSet<String> {
+    std::fs::read_dir(root().join("docs/decisions"))
+        .expect("decision directory")
+        .map(|entry| entry.expect("decision entry").file_name())
+        .filter_map(|name| {
+            let name = name.to_string_lossy();
+            let numbered = name.len() > 5
+                && name.as_bytes()[..4].iter().all(u8::is_ascii_digit)
+                && name.as_bytes()[4] == b'-';
+            numbered.then(|| name[..4].to_owned())
+        })
+        .collect()
+}
+
+fn roadmap_rows() -> BTreeSet<String> {
+    std::fs::read_to_string(root().join("ROADMAP.md"))
+        .expect("roadmap")
+        .lines()
+        .filter_map(|line| line.strip_prefix("| G-"))
+        .filter_map(|rest| rest.split(' ').next())
+        .map(|number| format!("G-{number}"))
+        .collect()
+}
+
+/// Every `ADR-NNNN` written in `text` that names no record in `decisions`.
+fn missing_decision_references(text: &str, decisions: &BTreeSet<String>) -> Vec<String> {
+    let mut missing = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find("ADR-") {
+        let start = from + at + "ADR-".len();
+        let digits: String = text[start..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        from = start;
+        if digits.len() == 4 && !decisions.contains(&digits) && !missing.contains(&digits) {
+            missing.push(digits);
+        }
+    }
+    missing
+}
+
+/// Every `G-NNN` ledger id written in `text` that has no row in `rows`.
+fn missing_ledger_references(text: &str, rows: &BTreeSet<String>) -> Vec<String> {
+    let mut missing = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find("G-") {
+        let start = from + at;
+        let digits: String = text[start + 2..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        from = start + 2;
+        let preceded_by_word = text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch.is_alphanumeric() || ch == '-');
+        let followed_by_word = text[start + 2 + digits.len()..]
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_alphanumeric());
+        if digits.len() != 3 || preceded_by_word || followed_by_word {
+            continue;
+        }
+        let id = format!("G-{digits}");
+        if !rows.contains(&id) && !missing.contains(&id) {
+            missing.push(id);
+        }
+    }
+    missing
+}
+
+/// Every Markdown link target in `index` that names a `.md` file which does
+/// not exist relative to `dir`.
+fn dangling_index_targets(index: &str, dir: &Path) -> Vec<String> {
+    let mut dangling = Vec::new();
+    let mut rest = index;
+    while let Some(at) = rest.find("](") {
+        rest = &rest[at + 2..];
+        let Some(end) = rest.find(')') else {
+            break;
+        };
+        let target = rest[..end].split('#').next().unwrap_or_default();
+        if target.ends_with(".md")
+            && !target.contains("://")
+            && !target.starts_with("..")
+            && !dir.join(target).is_file()
+            && !dangling.iter().any(|seen| seen == target)
+        {
+            dangling.push(target.to_owned());
+        }
+    }
+    dangling
+}
+
+/// A decision that is named must exist: a typo or a renamed record is a
+/// broken supersession chain, not a style problem.
+#[test]
+fn every_named_decision_exists() {
+    let root = root();
+    let decisions = decision_numbers();
+    let mut broken = Vec::new();
+    for path in reference_surfaces() {
+        let text = std::fs::read_to_string(&path).expect("documentation page");
+        for number in missing_decision_references(&text, &decisions) {
+            let shown = path.strip_prefix(&root).unwrap_or(&path);
+            broken.push(format!("{}: ADR-{number}", shown.display()));
+        }
+    }
+    assert!(
+        broken.is_empty(),
+        "a decision is named that has no record:\n{}",
+        broken.join("\n")
+    );
+}
+
+/// A ledger id that is named must have a roadmap row, so an item cannot be
+/// renumbered or dropped while prose keeps promising it.
+#[test]
+fn every_named_ledger_item_has_a_roadmap_row() {
+    let root = root();
+    let rows = roadmap_rows();
+    assert!(rows.len() >= 75, "the roadmap lost its ledger rows");
+    let mut orphaned = Vec::new();
+    for path in reference_surfaces() {
+        let text = std::fs::read_to_string(&path).expect("documentation page");
+        for id in missing_ledger_references(&text, &rows) {
+            let shown = path.strip_prefix(&root).unwrap_or(&path);
+            orphaned.push(format!("{}: {id}", shown.display()));
+        }
+    }
+    assert!(
+        orphaned.is_empty(),
+        "a ledger item is named that has no roadmap row:\n{}",
+        orphaned.join("\n")
+    );
+}
+
+/// The research index may not point at a report that is gone.
+#[test]
+fn every_indexed_research_report_exists() {
+    let research = root().join("docs/research");
+    let index = std::fs::read_to_string(research.join("README.md")).expect("research index");
+    let dangling = dangling_index_targets(&index, &research);
+    assert!(
+        dangling.is_empty(),
+        "the research index names reports that do not exist: {dangling:?}"
+    );
+}
+
+/// The three scanners above are only worth having if they fire.
+#[test]
+fn the_reference_scanners_catch_what_they_exist_to_catch() {
+    let decisions: BTreeSet<String> = ["0001".to_owned(), "0137".to_owned()].into_iter().collect();
+    assert_eq!(
+        missing_decision_references("see ADR-0001, ADR-0137, and ADR-9999", &decisions),
+        vec!["9999".to_owned()]
+    );
+    assert!(missing_decision_references("ADR-01 is not a record id", &decisions).is_empty());
+
+    let rows: BTreeSet<String> = ["G-001".to_owned()].into_iter().collect();
+    assert_eq!(
+        missing_ledger_references("G-001 holds; G-999 was renumbered; WZA-G-001x", &rows),
+        vec!["G-999".to_owned()]
+    );
+
+    let dir = root().join("docs/research");
+    assert_eq!(
+        dangling_index_targets("[a](README.md) [b](missing-report.md#x)", &dir),
+        vec!["missing-report.md".to_owned()]
+    );
+}
+
+/// The closed set of lifecycle labels the research index defines in its legend.
+const LIFECYCLES: &[&str] = &[
+    "study",
+    "audit",
+    "proposal",
+    "implementation record",
+    "measurement",
+    "declaration",
+    "reconciliation",
+    "historical handoff",
+    "retired plan",
+    "archive",
+    "index",
+];
+
+/// Every indexed report says how it is to be read, so a closed handoff or a
+/// retired plan can never pass for current guidance by omission.
+#[test]
+fn every_indexed_research_report_carries_a_lifecycle() {
+    let index =
+        std::fs::read_to_string(root().join("docs/research/README.md")).expect("research index");
+    let mut rows = 0;
+    for line in index.lines().filter(|line| line.starts_with("| [")) {
+        let cells: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
+        assert_eq!(cells.len(), 4, "index row has the wrong shape: {line}");
+        assert!(
+            LIFECYCLES.contains(&cells[1]),
+            "unknown lifecycle {:?} in {line}",
+            cells[1]
+        );
+        rows += 1;
+    }
+    assert!(rows >= 50, "the research index shrank to {rows} rows");
+    for label in LIFECYCLES {
+        assert!(
+            index.contains(&format!("`{label}`")),
+            "the legend does not define {label:?}"
+        );
+    }
+}
+
 /// A report the index cannot reach is not an evidence trail.
 #[test]
 fn every_research_report_is_listed_by_its_index() {
@@ -62,14 +318,19 @@ fn every_research_report_is_listed_by_its_index() {
     let research = root.join("docs/research");
     let index = std::fs::read_to_string(research.join("README.md")).expect("research index");
     let mut missing = Vec::new();
-    for entry in std::fs::read_dir(&research).expect("research directory") {
-        let name = entry.expect("research entry").file_name();
-        let name = name.to_string_lossy();
-        if name == "README.md" || !name.ends_with(".md") {
-            continue;
-        }
-        if !index.contains(&format!("({name})")) {
-            missing.push(name.into_owned());
+    for (dir, prefix) in [
+        (research.clone(), ""),
+        (research.join("archive"), "archive/"),
+    ] {
+        for entry in std::fs::read_dir(&dir).expect("research directory") {
+            let name = entry.expect("research entry").file_name();
+            let name = name.to_string_lossy();
+            if name == "README.md" || !name.ends_with(".md") {
+                continue;
+            }
+            if !index.contains(&format!("({prefix}{name})")) {
+                missing.push(format!("{prefix}{name}"));
+            }
         }
     }
     missing.sort();
@@ -77,4 +338,44 @@ fn every_research_report_is_listed_by_its_index() {
         missing.is_empty(),
         "reports absent from the index: {missing:?}"
     );
+}
+
+/// Lifecycles that describe a closed record.
+const ARCHIVED: &[&str] = &["historical handoff", "retired plan", "archive"];
+
+/// A closed record lives in `archive/` and opens by saying so; a live record
+/// does not live there. The split is what lets a reader skip the trail.
+#[test]
+fn an_archived_report_lives_in_the_archive_and_says_so() {
+    let research = root().join("docs/research");
+    let index = std::fs::read_to_string(research.join("README.md")).expect("research index");
+    for row in index.lines().filter(|line| line.starts_with("| [")) {
+        let cells: Vec<&str> = row.trim_matches('|').split(" | ").collect();
+        let target = cells[0]
+            .split("](")
+            .nth(1)
+            .and_then(|rest| rest.strip_suffix(')'))
+            .unwrap_or_default();
+        let lifecycle = cells[1].trim();
+        let archived = target.starts_with("archive/");
+        if ARCHIVED.contains(&lifecycle) {
+            assert!(
+                archived,
+                "{target} is a closed {lifecycle} outside archive/"
+            );
+        }
+        if archived {
+            assert!(
+                ARCHIVED.contains(&lifecycle) || lifecycle == "audit",
+                "{target} is a live {lifecycle} inside archive/"
+            );
+            let text = std::fs::read_to_string(research.join(target)).expect("archived report");
+            assert!(
+                text.lines()
+                    .take(6)
+                    .any(|line| line.starts_with("> **Archived ")),
+                "{target} does not open with its archive banner"
+            );
+        }
+    }
 }

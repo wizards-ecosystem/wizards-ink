@@ -14,7 +14,7 @@
 
 ## Problem
 
-Owner decision D18 in the [source program](../research/godfile-2026-09-03.md) is
+Owner decision D18 in the [source program](../research/archive/godfile-2026-09-03.md) is
 "Use staged stability. Keep the repository private through focused incubation; declare an
 internal Foundation Baseline; self-host; then open the repository and ship the first
 polished public preview together." Its section 3 opens with the sentence this record
@@ -146,7 +146,7 @@ change item with its dependencies, record, and acceptance, and a test keeps that
   orders would defer self-hosting indefinitely; and an interval held by waiting is a
   schedule, which ADR-0122 already refused as a way of deciding.
 - A calendar freeze at v0.3, the deadline table in
-  [phase-3.5](../research/phase-3.5-syntax-freeze.md) ("Now to v0.3, cheapest window";
+  [phase-3.5](../research/archive/phase-3.5-syntax-freeze.md) ("Now to v0.3, cheapest window";
   "v0.4 self-hosting, hard freeze"): the freeze it declared on 2026-08-25 was reopened four
   times by accepted records within a week, which is the evidence that a date freezes
   nothing. A baseline is declared when its checklist holds at one commit, not when a

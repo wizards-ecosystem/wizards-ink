@@ -2,6 +2,8 @@
 
 - Status: accepted; runtime boundary, trace ownership, and scheduler strategy seam
   completed by [ADR-0083](0083-one-runtime-driver.md)
+- Amended by: [ADR-0139](0139-secrets-are-minted-under-their-own-effect.md) (the twin rule
+  names `secrets`)
 - Date: 2026-08-24
 - Extends: [ADR-0028](0028-stdlib-scope.md), [ADR-0008](0008-effects-dial-3.md)
 
@@ -109,3 +111,9 @@ a milestone.
 The simulator requirement blocks a capability that is clearly worth having and genuinely
 cannot be simulated faithfully. That is evidence the gate is drawn in the wrong place,
 and the answer is a superseding ADR naming the capability — not an exception.
+
+**Amended 2026-09-06.** [ADR-0139](0139-secrets-are-minted-under-their-own-effect.md) adds
+`secrets` to decision 3's list: `std.secrets` ships with a seeded twin drawn from a stream
+independent of the replayable one and of the scheduler, `scope deterministic` forbids it as
+it forbids `random`, and a recording that holds a secret reply is itself treated as a
+secret.

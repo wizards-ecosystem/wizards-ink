@@ -196,7 +196,11 @@ The call site says so, and the place has to be one:
   `f(&n, n)` is `exclusivity`, and so is passing two paths that might be the same place.
   Two paths are disjoint only when *statically distinct fields* tell them apart,
   `both(&p.a, &p.b)` is fine, `both(&xs[0], &xs[1])` is not, because an index is a value
-  and the rule does not evaluate one to decide whether a program is legal.
+  and the rule does not evaluate one to decide whether a program is legal. The check
+  currently begins during argument evaluation, so `xs.push(xs.len())` is refused;
+  [ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) accepts
+  two-phase evaluation for M1, under which exclusive access begins only after every
+  argument is evaluated.
 - **Only called, never passed.** A function with an `inout` parameter is not a value:
   `let f = bump` is `inout-fn-value`. A `fn(Int)` type has nowhere to say that its
   argument is written back.

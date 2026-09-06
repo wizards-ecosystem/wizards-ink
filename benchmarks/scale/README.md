@@ -2,8 +2,25 @@
 
 This directory measures how the query compiler behaves as a project grows, the
 evidence [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
-asks for. It is a measurement, not a gate: no threshold here fails a build, and the
-roadmap row stays open until the published internal thresholds exist and hold.
+asks for. It is a measurement, not a gate: no threshold here fails a build. The thresholds
+the roadmap row is judged against are published below; the row is declared held by the
+owner, not by a passing run.
+
+## Thresholds
+
+Two tiers, decided by the owner on 2026-09-06. Tier A is G-028's own acceptance and opens
+the M1 surface batch; Tier B gates the Foundation Baseline and funds finer checker
+invalidation and the type interning ADR-0121 names. Every number is a bound on one sample
+on the reference machine of the retained record, and a threshold is met only by a
+retained `gate-<date>.json`.
+
+| Tier | Size | Cold open | No-op edit | One-token edit | Hover | Completion | Rename | Cancellation |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 100K lines | under 5 s | under 10 ms | under 1 s | under 10 ms | under 5 s | under 5 s | answered under 5 ms |
+| B | 1M lines | under 60 s | under 10 ms | under 1 s | under 10 ms | under 2 s | under 5 s | answered under 5 ms |
+
+Tier B also requires peak resident memory and a concurrent-client measurement to be
+retained; no bound is published for either until a first record exists.
 
 ## What runs
 

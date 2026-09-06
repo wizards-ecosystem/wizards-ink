@@ -11,7 +11,7 @@
 
 ## Problem
 
-Owner decision D13 in the [source program](../research/godfile-2026-09-03.md) reads:
+Owner decision D13 in the [source program](../research/archive/godfile-2026-09-03.md) reads:
 "User interfaces use explicit conformance and ordinary UFCS functions; no scope-dependent
 accidental conformance and no Rust-style `impl` blocks." Its change items are G-046
 (explicit user interfaces with UFCS functions) and G-057 (interface-based error conversion),

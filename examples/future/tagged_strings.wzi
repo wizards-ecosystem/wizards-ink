@@ -1,5 +1,5 @@
 // DESIGN SKETCH: tagged strings at the use site.
-// Delivered by: ADR-0006, ADR-0064, then ADR-0024 (user-written trait impls); ROADMAP v0.3.
+// Delivered by: ADR-0006, ADR-0064, then ADR-0133 (explicit interfaces); deferred from active scope in the ROADMAP subtraction.
 //
 // The use site only: ADR-0064 struck the protocol a tag function receives and recorded
 // no replacement, so the library side is not drawn here.

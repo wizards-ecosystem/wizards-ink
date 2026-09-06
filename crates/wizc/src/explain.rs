@@ -743,11 +743,13 @@ See docs/spec/10-traits.md.",
         "\
 Wizzy has no `unsafe` escape hatch.
 
-Operations with foreign authority live behind an explicit `component`
-boundary. The boundary records what the program trusts; ordinary Wizzy code
+Operations with foreign authority live behind one of two declared boundaries: an
+isolated `component`, or a generated, contract-checked native binding. Each boundary
+records what the program trusts and reports its evidence class; ordinary Wizzy code
 does not locally suspend the language's guarantees.
 
-See docs/decisions/0026-interop-components.md.",
+See docs/decisions/0026-interop-components.md and
+docs/decisions/0128-there-are-two-foreign-boundaries.md.",
     ),
     (
         "comparison-chain",

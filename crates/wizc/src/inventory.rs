@@ -255,9 +255,10 @@ pub fn standard_inventory_markdown_with_request(
          one seeded generator, so a run replays exactly under `--seed` (ADR-0030), and that\n\
          property is the opposite of what a secret needs: the seed is the wall clock unless one\n\
          is given, and one observed output recovers every other. Never use it for a token, a\n\
-         nonce, a key, or a password. A separately named secure source, carrying its own effect\n\
-         so a manifest tells the two apart, arrives with the standard library's outer ring (see\n\
-         ROADMAP.md); until it does, Wizzy has no way to make a secret.\n",
+         nonce, a key, or a password. The secure source is `std.secrets` under the sibling effect\n\
+         `secrets`, so a manifest tells the two apart (ADR-0139); it arrives with the standard\n\
+         library's outer ring (ROADMAP row G-134), and until it does, Wizzy has no way to make a\n\
+         secret.\n",
     );
     request.poll()?;
     Ok(out)

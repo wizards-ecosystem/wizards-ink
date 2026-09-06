@@ -1,10 +1,15 @@
 # Pre-release language cleanup handoff — 2026-09-01
 
+> **Archived 2026-09-06.** A historical handoff, kept for the trail. Its findings, schedules and next
+> steps describe the state it examined and are not live instructions; the facts it settled
+> are owned by the records it names, by [STATUS.md](../../../STATUS.md) and by the
+> [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
+
 This is a nonnormative handoff for the cleanup discovered after
-[ADR-0117](../decisions/0117-one-spelling-per-loop-intent.md) split loop syntax by intent.
+[ADR-0117](../../decisions/0117-one-spelling-per-loop-intent.md) split loop syntax by intent.
 
 > **Acted on, 2026-09-02.** The confirmed cleanup and decisions D1 through D3 are
-> settled in [ADR-0118](../decisions/0118-unreleased-migrations-close-with-their-spelling.md)
+> settled in [ADR-0118](../../decisions/0118-unreleased-migrations-close-with-their-spelling.md)
 > and implemented. This record stays as the analysis that produced them.
 
 ADRs and the v0.1 specification remain authoritative. No design fork below is accepted
@@ -29,7 +34,7 @@ lexer, parser, neutral loop AST, lowering, analyses, all execution backends, for
 formal model, documentation, examples, generated self-host sources, and problem corpus.
 
 This follow-up exists because the same pre-release rule should be applied consistently:
-[ADR-0104](../decisions/0104-unreleased-semantics-need-no-migration-epoch.md) says an
+[ADR-0104](../../decisions/0104-unreleased-semantics-need-no-migration-epoch.md) says an
 unreleased staging implementation is not a compatibility baseline. At the same time,
 invalid-current-source recovery and external protocol interoperability are not language
 compatibility and must not be deleted under that slogan.
@@ -62,7 +67,7 @@ clients, not an older Wizzy language.
 
 ### 1. Retire the special `opaque` migration
 
-[ADR-0081](../decisions/0081-opaque-types-seal-construction.md) says that identifier uses of
+[ADR-0081](../../decisions/0081-opaque-types-seal-construction.md) says that identifier uses of
 newly claimed `opaque` receive a migration path. That clause predates ADR-0104 and no
 released Wizzy accepted the identifier spelling.
 

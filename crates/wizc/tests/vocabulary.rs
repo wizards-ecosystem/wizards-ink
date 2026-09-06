@@ -1,4 +1,5 @@
-//! The keyword and reserved-word lists in the spec are the ones the lexer has.
+//! The keyword and reserved-word lists in the spec are the ones the lexer has,
+//! and a reserved word's diagnostic names the record that reserves it.
 //!
 //! Design docs are law here, so a word the compiler refuses and the spec does
 //! not name is a rule the compiler invented. Six had drifted in: `query`,
@@ -187,3 +188,50 @@ const CANDIDATES: &[&str] = &[
     "next",
     "step",
 ];
+
+/// A reserved word's diagnostic names the current record and the milestone
+/// that delivers the construct, so the compiler never promises a superseded
+/// design: actors and `Shared<T>` are M6 under ADR-0135, and foreign code has
+/// two boundaries under ADR-0128.
+#[test]
+fn a_reserved_word_names_its_current_record() {
+    let cases: [(&str, &str, &[&str]); 5] = [
+        ("actor Counter {\n}\n", "reserved-word", &["ADR-0135", "M6"]),
+        (
+            "shared Settings {\n}\n",
+            "reserved-word",
+            &["ADR-0135", "M6"],
+        ),
+        ("component Plugin {\n}\n", "reserved-word", &["ADR-0128"]),
+        (
+            "extern fn f()\n",
+            "reserved-word",
+            &["ADR-0128", "native binding"],
+        ),
+        (
+            "unsafe {\n}\n",
+            "no-unsafe",
+            &["ADR-0128", "native binding"],
+        ),
+    ];
+    for (source, code, expected) in cases {
+        let parsed = wizc::syntax::parse(source).expect("the parser never panics");
+        let diagnostic = parsed
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == code)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{source:?} did not produce {code}: {:?}",
+                    parsed.diagnostics
+                )
+            });
+        for fragment in expected {
+            assert!(
+                diagnostic.message.contains(fragment),
+                "{code} for {source:?} does not name {fragment:?}: {}",
+                diagnostic.message
+            );
+        }
+    }
+}

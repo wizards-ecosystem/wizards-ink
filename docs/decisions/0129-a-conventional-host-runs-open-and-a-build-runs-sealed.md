@@ -31,10 +31,10 @@ answers pull in different directions.
   literally beside the open default, a fresh `wzi add` may block a build while `wzi run`
   never asks anything, and no record says which is the rule and which is the example.
 - No document says whether a package may run code during a build. The godfile's
-  constitution ([research/godfile-2026-09-03.md](../research/godfile-2026-09-03.md),
+  constitution ([research/godfile-2026-09-03.md](../research/archive/godfile-2026-09-03.md),
   non-goals) refuses "arbitrary package install scripts", and nothing in `docs/` did
   before it.
-- [research/capability-runtime-handoff-2026-09-02.md](../research/capability-runtime-handoff-2026-09-02.md)
+- [research/capability-runtime-handoff-2026-09-02.md](../research/archive/capability-runtime-handoff-2026-09-02.md)
   states the constraint any answer has to keep: "A scoped grant is refused rather than
   widened", and "an attenuation API that silently accepts what it cannot enforce is worse
   than one that does not exist".
@@ -66,7 +66,7 @@ those decisions become law without moving what ADR-0123 fixed.
   authority, and watch a denied operation fail safely. Steps 3 and 4 are the diff and
   policy this record defines; step 5 is the restricted mode; step 6 is the runtime
   enforcement G-070 delivers.
-- [research/capability-runtime-handoff-2026-09-02.md](../research/capability-runtime-handoff-2026-09-02.md)
+- [research/capability-runtime-handoff-2026-09-02.md](../research/archive/capability-runtime-handoff-2026-09-02.md)
   records the order the runtime is built in and the refusal it must not lose.
 
 The three modes, as the CLI will spell them once G-071 lands. The flags that exist today

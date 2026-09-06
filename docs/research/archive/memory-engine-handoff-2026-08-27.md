@@ -1,5 +1,10 @@
 # Memory-engine handoff — 2026-08-28
 
+> **Archived 2026-09-06.** A historical handoff, kept for the trail. Its findings, schedules and next
+> steps describe the state it examined and are not live instructions; the facts it settled
+> are owned by the records it names, by [STATUS.md](../../../STATUS.md) and by the
+> [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
+
 This is a tested pause point, not a completion claim. Packaging and the outer library
 ring have not started. The committed Go comparison fails ADR-0010's v0.2 performance
 gate, so work stops at that boundary.

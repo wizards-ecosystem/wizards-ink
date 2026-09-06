@@ -108,3 +108,11 @@ is part of this decision rather than a follow-up to it.
 - The fix-it for a missing `as` stops being a single obvious insertion, for instance if it
   starts avoiding collisions. Recovery follows the fix-it, so a fix-it with choices means
   recovery has choices, and this decision does not license making them.
+
+**Status, 2026-09-06.** The promised query comparison is the test
+`a_rejected_import_answers_every_query_like_the_fixed_one` in `crates/wizc/tests/imports.rs`:
+hover, definition, allowed effects, the effect tree and the capability manifest of a program
+with a bare import must equal those of the same program with the alias written. Its first
+run found the manifest carrying a "does not check" caveat for the mark, which the
+implementation then dropped: a rejected import leaves the inference complete, exactly as a
+wrong `uses` clause does.

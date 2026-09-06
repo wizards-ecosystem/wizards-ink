@@ -382,14 +382,16 @@ impl<'s> Parser<'s, '_, '_> {
             }
             _ if self.text_is(text, "fip")? => "`fip` is the inferred allocation badge, ADR-0032",
             _ if self.text_is(text, "component")? => {
-                "a `component` is the foreign boundary, ADR-0026"
+                "a `component` is the isolated foreign boundary, ADR-0026 and ADR-0128"
             }
             _ if self.text_is(text, "shared")? => {
-                "`Shared<T>` is acyclic-by-type shared state, ADR-0032"
+                "`Shared<T>` is acyclic-by-type shared state in the expert shared-memory module, ADR-0032 and ADR-0135, landing at M6"
             }
-            _ if self.text_is(text, "actor")? => "actors arrive with `Shared<T>` in v0.3",
+            _ if self.text_is(text, "actor")? => {
+                "actors are the ordinary shared-service model, ADR-0135, landing at M6"
+            }
             _ if self.text_is(text, "extern")? => {
-                "foreign code is a `component`, not a linked symbol (ADR-0026)"
+                "foreign code crosses one of two declared boundaries, a Wasm component or a generated native binding (ADR-0128); a linked symbol is neither"
             }
             _ => return Ok(None),
         }))
@@ -426,7 +428,7 @@ impl<'s> Parser<'s, '_, '_> {
         _ if self.text_is(text, "where")? => self.meter.diagnostic("no-where-clause", span, format_args!("Wizzy has no `where` clauses: write bounds inline as `T: Ord`; match guards use `if`")),
         _ if self.text_is(text, "defer")? => self.meter.diagnostic("no-defer", span, format_args!("Wizzy has no `defer`: a resource binding is closed automatically when its scope exits")),
         _ if self.text_is(text, "trait")? || self.text_is(text, "impl")? => self.meter.diagnostic("no-user-traits", span, format_args!("Wizzy has no `{text}` declarations: Eq, Ord, Hash, and Show are derived structurally")),
-        _ if self.text_is(text, "unsafe")? => self.meter.diagnostic("no-unsafe", span, format_args!("Wizzy has no `unsafe` escape hatch: foreign authority belongs behind a component boundary")),
+        _ if self.text_is(text, "unsafe")? => self.meter.diagnostic("no-unsafe", span, format_args!("Wizzy has no `unsafe` escape hatch: foreign authority belongs behind a component boundary or a generated native binding (ADR-0128)")),
         _ => match self.decided(text)? {
             Some(what) => self.meter.diagnostic("reserved-word", span, format_args!("`{text}` is reserved: {what}")),
             None => self.meter.diagnostic("reserved-word", span, format_args!("`{text}` is reserved for a future version of Wizzy")),

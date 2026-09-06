@@ -10,7 +10,7 @@
 ## Problem
 
 The syntax freeze is scheduled for v0.3, and
-[phase-3.5](../research/phase-3.5-syntax-freeze.md) says why: at v0.3 third-party code
+[phase-3.5](../research/archive/phase-3.5-syntax-freeze.md) says why: at v0.3 third-party code
 exists and a syntax change becomes ecosystem-breaking, and at v0.4 self-hosting makes every
 change a two-stage migration of an artifact written in the thing being changed.
 

@@ -21,7 +21,7 @@ panic, cancellation, and termination through one shielded unwind, and
 produces code 1."
 
 The line is right and the ending is wrong for one class of program. The godfile's owner
-decision D07 ([godfile](../research/godfile-2026-09-03.md), section 4) reads: "Add
+decision D07 ([godfile](../research/archive/godfile-2026-09-03.md), section 4) reads: "Add
 explicit supervised fault domains; no general panic catching and no resuming a failed
 stack." Constitution item 9 states the identity commitment behind it: "Expected failure
 is data; bugs kill a fault domain. Recoverable failure uses `Result`. A panic never
@@ -179,6 +179,10 @@ is law from this record. A project pinned to a language level that predates the 
 experiences nothing: `supervise` is a name today and no program compiles with it, so
 giving it meaning later is [ADR-0122](0122-the-freeze-covers-what-compiles.md)'s third
 case and needs no migration epoch ([ADR-0104](0104-unreleased-semantics-need-no-migration-epoch.md)).
+
+> **Resolved 2026-09-06.** The owner decided that the first public preview advertises a
+> long-running network service, so the condition above is met and the construct lands at
+> M2 as G-090 in the [program map](../../ROADMAP.md#m2-authority-package-and-interop-vertical-slice).
 
 ## Acceptance
 

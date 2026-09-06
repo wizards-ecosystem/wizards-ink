@@ -70,7 +70,7 @@ fn reverse(xs: List<Int>) -> List<Int> fip
 - Writing it makes it a **promise**: the compiler holds the function to it, and a change
   that starts allocating is an error at the signature rather than a silent regression.
 - Koka ships `fip`/`fip(n)` as keywords the programmer writes. **A 2026-08 search found
-  no language that infers and displays it** ([review](../research/review-2026-08-24.md) — a search,
+  no language that infers and displays it** ([review](../research/archive/review-2026-08-24.md) — a search,
   not a proof of absence). That is the same inversion Dial-3 makes for effects, applied to
   allocation.
 - Enforcement is observable only on a compiled backend, so it is specified now and

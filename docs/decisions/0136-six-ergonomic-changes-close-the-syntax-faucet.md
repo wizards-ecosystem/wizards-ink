@@ -17,7 +17,7 @@
 
 ## Problem
 
-Owner decision D17 in the [source program](../research/godfile-2026-09-03.md) lands
+Owner decision D17 in the [source program](../research/archive/godfile-2026-09-03.md) lands
 "one six-part pre-freeze ergonomics package: two-phase `inout` calls, optional import
 aliases, `if let`/`while let`, labeled enum payloads, struct copy-with-changes, and
 ordering chains", and G-055 closes the syntax faucet behind it. Each part collides with a
@@ -233,7 +233,7 @@ touches no deliberate rename.
 ## Acceptance
 
 research gate: the per-item acceptance lists of G-040 through G-045 in the
-[source program](../research/godfile-2026-09-03.md), landed as tests at M1: parser,
+[source program](../research/archive/godfile-2026-09-03.md), landed as tests at M1: parser,
 checker, Core, tree-walker, VM, native, formatter, and query tests for two-phase calls,
 including panic and cancellation during argument evaluation; the rename, hover,
 completion, module-file rename, case, collision, and rejected-import cases for aliases;

@@ -8,7 +8,7 @@
 > over List can meet logarithmic push/pop bounds. The catalogue must distinguish a bound
 > that is inexpressible, a structure users can implement, and a structure frequent and
 > error-prone enough to standardize. The catalogue decision remains accepted. See the
-> [foundation audit](../research/audit-2026-08-26-foundations.md#complexity-evidence-corrections).
+> [foundation audit](../research/archive/audit-2026-08-26-foundations.md#complexity-evidence-corrections).
 
 ## Problem
 

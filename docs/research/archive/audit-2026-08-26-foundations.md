@@ -1,5 +1,10 @@
 # Foundation and Recovery Audit — 2026-08-26
 
+> **Archived 2026-09-06.** A closed audit, kept for the trail. Its findings, schedules and next
+> steps describe the state it examined and are not live instructions; the facts it settled
+> are owned by the records it names, by [STATUS.md](../../../STATUS.md) and by the
+> [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
+
 Status: **nonnormative evidence report**
 
 Checkpoint scope: this report records the recovery snapshot that preceded ADRs 0069–0077
@@ -19,7 +24,7 @@ handoff had mixed together:
 
 The spec and accepted ADRs remain authoritative. A finding here does not change the
 language. A changed decision still needs a superseding ADR under
-[CONTRIBUTING.md](../../CONTRIBUTING.md).
+[CONTRIBUTING.md](../../../CONTRIBUTING.md).
 
 ## Post-audit disposition — safe-Rust value representation
 
@@ -100,7 +105,7 @@ The invariant is inventory equality, not merely “the target path exists.”
 
 ### R02. A callback could retain shared mutable captures
 
-[escape.rs](../../crates/wizc/src/check/escape.rs) classified a function parameter as
+[escape.rs](../../../crates/wizc/src/check/escape.rs) classified a function parameter as
 nonescaping when every mention was the callee of a direct call. It made no distinction
 between a synchronous call in the current body and the same spelling inside a nested
 closure or `spawn`.
@@ -123,15 +128,15 @@ its `count` capture used a shared cell; both tasks then retained that cell. A re
 nested closure could likewise retain a callback whose direct invocation appeared only
 inside the nested body.
 
-That contradicts [spec chapter 5](../spec/05-functions.md), which gives mutable captures
-only to nonescaping closures, and [chapter 11](../spec/11-concurrency.md), which says a
+That contradicts [spec chapter 5](../../spec/05-functions.md), which gives mutable captures
+only to nonescaping closures, and [chapter 11](../../spec/11-concurrency.md), which says a
 spawned task captures copies. The root correction treats nested closures and spawned
 tasks as escape boundaries during callback analysis. Regression fixtures cover both
 boundaries.
 
 ### R03. Recursive trait derivation forgot type arguments
 
-[traits.rs](../../crates/wizc/src/check/traits.rs) broke a recursive derivation cycle by
+[traits.rs](../../../crates/wizc/src/check/traits.rs) broke a recursive derivation cycle by
 nominal struct or enum ID alone. While checking `Bad<Int>`, an occurrence of
 `Bad<Float>` therefore counted as an already-proved `Bad`; a forbidden `Float` field
 could be skipped and `Hash` accepted.
@@ -146,9 +151,9 @@ formula over its parameters. Tests must prove both halves:
 
 ### R04. Float's `Ord` and `Eq` disagreed — resolved by ADR-0069
 
-At the audited checkpoint, [value.rs](../../crates/wizc/src/interp/value.rs) used numeric
+At the audited checkpoint, [value.rs](../../../crates/wizc/src/interp/value.rs) used numeric
 `f64` equality, so `-0.0 == 0.0`, while its total-order key placed `-0.0` below `0.0`.
-[spec chapter 10](../spec/10-traits.md) says `Ord` implies `Eq`.
+[spec chapter 10](../../spec/10-traits.md) says `Ord` implies `Eq`.
 
 Consequently a generic ordered value may compare non-equal while being equal. Aggregate
 ordering, stable sorting, `min`, and `max` inherit the inconsistency.
@@ -220,7 +225,7 @@ rendering, reconstructing, or destroying a deeply nested legal key recursively w
 host stack; a 200,000-level List key could terminate the process before a Wizzy panic or
 diagnostic existed.
 
-[key.rs](../../crates/wizc/src/interp/key.rs) now stores key nodes in a flat shared arena
+[key.rs](../../../crates/wizc/src/interp/key.rs) now stores key nodes in a flat shared arena
 and refers to children by index. Conversion, equality, order, hash, rendering, and
 reconstruction use explicit worklists. Map and Set keys retain canonical order for
 equality/hash and insertion order for reconstruction. A 25,000-level regression runs on a

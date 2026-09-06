@@ -1,8 +1,13 @@
 # Shortcut Audit — 2026-08-26
 
+> **Archived 2026-09-06.** A closed audit, kept for the trail. Its findings, schedules and next
+> steps describe the state it examined and are not live instructions; the facts it settled
+> are owned by the records it names, by [STATUS.md](../../../STATUS.md) and by the
+> [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
+
 A third pass over phases 0–3, hunting a different thing from the two defect audits: not
 wrong answers, but **hacks, shortcuts and workarounds** — code that papers over a problem
-instead of answering it. [AGENTS.md](../../AGENTS.md) says none are tolerated, so the
+instead of answering it. [AGENTS.md](../../../AGENTS.md) says none are tolerated, so the
 question this pass asked of every suspicious line was "what is this working around?"
 
 **Fifteen, all removed.** The tree now has no lint suppressions, no `let _ = x` discards,

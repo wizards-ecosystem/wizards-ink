@@ -27,7 +27,7 @@ Courier is a durable local job vendor; Conclave is a local project orchestrator.
 Their overlapping requirements provide future test opportunities for G-110's existing
 backend artifact-store and package/interop crucibles. They do not add a fifth crucible, require a bespoke native
 broker, or replace the algorithm corpus or compiler-shaped rehearsal. The older
-[AI-era investigation](ai-era-native-plan.md) mentioned Conclave, but remains a
+[AI-era investigation](archive/ai-era-native-plan.md) mentioned Conclave, but remains a
 historical proposal; this dated mapping supplies the actual consumer contracts.
 
 G-070 owns authority-taking mechanisms, G-081 their host/data behavior, and G-082

@@ -81,10 +81,8 @@ scope {
 ## Failure and cancellation
 
 A task that panics does not just kill itself. The G-027 resource-limit outcome uses this
-same propagation rule ([chapter 7](07-errors.md#guest-call-depth-budget)); the
-[runtime record](../research/guest-depth-runtime-2026-09-05.md) records passing independent
-reference and transition controls and the combined Windows Rust gate. Platform qualification
-and final integration remain open. The propagation rule is:
+same propagation rule ([chapter 7](07-errors.md#guest-call-depth-budget)). The
+propagation rule is:
 
 1. Its scope records the failure.
 2. Every sibling in that scope, and everything they started, is **cancelled**.

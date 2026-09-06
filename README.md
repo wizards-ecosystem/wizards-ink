@@ -160,6 +160,7 @@ promoted, the website URLs above are intentionally not claimed as live.
 
 | Where | What |
 | --- | --- |
+| [docs/README.md](docs/README.md) | The documentation map: reading paths by task, which file owns which fact, and how a change is routed |
 | [docs/vision.md](docs/vision.md) | Thesis, identity register, feature subtraction rubric, research inspirations |
 | [docs/os-userland.md](docs/os-userland.md) | Considerations for Wizzy as an operating system's userland; decides nothing, names the forks |
 | [docs/spec/](docs/spec/) | The language specification (13 chapters) |

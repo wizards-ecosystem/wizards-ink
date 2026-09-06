@@ -84,8 +84,8 @@ example, install or browser-run options, exact version, source link, limitations
 architecture. It must work without signup. A local path should take at most five minutes
 to install and ten minutes to the authority-denial result.
 
-Good title structure: `Show HN: Wizzy, a readable systems language with enforced package
-authority`. Recheck that "enforced" reflects the actual launch operation; use
+Good title structure: `Show HN: Wizzy, an evidence-bound language with enforced package
+authority`, the candidate [positioning](positioning.md#headline-candidates) carries. Recheck that "enforced" reflects the actual launch operation; use
 "compiler-reported" if that is more exact. Do not use superlatives, emojis, benchmark bait,
 "AI-built," or a comparison list.
 
@@ -146,9 +146,10 @@ for missing prior art.
 **Are the benchmarks credible?**
 
 Lead with the limitations: seven purpose-built memory workloads, five samples, one
-Windows machine, paired Go programs, ratios from 0.226x to 1.284x in the current
-retained record, and a source-bound schema-3 record. Link raw JSON, both sources, runner, environment and every row. The
-record validates the project's gate, not general superiority.
+Windows machine, paired Go programs, and a source-bound schema-3 record whose ratios are
+stated once in [RESULTS.md](../../benchmarks/memory/RESULTS.md) and quoted with their
+caveat in the [claims matrix](claims.md). Link raw JSON, both sources, runner, environment
+and every row. The record validates the project's gate, not general superiority.
 
 **Is the language sound or formally verified?**
 

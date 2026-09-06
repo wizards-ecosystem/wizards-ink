@@ -6,7 +6,7 @@
 
 ## Problem
 
-Owner decision D04 in the [source program](../research/godfile-2026-09-03.md) reads:
+Owner decision D04 in the [source program](../research/archive/godfile-2026-09-03.md) reads:
 "Progressive self-hosting: Rust stage 0; production compiler and tools in Wizzy; small
 foreign runtime substrate may remain." Constitution item 12 says the same thing with the
 substrate named: "A small Rust, assembly, platform, allocator, scheduler, or

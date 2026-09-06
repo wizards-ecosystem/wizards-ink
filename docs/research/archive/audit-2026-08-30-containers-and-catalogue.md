@@ -1,5 +1,10 @@
 # Adversarial audit — 2026-08-30: ordered containers and catalogue drift
 
+> **Archived 2026-09-06.** A closed audit, kept for the trail. Its findings, schedules and next
+> steps describe the state it examined and are not live instructions; the facts it settled
+> are owned by the records it names, by [STATUS.md](../../../STATUS.md) and by the
+> [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
+
 An adversarial pass over the implemented tree, run the day after the
 [pre-bootstrap handoff](pre-bootstrap-handoff-2026-08-29.md) closed. It found two
 complexity defects in the ordered containers and one class of rot in the evidence
@@ -28,16 +33,16 @@ Two build notes, both of which cost time here:
 
 `WzSet` kept a dense `Vec` of elements beside a `HashSet` index. The index carried no
 positions, so removal scanned every element to find one and then shifted the tail.
-[ADR-0067](../decisions/0067-set-and-deque.md) added `Set` precisely so a visited set or a
+[ADR-0067](../../decisions/0067-set-and-deque.md) added `Set` precisely so a visited set or a
 sliding window would stop being written `Map<T, Bool>`, and the replacement was
 asymptotically worse than the thing it replaced. A sliding window of 20,000 add/remove
 pairs, release build: 77/263/1014 ms at 1k/4k/16k elements against a flat 21/22/31 ms for
 `Map<T, Bool>`. 33× at 16k and growing.
 
-This is [ADR-0095](../decisions/0095-removing-a-map-entry-is-constant-time.md)'s own
+This is [ADR-0095](../../decisions/0095-removing-a-map-entry-is-constant-time.md)'s own
 criterion for a language problem rather than an implementation one: the author writes
 `seen.remove(x)`, reads an ordinary hash set's contract into it, and gets a quadratic
-program with no diagnostic. [spec/03](../spec/03-types.md) gave `Deque` an amortized O(1)
+program with no diagnostic. [spec/03](../../spec/03-types.md) gave `Deque` an amortized O(1)
 contract and gave `Set` none, so there was nothing to read either.
 
 ### 2. `Map.first_entry` walked everything removal left behind
@@ -51,7 +56,7 @@ a key the caller already holds was 23/47/104. Removal doubles with the size;
 `first_entry` quadrupled.
 
 Both closed by
-[ADR-0097](../decisions/0097-the-ordered-containers-share-one-representation.md): `Set`
+[ADR-0097](../../decisions/0097-the-ordered-containers-share-one-representation.md): `Set`
 takes the `Map`'s tombstoned representation, the `for` protocol's advance step now covers
 both containers, and both keep a monotone `front` cursor below which every position is
 dead. After: `Set` matches `Map<T, Bool>` (20/23/30 ms), and `first_entry` tracks
@@ -67,7 +72,7 @@ position.
 
 Pinned by `the_oldest_entry_costs_nothing_to_find` and
 `a_set_compacts_once_the_dead_outnumber_the_live` in
-[interp/value.rs](../../crates/wizc/src/interp/value.rs), and by the both-backend fixture
+[interp/value.rs](../../../crates/wizc/src/interp/value.rs), and by the both-backend fixture
 `a_tombstoned_container_keeps_its_order`.
 
 **Known cost, accepted:** a `for` over a `Set` now carries the advance step, so like a
@@ -75,8 +80,8 @@ Pinned by `the_oldest_entry_costs_nothing_to_find` and
 
 ### 3. The graded catalogue was arguing for surface that already shipped
 
-[ADR-0068](../decisions/0068-leetcode-evidence.md) makes
-[generated/problems/](../../generated/problems/) an evidence source that feeds decisions.
+[ADR-0068](../../decisions/0068-leetcode-evidence.md) makes
+[generated/problems/](../../../generated/problems/) an evidence source that feeds decisions.
 ADR-0089 through ADR-0096 landed `filled`, `concat`, `repeat`, `insertion_point`,
 `sorted`, `min`/`max` over a `List`, `first_entry`, `Heap`, `is_ascii_*`,
 `code_point`/`character`, `index_of` and `raw` strings — and closed no catalogue record.
@@ -118,7 +123,7 @@ gates prevent.
 
 ### A. The catalogue gate could not detect a stale finding — **closed by ADR-0098**
 
-[ADR-0098](../decisions/0098-catalogue-findings-carry-executable-claim-checks.md) made
+[ADR-0098](../../decisions/0098-catalogue-findings-carry-executable-claim-checks.md) made
 every finding carry an executable compiler claim. Schema-2 records use inventory absence,
 diagnostic rejection, or a checked complexity witness as appropriate; the gate refuses a
 claim that no longer holds and names the record. All 36 records satisfy the schema and all
@@ -126,7 +131,7 @@ solutions still run on both backends.
 
 ### B. The inventory advertised an uncallable `len(String)` — **closed by ADR-0104**
 
-[ADR-0104](../decisions/0104-unreleased-semantics-need-no-migration-epoch.md) establishes
+[ADR-0104](../../decisions/0104-unreleased-semantics-need-no-migration-epoch.md) establishes
 that unreleased behavior needs no compatibility epoch. `String.len()` now directly counts
 Unicode scalar values on both backends, `byte_count()` remains the byte operation, the
 obsolete migration refusal is gone, and the inventory and spec describe callable surface.
@@ -135,7 +140,7 @@ byte offset.
 
 ### C. `wzi fmt` wrote asymmetric conditionals — **closed by ADR-0108**
 
-[ADR-0108](../decisions/0108-a-conditional-has-one-layout.md) gives an entire
+[ADR-0108](../../decisions/0108-a-conditional-has-one-layout.md) gives an entire
 `if`/`else if`/`else` chain one layout group. Every branch stays inline only when the whole
 chain fits; otherwise every branch is multiline. The fix covers width-driven breaks as
 well as comments and multi-statement branches, which the earlier hard-break-only repair
@@ -184,7 +189,7 @@ The two container defects were found by writing the workload down and timing it,
 reading the code — the code looks right, and `iter().next()` reads as O(1) until you
 remember what a tombstone is. Both benchmarks are three dozen lines of Wizzy using
 `std.time`; neither is checked in, because
-[benchmarks/memory](../../benchmarks/memory/README.md) is the place for a retained record
+[benchmarks/memory](../../../benchmarks/memory/README.md) is the place for a retained record
 and these were exploratory. If the container costs are ever revisited, the shape to
 reproduce is in ADR-0097's Measured section: hold operations equal to capacity so exactly
 one compaction cycle runs, and compare against removal by a key the caller already holds.

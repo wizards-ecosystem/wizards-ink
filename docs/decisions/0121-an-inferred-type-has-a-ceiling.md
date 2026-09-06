@@ -93,6 +93,11 @@ constant, which is ordinary compiler behaviour rather than a denial of service, 
 the interning change that makes it cheap. Until then the residual is recorded here rather
 than left for someone to rediscover.
 
+> **Phase, recorded 2026-09-06.** The interning change is funded under G-028's finer
+> checker invalidation in the [program map](../../ROADMAP.md#program-map) and lands when
+> the 1M-line edit tier needs it. It changes no observable behaviour, so it needs no record
+> of its own.
+
 The number is a judgement, not a derivation, and the two directions cost differently.
 Raising it costs time on pathological input in proportion; lowering it risks refusing a
 legitimate program, which is much worse. 512 was chosen as the smallest value that clears

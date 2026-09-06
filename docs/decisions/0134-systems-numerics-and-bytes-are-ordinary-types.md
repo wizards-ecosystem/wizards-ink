@@ -13,7 +13,7 @@
 ## Problem
 
 Owner decision D14 in the
-[source program](../research/godfile-2026-09-03.md) keeps friendly `Int` and finite
+[source program](../research/archive/godfile-2026-09-03.md) keeps friendly `Int` and finite
 `Float` while adding complete fixed-width numerics, unsigned integers, `Byte`, `Bytes`, bit
 operators, explicit overflow modes, and raw IEEE floats. G-048, G-049, and G-050 carry the
 implementation and acceptance work.

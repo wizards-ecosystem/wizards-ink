@@ -1,12 +1,17 @@
 # Syntax-Lock Handoff — 2026-08-26
 
+> **Archived 2026-09-06.** A historical handoff, kept for the trail. Its findings, schedules and next
+> steps describe the state it examined and are not live instructions; the facts it settled
+> are owned by the records it names, by [STATUS.md](../../../STATUS.md) and by the
+> [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
+
 This is the durable resume point for the consolidation pushed after the interrupted
 foundation pass. It records what is implemented, what is only decided, and the exact order
 of the known remaining pre-lock work. It is not an inventory of post-lock v0.3 research or
 final-engine optimization. The governing ADRs and spec remain authoritative.
 
 > **Historical checkpoint.** The implementation queues below describe this handoff, not
-> current repository status. The live [foundation matrix](foundation-law-matrix.md) now
+> current repository status. The live [foundation matrix](../foundation-law-matrix.md) now
 > records opaque types, structural linearity/unwind, nominal summaries, the runtime
 > driver/deterministic scope, process operations, generated inventory, and executable
 > Core gate as held.
@@ -81,7 +86,7 @@ law is settled; remaining implementation is recorded in the matrix/backend queue
    `scope deterministic {}`; its capture/channel/external-owner discipline and unified
    production/simulation/replay driver subsequently landed.
 4. **Foundation law matrix — complete.** The indexed
-   [matrix](foundation-law-matrix.md) maps governing law through evidence. ADRs 0080–0085
+   [matrix](../foundation-law-matrix.md) maps governing law through evidence. ADRs 0080–0085
    reconcile capture, capability, resource/unwind, runtime/determinism, information flow,
    and the formal gate.
 

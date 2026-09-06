@@ -32,7 +32,7 @@ runtime's exact boundary and must not be read as full-language OS support.
 
 ## Cross-repository evidence
 
-The [historical OS-userland study](research/os-userland-study-2026-09-04.md) preserves the
+The [historical OS-userland study](research/archive/os-userland-study-2026-09-04.md) preserves the
 original comparison with `the-wizards-os`, its decision-log references, and the questions
 that prompted the platform seam. That sibling repository owns its ABI. A Wizzy driver
 must bind the actual OS revision and executable host/target evidence before claiming

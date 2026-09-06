@@ -9,7 +9,7 @@
   framing; decisions 2, 4, and 5 stand)
 
 ## Problem
-The 2026 alignment audit ([research/alignment.md](../research/alignment.md)) framed
+The 2026 alignment audit ([research/alignment.md](../research/archive/alignment.md)) framed
 incumbent-following adoption risk as existential and left the strongest academic
 directions as "watch items." The language owner rejected that framing: **Wizzy is a
 state-of-the-art, theoretically grounded language built on current academic research,
@@ -69,6 +69,12 @@ evolution, not a rewrite.
 typability, type-inhabitation — PLDI 2025's prescription), sequenced with the v0.2
 query API. They serve constrained decoding *and* non-AI clients (structure editors,
 refactoring tools) equally — one API, two audiences.
+
+> **Status, 2026-09-06.** Type inhabitation shipped as `holes`, `fits`, and
+> `contextFor`, with `expectedType` answering between tokens
+> ([ADR-0029](0029-marked-core.md)). Prefix-typability had not been built; the owner
+> decided to build it in M1 as row G-031 of the
+> [program map](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface).
 
 ## Rationale
 Directed by the language owner. Every upgrade here was already identified by the

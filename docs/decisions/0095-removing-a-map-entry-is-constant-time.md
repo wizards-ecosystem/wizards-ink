@@ -22,7 +22,7 @@ operations:
 
 A scoped symbol table inserts and retracts constantly, so a compiler written in Wizzy is
 silently quadratic in the size of its scopes. The
-[pre-bootstrap readiness report](../research/pre-bootstrap-readiness-2026-08-29.md) ranks
+[pre-bootstrap readiness report](../research/archive/pre-bootstrap-readiness-2026-08-29.md) ranks
 this among the worst friction it found, and adds the part that makes it a language problem
 rather than an implementation one: **no amount of careful Wizzy reveals it**. The author
 writes `table.remove(name)`, reads a hash map's ordinary contract into it, and gets a

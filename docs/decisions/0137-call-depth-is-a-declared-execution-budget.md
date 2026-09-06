@@ -30,7 +30,7 @@ close contributes diagnostic depth to later helper checks. Raising one constant 
 preserve those differences. G-027 requires one observable admission contract and native
 continuations that preserve it without borrowing a larger host stack.
 
-## Program and decision
+## Program
 
 An embedding application should be able to run the same ordinary program with the same
 declared call allowance on the reference interpreter, VM, native tier, or simulation and
@@ -41,6 +41,8 @@ calls from a loop; `examples/v0.1/inout.wzi` transfers a place for a call;
 sources for the acceptance shapes below, not evidence that those programs require more than
 4,000 calls. The existing native fallback, resource argument-cleanup, and cancellation
 regressions identify the implementation transitions a replacement must preserve.
+
+## Decision
 
 The decision is **one immutable declared maximum of simultaneous guest calls per task,
 default 65,536, with 65,536 as the portable supported minimum**. Interpret this as a minimum
@@ -238,7 +240,31 @@ trampoline can continue supported calls. Passing a finite native/VM result compa
 evidence that this boundary is complete.
 
 
-## Migration and implementation order
+## Rejected
+
+Raising the fixed 4,000 constant was rejected: it preserves the divergent accounting at
+the interpreter, task and native boundaries and offers no structured outcome. A
+host-stack-size guard was rejected: it is target-dependent and cannot give one guest
+budget. A second failure mechanism was rejected in favour of the existing detached-limit
+precedent and the runtime unwind. The deletion-alternative row of the subtraction table
+below carries the same three.
+
+## Interactions
+
+- Memory: none; heap guest frames already exist, and the budget counts admissions, not
+  bytes.
+- Effects: none.
+- Authority: none; the limit is host configuration outside `RuntimeDriver` and grants.
+- Concurrency: FD-08 and FD-03 are extended with typed child resource-limit propagation;
+  FD-04, FD-05, FD-07 and FD-09 are preserved.
+- Tooling: one typed cause and one configuration field through the host APIs, the CLI and
+  replay; no catch construct and no source rewrite.
+- Native and component boundaries: the native trampoline and generated helper interfaces
+  change and need ownership review; no new foreign library, native-stack wrapper or signal
+  handler.
+- Self-hosting: none.
+
+## Migration status
 
 This is an observable semantics and host-report change, not a module extraction. Under
 [ADR-0126](0126-stability-is-earned-in-stages.md), the current pre-baseline implementation
@@ -264,7 +290,7 @@ Implementation then proceeds in dependency order:
 3. Detached host payload, execution-profile APIs/CLI/replay, independent Core acceptance
    and portable target gates. Artifact bytes and other budgets remain unchanged.
 
-## Acceptance and evidence boundary
+## Acceptance
 
 The [retained acceptance plan](../research/guest-depth-budget-2026-09-05.md#acceptance-plan)
 names all fourteen controls, exact limits and observations. They are pending, not test
@@ -301,13 +327,15 @@ all-platform execution, or general native translation proof.
 | Migration | Default/outcome/task-accounting changes are observable and follow this accepted law and the actual stability stage. |
 | Deletion alternative | Reject merely raising 4,000: it preserves divergent accounting and no structured outcome. Reject a host-stack-size guard: it is target-dependent and cannot give one guest budget. Reuse the existing detached limit precedent and runtime unwind instead of inventing another failure mechanism. |
 
-## Rationale and revisit
+## Rationale
 
 One logical admission rule makes the host profile portable while leaving renewable fuel,
 task creation and allocator failure distinct. Reusing one abnormal carrier preserves
 resource ownership and suppression; extending native continuations preserves compiled
 execution without tying guest behavior to physical stack depth. The existing detached
 65,536 default supplies a common profile, not an empirical memory guarantee.
+
+## Revisit if
 
 Revisit only with a concrete accepted program or portable-host constraint showing that
 this declared profile or ownership rule cannot be supported, with retained observations

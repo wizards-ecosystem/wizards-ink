@@ -139,8 +139,14 @@ Float ties under `Desc`.
 ## User-defined traits
 
 There are none yet, and when they arrive they will not be `trait`/`impl` blocks; Wizzy
-has no methods to attach an impl to. The shape is a named set of function signatures
-satisfied **structurally**, the same way `x.draw()` already resolves to an in-scope
-`draw` whose first parameter fits. Nothing is built until the example corpus contains a
-program the six derived traits cannot express
-([ADR-0024](../decisions/0024-derived-traits.md), [ADR-0016](../decisions/0016-corpus-split-and-gates.md)).
+has no methods to attach an impl to. Their shape is decided: a named `interface`
+declaration whose requirements are ordinary UFCS functions, conformed to **explicitly**
+with `conform Type to Interface`, coherent per package graph, and never satisfied by
+whichever functions happen to be in scope
+([ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md), superseding
+[ADR-0024](../decisions/0024-derived-traits.md) decision 4). A requirement may carry an
+authority ceiling, and one prelude error-conversion interface will serve `try` across
+differing error types. Both spellings are reserved landing sites under
+[ADR-0122](../decisions/0122-the-freeze-covers-what-compiles.md): nothing compiles with
+them until the M1 implementing record lands them with the eight G-046 crucibles
+([program map](../../ROADMAP.md#program-map)).

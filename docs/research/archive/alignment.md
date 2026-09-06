@@ -1,11 +1,23 @@
 # Alignment Audit: Wizzy's Decisions vs. 2026 Practice and 2025-26 Research
 
-> **Superseded in part by [alignment-2026-09-03.md](alignment-2026-09-03.md).** Two claims
+> **Archived 2026-09-06.** A closed audit, kept for the trail. Its findings, schedules and next
+> steps describe the state it examined and are not live instructions; the facts it settled
+> are owned by the records it names, by [STATUS.md](../../../STATUS.md) and by the
+> [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
+
+> **Superseded in part by [alignment-2026-09-03.md](../alignment-2026-09-03.md).** Two claims
 > about *position* are withdrawn there: the AI-first compiler being "ahead of the field",
 > and the bottom line's "no incumbent competition". A catalogue of 41 agent-facing
 > languages was public by 2026-09-01, several claiming capability-based security and
 > effect systems. The design assessment below stands; the absence claims do not, which is
 > what a keyword pass can never establish. Both are marked inline.
+
+> **Citation correction, 2026-09-06.** The Perceus row's "FIP at PLDI'24" conflates two
+> papers: FP² Fully in-Place Functional Programming is ICFP 2023, and the PLDI 2024 paper is
+> The Functional Essence of Imperative Binary Search Trees. The ICFP 2025 distinguished
+> paper is First-Order Laziness, and the TRMC extended version appeared in JFP in October
+> 2025. The row's assessment is unchanged; the recheck is recorded in the
+> [documentation reset](../documentation-reset-2026-09-06.md#research-recheck).
 
 Date: 2026-08-23 · Sources: two dedicated research passes — practitioner sentiment
 (surveys, adoption data, incident response) and the academic PL landscape
@@ -25,7 +37,7 @@ inline.
 | Perceus RC + reuse + COW (0010, 0018) | Contrarian-but-defensible — no survey measures it; the systems crowd we court will benchmark skeptically; must be defended with numbers (our benchmark gate exists for exactly this) | Riding the wave — the Koka line delivered 3 strong results 2024-25 (FIP at PLDI'24, TRMC JFP'25, ICFP'25 distinguished paper); **but** the momentum alternative is modes/regions (OxCaml, Verona), and RC-under-green-threads is unstudied — we'll be generating the first data | ⚠️ benchmark-gated |
 | Small surface: one loop mechanism with intent-specific spellings, UFCS, no operator overloading, no `++` (0117, 0020-0022) | Aligned — Go's frozen surface sustains 91% satisfaction; Zig's appeal is "no hidden control flow"; Swift's creator warns against its own feature creep. Caveats: no-operator-overloading is a persistent complaint from numeric users; **UFCS has no mainstream validation** (Nim/D only) | No signal | ✅ with two caveats |
 | Ergonomic sugar: labels, defaults, `??`/`?.`, `{}` interpolation (0021-0022) | **Strongly aligned** — `?.`/`??` are table stakes in TS/C#/Swift/Kotlin; labels+defaults are a known Go gap | No signal | ✅✅ |
-| AI-first queryable compiler + typed holes (0018) | **Strongly aligned** — 84% AI adoption vs 3% high trust *is* the market; 94% of LLM compile failures are type errors; 66% cite "almost right, but not quite" | ~~**Ahead of the field**~~ (retracted 2026-09-03: a field formed, see [successor](alignment-2026-09-03.md)) — Hazel's typed-holes-for-LLMs (OOPSLA 2024) + incremental typing (OOPSLA 2025) and type-constrained decoding (PLDI 2025) prescribe exactly our architecture; add generation-time queries (below) | ✅✅ |
+| AI-first queryable compiler + typed holes (0018) | **Strongly aligned** — 84% AI adoption vs 3% high trust *is* the market; 94% of LLM compile failures are type errors; 66% cite "almost right, but not quite" | ~~**Ahead of the field**~~ (retracted 2026-09-03: a field formed, see [successor](../alignment-2026-09-03.md)) — Hazel's typed-holes-for-LLMs (OOPSLA 2024) + incremental typing (OOPSLA 2025) and type-constrained decoding (PLDI 2025) prescribe exactly our architecture; add generation-time queries (below) | ✅✅ |
 
 ## The three biggest practitioner-rejection risks
 
@@ -54,7 +66,7 @@ inline.
    CRANE; Hazel incremental typing). Serious AI-era languages will be judged on
    *generation-time* APIs — incremental prefix-typability and type-inhabitation queries
    — not just fix-it diagnostics. Mitigation (adopted): added to the compiler-service
-   API plan ([design/compiler-architecture.md](../design/compiler-architecture.md)).
+   API plan ([design/compiler-architecture.md](../../design/compiler-architecture.md)).
 3. **Modes/regions with mechanized DRF** (OxCaml ICFP 2024; DRF à la Mode POPL 2025;
    Verona Reggio PLDI 2025). If inferred modes deliver in-place update without RC costs
    and regions deliver proven fearless concurrency, pure Perceus+COW faces both a
@@ -68,7 +80,7 @@ Risk #1 (the adoption chasm) is **explicitly not the success metric**: Wizzy is
 theory-first and adoption-agnostic — built on the research frontier for human engineers
 (AI-using or not), with human- and AI-readable code. The audit's "watch items" were
 consequently upgraded to commitments: capture-set effect core, a mechanized theory track
-([../design/formal.md](../design/formal.md)), mode-framed memory analysis, and
+([../design/formal.md](../../design/formal.md)), mode-framed memory analysis, and
 generation-time compiler queries. Risks #2 (capability friction) and #3 (RC benchmarks)
 remain live engineering obligations regardless of stance.
 
@@ -86,4 +98,4 @@ capability auditing and a compiler agents can trust.
 
 > **Retracted 2026-09-03.** This paragraph ended by calling those "the two places Wizzy
 > has no incumbent competition". Both have incumbents; see
-> [alignment-2026-09-03.md](alignment-2026-09-03.md). The rest of the bottom line stands.
+> [alignment-2026-09-03.md](../alignment-2026-09-03.md). The rest of the bottom line stands.

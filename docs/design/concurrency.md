@@ -34,11 +34,10 @@ does not expose the concurrency surface.
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) and
 [spec/07](../spec/07-errors.md#guest-call-depth-budget) define the accepted per-task
-guest-call budget. The [runtime implementation](../research/guest-depth-runtime-2026-09-05.md)
-records passing task, cleanup and replay controls, the independent transition reference
-and the combined Windows Rust gate. Platform qualification and final integration remain
-open. The shared semantic owner sits below
-backend representations, outside `RuntimeDriver` and capability grants.
+guest-call budget. The [runtime record](../research/guest-depth-runtime-2026-09-05.md) is
+its implementation evidence, and [STATUS.md](../../STATUS.md) states what holds today. The
+shared semantic owner sits below backend representations, outside `RuntimeDriver` and
+capability grants.
 
 The immutable limit defaults to 65,536; each child inherits configuration and starts its
 own count, with a thunk-root permit reserved before runnable publication. Parent occupancy
@@ -158,15 +157,17 @@ backstop.
 
 ## Shared state, when you really mean it
 
-Two explicit constructs, v0.3:
+Ordinary concurrency is structured tasks, values, moved resources, and actors
+([ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)).
+A shared service is an actor: it owns its `var` fields, the runtime serializes its state,
+and a call on it is an ordinary colorless call. Direct shared memory, `Shared<T>` with
+closure-guarded access beside atomics and synchronization, lives in an explicit expert
+module rather than the prelude, so the first shared-state construct a reader meets is the
+actor. Actors, the multicore scheduler, and the expert module arrive together at M6, after
+the first public preview ([program map](../../ROADMAP.md#program-map), G-093 to G-095);
+`actor` and `shared` are reserved landing sites until then.
 
-- **`Shared<T>`**: a reference-semantic cell with synchronized access
-  (`shared.read(fn(v) {...})` / `shared.update(fn(v: inout T) {...})`). Using one adds
-  the `state` effect, so shared mutation is visible in every signature that touches it.
-- **Actors**, for state with behavior: an actor owns its `var` fields; methods run one
-  at a time on the actor's own green thread; calls are messages.
-
-```wzi
+```wzi no-parse
 actor Counter {
     var value = 0
 
@@ -175,9 +176,12 @@ actor Counter {
 }
 ```
 
-`Shared` has not shipped. Before it does, ADR-0032 requires its payload to be acyclic by
-type, including any closure or opaque payload that could hide a back-edge. Wizzy has no
-weak-reference or cycle-detector fallback; see [memory.md](memory.md).
+`Shared<T>` has not shipped. When it does,
+[ADR-0032](../decisions/0032-shared-acyclic.md) requires its payload to be acyclic by
+type, including any closure or opaque payload that could hide a back-edge, and the same
+rule applies to actor state. Wizzy has no weak-reference or cycle-detector fallback; see
+[memory.md](memory.md). Identity-rich or cyclic shared structure is a graph domain owned
+by one actor ([ADR-0131](../decisions/0131-identity-lives-in-an-owned-graph-domain.md)).
 
 ## Automatic parallelism: an experiment, not a promise
 

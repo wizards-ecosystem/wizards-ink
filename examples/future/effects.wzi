@@ -1,5 +1,5 @@
 // DESIGN SKETCH: effect rows in stored function types.
-// Delivered by: ADR-0037 §4, ROADMAP v0.3.
+// Delivered by: ADR-0037 §4, ROADMAP M1 (G-047).
 //
 // Ordinary effects run today (examples/v0.2/effects.wzi). A bare `fn(A) -> B` in a
 // data position means authority-free, so `on_click: fn() uses net` is refused with a

@@ -53,9 +53,7 @@ supported; larger values may be supported, without clamping, environment overrid
 backend-dependent defaults. The [G-027 implementation](../research/guest-depth-runtime-2026-09-05.md)
 supports exactly 0 through 65,536, with typed host profiles and the CLI option on current
 `run`, `test` and `repl` commands. Simulation/replay uses its host API; no simulation or
-replay CLI command is implemented. The independent reference and transition controls and
-combined Windows Rust gate pass; the runtime record scopes current validation. Platform
-qualification and final integration remain open.
+replay CLI command is implemented. [STATUS.md](../../STATUS.md) states what holds today.
 
 Each selected test is a fresh execution. A REPL entry charges one root while active;
 saved locals hold no permit between entries. Failure cannot resume a partially executed
@@ -119,7 +117,7 @@ and cleanup. An existing file, link, or directory and a concurrent newcomer are 
 
 ## Testing beyond v0.1
 
-In order of arrival: effect-handler mocking (fake `time`/`random`/`net`, which falls out of
+In order of arrival: capability-value mocking (fake `time`/`random`/`net`, the tail-resumptive capability values of [effects.md](effects.md), which falls out of
 Dial-3 enforcement), snapshot testing, property testing, deterministic-schedule
 concurrency tests (the scheduler is ours, so schedules can be recorded and replayed),
 fuzzing.

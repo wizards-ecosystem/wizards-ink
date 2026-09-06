@@ -193,6 +193,7 @@ export default defineConfig({
         {
           label: "Project",
           items: [
+            { slug: "project/documentation" },
             { slug: "project/status" },
             { slug: "project/roadmap" },
             { slug: "project/contributing" },

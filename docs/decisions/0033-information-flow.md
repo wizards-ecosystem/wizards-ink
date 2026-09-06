@@ -70,7 +70,7 @@ is closing: EPFL has the mechanized calculus and the agent benchmark, their CAIS
 best paper **explicitly concedes no formal proof of safety properties**, and they are
 one paper from it. A 2026-08 search found no published work proving noninterference for a
 capture calculus, and none proposing capture sets as flow labels with a theorem
-([review](../research/review-2026-08-24.md) — a search, not a proof of absence). The race is worth
+([review](../research/archive/review-2026-08-24.md) — a search, not a proof of absence). The race is worth
 running on that reading; if the reading is wrong, the theorem is still the one this design
 needs.
 

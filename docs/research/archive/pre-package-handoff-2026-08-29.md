@@ -1,5 +1,10 @@
 # Pre-package foundation handoff — 2026-08-29
 
+> **Archived 2026-09-06.** A historical handoff, kept for the trail. Its findings, schedules and next
+> steps describe the state it examined and are not live instructions; the facts it settled
+> are owned by the records it names, by [STATUS.md](../../../STATUS.md) and by the
+> [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
+
 This checkpoint closes the work before capability values, packaging/self-packaging, and
 the outer library ring. ADRs and normative design remain authoritative; this report
 records the implementation and validation state at the boundary.
@@ -40,7 +45,7 @@ row with matching checksums:
 | list/map churn | 1.436× |
 
 The transcribed medians, environment note, counters, and the missing-evidence limitation
-are in the [historical benchmark summary](../../benchmarks/memory/RESULTS.md).
+are in the [historical benchmark summary](../../../benchmarks/memory/RESULTS.md).
 
 ## Validation
 

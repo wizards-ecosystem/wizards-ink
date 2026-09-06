@@ -1,7 +1,7 @@
 # Godfile reconciliation, 2026-09-04
 
 This record traces the owner-approved decisions in
-[godfile-2026-09-03.md](godfile-2026-09-03.md) into current law and the dependency-ordered
+[godfile-2026-09-03.md](archive/godfile-2026-09-03.md) into current law and the dependency-ordered
 program. It is evidence, not law: accepted ADRs, normative specifications, and decided
 design documents win if this record is ever wrong.
 

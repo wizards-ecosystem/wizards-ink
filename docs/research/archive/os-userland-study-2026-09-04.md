@@ -1,5 +1,10 @@
 # Historical OS-userland study
 
+> **Archived 2026-09-06.** A preserved historical study, kept for the trail. Its findings, schedules and next
+> steps describe the state it examined and are not live instructions; the facts it settled
+> are owned by the records it names, by [STATUS.md](../../../STATUS.md) and by the
+> [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
+
 - First recorded: 2026-08-25, commit `61750123e15b77b83a362f2a011420d43298eede`.
 - Last update before archival: 2026-09-02, commit `2a0c1ac9e9273151d20674b4eb3f73fbb00e2899`.
 - Moved from `docs/os-userland.md` into research: 2026-09-04.
@@ -7,7 +12,7 @@
 The original study follows unchanged except for links adjusted to this directory. Its
 Wizzy feature schedules, open design forks, and sibling OS observations are historical,
 not current implementation facts. The sibling repository was not revalidated for this
-archival move. The [current OS-userland guide](../os-userland.md) maps the accepted
+archival move. The [current OS-userland guide](../../os-userland.md) maps the accepted
 foundation work and its evidence without inheriting this proposal's decisions.
 
 ---
@@ -19,7 +24,7 @@ committed. It is the list of what would have to be true, built, or decided for
 **the Wizard's OS to write its userland in Wizzy**: the shell, the coreutils,
 the terminal, and the applications above them. The kernel is not in scope and is
 not a candidate: *not a C replacement for kernels* stays an explicit non-goal
-([ROADMAP.md](../../ROADMAP.md)), the kernel stays Rust, and the one crate allowed
+([ROADMAP.md](../../../ROADMAP.md)), the kernel stays Rust, and the one crate allowed
 to write `unsafe` stays where it is.
 
 References to the OS are to the sibling repository `the-wizards-os`, by path.
@@ -49,9 +54,9 @@ written with the other in view, and three of the load-bearing ones match:
 
 | Wizzy | The OS |
 | --- | --- |
-| Authority is possession of an unforgeable value; no ambient authority ([ADR-0009](../decisions/0009-layered-authority.md)) | A program's power is exactly its handle table; one handle at birth (D-111) |
-| Colorless concurrency, green threads, any function may suspend ([ADR-0005](../decisions/0005-colorless-concurrency.md)) | The ABI must never require one kernel thread per outstanding operation (C-1) |
-| `resource` types: linear, non-copyable, closed on every exit path ([ADR-0025](../decisions/0025-resource-cleanup.md)) | Handles with rights, attenuated on transfer (D-78, D-110) |
+| Authority is possession of an unforgeable value; no ambient authority ([ADR-0009](../../decisions/0009-layered-authority.md)) | A program's power is exactly its handle table; one handle at birth (D-111) |
+| Colorless concurrency, green threads, any function may suspend ([ADR-0005](../../decisions/0005-colorless-concurrency.md)) | The ABI must never require one kernel thread per outstanding operation (C-1) |
+| `resource` types: linear, non-copyable, closed on every exit path ([ADR-0025](../../decisions/0025-resource-cleanup.md)) | Handles with rights, attenuated on transfer (D-78, D-110) |
 
 **The effect system answers a question the OS has open.** Its ABI charter
 reserves an ELF `PT_NOTE` namespace for what a program *requires* and leaves the
@@ -101,14 +106,14 @@ primitive has nothing to park on.
 ### 3.1 Sized and unsigned integers: the one concrete blocker
 
 `Int` is 64-bit and traps on overflow; there is no unsigned type and no byte
-type ([spec/03](../spec/03-types.md)). Sized and unsigned integers sit in v0.4+ on
+type ([spec/03](../../spec/03-types.md)). Sized and unsigned integers sit in v0.4+ on
 the roadmap, scheduled behind an **FFI milestone**, which was the only
 motivation in view when that placement was chosen.
 
 A userland program manipulates rights words, handle values, ring indices, ELF
 offsets, scancodes and pixels. None of that is expressible today. This is the
 change that must move, and moving it touches
-[ADR-0013](../decisions/0013-numeric-semantics.md) rather than adding beside it:
+[ADR-0013](../../decisions/0013-numeric-semantics.md) rather than adding beside it:
 trapping is right for `Int` and wrong for a `u32` that is meant to wrap.
 
 **Open:** whether a byte buffer is `List<U8>` or a distinct type. `List<U8>`
@@ -210,7 +215,7 @@ path, and it arrives on that roadmap without being asked for.
 
 ### 6.1 The collision worth naming
 
-[ADR-0026](../decisions/0026-interop-components.md) says a Wizzy program **is** a
+[ADR-0026](../../decisions/0026-interop-components.md) says a Wizzy program **is** a
 component. D-72 makes **core Wasm and `wasip1`** first-class and holds the
 Component Model as a watch item. Two documents, opposite bets, neither aware of
 the other. Whoever writes the first Wizzy program for this OS resolves it by
@@ -254,7 +259,7 @@ duplicate transcription in `xtask` is a debt it has carried since D-105.
 
 ### 7.4 There is no installer
 
-[ADR-0034](../decisions/0034-effect-versioning.md)'s install-time approval diff,
+[ADR-0034](../../decisions/0034-effect-versioning.md)'s install-time approval diff,
 the best part of the authority design, has no install step to attach to on a
 machine with no package system and no network until that project's Phase 8. It
 is not lost; it is simply later than everything else here.
@@ -263,7 +268,7 @@ is not lost; it is simply later than everything else here.
 
 ## 8. Authority: the join, and the fork it would close
 
-The layered model ([design/authority.md](../design/authority.md)) maps onto the OS
+The layered model ([design/authority.md](../../design/authority.md)) maps onto the OS
 almost line for line:
 
 | Layer | Wizzy | The OS |
@@ -278,7 +283,7 @@ flag someone remembered to pass. Here, a capability the spawner did not send
 does not exist in the child's world at all.
 
 **The `ambient` effect cannot be implemented on this target, and that is the
-interesting part.** [ADR-0009](../decisions/0009-layered-authority.md) models the
+interesting part.** [ADR-0009](../../decisions/0009-layered-authority.md) models the
 friendly free functions (`fs.read_text(path)`) as sugar over an implicit
 capability carried by a deniable `ambient` effect. There is no ambient authority
 here to carry it. So this OS is the **first target where cap-strict is not a
@@ -296,7 +301,7 @@ this pairing and to no other.
 
 ## 9. Standard library
 
-[ADR-0028](../decisions/0028-stdlib-scope.md)'s outer ring, with each minting
+[ADR-0028](../../decisions/0028-stdlib-scope.md)'s outer ring, with each minting
 capability shipping alongside its simulated twin, is already the right shape, and
 the simulated twin is what would let a Wizzy program be *tested on the host* and
 *run on the target*. That matters more here than usual: the OS verifies hardware
@@ -320,7 +325,7 @@ The alignment is the best thing in this document (§1), and it has two edges.
 
 **Cancellation.** Trio semantics, where the first child failure cancels its siblings,
 level-triggered so it reaches a thread that never blocks
-([ADR-0031](../decisions/0031-liveness.md)), requires withdrawing operations
+([ADR-0031](../../decisions/0031-liveness.md)), requires withdrawing operations
 already submitted. The OS has no general cancel and says so, calling it Phase
 7's problem and declining to add "an opcode with no caller." **Wizzy is that
 caller**, and this is the clearest case of one project's decision scheduling the
@@ -331,7 +336,7 @@ in-process between green threads, typed, with rendezvous and buffered sends. The
 OS's is between *programs*, carries bytes and handles, and attenuates rights at
 both ends (D-110). Giving them one name would be the "two constructs secretly
 one" rule applied backwards: this is one name secretly covering two things.
-Endpoint linearity ([ADR-0031](../decisions/0031-liveness.md)) is what unifies them
+Endpoint linearity ([ADR-0031](../../decisions/0031-liveness.md)) is what unifies them
 at the *type* level: an OS channel endpoint is a `resource`, closed on every
 exit path, which is exactly a handle.
 
@@ -391,7 +396,7 @@ Written down so the answer is falsifiable rather than enthusiastic.
   the target, the interpreted route dies and everything waits on Cranelift.
   Unmeasured today, and the cheapest thing here to measure.
 - **Numeric destabilisation.** If sized and unsigned integers cannot be added
-  without reopening [ADR-0013](../decisions/0013-numeric-semantics.md), the cost is
+  without reopening [ADR-0013](../../decisions/0013-numeric-semantics.md), the cost is
   paid in the language's core rather than at its edge.
 - **A moving ABI.** The OS is at Phase 6 of thirteen. Its handle table and ring
   are settled; its bootstrap protocol, cancellation, exit status and filesystem
@@ -399,7 +404,7 @@ Written down so the answer is falsifiable rather than enthusiastic.
   rewritten.
 - **Attention.** Some of Wizzy's own exit gates are unfinished: effect-aware semver and
   the generated corpus harness. The memory benchmark comparison has since been held
-  ([results](../../benchmarks/memory/RESULTS.md)). A second consumer is a good forcing
+  ([results](../../../benchmarks/memory/RESULTS.md)). A second consumer is a good forcing
   function only when the first one is done.
 - **The one-mechanism rule.** If the OS seam ends up as a second standard
   library rather than a second implementation of the first, the design has been
@@ -410,11 +415,11 @@ Written down so the answer is falsifiable rather than enthusiastic.
 ## 14. Non-goals, restated
 
 - **The kernel is not in scope.** It stays Rust, and the non-goal in
-  [ROADMAP.md](../../ROADMAP.md) stands unamended. What is considered here is
+  [ROADMAP.md](../../../ROADMAP.md) stands unamended. What is considered here is
   userland, which is a different claim, stated explicitly so the existing
   non-goal is not read as having already settled this question.
 - **No FFI is required, and none should be added for this.** §3.2.
 - **This document decides nothing.** Every fork it names needs an ADR before any code:
   the integer schedule, the component bet, the channel naming, the seam's owner, and the
   manifest placement. Several of them belong in the OS's decision log rather than in
-  [docs/decisions/](../decisions/).
+  [docs/decisions/](../../decisions/).

@@ -1,7 +1,12 @@
 # Audit handoff, 2026-09-03
 
+> **Archived 2026-09-06.** A closed audit, kept for the trail. Its findings, schedules and next
+> steps describe the state it examined and are not live instructions; the facts it settled
+> are owned by the records it names, by [STATUS.md](../../../STATUS.md) and by the
+> [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
+
 An adversarial read of the 38 commits between `f1a55d1` and `fb36252` (the two days ending
-2026-09-03), against [AGENTS.md](../../AGENTS.md) and [CONTRIBUTING.md](../../CONTRIBUTING.md).
+2026-09-03), against [AGENTS.md](../../../AGENTS.md) and [CONTRIBUTING.md](../../../CONTRIBUTING.md).
 What the audit repaired is in the commit that carries this file; git records it. This
 file holds what the audit found and did not settle, because each item needs a decision or
 more work than a repair.
@@ -12,11 +17,11 @@ until a superseding one cites the evidence below.
 ## Design questions
 
 - **ADR-0120 changes ADR-0092's tier model without saying so.**
-  [ADR-0120](../decisions/0120-shadowing-yields-a-call-it-cannot-take.md) lists three
+  [ADR-0120](../../decisions/0120-shadowing-yields-a-call-it-cannot-take.md) lists three
   receiver tiers: this module; the receiver type's home module *together with the
   prelude's Wizzy functions*; the prelude's builtins. `receiver_candidate_tiers` in
   `crates/wizc/src/check/world.rs` matches that.
-  [ADR-0092](../decisions/0092-dot-calls-reach-the-type-s-home-module.md) says the prelude
+  [ADR-0092](../../decisions/0092-dot-calls-reach-the-type-s-home-module.md) says the prelude
   stays in the fallback set *behind* the home module and never distinguishes a prelude
   function written in Wizzy from one written in Rust. Two consequences are unrecorded: a
   home-module `show(p: Point)` and the prelude's generic `show<T: Show>` now sit at the
@@ -27,7 +32,7 @@ until a superseding one cites the evidence below.
   ADR-0120 states why sharing the distance cannot produce two fitting candidates and why
   builtins are a separate tier, and marks ADR-0092's fallback sentence amended.
 - **ADR-0119's law is wider than its tests.**
-  [ADR-0119](../decisions/0119-a-rejected-import-is-a-mark.md) says every compiler query,
+  [ADR-0119](../../decisions/0119-a-rejected-import-is-a-mark.md) says every compiler query,
   including hover, completion, definition, `wzi effects` and `wzi capabilities`, answers
   for a rejected import exactly as it would with the fix-it applied. The only test,
   `a_rejected_import_answers_and_binds_nothing` in `crates/wizc/tests/imports.rs`, asserts
@@ -36,12 +41,12 @@ until a superseding one cites the evidence below.
 - **ADR-0121 names a better design and no phase.** Its Rationale says making `Ty` a DAG
   with interning is "the better end state" and that the residual is recorded "until
   then". AGENTS.md requires naming the phase that delivers it, and
-  [ROADMAP.md](../../ROADMAP.md) has no interning item. Add the roadmap line and cite it.
+  [ROADMAP.md](../../../ROADMAP.md) has no interning item. Add the roadmap line and cite it.
 
 ## Records that do not follow the template
 
-- None of [ADR-0118](../decisions/0118-unreleased-migrations-close-with-their-spelling.md)
-  through [ADR-0124](../decisions/0124-source-is-what-it-renders.md) has a one-paragraph
+- None of [ADR-0118](../../decisions/0118-unreleased-migrations-close-with-their-spelling.md)
+  through [ADR-0124](../../decisions/0124-source-is-what-it-renders.md) has a one-paragraph
   Decision. ADR-0118 also bundles two reaffirmations (of ADR-0052 and ADR-0065) into a
   record about migrations, and ADR-0122 carries a Consequences section the template does
   not have. Restructure: one bold paragraph under Decision, mechanism under Rationale,
@@ -73,7 +78,7 @@ by a test, never restated. These are restated:
   reference page. Each should carry one sentence and the ADR link.
 - `site/src/content/docs/community/index.md`, `site/src/pages/index.astro`, and
   `STATUS.md` say the repository is private. They are now on the visibility checklist in
-  [readiness.md](../launch/readiness.md); a test that fails on the phrase once a
+  [readiness.md](../../launch/readiness.md); a test that fails on the phrase once a
   `repositoryPublic` constant flips would be stronger.
 
 ## Smaller items
@@ -96,12 +101,12 @@ by a test, never restated. These are restated:
 - `docs/launch/adoption.md` generalizes ("every surviving solo language", "every healthy
   small language") and cites survey figures without links. Attach sources or scope the
   claims to the projects studied.
-- Hidden characters: [ADR-0124](../decisions/0124-source-is-what-it-renders.md)'s set
+- Hidden characters: [ADR-0124](../../decisions/0124-source-is-what-it-renders.md)'s set
   now includes the soft hyphen. The line and paragraph separators `U+2028` and `U+2029`
   and the Hangul fillers `U+115F`, `U+1160`, `U+3164`, `U+FFA0` render as blank or as a
   break depending on the viewer and are not in the set. Decide whether "renders as
   nothing" covers them.
-- `docs/research/recovery-ledger-2026-08-29.md` keeps per-item "answered by" markers
+- `docs/research/archive/recovery-ledger-2026-08-29.md` keeps per-item "answered by" markers
   that stopped being maintained; the header now says so. Bringing Q07, Q12, Q19, and Q20
   current (ADR-0091, ADR-0118, the prelude inventory, ADR-0094) would let the sentence go.
 - The em-dash test in `site/scripts/site.test.mjs` exempts `docs/decisions` and

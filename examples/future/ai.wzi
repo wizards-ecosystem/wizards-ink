@@ -1,5 +1,5 @@
 // DESIGN SKETCH: AI as an ordinary package.
-// Delivered by: ADR-0008 declared effects, ROADMAP v0.3 packages.
+// Delivered by: ADR-0008 declared effects, ADR-0129, ROADMAP M2 packages (G-073).
 //
 // AI is an ordinary effectful library: `effect ai` is DECLARED BY THE LIBRARY, not
 // built into the compiler. The core language works perfectly with no AI provider.

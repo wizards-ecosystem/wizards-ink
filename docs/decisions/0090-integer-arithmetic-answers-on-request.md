@@ -25,7 +25,7 @@ for any format with arithmetic in it all read numbers from somewhere they do not
 and every one of them is killed by its own input.
 
 This is the second of the two hard blockers the
-[self-hosting rehearsal](../research/pre-bootstrap-readiness-2026-08-29.md) found. It
+[self-hosting rehearsal](../research/archive/pre-bootstrap-readiness-2026-08-29.md) found. It
 worked around it with forty-five hand-written lines of `checked_add`, `checked_sub`,
 `checked_mul`, `checked_div` and `checked_neg`, each guarding against a hand-written
 `int_max`/`int_min` before every operation. Getting `checked_mul`'s four sign cases right

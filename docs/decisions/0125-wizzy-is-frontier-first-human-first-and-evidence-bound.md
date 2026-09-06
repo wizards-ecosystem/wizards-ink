@@ -42,7 +42,7 @@ retracted both sentences ten days later, and the retraction was only possible be
 design center had been stated as human-first all along. A stance that had leaned on the
 AI narrative would have lost its reason to exist with the retraction.
 
-The owner decided the fork in [the godfile](../research/godfile-2026-09-03.md): D01
+The owner decided the fork in [the godfile](../research/archive/godfile-2026-09-03.md): D01
 replaces "theory-first, adoption-agnostic" with frontier-first, human-first,
 evidence-bound; D02 fixes the center of gravity in durable backend and userland software
 with the Wizard's OS userland first-class but not exclusive; D03 sells technical leverage,

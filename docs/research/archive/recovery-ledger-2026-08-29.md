@@ -1,16 +1,21 @@
 # Recovery ledger and design review, 2026-08-29
 
+> **Archived 2026-09-06.** A historical handoff, kept for the trail. Its findings, schedules and next
+> steps describe the state it examined and are not live instructions; the facts it settled
+> are owned by the records it names, by [STATUS.md](../../../STATUS.md) and by the
+> [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
+
 A finished work session's evidence, kept for the trail rather than as an agenda. It was
 `CONSIDERATIONS.md` at the repository root until 2026-09-02, when its resume state,
 implementation queue, and continuation prompt were dropped: every item in them was closed
 or had moved into a durable record, which is the condition that document set for its own
 retirement. What survives here is what the session found, not what it planned to do next.
-The per-item "answered by" markers below were last maintained on 2026-08-29; the
-[foundation matrix](foundation-law-matrix.md) is the current index of what each question
+The per-item "answered by" markers below were maintained on 2026-08-29 and brought current for Q07, Q12, Q19 and Q20 on 2026-09-06; the
+[foundation matrix](../foundation-law-matrix.md) is the current index of what each question
 became.
 
-Nothing here is normative. Accepted records in [../decisions/](../decisions/) and the
-[specification](../spec/) govern; where this disagrees with them, they win. The
+Nothing here is normative. Accepted records in [../decisions/](../../decisions/) and the
+[specification](../../spec/) govern; where this disagrees with them, they win. The
 [foundation audit](audit-2026-08-26-foundations.md) is the corrected evidence record for
 the same checkpoint.
 
@@ -144,7 +149,7 @@ guest semantics, or remove it. Presentation may fold the effect; semantics may n
 
 #### F05. Channel endpoint/resource design is internally unwritable
 
-**Resolved by [ADR-0071](../decisions/0071-identity-payloads-require-data.md).** The
+**Resolved by [ADR-0071](../../decisions/0071-identity-payloads-require-data.md).** The
 shared `Channel<T>` surface remains, identity-owned payloads require structural `Data`,
 and the endpoint/static-liveness parts of ADR-0031 are explicitly superseded. The
 all-blocked detector remains the liveness mechanism.
@@ -477,7 +482,7 @@ facet, or explicit trusted boundaries.
 
 ### Q04. What does `uses` mean, and what separately proves purity/query safety? — answered
 
-[ADR-0080](../decisions/0080-uses-projects-nominal-captures.md) accepts the two-level
+[ADR-0080](../../decisions/0080-uses-projects-nominal-captures.md) accepts the two-level
 model below: `uses` projects nominal authority; referential determinism and query safety
 are derived from the full capture summary.
 
@@ -496,7 +501,7 @@ handed capabilities. Do not call “no ambient authority” pure.
 
 ### Q05. What concurrency guarantee should channels provide?
 
-**Answered by [ADR-0071](../decisions/0071-identity-payloads-require-data.md):** ordinary
+**Answered by [ADR-0071](../../decisions/0071-identity-payloads-require-data.md):** ordinary
 shared, closeable channels; structured scopes; a runtime all-blocked detector; and no
 static deadlock-freedom claim. `Data` is the separate memory boundary and does not pretend
 to be a protocol theorem.
@@ -514,7 +519,7 @@ acyclicity theorem from endpoint linearity alone.
 
 ### Q06. How far does the mode/multiplicity system go? — answered for pre-package work
 
-[ADR-0082](../decisions/0082-linearity-is-structural.md) accepts structural linearity,
+[ADR-0082](../../decisions/0082-linearity-is-structural.md) accepts structural linearity,
 partial moves, `Copy`, and derived cleanup for ordinary products and collections. Other
 future mode axes remain separate decisions.
 
@@ -537,9 +542,9 @@ That immediate requirement is now decided by ADR-0071. The broader linear-produc
 mode-design question remains open; it is no longer needed to repair the shipped identity
 graph.
 
-### Q07. Is the punctuation/reserved ledger permanent? — answered for the conflicts
+### Q07. Is the punctuation/reserved ledger permanent? — answered for the conflicts; the raw-string form by ADR-0091 and the ledger's standing by ADR-0122
 
-[ADR-0078](../decisions/0078-contracts-use-clauses-not-closed-syntax.md) keeps `where`
+[ADR-0078](../../decisions/0078-contracts-use-clauses-not-closed-syntax.md) keeps `where`
 and `@` shut, uses `requires`/`ensures` for contracts, and infers non-suspension without an
 annotation. The unrelated raw-string and ledger hypotheses below do not meet their
 governing ADRs' revisit clauses.
@@ -611,7 +616,7 @@ rules. Collection constructors then cease to be compiler syntax, constructor val
 ordinary function behavior, and future `Heap`/codecs do not add exceptions. The parser
 must resolve `<` without whitespace hacks; specify the grammar deliberately.
 
-### Q12. Are import aliases mandatory?
+### Q12. Are import aliases mandatory? — answered: kept mandatory by ADR-0118, then made optional for M1 by ADR-0136
 
 ADR-0052's `import std.io as io` repeats the visible last path segment and permits a
 misleading alias. Recommendation: bind the last segment by default; require `as` only for
@@ -692,7 +697,7 @@ Choose:
 Recommendation: keep it inferred until the cost model and all supported backends can state
 and test the same contract.
 
-### Q19. What is the standard/prelude boundary?
+### Q19. What is the standard/prelude boundary? — answered by the generated prelude inventory (spec/prelude-inventory.md), ADR-0062 and ADR-0083
 
 The prelude is still not enumerated. A large standard library “promised forever” conflicts
 with a lean trusted core and with evolving HTTP/regex/crypto/date standards.
@@ -708,7 +713,7 @@ This decision gates placement and inventory for bootstrap functions, collection 
 iteration, `Heap`, codecs, the problem corpus, and ADR-0056's already-accepted named bitwise
 API; it does not reopen whether those bitwise functions exist.
 
-### Q20. What evidence admits a collection or algorithm to the prelude?
+### Q20. What evidence admits a collection or algorithm to the prelude? — answered by ADR-0094 and ADR-0098
 
 ADR-0068 originally mixed “the bound is impossible,” “users can implement the structure,”
 and “the language should ship it.” The current evidence correction separates those claims;

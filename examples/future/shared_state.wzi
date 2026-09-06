@@ -1,5 +1,5 @@
 // DESIGN SKETCH: `Shared<T>`, acyclic by type.
-// Delivered by: ADR-0032, ADR-0037, ROADMAP v0.3. `shared` is reserved for it.
+// Delivered by: ADR-0032, ADR-0135, ROADMAP M6 (G-095). `shared` is reserved for it.
 //
 // Shared<T> is the ONLY way (besides actors) to get reference semantics, and using
 // it is visible in every signature that touches it, via the `state` effect.

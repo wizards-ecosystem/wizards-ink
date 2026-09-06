@@ -43,7 +43,8 @@ the runner emits, retains every raw runner response, the computed medians, toolc
 versions, executable hashes, and the hashes of `reference.go`, this script, and every
 workload. It adds what schema 2 lacked: the commit and tree the measurement was taken
 from, and whether that source was clean. That binding is the whole point of the schema
-bump, because a number nobody can trace to reachable source is not evidence.
+bump, because a number nobody can trace to reachable source is not evidence. Counter sets
+may grow within a schema; a removed or renamed field bumps it.
 `-RequireGate` requires `-Out` and exits nonzero unless every measured case is at most
 1.5× its Go reference. Preserve that JSON with any gate claim; a failed gate is a result
 rather than something to normalize away. [RESULTS.md](RESULTS.md) records each retained

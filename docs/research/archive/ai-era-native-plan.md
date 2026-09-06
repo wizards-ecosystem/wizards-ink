@@ -1,10 +1,15 @@
 # Research Plan: AI-Era-Native Wizzy
 
+> **Archived 2026-09-06.** A retired plan, kept for the trail. Its findings, schedules and next
+> steps describe the state it examined and are not live instructions; the facts it settled
+> are owned by the records it names, by [STATUS.md](../../../STATUS.md) and by the
+> [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
+
 Status: **historical investigation proposal — no decisions made**
 
 Archived as a proposal on 2026-09-04. This file schedules no active work. Any investigation
-must enter through the [roadmap subtraction gate](../../ROADMAP.md#roadmap-subtraction)
-and the [current thesis](../vision.md); the original questions below remain evidence of
+must enter through the [roadmap subtraction gate](../../../ROADMAP.md#roadmap-subtraction)
+and the [current thesis](../../vision.md); the original questions below remain evidence of
 what was proposed, including framing superseded by ADR-0125.
 
 - Written: 2026-08-25
@@ -38,15 +43,15 @@ Investigate the full stack rather than assuming every problem belongs in the lan
 - **Ecosystem:** packages, component boundaries, manifests, approvals, observability,
   deployment, and compatibility with existing Rust/Python/TypeScript systems.
 
-Use the existing evaluation criteria in [the vision](../vision.md): human usability, AI
+Use the existing evaluation criteria in [the vision](../../vision.md): human usability, AI
 usability, compiler inferability, safety, toolability, performance, complexity budget,
 composability, and escape hatch.
 
 ## Evidence process
 
 This investigation is an input to the existing process, not a third design channel beside
-[ADR-0041](../decisions/0041-evidence-source.md) and
-[ADR-0068](../decisions/0068-leetcode-evidence.md).
+[ADR-0041](../../decisions/0041-evidence-source.md) and
+[ADR-0068](../../decisions/0068-leetcode-evidence.md).
 
 - Each Wizzy prototype is checked, formatted, and run or tested through the public `wzi`
   path; every supported backend must agree where both apply.

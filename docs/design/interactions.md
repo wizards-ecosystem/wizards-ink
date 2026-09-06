@@ -33,17 +33,16 @@ data, bugs end a fault domain, and cleanup uses the one structural unwind.
 Rows FD-01 through FD-06, FD-09, and FD-10 describe implemented behavior at the current
 scope. The [G-027 runtime](../research/guest-depth-runtime-2026-09-05.md) adds
 typed child resource-limit propagation and the declared per-task guest-depth budget to
-FD-08; this does not combine the separate compiler, artifact or allocation budgets.
-The independent reference and transition controls and combined Windows Rust gate pass;
-the runtime record scopes current validation. Platform qualification and final integration
-remain open. FD-04/05 shielding and first-primary precedence remain: termination zero with a non-cancellation
+FD-08; this does not combine the separate compiler, artifact or allocation budgets, and
+[STATUS.md](../../STATUS.md) states what holds today.
+FD-04/05 shielding and first-primary precedence remain: termination zero with a non-cancellation
 cleanup failure becomes status 1, including a suppressed resource limit; a primary nonzero
 termination keeps its status. FD-07 allocation failure still limits what host cleanup can
 execute, and FD-09 promises remaining cleanup processing, not arbitrary helper success.
 FD-11 is implemented at whole-program launch;
-runtime attenuation remains M2. Components, packages, build plugins, supervision, and their
-smaller domains are planned at M2 or M6. Native crashes and scheduler failures deliberately
-remain process failures.
+runtime attenuation remains M2. Components, packages, build plugins, and the minimal
+supervised fault boundary are planned at M2; actors and their domains at M6. Native
+crashes and scheduler failures deliberately remain process failures.
 
 ## Cross-feature interaction matrix
 

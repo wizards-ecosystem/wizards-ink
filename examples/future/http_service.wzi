@@ -1,5 +1,5 @@
 // DESIGN SKETCH: a service over the standard library's outer ring.
-// Delivered by: ADR-0028, ROADMAP v0.3.
+// Delivered by: ADR-0028, ADR-0130, ROADMAP M2 (the outer ring) and G-090.
 //
 // A small HTTP service. One green thread per connection: plain functions all the way.
 

@@ -42,10 +42,9 @@ Both backends keep guest call frames as data. The tree-walker drives the typed A
 its own explicit continuation machine; it does not borrow the VM's bytecode or native
 stack. The [G-027 implementation](../research/guest-depth-runtime-2026-09-05.md)
 replaces the fixed call-depth panic policy with the declared per-task budget and typed
-FD-08 outcome of [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md).
-The independent reference and transition controls and combined Windows Rust gate pass;
-the runtime record scopes current validation. Platform qualification and final integration
-remain open. Its execution machinery is independent, but it shares parsing, lowering,
+FD-08 outcome of [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md);
+[STATUS.md](../../STATUS.md) states what holds today.
+Its execution machinery is independent, but it shares parsing, lowering,
 checking and primitive implementations with the VM. Backend agreement alone therefore
 does not establish a semantic law; G-023 requires expectations derived independently
 from the Core rules and spec beside that comparison.
@@ -207,16 +206,22 @@ Logit masking only pays inside an inference server, so it waits for a completion
 integration; until then the grammar is published machine-readably to keep that door
 open.
 
-**Generation-time API (committed in ADR-0023, from the 2026 alignment audit
-[research/alignment.md](../research/alignment.md)):** the 2025 research wave
-(type-constrained decoding at PLDI 2025, Hazel's incremental typing at OOPSLA 2025)
-says AI-era compilers will be judged on *generation-time* queries, not just after-the-
-fact diagnostics: incremental **prefix-typability** ("can this token sequence still
-extend to a well-typed program?") and **type-inhabitation search** (candidate
-expressions for a hole, ranked). The Salsa spine makes both natural incremental
-queries; they land with the v0.2 query API. They serve clients that are not agents just as
-well, among them structure editors, refactoring tools, and `wzi check --watch`: one API,
-two audiences.
+**Generation-time queries (committed in ADR-0023 decision 5, from the 2026 alignment
+audit [research/alignment.md](../research/archive/alignment.md)):** the 2025 research wave
+(type-constrained decoding at PLDI 2025, Hazel's typed holes for language models at
+OOPSLA 2024 and its incremental typing at OOPSLA 2025) says AI-era compilers are judged on
+*generation-time* questions as well as after-the-fact diagnostics. What ships today is the
+inhabitation half: `expectedType` answers between tokens on recovered paths, `holes` and
+`fits` rank candidates by type and by the enclosing authority budget, and
+`contextFor(hole)` assembles the expected type, the scope, and the related definitions
+([ADR-0029](../decisions/0029-marked-core.md)). A general **prefix-typability** query,
+whether a token sequence can still extend to a well-typed program, is not built and has no
+roadmap row; the decoding-side queries that would consume it were decided against under
+ADR-0029 until Wizzy owns an inference loop, and whether the prefix query itself stays
+committed, is deferred, or is refused is an owner decision recorded in the
+[documentation reset](../research/documentation-reset-2026-09-06.md#owner-decisions-required).
+The shipped queries are incremental on the Salsa spine and serve structure editors and
+refactoring tools as well as agents: one API, two audiences.
 
 ## Partial programs and typed holes
 
@@ -273,7 +278,13 @@ is an interchange format, never the internal model).
 
 Stage 0 is **Rust** (implementation tool, not conceptual foundation), optimized for
 correctness, simplicity, debuggability, and speed of semantic experimentation, in that
-order. Self-hosting (lexer → parser → full compiler in Wizzy; A builds B builds C with
-B ≡ C) is **gated on the memory model surviving one full stable version**, not on a date.
-The low-level runtime (scheduler, RC primitives) may stay Rust indefinitely:
+order. Self-hosting closes the compiler and the first-party tools at a reproducible fixed
+point: stage 0 builds A, A builds B, B builds C, and B and C are byte-identical after a
+written normalization list
+([ADR-0127](../decisions/0127-self-hosting-closes-the-compiler-not-the-runtime.md)). It is
+**gated on the declared Foundation Baseline** of
+[ADR-0126](../decisions/0126-stability-is-earned-in-stages.md), not on a date and not on a
+version survived, and it lands at M4 in the [program map](../../ROADMAP.md#program-map).
+The runtime substrate (the scheduler, reference-counting primitives, the allocator, and
+code generation) may stay Rust until replacing a component creates concrete value:
 self-hosting means the compiler, not zero Rust.

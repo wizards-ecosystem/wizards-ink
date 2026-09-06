@@ -46,13 +46,20 @@ fn godfile_archive_is_retired_and_fully_dispositioned() {
         "the root Godfile is a duplicate backlog; keep only the retired research record"
     );
 
-    let godfile = std::fs::read_to_string(root.join("docs/research/godfile-2026-09-03.md"))
+    let godfile = std::fs::read_to_string(root.join("docs/research/archive/godfile-2026-09-03.md"))
         .expect("godfile record");
     assert!(
         godfile
             .contains("**Status:** reconciled source record; retired from authority on 2026-09-04")
     );
-    assert!(godfile.contains("[reconciliation](godfile-reconciliation-2026-09-04.md)"));
+    let reconciliation_link = "../godfile-reconciliation-2026-09-04.md";
+    assert!(godfile.contains(&format!("[reconciliation]({reconciliation_link})")));
+    assert!(
+        root.join("docs/research/archive")
+            .join(reconciliation_link)
+            .is_file(),
+        "the godfile's reconciliation link resolves from the archive"
+    );
 
     let reconciliation =
         std::fs::read_to_string(root.join("docs/research/godfile-reconciliation-2026-09-04.md"))
@@ -172,7 +179,7 @@ fn every_subtracted_plan_has_an_owner() {
 #[test]
 fn every_owner_decision_has_one_current_record() {
     let root = root();
-    let godfile = std::fs::read_to_string(root.join("docs/research/godfile-2026-09-03.md"))
+    let godfile = std::fs::read_to_string(root.join("docs/research/archive/godfile-2026-09-03.md"))
         .expect("godfile record");
     let constitution = std::fs::read_to_string(
         root.join("docs/decisions/0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md"),
@@ -200,7 +207,7 @@ fn every_owner_decision_has_one_current_record() {
 #[test]
 fn every_godfile_change_has_one_acyclic_roadmap_home() {
     let root = root();
-    let godfile = std::fs::read_to_string(root.join("docs/research/godfile-2026-09-03.md"))
+    let godfile = std::fs::read_to_string(root.join("docs/research/archive/godfile-2026-09-03.md"))
         .expect("godfile record");
     let roadmap = std::fs::read_to_string(root.join("ROADMAP.md")).expect("roadmap");
     let source_ids = ids_with_prefix(&godfile, "#### ");

@@ -1,5 +1,10 @@
 # Worktree reconciliation, 2026-09-05
 
+> **Archived 2026-09-06.** A historical handoff, kept for the trail. Its findings, schedules and next
+> steps describe the state it examined and are not live instructions; the facts it settled
+> are owned by the records it names, by [STATUS.md](../../../STATUS.md) and by the
+> [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
+
 The obsolete-worktree cleanup is complete: only `wizards-ink` and the active
 `wizards-ink-g027-runtime` checkout remain. Eighteen obsolete folders, fifteen
 local component branches and seven remote component/dependency branches were
@@ -37,7 +42,7 @@ directory layout or an assertion that cleanup has finished.
 | `salsa028` | Salsa 0.28.2 dependency and required query API migration | Independently reviewed; combined editor integration remains pending |
 | `ty-drop` | Iterative destruction of compiler types | Integrated; preserve the original isolated commit and distinguish preliminary drafts |
 
-The [retained consolidation archive](artifacts/prelaunch-consolidation-7ae3565/README.md)
+The [retained consolidation archive](../artifacts/prelaunch-consolidation-7ae3565/README.md)
 contains the earlier source dispositions and exact identities. Its initial inventory
 had 16 worktrees including the main directory; subsequent editor, dependency and
 contract checkouts explain the later count. The original snapshots retain their
@@ -57,17 +62,17 @@ accepted integration, preserve required objects in pushed history, and refresh i
 actual status. Build products need identity records, not copies in Git. Detached
 baselines and sensitivity experiments need evidence retention, not source merging.
 After removal, check local and remote refs and PRs again. The owner's requested
-clean main state remains part of the [Foundation scope](foundation-preparation-2026-09-04.md#authorized-scope).
+clean main state remains part of the [Foundation scope](../foundation-preparation-2026-09-04.md#authorized-scope).
 This inventory performs no deletion, baseline declaration or publication.
 
 ## Subsequent evidence retention
 
 Checkpoint `dfeb4613b1bfa486b9a3baacd181b81807eb5665` integrated the reviewed editor
 and Salsa source and committed the consolidation archive referenced above. Its
-[editor-publication record](editor-publication-2026-09-05.md) binds the combined tests.
+[editor-publication record](../editor-publication-2026-09-05.md) binds the combined tests.
 The table remains the original disposition at `f5da982`.
 
-The [folder-evidence archive](artifacts/prelaunch-folder-retention-2026-09-05/README.md)
+The [folder-evidence archive](../artifacts/prelaunch-folder-retention-2026-09-05/README.md)
 preserves all 113 files from three subsequent static disposition packets, including
 71 retained original-path records. Its portable verifier checks the packet inventories;
 repository verification additionally checks 597 external archive files and fixed Git
@@ -93,7 +98,7 @@ implementation checkout brings the observed registered total to **19 sibling wor
 plus the main directory: 20**. The earlier 16- and 19-directory inventories retain their
 original dates and populations.
 
-The [G-027 implementation record](guest-depth-runtime-2026-09-05.md) describes its active
+The [G-027 implementation record](../guest-depth-runtime-2026-09-05.md) describes its active
 runtime, CLI, replay, native-continuation and acceptance work. Its uncommitted source and
 development evidence must remain available until the final source is independently
 reviewed, validated, integrated and retained. Scoped passing tests do not complete that
@@ -133,7 +138,7 @@ and probe commits without changing that reviewed tree. Both are in local main
 and the private preparation branch. The earlier pending-history observations
 above keep their original scope; that preservation requirement is now satisfied.
 
-The [final retirement archive](artifacts/prelaunch-retirement-2026-09-05/README.md)
+The [final retirement archive](../artifacts/prelaunch-retirement-2026-09-05/README.md)
 retains a fresh audit of the 18 obsolete worktrees and the eleven intermediate
 contract records it found still uncovered. Its verifier checks all 25 payloads
 and 1,753 joins to already retained source and evidence. Every obsolete worktree
@@ -141,7 +146,7 @@ HEAD is an ancestor of the preparation checkpoint. The deliberate comparison
 overlays remain evidence, and the audit records which disposable binaries lose
 exact-byte replay when their folders are removed.
 
-The [ref disposition and checkpoint gate](artifacts/prelaunch-ref-retirement-2026-09-05/README.md)
+The [ref disposition and checkpoint gate](../artifacts/prelaunch-ref-retirement-2026-09-05/README.md)
 preserve the exact branch/PR observations, the superseded dependency PR source,
 and the required Rust checks for this documentation/evidence checkpoint.
 Those checks cover the existing 1,608 compiler inputs at `1cfabc2`: formatting
@@ -165,7 +170,7 @@ Salsa dependency commit `dcf65dcbad020eeed1442335d6f117dc6b8fac22`; its compiler
 source is unchanged from `1cfabc2`. Both retention archives were verified against
 the committed bytes and pushed history before any obsolete folder was removed.
 
-The [execution archive](artifacts/prelaunch-retirement-execution-2026-09-05/README.md)
+The [execution archive](../artifacts/prelaunch-retirement-execution-2026-09-05/README.md)
 retains a fresh check immediately before each of the eighteen removals, including
 all 1,769 noncache records. Every named directory stayed within the explicit
 Documents allowlist. The readback confirms that only main and the active compiler
@@ -192,7 +197,7 @@ the obsolete folders does not complete the Foundation goal or declare a release.
 The active `wizards-ink-g027-runtime` checkout carried the interrupted G-024
 compiler-limit change set. It was completed in place, committed as
 `98ac661` on top of the branding commit `c9865e1`, fast-forwarded into `main`, and
-recorded in [compiler-budgets-2026-09-06.md](compiler-budgets-2026-09-06.md). The
+recorded in [compiler-budgets-2026-09-06.md](../compiler-budgets-2026-09-06.md). The
 worktree folder and its local `codex/g027-runtime` branch were then removed with
 `git worktree remove` and `git branch -d`; the branch head is reachable from `main`.
 

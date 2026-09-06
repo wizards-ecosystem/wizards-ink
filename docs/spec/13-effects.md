@@ -13,7 +13,10 @@ An **effect** in source is a nominal authority kind a function may exercise: `io
 the authority projection of its full capture summary, and the clause is a **promise**,
 which is the whole of why it is written down at all. `random` is the authority to draw
 from a seeded, replayable generator, never a secure one: what `std.random` promises is
-stated with its inventory ([prelude inventory](prelude-inventory.md)).
+stated with its inventory ([prelude inventory](prelude-inventory.md)). The secure source
+is decided and not yet built: `std.secrets` under the sibling effect `secrets`, which never
+rolls up under `random`, lands with the standard library's outer ring at M2
+([ADR-0139](../decisions/0139-secrets-are-minted-under-their-own-effect.md)).
 
 ```wzi
 fn score(user: User) -> Int {
@@ -207,5 +210,6 @@ without impersonating another module's authority or requiring a compiler change.
   [design/effects.md](../design/effects.md) and needs the v0.3 capability runtime.
 - **`ambient`.** The convenience-mode authority effect ([design/authority.md](../design/authority.md),
   [ADR-0039](../decisions/0039-ambient-boundary.md)) is not implemented.
-- **Trait method effect bounds.** An effect budget that implementations must fit is
-  designed, not built.
+- **Interface requirement effect ceilings.** An authority ceiling on an interface
+  requirement that every conformance must fit is accepted for M1
+  ([ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md)), not built.

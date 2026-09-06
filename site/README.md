@@ -7,7 +7,8 @@ compiler. Pagefind, the sitemap, `llms.txt`, and every page are produced in
 
 The production stack is pinned to Astro 7.2.10, Starlight 0.41.10, Node 24.20.0 LTS,
 and pnpm 11.25.0. The locked build and test dependencies require Node 22.20 or newer;
-Node 24 is the production LTS selected here. pnpm 11.25.0 is the Node 24/Corepack-compatible package-manager version
+Node 24 is the production LTS selected here. A machine below that floor is unsupported
+even when the checks happen to pass on it. pnpm 11.25.0 is the Node 24/Corepack-compatible package-manager version
 validated with this dependency graph. Upgrade the runtime, package manager, direct
 dependencies, and lockfile together through the full site gate. TypeScript is pinned
 to 6.0.3 because `@astrojs/check` 0.9.10 does not support TypeScript 7.
@@ -123,11 +124,10 @@ Learn, Guide, Reference, Concepts, Project, and Community pages live beside them
 `src/content/docs/`. Canonical pages override Starlight's edit URL to point at the
 original repository file. Site-authored pages point at their real file under `site/`.
 
-The repository currently has no canonical `STATUS.md`, tour, or CLI guide. Therefore
-`/project/status/` is an explicitly site-owned snapshot that links to `ROADMAP.md`, the
-launch-readiness and claims records, and implementation evidence. Update that snapshot
-in the same pull request whenever a phase changes; the roadmap and other canonical pages
-flow through staging automatically.
+`/project/status/` is the staged copy of the repository's `STATUS.md`, so it changes only
+there and flows through staging like the roadmap and every other canonical page. The tour
+and the CLI reference are site-authored; the CLI reference is pinned to `wzi --help` by a
+test rather than kept in step by hand.
 
 ## Cloudflare Workers Static Assets
 

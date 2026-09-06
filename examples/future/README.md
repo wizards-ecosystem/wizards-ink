@@ -22,8 +22,8 @@ deleted from here.
 | --- | --- |
 | [effects.wzi](effects.wzi) | Effect rows in stored function types, the boundary v0.2 drew |
 | [capabilities.wzi](capabilities.wzi) | Authority as a value handed to `main` and attenuated |
-| [actors.wzi](actors.wzi) | State with behavior, serialized on its own green thread |
-| [shared_state.wzi](shared_state.wzi) | `Shared<T>`, acyclic by type, visible in every signature |
+| [actors.wzi](actors.wzi) | State with behavior, serialized on its own green thread; the ordinary shared-service model of ADR-0135, landing at M6 |
+| [shared_state.wzi](shared_state.wzi) | `Shared<T>`, acyclic by type, in the expert shared-memory module of ADR-0135, landing at M6 |
 | [http_service.wzi](http_service.wzi) | A service over the standard library's outer ring |
 | [ai.wzi](ai.wzi) | AI as an ordinary package that declares its own effect |
 | [tagged_strings.wzi](tagged_strings.wzi) | The use site only: ADR-0064 struck the protocol and recorded no replacement |

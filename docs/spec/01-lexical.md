@@ -42,7 +42,11 @@ literal, a raw string, or between tokens
   `U+202E` and `U+2066` to `U+2069`, the shape of CVE-2021-42574;
 - the soft hyphen `U+00AD`, the zero-width space `U+200B`, the word joiner `U+2060`, the
   invisible operators `U+2061` to `U+2064`, and a byte-order mark `U+FEFF` anywhere but
-  the first position of the file, where it is trivia.
+  the first position of the file, where it is trivia;
+- the line separator `U+2028` and the paragraph separator `U+2029`, which many viewers
+  render as a line break the lexer never saw, and the Hangul fillers `U+115F`, `U+1160`,
+  `U+3164` and `U+FFA0`, which render as a blank
+  ([ADR-0138](../decisions/0138-line-separators-and-fillers-are-hidden-characters.md)).
 
 The zero-width joiner and non-joiner are **not** hidden: an emoji sequence and a Persian
 word are written with them, and refusing them would refuse the text. Nor are the

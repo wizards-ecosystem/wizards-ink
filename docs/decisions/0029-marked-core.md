@@ -36,7 +36,7 @@ rather than an error that stops effect inference, so `wzi effects`, `wzi capabil
 and the manifest still answer on a program whose `uses` clause is wrong. Without this
 the rule is half-kept: types would be total and effects would not, and the effect system
 is exactly what the manifest and the AI queries read. A 2026-08 search found no published
-work extending marking to effects ([review](../research/review-2026-08-24.md) — a search, not a
+work extending marking to effects ([review](../research/archive/review-2026-08-24.md) — a search, not a
 proof of absence); on that reading this is Wizzy-first territory, and either way it is
 implementation work, not research.
 

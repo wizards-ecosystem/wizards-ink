@@ -138,7 +138,9 @@ enum Shape {
 let s = Shape.Circle(2.0)
 ```
 
-Variants may carry positional payloads or none. A variant declared in the current module,
+Variants may carry positional payloads or none; labeled payloads are accepted for M1 under
+[ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) and stay
+refused until that lands. A variant declared in the current module,
 in the prelude, or in an enum imported by name may be bare in expressions and patterns
 ([ADR-0093](../decisions/0093-an-import-may-name-a-type.md)); a variant reached only
 through a module binding stays qualified.

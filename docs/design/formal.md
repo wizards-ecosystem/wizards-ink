@@ -22,14 +22,15 @@ A theorem is a statement about an artifact, and that rule had asked for proofs b
 Core artifact existed. The executable relation now provides the stable subject that the
 proof track needs.
 
-**Accepted extension, 2026-09-05:**
+**Extension:**
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) specifies
 declared guest-call depth and resource-limit transitions in Core. The
-[runtime record](../research/guest-depth-runtime-2026-09-05.md) records passing independent
-reference and transition controls and the combined Windows Rust gate. Platform qualification
-and final integration remain open. The historical relation gate and existing arithmetic/inout
-conformance do not establish those transitions; the new evidence has its own bounded scope.
-No Foundation milestone or new proof is declared here.
+[runtime record](../research/guest-depth-runtime-2026-09-05.md) is its implementation
+evidence and [STATUS.md](../../STATUS.md) states what holds today. The historical relation
+gate and existing arithmetic/inout conformance do not establish those transitions; the
+extension's own fixtures are attached to their rule families in the
+[executable index](../formal/core-index.md). No Foundation milestone or new proof is
+declared here.
 
 ## Evidence classes
 
@@ -53,16 +54,17 @@ that model with a small Core calculus and, over time, proofs for the guarantees 
 promise. The current relation gives one definitive answer for each shipped construct and
 keeps proof claims distinct from conformance tests.
 
-The 2025–26 reference bar includes OCaml's DRF-à-la-Mode (POPL 2025) and Verona's Reggio
-(PLDI 2025). Those projects publish mechanized race-freedom results. Wizzy's T5 is only
-`specified`: it states race freedom for the shipped Core without `Shared`, but nobody has
-proved it for Wizzy.
+The 2025–26 reference bar includes OCaml's DRF-à-la-Mode (POPL 2025) and the Verona
+line's region work (Reggio, OOPSLA 2023; dynamic region ownership for Python, PLDI 2025).
+Those projects publish proved race-freedom results, `cited` here and not reproduced.
+Wizzy's T5 is only `specified`: it states race freedom for the shipped Core without
+`Shared`, but nobody has proved it for Wizzy.
 
 ## Wizzy Core
 
 **[formal/core.md](../formal/core.md).** The pre-extension relation gate is held. It covers
-the following behavior; the ADR-0137 budget amendment has separate scoped conformance
-evidence above, with platform qualification and final integration still open:
+the following behavior; the ADR-0137 budget amendment has its own conformance evidence,
+indexed beside it:
 
 - values, `let`/`var`, blocks, nominal data, generics, patterns, and derived operations;
 - by-value and `inout` parameters, second-class places, exclusivity, and COW values;

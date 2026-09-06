@@ -2,6 +2,8 @@
 
 - Status: accepted; import spelling amended by
   [ADR-0052](0052-imports-name-their-binding.md)
+- Amended by: [ADR-0139](0139-secrets-are-minted-under-their-own-effect.md) (`std.secrets`
+  joins the minting core)
 - Date: 2026-08-24
 
 ## Problem
@@ -88,3 +90,9 @@ The ring grows something that cannot be written without minting — a facility t
 a primitive the core does not expose. That is evidence the core is drawn in the wrong
 place, and the response is to move the line deliberately rather than to widen the ring's
 privileges.
+
+**Amended 2026-09-06.** [ADR-0139](0139-secrets-are-minted-under-their-own-effect.md) adds
+`std.secrets` to the minting core, under its own effect `secrets`, because a secret must
+come from the host and cannot be written in ordinary Wizzy. `std.crypto` stays in the ring
+exactly as listed above; the only pieces a machine must promise, fixed-time comparison and
+zeroing, live in `std.secrets`.

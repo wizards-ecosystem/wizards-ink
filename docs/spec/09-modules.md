@@ -83,7 +83,9 @@ import geometry.Shape as Shape      // a pub type inside that module
   insertion had been made
   ([ADR-0118](../decisions/0118-unreleased-migrations-close-with-their-spelling.md),
   [ADR-0119](../decisions/0119-a-rejected-import-is-a-mark.md)).
-  There are no glob or selective imports.
+  [ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) makes the
+  alias optional at M1, so `import std.fs` will bind `fs`; until that lands the bare form
+  stays `missing-import-alias`. There are no glob or selective imports.
 - Project module path components and their real `.wzi` filename stems are canonical
   `snake_case`. Renaming a module changes the path, filename, and every resolved import
   as one project transaction; an import binding rename changes only its `as` name and

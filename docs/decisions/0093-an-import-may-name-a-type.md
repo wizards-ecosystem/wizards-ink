@@ -20,7 +20,7 @@ match token.kind {
 ```
 
 In an application that is a corner case. In a compiler, cross-module enum matching is the
-main text: the [self-hosting rehearsal](../research/pre-bootstrap-readiness-2026-08-29.md)
+main text: the [self-hosting rehearsal](../research/archive/pre-bootstrap-readiness-2026-08-29.md)
 recorded a single match arm running to 89 columns of which 60 were qualification. There is
 no selective import and no per-type alias, so nothing shortens it.
 

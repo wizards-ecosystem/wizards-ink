@@ -209,11 +209,11 @@ const structuredData = {
         <article class="proof">
           <h3><strong>Checked corpus</strong></h3>
           <p>
-            The v0.1 and v0.2 acceptance programs run in the compiler suite
-            across Linux, macOS, and Windows. An Ubuntu CLI gate separately
-            checks formatting and warnings. Site examples add output and backend
-            checks. <a href={sitePath("learn/examples/")}
-              >Inspect the examples</a
+            CI defines the v0.1 and v0.2 acceptance checks for Linux, macOS, and
+            Windows, plus an Ubuntu CLI gate for formatting and warnings; the
+            platforms that have actually run them are recorded on the status
+            page. Site examples add output and backend checks. <a
+              href={sitePath("learn/examples/")}>Inspect the examples</a
             >{" "}and the <a
               href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/ci.yml"
               >cross-platform workflow</a
@@ -244,11 +244,10 @@ const structuredData = {
           <h3><strong>Measured, scoped performance</strong></h3>
           <p>
             All seven workloads held the project's 1.5x gate in one
-            source-bound, five-sample Windows schema-3 record,
-            <code>gate-2026-09-02.json</code>, measured 2026-09-02 at commit <code
-              >12e1564</code
-            >. It used a 13th Gen Intel Core i7-13700KF, Rust 1.97.1, and Go
-            1.27.0. This native-tier result is not a general speed claim.
+            source-bound, five-sample Windows record measured on 2026-09-02. The
+            rows, machine, toolchains, and source identity are stated once, in
+            the retained record. This native-tier result is not a general speed
+            claim.
             {" "}<a href={sitePath("design/evidence/memory-results/")}
               >Read every row</a
             >.
@@ -352,8 +351,8 @@ const structuredData = {
         </article>
         <article class="status-card">
           <h3>Self-hosting</h3><p class="future">
-            <strong>Rehearsal only.</strong> Real bootstrap waits on syntax holding
-            still through one full version.
+            <strong>Rehearsal only.</strong> The production compiler begins after
+            the declared Foundation Baseline and lands at M4.
           </p>
         </article>
         <article class="status-card">

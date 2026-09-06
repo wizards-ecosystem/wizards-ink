@@ -150,11 +150,9 @@ target-specific deadline or backpressure policy.
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends only
 the host depth outcome here: report `resource-limit` for `guest-call-depth`, configured
 maximum and attempted count, with logical body/PC attribution when source is absent.
-The `wizrt` adapter implements that typed outcome; focused depth and existing multi-budget
-controls pass in the
-[G-027 record](../research/guest-depth-runtime-2026-09-05.md), separately from the compiler
-runtime's independent transition reference. The combined Windows Rust gate passes;
-platform qualification and final integration remain open. Version 1's image bytes,
+The `wizrt` adapter implements that typed outcome; the
+[G-027 record](../research/guest-depth-runtime-2026-09-05.md) is its evidence and
+[STATUS.md](../../STATUS.md) states what holds today. Version 1's image bytes,
 validation, supported scalar surface and other
 quotas do not change. The existing frame setter need not narrow from `usize`; the shared portable configuration
 range is 0 through 65,536, including root admission. Default-argument and aggregate bodies

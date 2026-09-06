@@ -80,7 +80,7 @@ parser, resolver and type checker, evaluator, and structured diagnostics, over n
 modules. It exists to answer the question [ROADMAP.md](../ROADMAP.md)'s v0.4 actually
 asks, which a single algorithm problem cannot: whether the language carries a compiler at
 the shape and size of one. What it found is recorded in the
-[pre-bootstrap readiness report](../docs/research/pre-bootstrap-readiness-2026-08-29.md),
+[pre-bootstrap readiness report](../docs/research/archive/pre-bootstrap-readiness-2026-08-29.md),
 including the two gaps that block the real bootstrap.
 
 Like the catalogue, it is evidence rather than acceptance corpus, so it stays here and

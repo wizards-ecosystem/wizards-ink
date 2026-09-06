@@ -15,7 +15,7 @@
 ## Problem
 
 This record is the transfer decision of the
-[source program](../research/godfile-2026-09-03.md): owner decisions D10 ("Eligible
+[source program](../research/archive/godfile-2026-09-03.md): owner decisions D10 ("Eligible
 linear resources and exclusive capabilities may transfer between tasks atomically;
 ownership and cleanup move") and D11 ("Ordinary data preserves value semantics across
 task boundaries; physical move/copy is an optimization and expensive copies are

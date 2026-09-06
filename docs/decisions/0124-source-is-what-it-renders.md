@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-09-03
+- Amended by: [ADR-0138](0138-line-separators-and-fillers-are-hidden-characters.md) (six more code points)
 - Extends: [ADR-0007](0007-comments-doc-comments.md), [ADR-0044](0044-multi-line-strings.md),
   [ADR-0075](0075-naming-grammar-and-semantic-renames.md)
 

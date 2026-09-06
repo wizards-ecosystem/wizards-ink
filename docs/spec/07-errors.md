@@ -11,7 +11,7 @@ Wizzy has exactly two guest failure channels, with a bright line between them:
    `panic("...")`. Panics abort the
    program with a stack trace. They are **not** catchable in v0.1 and are **not tracked
    as effects**, because a `throw`/`panics` annotation system would end up on nearly every
-   function and prove nothing (see [brief-audit.md](../research/brief-audit.md), defect 11).
+   function and prove nothing (see [brief-audit.md](../research/archive/brief-audit.md), defect 11).
 
 Host execution can also stop through cancellation, termination or the accepted FD-08
 resource-limit contract below. Those outcomes use structured unwind; they add no guest
@@ -91,10 +91,9 @@ not one character where the caller can count characters first.
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) replaces the
 fixed 4,000-call panic with a declared execution budget. The
-[G-027 runtime](../research/guest-depth-runtime-2026-09-05.md) implements the
-profile and admission paths. Independent reference and transition controls and the combined
-Windows Rust gate pass; the runtime record scopes current validation. Platform qualification
-and final integration remain open. The following contract does not itself declare a gate held.
+[G-027 runtime record](../research/guest-depth-runtime-2026-09-05.md) is its
+implementation evidence, and [STATUS.md](../../STATUS.md) states what holds today. This
+chapter states the contract and declares no gate.
 
 An execution declares one immutable maximum of simultaneous logical guest calls **per
 task**, default **65,536**. Implementations must support explicit configurations from 0

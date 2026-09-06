@@ -1,5 +1,10 @@
 # Batch 6 integration gate — 2026-09-01
 
+> **Archived 2026-09-06.** A closed audit, kept for the trail. Its findings, schedules and next
+> steps describe the state it examined and are not live instructions; the facts it settled
+> are owned by the records it names, by [STATUS.md](../../../STATUS.md) and by the
+> [roadmap](../../../ROADMAP.md). Start from the [documentation map](../../README.md).
+
 This nonnormative report records the final adversarial integration pass over the language,
 runtime, compiler queries, generated catalogue, self-hosting rehearsal, performance gate,
 and public documentation. The accepted ADRs and normative specification remain law.
@@ -238,7 +243,7 @@ justified by the catalogue result alone.
 ## Retained performance evidence
 
 The fresh retained schema-3 record is
-[`benchmarks/memory/gate-2026-09-01.json`](../../benchmarks/memory/gate-2026-09-01.json),
+[`benchmarks/memory/gate-2026-09-01.json`](../../../benchmarks/memory/gate-2026-09-01.json),
 SHA-256 `5610e66aff43c53f3eae949de54f2a715991c3bca893f87f6d93c71a5e61b088`.
 It was measured from the clean baseline commit and tree named above at
 `2026-09-01T15:42:39.1502204Z`, on Windows 10.0.26200 x64 with a 13th Gen Intel Core

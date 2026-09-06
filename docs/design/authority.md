@@ -168,6 +168,18 @@ that gains authority is visible before any code runs.
 Each layer answers one question, and composes with the next: the compiler derives what a
 program can do (effects) → the program controls what its parts may do (values) → the user
 controls what the whole program may do (flags) → the ecosystem sees all of it (manifests).
-No mechanism duplicates another; deleting any one reopens a hole. Unsafe/FFI code (a
-far-future concern) is capability-gated too: `unsafe` blocks require the `caps.unsafe`
-value, making their introduction conspicuous in review diffs.
+No mechanism duplicates another; deleting any one reopens a hole. Foreign code is not an
+escape hatch from the design:
+[ADR-0128](../decisions/0128-there-are-two-foreign-boundaries.md) gives Wizzy exactly two
+foreign boundaries, a capability-enforced Wasm component and a generated, contract-checked
+native C-ABI binding, and every foreign reach carries one of four evidence classes
+(`proved`, `component-enforced`, `trusted-native`, `opaque-native`) on every surface that
+reports authority, with `opaque-native` reported as full-authority-equivalent. `unsafe`
+and `extern` stay shut and there is no `caps.unsafe`, because ordinary source never
+manipulates raw pointers. How a conventional host runs a program by default, and what a
+package may do at build time, is
+[ADR-0129](../decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md):
+open by default with first-class audit and restricted modes, and sealed builds with
+declared plugins in place of lifecycle scripts. Neither boundary and none of the modes
+beyond the whole-effect launch flags is built yet; they are M2 rows in the
+[program map](../../ROADMAP.md#program-map).

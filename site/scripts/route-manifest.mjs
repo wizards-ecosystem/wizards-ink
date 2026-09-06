@@ -15,6 +15,7 @@ const exactRoutes = [
   ["GOVERNANCE.md", "project/governance", "Governance"],
   ["SECURITY.md", "project/security", "Security reporting"],
   ["SUPPORT.md", "project/support", "Getting help"],
+  ["docs/README.md", "project/documentation", "Documentation map"],
   ["docs/vision.md", "design/vision", "Vision"],
   [
     "docs/os-userland.md",
@@ -103,7 +104,7 @@ const anchorAliases = new Map([
     ],
   ],
   [
-    "docs/research/audit-2026-08-26-foundations.md",
+    "docs/research/archive/audit-2026-08-26-foundations.md",
     [
       {
         alias: "r04-floats-ord-and-eq-disagree",

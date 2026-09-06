@@ -10,7 +10,8 @@ source and tested release evidence.
 
 `evaluation/README` should fit on one screen and contain:
 
-- one paragraph explaining Wizzy as an experimental readable systems language;
+- one paragraph explaining Wizzy in the vocabulary of [positioning](positioning.md): an
+  experimental, frontier-first language for durable backend and userland software;
 - why it exists, centered on the connected effects, authority, package and runtime path;
 - exact release version, full SHA and publication date;
 - two supported evaluation choices: a no-signup browser or hermetic path if available,

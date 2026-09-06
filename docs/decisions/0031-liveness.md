@@ -68,12 +68,12 @@ the two endpoints that would close the loop — never as an annotation. Wizzy's 
 deadlock freedom is **not yet `specified`**: the rule is implemented and the theorem is
 a statement about a calculus that is not written ([ADR-0042](0042-theory-sequencing.md)).
 **A 2026-08 search found no industrial-style language shipping machine-checked deadlock
-freedom** ([review](../research/review-2026-08-24.md) — a search, not a proof of absence).
+freedom** ([review](../research/archive/review-2026-08-24.md) — a search, not a proof of absence).
 
 **3. Nursery semantics, mechanized.** Quiescence on scope exit, error-group determinism,
 cancellation-safety of shielded cleanup — **not yet `specified`**, and no theorem gates a
 release ([ADR-0042](0042-theory-sequencing.md)). **A 2026-08 search found no formal semantics or
-mechanized theorem for Trio-style nurseries** ([review](../research/review-2026-08-24.md) — a
+mechanized theorem for Trio-style nurseries** ([review](../research/archive/review-2026-08-24.md) — a
 search, not a proof of absence). If that holds, Wizzy's scope theorem stated maximally is
 the first account of structured concurrency itself; if it does not, the theorem is worth
 the same and the claim around it is smaller.

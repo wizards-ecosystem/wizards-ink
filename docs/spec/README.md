@@ -5,8 +5,8 @@ by the build: it is syntax-checked unless `wzi no-parse` marks a deliberately in
 non-program fragment. That is the one opt-out. The stronger invariant is that every sample
 follows every accepted [decision record](../decisions/). The live implementation and
 evidence status is the [foundation matrix](../research/foundation-law-matrix.md); the
-[syntax-lock handoff](../research/syntax-lock-handoff-2026-08-26.md) and earlier
-[foundation audit](../research/audit-2026-08-26-foundations.md) are historical evidence.
+[syntax-lock handoff](../research/archive/syntax-lock-handoff-2026-08-26.md) and earlier
+[foundation audit](../research/archive/audit-2026-08-26-foundations.md) are historical evidence.
 
 | Chapter | What it settles |
 | --- | --- |

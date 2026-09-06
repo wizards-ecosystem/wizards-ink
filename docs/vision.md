@@ -112,7 +112,7 @@ quantifier needs a superseding ADR.
 
 Every foundational fork has been decided and recorded, see
 [decisions/](decisions/) for the full set with rationale, and
-[research/brief-audit.md](research/brief-audit.md) for the audit of the original draft brief. Headlines:
+[research/brief-audit.md](research/archive/brief-audit.md) for the audit of the original draft brief. Headlines:
 
 | Area | Decision |
 | --- | --- |

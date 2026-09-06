@@ -9,10 +9,10 @@ import {
 export const siteName = "Wizzy";
 
 export const siteDescription =
-  "Readable systems programming with compiler-checked authority.";
+  "An experimental language that moves mechanically checkable reasoning into the compiler, with compiler-reported authority.";
 
 export const socialImageAlt =
-  "Wizzy: readable systems programming. Experimental, pre-0.1, source-only.";
+  "Wizzy: technical leverage, compiler-carried. Experimental, pre-0.1, source-only.";
 
 export const socialImageWidth = 1200;
 export const socialImageHeight = 630;

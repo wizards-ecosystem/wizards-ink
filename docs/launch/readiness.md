@@ -4,7 +4,7 @@
 
 The first public launch follows Gate 2. Gate 2 follows Gate 1, the Foundation and
 Bootstrap Baseline, and the v0.4 self-hosting fixed point: the staged-stability decision
-D18 in the [godfile record](../research/godfile-2026-09-03.md) and
+D18 in the [godfile record](../research/archive/godfile-2026-09-03.md) and
 [ADR-0126](../decisions/0126-stability-is-earned-in-stages.md). The version label is
 secondary. Launch only when a person on a clean supported machine can:
 
@@ -54,7 +54,9 @@ one immutable commit. Nothing about Gate 1 is a public action.
 - [x] Speculative inference has one auditable transaction invariant.
 - [ ] Fuzzing and resource-exhaustion gates are green.
 - [ ] Unsafe runtime paths pass the expanded evidence matrix.
-- [ ] Compiler service scale meets the published internal thresholds.
+- [ ] Compiler service scale meets the Tier B thresholds at 1M lines published in
+  [benchmarks/scale/README.md](../../benchmarks/scale/README.md#thresholds); Tier A at
+  100K lines is G-028's own acceptance and opens the M1 surface batch.
 - [ ] Independent semantic-preservation checks cover every active lowering boundary.
 
 ### Authority packages and interop
@@ -143,8 +145,9 @@ correctness, artifact integrity, licensing, or a false core claim.
   runtime enforcement, package approval, artifact integrity, and operating-system
   sandboxing. It states which of these are and are not provided.
 - [ ] The public security model states that a trap is not catchable by ordinary code
-  ([errors](../spec/07-errors.md)), and a preview that advertises a long-running
-  network service ships at least a minimal supervised fault boundary, so that one
+  ([errors](../spec/07-errors.md)), and the preview advertises a long-running network
+  service, so it ships the supervised fault boundary of G-090 (decided 2026-09-06 under
+  ADR-0130), so that one
   request's arithmetic on untrusted input ends a fault domain and not the process
   ([ADR-0130](../decisions/0130-a-bug-kills-a-fault-domain-and-a-supervisor-reports-it.md)).
 - [ ] The claims matrix is re-audited against the candidate SHA, including every known

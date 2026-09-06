@@ -14,7 +14,7 @@
 
 ## Problem
 
-Owner decision D15 in [the godfile](../research/godfile-2026-09-03.md) reads: "Ordinary
+Owner decision D15 in [the godfile](../research/archive/godfile-2026-09-03.md) reads: "Ordinary
 concurrency is structured tasks + values + moved resources + actors; multicore and
 synchronization power live behind that model." Constitution item 7 fixes the first half
 (structured, colorless, suspension inferred) and item 8 the second: "Programmers spawn

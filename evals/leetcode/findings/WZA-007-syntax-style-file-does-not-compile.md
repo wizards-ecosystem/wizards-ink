@@ -56,7 +56,7 @@ header claim should not survive as written.
 
 The root sketch is now preserved byte for byte in the
 [research archive](../../../docs/research/artifacts/syntax-style-2026-08-31.wzi), with
-an indexed [historical-context record](../../../docs/research/syntax-style-archive-2026-09-05.md).
+an indexed [historical-context record](../../../docs/research/archive/syntax-style-archive-2026-09-05.md).
 Current launch guidance draws from the specification and gated acceptance examples.
 The LeetCode suite remains independently reviewed evaluation material. This closes the
 stale root-guidance issue without rewriting the historical evidence or treating all

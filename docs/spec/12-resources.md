@@ -8,11 +8,7 @@ Decision: [ADR-0015](../decisions/0015-object-model.md) §resources, refined by
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends this
 same unwind with typed resource limits and exempt implicit-close admission, specified in
-[chapter 7](07-errors.md#guest-call-depth-budget). The
-[runtime](../research/guest-depth-runtime-2026-09-05.md) has passing independent reference
-and ownership/cleanup transition controls, including nested failure projection. The record
-scopes current validation, including the passing combined Windows Rust gate; platform
-qualification and final integration remain open. The ownership rules below are unchanged.
+[chapter 7](07-errors.md#guest-call-depth-budget). The ownership rules below are unchanged.
 
 Some values *are* unique in the world: a file handle, a socket, a database transaction, a
 lock. Declaring the type `resource` makes that part of its public API, and the compiler then

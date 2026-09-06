@@ -1,5 +1,5 @@
 // DESIGN SKETCH: the capability runtime.
-// Delivered by: ADR-0009, ADR-0039, ADR-0081, ROADMAP v0.3.
+// Delivered by: ADR-0009, ADR-0039, ADR-0081, ADR-0123, ADR-0129, ROADMAP M2 (G-070).
 //
 // Authority = holding a value. `main` receives the root capability; everything else
 // gets exactly the slice it's handed. No ambient authority exists.

@@ -305,7 +305,10 @@ then targets are assigned left-to-right.
                           (counts[w] ?? 0) + 1)
 ```
 
-Comparison operators do not chain (`a < b < c` is a compile error).
+Comparison operators do not chain (`a < b < c` is a compile error). One-direction ordering
+chains (`a < b <= c`, with `b` evaluated once) are accepted for M1 under
+[ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) and stay
+refused until that lands.
 
 **Operators never run user-written code**
 ([ADR-0021](../decisions/0021-calls-and-constants.md)): arithmetic operators are

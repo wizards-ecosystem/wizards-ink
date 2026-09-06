@@ -1,6 +1,6 @@
 # Alignment Audit, 2026-09-03: What the Field Did While Wizzy Was Being Built
 
-Supersedes in part [alignment.md](alignment.md) (2026-08-23). That audit stands except
+Supersedes in part [alignment.md](archive/alignment.md) (2026-08-23). That audit stands except
 where this one names a row. Sources verified 2026-09-03.
 
 The 2026-08-23 audit scored ten decision clusters against practitioner surveys and the

@@ -9,10 +9,9 @@ surface is [spec/12](../spec/12-resources.md).
 resource-limit propagation through that same unwind. Implicit close admission is exempt,
 explicit close and ordinary helpers stay budgeted, and there is no fresh cleanup allowance.
 Transferred arguments of a refused call remain owned for reverse cleanup with no body or
-inout copy-out. The [runtime](../research/guest-depth-runtime-2026-09-05.md) has
-passing independent reference and transition controls for these boundaries, including
-nested failure projection. The record scopes current validation, including the passing
-combined Windows Rust gate; platform qualification and final integration remain open.
+inout copy-out. The [runtime record](../research/guest-depth-runtime-2026-09-05.md) is the
+implementation evidence for these boundaries, including nested failure projection, and
+[STATUS.md](../../STATUS.md) states what holds today.
 
 Wizzy has two systems that reason about uniqueness. The original draft brief never said
 where one ends and the other begins; that boundary is the entire content of this design:

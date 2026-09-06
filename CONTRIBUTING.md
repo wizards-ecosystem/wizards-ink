@@ -96,7 +96,9 @@ written down in [GOVERNANCE.md](GOVERNANCE.md).
 
 Every record carries the sections below. A record that changes what a program means
 also names its migration stage under the staged stability policy
-([ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md)).
+([ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md)). Records numbered
+below 0125 predate the template and are exempt; every record from ADR-0125 on carries all
+nine sections.
 
 ```markdown
 # ADR-NNNN: Title
@@ -148,6 +150,17 @@ That is why [ROADMAP.md](ROADMAP.md) holds sequence and gates while
 [STATUS.md](STATUS.md) holds what is true today, and why the site's CLI reference is
 pinned to `wzi --help` by a test rather than kept in step by hand. A second copy of a fact
 does not stay true; it just fails quietly somewhere a reader will find it first.
+
+### Changing a fact
+
+[docs/README.md](docs/README.md) is the map: it names the owner of each kind of fact and
+the reading path for each task. To change a fact, find its owner there, edit the owner
+only (a decision is superseded by a new record, never edited), update the acceptance or
+evidence the owning roadmap row names, and regenerate the views by running the
+documentation tests, the site check, and the agent-reference check listed on that page. A
+session does not need a new audit, handoff, or plan file; a dated research record is for
+durable evidence that has no other home, and it enters the research index with its
+disposition.
 
 ## Doc style
 

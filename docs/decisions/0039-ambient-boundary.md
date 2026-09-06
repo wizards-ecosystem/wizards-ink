@@ -20,7 +20,7 @@ authority model has full spec coverage and zero corpus representation.
 If the pleasant way to write Wizzy stays the ambient way everywhere, `ambient` appears in
 most derived manifests. A flag that appears in most manifests carries no information, and
 the model degrades to the `--allow-all` failure mode that
-[research/alignment.md](../research/alignment.md) names as practitioner-rejection risk #2
+[research/alignment.md](../research/archive/alignment.md) names as practitioner-rejection risk #2
 — reached from inside the language rather than through user impatience.
 
 ## Decision

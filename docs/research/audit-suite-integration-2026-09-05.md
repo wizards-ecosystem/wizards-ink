@@ -62,7 +62,7 @@ and twenty passing focused nonstress commands. It distinguishes original constra
 larger stress workloads, and missing assertions. The
 [interim report](../../evals/leetcode/REPORT.md) carries those outcomes and the fixing
 revision and ownership-test evidence for WZA-001. The
-[syntax study archive](syntax-style-archive-2026-09-05.md) resolves WZA-007's stale
+[syntax study archive](archive/syntax-style-archive-2026-09-05.md) resolves WZA-007's stale
 root guidance while preserving the original file.
 
 The [second review](../../evals/leetcode/results/review-batch2-2026-09-05.json) covers

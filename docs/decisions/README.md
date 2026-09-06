@@ -5,7 +5,7 @@ Every accepted design decision in Wizzy is recorded here. Format and rules:
 ADR citing new evidence. The [foundation matrix](../research/foundation-law-matrix.md)
 indexes every current/superseded edge and its implementation evidence; neither a newer
 date nor untracked prose silently wins. Records 0125 to 0136 reconcile the law with the
-owner-approved [source program](../research/godfile-2026-09-03.md); where an old
+owner-approved [source program](../research/archive/godfile-2026-09-03.md); where an old
 record's own revisit trigger did not fire, the new record says so and cites the owner
 decision instead.
 
@@ -147,7 +147,9 @@ decision instead.
 | [0134](0134-systems-numerics-and-bytes-are-ordinary-types.md) | Fixed-width and unsigned integers, `Byte`, `Bytes`, bit operators, explicit overflow modes, and raw IEEE floats are ordinary types beside `Int` and finite `Float` |
 | [0135](0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) | Ordinary concurrency is structured tasks, values, moved resources, and actors; multicore and shared memory live behind that model |
 | [0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) | Six ergonomic changes land before the Foundation Baseline and close the syntax faucet |
-| [0137](0137-call-depth-is-a-declared-execution-budget.md) | One declared per-task guest-call budget, typed resource-limit outcome and native continuation contract; accepted and specified, implementation pending |
+| [0137](0137-call-depth-is-a-declared-execution-budget.md) | One declared per-task guest-call budget, typed resource-limit outcome and native continuation contract |
+| [0138](0138-line-separators-and-fillers-are-hidden-characters.md) | Six more code points that render as a line break or as nothing join ADR-0124's refused set |
+| [0139](0139-secrets-are-minted-under-their-own-effect.md) | `std.secrets` mints under its own effect with a redacted, fixed-time-compared `Secret` holder, and `std.crypto` stays ordinary Wizzy proven by vectors |
 
 ## Researched and not taken
 
@@ -258,7 +260,7 @@ does not learn the rejection without its reversal.
 
 ### Refused unless identity-level evidence changes
 
-The retired [source program](../research/godfile-2026-09-03.md) section 8 closes these
+The retired [source program](../research/archive/godfile-2026-09-03.md) section 8 closes these
 outright. Each is bound to the record that refuses it. The only reopen condition any of
 them has is the one constitution item 16 of
 [ADR-0125](0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md) allows: a

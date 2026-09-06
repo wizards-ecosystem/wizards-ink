@@ -64,6 +64,10 @@ fn hidden(c: char) -> Option<(&'static str, &'static str)> {
         '\u{2060}' => Some(("a word joiner", NOTHING)),
         '\u{FEFF}' => Some(("a byte-order mark away from the start of the file", NOTHING)),
         '\u{2061}'..='\u{2064}' => Some(("an invisible operator", NOTHING)),
+        // ADR-0138: viewers break the line here; the lexer never saw a newline.
+        '\u{2028}' => Some(("a line separator", "renders as a line break")),
+        '\u{2029}' => Some(("a paragraph separator", "renders as a line break")),
+        '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}' => Some(("a Hangul filler", NOTHING)),
         _ => None,
     }
 }
@@ -1542,6 +1546,23 @@ mod tests {
             vec!["hidden-character"]
         );
         assert_eq!(codes("let a = 1\n\u{FEFF}"), vec!["hidden-character"]);
+        // ADR-0138: a line separator in a comment reads as two lines and lexes
+        // as one, and a Hangul filler renders as a blank inside a literal or
+        // between tokens.
+        assert_eq!(
+            codes("// note\u{2028}let evil = 1\n"),
+            vec!["hidden-character"]
+        );
+        assert_eq!(
+            codes("let a = \"ad\u{2029}min\"\n"),
+            vec!["hidden-character"]
+        );
+        assert_eq!(
+            codes("let a = \"ad\u{3164}min\"\n"),
+            vec!["hidden-character"]
+        );
+        assert_eq!(codes("let\u{115F} a = 1\n"), vec!["hidden-character"]);
+        assert_eq!(codes("let\u{2028} a = 1\n"), vec!["hidden-character"]);
         // What is legitimately part of text stays: a joiner in an emoji
         // sequence, a non-joiner in Persian, and a right-to-left mark.
         assert_eq!(
