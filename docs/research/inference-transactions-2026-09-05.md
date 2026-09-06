@@ -93,6 +93,11 @@ independent semantic oracles, G-025's permanent fuzz matrix, or G-028's scalabil
 This slice does not complete G-020's compiler-stack repair, G-022's semantic module split,
 the remaining M1 surface, or any public-launch gate.
 
+That limit is dated at the slice's own checkpoint. The
+[module ownership section](#module-ownership-after-the-transaction-repair) below was
+added afterwards and records the checkpoints that completed G-022's decomposition;
+the sentence above is not withdrawn, it describes the earlier state.
+
 The journal avoids cloning accumulated module tables and checker bodies at each probe
 entry. Removed stack entries are retained for undo, scalar/context snapshots are copied,
 and each journaled mutation carries an undo entry until its owning transaction closes.
