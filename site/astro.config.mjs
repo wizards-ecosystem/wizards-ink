@@ -197,6 +197,7 @@ export default defineConfig({
             { slug: "project/status" },
             { slug: "project/roadmap" },
             { slug: "project/contributing" },
+            { slug: "project/writing" },
             { slug: "project/license" },
             { slug: "community" },
           ],

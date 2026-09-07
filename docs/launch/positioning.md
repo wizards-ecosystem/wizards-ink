@@ -146,7 +146,8 @@ Every comparison page should include:
 Use direct, technically modest language. Prefer "the compiler rejects this program" to
 "unparalleled safety." Prefer "the retained record contains seven workloads" to
 "blazing fast." Label each statement as current, designed, measured, or future when the
-boundary is not obvious. Public copy uses no em dash.
+boundary is not obvious. Public copy uses no em dash. The writing guide that applies this
+voice to every page is [docs/writing.md](../writing.md).
 
 That rule covers everything written to be read now: the README, the roadmap, the vision,
 this directory, `STATUS.md`, the authored site pages, and the normative spec and design

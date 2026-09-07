@@ -63,6 +63,7 @@ a slice of every push would.
 Code standards, for humans and AI agents equally, live in [AGENTS.md](AGENTS.md).
 The short version: fix root causes, no workarounds; comments are rare and short; small
 modules, no premature abstraction; unit tests colocated, corpus tests in `tests/`.
+Documentation follows [docs/writing.md](docs/writing.md).
 
 ## Task boundaries
 
@@ -145,8 +146,10 @@ An implementation detail that preserves every observable contract needs no decis
 record ([GOVERNANCE.md](GOVERNANCE.md#proposals)). A receipt does not license a
 workaround; the standards in [AGENTS.md](AGENTS.md) still apply.
 [.github/pull_request_template.md](.github/pull_request_template.md) asks a pull request
-for the same information; it prompts a reviewer and enforces nothing, and private local
-work records the same information in its closeout instead.
+for the same information, plus the documentation sources the change edits, how its
+examples were verified, and which generated outputs were regenerated; it prompts a
+reviewer and enforces nothing, and private local work records the same information in its
+closeout instead.
 
 ## How decisions get made
 
@@ -248,11 +251,24 @@ disposition.
 
 ## Doc style
 
+[docs/writing.md](docs/writing.md) is the writing guide: the voice, the page forms, the
+rules for terms, examples, caveats, claims, and links, and a review checklist with
+before-and-after examples. Read it before changing documentation. Three requirements are
+repeated here because they are gates as much as style:
+
 - Specs are normative: "is", "must", "traps", not "could", "might", "ideally".
 - Every code sample in every doc must follow every accepted ADR (samples are the first
-  test suite the language has).
+  test suite the language has), and every `wzi` fence in the spec is syntax-checked.
 - Cross-link with relative Markdown links; keep chapters short enough to read in one
   sitting.
+
+Reviewing a documentation change has two passes. The technical pass reads the diff for
+changed meaning, dropped conditions, unsupported claims, and examples that do not match
+their explanation. The editorial pass reads each changed page as its intended reader:
+can they find the answer, understand the terms, follow the example, and see the
+limitations without knowing the project's process. Before either pass, the change has
+edited the owning file, regenerated the views, and passed the checks in
+[docs/README.md](docs/README.md#changing-a-fact).
 
 ## License and sign-off
 

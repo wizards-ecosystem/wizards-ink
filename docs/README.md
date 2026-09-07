@@ -1,10 +1,10 @@
 # Wizzy documentation map
 
-This page is the entry point to the repository's documentation. It says where each kind
-of fact lives, which reading path fits a task, and how a change travels from the file that
-owns a fact to the views that show it. It states no fact of its own: every claim about the
-language, its status, or its plan belongs to one of the files below, and this page only
-points at them.
+This page is the entry point to the repository's documentation: where each kind of fact
+lives, which reading path fits a task, and how a change travels from owner to view.
+
+It states no fact of its own: every claim about the language, its status, or its plan
+belongs to one of the files below, and this page only points at them.
 
 ## Reading paths
 
@@ -17,6 +17,7 @@ points at them.
 | Execute the next milestone | the [program map](../ROADMAP.md#program-map) and the open rows of the active milestone table, each of which states what holding means; the [decision points](../ROADMAP.md#decision-points) for what is deliberately undecided and when it gets decided; the [latest declaration](research/milestone-declarations-2026-09-06.md) for what is held and under which limitations; [launch/readiness.md](launch/readiness.md) for the gate each milestone closes |
 | Review the research | the [research index](research/README.md), whose lifecycle column says how to read each record; the six pillar studies ([effects](research/effects.md), [memory](research/memory.md), [value semantics](research/value-semantics.md), [authority](research/authority.md), [syntax and tooling](research/syntax-tooling.md), [runtime](research/runtime.md)); the two alignment audits ([2026-08-23](research/archive/alignment.md), [2026-09-03](research/alignment-2026-09-03.md)); the [documentation reset](research/documentation-reset-2026-09-06.md) for dated evidence records, cluster dispositions, and open experiments |
 | Make a public claim | [launch/claims.md](launch/claims.md) first, then [launch/positioning.md](launch/positioning.md) for the vocabulary |
+| Change documentation | [writing.md](writing.md) for the voice, the page forms, and the review checklist; then the owner of the fact from the table below |
 
 ## Who owns which fact
 
@@ -39,6 +40,7 @@ to it, or teaches around it without restating it.
 | Release gates and their checklists | [launch/readiness.md](launch/readiness.md) | ROADMAP names the gate each milestone closes |
 | Dated evidence: studies, proposals, implementation records, live audits | [research/](research/README.md) | Nonnormative; a record's date is the state it examined, never a current claim |
 | Closed handoffs, retired plans, preserved studies, finished audits | [research/archive/](research/README.md#archive) | Kept for the trail behind a dated banner; never a live instruction, and `law.rs` keeps live records out of it |
+| How documentation is written and reviewed | [writing.md](writing.md) | AGENTS.md and CONTRIBUTING.md point at it; no other file restates its rules |
 
 ## Lifecycle labels
 

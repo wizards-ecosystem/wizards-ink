@@ -17,6 +17,7 @@ const exactRoutes = [
   ["SUPPORT.md", "project/support", "Getting help"],
   ["TRADEMARK.md", "project/trademark", "Trademark policy"],
   ["docs/README.md", "project/documentation", "Documentation map"],
+  ["docs/writing.md", "project/writing", "Writing documentation"],
   ["docs/vision.md", "design/vision", "Vision"],
   [
     "docs/os-userland.md",

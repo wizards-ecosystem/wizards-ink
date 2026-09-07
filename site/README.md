@@ -129,6 +129,12 @@ there and flows through staging like the roadmap and every other canonical page.
 and the CLI reference are site-authored; the CLI reference is pinned to `wzi --help` by a
 test rather than kept in step by hand.
 
+Prose on every page, authored or staged, follows the writing guide in
+[docs/writing.md](../docs/writing.md). After editing a page, run the documentation tests
+(`cargo test`), `pnpm --dir site check`, the example verifier, and an unpublished
+`pnpm --dir site build`, in that order; the build regenerates the Markdown twins and
+checks links, anchors, and metadata.
+
 ## Cloudflare Workers Static Assets
 
 Production is the asset-only Worker `wizzylang-site`. It has no Worker script: Cloudflare

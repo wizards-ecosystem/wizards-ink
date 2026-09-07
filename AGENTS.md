@@ -57,6 +57,19 @@ contributor, human or AI. Design docs are law:
   `scripts/check_change_contract.py` reports every changed path against the declared
   scope. The workflow is in [CONTRIBUTING.md](CONTRIBUTING.md#task-boundaries).
 
+## Documentation
+
+- Read [docs/writing.md](docs/writing.md) before changing any reader-facing page.
+- Write for the page's reader and purpose: answer first, terms defined where they first
+  matter, one form per page (tutorial, how-to, reference, concept, project).
+- Preserve semantics, evidence boundaries, and canonical ownership: normative words stay,
+  a guarantee keeps its evidence class, a caveat stays beside its claim, and a fact is
+  edited in the file that owns it.
+- Update the affected documentation in the same change that makes it necessary.
+- Verify examples against a real run and regenerate the views: the documentation tests,
+  `pnpm --dir site check`, and `node scripts/generate_agent_reference.mjs --check`.
+- Review the prose for clarity and specificity before calling the task done.
+
 ## Wizzy code (`.wzi`)
 
 - Follows every ADR exactly: `let`/`var`, value semantics, `try` prefix, canonical

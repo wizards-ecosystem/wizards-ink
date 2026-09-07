@@ -17,6 +17,13 @@ is right, and the governing decision record or task contract when one applies.
 Every change to a decision record, the specification, AGENTS.md or CONTRIBUTING.md,
 dependency or build policy, or an existing test's expectation, each with its reason.
 
+## Documentation
+
+The canonical sources this change edits (see docs/README.md for who owns which fact),
+how each example was verified against a real run, and the generated outputs that were
+regenerated (staged site, Markdown twins, agent reference). If no documentation is
+affected, say why. The writing guide is docs/writing.md.
+
 ## Verification
 
 The exact commands run and their actual outcomes, and every applicable check that was
