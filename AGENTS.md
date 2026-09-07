@@ -31,6 +31,19 @@ contributor, human or AI. Design docs are law:
 - The compiler library is `crates/wizc`; every frontend (`wzi` CLI, future LSP/MCP) is a
   thin client of its queries. Representation-aware code stays behind `Value`/`Heap`.
 
+## Task boundaries
+
+- A task keeps its original objective, base commit, allowed paths, and acceptance from
+  start to finish. After a context reset or in a new session, reread them from the
+  retained request before editing; do not reconstruct them from the diff.
+- A failure met along the way is fixed where it occurred. It becomes repository-wide
+  policy only with owner authorization and evidence, never by generalizing a patch.
+- Governing records, tests, and the task contract are never edited to make a patch
+  look compliant.
+- Review the cumulative diff from the task base, not only the latest patch:
+  `scripts/check_change_contract.py` reports every changed path against the declared
+  scope. The workflow is in [CONTRIBUTING.md](CONTRIBUTING.md#task-boundaries).
+
 ## Wizzy code (`.wzi`)
 
 - Follows every ADR exactly: `let`/`var`, value semantics, `try` prefix, canonical

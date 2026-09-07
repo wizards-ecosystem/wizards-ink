@@ -64,6 +64,90 @@ Code standards, for humans and AI agents equally, live in [AGENTS.md](AGENTS.md)
 The short version: fix root causes, no workarounds; comments are rare and short; small
 modules, no premature abstraction; unit tests colocated, corpus tests in `tests/`.
 
+## Task boundaries
+
+A long task drifts in two ways: a fix for one failure is generalized into a policy nobody
+approved, and the objective is quietly rewritten to fit what got built. The defense is a
+task contract fixed before the work starts and a review of the whole task's diff against
+it, not only the latest patch.
+
+The contract is a small JSON file the task's owner writes, keeps outside the candidate's
+working tree, and records the SHA-256 of next to the original request:
+
+```json
+{
+  "schemaVersion": 1,
+  "baseCommit": "0123456789abcdef0123456789abcdef01234567",
+  "objective": "One sentence naming the outcome the task exists to produce.",
+  "allowedPaths": ["crates/wizrun/src/main.rs", "crates/wizrun/README.md"],
+  "acceptance": ["One observable contract the change must satisfy, per string."]
+}
+```
+
+`baseCommit` is the commit the task started from, fixed for that task; it is not a frozen
+baseline for the project, and the next task records its own. `allowedPaths` lists exact,
+case-sensitive, repository-relative file paths. There are no directory grants, wildcards,
+or prefixes: a path that is not listed is out of scope, a move is a deletion plus an
+addition and both paths must be listed, and a mode change counts as a change.
+
+[`scripts/check_change_contract.py`](scripts/check_change_contract.py) compares the
+committed candidate with the contract's base:
+
+```sh
+python scripts/check_change_contract.py \
+  --contract /outside/the/tree/contract.json \
+  --expected-contract-sha256 <digest recorded with the request> \
+  --head <full 40-character candidate commit> \
+  --json
+```
+
+It exits 0 when every path changed between base and head is allowed, 1 when any is not,
+and 2 when it could not compare: a digest mismatch, a malformed contract, a missing or
+abbreviated commit, a base that is not an ancestor of head, a checkout whose HEAD is not
+the requested candidate, or staged, unstaged, or untracked files. It reads Git data only
+and runs nothing from the candidate. The candidate must be committed and clean; ignored
+build products are outside the check, so a pass is not a hermetic-build result.
+
+What a pass means, exactly: every changed path is on the list. It is not a test result,
+not a statement that the acceptance strings hold, and not owner approval; the report says
+`acceptanceStatus: not-evaluated` for that reason, and a wrong change inside an allowed
+file is invisible to it. Tests and review still decide correctness, and only the owner
+accepts.
+
+Two provenance rules keep the check honest. The expected digest comes from the retained
+request, so a candidate that writes both a contract and its digest has authorized
+nothing. And a reviewer runs a previously accepted copy of the checker from outside the
+candidate checkout; the report's `validatorSha256` names which copy ran. The first
+version of the checker is a bootstrap: its own tests and its report on the change that
+added it are self-verification, not an independent gate. CI runs the checker's test suite
+on every push; it does not evaluate a task contract, and no branch protection or approval
+rule is attached to it. When hosted CI is unavailable, run the same commands locally and
+report their outcomes with the candidate.
+
+After a context reset or in a new session, reload the objective, base, allowed paths,
+and acceptance from the retained request before editing again. A legitimate change of
+scope is an explicit revision of the contract by its owner, with a new digest; an agent
+does not widen its own allowed paths, rewrite its objective, or advance its base.
+
+### Change receipt
+
+A change that adapts behavior beyond a local fix carries a short receipt in its commit
+message, pull-request description, or task closeout:
+
+- the trigger: the failure observed, or the reproducer;
+- the diagnosed cause;
+- the smallest change that addresses it, and why its scope is right;
+- the governing decision record or task contract, when one applies;
+- the checks run, as commands, with their actual outcomes and the checks not run;
+- limitations, and for an intentional temporary exception, the condition that removes it.
+
+An implementation detail that preserves every observable contract needs no decision
+record ([GOVERNANCE.md](GOVERNANCE.md#proposals)). A receipt does not license a
+workaround; the standards in [AGENTS.md](AGENTS.md) still apply.
+[.github/pull_request_template.md](.github/pull_request_template.md) asks a pull request
+for the same information; it prompts a reviewer and enforces nothing, and private local
+work records the same information in its closeout instead.
+
 ## How decisions get made
 
 Every design fork is **decided**, not left open. The rules:
