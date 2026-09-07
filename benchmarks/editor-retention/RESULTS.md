@@ -32,9 +32,23 @@ The owner counts are constant throughout: 10 source inputs and one spare for the
 project, 102 and 100 for the wide one, one program input and at most one spare, five
 trait tables.
 
+> **Correction, 2026-09-07:** this run was taken with the harness as it was on
+> 2026-09-06. Two of its statements are narrower than they read. The `cancelled-edits`
+> workload counted every error as a withdrawal, so its refusal count does not identify
+> which failure occurred; the harness now classifies each outcome exactly and the next
+> retained run carries the classes. And the byte rule's allowance is its sensitivity:
+> this run establishes that no workload's floor rose by more than its allowance over the
+> window, which is about 2 bytes per operation for the 100,000-operation workloads and
+> about 8 for the 25,000-operation ones, not that there was no growth at all
+> ([README.md](README.md#the-rule)). The numbers above are unchanged.
+
 ## What the numbers do not say
 
 - One machine, one toolchain pairing, one run. No variance is measured.
+- The byte rule cannot see sustained growth below its allowance divided by the
+  second-half operations: about 2 bytes per operation for the 100,000-operation
+  workloads, about 4 for the 50,000-operation ones and about 8 for the 25,000-operation
+  ones in this run.
 - Live allocated bytes is not resident set size. The allocator's own retained arenas and
   fragmentation are outside this count by construction.
 - `file-cycling` holds a spare source input for each of the 100 files it edits. That is

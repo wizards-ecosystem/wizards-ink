@@ -23,7 +23,7 @@ system's noise in it.
 | `alternating-edits` | two sources committed in turn to one file |
 | `prepared-and-discarded` | a candidate prepared, its diagnostics read, then dropped uncommitted |
 | `budget-failures` | an edit under a profile one unit of work short of the cheapest source it edits, refused partway through checking |
-| `cancelled-edits` | an edit whose request is withdrawn after a swept delay, so the sweep covers withdrawal before, during and after the work |
+| `cancelled-edits` | an edit whose request a withdrawer cancels after a swept delay measured from the edit's start, so the sweep covers withdrawal before, during and after the check; every outcome is classified as completed, withdrawn during the check, or withdrawn before publication, and any other result fails the workload |
 | `file-cycling` | edits rotating through 100 modules while the live project size stays fixed |
 | `session-cycles` | a whole session opened, edited and dropped |
 
@@ -31,7 +31,12 @@ Each workload discards a warmup, then samples live bytes and the session's retai
 owner counts at thirty-two intervals plus the end. The warmup is an eighth of the run or
 twice the workload's working set, whichever is larger: a session's first check of each
 file it touches populates caches that exist to be populated, and `file-cycling` touches
-a hundred of them, so sampling that fill-up would read it as growth.
+a hundred of them, so sampling that fill-up would read it as growth. The sample storage
+is allocated in full before the first sample, and the harness asserts it did not grow
+inside the window, so the measurement's own allocations are not in what it measures.
+The withdrawer in `cancelled-edits` holds one request at a time over a rendezvous
+channel and reports each outcome before the sample is taken, so it holds no backlog of
+handles at sample time.
 
 ## The rule
 
@@ -47,10 +52,23 @@ Doubling the operations behind a sample is the comparison the plateau claim need
 it requires no absolute ceiling. `the_plateau_rule_rejects_linear_growth` pins that the
 rule can fail.
 
-The retained owner counts are checked separately and absolutely: the source-input count
-never changes, spare source inputs never exceed the active ones, and there is never more
-than one spare program input. Those are the owners that would grow first if a discarded
-candidate stopped being reclaimed.
+That allowance is also the rule's sensitivity. A floor that rises by exactly the
+allowance passes and one byte more fails
+(`the_byte_rule_detects_growth_past_its_allowance_and_nothing_below_it`), so what a
+passing run establishes is that sustained growth over the window stayed under the
+allowance, not that there was none. Per operation, the smallest growth the rule can
+detect is the allowance divided by the operations in the second half: about 100 bytes
+per operation for the fast gate's 2,000 alternating edits, about 2 bytes per operation
+for a 100,000-operation soak workload and about 8 for a 25,000-operation one. A leak
+below that rate is invisible to this gate, and a failure message states the rate.
+
+The retained owner counts are checked separately and absolutely against the first sample
+after the warmup: the source-input count and the program-input count never change, the
+trait-table count never changes, spare source inputs never exceed the active ones, and
+there is never more than one spare program input. Those are the owners that would grow
+first if a discarded candidate stopped being reclaimed, and
+`every_retained_owner_dimension_is_gated` pins that growth in each of the five fails and
+names the owner.
 
 ## Running it
 

@@ -179,9 +179,58 @@ struct Measurement {
     name: &'static str,
     samples: Vec<Sample>,
     elapsed_ms: u128,
+    outcomes: Option<Withdrawals>,
+}
+
+/// What the withdrawn edits came to, classified from each exact result and
+/// from whether the withdrawal reached a running operation, never from the
+/// fact of an error.
+#[derive(Debug, Default)]
+struct Withdrawals {
+    completed: usize,
+    withdrawn_during_check: usize,
+    withdrawn_before_publication: usize,
+}
+
+/// The owner dimension that left its warmed bound, if any. With the live
+/// project fixed, a warmed session owns a constant number of source inputs,
+/// program inputs, and trait tables, and keeps at most one spare per source
+/// input and one spare program input while a candidate is prepared or was
+/// just discarded.
+fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static str> {
+    if now.source_inputs != first.source_inputs {
+        return Some("source inputs");
+    }
+    if now.spare_source_inputs > now.source_inputs {
+        return Some("spare source inputs");
+    }
+    if now.program_inputs != first.program_inputs {
+        return Some("program inputs");
+    }
+    if now.spare_program_inputs > 1 {
+        return Some("spare program inputs");
+    }
+    if now.trait_tables != first.trait_tables {
+        return Some("trait tables");
+    }
+    None
 }
 
 impl Measurement {
+    /// The floor growth the byte rule tolerates over the window, which is also
+    /// the smallest sustained growth it can detect: the rule bounds growth per
+    /// window, and a leak below the allowance divided by the second half's
+    /// operations is invisible to it.
+    fn allowance(early_floor: usize) -> usize {
+        early_floor / 64 + 65_536
+    }
+
+    fn second_half_operations(&self) -> usize {
+        let (early, late) = self.samples.split_at(self.samples.len() / 2);
+        let at = |samples: &[Sample]| samples.last().map_or(0, |sample| sample.operations);
+        at(late).saturating_sub(at(early))
+    }
+
     /// The plateau rule: doubling the operations behind a sample must not
     /// materially raise what is retained, which needs no absolute ceiling.
     ///
@@ -204,23 +253,22 @@ impl Measurement {
 
     fn plateaus(&self) -> Result<(), String> {
         let (early, late) = self.floors();
-        let allowed = early / 64 + 65_536;
+        let allowed = Self::allowance(early);
         if late > early + allowed {
+            let per_operation = allowed.div_ceil(self.second_half_operations().max(1));
             return Err(format!(
                 "{}: the retained floor grew with operation count: {early} over the first half, \
-                 {late} over the second, {allowed} allowed",
+                 {late} over the second, {allowed} allowed, which is {per_operation} bytes per \
+                 operation of the second half",
                 self.name
             ));
         }
         let first = self.samples[0].retained;
         for sample in &self.samples {
-            if sample.retained.spare_source_inputs > sample.retained.source_inputs
-                || sample.retained.spare_program_inputs > 1
-                || sample.retained.source_inputs != first.source_inputs
-            {
+            if let Some(owner) = grown_owner(first, sample.retained) {
                 return Err(format!(
-                    "{}: retained owner counts are unbounded at {} operations: {:?}",
-                    self.name, sample.operations, sample.retained
+                    "{}: retained {owner} left their warmed bound at {} operations: {:?} after {:?}",
+                    self.name, sample.operations, sample.retained, first
                 ));
             }
         }
@@ -231,9 +279,20 @@ impl Measurement {
         let mut out = String::new();
         let _ = write!(
             out,
-            "{{\"workload\":\"{}\",\"elapsedMs\":{},\"samples\":[",
+            "{{\"workload\":\"{}\",\"elapsedMs\":{},",
             self.name, self.elapsed_ms
         );
+        if let Some(outcomes) = &self.outcomes {
+            let _ = write!(
+                out,
+                "\"outcomes\":{{\"completed\":{},\"withdrawnDuringCheck\":{},\
+                 \"withdrawnBeforePublication\":{}}},",
+                outcomes.completed,
+                outcomes.withdrawn_during_check,
+                outcomes.withdrawn_before_publication
+            );
+        }
+        out.push_str("\"samples\":[");
         for (index, sample) in self.samples.iter().enumerate() {
             let separator = if index == 0 { "" } else { "," };
             let _ = write!(
@@ -273,7 +332,10 @@ fn measure(
     let warmup = (cycles / 8).max(working_set * 2).max(1);
     assert!(warmup * 2 < cycles, "{name}: too few cycles to warm up");
     let interval = ((cycles - warmup) / 32).max(1);
-    let mut samples = Vec::new();
+    // Every sample slot exists before the first sample is taken, so the
+    // harness's own storage is not part of what the window measures.
+    let mut samples = Vec::with_capacity((cycles - warmup).div_ceil(interval) + 1);
+    let capacity = samples.capacity();
     for cycle in 0..cycles {
         step(session, cycle);
         if cycle >= warmup && (cycle - warmup).is_multiple_of(interval) {
@@ -289,10 +351,16 @@ fn measure(
         live_bytes: live_bytes(),
         retained: session.retained(),
     });
+    assert_eq!(
+        samples.capacity(),
+        capacity,
+        "{name}: the harness's sample vector grew inside the window it measures"
+    );
     Measurement {
         name,
         samples,
         elapsed_ms: started.elapsed().as_millis(),
+        outcomes: None,
     }
 }
 
@@ -423,23 +491,31 @@ fn edit_duration(project: &Project, session: &mut Session, file: &str) -> Durati
 /// Withdraws each request after a different fraction of one edit's work, so the
 /// workload covers withdrawal before, during, and after the check rather than at
 /// one arbitrary point of one race.
+///
+/// The withdrawer takes each request over a rendezvous channel immediately
+/// before its edit starts, so the delay is measured from that start, and the
+/// edit loop waits for its report before the sample is taken, so the withdrawer
+/// never holds a backlog of handles that the sample would count. Every outcome
+/// is one of three classes, and anything else fails the workload.
 fn cancelled_edits(project: &Project, cycles: usize) -> Measurement {
     let mut session = project.session();
     let file = project.file(&session, 0);
     let edit = edit_duration(project, &mut session, &file);
-    let (sender, receiver) = mpsc::channel::<(CancellationHandle, Duration)>();
-    let canceller = std::thread::spawn(move || {
-        for (handle, delay) in receiver {
+    let (requests, incoming) = mpsc::sync_channel::<(CancellationHandle, Duration)>(0);
+    let (report, reports) = mpsc::channel::<bool>();
+    let withdrawer = std::thread::spawn(move || {
+        for (handle, delay) in incoming {
             let started = Instant::now();
             while started.elapsed() < delay {
                 std::hint::spin_loop();
             }
-            handle.cancel();
+            if report.send(handle.cancel()).is_err() {
+                return;
+            }
         }
     });
-    let mut refused = 0usize;
-    let mut completed = 0usize;
-    let measurement = measure(
+    let mut outcomes = Withdrawals::default();
+    let mut measurement = measure(
         "cancelled-edits",
         cycles,
         8,
@@ -447,23 +523,40 @@ fn cancelled_edits(project: &Project, cycles: usize) -> Measurement {
         |session, cycle| {
             let request = CompilerRequest::new(CompilerProfile::default());
             let delay = edit.mul_f64(cycle as f64 % 8.0 / 4.0);
-            sender
+            requests
                 .send((request.cancel_handle(), delay))
-                .expect("the canceller");
-            // Committing is what must never happen; either outcome is discarded.
-            match session.prepare_edit_with_request(&request, &file, project.variant(0, cycle % 8))
-            {
-                Ok(_) => completed += 1,
-                Err(_) => refused += 1,
+                .expect("the withdrawer");
+            // Nothing is committed either way. Publication is attempted only
+            // to learn which side of that boundary the withdrawal landed on.
+            let checked = session
+                .prepare_edit_with_request(&request, &file, project.variant(0, cycle % 8))
+                .map(|prepared| {
+                    let _ = prepared.expect("the file is in this program");
+                })
+                .map_err(|error| error.code());
+            let published = checked
+                .is_ok()
+                .then(|| request.try_publish().map_err(|error| error.code()));
+            let reached = reports
+                .recv()
+                .expect("the withdrawer reports every request");
+            match (checked, published, reached) {
+                (Ok(()), Some(Ok(())), false) => outcomes.completed += 1,
+                (Ok(()), Some(Err("compiler-cancelled")), true) => {
+                    outcomes.withdrawn_before_publication += 1
+                }
+                (Err("compiler-cancelled"), None, true) => outcomes.withdrawn_during_check += 1,
+                other => panic!("cancelled-edits: an outcome outside the three classes: {other:?}"),
             }
         },
     );
-    drop(sender);
-    canceller.join().expect("the canceller");
+    drop(requests);
+    withdrawer.join().expect("the withdrawer");
     assert!(
-        refused > 0 && completed > 0,
-        "the sweep must straddle the work: {refused} refused, {completed} completed"
+        outcomes.withdrawn_during_check > 0 && outcomes.completed > 0,
+        "the sweep must straddle the check: {outcomes:?}"
     );
+    measurement.outcomes = Some(outcomes);
     measurement
 }
 
@@ -542,38 +635,188 @@ fn retained_editor_state_plateaus() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The withdrawal phases that can be held still without a seam inside the
+/// checker: before any work, at the publication boundary, and after
+/// completion. Withdrawal during the check is the sweep's job above, which
+/// asserts that it happened and classifies it exactly.
+#[test]
+fn withdrawal_is_classified_by_the_phase_it_reaches() {
+    let project = Project::write("phases", 2, 2);
+    let mut session = project.session();
+    let file = project.file(&session, 0);
+    let before = session.revision(&file).expect("the file is in the session");
+
+    // Before work: the first poll refuses, nothing is prepared, the revision stands.
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let early = request.cancel_handle();
+    assert!(early.cancel());
+    let refused = session
+        .prepare_edit_with_request(&request, &file, project.variant(0, 0))
+        .err()
+        .expect("a withdrawn request refuses before work");
+    assert_eq!(refused.code(), "compiler-cancelled");
+    assert_eq!(
+        request.try_publish().map_err(|error| error.code()),
+        Err("compiler-cancelled")
+    );
+    assert_eq!(session.revision(&file), Some(before));
+    assert!(
+        !early.cancel(),
+        "a stopped operation cannot be withdrawn twice"
+    );
+
+    // At publication: the check finished, the withdrawal lands first, and the
+    // finished candidate is refused publication and discarded.
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let handle = request.cancel_handle();
+    let prepared = session
+        .prepare_edit_with_request(&request, &file, project.variant(0, 1))
+        .expect("an unconstrained edit")
+        .expect("the file is in this program");
+    assert!(
+        handle.cancel(),
+        "the operation is still running after its check"
+    );
+    assert_eq!(
+        request.try_publish().map_err(|error| error.code()),
+        Err("compiler-cancelled")
+    );
+    drop(prepared);
+    assert_eq!(session.revision(&file), Some(before));
+
+    // After completion: publication wins, a late withdrawal reaches nothing,
+    // and the commit advances the revision by one.
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let late = request.cancel_handle();
+    let prepared = session
+        .prepare_edit_with_request(&request, &file, project.variant(0, 2))
+        .expect("an unconstrained edit")
+        .expect("the file is in this program");
+    request.try_publish().expect("a finished check publishes");
+    assert!(!late.cancel(), "a published operation cannot be withdrawn");
+    prepared.commit();
+    assert_eq!(session.revision(&file), Some(before + 1));
+
+    // Stale handles name retired operations only, never the next one.
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let prepared = session
+        .prepare_edit_with_request(&request, &file, project.variant(0, 3))
+        .expect("an unconstrained edit")
+        .expect("the file is in this program");
+    assert!(!early.cancel());
+    assert!(!late.cancel());
+    request
+        .try_publish()
+        .expect("the stale handles reached nothing");
+    prepared.commit();
+    assert_eq!(session.revision(&file), Some(before + 2));
+}
+
+const WARMED: RetainedCounts = RetainedCounts {
+    source_inputs: 10,
+    spare_source_inputs: 1,
+    program_inputs: 1,
+    spare_program_inputs: 1,
+    trait_tables: 5,
+};
+
+fn synthetic(
+    bytes: impl Fn(usize) -> usize,
+    retained: impl Fn(usize) -> RetainedCounts,
+) -> Measurement {
+    Measurement {
+        name: "synthetic",
+        elapsed_ms: 0,
+        outcomes: None,
+        samples: (1..=16)
+            .map(|step| Sample {
+                operations: step * 1_000,
+                live_bytes: bytes(step),
+                retained: retained(step),
+            })
+            .collect(),
+    }
+}
+
 /// The plateau rule has to be able to fail, or it measures nothing.
 #[test]
 fn the_plateau_rule_rejects_linear_growth() {
-    let growing = Measurement {
-        name: "synthetic",
-        elapsed_ms: 0,
-        samples: (1..=16)
-            .map(|step| Sample {
-                operations: step * 1_000,
-                live_bytes: step * 8 * 1_048_576,
-                retained: RetainedCounts {
-                    source_inputs: 1,
-                    ..RetainedCounts::default()
-                },
-            })
-            .collect(),
-    };
-    assert!(growing.plateaus().is_err());
+    assert!(
+        synthetic(|step| step * 8 * 1_048_576, |_| WARMED)
+            .plateaus()
+            .is_err()
+    );
+    assert!(synthetic(|_| 64 * 1_048_576, |_| WARMED).plateaus().is_ok());
+}
 
-    let flat = Measurement {
-        name: "synthetic",
-        elapsed_ms: 0,
-        samples: (1..=16)
-            .map(|step| Sample {
-                operations: step * 1_000,
-                live_bytes: 64 * 1_048_576,
-                retained: RetainedCounts {
-                    source_inputs: 1,
-                    ..RetainedCounts::default()
-                },
-            })
-            .collect(),
+/// The byte rule's sensitivity is the allowance: a floor that rises by exactly
+/// the allowance passes, one byte more fails, and the review's 16 KiB of
+/// sustained growth on a 1 MiB floor is inside it. The allowance is what the
+/// method documents, not a leak the gate has excluded.
+#[test]
+fn the_byte_rule_detects_growth_past_its_allowance_and_nothing_below_it() {
+    let floor = 1_048_576;
+    let allowance = Measurement::allowance(floor);
+    let grown = |delta: usize| {
+        synthetic(
+            move |step| if step <= 8 { floor } else { floor + delta },
+            |_| WARMED,
+        )
     };
-    assert!(flat.plateaus().is_ok());
+    assert!(grown(allowance).plateaus().is_ok());
+    assert!(grown(16_384).plateaus().is_ok());
+    let error = grown(allowance + 1)
+        .plateaus()
+        .expect_err("one byte past the allowance");
+    assert!(error.contains(&format!("{allowance} allowed")), "{error}");
+    assert!(
+        error.contains("bytes per operation of the second half"),
+        "{error}"
+    );
+}
+
+type Grow = fn(&mut RetainedCounts);
+
+/// Every owner dimension the session reports is gated, and the failure names it.
+#[test]
+fn every_retained_owner_dimension_is_gated() {
+    let grown: [(&str, Grow); 5] = [
+        ("source inputs", |counts| counts.source_inputs += 1),
+        ("spare source inputs", |counts| {
+            counts.spare_source_inputs = counts.source_inputs + 1
+        }),
+        ("program inputs", |counts| counts.program_inputs += 1),
+        ("spare program inputs", |counts| {
+            counts.spare_program_inputs = 2
+        }),
+        ("trait tables", |counts| counts.trait_tables += 1),
+    ];
+    for (owner, grow) in grown {
+        let measurement = synthetic(
+            |_| 64 * 1_048_576,
+            |step| {
+                let mut counts = WARMED;
+                if step == 16 {
+                    grow(&mut counts);
+                }
+                counts
+            },
+        );
+        let error = measurement.plateaus().expect_err(owner);
+        assert!(error.contains(owner), "{error}");
+    }
+}
+
+/// A large session that stays the same size is not growth: the wide project
+/// keeps one spare input per edited file, bounded by the project.
+#[test]
+fn a_large_but_bounded_retained_state_passes() {
+    let wide = RetainedCounts {
+        source_inputs: 102,
+        spare_source_inputs: 100,
+        program_inputs: 1,
+        spare_program_inputs: 1,
+        trait_tables: 5,
+    };
+    assert!(synthetic(|_| 512 * 1_048_576, |_| wide).plateaus().is_ok());
 }
