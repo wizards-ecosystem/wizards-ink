@@ -46,19 +46,26 @@ advisory concerns. The rationale is recorded in
 
 ## Crediting Wizzy
 
-Public credit is optional: "Built with Wizzy", "Powered by Wizzy", a README line, or a
-project link. For a modified distribution, naming Wizzy as the upstream in your README
-and release notes is encouraged, not required.
+Nothing in this section is required. If Wizzy was useful to you, say so in the form that
+fits: "Built with Wizzy", "Powered by Wizzy", a line in your README, or a link to the
+project. If you ship a modified distribution, name Wizzy as the upstream in your README
+and your release notes.
 
-Redistribution of Wizzy code has separate license obligations:
+## What the licenses require
 
-- Follow [LICENSE-MIT](LICENSE-MIT) or [LICENSE-APACHE](LICENSE-APACHE), whichever you
-  choose, including its notice requirements.
-- Apache-2.0 section 4 also covers modified-file notices and retention of applicable
-  attribution from [NOTICE](NOTICE); it specifies where that attribution may appear.
+This policy adds no condition to the code and removes none. When you redistribute Wizzy,
+a derivative of it, or a copy of its runtime, the conditions of the license you take apply
+to that copy, in the license's own words: [LICENSE-MIT](LICENSE-MIT) or
+[LICENSE-APACHE](LICENSE-APACHE). Three of them are easy to miss: MIT requires its
+copyright and permission notice to accompany copies or substantial portions of the
+software; Apache-2.0 section 4(b) requires each modified file to carry prominent notices
+stating that you changed it; and Apache-2.0 section 4(d) requires the attribution text in
+[NOTICE](NOTICE) wherever your distribution displays third-party notices.
 
-Merely compiling a program with `wzi` is not redistributing Wizzy. If you distribute
-Wizzy code, including the runtime, the chosen license applies to that code.
+Source you write is yours, and compiling it with `wzi` is not redistributing Wizzy. The
+licenses attach to copies of Wizzy's code, not to output that contains none: whether a
+program you distribute carries their conditions depends on whether it contains a copy of
+Wizzy's code, such as its runtime, and then only for that copy.
 
 ## Asking
 

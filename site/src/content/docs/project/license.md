@@ -17,11 +17,11 @@ there is no contributor license agreement. See the
 
 ## Programs you write are yours
 
-Merely compiling your program with `wzi` does not license it to Wizzy or redistribute
-the toolchain. If you distribute Wizzy code, including the runtime, follow the license
-you choose for that code. Apache-2.0 distributions must retain applicable attribution
-from [NOTICE](https://github.com/wizards-ecosystem/wizards-ink/blob/main/NOTICE) as
-specified in section 4.
+Source you write is yours, and compiling it with `wzi` is not redistributing Wizzy. The
+licenses attach to copies of Wizzy's own code, so redistributing the toolchain, or a
+program that contains a copy of its runtime, is subject to the license you take for that
+copy; the [trademark policy](../trademark/#what-the-licenses-require) names the conditions
+redistributors most often miss.
 
 ## The name
 

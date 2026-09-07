@@ -114,9 +114,11 @@ or an implementation of an accepted roadmap item. Read
 ## License and name
 
 Wizzy is licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE), at your
-option. Merely compiling your program with `wzi` does not license it to Wizzy or
-redistribute the toolchain. Redistribution of Wizzy code is governed by the license
-chosen; Apache distributions also carry the applicable [NOTICE](NOTICE) attribution.
+option. Source you write is yours, and compiling it with `wzi` is not redistributing
+Wizzy. The licenses attach to copies of Wizzy's own code, so redistributing the toolchain,
+or a program that contains a copy of its runtime, is subject to the license you take for
+that copy; [TRADEMARK.md](TRADEMARK.md#what-the-licenses-require) names the conditions
+redistributors most often miss.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for
 inclusion in the work by you, as defined in the Apache-2.0 license, shall be
