@@ -62,8 +62,8 @@ for; nothing is scheduled that was not scheduled before.
 | R-06 | Lambda-set specialization as a later, separate experiment with code-size and compile-work budgets | VM generics execute type-erased by design; monomorphization is an AOT concern ([design/compiler-architecture.md](../design/compiler-architecture.md)) | Deferred experiment, separate from E-5 | The same decision point; E-6 below | The VM strategy is not replaced; E-6 states its controls | `cited`; no Wizzy measurement |
 | R-07 | Stored functions: keep precision across abstraction; a bounded rank-1 model; paired positive and negative tests through generic storage, an alias, a returned closure and a module boundary | As C-6; [ADR-0037 §4](../decisions/0037-surface-forks.md) fixes inclusion subtyping; G-047 is the row | Refined acceptance | [ROADMAP.md](../../ROADMAP.md) G-047, [design/effects.md](../design/effects.md), [interactions.md](../design/interactions.md) IX-04 | The row lists the obligations the bounded model settles and the paired programs; the design page explains why parameter callbacks and stored bare `fn` types follow different rules and keeps both; IX-04 keeps retained authority and invocation authority distinct | `specified` obligations; effect rows stay outside Core until G-120 extends it |
 | R-08 | Capless is relevant for hidden captures at abstraction boundaries; do not adopt Scala's type syntax | Verified in the [reset record](documentation-reset-2026-09-06.md#research-recheck) | Borrowed as obligations only | G-047 row | Named in the row as evidence for obligations, not a system to adopt | `cited` |
-| R-09 | A launch allow-list is not scoped least authority; the decisive M2 program is a package with a narrowed capability, a stored callback capturing it, execution in a scope, correct retirement, the grant narrowed through the primitive and any foreign boundary, and no inherited authority | As C-5; [ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md), [ADR-0129](../decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md), [ADR-0039](../decisions/0039-ambient-boundary.md) | Refined acceptance; existing threat-model and package rows own the rest | [ROADMAP.md](../../ROADMAP.md) G-070 and the M2 gate, [design/authority.md](../design/authority.md), [readiness.md](../launch/readiness.md) Gate 1 | G-070's acceptance is the one end-to-end program with its permit, deny, cancellation and cleanup cases in open and restricted mode; the authority page traces the grant from entry to primitive and names which class enforces each stage; the Gate 1 box names the program | Planned; open mode stays the default and restricted mode is not imposed on it |
-| R-10 | Capybara's separation, consumption, freshness and read-only tracking; do not adopt unrestricted reference sharing | Verified in the reset record and routed to G-121 and G-072 | Selective import, recorded incompatibility | The reset record, G-121, G-072 | None beyond this row: Wizzy has no aliasing to control, so separation annotations have no job; freshness remains the published analogue of the unique last-use move | `cited` |
+| R-09 | A launch allow-list is not scoped least authority; the decisive M2 program is a package with a narrowed capability, a stored callback capturing it, execution in a scope, correct retirement, the grant narrowed through the primitive and any foreign boundary, and no inherited authority | As C-5; [ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md), [ADR-0129](../decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md), [ADR-0039](../decisions/0039-ambient-boundary.md) | Refined acceptance; existing threat-model and package rows own the rest | [ROADMAP.md](../../ROADMAP.md) G-070 and the M2 gate, [design/authority.md](../design/authority.md), [readiness.md](../launch/readiness.md) Gate 1 | G-070's acceptance is the one end-to-end program with its permit, deny, cancellation and cleanup cases in open and restricted mode; the authority page traces the grant from entry to primitive and names which class enforces each stage; the Gate 1 box names the program. (Moved on 2026-09-07 by the [follow-up](#follow-up-corrections-2026-09-07): the program is the M2-S5 integration witness, and G-070 delivers its primitives in stages M2-S2 and M2-S4) | Planned; open mode stays the default and restricted mode is not imposed on it |
+| R-10 | Capybara's separation, consumption, freshness and read-only tracking; do not adopt unrestricted reference sharing | Verified in the reset record and routed to G-121 and G-072 | Selective import, recorded incompatibility | The reset record, G-121, G-072 | None beyond this row: Wizzy's ordinary values do not alias by reference, so a user-facing separation annotation has no job; the aliasing obligations that remain, `inout` exclusivity, the engine's internal copy-on-write sharing and the later expert shared-memory module, are already owned elsewhere (corrected 2026-09-07); freshness remains the published analogue of the unique last-use move | `cited` |
 | R-11 | Classifying Capabilities' tree-shaped classifiers cannot encode overlapping properties; do not flatten Wizzy's behavioral axes into that tree | `FacetSet` is a set of five independent axes; the nominal effect forest is the only tree | Recorded incompatibility, no design change | The reset record's E-3, G-121 | The effects page states that facets are independent axes and that a classifier tree is a candidate vocabulary for ceilings and grants only | `cited` |
 | R-12 | A common summary owner with distinct components and defined projections per client | As R-01 | Refined | [design/effects.md](../design/effects.md) | The projection section | `implemented` |
 | R-13 | Incrementality is the highest-priority measured gap; decompose into stable identities, outline queries, immutable body results with dependency summaries, SCC handling; the dependency surface includes capture, cleanup and suspension summaries; gate on query counters and result identity; add irregular, mutually recursive and multi-client workloads | As C-7; Tier A held by measurement, Tier B gates the baseline; `Session::query_counts` exists | Refined acceptance; tiers unchanged | [ROADMAP.md](../../ROADMAP.md) G-028, [design/compiler-architecture.md](../design/compiler-architecture.md), [benchmarks/scale/README.md](../../benchmarks/scale/README.md) | The row's acceptance distinguishes seven edit classes and requires agreement with a fresh batch check; the architecture page states the decomposition; the method page names the planned measurements without thresholds | `tested` for today's routing; the decomposition is planned |
@@ -87,24 +87,60 @@ Fetched on 2026-09-07 unless the row says the [reset record](documentation-reset
 verified it on 2026-09-06. A source not fetched in either pass is labeled unverified. The
 "Wizzy use" column uses five distinct verbs: *borrow* an idea, *implement* an algorithm,
 *satisfy* a paper's assumptions, *reproduce* its evaluation, *establish* its property for
-Wizzy. Only the first applies anywhere today.
+Wizzy. Two of them apply today, and to different rows: the Perceus and frame-limited
+reuse families are *implemented* in the engine (`implemented`, `tested`), with faithful
+instantiation `assumed` and their published proofs establishing nothing about Wizzy's
+implementation; every newly proposed import is *borrowed* as an idea or a precedent only.
+(Corrected 2026-09-07; the first wording said only borrowing applied.)
 
-| Source | Verified | Citation as verified | Result the review relies on | Limitations | Wizzy use |
+| Source | Inspected | Citation as verified | Result the review relies on | Limitations | Wizzy use |
 | --- | --- | --- | --- | --- | --- |
-| Brandon, Driscoll, Dai, Ragan-Kelley, Milano, Aiken. Fully-Automatic Type Inference for Borrows with Lifetimes | 2026-09-07, Princeton publication record | PACMPL 10, OOPSLA1, 2026-04-10, pp. 597 to 623, DOI 10.1145/3798221 | 1.48x geomean speedup and 75 to 100 percent fewer reference-count increments on their benchmarks, with no user annotation | A pure functional setting; the numbers belong to their suite and their runtime | Borrow the idea (E-5). Wizzy's `inout`, suspension, linear cleanup and native exits are outside the paper's assumptions, so the algorithm is not implemented as published, its evaluation is not reproduced, and nothing is established for Wizzy |
-| Brandon, Driscoll, Dai, Berkow, Milano. Better Defunctionalization through Lambda Set Specialization | 2026-09-07, the Morphic project page | PACMPL 7, PLDI, 2023 | Speedups of up to 6.85x under MLton, 3.45x for OCaml and 78.93x for Morphic, theirs | Whole-program specialization; the numbers are theirs | Borrow the idea (E-6) under compile-work and code-size controls; the type-erased VM strategy is not replaced |
-| Lorenzen, Leijen. Reference Counting with Frame-Limited Reuse | 2026-09-07, the publisher's page | ICFP 2022, August 2022, ACM | Drop-guided reuse is frame-limited and finds more reuse than the 2021 analysis | The proof is for Koka's calculus | Implemented as the engine's reuse family (`implemented`, `tested` in `memory.rs`); faithful instantiation stays `assumed` as [design/formal.md](../design/formal.md) says. Venue corrected in the design page and by dated notes |
-| Reinking, Xie, de Moura, Leijen. Perceus | Not re-fetched; verified 2026-09-06 | PLDI 2021 | The RC insertion family | As above | Implemented family; unchanged |
-| Xu, Bračevac, Pham, Odersky. What's in the Box (System Capless) | Verified 2026-09-06 | OOPSLA 2025; extended version arXiv 2509.07609 | Capture tracking through generic data structures with reach capabilities; soundness mechanized in Lean, theirs | Scala 3's type system and syntax | Borrow the obligations for hidden captures at abstraction boundaries (G-047); adopt neither reach capabilities nor the syntax |
-| Xu, Bračevac, Pham, Zhao, Odersky. System Capybara | Verified 2026-09-06 | arXiv 2607.09383 v1, 2026-07-10 | Separation, consumption, freshness and read-only access over capture checking; Lean metatheory, theirs | Alias control for a language with reference semantics | Borrow as a proof template for T3, T4 and T5 (G-121); Wizzy has no aliasing to control, so no separation annotation and no reference-sharing semantics is adopted |
-| Pham, Bračevac, Xu, Zhao, Odersky. Classifying Capabilities | Verified 2026-09-06 | arXiv 2607.24504 v1, 2026-07-27 | Tree-structured classifiers with inclusion and exclusion projections; safety mechanized in Lean, theirs | A tree cannot place one capability in two unrelated sibling classes | Borrow as a candidate vocabulary for `pub uses` ceilings and launch grants over the nominal effect forest (E-3 in the reset record); Wizzy's behavior facets stay independent axes and are not flattened into a tree |
-| Georges and others. Data Race Freedom à la Mode | Verified 2026-09-06 | POPL 2025, PACMPL 9, DOI 10.1145/3704859 | Race freedom for OCaml's mode-annotated fragment with an Iris/Rocq model, theirs | Modes, capsules and reader-writer locks are the premises | Borrow as a proof template for T5's re-argument under migration (G-093); Wizzy's premise is scheduler-established confinement without user modes, so the proof is not borrowed |
-| Zhao and others. Total Type Error Localization and Recovery with Holes; Blinn and others. Statically Contextualizing LLMs with Typed Holes | Verified 2026-09-06 | POPL 2024; OOPSLA 2024 | Total marking; static context measurably improves completions | Hazel's setting | Implemented for marking and context (`holes`, `fits`, `contextFor`); the evaluation shape below borrows the measurement idea |
-| Mündler, He, Wang, Sen, Song, Vechev. Type-Constrained Code Generation with Language Models | 2026-09-07, arXiv abstract page | arXiv 2504.09246, v2 2025-05-08, DOI 10.1145/3729274; the review names PLDI 2025, which the fetched page does not label | Prefix automata and inhabitable-type search inside decoding halve compilation errors on their benchmarks | Lives inside an inference server's decoding loop | Not taken, as [ADR-0029](../decisions/0029-marked-core.md) records; G-031 is the language-side oracle such a loop would consume |
-| Alive2 | 2026-09-07, repository README | AliveToolkit/alive2 | Translation validation for LLVM IR transformations | Intra-procedural only; spurious counterexamples for inter-procedural passes | Precedent for the third level of the G-023 ladder; not a WIR or Cranelift validator |
-| VeriISLE | 2026-09-07, the Cranelift README | bytecodealliance/wasmtime, cranelift/isle/veri; OOPSLA 2025 and ASPLOS 2024 papers | SMT verification of ISLE instruction-selection rule chains against ISA semantics | AArch64 primary, x86-64 limited, vector and division operations excluded by default | Precedent only; it proves nothing about Wizzy's frontend, heap, scheduler or foreign boundary |
+| [Fully-Automatic Type Inference for Borrows with Lifetimes](https://collaborate.princeton.edu/en/publications/fully-automatic-type-inference-for-borrows-with-lifetimes/), Brandon, Driscoll, Dai, Ragan-Kelley, Milano, Aiken | Publication record: metadata and abstract, 2026-09-07 (both passes); paper, artifact and proofs not opened | PACMPL 10, OOPSLA1, 2026-04-10, pp. 597 to 623, [DOI 10.1145/3798221](https://doi.org/10.1145/3798221) as the record states it | 1.48x geomean speedup and 75 to 100 percent fewer reference-count increments on their benchmarks, with no user annotation | A pure functional setting; the numbers belong to their suite and their runtime | Borrow the idea (E-5). Wizzy's `inout`, suspension, linear cleanup and native exits are outside the paper's assumptions, so the algorithm is not implemented as published, its evaluation is not reproduced, and nothing is established for Wizzy |
+| [Better Defunctionalization through Lambda Set Specialization](https://www.languagesforsyste.ms/project/morphic/), Brandon, Driscoll, Dai, Berkow, Milano | Project page: metadata, 2026-09-07 (both passes); paper not opened | PACMPL 7, PLDI, 2023; the DOI could not be checked in either pass (ACM and dblp inaccessible, see the follow-up) | Speedups of up to 6.85x under MLton, 3.45x for OCaml and 78.93x for Morphic, theirs | Whole-program specialization; the numbers are theirs | Borrow the idea (E-6) under compile-work and code-size controls; the type-erased VM strategy is not replaced |
+| [Reference Counting with Frame-Limited Reuse](https://www.microsoft.com/en-us/research/publication/reference-counting-with-frame-limited-reuse/), Lorenzen, Leijen | Publisher page: metadata, 2026-09-07 (both passes); paper and proofs not opened | ICFP 2022 (ICFP'22, August 2022, ACM); the DOI could not be checked | Drop-guided reuse is frame-limited and finds more reuse than the 2021 analysis | The proof is for Koka's calculus | Implemented as the engine's reuse family (`implemented`, `tested` in `memory.rs`); faithful instantiation stays `assumed` as [design/formal.md](../design/formal.md) says, and the paper's proof establishes nothing about this implementation. Venue corrected from OOPSLA to ICFP in the design page and by dated notes |
+| [Perceus: Garbage Free Reference Counting with Reuse](https://www.microsoft.com/en-us/research/publication/perceus-garbage-free-reference-counting-with-reuse-2/), Reinking, Xie, de Moura, Leijen | Publisher page: metadata, 2026-09-07 follow-up; paper not opened | PLDI 2021, June 2021, distinguished paper | The RC insertion and reuse family | As above | Implemented family; the same `assumed` instantiation caveat |
+| [What's in the Box: Ergonomic and Expressive Capture Tracking over Generic Data Structures (System Capless), extended version](https://arxiv.org/abs/2509.07609), Xu, Bračevac, Pham, Odersky | arXiv abstract page, 2026-09-07 follow-up; OOPSLA 2025 record 2026-09-06 (reset); paper and Lean proofs not opened | arXiv 2509.07609 v1, 2025-09-09; PACMPL OOPSLA 2025, [DOI 10.1145/3763112](https://doi.org/10.1145/3763112) as the arXiv page lists it | Capture tracking through generic data structures with reach capabilities; soundness mechanized in Lean, theirs | Scala 3's type system and syntax | Borrow the obligations for hidden captures at abstraction boundaries (G-047); adopt neither reach capabilities nor the syntax |
+| [System Capybara: Tracking Capabilities for Separation and Freshness, extended version](https://arxiv.org/abs/2607.09383), Xu, Bračevac, Pham, Zhao, Odersky | arXiv abstract page, 2026-09-06 (reset); paper and Lean proofs not opened | arXiv 2607.09383 v1, 2026-07-10 | Separation, consumption, freshness and read-only access over capture checking; Lean metatheory, theirs | Alias control for a language with reference semantics | Borrow as a proof template for T3, T4 and T5 (G-121). Wizzy's ordinary values do not alias by reference, so no user-facing separation annotation is adopted; the aliasing obligations that remain are `inout` exclusivity, the internal copy-on-write sharing the engine already checks, and the later expert shared-memory module of ADR-0135 |
+| [Classifying Capabilities, extended version](https://arxiv.org/abs/2607.24504), Pham, Bračevac, Xu, Zhao, Odersky | arXiv abstract page, 2026-09-06 (reset); paper and Lean proofs not opened | arXiv 2607.24504 v1, 2026-07-27 | Tree-structured classifiers with inclusion and exclusion projections; safety mechanized in Lean, theirs | A tree cannot place one capability in two unrelated sibling classes | Borrow as a candidate vocabulary for `pub uses` ceilings and launch grants over the nominal effect forest (E-3 in the reset record); Wizzy's behavior facets stay independent axes and are not flattened into a tree |
+| [Data Race Freedom à la Mode](https://plv.mpi-sws.org/drfcaml/), Georges, Peters, Elbeheiry, White, Dolan, Eisenberg, Casinghino, Pottier, Dreyer | Project page: metadata, 2026-09-07 follow-up, with the paper, appendix and [Zenodo artifact 13933463](https://zenodo.org/records/13933463) linked and none opened; POPL 2025 page and ACM record 2026-09-06 (reset) | POPL 2025, PACMPL 9, DOI 10.1145/3704859 per the reset's check; the project page itself names neither venue nor DOI | Race freedom for OCaml's mode-annotated fragment with an Iris model, theirs | Modes, capsules and reader-writer locks are the premises | Borrow as a proof template for T5's re-argument under migration (G-093); Wizzy's premise is scheduler-established confinement without user modes, so the proof is not borrowed |
+| [Total Type Error Localization and Recovery with Holes](https://hazel.org/papers/marking-popl24.pdf), Zhao, Maroof, Dukkipati, Blinn, Pan, Omar | hazel.org publication listing, 2026-09-07 follow-up; POPL 2024 record 2026-09-06 (reset); paper and Agda development not opened | POPL 2024, distinguished paper; the DOI could not be checked | Total marking with metatheory in Agda, theirs | Hazel's setting | Implemented for marking (`holes`, `resilience`); totality for effect rows stays open |
+| [Statically Contextualizing Large Language Models with Typed Holes](https://arxiv.org/abs/2409.00921), Blinn, Li, Kim, Omar | arXiv abstract page, 2026-09-07 follow-up; paper not opened | arXiv 2409.00921 v1, 2024-09-02; PACMPL 8, OOPSLA2, article 288, pp. 468 to 498, [DOI 10.1145/3689728](https://doi.org/10.1145/3689728) as the arXiv page lists it | Static context measurably improves completions | Hazel's setting | Implemented for context (`contextFor`); the evaluation shape below borrows the measurement idea |
+| [Type-Constrained Code Generation with Language Models](https://arxiv.org/abs/2504.09246), Mündler, He, Wang, Sen, Song, Vechev | arXiv abstract page, 2026-09-07; the [PLDI 2025 research-track program](https://pldi25.sigplan.org/track/pldi-2025-papers), 2026-09-07 follow-up; paper not opened | PLDI 2025 research track, confirmed by the program listing; arXiv 2504.09246 v2, 2025-05-08; DOI 10.1145/3729274 as the arXiv page lists it | Prefix automata and inhabitable-type search inside decoding halve compilation errors on their benchmarks | Lives inside an inference server's decoding loop | Not taken, as [ADR-0029](../decisions/0029-marked-core.md) records; G-031 is the language-side oracle such a loop would consume |
+| [Alive2 README at commit c5773898](https://github.com/AliveToolkit/alive2/blob/c5773898e4e40097b377fe9200ccb82447f4289d/README.md) | Pinned README, 2026-09-07 follow-up (the unpinned page on the first pass); source not read | AliveToolkit/alive2, master at `c5773898`, 2026-09-04 | Translation validation for LLVM IR transformations | Intra-procedural only; spurious counterexamples for inter-procedural passes | Precedent for the third level of the G-023 ladder; not a WIR or Cranelift validator |
+| [VeriISLE README at commit 66801692](https://github.com/bytecodealliance/wasmtime/blob/668016926adfd1b8a79dbce894f1e203d8892599/cranelift/isle/veri/README.md) | Pinned README, 2026-09-07 follow-up (the unpinned page on the first pass); source not read | bytecodealliance/wasmtime, main at `66801692`, 2026-09-05; the README links the OOPSLA 2025 and ASPLOS 2024 papers | SMT verification of ISLE instruction-selection rule chains against ISA semantics | AArch64 primary, x86-64 limited, vector and division operations excluded by default | Precedent only; it proves nothing about Wizzy's frontend, heap, scheduler or foreign boundary |
+
+### Verification follow-up, 2026-09-07
+
+A second pass the same day, under the owner's correction contract, re-inspected the
+table's sources and rewrote its rows with clickable primary links and the level at which
+each was inspected. Nothing in the first pass's fetches is retracted; the follow-up adds
+what it could reach and names what it could not.
+
+- Inspected: publication-record, publisher, project and arXiv metadata and abstract pages,
+  the hazel.org listing, the PLDI 2025 research-track program, and the two READMEs at
+  pinned revisions. No paper was read in full, and no source, artifact, Agda, Lean, Iris
+  or Rocq development was opened; a page saying a proof exists is recorded as that page's
+  claim.
+- Resolved: the type-constrained generation paper is on the PLDI 2025 research-track
+  program, so its venue is no longer taken from the review alone. The Blinn and others
+  paper's PACMPL issue, article and DOI come from its arXiv page. Capless's DOI comes from
+  its arXiv page. The Alive2 and VeriISLE READMEs are pinned to the commits fetched.
+- Inaccessible: the ACM Digital Library returned HTTP 403 for the three DOI pages tried
+  (10.1145/3729274, 10.1145/3547634, 10.1145/3591260), and dblp's search API answered
+  with its bot-protection page and HTTP 429, so the DOIs of the lambda-set, frame-limited
+  reuse and POPL 2024 papers stay unchecked, and the two DOIs named for them in the first
+  pass's memory are not written into the table.
+- Corrected in the table: the introduction's claim that only borrowing applies today, and
+  the Capybara row's "no aliasing to control", which obscured `inout` exclusivity,
+  copy-on-write sharing and the expert shared-memory boundary.
 
 ## Bounded experiments
+
+The two tables below are the proposals as first written on 2026-09-07 and are kept as
+dated evidence. Their Measurements, Success, Failure and Stop fields are superseded by
+the [revision of the evaluation criteria](#revision-of-the-evaluation-criteria-2026-09-07)
+that follows them, which is the version the roadmap's decision point names; the other
+fields stand.
 
 Proposals in the sense of the research index: none is scheduled, and each enters the
 plan only through the decision point that names it. Both experiments obey the rule in
@@ -140,6 +176,83 @@ infer keeps today's explicit duplicate.
 | Measurements | Executed instruction counts or timed iterations on the admitted programs; code size; compile work |
 | Success, failure, stop | As E-5, with code size added to the failure conditions; stops if specialization requires monomorphizing the VM or changes any accepted program's meaning |
 | Sequencing | After E-5 reports; a separate decision, never bundled with borrowing |
+
+### Revision of the evaluation criteria, 2026-09-07
+
+Written the same day under the owner's correction contract, before any candidate for
+either experiment exists. This section supersedes the Measurements, Success, Failure and
+Stop fields of both tables above; a later change to any number here is itself a dated
+revision recorded before a candidate is measured, never after.
+
+**Rules common to both experiments.**
+
+- Immutable requirements, whose failure ends a candidate whatever it gains: equal
+  observations on every program (the tree-walker and VM differential, and the Core,
+  scalar and ownership expectations of the [oracle record](semantic-oracles-2026-09-05.md)
+  extended to every new rewrite before the pass runs); equal ordered guest close traces;
+  no accepted program rejected; no public annotation, lifetime or ownership syntax; no
+  change to any accepted program's meaning; native hot-path eligibility not narrower on
+  any program, with every VM fallback still reported by the runner's existing check; and
+  the fallback pass, today's WIR-M pass and the type-erased VM, unchanged and still the
+  default for anything the candidate does not admit.
+- Engineering tradeoffs, each with a ceiling declared here before any candidate exists:
+  compile work per program at most 1.10 times the baseline's declared work units; logical
+  storage per program at most 1.10 times the baseline's; runtime live bytes, by the
+  counting-allocator method of the [editor-retention benchmark](../../benchmarks/editor-retention/README.md)
+  applied to the runtime, at most the baseline's per program; and, for E-6 only, bytecode
+  size per program at most 1.20 times the baseline's instruction count and at most 1.10
+  times in total over the population. These are design choices, not measurements: no
+  noise, variance or existing budget is claimed for them.
+- Method. Deterministic quantities (retains, releases, reuses, allocations, live bytes,
+  declared work and storage units, instruction counts) are measured once and confirmed by
+  a second identical run; a pair that differs discards the run as nondeterministic rather
+  than averaging it. Timed quantities use the memory benchmark's existing method only: a
+  release build, one machine, at least 250 ms per timed region, five samples, the median
+  per program, retained as a schema-3 record bound to the source; nothing is aggregated
+  across programs, and a run-to-run tolerance for controls is calibrated from the
+  baseline-only samples before the candidate is measured and frozen with the population.
+- Population. Before the candidate is implemented, every program in the fixed corpus (the
+  seven memory workloads, `examples/v0.1`, `examples/v0.2`, `examples/v0.3`, the
+  self-hosting rehearsal and the reviewed audit programs that pass) is classified by the
+  experiment's static criterion into the opportunity population or the controls, and the
+  list is retained with the base commit. Nothing is added or removed afterwards, and no
+  threshold changes after a candidate result is seen.
+- Stop, for either experiment: the analysis needs a public annotation, a second ownership
+  model or a change to accepted semantics; the opportunity population has fewer than
+  three programs after classification, in which case the experiment stops for lack of
+  population rather than adding synthetic programs; or an immutable requirement fails and
+  the failure is in the approach rather than the implementation.
+
+**E-5.** An opportunity site is recognized statically, before measurement: a call whose
+argument register is a stable local or parameter root that stays live after the call,
+whose callee summary carries no `state`, `suspend`, `terminate` or unknown facet on that
+argument's path, and for which the baseline pass emits a duplicate for the argument; the
+count of such sites per program is read from the baseline pass's own instruction stream.
+A program with at least one site is an opportunity program; an eligible program with no
+site, and every ineligible program (`inout` on the path, suspension, resources), is a
+control. Success: on every opportunity program, retains and releases are each fewer than
+the baseline's by at least the number of recognized sites executed, and on every control
+the instruction stream and every counter are identical; the ceilings above hold, and the
+seven-row memory gate, rerun with the candidate by its existing method, still holds every
+row within its existing 1.5x bound. Failure: any immutable requirement fails, any
+opportunity program shows no reduction, any control changes, or a ceiling is exceeded. A
+program with nothing to remove is never asked to remove anything.
+
+**E-6.** An opportunity site is a call in a loop or a recursive hot path whose callee is a
+closure-typed parameter or a stored callable and whose reaching closure set, computed
+after checking, is closed with at most four forms; a program with at least one site is an
+opportunity program, and every other program is a control. The benefit metric is the
+median time per iteration of the timed region containing the site, by the method above,
+at least 5 percent better than the baseline on every opportunity program; a candidate
+below that is a no-result, not a failure of the immutable requirements. Reference-count
+counters are not required to fall and must not rise; an executed-dispatch counter, if one
+is added under the experiment, is a secondary observation because the VM has none today.
+Controls keep identical bytecode and counters and stay within the calibrated timing
+tolerance. The type-erased VM stays the default and the fallback, whole-program
+specialization is not admitted, and a candidate that needs the VM monomorphized stops
+the experiment. Failure: any immutable requirement fails, any control changes, or a
+ceiling, code size included, is exceeded. E-6 is decided after E-5 reports and never
+bundled with it.
 
 ## Evaluation shape for compiler-guided tooling
 
@@ -214,11 +327,35 @@ Run after the edits, pairwise, with the outcome for each pair.
 | M3 design versus M4 and M6 availability | Made explicit as a decision point with a deadline; nothing moved |
 | Human and compiler query benefits versus unimplemented decoder integration | G-031 serves editors and agents alike; decoder integration stays outside under ADR-0029 |
 
+## Follow-up corrections, 2026-09-07
+
+A second pass the same day, under an owner-fixed contract, closed defects the integration
+above left or created. The assessment above is not rewritten; each item names the defect,
+where it is corrected, and what the contradiction review above missed.
+
+| ID | Defect | Correction |
+| --- | --- | --- |
+| F-1 | G-134 depended on the whole of G-070 while G-070 admitted networking only after G-134, a loop through the acceptance column; G-134's acceptance also required the preview service, which needs the network it was a prerequisite for | ROADMAP's M2 section gains the [delivery stages](../../ROADMAP.md#m2-delivery-stages): M2-S1 the threat model (G-072), M2-S2 the capability substrate without networking (G-070), M2-S3 secrets and crypto (G-134), M2-S4 networking (G-070), M2-S5 the joint integration witness. G-134 depends on G-072 and requires stage M2-S2; networking requires M2-S3; the service's session token and the package-level end-to-end program are M2-S5. Secrets still precede networking, no row or stage is declared held, G-090's dependencies stand, and independent M2 rows are not serialized |
+| F-2 | G-031's acceptance kept "agrees with the batch check on the same prefix" beside the sentence that the batch checker's rejection is not the oracle | The row is one witness-based contract: immutable prefix, permitted suffix, fixed inputs and revision, admitted fragment, possible with a clean completion witness, impossible with a sound negative argument, unknown otherwise, typed operation failures kept apart from verdicts, and retained cases in all four classes. The row also owns the revision-bound context fields the architecture page had left as a promise |
+| F-3 | The pass-contract table promised a tree for "any text" and "a mark, never a stop", listed scheduler turns and exact tracked memory without their governing contracts, and said "exactly one live owner" without separating linear resources from counted references | The source row separates recoverable mistakes from admission and the typed `compiler-*` stops; the native row and the paragraph below it qualify scheduler turns, replay and memory counters by spec/11, ADR-0030 with ADR-0083, and ADR-0086; the ownership row states the linear and the counted obligations separately |
+| F-4 | The contradiction review above reported the architecture page consistent while it still said between-token `expectedType` "arrives with typed holes", and the authority page consistent while it said scopes are "recovered today" by constant propagation although no attenuation exists | Both sentences are corrected; the review missed them because it checked the passages the review touched, not every sentence of the pages, and this record does not claim otherwise |
+| F-5 | The G-028 decomposition said a recursive component is re-solved "and nothing outside it", which reads as forbidding downstream invalidation | Re-solved together, then propagated to dependents like any changed summary, on the architecture page and in the row |
+| F-6 | E-5 required fewer counts on every admitted program, including programs with nothing to remove, and E-6 borrowed E-5's criteria wholesale | The [revision](#revision-of-the-evaluation-criteria-2026-09-07) separates opportunity programs from controls, predeclares the ceilings and the method, and gives E-6 its own benefit metric; the roadmap's decision point names the revision |
+| F-7 | The source table said only borrowing applies today, and two rows said Wizzy "has no aliasing to control" | The introduction distinguishes the implemented reuse families from the newly proposed imports; the aliasing sentences name `inout` exclusivity, copy-on-write sharing and the later expert shared-memory boundary; the [verification follow-up](#verification-follow-up-2026-09-07) records what was inspected and what stayed inaccessible |
+
+Regression coverage for F-1 to F-4 lives in `crates/wizc/tests/program.rs`: the stage table
+must exist, resolve and stay acyclic with secrets before networking and no service witness
+ahead of the primitives; the G-031 row must stay witness-based and must not regain the
+same-prefix batch-check phrase; the source pass row must name the typed stops; and the
+two stale sentences must not return to their pages. Each check has a negative fixture, so
+the tests establish document consistency and nothing about unimplemented features.
+
 ## Validation
 
 Run on the same Windows 11 host from the working tree after every edit above; the results
 are recorded by the closeout that follows this record, and the section is completed in
-the same change.
+the same change. The table between the markers is the first pass's run at `83cc95b` and
+`ab59f60`; the follow-up's own run is the table after it.
 
 <!-- validation:start -->
 | Gate | Command | Result |
@@ -234,6 +371,25 @@ the same change.
 | Change contract | `scripts/check_change_contract.py` against the retained contract, run on the committed candidate from a clean worktree by the previously accepted checker copy | run after each commit, because a record cannot name the commit it is part of; the reports are retained in the task record outside the tree and their outcome is stated in the change receipt, never as owner approval |
 <!-- validation:end -->
 
+### Validation of the follow-up, 2026-09-07
+
+Run in a clean worktree at the fixed base `ab59f60` on the same host, with the follow-up's
+changes applied; hosted CI did not run. The table is filled by the follow-up's closeout.
+
+<!-- followup-validation:start -->
+| Gate | Command | Result |
+| --- | --- | --- |
+| Formatting | `cargo fmt --all`, then `cargo fmt --all -- --check` | clean |
+| Lints | `cargo clippy --all-targets --locked -- -D warnings` | clean |
+| Lints, feature-enabled | `cargo clippy --all-targets --features stack-profile --locked -- -D warnings` | clean |
+| Tests | `cargo test --locked --no-fail-fast` | 1,995 passed, 0 failed, 3 ignored across 76 result groups (Windows 11, x86_64-pc-windows-gnu, rustc 1.97.1); the five new tests in `program.rs` are the increase from the first pass's count |
+| Documentation suites, run alone | `cargo test --locked --test program --test law --test thesis --test records --test claims --test links --test core_law --test corpus --test spec_fences --test vocabulary` | all pass: program 8, law 11, thesis 8, records 5, claims 1, links 2, core_law 4, corpus 12, spec_fences 8, vocabulary 3 |
+| Site | `node scripts/check.mjs` with `SITE_PUBLIC=0`, then `pnpm format:check`, `pnpm build` and `pnpm links:internal` with `BASE_PATH=/` and `SITE_URL=https://wizzylang.org`, from PowerShell | 246 canonical documents staged, 40 node tests passed, Astro check 0 errors and 0 warnings; Prettier clean; 271 pages built and 802 static files checked; internal links clean |
+| Agent reference | `node scripts/generate_agent_reference.mjs --check` | no drift |
+| Whitespace | `git diff --check` | clean |
+| Change contract | the previously accepted checker copy against the owner's contract, run from outside the worktree on the committed candidate | run after this record's commit; the report is retained in the task record outside the tree and its outcome is stated in the closeout, as a path-scope result only |
+<!-- followup-validation:end -->
+
 ## Limitations
 
 - The review's DOCX metadata names no author; it is treated as an anonymous external
@@ -247,4 +403,8 @@ the same change.
   validation above is local.
 - The task contract for this change was written by the agent as an interpretation of the
   explicit request and retained outside the tree; a path-scope pass against it is not
-  owner approval, not semantic acceptance, and not a completed milestone.
+  owner approval, not semantic acceptance, and not a completed milestone. The follow-up
+  of 2026-09-07 ran under a contract the owner fixed in the request, which authorizes
+  that pass and nothing retroactive about this one.
+- The follow-up's source pass could not reach the ACM Digital Library or dblp, so three
+  DOIs remain unchecked, and it opened no paper, artifact or proof development.

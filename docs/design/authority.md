@@ -145,8 +145,9 @@ enforcement). Beyond the last step, a Wasm component is isolated by the componen
 runtime, trusted native code is trusted and never proved, and an opaque native reach is
 full-authority-equivalent. A root grant and a launch allow-list are the first step only;
 the end-to-end program that walks every step, in open mode and in restricted mode, with
-its permit, deny, cancellation and cleanup cases, is
-[G-070](../../ROADMAP.md#m2-authority-package-and-interop-vertical-slice)'s acceptance.
+its permit, deny, cancellation and cleanup cases, is the M2 integration witness, stage
+M2-S5 of the [M2 delivery stages](../../ROADMAP.md#m2-delivery-stages), which follows
+the primitives G-070 and G-134 deliver in their own stages.
 
 ## Layer 4: manifests (computed, never promised)
 
@@ -161,13 +162,15 @@ no observed attenuation for a manifest to record. The derivation rule
 - **Categories are conservative by construction**: the union of the package's *ground effects* (effects of its
   public API and init code, with effect variables excluded, so a `retry(f)` middleware
   does not absorb its callers' effects).
-- **Scopes are best-effort, with a committed path to soundness**: the design recovers
-  them by constant-propagating literal arguments to attenuation calls
-  (`caps.net.host("api.example.com")`) and labeled as observed attenuations. Since
-  effects are capability capture sets at the core ([ADR-0023](../decisions/0023-theory-first.md),
-  [effects.md](effects.md)), capture tracking can graduate scopes to soundness-backed
-  claims: the future manifest-soundness theorem in [formal.md](formal.md). Until then a
-  scope is reported as best-effort, never as sound.
+- **Scopes are best-effort, with a committed path to soundness**: no attenuation exists
+  yet, so no scope is recovered or recorded today ([STATUS.md](../../STATUS.md)). The
+  proposed first analysis, once attenuation lands under G-070, recovers scopes by
+  constant-propagating literal arguments to attenuation calls
+  (`caps.net.host("api.example.com")`) and labels them observed attenuations,
+  best-effort and never sound. Since effects are capability capture sets at the core
+  ([ADR-0023](../decisions/0023-theory-first.md), [effects.md](effects.md)), capture
+  tracking can graduate scopes to soundness-backed claims: the future manifest-soundness
+  theorem in [formal.md](formal.md).
 - **Escape hatches are top-of-lattice**: anything reaching `unsafe.ffi`, `proc.spawn`,
   or dynamic code loading reports as **⊤ full-authority-equivalent**, never as a peer of
   `fs.read`, which is the hole the NDSS Deno study found, and silencing it in the diff

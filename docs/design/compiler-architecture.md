@@ -172,7 +172,9 @@ checker:
   [effects.md](effects.md), so that a changed summary invalidates its consumers even when
   the ordinary return type is unchanged, and an implementation-only edit does not;
 - strongly connected components for the analyses that reach a fixed point through
-  recursion, so a member of a cycle is re-solved with its cycle and nothing outside it;
+  recursion, so the members of a cycle are re-solved together as one component, and a
+  component whose summary changed then invalidates its dependents exactly as any changed
+  summary does;
 - type interning where [ADR-0121](../decisions/0121-an-inferred-type-has-a-ceiling.md)
   names it;
 - publication of every result through the transactional preparation, declared budgets
@@ -232,8 +234,10 @@ checker's own laws one token early. A real access with no legal candidates remai
 empty member context rather than falling back to unrelated global symbols.
 
 `possible_tokens(position)` is still last, for the reason below. `expectedType` answers
-from the checker's own result today; the version that answers *between* tokens arrives
-with typed holes.
+from the checker's own result, between tokens too on the recovered expression paths the
+query API supports; a bare missing right-hand side still recovers as `Unit` before the
+query layer and offers no `fits`, so not every incomplete parser state is a hole position
+([ROADMAP.md](../../ROADMAP.md#v02-engine--honesty), the query API entry).
 
 An agent asks *"what can legally appear here?"* instead of guessing:
 
@@ -279,7 +283,9 @@ source an answer was computed against is identifiable. What the packet does not 
 carry, and must never fake, is the position's capture, cleanup, ownership and suspension
 facts: the summary spine holds them per function ([effects.md](effects.md)), and exposing
 them per position, with an explicit unknown state where analysis is incomplete or a
-budget refused it, is G-031's companion work under the same row. A machine-prepared edit
+budget refused it, is owned by
+[G-031](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface), whose
+row names the fields, their unknown states and their acceptance. A machine-prepared edit
 follows the editor's rule rather than adding a second transaction: a candidate is
 prepared and checked against the revision it was written for and either published
 atomically or dropped, `wzi fix` already refuses a source that changed after it was
@@ -334,25 +340,51 @@ holds the current evidence for each boundary and its admitted subset, and this p
 not restate it. A structural check establishes a consistent representation, a finite
 conformance model establishes agreement on its inputs, and a bounded translation check
 establishes equivalence on its subset; none of the three is a proof, and none moves a
-theorem out of `specified`.
+theorem out of `specified`. Every pass runs as a compiler operation under the declared
+profile ([compiler-limits record](../research/compiler-budgets-2026-09-06.md)), so beside
+the refusal each row names, an operation that exceeds its budget, is cancelled, cannot
+allocate or is invalidated stops with the typed `compiler-budget-exceeded`,
+`compiler-cancelled`, `compiler-allocation-failed` or `compiler-invalidated` outcome and
+publishes nothing, and a request above the profile's ceiling is refused with
+`compiler-unsupported-limits` before any work. A typed stop is an operation outcome, not
+a recovered program and not a semantic verdict.
 
 | Pass | Preconditions | Preserved observations | Permitted changes | Refusal or fallback | Evidence owner |
 | --- | --- | --- | --- | --- | --- |
-| Source to lossless tree and arena AST | Any text | The bytes reconstruct; literal meaning and the surface evaluation order | Error nodes and marks; the ceilings of ADR-0121 and the parser's nesting limit, reported once | A mark, never a stop ([ADR-0029](../decisions/0029-marked-core.md)) | G-023, with the formatter and reconstruction gates |
+| Source to lossless tree and arena AST | A source admitted under the declared compiler profile (`source_bytes` and the other limits); a request above the ceiling is refused with `compiler-unsupported-limits` before any work | For an operation that completes: the bytes reconstruct, and literal meaning and the surface evaluation order are preserved | Recoverable mistakes become diagnostics, error nodes and marks, including the parser's nesting limit and ADR-0121's type ceiling, each reported once | A recoverable mistake never stops the tree ([ADR-0029](../decisions/0029-marked-core.md)); an operation that exceeds its budget, is cancelled, cannot allocate or is invalidated stops with the typed `compiler-budget-exceeded`, `compiler-cancelled`, `compiler-allocation-failed` or `compiler-invalidated` outcome and publishes no tree | G-023, with the formatter and reconstruction gates; G-024 for the typed stops |
 | Checked program to WIR-M bytecode | A diagnostic-free check bound to the exact analyzed modules ([ADR-0100](../decisions/0100-only-bound-clean-programs-execute.md)) | Resolved calls, evaluation order, places and writebacks, ownership metadata, cleanup plans and their order, source attribution | Type-specialized opcodes, register assignment, explicit duplicates | A structured preparation error | G-023: the Core and scalar models, the bytecode validator |
-| Ownership optimization (WIR-M) | Structurally valid bytecode with explicit duplicates and unwind metadata | Observable values, every cleanup obligation and its order, exactly one live owner at every point, aligned metadata | Last-use transfers, projection borrows of stable bases, release placement on CFG edges | None needed: a shape the pass cannot prove keeps its explicit duplicate | G-023: the relational ownership model on both sides of the pass, validation before and after |
-| WIR-M to native (Cranelift) | Pointwise representation facts and hot-path eligibility ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)) | Values, traps and defined signals, the order of guest-visible effects, cleanup, logical call admission under the declared profile ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)), scheduler turns, exact tracked memory, and the live state a tier exit transports | Representation specialization, register allocation, local optimization | An eligibility refusal, or a fallback to the VM that transfers live values, cleanup and permits without replay or recharge | G-023 and G-027: scalar vectors, the differential gate, the transition reference |
+| Ownership optimization (WIR-M) | Structurally valid bytecode with explicit duplicates and unwind metadata | Observable values; every cleanup obligation and its order; for a linear resource, exactly one owner and exactly one close; for an ordinary value, which any number of counted references may share, every retain matched by one release and no read of a released reference; aligned metadata | Last-use transfers, projection borrows of stable bases, release placement on CFG edges | None needed: a shape the pass cannot prove keeps its explicit duplicate | G-023: the relational ownership model on both sides of the pass, validation before and after |
+| WIR-M to native (Cranelift) | Pointwise representation facts and hot-path eligibility ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)) | Results, traps and defined signals; the order of guest-visible effects; cleanup obligations and their specified order; logical call admission under the declared profile ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)); the source attribution the language promises; the live state a tier exit transports; and, as [ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md)'s differential obligation on the tier rather than a guest-observable fact, agreement with the VM on driver observations and memory counters for every operation the lowering implements, with scheduler turns kept at the fuel checkpoints where cancellation is delivered | Representation specialization, register allocation, local optimization | An eligibility refusal, or a fallback to the VM that transfers live values, cleanup and permits without replay or recharge | G-023 and G-027: scalar vectors, the differential gate, the transition reference |
 | WIR-M to the portable image (WIR-L) | The admitted scalar contract | The contract and its budgets ([ADR-0114](../decisions/0114-portable-bytecode-is-a-closed-runtime-contract.md), [ADR-0115](../decisions/0115-portable-images-are-verified-and-budgeted.md)) | Canonical encoding | Validation failure before any effect | The artifact, runtime and runner gates |
 
 The observations every runtime transformation must preserve, whether it is one of the
-passes above or an optimizer experiment that would join them: the result or the defined
-failure; the order of the guest-visible effects the language makes observable; every
-cleanup obligation and its specified order; logical call admission under the chosen
-execution profile; the source attribution the language promises; and the correct
-transfer of live state on a tier change. Internal allocation counts and exact scheduler
-traces are preserved only where existing law makes them contractual, inside
-`scope deterministic` and under replay; elsewhere they belong to separate cost and
-replay measurements, never to the equivalence claim. Negative controls are part of the
+passes above or an optimizer experiment that would join them, each with the contract
+that makes it observable: the result or the defined failure ([spec/07](../spec/07-errors.md),
+T1); the order of guest-visible effects, which is the driver trace of
+[ADR-0083](../decisions/0083-one-runtime-driver.md); every cleanup obligation and its
+specified order ([ADR-0082](../decisions/0082-linearity-is-structural.md),
+[spec/12](../spec/12-resources.md)); logical call admission under the chosen execution
+profile ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)),
+whose typed resource-limit outcomes are contractual and are never weakened by an
+optimization; the source attribution the language promises, panic text and frames
+included; and the correct transfer of live state on a tier change
+([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
+Three further obligations are qualified by their own contracts rather than assumed.
+Scheduler turns are preserved at the fuel checkpoints of [spec/11](../spec/11-concurrency.md),
+because cancellation is delivered there and T6's preemption bound is stated there; an
+exact interleaving is promised nowhere, and inside `scope deterministic` the promise is
+schedule independence of the checked result and effect sequence, not an identical trace.
+Under replay ([ADR-0030](../decisions/0030-deterministic-simulation.md),
+[ADR-0083](../decisions/0083-one-runtime-driver.md)) the recorded driver trace must match
+and the first byte-visible divergence is rejected, which says nothing about internal
+implementation steps. Memory counters must agree between native and VM execution for
+every operation a native lowering implements
+([ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md)), a
+differential check of the same reference-counting decisions on both backends and not a
+guest-observable quantity; a deterministic scope does not make allocation counts
+observable. Everything else, allocation counts and scheduler traces beyond those
+contracts, belongs to separate cost and replay measurements, never to the equivalence
+claim. Negative controls are part of the
 contract: a deliberately wrong transformation, applied in an isolated checkout as the
 retained sensitivity experiments were, must be caught by the independent expectations,
 and no production pass is weakened to show it. Alive2 and VeriISLE are precedents for the

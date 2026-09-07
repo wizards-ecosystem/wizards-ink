@@ -171,3 +171,269 @@ fn readiness_has_three_gates_and_keeps_its_linked_anchors() {
         dangling.join("\n")
     );
 }
+
+/// One row of the roadmap's M2 delivery-stage table: the stage id, what it
+/// delivers, and the stage or roadmap ids it requires.
+struct Stage {
+    id: String,
+    delivers: String,
+    requires: Vec<String>,
+}
+
+fn stages(text: &str) -> Vec<Stage> {
+    text.lines()
+        .filter(|line| line.starts_with("| M2-S"))
+        .map(|line| {
+            let cells: Vec<&str> = line.trim_matches('|').split(" | ").map(str::trim).collect();
+            assert_eq!(cells.len(), 5, "stage row has the wrong shape: {line}");
+            Stage {
+                id: cells[0].to_owned(),
+                delivers: cells[1].to_owned(),
+                requires: cells[3]
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+fn roadmap_rows(text: &str) -> BTreeSet<String> {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("| G-"))
+        .filter_map(|rest| rest.split(' ').next())
+        .map(|number| format!("G-{number}"))
+        .collect()
+}
+
+/// Whether `from` reaches `to` through stage prerequisites alone.
+fn stage_reaches(stages: &[Stage], from: &str, to: &str, seen: &mut BTreeSet<String>) -> bool {
+    let Some(stage) = stages.iter().find(|stage| stage.id == from) else {
+        return false;
+    };
+    for id in &stage.requires {
+        if id == to || (seen.insert(id.clone()) && stage_reaches(stages, id, to, seen)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Why a stage table is not a usable delivery order, or `None` when it is:
+/// every id is unique and resolves, and no stage requires itself.
+fn stage_order_defect(stages: &[Stage], rows: &BTreeSet<String>) -> Option<String> {
+    let ids: BTreeSet<&str> = stages.iter().map(|stage| stage.id.as_str()).collect();
+    if ids.len() != stages.len() {
+        return Some("a stage id is claimed twice".to_owned());
+    }
+    for stage in stages {
+        for id in &stage.requires {
+            if !ids.contains(id.as_str()) && !rows.contains(id) {
+                return Some(format!(
+                    "{} requires {id}, which is neither a stage nor a roadmap row",
+                    stage.id
+                ));
+            }
+        }
+        if stage_reaches(stages, &stage.id, &stage.id, &mut BTreeSet::new()) {
+            return Some(format!("{} requires itself through the stages", stage.id));
+        }
+    }
+    None
+}
+
+/// The order the milestone exists to fix: networking waits on the secrets
+/// primitives, and the secrets primitives never wait on the joint witness.
+fn secrets_precede_networking(stages: &[Stage]) -> Result<(), String> {
+    let find = |id: &str, word: &str| {
+        stages
+            .iter()
+            .find(|stage| stage.id == id)
+            .filter(|stage| stage.delivers.to_lowercase().contains(word))
+            .ok_or_else(|| format!("no stage {id} delivering {word:?}"))
+    };
+    let secrets = find("M2-S3", "secrets")?;
+    let networking = find("M2-S4", "networking")?;
+    let witness = find("M2-S5", "witness")?;
+    if !stage_reaches(stages, &networking.id, &secrets.id, &mut BTreeSet::new()) {
+        return Err("networking does not require the secrets stage".to_owned());
+    }
+    if stage_reaches(stages, &secrets.id, &witness.id, &mut BTreeSet::new()) {
+        return Err("the secrets stage waits on the integration witness".to_owned());
+    }
+    if !stage_reaches(stages, &witness.id, &networking.id, &mut BTreeSet::new()) {
+        return Err("the integration witness does not require networking".to_owned());
+    }
+    Ok(())
+}
+
+/// G-070 and G-134 used to depend on each other through the acceptance
+/// column; the stage table is the order that replaced the loop.
+#[test]
+fn m2_delivery_stages_are_ordered_and_acyclic() {
+    let roadmap = std::fs::read_to_string(root().join("ROADMAP.md")).expect("roadmap");
+    let stages = stages(&roadmap);
+    assert!(stages.len() >= 5, "the M2 delivery stages are missing");
+    assert_eq!(stage_order_defect(&stages, &roadmap_rows(&roadmap)), None);
+    secrets_precede_networking(&stages).expect("the M2 delivery order");
+    assert!(
+        roadmap.contains("#### M2 delivery stages"),
+        "the stage table lost its anchor heading"
+    );
+}
+
+#[test]
+fn the_stage_checker_catches_loops_and_missing_prerequisites() {
+    let rows: BTreeSet<String> = ["G-072".to_owned(), "G-090".to_owned()]
+        .into_iter()
+        .collect();
+    let table = |s3: &str, s4: &str, s5: &str| {
+        format!(
+            "| M2-S1 | The threat model | G-072 | G-072 | held |\n\
+             | M2-S2 | The capability substrate | G-070 | M2-S1 | held |\n\
+             | M2-S3 | Secrets and crypto | G-134 | {s3} | held |\n\
+             | M2-S4 | Networking | G-070 | {s4} | held |\n\
+             | M2-S5 | The joint witness | gate | {s5} | held |\n"
+        )
+    };
+    let good = stages(&table("M2-S2", "M2-S3", "M2-S4, G-090"));
+    assert_eq!(stage_order_defect(&good, &rows), None);
+    assert_eq!(secrets_precede_networking(&good), Ok(()));
+
+    let looped = stages(&table("M2-S4", "M2-S3", "M2-S4"));
+    assert!(
+        stage_order_defect(&looped, &rows).is_some(),
+        "a loop passed"
+    );
+
+    let dangling = stages(&table("M2-S9", "M2-S3", "M2-S4"));
+    assert!(
+        stage_order_defect(&dangling, &rows).is_some(),
+        "a dangling id passed"
+    );
+
+    let network_first = stages(&table("M2-S2", "M2-S2", "M2-S4"));
+    assert!(secrets_precede_networking(&network_first).is_err());
+
+    let circular_witness = stages(&table("M2-S5", "M2-S3", "G-090"));
+    assert!(secrets_precede_networking(&circular_witness).is_err());
+}
+
+const OLD_PREFIX_ORACLE: &str = "agrees with the batch check on the same prefix";
+
+/// Why a G-031 row is not the witness-based contract, or `None` when it is.
+fn prefix_query_defect(row: &str) -> Option<String> {
+    if row.contains(OLD_PREFIX_ORACLE) {
+        return Some(format!(
+            "the row treats the batch checker as the oracle: {OLD_PREFIX_ORACLE:?}"
+        ));
+    }
+    [
+        "witness",
+        "possible",
+        "impossible",
+        "unknown",
+        "compiler-cancelled",
+    ]
+    .into_iter()
+    .find(|word| !row.contains(word))
+    .map(|word| format!("the row never mentions {word:?}"))
+}
+
+#[test]
+fn the_prefix_query_contract_is_witness_based() {
+    let roadmap = std::fs::read_to_string(root().join("ROADMAP.md")).expect("roadmap");
+    let row = roadmap
+        .lines()
+        .find(|line| line.starts_with("| G-031 |"))
+        .expect("the G-031 row");
+    assert_eq!(prefix_query_defect(row), None);
+
+    let old = format!(
+        "| G-031 | ... | witness possible impossible unknown compiler-cancelled {OLD_PREFIX_ORACLE} |"
+    );
+    assert!(
+        prefix_query_defect(&old).is_some(),
+        "the old oracle wording passed"
+    );
+    assert!(
+        prefix_query_defect("| G-031 | ... | possible impossible unknown |").is_some(),
+        "a row without witnesses passed"
+    );
+}
+
+const TYPED_STOPS: [&str; 4] = [
+    "compiler-budget-exceeded",
+    "compiler-cancelled",
+    "compiler-allocation-failed",
+    "compiler-invalidated",
+];
+
+/// Why the source row of the pass-contract table conflates recovery with
+/// operation refusal, or `None` when it keeps them apart.
+fn source_pass_defect(table: &str) -> Option<String> {
+    let Some(row) = table
+        .lines()
+        .find(|line| line.starts_with("| Source to lossless"))
+    else {
+        return Some("the source pass row is missing".to_owned());
+    };
+    if row.contains("| Any text |") {
+        return Some("the source row admits any text unconditionally".to_owned());
+    }
+    TYPED_STOPS
+        .into_iter()
+        .find(|stop| !row.contains(stop))
+        .map(|stop| format!("the source row never names the typed stop {stop:?}"))
+}
+
+#[test]
+fn pass_contracts_distinguish_recovery_from_typed_refusal() {
+    let page = std::fs::read_to_string(root().join("docs/design/compiler-architecture.md"))
+        .expect("compiler architecture");
+    assert_eq!(source_pass_defect(&page), None);
+
+    let old = "| Source to lossless tree and arena AST | Any text | The bytes reconstruct | Error nodes and marks | A mark, never a stop | G-023 |\n";
+    assert!(
+        source_pass_defect(old).is_some(),
+        "the old source row passed"
+    );
+    assert!(source_pass_defect("| Checked program to WIR-M bytecode | ... |\n").is_some());
+}
+
+/// Sentences that once stated planned behavior as current, or current
+/// behavior as planned, on the page named; each may not return.
+const STALE_CLAIMS: [(&str, &str); 3] = [
+    (
+        "docs/design/compiler-architecture.md",
+        "arrives with typed holes",
+    ),
+    ("docs/design/compiler-architecture.md", "has no roadmap row"),
+    ("docs/design/authority.md", "recovered today by"),
+];
+
+fn first_stale_claim<'a>(text: &str, claims: &[(&str, &'a str)]) -> Option<&'a str> {
+    claims
+        .iter()
+        .map(|(_, claim)| *claim)
+        .find(|claim| text.contains(claim))
+}
+
+#[test]
+fn corrected_stale_claims_do_not_return() {
+    for (page, claim) in STALE_CLAIMS {
+        let text = std::fs::read_to_string(root().join(page)).expect(page);
+        assert!(!text.contains(claim), "{page} says {claim:?} again");
+    }
+    assert_eq!(
+        first_stale_claim("expectedType arrives with typed holes", &STALE_CLAIMS),
+        Some("arrives with typed holes")
+    );
+    assert_eq!(
+        first_stale_claim("scopes are recovered today by propagation", &STALE_CLAIMS),
+        Some("recovered today by")
+    );
+    assert_eq!(first_stale_claim("nothing stale here", &STALE_CLAIMS), None);
+}

@@ -66,9 +66,10 @@ one immutable commit. Nothing about Gate 1 is a public action.
 
 ### Authority packages and interop
 
-- [ ] Runtime capabilities are attenuated and checked at operations, and G-070's
-  end-to-end attenuation program passes in open and restricted mode with its permit,
-  deny, cancellation and cleanup cases.
+- [ ] Runtime capabilities are attenuated and checked at operations, and the M2
+  integration witness, stage M2-S5 of the
+  [M2 delivery stages](../../ROADMAP.md#m2-delivery-stages), passes in open and
+  restricted mode with its permit, deny, cancellation and cleanup cases.
 - [ ] Open, audit, and restricted host modes are implemented and documented.
 - [ ] The resolver and lockfile are deterministic and integrity-bound.
 - [ ] Build plugins are declared, sandboxed, and reproducible.
