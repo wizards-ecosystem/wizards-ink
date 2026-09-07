@@ -1,24 +1,60 @@
 ---
 title: Diagnostics
-description: Human, JSON, SARIF, fix-it, and explanation surfaces from the Wizzy compiler.
+description: How wzi reports errors and warnings as text, JSON, and SARIF, which fixes it applies for you, and how to read a longer explanation of a code.
 sidebar:
   order: 3
 ---
 
-Diagnostics have machine-readable codes, source spans, severity, labels, and fix-its. The human
-renderer is for terminals; tools should consume structured output rather than scrape it.
+Every diagnostic is a structured object with a code, a severity, source spans with labels,
+a message, and zero or more fix-its. The human rendering is one view of that object; JSON
+and SARIF are the others, and no view has information the object lacks.
 
 ```sh
 wzi check src/main.wzi
 wzi check --format json src/main.wzi
 wzi check --format sarif src/main.wzi
+```
+
+For a file with a typed hole, the human rendering is:
+
+```text
+warning[hole]: `???` here is Int
+ --> examples/site/diagnostics/typed_hole.wzi:6:21
+6 |     let port: Int = ???
+  |                     ^^^
+  = help: `wzi serve` and `wzi mcp` answer `fits` with what would go here
+
+examples/site/diagnostics/typed_hole.wzi: ok
+```
+
+The JSON form carries the same fields as data: `file`, `start` and `end` (line and column
+counted from zero, as an editor counts), `span` (byte offsets), `code`, `severity`,
+`message`, `labels`, and `fixits`. Human text and SARIF count lines from one. When the
+program does not check, `--json` still answers with the diagnostics as data, and a
+command that cannot do its job at all answers with an `error` object in the same format.
+
+## Warnings
+
+A warning does not fail `wzi check`. `--deny-warnings` makes it fail, which is the
+setting for CI: an unused name or a typed hole is acceptable while editing and not in a
+finished change.
+
+## Fix-its
+
+A fix-it carries an applicability. `wzi fix` applies only the machine-applicable ones,
+above all inserting, removing, and canonicalizing `uses` clauses, as one project
+transaction that is checked before any file is written; a fix that might be wrong is
+shown and left to you. Semantic rename and the edits an editor negotiates through
+`wzi lsp` use the same transaction.
+
+## Explanations
+
+`wzi explain <code>` prints a longer explanation of a diagnostic code with an example,
+and `wzi explain --list` lists every code that has one:
+
+```sh
 wzi explain missing-effect
 ```
 
-`--deny-warnings` makes warnings fail the command. A typed hole is intentionally a warning
-while editing and therefore fails a warning-denied CI gate. Machine-applicable edits can be
-applied through `wzi fix`; semantic rename and negotiated editor edits use the same
-validated transaction model.
-
-JSON and SARIF output are interfaces, not alternate diagnostic engines. LSP, MCP, and the
-JSON-line service query the same compiler database. See [compiler queries](../../concepts/compiler-as-service/).
+JSON, SARIF, the language server, MCP, and the JSON-line service all read the same
+compiler database; see [The compiler is a service](../../concepts/compiler-as-service/).

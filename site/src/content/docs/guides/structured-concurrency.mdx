@@ -1,22 +1,55 @@
 ---
 title: Structured concurrency
-description: Start green tasks inside a scope and join them without async function coloring.
+description: Start green tasks with spawn inside a scope, join their results, and know what happens when one fails.
 sidebar:
   order: 4
 ---
 
 import WizzyExample from "../../../components/WizzyExample.astro";
 
+A green task is a lightweight thread that Wizzy's runtime schedules itself. `spawn expr`
+starts `expr` on a new task and returns a `Task<T>`; `task.join()` waits for its value.
+`spawn` is legal only inside a `scope` block, and the scope is what makes the concurrency
+safe: leaving it, whether by falling off the end, returning, or failing, first waits for
+every task it started. A task cannot outlive the scope, so a program cannot leak one.
+
 <WizzyExample name="concurrency" />
 
-`spawn` is valid only inside `scope`. A task handle is an ordinary value, but a task cannot
-outlive the scope that owns it. Leaving the scope normally, returning, or propagating a
-failure waits or unwinds according to the same structured rule.
+`square_pair` spawns two tasks, joins them in order, and returns the list. The program
+prints `[36, 49]`.
 
-The scheduler runs green tasks on one host thread with fuel-based preemption. The first
-child panic cancels siblings and propagates outward. This is not OS-thread parallelism, and
-reproducible scheduling under controlled inputs is not a blanket claim that every program
-is deterministic.
+## What a spawned task can see
 
-Concurrency runs on the bytecode VM. `wzi run --tree-walk` refuses it clearly. See the
-[full concurrency design](../../concepts/colorless-concurrency/).
+`spawn` captures like an escaping closure: everything it uses from the enclosing function
+is copied when the task starts, so a task can never share mutable state with its parent
+by accident. Two tasks communicate through a `Channel<T>`, created with
+`channel(capacity)`, whose `send` and `receive` suspend when the channel is full or
+empty. Task results and channel messages must be plain data: no functions, tasks,
+channels, or resources.
+
+## Failure and cancellation
+
+The first task to panic ends its scope: every sibling is cancelled, the scope waits for
+all of them to finish cleaning up, and then the failure propagates out of the `scope`
+expression. Cancellation is delivered at every suspension point and at every scheduling
+check, so a task in a tight loop is still cancelled. A task that returns `Result` is
+different: its `Err` comes back through `join()` like any value and cancels nobody.
+
+## Where it runs
+
+Concurrency runs on the bytecode VM, which is the default for `wzi run` and `wzi test`.
+The scheduler runs one host thread with a first-in, first-out ready queue, so the same
+program produces the same output on every run. That is a property of this scheduler and
+not a language guarantee; a future scheduler may run tasks in parallel. Programs that
+need the same result under every schedule use `scope deterministic`, which the compiler
+checks ([specification chapter 11](../../reference/spec/11-concurrency/)).
+
+The reference tree walker does not implement green tasks. `wzi run --tree-walk` on this
+program stops with:
+
+```text
+panic: structured concurrency needs the bytecode VM: drop `--tree-walk`
+```
+
+The design, including fuel-based preemption and the planned actor model, is in
+[Colorless concurrency](../../concepts/colorless-concurrency/).

@@ -1,14 +1,17 @@
 ---
 title: Your first project
-description: Scaffold, format, check, test, and run a Wizzy project from a source build.
+description: Scaffold a project with wzi new, then format, check, test, run, and inspect its authority.
 sidebar:
   order: 4
 ---
 
-From a repository checkout, build the tool and create a project:
+This page assumes you have [built the toolchain](../installation/) and are in the
+repository root, so the binary is at `target/debug/wzi`. On Windows, write
+`target\debug\wzi.exe` and adjust the relative path after changing directories.
+
+## Scaffold and run
 
 ```sh
-cargo build -p wzi --locked
 target/debug/wzi new hello_wizzy
 cd hello_wizzy
 ../target/debug/wzi fmt --check
@@ -17,23 +20,54 @@ cd hello_wizzy
 ../target/debug/wzi run
 ```
 
-On Windows, use `target\debug\wzi.exe` and adjust the relative path after changing
-directories. If you prefer `cargo run -p wzi --`, pass the new project's entry file
-explicitly from the repository root rather than letting the command target the repository.
+`wzi new` prints `created hello_wizzy/` and writes four files: `src/main.wzi`, which
+prints a greeting; `tests/main_test.wzi`, with one test block; and `AGENTS.md` and
+`CLAUDE.md`, which give a coding agent the project's workflow and authority rules. There
+is no manifest, because the package system is not built and nothing would read one.
 
-The generated project contains source, tests, an `AGENTS.md` with the project workflow
-and authority rules, and a `CLAUDE.md` that imports that single authored instruction
-source. There is no manifest: the package system is unbuilt, so nothing would read one.
-`wzi fmt` owns one canonical style. `wzi check --deny-warnings`
-treats unused names and typed holes as CI failures. `wzi test` runs named test blocks,
-while `wzi run` invokes `fn main()`.
+Inside the project, every command finds the sources itself:
 
-Before granting a program access to the host, inspect its report:
+- `wzi fmt --check` exits 0 silently when every file is in the one canonical style.
+- `wzi check --deny-warnings` prints `.: ok`. With `--deny-warnings`, an unused name or a
+  typed hole fails the command, which is the setting to use in CI.
+- `wzi test` runs every `test "..."` block under `src/` and `tests/` and prints:
+
+  ```text
+  running 1 test
+  test it works ... ok
+
+  test result: ok. 1 passed; 0 failed
+  ```
+
+- `wzi run` runs `fn main()` and prints `Hello, Wizzy!`.
+
+If `fmt --check` fails, run `wzi fmt` to rewrite the files, then rerun the three checks.
+
+## Inspect authority before granting it
+
+Before running a program you did not write, ask the compiler what it can do:
 
 ```sh
 ../target/debug/wzi capabilities
 ../target/debug/wzi run --deny-all
 ```
 
-The launch flags narrow whole-program declared authority before `main`; they are not a
-general OS sandbox. Read [Capabilities and current enforcement](../../reference/capabilities/).
+For the scaffolded project, `wzi capabilities` reports that running it can use `io` and
+that its public API uses nothing. `wzi run --deny-all` grants no authority, so it refuses
+to start:
+
+```text
+error: this program uses io, which you did not allow
+  = help: add --allow io, or drop the flags to grant everything it declares
+```
+
+`--allow` and `--deny-all` check the whole program's declared authority before `main`
+runs. They are not an operating-system sandbox; the boundary is described in
+[Capabilities and current enforcement](../../reference/capabilities/).
+
+## Next
+
+- Add a function with a `uses` clause and watch `wzi check` hold it to what the body does;
+  `wzi fix` writes the clause for you.
+- Read the [testing guide](../../guides/testing/) for filters and JSON output.
+- Read the [CLI reference](../../reference/cli/) for every command.

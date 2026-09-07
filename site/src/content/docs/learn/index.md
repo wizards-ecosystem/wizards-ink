@@ -1,21 +1,23 @@
 ---
 title: Learn Wizzy
-description: Start with a short tour, then build and inspect a real Wizzy program.
+description: Read the tour, build the compiler from source, create a project, and run the checked examples.
 sidebar:
   order: 1
 ---
 
-Wizzy is an experimental language for compiler-carried technical leverage. The shortest route
-through it is deliberately practical:
+Wizzy is an experimental language for backend and userland programs. Its compiler checks
+that values never alias, that failures are handled or propagated, that tasks stay inside
+the scope that started them, and that a program does not reach more of the host than it
+declares. The pages in this section teach the language in that order:
 
-1. Read the [10-minute tour](./tour/).
-2. [Build the current source toolchain](./installation/).
-3. [Create and run a project](./first-project/).
-4. Explore the [checked example set](./examples/).
+1. The [10-minute tour](./tour/) shows each of those checks on a short program.
+2. [Installation](./installation/) builds the `wzi` toolchain from a source checkout.
+3. [Your first project](./first-project/) scaffolds, checks, tests, and runs a program.
+4. [Checked examples](./examples/) lists the programs behind every snippet on this site.
 
-The public toolchain is not released yet. These instructions work from a source checkout
-for people with repository access. The website is being prepared before the first public
-launch gate, not announcing that the gate has passed.
+There is no released toolchain yet, and the repository is not public. The instructions
+work from a source checkout for people who have been given access.
 
-If you want language law rather than a tutorial, go directly to the
-[v0.1 specification](../reference/spec/) or the [accepted decisions](../design/decisions/).
+For the exact rules rather than a tutorial, read the
+[language specification](../reference/spec/) or the
+[accepted decisions](../design/decisions/).

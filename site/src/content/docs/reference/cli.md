@@ -1,43 +1,48 @@
 ---
 title: CLI reference
-description: Commands implemented by the current source-built wzi 0.0.1 binary.
+description: Every command of the source-built wzi 0.0.1 binary, what it does, and the options that matter most.
 sidebar:
   order: 2
 ---
 
-The current workspace binary reports version `0.0.1`. It is source-built and unreleased.
-Use `wzi <command> --help` at the same revision for the complete option set.
+`wzi` is the one toolchain binary. It is source-built and unreleased, and it reports
+version `0.0.1`. The table below is checked against `wzi --help` by a test; run
+`wzi <command> --help` for the complete options at your revision.
 
-| Command          | Current purpose                                                                                                             |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `check`          | Lex, parse, resolve, and type-check a file or project; human, JSON, or SARIF output; optional warning denial.               |
-| `capabilities`   | Report compiler-derived running, public-API, and test authority.                                                            |
-| `run`            | Run `fn main()` on the VM; narrow authority with `--allow` or `--deny-all`; select the reference subset with `--tree-walk`. |
-| `build`          | Compile the implemented portable scalar subset into versioned `.wzb` bytecode.                                              |
-| `test`           | Run test blocks for one file or a project, with filtering and JSON output; narrow authority with `--allow` or `--deny-all`. |
-| `new`            | Scaffold a Wizzy project.                                                                                                   |
-| `fix`            | Apply machine-applicable compiler fixes, including inferred `uses` clauses.                                                 |
-| `effects`        | Show the effect tree for every function.                                                                                    |
-| `doc`            | Render public `///` docs to self-contained HTML or JSON.                                                                    |
-| `explain-memory` | Report move, copy, and in-place decisions the memory engine made.                                                           |
-| `merge`          | Resolve a merge conflict that differs only in machine-maintained `uses` clauses.                                            |
-| `explain`        | Expand a diagnostic code into a longer explanation.                                                                         |
-| `repl`           | Run a growing session on the bytecode VM; narrow authority with `--allow` or `--deny-all`.                                  |
-| `serve`          | Serve compiler queries as one JSON object per line over stdio.                                                              |
-| `lsp`            | Serve the tested Language Server Protocol surface over stdio.                                                               |
-| `mcp`            | Serve the same query dispatch through the Model Context Protocol over stdio, confined to `--root`.                          |
-| `fmt`            | Write or check the one canonical source style.                                                                              |
+Inside a project created by `wzi new`, every command that takes a file works without one:
+`run` runs `src/main.wzi`, `test` runs every test block under `src/` and `tests/`, and the
+rest take the whole project.
 
-There is no current `add`, `audit`, package-install, native-output, component-output, or
-Wasm-output command. The compiler itself is checked for a Wasm target in CI; that is not a
-Wasm backend.
+| Command          | What it does                                                                                                                                             |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `check`          | Lex, parse, resolve, and type-check a file and its imports. `--format human`, `json`, or `sarif`; `--deny-warnings` fails on warnings.                   |
+| `capabilities`   | Report the authority of running the program, of calling its public API, and of running its tests, computed from its effects.                             |
+| `run`            | Run `fn main()` on the bytecode VM. `--allow <effect>` and `--deny-all` narrow authority before `main`; `--tree-walk` selects the reference interpreter. |
+| `build`          | Compile a clean program in the portable scalar subset to a versioned `.wzb` image at `--output`; an existing destination is never replaced.              |
+| `test`           | Run the test blocks of one file or the whole project. `--filter`, `--json`, `--nocapture`, and the same authority flags as `run`.                        |
+| `new`            | Scaffold a project: `src/main.wzi`, `tests/`, and the agent instruction files. No manifest, because nothing reads one yet.                               |
+| `fix`            | Apply the compiler's machine-applicable fixes, above all `uses` clauses, as one checked transaction; `--check` reports without writing.                  |
+| `effects`        | Print the effect tree: what every function can do.                                                                                                       |
+| `doc`            | Render the `///` documentation of `pub` items to one self-contained HTML page (`--private` for the rest, `--json` for the same as data).                 |
+| `explain-memory` | Show what the memory engine decided: which values move or are updated in place rather than copied.                                                       |
+| `merge`          | Resolve a merge conflict that differs only in machine-maintained `uses` clauses; intended as a Git merge driver.                                         |
+| `explain`        | Print a longer explanation of a diagnostic code; `--list` names every code that has one.                                                                 |
+| `repl`           | An interactive session on the bytecode VM, with the same authority flags as `run`.                                                                       |
+| `serve`          | Answer compiler queries over stdio, one JSON object per line.                                                                                            |
+| `lsp`            | Speak the Language Server Protocol over stdio.                                                                                                           |
+| `mcp`            | Speak the Model Context Protocol over stdio, answering only about files under `--root`.                                                                  |
+| `fmt`            | Write, or with `--check` report, the one canonical source style. There are no style options.                                                             |
 
-## Guest-call depth
+There is no `add`, `audit`, package-install, native-output, component-output, or
+Wasm-output command. CI compiles the compiler itself for a Wasm target; that is not a Wasm
+backend for Wizzy programs.
 
-See [Declared execution profile](../tooling/#declared-execution-profile) for
-guest-call limits, configuration failures and typed reports.
+`run`, `test`, and `repl` also take `--max-call-depth N`, the maximum number of
+simultaneous guest calls per task (default 65,536); reaching it stops the task with a
+typed resource-limit outcome described under
+[Declared execution profile](../tooling/#declared-execution-profile).
 
-## Common verification path
+## The commands that gate a change
 
 ```sh
 wzi fmt --check src tests
@@ -46,4 +51,5 @@ wzi test
 wzi capabilities
 ```
 
-Use [Installation](../../learn/installation/) for source-build commands.
+[Installation](../../learn/installation/) builds the binary; [Diagnostics](../diagnostics/)
+describes the output formats.

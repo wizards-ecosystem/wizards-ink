@@ -1,28 +1,74 @@
 ---
 title: Files and environment
-description: Use the current std.fs and std.env primitives with explicit authority.
+description: Read and write files with std.fs, read arguments and variables with std.env, and grant only the authority a program declares.
 sidebar:
   order: 3
 ---
 
 import WizzyExample from "../../../components/WizzyExample.astro";
 
-`std.fs` provides current read and write primitives. `std.env` exposes program arguments
-and environment access. Their authority appears in `uses` and in the compiler's capability
-report.
+`std.fs` reads and writes files, checks whether a path exists, and lists a directory.
+`std.env` reads program arguments and environment variables. Every operation in these
+modules carries an effect, `fs.read`, `fs.write`, or `env`, which must appear in the
+`uses` clause of every function that reaches it. `wzi fix` writes the clauses; the
+compiler holds them to what the body does.
 
 <WizzyExample name="authority" />
 
-Inspect before running:
+`fs.exists` carries `fs.read`, so `cache_state` declares it and `main` inherits it. The
+program prints `cache: cold`.
+
+## Inspect, then grant
+
+Before running a program, ask the compiler what it will reach:
 
 ```sh
 wzi capabilities examples/site/authority.wzi
+```
+
+```text
+running it can:
+  fs.read
+  io
+
+calling its public API can:
+  nothing: no compiler-reported authority
+
+running its tests can:
+  fs.read
+      via test "a missing cache is cold"
+```
+
+Then run it with exactly that grant:
+
+```sh
 wzi run examples/site/authority.wzi --allow io --allow fs.read
 ```
 
-`--allow fs` covers every `fs` effect the check found, while `--deny-all` grants nothing.
-A permitted launch materializes only what was checked, so the root that reaches `main`
-holds `fs.read` for a program that only reads. The current boundary does not narrow by
-path or hostname, nothing yet consumes the root, and none of it replaces process-level
-sandboxing. See the normative [effects reference](../../reference/effects/) and the
-[authority design](../../concepts/authority/).
+A grant names a whole effect. `--allow fs` covers `fs.read` and `fs.write`, and
+`--deny-all` grants nothing. A grant smaller than the report refuses the launch before
+`main` runs:
+
+```text
+error: this program uses fs.read, which you did not allow
+  = help: add --allow fs.read, or drop the flags to grant everything it declares
+```
+
+A grant narrowed to one path or host, such as `--allow fs.read:/tmp`, is refused too:
+narrowing an effect to a target is an attenuation of the root capability, and nothing
+attenuates the root yet.
+
+## What the check does and does not do
+
+The launch check compares the compiler's whole-program report against the flags. It does
+not narrow by path or hostname, nothing in the standard library yet consumes the root
+capability that a permitted launch hands to `main`, and none of this replaces
+process-level sandboxing. The normative rules are in the [effects reference](../../reference/effects/);
+the enforcement boundary is described in [Capabilities and current enforcement](../../reference/capabilities/).
+
+## Read arguments
+
+`wzi run file.wzi -- a b` passes `a` and `b` to the program, which reads them through
+`std.env`. Reading arguments or variables carries the `env` effect, so a `main` that
+does so declares `uses env` alongside its other effects. The signatures of every `std.fs`
+and `std.env` operation are in the [prelude inventory](../../reference/spec/prelude-inventory/).

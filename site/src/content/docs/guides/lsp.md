@@ -1,20 +1,28 @@
 ---
 title: Language Server Protocol
-description: Understand the shipped stdio LSP surface and its current integration boundary.
+description: What wzi lsp answers today, where its answers come from, and what it does not promise yet.
 sidebar:
   order: 6
 ---
 
-`wzi lsp` maps its supported editor operations into the compiler's shared query engine. It
-serves the tested protocol surface over stdin/stdout and keeps editor buffers as first-class
-program input.
+`wzi lsp` serves the Language Server Protocol over standard input and output. It answers
+diagnostics, hover, go-to-definition, completion, formatting, and rename, and it treats
+an editor's open buffers as program inputs: an unsaved edit is checked as if it were on
+disk, and closing a buffer restores the file.
 
-Current capabilities include diagnostics, hover, go-to-definition, completion, formatting,
-and rename/edit negotiation. Structured diagnostic data comes from the same model used by
-`wzi check --format json` and SARIF output.
+Every answer comes from the same compiler model that `wzi check` uses. A diagnostic in
+the editor is the same structured object that `wzi check --format json` prints, and a
+rename is the same project-wide semantic transaction that `wzi fix` applies.
 
-The server is not a polished editor product yet. There is no marketplace installation,
-multi-editor compatibility promise, or project-scale latency guarantee. Protocol tests in
-the repository define the held surface.
+The server negotiates what it sends: it publishes document versions, chooses the edit
+representation the client advertises, and validates positions before querying. It
+honors `$/cancelRequest` for the request in flight or one still queued.
 
-For the underlying model, read [The compiler is a service](../../concepts/compiler-as-service/).
+What it does not promise: there is no marketplace installation, no compatibility promise
+across editors, and no latency guarantee on large projects. An edit currently re-checks
+the whole program, and finer invalidation is planned work
+([status](../../project/status/)). The protocol tests in the repository define the held
+surface.
+
+To connect an editor, follow [Editor setup](../editor-setup/). The query model behind the
+server is described in [The compiler is a service](../../concepts/compiler-as-service/).

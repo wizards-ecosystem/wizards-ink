@@ -1,84 +1,118 @@
 ---
 title: The 10-minute tour
-description: See value semantics, errors, authority, resources, concurrency, and compiler queries in one short path.
+description: Value semantics, Result and try, uses clauses and authority, structured tasks, resources, and typed holes, each on a short program that runs.
 sidebar:
   order: 2
 ---
 
 import WizzyExample from "../../../components/WizzyExample.astro";
 
-Wizzy keeps the common path direct and asks the compiler to recover the consequences. It
-uses one canonical formatter, one visible mutation model, and ordinary functions even when
-work can suspend.
+Each section below shows one thing the compiler checks, on a complete program that the
+site runs. Read the program, then the sentence that says what it prints. You do not need
+a toolchain to follow along; [Installation](../installation/) comes next.
 
-## Values first
+## Values copy; they never alias
 
-Bindings use `let` unless the binding itself changes. Composite values do not share
-mutation: making a changed value leaves the original alone. `inout` is the explicit path
-for a callee to update the caller's place.
+A binding is `let` unless it will change, in which case it is `var`. Assigning or passing
+a struct, list, or string gives the receiver its own value: a later change to one is never
+visible through the other. When a function needs to update the caller's variable in place,
+the parameter is declared `inout` and the caller writes `&place`, so both ends show the
+mutation.
 
 <WizzyExample name="intro" title="value_semantics.wzi" />
 
-The site runs this program, checks its test block, compares its stdout, and runs the same
-non-concurrent source on the VM and reference tree walker.
+`exposed` copies `service` into `next`, pushes a port, and returns the new value. The
+original is untouched, so the program prints:
 
-## Failures stay in the type
+```text
+private: [7000]
+public: [7000, 443]
+```
 
-Fallible functions return `Result<T, E>`. Prefix `try` returns a matching `Err` to the
-caller; `match` handles it locally. Panics are for defects, not routine failures. Match
-checking is exhaustive and reports a witness when a case is missing. The checked
-[acceptance examples](../examples/) include full error-handling programs.
+The copy is semantic, not physical. The compiler shares storage until a mutation needs a
+private copy, and it moves or reuses a value in place when nothing else holds it. Nothing
+about that is written in the source; [Value semantics](../../concepts/value-semantics/)
+explains the mechanism.
 
-## Authority is visible
+## A failure is a value
 
-A `uses` clause declares the authority a function promises to permit. The compiler infers
-actual authority across the call graph and requires it to fit that declaration. Public
-APIs may reserve compatible headroom. A bare signature is authority-free, but that does
-not imply termination or determinism.
+A function that can fail returns `Result<T, E>`. Writing `try` in front of a call unwraps
+an `Ok` or returns the `Err` from the current function, so every failure point is visible
+at the left edge of a line. `match` handles a failure locally, and a `match` must cover
+every case; the compiler names the missing one. Panics are for bugs such as an index out
+of bounds, and ordinary code cannot catch them. The [checked examples](../examples/) link
+to full error-handling programs in the acceptance corpus.
+
+## The compiler knows what a function may do
+
+An effect is a kind of authority a function may exercise: `io` for the console, `fs.read`
+for reading files, `net` for the network. Every function's signature carries a `uses`
+clause naming the effects it may use, and the compiler infers the true set across every
+call, so a clause that says less than the body does is an error. A signature with no
+clause is a checked promise that the function exercises no authority at all. `wzi fix`
+writes and updates the clauses, so nobody maintains them by hand.
 
 <WizzyExample name="authority" title="authority.wzi" />
 
-Today, `wzi capabilities` reports compiler-derived authority, `--allow` and `--deny-all`
-can refuse a program before `main`, and a permitted launch hands `fn main(caps: Caps)` a
-root capability no program can construct. Nothing narrows that root yet and no primitive
-asks for it, so attenuation, capability-taking operations, scoped grants, and package
-approval remain v0.3 work. Read the [authority boundary](../../concepts/authority/)
-before treating this as a security control.
+`cache_state` asks whether a file exists, so it declares `fs.read`; `main` also prints,
+so it declares `fs.read, io`. The cache file does not exist, and the program prints
+`cache: cold`.
+
+Because the compiler knows every program's authority, it can report and check it before
+the program runs. `wzi capabilities` prints the report, and `wzi run --allow io` refuses
+this program because it also needs `fs.read`. A launch that is permitted hands
+`fn main(caps: Caps)` a root capability that no expression can construct. Nothing
+narrows that root yet, and no standard-library operation takes one, so authority below
+the entry is still ambient. Read [Authority](../../concepts/authority/) before treating
+any of this as a security control.
 
 ## Tasks stay inside their scope
 
-`spawn` starts a green task inside `scope`. Leaving the scope waits for its tasks. A first
-child panic cancels siblings and propagates. Functions are not colored with
-`async`/`await` types.
+`spawn expr` starts `expr` on a new green task, a lightweight thread scheduled by Wizzy's
+runtime, and returns a handle whose `join()` waits for the result. `spawn` is only legal
+inside `scope`, and leaving the scope waits for every task it started, so a task cannot
+outlive the code that created it. Functions are not marked `async`: any function may
+suspend, and the compiler tracks that without a keyword.
 
 <WizzyExample name="concurrency" title="concurrency.wzi" />
 
-Concurrency runs on the default VM. The reference tree walker refuses it, and scheduling
-is single-threaded rather than OS-thread parallelism.
+The two squares are computed on separate tasks, joined in order, and the program prints
+`[36, 49]`. If one child panics, the scope cancels its siblings and propagates the
+failure.
 
-## Resources have one structural owner
+Concurrency runs on the bytecode VM, which schedules tasks on one host thread. The
+reference tree walker refuses it with a message that names `--tree-walk`.
 
-A `resource` value cannot be copied. Moving it transfers ownership, aggregates inherit
-linearity, and every exit uses the same cleanup path. The standard library does not yet
-ship a real resource type, so this Ledger is an executable model of the ownership rule.
+## A resource has exactly one owner
+
+A `resource` is a struct for something the world holds uniquely: a file handle, a socket,
+a transaction. Passing it by value moves it, using it after the move is a compile error,
+and every exit from its scope, normal or failing, runs its `close` exactly once.
 
 <WizzyExample name="resources" title="resources.wzi" />
 
-## Ask the compiler
+`record(&ledger, 42)` borrows the ledger with `inout`; `close(ledger)` consumes it. The
+program prints `closed audit with 1 entries`. The standard library ships no resource
+types yet, so `Ledger` stands in for the file handles and sockets that will use the same
+rule.
 
-`???` checks as the expected type, emits a warning, and does not cause a cascade. The
-`fits` query ranks expressions that could fill it, filtered by the surrounding authority
-budget.
+## Ask the compiler what goes here
+
+`???` is a typed hole: an expression you have not written yet. The compiler checks it as
+the type the position needs, reports one warning, and keeps checking the rest of the
+program instead of cascading errors.
 
 <WizzyExample name="typed_hole" title="typed_hole.wzi" />
 
-The same compiler-owned query model powers the CLI, JSON-line service, LSP, and MCP; each
-protocol exposes the operations suited to it. Tools and agents can ask, but none is
-required to compile or run a program.
+`wzi check` reports the hole as ``warning[hole]: `???` here is Int``. The `fits` query,
+available through `wzi serve`, `wzi lsp`, and `wzi mcp`, ranks expressions that could fill
+it, and a candidate whose effects the enclosing `uses` clause does not allow is not a fit.
+Editors and agents ask the compiler the same questions; none of them is needed to compile
+or run a program.
 
 ## Where next
 
-- Build the current source tree in [Installation](../installation/).
+- Build the toolchain from source in [Installation](../installation/).
 - Follow [Your first project](../first-project/).
-- Read the normative [language specification](../../reference/spec/).
+- Read the [language specification](../../reference/spec/) for the exact rules.
 - Check the [current status](../../project/status/) before relying on a feature.

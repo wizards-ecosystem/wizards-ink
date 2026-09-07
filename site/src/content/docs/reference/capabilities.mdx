@@ -1,15 +1,16 @@
 ---
 title: Capabilities and current enforcement
-description: Separate compiler-reported authority, launch preflight, and the root capability from the package boundary that does not exist yet.
+description: What wzi capabilities reports, what --allow and --deny-all enforce before main, what the root capability holds, and what does not exist yet.
 sidebar:
   order: 6
 ---
 
 import WizzyExample from "../../../components/WizzyExample.astro";
 
-Authority is what code is permitted to access or cause. Today, Wizzy derives a conservative
-whole-program report from compiler capture summaries, rejects a launch whose allow-list does
-not cover that report, and hands a permitted launch its root capability.
+Authority is what code is permitted to access or cause. Today the compiler computes a
+conservative report of a whole program's authority from its effect analysis, a launch is
+refused when the command line does not grant everything the report needs, and a permitted
+launch hands `main` a root capability. Nothing narrows that root yet.
 
 <WizzyExample name="authority" />
 
@@ -18,42 +19,48 @@ wzi capabilities examples/site/authority.wzi
 wzi run examples/site/authority.wzi --allow io --allow fs.read
 ```
 
+The first command reports that running the program can use `fs.read` and `io`, that its
+public API uses nothing, and that its tests use `fs.read`. The second starts the program
+because both effects are granted; with only `--allow io` it refuses to start.
+
 ## What exists
 
-- effect and authority inference across the current call graph;
-- checked public `uses` ceilings and exact private clauses;
-- `wzi capabilities` reports for running, public API, and tests;
-- `--allow` and `--deny-all` whole-program preflight before `main`, on `run`, `test`, and
-  `repl`;
-- a root capability, so `fn main(caps: Caps)` is an accepted entry beside `fn main()`;
-- one runtime driver for host effects and deterministic simulation.
+- Effect and authority inference across the whole call graph.
+- `uses` clauses checked against that inference: exactly on private functions, and as a
+  ceiling on public ones.
+- `wzi capabilities`, reporting the authority of running the program, of calling its
+  public API, and of running its tests.
+- `--allow` and `--deny-all` on `wzi run`, `wzi test`, and `wzi repl`, checked before any
+  guest code runs. A grant names a whole effect: `--allow fs` covers `fs.read` and
+  `fs.write`.
+- A root capability, so `fn main(caps: Caps)` is an accepted entry signature beside
+  `fn main()`.
+- One runtime driver for host effects, simulation, and replay.
 
 ## What the root holds
 
-`Caps` is a compiler-owned `pub opaque` prelude type whose only value is minted by the
-launch that authorized the run: exactly the ground effects the checked entry needs and the
-flags covered, so the command line decides whether a program starts and the check decides
-with what. The record is
+`Caps` is a compiler-owned opaque prelude type. Its only value is minted by the launch
+that authorized the run and stands for exactly the effects the checked entry needs and
+the flags covered. The command line therefore decides whether a program starts, and the
+check decides what the root stands for. The record is
 [ADR-0123](../../design/decisions/0123-a-root-grant-is-what-was-checked-and-permitted/).
 
 ## What does not exist
 
-- attenuation of any kind: `caps.fs.read_only(path)` and `caps.net.host(name)` are unwritten;
-- capability-taking standard-library operations, so no primitive asks for the value;
-- path, host, or resource-instance narrowing, which is why a scoped `--allow` is refused
-  rather than honored;
-- package manifests, dependency approval state, or authority diffs;
-- artifact-integrity integration with package approval;
-- a portable capability ABI, so portable bytecode v1 refuses this entry rather than
-  encoding it;
-- an operating-system sandbox.
+- Attenuation: `caps.fs.read_only(path)` and `caps.net.host(name)` are unwritten.
+- Capability-taking standard-library operations, so no primitive asks for the root.
+- Narrowing by path, host, or resource instance. A scoped grant such as
+  `--allow fs.read:/data` is refused rather than honored.
+- Package manifests, dependency approval state, or authority diffs.
+- A portable capability ABI: portable bytecode v1 refuses a `main(caps: Caps)` entry
+  rather than encoding it.
+- An operating-system sandbox.
 
-Holding a root is not yet an enforcement mechanism. Nothing in the standard library asks
-for one, so a program that ignores its `caps` parameter reaches the same host surface as a
-program that takes it, and authority remains ambient below the entry. What the root buys
-today is that the value attenuation will start from exists and cannot be forged.
+Holding the root is not yet an enforcement mechanism. No standard-library operation asks
+for it, so a program that ignores its `caps` parameter reaches the same host surface as one
+that uses it, and authority below the entry is still ambient. What the root provides today
+is a starting point that attenuation can build on and that no program can forge.
 
-Those missing pieces are the v0.3 package and authority exit gate. Read the canonical
-[authority design](../../concepts/authority/),
-[ADR-0123](../../design/decisions/0123-a-root-grant-is-what-was-checked-and-permitted/),
-and [launch readiness](../../project/launch/readiness/) before making a security claim.
+Those missing pieces are the v0.3 package and authority exit gate. Before making a
+security claim, read the [authority design](../../concepts/authority/), ADR-0123, and
+[launch readiness](../../project/launch/readiness/).

@@ -1,27 +1,62 @@
 ---
 title: Testing Wizzy programs
-description: Run test blocks, make warnings fatal, and keep source in canonical form.
+description: Write test blocks beside the code, run them with wzi test, filter them, get JSON results, and keep warnings and formatting drift out of CI.
 sidebar:
   order: 2
 ---
 
 import WizzyExample from "../../../components/WizzyExample.astro";
 
-Wizzy test blocks are named and live beside the code they exercise. This complete program
-is a checked source fixture used by the site:
+A test is a named `test "..." { }` block in any module, beside the code it exercises. It
+takes no arguments, may use any authority, and fails when an `assert` fails or the body
+panics. This program has one:
 
 <WizzyExample name="query_target" />
 
-Run one file or a project:
+## Run tests
+
+From a project directory, `wzi test` runs every test block under `src/` and `tests/`.
+Given a file, it runs that file's blocks:
 
 ```sh
-wzi test src/main.wzi
 wzi test
-wzi test --filter query
-wzi test --json
+wzi test examples/site/query_target.wzi
 ```
 
-The pre-commit path also rejects formatting drift and warnings:
+The output names each test and ends with a summary:
+
+```text
+running 1 test
+test the query target is a valid program ... ok
+
+test result: ok. 1 passed; 0 failed
+```
+
+`--filter <text>` runs only the tests whose name contains the text, and reports how many
+were filtered out. A filter that matches nothing is an error rather than a clean run of
+no tests:
+
+```text
+error: no test matches `nomatch`: there is 1 here
+```
+
+`--json` prints one object per test with its name, whether it passed, its captured
+output, and a failure detail. `--nocapture` shows what passing tests printed.
+
+## Authority and backends
+
+`wzi test` takes `--allow` and `--deny-all` exactly as `wzi run` does. The check happens
+before any test starts: a test that needs more than the grant stops the whole run. A
+failed `assert` on a comparison prints both sides, so `assert total == 100` with a total
+of 97 fails with `assertion failed: 97 == 100`.
+
+`--tree-walk` runs the tests on the reference tree-walking interpreter instead of the
+bytecode VM. The two must agree on every program they both support, and CI compares them.
+Tests that use `spawn` or `scope` are VM-only; the tree walker refuses them.
+
+## Keep the tree clean in CI
+
+The three commands that gate a change are:
 
 ```sh
 wzi fmt --check
@@ -29,5 +64,6 @@ wzi check --deny-warnings
 wzi test
 ```
 
-`wzi test --tree-walk` selects the reference interpreter for the shared subset. Do not use
-it for structured-concurrency programs; those are explicitly VM-only.
+`fmt --check` reports files that are not in canonical style without rewriting them.
+`check --deny-warnings` turns warnings such as an unused name or a typed hole into
+failures. If `fmt --check` fails, run `wzi fmt` and rerun all three.

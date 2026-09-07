@@ -5,14 +5,14 @@ sidebar:
   order: 4
 ---
 
-Wizzy source and contributions are dual-licensed, at your option, under:
+Wizzy's source, documentation, and examples are licensed under either of:
 
-- [MIT](https://github.com/wizards-ecosystem/wizards-ink/blob/main/LICENSE-MIT)
-- [Apache License 2.0](https://github.com/wizards-ecosystem/wizards-ink/blob/main/LICENSE-APACHE)
+- the [MIT license](https://github.com/wizards-ecosystem/wizards-ink/blob/main/LICENSE-MIT), or
+- the [Apache License, Version 2.0](https://github.com/wizards-ecosystem/wizards-ink/blob/main/LICENSE-APACHE),
 
-Contributors agree that submitted changes are available under those same terms, without
-additional conditions. See the canonical [contribution guide](../contributing/).
-Contributors keep their copyright and certify each commit under the
+at your option. A contribution you submit is licensed the same way, without additional
+terms, as the [contribution guide](../contributing/) states. Contributors keep their
+copyright and certify each commit under the
 [Developer Certificate of Origin](https://developercertificate.org/); there is no
 contributor license agreement.
 

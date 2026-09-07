@@ -1,43 +1,57 @@
 ---
 title: Checked examples
-description: Browse the acceptance corpus and the executable source behind every website program.
+description: The five complete programs behind every snippet on this site, what each prints, and where the larger acceptance corpus lives.
 sidebar:
   order: 5
 ---
 
 import WizzyExample from "../../../components/WizzyExample.astro";
 
-Every complete program shown by this website comes from `examples/site/`. CI formats and
-checks each runnable file with warnings denied, runs its test blocks, compares deterministic
-stdout, and compares VM/tree-walker output where both backends support the program.
+Every complete program on this site comes from `examples/site/` in the repository. Each
+one is formatted, checked with warnings denied, and run with its expected output compared
+byte for byte, so the source and the outputs quoted here cannot drift apart.
 
-## Introductory value semantics
+## Value semantics
 
 <WizzyExample name="intro" />
+
+Prints `private: [7000]` and then `public: [7000, 443]`: the copy in `exposed` never
+touches the original. The [tour](../tour/#values-copy-they-never-alias) walks through it.
 
 ## Effects and authority
 
 <WizzyExample name="authority" />
 
+Prints `cache: cold`. `wzi capabilities examples/site/authority.wzi` reports `fs.read`
+and `io`, and `wzi run examples/site/authority.wzi --allow io` refuses to start because
+`fs.read` was not granted.
+
 ## Structured concurrency
 
 <WizzyExample name="concurrency" />
 
-This program is intentionally VM-only because green threads are not implemented by the
-reference tree walker.
+Prints `[36, 49]`. This program runs only on the bytecode VM; the reference tree walker
+does not implement green tasks and refuses it by name.
 
-## Structural resources
+## Resources
 
 <WizzyExample name="resources" />
 
-Ledger is a demonstration resource. The standard library has no resource handles yet.
+Prints `closed audit with 1 entries`. `Ledger` is a demonstration resource; the standard
+library has no resource types yet.
 
-## Compiler query target
+## A program for compiler queries
 
 <WizzyExample name="query_target" />
 
-The larger acceptance corpus lives in
+Prints `127.0.0.1:8080`. The guides use this file as the target for `wzi test` and for
+compiler queries because it is small and has one test block.
+
+## The larger corpus
+
+The acceptance corpus that every compiler change must keep running lives in
 [`examples/v0.1`](https://github.com/wizards-ecosystem/wizards-ink/tree/main/examples/v0.1)
-and
-[`examples/v0.2`](https://github.com/wizards-ecosystem/wizards-ink/tree/main/examples/v0.2).
-Files under `examples/future/` are syntax sketches, not runnable programs.
+(the core language) and
+[`examples/v0.2`](https://github.com/wizards-ecosystem/wizards-ink/tree/main/examples/v0.2)
+(effects, traits, concurrency, resources). Files under `examples/future/` are syntax
+sketches for features that are not built; they only have to lex, and they do not run.

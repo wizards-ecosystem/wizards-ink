@@ -1,35 +1,33 @@
 ---
 title: Compiler queries for agents
-description: Use the same compiler-owned facts through JSON-line or MCP stdio protocols.
+description: Give a coding agent the compiler's answers through wzi serve or wzi mcp, install the portable skill, and keep authority decisions with the user.
 sidebar:
   order: 7
 ---
 
 import WizzyExample from "../../../components/WizzyExample.astro";
 
-Tools and agents can query the compiler without receiving authority to change language
-law. `wzi serve` speaks one JSON object per line; `wzi mcp` exposes the same closed dispatch
-through the Model Context Protocol.
-
-Install the portable, repository-owned skill in clients that implement the open Agent
-Skills format:
-
-```sh
-npx skills add wizards-ecosystem/wizards-ink --skill wizzy-language -g
-```
-
-The skill reads the project and toolchain version first, selects matching documentation,
-and treats compiler results as authoritative. Its source is
-[`skills/wizzy-language`](https://github.com/wizards-ecosystem/wizards-ink/tree/main/skills/wizzy-language).
-Each release will also carry a checksummed skill ZIP for manual and Node-free installation;
-no release exists yet.
+A coding agent working on Wizzy source should ask the compiler rather than guess, because
+Wizzy is new enough that no model's training data is authoritative for its syntax. Two
+commands expose the compiler's queries to tools:
 
 ```sh
 wzi serve
 wzi mcp
 ```
 
-For Codex, add the local server to `.codex/config.toml` in the project:
+`wzi serve` reads one JSON request per line on standard input and answers on standard
+output. `wzi mcp` exposes the same queries through the Model Context Protocol, confined
+to the directory given by `--root` (the current directory by default): a path outside the
+root is refused rather than read. Both advertise their query names and schemas, so a
+client inspects those instead of assuming request shapes. The queries include
+diagnostics, the type and expected type at a position, symbols, members, definition,
+holes, ranked fits, effects, formatting, explanation, and SARIF. A malformed request is
+answered as a protocol error; it does not terminate the server.
+
+## Configure a client
+
+For Codex, add the server to `.codex/config.toml` in the project:
 
 ```toml
 [mcp_servers.wizzy]
@@ -37,28 +35,48 @@ command = "wzi"
 args = ["mcp", "--root", "."]
 ```
 
-For Claude Code, record the equivalent project-scoped configuration:
+For Claude Code, register the same project-scoped server:
 
 ```sh
 claude mcp add --transport stdio --scope project wizzy -- wzi mcp --root .
 ```
 
-Both snippets keep compiler queries rooted in the project. If MCP is unavailable, use the
-equivalent `wzi` commands directly: `fmt --check`, `check --deny-warnings`, `test`,
-`capabilities`, and the relevant compiler query. Inspect capabilities before execution and
-never broaden package authority without explicit user approval.
+When MCP is unavailable, the equivalent CLI commands answer the same questions:
+`wzi fmt --check`, `wzi check --deny-warnings`, `wzi test`, `wzi capabilities`, and the
+query commands such as `wzi effects`.
 
-The service advertises its query names and schemas. Queries include diagnostics, type and
-expected type at a position, symbols, members, definition, holes, ranked fits, effects,
-formatting, explanation, and SARIF. Invalid requests are answered as protocol errors rather
-than terminating the host.
+## Install the skill
+
+The repository ships a portable skill in the open Agent Skills format. It tells an agent
+to resolve the toolchain version first, to treat diagnostics and advertised schemas as
+authoritative, and to finish every change with format, warning-denied check, and tests:
+
+```sh
+npx skills add wizards-ecosystem/wizards-ink --skill wizzy-language -g
+```
+
+Its source is
+[`skills/wizzy-language`](https://github.com/wizards-ecosystem/wizards-ink/tree/main/skills/wizzy-language).
+A release will also carry a checksummed skill archive for installation without Node; no
+release exists yet.
+
+## The one rule about authority
+
+An agent must not widen a program's authority to make an edit compile. Adding an effect
+to a `uses` clause, or a flag to `--allow`, changes the program's security contract.
+Inspect `wzi capabilities` before running a program, and leave any widening to the user.
+
+## A repair loop on a typed hole
 
 <WizzyExample name="typed_hole" title="typed_hole.wzi" />
 
-This program deliberately carries one warning. CI captures its real JSON diagnostic and
-checks the artifact for drift. The other site examples must pass with warnings denied.
+This program carries one warning on purpose. An agent queries the expected type (`Int`)
+and the ranked `fits`, applies an edit, then runs `wzi fmt --check`,
+`wzi check --deny-warnings`, and `wzi test`. CI stores the real JSON diagnostic for this
+file and fails if it drifts.
 
-An LLM is optional. The compiler remains the authority on syntax, types, effects, and
-edits. Start from the curated [`llms.txt`](../../llms.txt), use the
-[full export](../../llms-full.txt) only when bulk context is appropriate, and see
-[Tooling reference](../../reference/tooling/) for the shared architecture.
+The compiler remains the authority on syntax, types, effects, and edits, and no LLM is
+required to write, compile, or run Wizzy. For bulk context, start from the curated
+[`llms.txt`](../../llms.txt) and use the [full export](../../llms-full.txt) only when a
+task needs it. [Tooling](../../reference/tooling/) describes the shared query
+architecture.

@@ -1,16 +1,29 @@
 ---
 title: Value semantics
-description: Understand copying, visible mutation, inout, and the optimized reference-counted representation.
+description: Assigning or passing a value gives the receiver its own copy; inout is the one way to mutate through a call, and the runtime keeps the copies cheap.
 sidebar:
   order: 2
 ---
 
-Ordinary Wizzy values behave as independent values. Assigning a list or struct does not
-create mutation at a distance. The runtime can share representation while it is safe, then
-copy on write when a mutation needs uniqueness.
+Every ordinary Wizzy value, from `Int` to a `List` of structs, behaves as an independent
+value. Assigning it, passing it to a function, or returning it gives the receiver its own
+copy, so a later mutation is never visible through another name:
 
-`let` binds an unchanging name. `var` allows the binding to change. A function that updates
-the caller's place declares `inout`, and the call writes `&place`:
+```wzi
+var a = [1, 2, 3]
+let b = a
+a.push(4)
+print("{b.len()}")    // 3
+```
+
+`let` binds a name that never changes; `var` allows reassignment and mutation. Because
+nothing else can see a `var` while it changes, there is no way to create shared mutable
+state by accident.
+
+## Mutating through a call
+
+A function that needs to update the caller's variable declares the parameter `inout`, and
+the caller passes the place with `&`:
 
 ```wzi
 fn add(value: inout Int, amount: Int) {
@@ -21,9 +34,22 @@ var total = 40
 add(&total, 2)
 ```
 
-This model lets the compiler perform last-use moves, in-place reuse, and path updates
-without changing source semantics. `wzi explain-memory` reports decisions but does not
-claim to prove every allocation optimal. Structural `resource` types add uniqueness as a
-public type property and therefore have stricter move rules.
+Both ends are explicit, so a reader can see which calls change which variables. The
+argument must be a `var` or a path into one (`&party.members[i]`), and the compiler
+rejects two overlapping `inout` arguments in one call. Semantically the value is copied
+in and written back when the call returns; the implementation passes a pointer.
 
-Read the canonical [memory model](../memory-model/) and [resource model](../resources/).
+## Why the copies are cheap
+
+The copy is semantic, not physical. Storage is shared until a mutation actually needs a
+private copy, and the compiler's uniqueness analysis removes even that copy when it can
+prove that only one name holds the value. The same analysis turns a last use into a move
+and a rebuild-after-update into an in-place update. None of this changes what a program
+means: `wzi explain-memory` shows which decisions the engine made, and the
+[memory model](../memory-model/) page describes the engine.
+
+## The one exception: resources
+
+A type declared `resource` gives up copying on purpose. Passing it by value moves it, and
+using it after the move is a compile error, because a file handle or a transaction has one
+owner in the world. [Resources](../resources/) explains that contract.
