@@ -334,8 +334,10 @@ jobs:
           cargo build --release --locked -p wzi -p wizrun
           --target ${{ matrix.target }}
 
-      # The archive carries both licences because the package is dual-licensed
-      # and a downloaded binary is the only copy some users will ever hold.
+      # The archive carries both licences, the NOTICE, and the trademark policy
+      # the NOTICE points at, because a downloaded binary is the only copy of
+      # Wizzy some users will ever hold. The final archive, not the staging
+      # directory, is then verified member by member against the repository.
       - name: package
         shell: bash
         env:
@@ -344,21 +346,22 @@ jobs:
           stem="wzi-${RELEASE_VERSION}-${{ matrix.target }}"
           mkdir -p "dist/${stem}"
           if [ "${{ runner.os }}" = "Windows" ]; then
-            cp "target/${{ matrix.target }}/release/wzi.exe" "dist/${stem}/"
-            cp "target/${{ matrix.target }}/release/wizrun.exe" "dist/${stem}/"
+            binaries=(wzi.exe wizrun.exe)
+            format=zip
+            archive="dist/${stem}.zip"
           else
-            cp "target/${{ matrix.target }}/release/wzi" "dist/${stem}/"
-            cp "target/${{ matrix.target }}/release/wizrun" "dist/${stem}/"
+            binaries=(wzi wizrun)
+            format=tar.gz
+            archive="dist/${stem}.tar.gz"
           fi
-          cp README.md LICENSE-MIT LICENSE-APACHE "dist/${stem}/"
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            python scripts/package_release.py --format zip \
-              "dist/${stem}" "dist/${stem}.zip"
-          else
-            python scripts/package_release.py --format tar.gz \
-              "dist/${stem}" "dist/${stem}.tar.gz"
-          fi
+          for binary in "${binaries[@]}"; do
+            cp "target/${{ matrix.target }}/release/${binary}" "dist/${stem}/"
+          done
+          cp README.md LICENSE-MIT LICENSE-APACHE NOTICE TRADEMARK.md "dist/${stem}/"
+          python scripts/package_release.py --format "$format" "dist/${stem}" "$archive"
           rm -rf "dist/${stem}"
+          python scripts/verify_release_archive.py --archive "$archive" --stem "$stem" \
+            --source . --binary "${binaries[0]}" --binary "${binaries[1]}"
 
       - name: download the checked rehearsal identity
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8

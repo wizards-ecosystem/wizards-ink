@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Verify that a native release archive carries the required files byte for byte.
+
+The archive a binary user downloads is the only copy of Wizzy some of them will
+ever hold, so both licence texts, the NOTICE, the trademark policy the NOTICE
+points at, and the README must be inside it and identical to the repository
+copies. This reads the final archive, not the directory it was packaged from.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import tarfile
+import zipfile
+from pathlib import Path
+
+REQUIRED = ("README.md", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "TRADEMARK.md")
+
+
+class VerificationError(Exception):
+    pass
+
+
+class Archive:
+    """The regular files of a ZIP or tar.gz archive, read one member at a time."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        if path.name.endswith(".zip"):
+            self.opened = zipfile.ZipFile(path)
+            self.names = [info.filename for info in self.opened.infolist() if not info.is_dir()]
+        elif path.name.endswith(".tar.gz"):
+            self.opened = tarfile.open(path, "r:gz")
+            self.names = []
+            for member in self.opened.getmembers():
+                if member.isfile():
+                    self.names.append(member.name)
+                elif not member.isdir():
+                    raise VerificationError(f"{path.name} contains a non-regular member: {member.name}")
+        else:
+            raise VerificationError(f"unsupported archive name: {path.name}")
+
+    def read(self, name: str) -> bytes:
+        if isinstance(self.opened, zipfile.ZipFile):
+            return self.opened.read(name)
+        with self.opened.extractfile(name) as source:
+            return source.read()
+
+    def close(self) -> None:
+        self.opened.close()
+
+
+def verify(archive_path: Path, stem: str, source: Path, binaries: tuple[str, ...]) -> list[str]:
+    """Returns the members verified; raises VerificationError at the first defect."""
+    archive = Archive(archive_path)
+    try:
+        found = set(archive.names)
+        verified = []
+        for name in REQUIRED:
+            member = f"{stem}/{name}"
+            if member not in found:
+                raise VerificationError(f"{archive_path.name} lacks {member}")
+            if archive.read(member) != (source / name).read_bytes():
+                raise VerificationError(
+                    f"{archive_path.name}: {member} differs from the repository copy of {name}"
+                )
+            verified.append(member)
+        for binary in binaries:
+            member = f"{stem}/{binary}"
+            if member not in found:
+                raise VerificationError(f"{archive_path.name} lacks the binary {member}")
+            if not archive.read(member):
+                raise VerificationError(f"{archive_path.name}: {member} is empty")
+            verified.append(member)
+        outside = sorted(name for name in found if not name.startswith(f"{stem}/"))
+        if outside:
+            raise VerificationError(f"{archive_path.name} has members outside {stem}/: {outside}")
+        return verified
+    finally:
+        archive.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="verify the legal files and binaries inside a native release archive"
+    )
+    parser.add_argument("--archive", type=Path, required=True, help="the final .zip or .tar.gz")
+    parser.add_argument("--stem", required=True, help="the archive's single top-level directory")
+    parser.add_argument(
+        "--source", type=Path, default=Path("."), help="the repository root holding the canonical files"
+    )
+    parser.add_argument(
+        "--binary", action="append", default=[], dest="binaries", help="a binary the archive must carry"
+    )
+    arguments = parser.parse_args(argv)
+    try:
+        verified = verify(arguments.archive, arguments.stem, arguments.source, tuple(arguments.binaries))
+    except VerificationError as error:
+        sys.stderr.write(f"error: {error}\n")
+        return 1
+    sys.stdout.write(f"verified {len(verified)} members of {arguments.archive.name}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
