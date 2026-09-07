@@ -116,6 +116,10 @@ const anchorAliases = new Map([
 
 const excludedExact = new Map([
   ["AGENTS.md", "contributor operating instructions, not reader documentation"],
+  [
+    ".github/pull_request_template.md",
+    "pull-request prompt for reviewers, not reader documentation",
+  ],
   ["CLAUDE.md", "tool-specific contributor instructions"],
   [
     "ecosystem_todo.md",
