@@ -96,9 +96,9 @@ The rules follow Trio's structured-concurrency model, stated exactly:
   shielded cleanup and are attached as suppressed reasons in cleanup order. `Cancelled`
   results of siblings are swallowed by the scope that cancelled them.
 - **Cancellation is level-triggered**, delivered at every suspension point *and* every
-  fuel check, so even an authority-free spinning loop is cancellable, which cancellation
-  checked only at suspension points cannot reach. Once a scope is cancelled, every
-  subsequent checkpoint re-delivers until it exits. User code may observe cancellation (for cleanup) but cannot discard
+  fuel check, so even an authority-free spinning loop is cancellable, a case that
+  cancellation delivered only at suspension points would miss. Once a scope is cancelled,
+  every subsequent checkpoint re-delivers until it exits. User code may observe cancellation (for cleanup) but cannot discard
   it: it propagates on scope exit unless the cancelling scope is the one exiting.
 - **Cleanup is shielded**: on cancellation, structural resource cleanup runs in
   deterministic reverse order inside a cancellation-shielded region with ordinary fuel.
