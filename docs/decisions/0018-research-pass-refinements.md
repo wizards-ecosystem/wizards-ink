@@ -65,6 +65,10 @@ cycle detector: O(1) header registration on `Shared<T>` + trial deletion + leak-
 backtraces. Wasm: RC-in-linear-memory always (WasmGC is the wrong model); VM-on-Wasm
 green threads need nothing from Wasm; AOT-Wasm gated on stack-switching.
 
+> **Correction, 2026-09-07:** the frame-limited reuse paper is ICFP 2022, not OOPSLA
+> 2022 ([frontier integration record](../research/frontier-review-integration-2026-09-07.md#source-verification));
+> the amendment is unchanged.
+
 **Value semantics (amends ADR-0003)** — **Inout paths**: `&xs[i]`, `&p.pos.x`, `&m[k]`
 are valid inout arguments; exclusivity extends to path disjointness; overlapping
 same-base indexed paths rejected (`xs.swap(i, j)` in stdlib). **Slices**: `xs[a..b]`,

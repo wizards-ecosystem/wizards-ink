@@ -57,11 +57,14 @@ one immutable commit. Nothing about Gate 1 is a public action.
 - [ ] Compiler service scale meets the Tier B thresholds at 1M lines published in
   [benchmarks/scale/README.md](../../benchmarks/scale/README.md#thresholds); Tier A at
   100K lines is G-028's own acceptance and opens the M1 surface batch.
-- [ ] Independent semantic-preservation checks cover every active lowering boundary.
+- [ ] Independent semantic-preservation checks cover every active lowering boundary
+  under the pass contracts G-023 names.
 
 ### Authority packages and interop
 
-- [ ] Runtime capabilities are attenuated and checked at operations.
+- [ ] Runtime capabilities are attenuated and checked at operations, and G-070's
+  end-to-end attenuation program passes in open and restricted mode with its permit,
+  deny, cancellation and cleanup cases.
 - [ ] Open, audit, and restricted host modes are implemented and documented.
 - [ ] The resolver and lockfile are deterministic and integrity-bound.
 - [ ] Build plugins are declared, sandboxed, and reproducible.

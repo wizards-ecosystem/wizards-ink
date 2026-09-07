@@ -66,3 +66,13 @@ this file as `gate-<date>.json`; [RESULTS.md](RESULTS.md) reads them.
 Peak resident memory, concurrent clients and latency under load are not measured yet;
 the roadmap row lists them. One sample per size on one machine says nothing about
 variance, and the synthetic shape is regular in a way real code is not.
+
+Planned coverage under G-028, retained as measurements with no threshold until a first
+record exists: an irregular project shape beside the regular one (the self-hosting
+rehearsal as a real multi-module program, and a generated shape with wide fan-in and
+mutually recursive modules); peak resident memory beside the compiler's logical-storage
+accounting, which is a cumulative allowance and not resident memory; concurrent clients
+on one session; and a latency distribution over repeated edits rather than one sample.
+The `*_checks` counters above are what the row's invalidation acceptance reads, so a
+record of the decomposed checker reports, per edit class, how many bodies were
+re-checked beside how long the edit took.

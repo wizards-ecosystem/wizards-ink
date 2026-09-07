@@ -23,6 +23,14 @@ WIR-M   mid-level: explicit control flow, resolved memory decisions
 WIR-L   low-level: bytecode / Wasm / Cranelift input
 ```
 
+The three names are semantic levels, not three separate framework implementations. In
+the tree, WIR-H is the checked arena AST with its type, capture-summary and ownership
+side tables; WIR-M is the register `Program`/`Op` representation of
+`crates/wizc/src/vm/code.rs` after the ownership pass in `vm/memory.rs`; WIR-L is what
+leaves that representation for the VM, the portable image, or Cranelift. This page says
+what each level must preserve; [STATUS.md](../../STATUS.md) says what each implements
+today.
+
 MLIR's lesson, applied: **don't erase semantic information prematurely**: diagnostics,
 security audits (`wzi effects`, `wzi capabilities`), `wzi explain-memory`, and AI tooling
 all read WIR-H. Backend order: tree-walking interpreter over typed AST (v0.1) → bytecode
@@ -137,6 +145,39 @@ its first commit** ([research/syntax-tooling.md](../research/syntax-tooling.md))
   an **MCP server** are thin frontends over one compiler query engine. Each protocol maps
   the operations it supports; their wire-level catalogues are not identical.
 
+### The checker boundary and its decomposition
+
+The per-definition graph above is the destination the spine is built toward, not the
+boundary that runs today: after per-module lexing, parsing, lowering and analysis, one
+tracked query checks the whole analyzed program, so a changed buffer re-checks every
+body. [STATUS.md](../../STATUS.md) states that limit and
+[G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) owns
+the finer invalidation, at the tiers
+[benchmarks/scale/README.md](../../benchmarks/scale/README.md#thresholds) publishes.
+The decomposition that row plans is semantic, not a cache around the whole-program
+checker:
+
+- stable definition identities that survive edits to unrelated definitions, so a result
+  is keyed by what a definition is rather than by where it sits;
+- an outline query per definition (signature, declared ceiling, public shape) that a
+  consumer can depend on without depending on the body;
+- immutable body-checking results whose dependency set names the summaries they read:
+  callee types, and the capture, cleanup, suspension and other facet summaries of
+  [effects.md](effects.md), so that a changed summary invalidates its consumers even when
+  the ordinary return type is unchanged, and an implementation-only edit does not;
+- strongly connected components for the analyses that reach a fixed point through
+  recursion, so a member of a cycle is re-solved with its cycle and nothing outside it;
+- type interning where [ADR-0121](../decisions/0121-an-inferred-type-has-a-ceiling.md)
+  names it;
+- publication of every result through the transactional preparation, declared budgets
+  and cancellation the session already has
+  ([ADR-0102](../decisions/0102-editor-buffers-are-program-inputs.md)), so a refused or
+  withdrawn candidate leaves the previous complete revision published.
+
+Invalidation is sound before it is minimal: a reused result must equal what a fresh
+batch check computes, and `Session::query_counts`, result identities and comparison of
+diagnostics and summaries are what make that observable.
+
 Execution is a fallible transition, not a convention between those queries and a backend.
 Only a diagnostic-free check bound to the exact analyzed module order can compile or run;
 the bound AST is available to clients only by immutable reference,
@@ -215,13 +256,33 @@ inhabitation half: `expectedType` answers between tokens on recovered paths, `ho
 `fits` rank candidates by type and by the enclosing authority budget, and
 `contextFor(hole)` assembles the expected type, the scope, and the related definitions
 ([ADR-0029](../decisions/0029-marked-core.md)). A general **prefix-typability** query,
-whether a token sequence can still extend to a well-typed program, is not built and has no
-roadmap row; the decoding-side queries that would consume it were decided against under
-ADR-0029 until Wizzy owns an inference loop, and whether the prefix query itself stays
-committed, is deferred, or is refused is an owner decision recorded in the
-[documentation reset](../research/documentation-reset-2026-09-06.md#owner-decisions-required).
-The shipped queries are incremental on the Salsa spine and serve structure editors and
-refactoring tools as well as agents: one API, two audiences.
+whether a token sequence can still extend to a well-typed program, is not built; the
+owner decided on 2026-09-06 to build it in M1 as row
+[G-031](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface), which
+fixes its admitted fragment, its three-valued answer, its budget behavior and its
+independent witnesses. The decoding-side queries that would consume it inside an
+inference loop stay set aside under ADR-0029 until Wizzy owns such a loop, and deferring
+them defers nothing of G-031. The shipped queries are incremental on the Salsa spine and
+serve structure editors and refactoring tools as well as agents: one API, two audiences.
+
+**The context an answer is bound to.** `contextFor` today returns the hole (its expected
+type, the enclosing `uses` allowance, the symbols in scope and the ranked fits), the
+enclosing signature, and the related definitions, and a session stamps every file with a
+revision ([ADR-0102](../decisions/0102-editor-buffers-are-program-inputs.md)), so the
+source an answer was computed against is identifiable. What the packet does not yet
+carry, and must never fake, is the position's capture, cleanup, ownership and suspension
+facts: the summary spine holds them per function ([effects.md](effects.md)), and exposing
+them per position, with an explicit unknown state where analysis is incomplete or a
+budget refused it, is G-031's companion work under the same row. A machine-prepared edit
+follows the editor's rule rather than adding a second transaction: a candidate is
+prepared and checked against the revision it was written for and either published
+atomically or dropped, `wzi fix` already refuses a source that changed after it was
+analyzed, rename edits carry the revision they were computed against, and G-031's
+completions are to be refused as stale, never merged, when prepared against a revision
+the session has moved past. A candidate that compiles is only that: intent is a
+different question, and the
+[evaluation shape](../research/frontier-review-integration-2026-09-07.md#evaluation-shape-for-compiler-guided-tooling)
+of the frontier integration record keeps the two apart.
 
 ## Partial programs and typed holes
 
@@ -256,6 +317,41 @@ from clause checking in both directions, because a clause is a proof about a bod
 this body is not written yet. *Executing* a hole traps with the type that belonged there,
 identically on both backends; Hazel-style evaluation *around* holes is a research option
 for later.
+
+## Pass contracts
+
+Every transformation between the levels above names, in one place, what it assumes,
+what it must preserve, what it may change, how it refuses, and who holds its evidence.
+The table is the contract
+[G-023](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
+checks passes against; the [oracle record](../research/semantic-oracles-2026-09-05.md)
+holds the current evidence for each boundary and its admitted subset, and this page does
+not restate it. A structural check establishes a consistent representation, a finite
+conformance model establishes agreement on its inputs, and a bounded translation check
+establishes equivalence on its subset; none of the three is a proof, and none moves a
+theorem out of `specified`.
+
+| Pass | Preconditions | Preserved observations | Permitted changes | Refusal or fallback | Evidence owner |
+| --- | --- | --- | --- | --- | --- |
+| Source to lossless tree and arena AST | Any text | The bytes reconstruct; literal meaning and the surface evaluation order | Error nodes and marks; the ceilings of ADR-0121 and the parser's nesting limit, reported once | A mark, never a stop ([ADR-0029](../decisions/0029-marked-core.md)) | G-023, with the formatter and reconstruction gates |
+| Checked program to WIR-M bytecode | A diagnostic-free check bound to the exact analyzed modules ([ADR-0100](../decisions/0100-only-bound-clean-programs-execute.md)) | Resolved calls, evaluation order, places and writebacks, ownership metadata, cleanup plans and their order, source attribution | Type-specialized opcodes, register assignment, explicit duplicates | A structured preparation error | G-023: the Core and scalar models, the bytecode validator |
+| Ownership optimization (WIR-M) | Structurally valid bytecode with explicit duplicates and unwind metadata | Observable values, every cleanup obligation and its order, exactly one live owner at every point, aligned metadata | Last-use transfers, projection borrows of stable bases, release placement on CFG edges | None needed: a shape the pass cannot prove keeps its explicit duplicate | G-023: the relational ownership model on both sides of the pass, validation before and after |
+| WIR-M to native (Cranelift) | Pointwise representation facts and hot-path eligibility ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)) | Values, traps and defined signals, the order of guest-visible effects, cleanup, logical call admission under the declared profile ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)), scheduler turns, exact tracked memory, and the live state a tier exit transports | Representation specialization, register allocation, local optimization | An eligibility refusal, or a fallback to the VM that transfers live values, cleanup and permits without replay or recharge | G-023 and G-027: scalar vectors, the differential gate, the transition reference |
+| WIR-M to the portable image (WIR-L) | The admitted scalar contract | The contract and its budgets ([ADR-0114](../decisions/0114-portable-bytecode-is-a-closed-runtime-contract.md), [ADR-0115](../decisions/0115-portable-images-are-verified-and-budgeted.md)) | Canonical encoding | Validation failure before any effect | The artifact, runtime and runner gates |
+
+The observations every runtime transformation must preserve, whether it is one of the
+passes above or an optimizer experiment that would join them: the result or the defined
+failure; the order of the guest-visible effects the language makes observable; every
+cleanup obligation and its specified order; logical call admission under the chosen
+execution profile; the source attribution the language promises; and the correct
+transfer of live state on a tier change. Internal allocation counts and exact scheduler
+traces are preserved only where existing law makes them contractual, inside
+`scope deterministic` and under replay; elsewhere they belong to separate cost and
+replay measurements, never to the equivalence claim. Negative controls are part of the
+contract: a deliberately wrong transformation, applied in an isolated checkout as the
+retained sensitivity experiments were, must be caught by the independent expectations,
+and no production pass is weakened to show it. Alive2 and VeriISLE are precedents for the
+bounded native check, not validators for WIR or for this frontend.
 
 ## Diagnostics are data
 

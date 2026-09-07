@@ -193,6 +193,11 @@ change: no existing program changes meaning, and `Arena<T>` and `Graph<Node, Edg
 as prelude types at the M6 language level. Pre-baseline changes need no migration epoch
 ([ADR-0104](0104-unreleased-semantics-need-no-migration-epoch.md)).
 
+> **Sequencing note, 2026-09-07.** G-112 at M4 precedes G-096 at M6, so the route by
+> which the self-hosted compiler obtains an implementation of the design this record fixes
+> is a [decision point](../../ROADMAP.md#decision-points), decided by the M3 design
+> document. This note changes nothing this record decides.
+
 ## Acceptance
 
 research gate: G-096 at M6 in [ROADMAP.md](../../ROADMAP.md). The gate holds when seven

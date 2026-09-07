@@ -95,7 +95,12 @@ fn dashboard(id: Int) -> Page uses net {
   all-blocked runtime error rather than acquiring a hidden timeout.
 - **Channel handoff is atomic**: a send/receive interrupted by cancellation either fully
   transfers the message or leaves it with the sender, so cancellation can never corrupt a
-  channel.
+  channel. [ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md)
+  extends the rule to moved resources, and G-092's model names the four states a value
+  passes through, sender-owned, in flight, receiver-owned and retired, and requires
+  exactly one owner and exactly one discharge of the resource obligation at every
+  transition, under cancellation, close, panic and abandonment; eventual delivery is not
+  the property.
 - FFI calls are not cancellation points; a task blocked in FFI sees cancellation on
   return.
 
@@ -182,6 +187,22 @@ type, including any closure or opaque payload that could hide a back-edge, and t
 rule applies to actor state. Wizzy has no weak-reference or cycle-detector fallback; see
 [memory.md](memory.md). Identity-rich or cyclic shared structure is a graph domain owned
 by one actor ([ADR-0131](../decisions/0131-identity-lives-in-an-owned-graph-domain.md)).
+
+What multicore must establish before it is claimed, recorded so the G-093 gate is judged
+against obligations rather than a list of tools: confinement, that a task's mutable
+places stay confined to it across migration; promotion, that atomic counts are taken on
+only at actor-state and expert-cell construction and never by ordinary values, moved
+resources or messages; sharing, that the expert module's cells define atomic update,
+rollback or poison with no partial mutation exposed; and memory order, that the park,
+steal and resume handoff carries the happens-before edge the non-atomic counts rely on
+and the allocator's cross-thread free is delayed accordingly. T5 is then re-argued on that
+premise ([ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)),
+with DRF-à-la-Mode as a template whose own premises are recorded beside it
+([formal.md](formal.md)); until then T5 stays `specified`. These stay distinct throughout:
+the single-threaded production scheduler, the schedule determinism it happens to give,
+the schedule independence only `scope deterministic` promises, the all-blocked deadlock
+detector, and the bounded physical cost of teardown under
+[ADR-0140](../decisions/0140-teardown-retires-through-bounded-synthetic-turns.md).
 
 ## Automatic parallelism: an experiment, not a promise
 

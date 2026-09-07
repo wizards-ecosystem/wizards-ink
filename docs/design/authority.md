@@ -121,6 +121,27 @@ scope syntax, one error shape ("the capability you hold does not include X"), tw
 points. Nothing in the language. `caps.with` and `caps.net.host` do not exist, which is
 why the scoped grant is refused rather than honored.
 
+**The path a narrowed grant takes, and what enforces each step.** The guarantee M2 is
+built for runs from the entry grant to the primitive, and each step has a different
+enforcer: the root the launch materializes (ADR-0123: the compiler's ground-effect check
+and the host's preflight); attenuation and explicit delegation (`caps.fs.read_only`, and
+delegation visible where authority is audited under
+[ADR-0132](../decisions/0132-a-resource-may-move-between-tasks-atomically.md); a language
+check); a stored abstraction such as a callback that captures the narrowed value (the
+effect rows of G-047, which keep the authority an invocation may exercise apart from the
+authority the callable retains; a language check); a task or package boundary
+(`Transfer` for an exclusive capability, `ambient-across-boundary` under
+[ADR-0039](../decisions/0039-ambient-boundary.md), and the host modes of
+[ADR-0129](../decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md);
+language checks and host enforcement); and the capability-taking primitive itself, which
+refuses without the value (FD-11 in [interactions.md](interactions.md); host
+enforcement). Beyond the last step, a Wasm component is isolated by the component
+runtime, trusted native code is trusted and never proved, and an opaque native reach is
+full-authority-equivalent. A root grant and a launch allow-list are the first step only;
+the end-to-end program that walks every step, in open mode and in restricted mode, with
+its permit, deny, cancellation and cleanup cases, is
+[G-070](../../ROADMAP.md#m2-authority-package-and-interop-vertical-slice)'s acceptance.
+
 ## Layer 4: manifests (computed, never promised)
 
 `wzi capabilities` computes a package's requirement set from inferred capture summaries.

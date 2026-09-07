@@ -19,7 +19,7 @@ happens-before edge (a documented, stress-tested contract; see below). Crossing 
 **moves** a uniquely-held value (zero copy, zero atomics) and deep-copies an aliased one;
 only `Shared<T>`/actor construction atomically promotes an object graph. The compiler
 elides the large majority of count operations via borrow/last-use inference and applies
-**drop-guided, frame-limited reuse analysis** (the OOPSLA 2022 algorithm, the original
+**drop-guided, frame-limited reuse analysis** (the ICFP 2022 algorithm, the original
 2021 Perceus reuse is explicitly superseded; it could inflate peak memory unboundedly):
 when a value is provably uniquely referenced, "functional" updates compile to in-place
 mutation. The same refcount answers copy-on-write's "am I unique?" question, so one
@@ -74,8 +74,15 @@ messages, task results, and future `Shared<T>` or actor state cannot carry an id
 back. A
 non-escaping closure may share a cell only for its synchronous call and cannot be stored
 or returned. Creation order therefore remains a topological order for the language heap.
-Regions remain the researched growth path only if a real shared-graph program justifies a
-superseding ADR.
+Identity-rich and cyclic structure lives in an owned graph domain with typed generational
+handles ([ADR-0131](../decisions/0131-identity-lives-in-an-owned-graph-domain.md)), a third
+route beside the refused collector and the regions that remain not taken. A domain retires
+as one owned value; the physical reclamation of its payloads is a drain like every other
+and keeps the per-turn bound of
+[ADR-0140](../decisions/0140-teardown-retires-through-bounded-synthetic-turns.md). The
+laws the M3 design must settle before the baseline, from handle identity across
+value-semantic copies to reclamation accounting, are a decision point in
+[ROADMAP.md](../../ROADMAP.md#decision-points).
 
 ## Engine specification (refined by the round-2 research)
 
@@ -124,7 +131,16 @@ superseding ADR.
 
 The VM now stores recursive payloads behind raw `Heap<T>` nodes with a count word, runtime
 type tag, and immortal sentinel. WIR-M inserts explicit duplicates, conservative borrows,
-last-use transfers, and CFG-edge releases. Dead exact-type nodes may be retained only by
+last-use transfers, and CFG-edge releases. Borrow inference today is that pass: liveness
+turns a last use into a transfer, parameters, closure cells, borrowed roots and
+unwind-owned slots are protected, and a projection borrows a stable local base through a
+conservative scan that stops at control flow and redefinition. Inferring an owner's
+lifetime across helper calls, the borrows-with-lifetimes result of Brandon and others
+(OOPSLA 2026, `cited`), is the bounded experiment E-5 of the
+[frontier integration record](../research/frontier-review-integration-2026-09-07.md#bounded-experiments),
+with this pass as its semantics-preserving fallback: a failure to infer keeps the explicit
+duplicate and never rejects a program or asks for an annotation, which is the rule
+[resources.md](resources.md) already states. Dead exact-type nodes may be retained only by
 the activation that released them; that frame owns and destroys its bounded pool. Literal
 strings use immortal nodes, while dynamic strings remain counted. Last-owner destruction
 walks payloads iteratively, and large drops move to a per-green-thread queue drained in

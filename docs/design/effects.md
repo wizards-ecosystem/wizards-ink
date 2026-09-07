@@ -36,6 +36,34 @@ higher-order capture variables, unknown/top, and `state`, `suspend`, `nondetermi
 `terminate`, and `nonportable` behavior facets. `uses` is the authority projection of
 that summary; it is not another name for the whole summary.
 
+### Projections of the summary
+
+One summary, several projections, and a consumer reads the one its question needs:
+
+| Facts kept apart in the summary | Who reads that projection |
+| --- | --- |
+| Nominal authority kinds, the `ground` set | `uses` checking, launch preflight and the root grant, the manifest's category half, package diffs |
+| Capture provenance: ambient, captured, supplied, per effect | Capability reports, escape checking, the attenuation scopes M2 adds, diagnostics that say where authority came from |
+| Forwarded callback positions and cleanup positions | Implicit polymorphism at call sites, cleanup obligations that travel with a value |
+| Behavior facets: `state`, `suspend`, `nondeterministic`, `terminate`, `nonportable`, five independent axes | `scope deterministic`, query eligibility, native eligibility, portability, hover |
+| Unknown/top | Every strict consumer, which reports an incomplete answer rather than under-approximating |
+| Declared public ceiling beside inferred exercise (G-053) | Interface compatibility, audit mode, package diffs, `wzi effects` |
+
+Three rules keep the projections honest as the model grows. Equality of one projection
+never implies equality of the summary: two functions with the same `uses` clause may
+differ in provenance, cleanup positions or facets, and the summary's own equality compares
+every component. Unknown never becomes authority-free or pure: erasing a concrete callable
+behind a structural annotation makes its facets unknown, never absent. A declared ceiling
+bounds inferred exercise and never replaces it. The facets are independent axes, not a
+tree: a tree-shaped classifier of the kind the capability-classification literature
+studies (`cited` in the [reset record](../research/documentation-reset-2026-09-06.md#research-recheck))
+is a candidate vocabulary for ceilings and grants over the nominal effect forest, and
+would be wrong for facets, where one value is at once, say, suspending and portable.
+What a summary must survive as a value crosses storage, an edit, an optimization pass
+and a task boundary is stated per boundary in
+[compiler-architecture.md](compiler-architecture.md#pass-contracts) and per row in
+[interactions.md](interactions.md).
+
 Suspension is never displayed in `uses`: under green threads nearly every I/O operation
 implies it, so displaying it would double diff churn and re-introduce function coloring.
 It is tracked in the full summary. ADR-0078 resolves the old `@nosuspend` conflict:
@@ -117,6 +145,22 @@ data**. The rule (Flix's, proven livable):
 - Interface requirements may carry `uses` ceilings that every conformance must fit
   ([ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md)); they arrive
   with explicit interfaces at M1.
+
+The two rules answer two different questions, and both stay. A parameter callback is
+polymorphic because its supplier is the call site, where the concrete summary is known
+and flows through the forwarded position. A stored or returned bare `fn` is a promise
+about a value whose supplier the consumer may never see, so authority-free is the only
+default that cannot lie, and a row is how a wider promise is written. Until G-047 lands,
+the boundary is kept sound by refusal (`escaping-effectful-fn`), not by precision: a
+function type carries no row today, and that is a precision boundary, not a hole. The
+bounded rank-1 model that row delivers keeps two facts distinct that a row alone would
+blur: the authority an invocation may exercise, which the row bounds, and the authority a
+callable retains by capture, which provenance records and which does not disappear when
+the value is stored, aliased, returned, or passed across a module boundary. Its
+acceptance is paired programs: the same operation stays rejected through two layers of
+generic storage, an alias, a returned closure and a module boundary, and the safe version
+passes through the same layers without spreading unrelated authority into any signature
+([G-047](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)).
 
 ## Machine-maintenance hygiene
 

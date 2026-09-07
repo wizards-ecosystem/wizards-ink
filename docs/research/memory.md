@@ -9,6 +9,11 @@ Date: 2026-08-23 · Status: findings adopted via
 > header field, and checklist step D.11. The current design enforces `Shared` acyclicity
 > and has no weak reference, detector, or collector.
 
+> **Correction, 2026-09-07:** the frame-limited reuse paper cited below appeared at ICFP
+> 2022 (PACMPL 6, ICFP), not OOPSLA 2022; the algorithm adopted and the conclusion drawn
+> from it are unchanged
+> ([frontier integration](frontier-review-integration-2026-09-07.md#source-verification)).
+
 ## A. Findings
 
 ### 1. Perceus in practice — what Koka changed post-2021

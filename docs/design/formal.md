@@ -58,7 +58,14 @@ The 2025–26 reference bar includes OCaml's DRF-à-la-Mode (POPL 2025) and the 
 line's region work (Reggio, OOPSLA 2023; dynamic region ownership for Python, PLDI 2025).
 Those projects publish proved race-freedom results, `cited` here and not reproduced.
 Wizzy's T5 is only `specified`: it states race freedom for the shipped Core without
-`Shared`, but nobody has proved it for Wizzy.
+`Shared`, but nobody has proved it for Wizzy. DRF-à-la-Mode proves its result for
+OCaml's mode-annotated fragment over an Iris model whose premises are modes, capsules and
+reader-writer locks; it is a proof template for T5's re-argument under task migration
+([G-093](../../ROADMAP.md#after-the-preview-m6),
+[ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)),
+and Wizzy's premise is different, green-thread confinement established by the scheduler's
+handoff with no user-visible modes, so the template's proof is not borrowed with its
+names.
 
 ## Wizzy Core
 
@@ -81,8 +88,9 @@ Rust match and the indexed surface table make a new AST variant fail the gate un
 Core treatment and fixtures are added.
 
 Capability values, `Shared`, components, information-flow labels, refinements, tagged
-strings, user trait implementations, and effect rows in stored function types remain
-outside this Core version. Each must extend the relation and index before it ships.
+strings, user trait implementations, effect rows in stored function types, `Transfer`
+moves, and graph-domain handles remain outside this Core version. Each must extend the
+relation and index before it ships.
 
 ## Theorems
 

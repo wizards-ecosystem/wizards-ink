@@ -126,6 +126,10 @@ conclusion. Novelty is classified as *established mechanism*, *distinctive synth
 
 ### Ownership and reuse
 
+> **Correction, 2026-09-07:** the frame-limited reuse paper below is ICFP 2022, not
+> OOPSLA 2022, per the publisher's page
+> ([frontier integration](frontier-review-integration-2026-09-07.md#source-verification)).
+
 - **Claim (research/memory.md, design/memory.md, ADR-0010, ADR-0018).** Drop-guided
   frame-limited reuse supersedes the 2021 Perceus reuse; the Koka line's later results
   extend it. **Sources.** Perceus (PLDI 2021, distinguished paper); Reference Counting
