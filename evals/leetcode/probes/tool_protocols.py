@@ -1,10 +1,12 @@
 # WZAUDIT: tooling. Drives `wzi serve`, `wzi mcp --root`, and `wzi lsp` over stdin from a file
 # and prints every reply parsed, so a malformed frame or a died server is visible.
 # Usage: py -3 tool_protocols.py <path to wzi.exe>
-import json, pathlib, subprocess, sys, tempfile
+import json, os, pathlib, subprocess, sys, tempfile
 
-W = sys.argv[1] if len(sys.argv) > 1 else r"c:/Users/isaac/Documents/wizards-ink/target/release/wzi.exe"
 HERE = pathlib.Path(__file__).resolve().parent
+REPO = HERE.parent.parent.parent
+DEFAULT_WZI = REPO / "target" / "release" / ("wzi.exe" if os.name == "nt" else "wzi")
+W = sys.argv[1] if len(sys.argv) > 1 else str(DEFAULT_WZI)
 FILE = str(HERE / "tool_missing_uses.wzi")
 TMP = pathlib.Path(tempfile.mkdtemp(prefix="wzaudit-protocols-"))
 
