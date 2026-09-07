@@ -87,6 +87,11 @@ python /outside/the/tree/check_change_contract.py \
 
 The candidate must be committed and clean, with HEAD at the requested commit and the
 base as its ancestor. The checker reads Git data only and runs nothing from the candidate.
+Every Git read is bound to the work tree and Git directory that `--repo` resolves to, with
+replacement refs and inherited `GIT_*` variables other than the configuration-file selectors
+ignored, so a hook's or a shell's `GIT_DIR` cannot point the check at another repository; the
+`git` on `PATH`, its configuration files, and the checkout's own `.git` directory are the
+reviewer's and are trusted, not verified.
 
 | Exit | Meaning |
 | --- | --- |

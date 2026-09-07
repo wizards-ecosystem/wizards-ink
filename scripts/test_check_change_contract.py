@@ -186,6 +186,17 @@ class CheckerCase(unittest.TestCase):
         self.assertNotIn("scopeStatus", report_of(result))
         return error
 
+    def run_main(self, contract, digest, head, environment=None):
+        argv = [
+            "--repo", str(self.repo.root), "--contract", str(contract),
+            "--expected-contract-sha256", digest, "--head", head, "--json",
+        ]
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, environment or self.environment, clear=True):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                code = checker.main(argv)
+        return code, json.loads(out.getvalue())
+
 
 class ValidComparisonTests(CheckerCase):
     def test_base_equal_to_head_reports_no_changes(self):
@@ -253,6 +264,8 @@ class ValidComparisonTests(CheckerCase):
         self.assertIn("acceptance status: not-evaluated", text)
         self.assertIn("owner review was evaluated", text)
         self.assertIn("a wrong change inside an allowed file is not detected", text)
+        self.assertIn("replacement refs and inherited GIT_* variables", text)
+        self.assertIn("are the reviewer's and are trusted, not verified", text)
         self.assertIn('M 100644->100644', text)
         failing = self.check(["README.md"], as_json=False)
         self.assertEqual(failing.returncode, 1)
@@ -567,6 +580,13 @@ class WorkingStateTests(CheckerCase):
         self.assertError(run_checker(outside, contract, digest, self.base, self.environment), "git-failure")
         absent = run_checker(self.home / "absent", contract, digest, self.base, self.environment)
         self.assertError(absent, "repository-invalid")
+        bare = self.home / "bare.git"
+        subprocess.run(
+            ["git", "clone", "--quiet", "--bare", str(self.repo.root), str(bare)],
+            check=True, capture_output=True, env=self.environment,
+        )
+        error = self.assertError(run_checker(bare, contract, digest, self.base, self.environment), "repository-invalid")
+        self.assertIn("not inside a Git work tree", error["message"])
 
     def test_the_checker_leaves_the_repository_untouched(self):
         self.repo.write("src/a.rs", "changed\n")
@@ -587,23 +607,45 @@ class WorkingStateTests(CheckerCase):
 
 
 class InProcessTests(CheckerCase):
-    def run_main(self, contract, digest, head):
-        argv = [
-            "--repo", str(self.repo.root), "--contract", str(contract),
-            "--expected-contract-sha256", digest, "--head", head, "--json",
-        ]
-        out = io.StringIO()
-        with mock.patch.dict(os.environ, self.environment, clear=True):
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-                code = checker.main(argv)
-        return code, json.loads(out.getvalue())
-
     def test_a_missing_git_executable_is_an_error_not_a_pass(self):
         contract, digest = write_contract(self.home, self.base, ["src/a.rs"])
         with mock.patch.object(checker.subprocess, "run", side_effect=FileNotFoundError("git")):
             code, document = self.run_main(contract, digest, self.base)
         self.assertEqual(code, 2)
         self.assertEqual(document["error"]["code"], "git-unavailable")
+
+    def test_a_hung_git_process_is_a_typed_error(self):
+        contract, digest = write_contract(self.home, self.base, ["src/a.rs"])
+        expired = subprocess.TimeoutExpired(["git"], checker.GIT_TIMEOUT_SECONDS)
+        with mock.patch.object(checker.subprocess, "run", side_effect=expired):
+            code, document = self.run_main(contract, digest, self.base)
+        self.assertEqual(code, 2)
+        self.assertEqual(document["error"]["code"], "git-timeout")
+        self.assertIn("did not finish", document["error"]["message"])
+
+    def test_git_runs_without_a_terminal_and_without_inherited_redirection(self):
+        contract, digest = write_contract(self.home, self.base, ["src/a.rs"])
+        calls = []
+        original = checker.subprocess.run
+
+        def recording(command, **options):
+            calls.append((command, options))
+            return original(command, **options)
+
+        inherited = dict(self.environment, GIT_DIR=str(self.home / "elsewhere/.git"), GIT_TRACE="1")
+        with mock.patch.object(checker.subprocess, "run", recording):
+            code, _ = self.run_main(contract, digest, self.base, environment=inherited)
+        self.assertEqual(code, 0)
+        self.assertGreater(len(calls), 5)
+        for command, options in calls:
+            self.assertIn("--no-replace-objects", command)
+            self.assertEqual(options["stdin"], subprocess.DEVNULL)
+            self.assertEqual(options["timeout"], checker.GIT_TIMEOUT_SECONDS)
+            self.assertEqual(options["env"]["GIT_NO_REPLACE_OBJECTS"], "1")
+            self.assertEqual(options["env"]["GIT_TERMINAL_PROMPT"], "0")
+            self.assertEqual(options["env"]["GIT_CONFIG_GLOBAL"], self.environment["GIT_CONFIG_GLOBAL"])
+            self.assertNotIn("GIT_DIR", options["env"])
+            self.assertNotIn("GIT_TRACE", options["env"])
 
     def test_a_diff_failure_never_becomes_an_empty_change_list(self):
         contract, digest = write_contract(self.home, self.base, ["src/a.rs"])
@@ -649,11 +691,164 @@ class InProcessTests(CheckerCase):
 
     def test_an_unexpected_exception_exits_2_not_1(self):
         contract, digest = write_contract(self.home, self.base, ["src/a.rs"])
-        with mock.patch.object(checker, "repository_root", side_effect=RuntimeError("boom")):
+        with mock.patch.object(checker, "repository_context", side_effect=RuntimeError("boom")):
             code, document = self.run_main(contract, digest, self.base)
         self.assertEqual(code, 2)
         self.assertEqual(document["error"]["code"], "internal-error")
         self.assertIn("boom", document["error"]["message"])
+
+
+class GitContextTests(CheckerCase):
+    def test_the_environment_keeps_only_the_configuration_file_selectors(self):
+        inherited = {
+            "PATH": "/usr/bin",
+            "HOME": "/home/reviewer",
+            "GIT_DIR": "/elsewhere/.git",
+            "GIT_WORK_TREE": "/elsewhere",
+            "GIT_INDEX_FILE": "/elsewhere/index",
+            "GIT_OBJECT_DIRECTORY": "/elsewhere/objects",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": "/elsewhere/objects",
+            "GIT_NAMESPACE": "elsewhere",
+            "GIT_CONFIG_PARAMETERS": "'core.worktree=/elsewhere'",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "core.worktree",
+            "GIT_CONFIG_VALUE_0": "/elsewhere",
+            "GIT_REPLACE_REF_BASE": "refs/elsewhere/",
+            "GIT_NO_REPLACE_OBJECTS": "",
+            "GIT_EXTERNAL_DIFF": "false",
+            "GIT_TERMINAL_PROMPT": "1",
+            "GIT_CONFIG_GLOBAL": "/home/reviewer/gitconfig",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_SYSTEM": "/etc/reviewer-gitconfig",
+        }
+        self.assertEqual(
+            checker.git_environment(inherited),
+            {
+                "PATH": "/usr/bin",
+                "HOME": "/home/reviewer",
+                "GIT_CONFIG_GLOBAL": "/home/reviewer/gitconfig",
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_SYSTEM": "/etc/reviewer-gitconfig",
+                "GIT_TERMINAL_PROMPT": "0",
+                "GIT_NO_REPLACE_OBJECTS": "1",
+                "GIT_OPTIONAL_LOCKS": "0",
+            },
+        )
+
+    def test_every_command_disables_replacement_and_binds_the_resolved_repository(self):
+        prefix = ["git", "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false"]
+        unbound = checker.GitContext(Path("somewhere/inside"), {})
+        self.assertEqual(
+            unbound.command(["rev-parse", "--show-toplevel"]),
+            [*prefix, "-C", str(Path("somewhere/inside")), "rev-parse", "--show-toplevel"],
+        )
+        bound = unbound.bind(Path("somewhere/.git"), Path("somewhere"))
+        self.assertEqual(
+            bound.command(["status"]),
+            [
+                *prefix,
+                f"--git-dir={Path('somewhere/.git')}",
+                f"--work-tree={Path('somewhere')}",
+                "-C",
+                str(Path("somewhere")),
+                "status",
+            ],
+        )
+
+    def test_every_read_after_discovery_uses_one_bound_repository(self):
+        self.repo.write("src/a.rs", "changed\n")
+        head = self.repo.commit("change")
+        contract, digest = write_contract(self.home, self.base, ["src/a.rs"])
+        original = checker.run_git
+        calls = []
+
+        def recording(context, arguments, allowed_exit_codes=(0,)):
+            calls.append((context, list(arguments)))
+            return original(context, arguments, allowed_exit_codes)
+
+        with mock.patch.object(checker, "run_git", recording):
+            code, document = self.run_main(contract, digest, head)
+        self.assertEqual(code, 0, document)
+        discovery = [arguments for context, arguments in calls if context.git_dir is None]
+        self.assertEqual(
+            discovery,
+            [
+                ["rev-parse", "--is-inside-work-tree"],
+                ["rev-parse", "--show-toplevel"],
+                ["rev-parse", "--absolute-git-dir"],
+            ],
+        )
+        bound = [(context, arguments) for context, arguments in calls if context.git_dir is not None]
+        self.assertEqual(
+            sorted({arguments[0] for _, arguments in bound}),
+            ["cat-file", "diff-tree", "merge-base", "rev-parse", "status"],
+        )
+        self.assertEqual({context.git_dir for context, _ in bound}, {(self.repo.root / ".git").resolve()})
+        self.assertEqual({context.work_tree for context, _ in bound}, {self.repo.root.resolve()})
+        self.assertEqual({context.directory for context, _ in bound}, {self.repo.root.resolve()})
+
+    def test_a_replacement_ref_cannot_hide_a_change(self):
+        self.repo.write("src/a.rs", "changed\n")
+        head = self.repo.commit("change")
+        base_tree, head_tree = self.repo.tree(self.base), self.repo.tree(head)
+        # A parentless commit carrying the candidate's tree, standing in for the base, empties
+        # the base-to-head difference for every Git command that honours replacement refs.
+        stand_in = self.repo.git("commit-tree", head_tree, "-m", "stand-in").stdout.decode().strip()
+        self.repo.git("replace", self.base, stand_in)
+        hidden = self.repo.git("diff-tree", "-r", "--name-only", self.base, head)
+        self.assertEqual(hidden.stdout, b"", "the fixture's own Git follows the replacement")
+        self.assertEqual(self.repo.porcelain(), b"")
+
+        report = self.assertOutOfScope(self.check(["README.md"]), ["src/a.rs"])
+        self.assertEqual((report["baseTree"], report["headTree"]), (base_tree, head_tree))
+        self.assertWithin(self.check(["src/a.rs"]), ["src/a.rs"])
+
+    def test_inherited_git_variables_cannot_redirect_the_inspection(self):
+        other = Repository(self.home / "other", self.environment)
+        other.write("elsewhere.txt", "elsewhere\n")
+        other_head = other.commit("elsewhere")
+        self.repo.write("src/a.rs", "changed\n")
+        head = self.repo.commit("change")
+        contract, digest = write_contract(self.home, self.base, ["src/a.rs"])
+        redirected = dict(self.environment)
+        redirected.update(
+            {
+                "GIT_DIR": str(other.root / ".git"),
+                "GIT_WORK_TREE": str(other.root),
+                "GIT_INDEX_FILE": str(other.root / ".git/index"),
+                "GIT_OBJECT_DIRECTORY": str(other.root / ".git/objects"),
+                "GIT_NAMESPACE": "elsewhere",
+                "GIT_EXTERNAL_DIFF": "false",
+                "GIT_REPLACE_REF_BASE": "refs/elsewhere/",
+                "GIT_CONFIG_COUNT": "1",
+                "GIT_CONFIG_KEY_0": "core.worktree",
+                "GIT_CONFIG_VALUE_0": other.root.as_posix(),
+            }
+        )
+        probe = subprocess.run(
+            ["git", "-C", str(self.repo.root), "rev-parse", "--verify", "HEAD"],
+            capture_output=True, env=redirected,
+        )
+        self.assertEqual(probe.stdout.decode().strip(), other_head, "the variables do redirect plain Git")
+
+        result = run_checker(self.repo.root, contract, digest, head, redirected)
+        report = self.assertWithin(result, ["src/a.rs"])
+        self.assertEqual(report["headCommit"], head)
+        self.assertEqual(report["headTree"], self.repo.tree(head))
+
+    def test_a_linked_worktree_is_inspected_as_itself(self):
+        self.repo.write("src/a.rs", "changed\n")
+        head = self.repo.commit("change")
+        linked = self.home / "linked"
+        self.repo.git("worktree", "add", "--quiet", "--detach", str(linked), head)
+        contract, digest = write_contract(self.home, self.base, ["src/a.rs"])
+        self.assertWithin(run_checker(linked, contract, digest, head, self.environment), ["src/a.rs"])
+        self.assertWithin(run_checker(linked / "src", contract, digest, head, self.environment), ["src/a.rs"])
+
+        (linked / "src/a.rs").write_text("dirty in the linked tree\n", encoding="utf-8")
+        error = self.assertError(run_checker(linked, contract, digest, head, self.environment), "repository-dirty")
+        self.assertEqual(error["details"], ['changed "src/a.rs"'])
+        self.assertWithin(run_checker(self.repo.root, contract, digest, head, self.environment), ["src/a.rs"])
 
 
 class RawDiffParsingTests(unittest.TestCase):

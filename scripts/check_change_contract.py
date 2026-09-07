@@ -13,11 +13,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 import traceback
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 SCHEMA_VERSION = 1
@@ -39,6 +41,12 @@ EXIT_WITHIN = 0
 EXIT_OUT_OF_SCOPE = 1
 EXIT_ERROR = 2
 
+GIT_TIMEOUT_SECONDS = 600
+# The variables that select the reviewer's own configuration files stay in force. Every
+# other inherited GIT_* variable can redirect the repository, its objects, refs, index, or
+# configuration away from what --repo names, so none of them reaches Git.
+KEPT_GIT_VARIABLES = frozenset({"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"})
+
 LIMITATIONS = (
     "within-declared-paths means only that every path changed between baseCommit and "
     "headCommit is listed in allowedPaths",
@@ -47,6 +55,11 @@ LIMITATIONS = (
     "a wrong change inside an allowed file is not detected",
     "files matched by ignore rules are not inspected; this is not a hermetic build check",
     "symlink and submodule entries are reported as Git records and are not followed",
+    "Git reads are bound to the work tree and Git directory that --repo resolves to; "
+    "replacement refs and inherited GIT_* variables other than the configuration-file "
+    "selectors are ignored",
+    "the git executable on PATH, its configuration files, and the checkout's own .git "
+    "directory are the reviewer's and are trusted, not verified",
     "validatorSha256 identifies the copy of this script that ran; it does not make that "
     "copy trusted",
 )
@@ -186,22 +199,56 @@ def load_contract(path: Path, expected_digest: str) -> tuple[Contract, str]:
     return parse_contract(document), digest
 
 
+@dataclass(frozen=True)
+class GitContext:
+    """Where Git runs and, once resolved, the one repository every read is bound to."""
+
+    directory: Path
+    environment: dict[str, str] = field(repr=False)
+    git_dir: Path | None = None
+    work_tree: Path | None = None
+
+    def bind(self, git_dir: Path, work_tree: Path) -> GitContext:
+        return GitContext(work_tree, self.environment, git_dir, work_tree)
+
+    def command(self, arguments: list[str]) -> list[str]:
+        command = ["git", "--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false"]
+        if self.git_dir is not None and self.work_tree is not None:
+            command += [f"--git-dir={self.git_dir}", f"--work-tree={self.work_tree}"]
+        return [*command, "-C", str(self.directory), *arguments]
+
+
+def git_environment(inherited: Mapping[str, str]) -> dict[str, str]:
+    environment = {
+        key: value
+        for key, value in inherited.items()
+        if not key.startswith("GIT_") or key in KEPT_GIT_VARIABLES
+    }
+    environment.update(
+        {"GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_OPTIONAL_LOCKS": "0"}
+    )
+    return environment
+
+
 def run_git(
-    repository: Path, arguments: list[str], allowed_exit_codes: tuple[int, ...] = (0,)
+    context: GitContext, arguments: list[str], allowed_exit_codes: tuple[int, ...] = (0,)
 ) -> tuple[int, bytes, str]:
-    command = [
-        "git",
-        "--no-optional-locks",
-        "-c",
-        "core.fsmonitor=false",
-        "-C",
-        str(repository),
-        *arguments,
-    ]
     try:
-        completed = subprocess.run(command, capture_output=True, check=False)
+        completed = subprocess.run(
+            context.command(arguments),
+            capture_output=True,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            env=context.environment,
+            timeout=GIT_TIMEOUT_SECONDS,
+        )
     except FileNotFoundError:
         raise CheckError("git-unavailable", "the git executable was not found on PATH") from None
+    except subprocess.TimeoutExpired:
+        raise CheckError(
+            "git-timeout",
+            f"git {' '.join(arguments)} did not finish within {GIT_TIMEOUT_SECONDS} seconds",
+        ) from None
     except OSError as error:
         raise CheckError("git-unavailable", f"cannot run git: {error}") from None
     stderr = completed.stderr.decode("utf-8", "replace").strip()
@@ -214,21 +261,24 @@ def run_git(
     return completed.returncode, completed.stdout, stderr
 
 
-def git_line(repository: Path, arguments: list[str]) -> str:
-    _, output, _ = run_git(repository, arguments)
+def git_line(context: GitContext, arguments: list[str]) -> str:
+    _, output, _ = run_git(context, arguments)
     return output.decode("utf-8", "surrogateescape").strip()
 
 
-def repository_root(repository: Path) -> Path:
+def repository_context(repository: Path) -> GitContext:
     if not repository.is_dir():
         raise CheckError("repository-invalid", f"{repository} is not a directory")
-    if git_line(repository, ["rev-parse", "--is-inside-work-tree"]) != "true":
+    context = GitContext(repository, git_environment(os.environ))
+    if git_line(context, ["rev-parse", "--is-inside-work-tree"]) != "true":
         raise CheckError("repository-invalid", f"{repository} is not inside a Git work tree")
-    return Path(git_line(repository, ["rev-parse", "--show-toplevel"]))
+    work_tree = Path(git_line(context, ["rev-parse", "--show-toplevel"]))
+    git_dir = Path(git_line(context, ["rev-parse", "--absolute-git-dir"]))
+    return context.bind(git_dir, work_tree)
 
 
-def require_commit(root: Path, oid: str, role: str) -> None:
-    code, output, stderr = run_git(root, ["cat-file", "-t", oid], allowed_exit_codes=(0, 128))
+def require_commit(context: GitContext, oid: str, role: str) -> None:
+    code, output, stderr = run_git(context, ["cat-file", "-t", oid], allowed_exit_codes=(0, 128))
     if code != 0:
         raise CheckError(
             "revision-invalid", f"{role} {oid} is not an object in this repository: {stderr}"
@@ -238,8 +288,10 @@ def require_commit(root: Path, oid: str, role: str) -> None:
         raise CheckError("revision-invalid", f"{role} {oid} is a {kind}, not a commit")
 
 
-def require_ancestor(root: Path, base: str, head: str) -> None:
-    code, _, _ = run_git(root, ["merge-base", "--is-ancestor", base, head], allowed_exit_codes=(0, 1))
+def require_ancestor(context: GitContext, base: str, head: str) -> None:
+    code, _, _ = run_git(
+        context, ["merge-base", "--is-ancestor", base, head], allowed_exit_codes=(0, 1)
+    )
     if code != 0:
         raise CheckError("base-not-ancestor", f"base {base} is not an ancestor of head {head}")
 
@@ -315,9 +367,9 @@ def parse_raw_diff(raw: bytes) -> list[Change]:
     return sorted(changes, key=lambda change: change.path)
 
 
-def changes_between(root: Path, base: str, head: str) -> list[Change]:
+def changes_between(context: GitContext, base: str, head: str) -> list[Change]:
     _, output, _ = run_git(
-        root,
+        context,
         [
             "diff-tree",
             "-r",
@@ -336,15 +388,15 @@ def changes_between(root: Path, base: str, head: str) -> list[Change]:
     return parse_raw_diff(output)
 
 
-def verify_checkout(root: Path, head: str, stage: str) -> None:
-    actual = git_line(root, ["rev-parse", "--verify", "HEAD"])
+def verify_checkout(context: GitContext, head: str, stage: str) -> None:
+    actual = git_line(context, ["rev-parse", "--verify", "HEAD"])
     if actual != head:
         raise CheckError(
             "head-mismatch",
             f"checked-out HEAD is {actual}, not the requested candidate {head} ({stage})",
         )
     _, output, _ = run_git(
-        root,
+        context,
         ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=none"],
     )
     entries = parse_status(output)
@@ -408,15 +460,15 @@ def check(repository: Path, contract_path: Path, expected_digest: str, head: str
         )
     contract, contract_digest = load_contract(contract_path, expected_digest)
     validator_digest = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    root = repository_root(repository)
-    require_commit(root, contract.base_commit, "baseCommit")
-    require_commit(root, head, "head")
-    require_ancestor(root, contract.base_commit, head)
-    verify_checkout(root, head, "before comparing")
-    base_tree = git_line(root, ["rev-parse", "--verify", f"{contract.base_commit}^{{tree}}"])
-    head_tree = git_line(root, ["rev-parse", "--verify", f"{head}^{{tree}}"])
-    changes = changes_between(root, contract.base_commit, head)
-    verify_checkout(root, head, "after comparing")
+    context = repository_context(repository)
+    require_commit(context, contract.base_commit, "baseCommit")
+    require_commit(context, head, "head")
+    require_ancestor(context, contract.base_commit, head)
+    verify_checkout(context, head, "before comparing")
+    base_tree = git_line(context, ["rev-parse", "--verify", f"{contract.base_commit}^{{tree}}"])
+    head_tree = git_line(context, ["rev-parse", "--verify", f"{head}^{{tree}}"])
+    changes = changes_between(context, contract.base_commit, head)
+    verify_checkout(context, head, "after comparing")
     return build_report(
         contract, contract_digest, validator_digest, head, base_tree, head_tree, changes
     )
