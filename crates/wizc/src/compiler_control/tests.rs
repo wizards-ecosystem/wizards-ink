@@ -497,16 +497,86 @@ fn cancellation_callback_may_observe_stop_reason_without_deadlock() {
     assert_eq!(*observed.lock().unwrap(), [Some(CompilerError::Cancelled)]);
 }
 
+/// The interleaving `a_retired_signal_cannot_reach_the_next_operation` races
+/// for, held still: the cancel is in flight, retirement starts, and retirement
+/// must complete after the callback returns and before anything else registers.
+#[test]
+fn retirement_during_an_inflight_signal_waits_for_the_callback_then_frees_the_slot() {
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let first = control(CompilerLimits::default());
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let registration = {
+        let order = Arc::clone(&order);
+        let entered = Arc::clone(&entered);
+        let release = Arc::clone(&release);
+        first
+            .register_signal(move || {
+                entered.wait();
+                release.wait();
+                order.lock().unwrap().push("first callback returned");
+            })
+            .unwrap()
+    };
+    let handle = first.cancel_handle();
+    let firing = std::thread::spawn(move || handle.cancel());
+    entered.wait();
+
+    let retired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let retiring = {
+        let order = Arc::clone(&order);
+        let retired = Arc::clone(&retired);
+        std::thread::spawn(move || {
+            drop(registration);
+            retired.store(true, std::sync::atomic::Ordering::SeqCst);
+            order.lock().unwrap().push("registration retired");
+        })
+    };
+    // Exactly what is blocked: the retirement, while the callback is in flight.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(!retired.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(matches!(
+        first.register_signal(|| {}),
+        Err(CompilerError::Cancelled)
+    ));
+
+    release.wait();
+    retiring.join().unwrap();
+    assert!(firing.join().unwrap());
+    assert_eq!(
+        *order.lock().unwrap(),
+        ["first callback returned", "registration retired"]
+    );
+
+    let second = control(CompilerLimits::default());
+    let second_handle = second.cancel_handle();
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let _registration = {
+        let observed = Arc::clone(&observed);
+        second
+            .register_signal(move || observed.lock().unwrap().push("second"))
+            .unwrap()
+    };
+    assert!(
+        !first.cancel_handle().cancel(),
+        "the first operation is already stopped"
+    );
+    assert_eq!(second.poll(), Ok(()));
+    assert!(second_handle.cancel());
+    assert_eq!(*observed.lock().unwrap(), ["second"]);
+    assert_eq!(order.lock().unwrap().len(), 2);
+}
+
+/// The panic message this prints is the expected output of the test; a
+/// process-global panic hook is not installed to hide it, because a hook
+/// swapped around one thread reaches every other test in the process.
 #[test]
 fn a_panicking_callback_still_retires_its_registration() {
     let control = control(CompilerLimits::default());
     let registration = control.register_signal(|| panic!("callback")).unwrap();
     let handle = control.cancel_handle();
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
     let firing = std::thread::spawn(move || handle.cancel());
     assert!(firing.join().is_err());
-    std::panic::set_hook(previous);
 
     drop(registration);
     assert_eq!(control.stop_reason(), Some(CompilerError::Cancelled));

@@ -2816,6 +2816,53 @@ mod tests {
         }
     }
 
+    /// The three orderings the racing test above explores, each held still: a
+    /// cancel that arrives while a request is in flight reaches that request's
+    /// operation; one that arrives after the request retired reaches nothing;
+    /// and a stale handle to a retired operation cannot reach the operation the
+    /// next request runs under, even when the client reuses the id.
+    #[test]
+    fn a_cancellation_after_retirement_reaches_nothing_and_a_stale_handle_reaches_nothing_new() {
+        let cancellations = Cancellations::default();
+
+        let first = CompilerRequest::new(CompilerProfile::default());
+        let stale = first.cancel_handle();
+        let in_flight = cancellations.begin(&json!(1), first.cancel_handle());
+        cancellations.observe(&cancel_with(json!(1)));
+        assert_eq!(first.poll(), Err(CompilerError::Cancelled));
+        drop(in_flight);
+
+        let second = CompilerRequest::new(CompilerProfile::default());
+        cancellations.observe(&cancel_with(json!(2)));
+        let in_flight = cancellations.begin(&json!(2), second.cancel_handle());
+        assert_eq!(
+            second.poll(),
+            Ok(()),
+            "a cancel before the request began reaches nothing"
+        );
+        drop(in_flight);
+        cancellations.observe(&cancel_with(json!(2)));
+        assert_eq!(
+            second.poll(),
+            Ok(()),
+            "a cancel after retirement reaches nothing"
+        );
+
+        let third = CompilerRequest::new(CompilerProfile::default());
+        let _in_flight = cancellations.begin(&json!(1), third.cancel_handle());
+        assert!(!stale.cancel(), "the first operation is already stopped");
+        assert_eq!(
+            third.poll(),
+            Ok(()),
+            "a stale handle names a retired operation only"
+        );
+        drop(first);
+        assert!(!stale.cancel());
+        assert_eq!(third.poll(), Ok(()));
+        cancellations.observe(&cancel_with(json!(1)));
+        assert_eq!(third.poll(), Err(CompilerError::Cancelled));
+    }
+
     fn cancel_with(id: Value) -> Value {
         json!({ "jsonrpc": "2.0", "method": "$/cancelRequest", "params": { "id": id } })
     }
