@@ -89,6 +89,20 @@ class Repository:
     def tree(self, commit: str) -> str:
         return self.git("rev-parse", "--verify", f"{commit}^{{tree}}").stdout.decode("ascii").strip()
 
+    def tracks_file_modes(self) -> bool:
+        return self.git("config", "--get", "core.filemode").stdout.decode("ascii").strip() == "true"
+
+    def make_executable(self, relative: str) -> None:
+        """Turns on the executable bit in both places Git compares, so the
+        committed change is mode-only and the checkout stays clean where the
+        filesystem tracks modes and where it does not."""
+        path = self.root / relative
+        path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        self.git("update-index", "--chmod=+x", relative)
+
+    def porcelain(self) -> bytes:
+        return self.git("status", "--porcelain").stdout
+
 
 def write_contract(directory: Path, base: str, allowed, text=None, **fields) -> tuple[Path, str]:
     path = directory / "contract.json"
@@ -288,13 +302,23 @@ class ScopeViolationTests(CheckerCase):
         self.assertWithin(self.check(["src/a.rs", "src/renamed.rs"]), ["src/a.rs", "src/renamed.rs"])
 
     def test_a_mode_only_change_is_a_change(self):
-        self.repo.git("update-index", "--chmod=+x", "src/b.rs")
+        self.repo.make_executable("src/b.rs")
         self.repo.git("commit", "--quiet", "-m", "executable")
+        self.assertEqual(self.repo.porcelain(), b"", "the committed mode change leaves a clean checkout")
         report = self.assertOutOfScope(self.check(["src/a.rs"]), ["src/b.rs"])
         change = report["changes"][0]
         self.assertEqual((change["status"], change["oldMode"], change["newMode"]), ("M", "100644", "100755"))
         self.assertEqual(change["oldObject"], change["newObject"])
         self.assertWithin(self.check(["src/b.rs"]), ["src/b.rs"])
+
+    def test_a_mode_only_working_tree_change_is_dirty_where_modes_are_tracked(self):
+        if not self.repo.tracks_file_modes():
+            self.skipTest("core.filemode is false here, so Git does not compare the executable bit")
+        path = self.repo.root / "src/b.rs"
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+        self.assertEqual(self.repo.porcelain().splitlines(), [b" M src/b.rs"])
+        error = self.assertError(self.check(["src/a.rs", "src/b.rs"]), "repository-dirty")
+        self.assertEqual(error["details"], ['changed "src/b.rs"'])
 
     def test_matching_is_exact_not_prefix_or_directory(self):
         self.repo.write("src/a.rs.backup", "copy\n")
