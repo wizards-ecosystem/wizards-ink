@@ -71,8 +71,8 @@ approved, and the objective is quietly rewritten to fit what got built. The defe
 task contract fixed before the work starts and a review of the whole task's diff against
 it, not only the latest patch.
 
-The contract is a small JSON file the task's owner writes, keeps outside the candidate's
-working tree, and records the SHA-256 of next to the original request:
+The contract is a small JSON file. The task's owner writes it, keeps it outside the
+candidate's working tree, and records its SHA-256 with the original request:
 
 ```json
 {

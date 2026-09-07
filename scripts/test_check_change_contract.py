@@ -185,7 +185,8 @@ class ValidComparisonTests(CheckerCase):
         self.repo.write("src/c.rs", "fn c() {}\n")
         (self.repo.root / "src/b.rs").unlink()
         head = self.repo.commit("allowed edits")
-        report = self.assertWithin(self.check(["src/a.rs", "src/b.rs", "src/c.rs"]), ["src/a.rs", "src/b.rs", "src/c.rs"])
+        allowed = ["src/a.rs", "src/b.rs", "src/c.rs"]
+        report = self.assertWithin(self.check(allowed), allowed)
         statuses = {change["path"]: change["status"] for change in report["changes"]}
         self.assertEqual(statuses, {"src/a.rs": "M", "src/b.rs": "D", "src/c.rs": "A"})
         deleted = next(change for change in report["changes"] if change["path"] == "src/b.rs")
@@ -415,9 +416,10 @@ class ContractInputTests(CheckerCase):
             with self.subTest(name):
                 self.assertError(self.check(["src/a.rs"], **fields), "contract-invalid")
         contract, digest = write_contract(
-            self.home, self.base, ["src/a.rs"], text='{"schemaVersion": 1, "baseCommit": "%s"}' % self.base
+            self.home, self.base, [], text=f'{{"schemaVersion": 1, "baseCommit": "{self.base}"}}'
         )
-        error = self.assertError(run_checker(self.repo.root, contract, digest, self.base, self.environment), "contract-invalid")
+        result = run_checker(self.repo.root, contract, digest, self.base, self.environment)
+        error = self.assertError(result, "contract-invalid")
         self.assertIn("missing fields", error["message"])
 
     def test_allowed_paths_must_be_nonempty_unique_and_well_spelled(self):
@@ -472,9 +474,15 @@ class RevisionInputTests(CheckerCase):
         tag = self.repo.git("rev-parse", "--verify", "refs/tags/release").stdout.decode().strip()
         self.assertNotEqual(tag, self.base)
         contract, digest = write_contract(self.home, self.base, ["src/a.rs"])
-        for head, fragment in ((MISSING, "not an object"), (blob, "is a blob"), (tree, "is a tree"), (tag, "is a tag")):
+        for head, fragment in (
+            (MISSING, "not an object"),
+            (blob, "is a blob"),
+            (tree, "is a tree"),
+            (tag, "is a tag"),
+        ):
             with self.subTest(head=head):
-                error = self.assertError(run_checker(self.repo.root, contract, digest, head, self.environment), "revision-invalid")
+                result = run_checker(self.repo.root, contract, digest, head, self.environment)
+                error = self.assertError(result, "revision-invalid")
                 self.assertIn(fragment, error["message"])
         error = self.assertError(self.check(["src/a.rs"], base=MISSING), "revision-invalid")
         self.assertIn("baseCommit", error["message"])
@@ -533,7 +541,8 @@ class WorkingStateTests(CheckerCase):
         outside = self.home / "plain"
         outside.mkdir()
         self.assertError(run_checker(outside, contract, digest, self.base, self.environment), "git-failure")
-        self.assertError(run_checker(self.home / "absent", contract, digest, self.base, self.environment), "repository-invalid")
+        absent = run_checker(self.home / "absent", contract, digest, self.base, self.environment)
+        self.assertError(absent, "repository-invalid")
 
     def test_the_checker_leaves_the_repository_untouched(self):
         self.repo.write("src/a.rs", "changed\n")
@@ -642,7 +651,8 @@ class RawDiffParsingTests(unittest.TestCase):
         by_path = {change.path: change for change in changes}
         self.assertEqual((by_path["scripts/run"].old_mode, by_path["scripts/run"].new_mode), ("100644", "100755"))
         self.assertEqual((by_path["link"].status, by_path["link"].new_mode), ("T", "120000"))
-        self.assertEqual((by_path["vendor/sub"].status, by_path["vendor/sub"].new_mode, by_path["vendor/sub"].new_object), ("A", "160000", two))
+        submodule = by_path["vendor/sub"]
+        self.assertEqual((submodule.status, submodule.new_mode, submodule.new_object), ("A", "160000", two))
         self.assertEqual(by_path["tab\tname\nnewline"].status, "D")
         self.assertEqual(checker.parse_raw_diff(b""), [])
 

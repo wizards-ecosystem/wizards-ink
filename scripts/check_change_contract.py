@@ -186,7 +186,9 @@ def load_contract(path: Path, expected_digest: str) -> tuple[Contract, str]:
     return parse_contract(document), digest
 
 
-def run_git(repository: Path, arguments: list[str], allowed_exit_codes=(0,)) -> tuple[int, bytes]:
+def run_git(
+    repository: Path, arguments: list[str], allowed_exit_codes: tuple[int, ...] = (0,)
+) -> tuple[int, bytes, str]:
     command = [
         "git",
         "--no-optional-locks",
@@ -202,18 +204,18 @@ def run_git(repository: Path, arguments: list[str], allowed_exit_codes=(0,)) -> 
         raise CheckError("git-unavailable", "the git executable was not found on PATH") from None
     except OSError as error:
         raise CheckError("git-unavailable", f"cannot run git: {error}") from None
+    stderr = completed.stderr.decode("utf-8", "replace").strip()
     if completed.returncode not in allowed_exit_codes:
-        stderr = completed.stderr.decode("utf-8", "replace").strip()
         raise CheckError(
             "git-failure",
             f"git {' '.join(arguments)} exited with {completed.returncode}: "
             f"{stderr or 'no error output'}",
         )
-    return completed.returncode, completed.stdout
+    return completed.returncode, completed.stdout, stderr
 
 
 def git_line(repository: Path, arguments: list[str]) -> str:
-    _, output = run_git(repository, arguments)
+    _, output, _ = run_git(repository, arguments)
     return output.decode("utf-8", "surrogateescape").strip()
 
 
@@ -226,16 +228,18 @@ def repository_root(repository: Path) -> Path:
 
 
 def require_commit(root: Path, oid: str, role: str) -> None:
-    code, output = run_git(root, ["cat-file", "-t", oid], allowed_exit_codes=(0, 128))
+    code, output, stderr = run_git(root, ["cat-file", "-t", oid], allowed_exit_codes=(0, 128))
     if code != 0:
-        raise CheckError("revision-invalid", f"{role} {oid} is not an object in this repository")
+        raise CheckError(
+            "revision-invalid", f"{role} {oid} is not an object in this repository: {stderr}"
+        )
     kind = output.decode("ascii", "replace").strip()
     if kind != "commit":
         raise CheckError("revision-invalid", f"{role} {oid} is a {kind}, not a commit")
 
 
 def require_ancestor(root: Path, base: str, head: str) -> None:
-    code, _ = run_git(root, ["merge-base", "--is-ancestor", base, head], allowed_exit_codes=(0, 1))
+    code, _, _ = run_git(root, ["merge-base", "--is-ancestor", base, head], allowed_exit_codes=(0, 1))
     if code != 0:
         raise CheckError("base-not-ancestor", f"base {base} is not an ancestor of head {head}")
 
@@ -312,7 +316,7 @@ def parse_raw_diff(raw: bytes) -> list[Change]:
 
 
 def changes_between(root: Path, base: str, head: str) -> list[Change]:
-    _, output = run_git(
+    _, output, _ = run_git(
         root,
         [
             "diff-tree",
@@ -339,7 +343,7 @@ def verify_checkout(root: Path, head: str, stage: str) -> None:
             "head-mismatch",
             f"checked-out HEAD is {actual}, not the requested candidate {head} ({stage})",
         )
-    _, output = run_git(
+    _, output, _ = run_git(
         root,
         ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=none"],
     )
@@ -468,7 +472,9 @@ def main(argv: list[str] | None = None) -> int:
         description="report whether every path changed from a task's base commit to a "
         "candidate commit is allowed by the task contract; scope only, never correctness"
     )
-    parser.add_argument("--repo", default=".", help="a directory inside the repository work tree")
+    parser.add_argument(
+        "--repo", default=".", help="a directory inside the repository work tree (default: .)"
+    )
     parser.add_argument("--contract", required=True, help="the task contract JSON file")
     parser.add_argument(
         "--expected-contract-sha256",
