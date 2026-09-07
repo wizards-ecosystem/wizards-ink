@@ -451,22 +451,33 @@ pub struct Vm<'a> {
     global_suppressed: Vec<Panic>,
     #[cfg(not(target_family = "wasm"))]
     native: Option<&'a crate::native::NativeProgram>,
+    /// Declared last so it drops last: every other field drops while it is the
+    /// active heap task and defers its remainder into this task's queue.
+    teardown: Teardown,
+}
+
+/// The heap task teardown runs under. Retiring it moves whatever the machine's
+/// own fields deferred onto the orphaned queue, and then it takes synthetic
+/// turns under the scheduler's bound until that queue is empty ([ADR-0140]).
+struct Teardown(TaskContext);
+
+impl Drop for Teardown {
+    fn drop(&mut self) {
+        self.0.finish();
+        while heap::orphaned_deferred_remains() {
+            drain_deferred(DEFERRED_DROP_BUDGET);
+        }
+    }
 }
 
 impl Drop for Vm<'_> {
     fn drop(&mut self) {
         heap::deactivate_frame();
-        heap::deactivate_task();
-        for task in self.tasks.iter_mut().flatten() {
-            if let Some(heap) = &mut task.heap {
-                heap.finish();
-            }
-        }
-        // The scheduler is gone, so teardown takes synthetic turns of its own,
-        // each under the same bound a scheduler turn obeys ([ADR-0140]).
-        while heap::orphaned_deferred_remains() {
-            drain_deferred(DEFERRED_DROP_BUDGET);
-        }
+        // The scheduler is gone. The fields drop after this body: the guest
+        // tasks' heaps hand their queues to the orphaned queue as they finish,
+        // and every value the machine itself still holds defers into the
+        // teardown task, which drops last and takes the synthetic turns.
+        self.teardown.0.activate();
     }
 }
 
@@ -552,6 +563,7 @@ impl<'a> Vm<'a> {
             global_suppressed: Vec::new(),
             #[cfg(not(target_family = "wasm"))]
             native: None,
+            teardown: Teardown(TaskContext::new(false)),
         }
     }
 

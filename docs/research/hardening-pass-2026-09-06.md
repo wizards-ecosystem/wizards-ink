@@ -154,6 +154,17 @@ has tasks, so a machine leaving early cannot pay another program's bill mid-run.
 `unbudgeted_drained`: with no unbudgeted path there is nothing for it to count, and a
 counter that is always zero is a claim maintained by hand.
 
+> **Correction, 2026-09-07:** "no unbudgeted path" was wrong for the values the machine
+> itself holds at teardown. A module-level value dropped after the synthetic turns, with
+> no heap task to defer to, and took the unbudgeted drain the removed counter would have
+> counted; the review of 2026-09-07 (finding F06) caught the gap by reasoning, and
+> reinstating the counter measured 176 values on a 1,200-element constant. The machine now
+> tears down under a heap task of its own, `unbudgeted_drained` is back because the drain
+> it counts still exists for values dropped with no heap task, and the VM cases in
+> `crates/wizc/tests/memory.rs` assert it stays zero. The correction note in
+> [ADR-0140](../decisions/0140-teardown-retires-through-bounded-synthetic-turns.md)
+> states the bound's unit.
+
 `teardown_retires_wide_and_deep_structures_through_bounded_turns` builds a wide forest of
 deep chains with copy-on-write sharing in a task that is orphaned at shutdown, and
 asserts the queue empties, that every retired value belongs to some bounded turn, that no

@@ -59,6 +59,10 @@ pub struct RuntimeCounters {
     pub deferred_drained: u64,
     pub deferred_turns: u64,
     pub max_deferred_batch: u64,
+    /// Values retired with no heap task to defer them to: the one drain the
+    /// per-turn bound does not cover, so the only proof it is not taken on a
+    /// path is this count staying zero there.
+    pub unbudgeted_drained: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -439,6 +443,13 @@ pub(crate) fn record_deferred_drained(values: usize) {
         engine.counters.deferred_turns += 1;
         engine.counters.max_deferred_batch = engine.counters.max_deferred_batch.max(values as u64);
     });
+}
+
+pub(crate) fn record_unbudgeted_drained(values: usize) {
+    if !tracking() {
+        return;
+    }
+    let _ = engine(|engine| engine.counters.unbudgeted_drained += values as u64);
 }
 
 pub(crate) fn counters() -> RuntimeCounters {
@@ -975,6 +986,7 @@ mod tests {
                 deferred_drained: 0,
                 deferred_turns: 0,
                 max_deferred_batch: 0,
+                unbudgeted_drained: 0,
             }
         );
     }
@@ -1122,6 +1134,27 @@ mod tests {
             256,
             "no turn exceeds the bound"
         );
+    }
+
+    /// With no heap task there is no turn to defer to, so the remainder past
+    /// the inline budget takes the one drain nothing budgets, and that drain is
+    /// counted: the count is what every machine path is asserted to leave at
+    /// zero, and here it is the exact number of values past the inline budget.
+    #[test]
+    fn a_value_dropped_with_no_task_active_is_drained_at_once_and_counted() {
+        reset_counters();
+        let children = (0..2048)
+            .map(|_| Value::Tuple(Heap::new(Vec::new())))
+            .collect();
+        drop(Heap::new_with(
+            children,
+            super::super::value::drain_payload::<Vec<Value>>,
+            super::super::value::reset_payload::<Vec<Value>>,
+        ));
+        assert_eq!(counters().deferred, 0);
+        assert_eq!(counters().deferred_enqueued, 0);
+        assert_eq!(counters().unbudgeted_drained, 1024);
+        assert_eq!(counters().live, 0);
     }
 
     #[test]

@@ -1121,7 +1121,8 @@ pub(crate) fn drain_values(mut work: Vec<Value>) {
         return;
     }
     if let Err(mut work) = super::heap::defer_values(work) {
-        drain_values_for(&mut work, usize::MAX);
+        let drained = drain_values_for(&mut work, usize::MAX);
+        super::heap::record_unbudgeted_drained(drained);
     }
 }
 

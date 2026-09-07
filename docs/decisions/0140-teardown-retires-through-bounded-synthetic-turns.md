@@ -36,6 +36,22 @@ synthetic turn does not skip the turns after it.
 The consequence is that every drain in the runtime is bounded, on every path, and no
 counter needs to record an exception.
 
+> **Correction, 2026-09-07:** the paragraph above overstated two things. Values the
+> machine itself holds, a module-level value among them, dropped after the synthetic turns
+> with no heap task to defer to and took the drain no turn budgets; the machine now runs
+> its teardown under a heap task of its own, so they retire through the same turns
+> (`teardown_retires_the_machines_own_values_through_bounded_turns` and
+> `a_panicking_program_retires_its_survivors_through_bounded_turns` in
+> `crates/wizc/tests/memory.rs`). And a counter is needed: the unbudgeted drain still
+> exists for values disposed of with no heap task, which is every value the reference
+> interpreter drops and any value dropped outside a machine, so `unbudgeted_drained` is
+> reinstated to count it, and staying zero across a VM run is how the bound on VM paths is
+> observed rather than asserted. The bound's unit is retired heap nodes per turn: a node's
+> own payload, such as a list's scalar elements, is freed with it in that turn, so the
+> work of one turn is proportional to the payload of at most `DEFERRED_DROP_BUDGET` nodes,
+> and the total time to tear down a heap is proportional to its size. What the record
+> bounds is the work between two turns, not the total.
+
 ## Alternatives refused
 
 - **Keep the unbounded teardown drain.** Refused: it makes the per-turn bound a property
@@ -53,3 +69,11 @@ After VM destruction the deferred queue is empty, `unbudgeted_drained` is zero,
 unchanged, a cleanup failure cannot skip later cleanup, and cancellation or termination
 still retires every value. Deep and wide copy-on-write structures that survive to
 shutdown are the stress case.
+
+> **Correction, 2026-09-07:** the change that accepted this record removed
+> `unbudgeted_drained`, so for one day the acceptance named a counter that did not exist.
+> The counter is reinstated with the meaning above, values retired with no heap task to
+> defer to, and every VM case in `crates/wizc/tests/memory.rs` asserts it is zero after
+> destruction, beside `deferred` at zero and `max_deferred_batch` at or under the bound.
+> Values the machine holds at teardown, and the abnormal exit of a panicking program, are
+> now cases of their own.

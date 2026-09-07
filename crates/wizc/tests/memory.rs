@@ -55,6 +55,7 @@ fn vm_frames_bound_reuse_and_release_every_heap_cell() {
     assert_eq!(counters.pooled, 0, "{counters:?}");
     assert_eq!(counters.allocations, counters.logical_frees);
     assert_eq!(counters.system_allocations, counters.system_frees);
+    assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
 }
 
 #[test]
@@ -73,6 +74,7 @@ fn deep_drops_are_deferred_and_fully_reclaimed() {
     assert_eq!(counters.live, 0, "{counters:?}");
     assert_eq!(counters.allocations, counters.logical_frees);
     assert_eq!(counters.system_allocations, counters.system_frees);
+    assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
 }
 
 #[test]
@@ -88,6 +90,7 @@ fn cancelled_tasks_reclaim_deferred_drops() {
     assert_eq!(counters.live, 0, "{counters:?}");
     assert_eq!(counters.allocations, counters.logical_frees);
     assert_eq!(counters.system_allocations, counters.system_frees);
+    assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
 }
 
 #[test]
@@ -189,6 +192,7 @@ fn an_abandoned_owner_moves_into_its_cleanup() {
     );
     assert_eq!(counters.live, 0, "{counters:?}");
     assert_eq!(counters.allocations, counters.logical_frees, "{counters:?}");
+    assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
 }
 
 /// The one shape the benchmark gate does not exercise.
@@ -204,6 +208,7 @@ fn a_retiring_task_hands_its_drops_to_the_scheduler() {
     assert_eq!(counters.deferred, 0, "{counters:?}");
     assert_eq!(counters.live, 0, "{counters:?}");
     assert_eq!(counters.allocations, counters.logical_frees);
+    assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
 }
 
 /// Teardown has no scheduler turn to charge, so it takes synthetic ones under
@@ -225,4 +230,37 @@ fn teardown_retires_wide_and_deep_structures_through_bounded_turns() {
     assert_eq!(counters.live, 0, "{counters:?}");
     assert_eq!(counters.allocations, counters.logical_frees);
     assert_eq!(counters.system_allocations, counters.system_frees);
+    assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
+}
+
+fn assert_teardown_was_bounded(counters: &wizc::memory::RuntimeCounters) {
+    assert!(counters.deferred_enqueued > 0, "{counters:?}");
+    assert!(counters.max_deferred_batch <= 256, "{counters:?}");
+    assert_eq!(counters.deferred, 0, "{counters:?}");
+    assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
+    assert_eq!(counters.live, 0, "{counters:?}");
+    assert_eq!(counters.allocations, counters.logical_frees);
+    assert_eq!(counters.system_allocations, counters.system_frees);
+}
+
+/// A module-level value the machine itself holds drops after the scheduler is
+/// gone. It has to retire through the same bounded turns as orphaned task
+/// work, never through the one drain no turn budgets ([ADR-0140]).
+#[test]
+fn teardown_retires_the_machines_own_values_through_bounded_turns() {
+    let counters = run_vm(include_str!(
+        "fixtures/embedded/programs/memory/teardown_retires_the_machines_own_values_through_bounded_turns-01.wzi"
+    ));
+    assert_teardown_was_bounded(&counters);
+}
+
+/// The abnormal exit of the same path: the program panics while a deep local
+/// and a module-level value are alive.
+#[test]
+fn a_panicking_program_retires_its_survivors_through_bounded_turns() {
+    let (result, counters) = execute_vm(include_str!(
+        "fixtures/embedded/programs/memory/a_panicking_program_retires_its_survivors_through_bounded_turns-01.wzi"
+    ));
+    assert!(result.is_err(), "the panic must escape");
+    assert_teardown_was_bounded(&counters);
 }
