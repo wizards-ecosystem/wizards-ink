@@ -1,5 +1,12 @@
 # Design: the theory track, Wizzy Core and its theorems
 
+Wizzy Core is the small calculus every surface construct is translated into, and it is
+the definitive answer to what a construct means.
+
+This page lists the theorems stated over that calculus and the evidence class each one
+has today; every claim of a guarantee anywhere in the documentation names one of those
+classes in the sentence that makes it.
+
 Decision: [ADR-0023](../decisions/0023-theory-first.md), identity superseded by
 [ADR-0125](../decisions/0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md),
 sequencing amended by [ADR-0042](../decisions/0042-theory-sequencing.md), and its
@@ -119,7 +126,7 @@ Iris/Coq remains the fallback if concurrent separation logic is needed for T5. T
 choice does not upgrade any current result: T1–T7 remain `specified`, not `argued` or
 `mechanized`.
 
-## Serving the non-AI engineer
+## No part of this requires an AI
 
 The calculus is the definitive answer to “what does this construct mean?” The same
 compiler queries serve refactoring tools, editors, and `wzi check`; no part of the

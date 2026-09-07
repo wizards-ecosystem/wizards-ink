@@ -1,7 +1,10 @@
 # Design: Tooling, the `wzi` CLI
 
-One binary, batteries included. Tooling is a language feature: the formatter, test
-runner, and doc generator ship with v0.1, not "eventually".
+`wzi` is the one toolchain binary: the formatter, test runner, documentation generator,
+and query servers ship with the compiler and read its model directly.
+
+They are part of the language rather than separate projects. This page records what each
+command does, the rules every tool follows, and how the toolchain will be distributed.
 
 ## v0.1 commands
 

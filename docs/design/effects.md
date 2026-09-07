@@ -1,5 +1,13 @@
 # Design: Effects, Always Visible and Machine-Maintained ("Dial 3")
 
+An effect is a kind of authority a function may exercise, such as `io` or `fs.read`, and
+every signature shows its effects in a `uses` clause the compiler infers and checks.
+
+"Dial 3" names that setting on a dial of how visible effects could be: invisible and
+fully inferred, declared only at public boundaries, or always visible and maintained by
+the machine. Wizzy chose the third, and `wzi fix` writes the clauses. This page gives the
+rationale; the normative rules are in the specification.
+
 Decision: [ADR-0008](../decisions/0008-effects-dial-3.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the adversarial
 research pass ([research/effects.md](../research/effects.md)), and reconciled by
@@ -69,7 +77,7 @@ implies it, so displaying it would double diff churn and re-introduce function c
 It is tracked in the full summary. ADR-0078 resolves the old `@nosuspend` conflict:
 non-suspension is inferred and checked at a consuming context, never asserted in source.
 
-Wizzy's rule, the strongest honest setting:
+Wizzy's rule:
 
 1. **Every authority-exercising function's signature shows its true authority
    projection** in a `uses` clause. A bare signature proves authority freedom, not
@@ -92,11 +100,10 @@ fn save(r: Report) -> Result<(), fs.Error>
 fn main() uses io, fs.write, net { ... }          // complete authority projection
 ```
 
-Why this beats the alternatives: fully-inferred/invisible effects mean a dependency
-update can silently start exfiltrating data (the type system knew; no human saw);
-declare-only-at-public-boundaries hides effect creep inside modules. Dial 3 costs a
-little signature length and buys total honesty, and the *machine* pays the bookkeeping,
-which is Wizzy's core thesis operating as designed.
+Why this beats the alternatives: with fully inferred, invisible effects, a dependency
+update can silently start exfiltrating data (the type system knew; no human saw), and
+declaring effects only at public boundaries hides effect creep inside modules. Dial 3
+costs a little signature length, and the compiler pays the bookkeeping.
 
 ## Effect namespacing and extensibility
 

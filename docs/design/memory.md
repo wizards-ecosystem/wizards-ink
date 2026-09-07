@@ -1,5 +1,13 @@
 # Design: Memory Management
 
+Wizzy reclaims memory with reference counts the compiler inserts and mostly removes
+again: there is no tracing collector, no cycle collector, and no lifetime syntax.
+
+The same count answers whether a value is uniquely held, which is what lets a
+copy-on-write value be updated in place. This page records the decision, the research
+behind it, the engine as specified, and the native benchmark gate that holds the
+implementation.
+
 Decision: [ADR-0010](../decisions/0010-memory-optimized-rc.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md),
 [ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md), and
@@ -26,17 +34,17 @@ mutation. The same refcount answers copy-on-write's "am I unique?" question, so 
 mechanism serves reclamation, COW, in-place optimization, and deterministic destruction.
 Programmers never write a lifetime, ownership, or memory annotation.
 
-## Why this fits Wizzy (and its users)
+## Why reference counting
 
 - **One mechanism, four jobs.** Freeing memory, COW uniqueness checks, reuse/in-place
   mutation, and deterministic cleanup all read the same counter. A tracing GC would need
   refcounts rebuilt anyway just for COW.
-- **Deterministic last-use frees**: what the C/systems crowd actually values
-  (predictability), without manual management.
-- **Zero annotations**: what the Rust-fatigued crowd asks for (the 2025 State of Rust
-  survey has 41.6% of *current users* worried about complexity). Lobster demonstrates the
-  posture: Rust-grade lifetime analysis used as an invisible optimizer (~95% of RC ops
-  elided), never as a gatekeeper.
+- **Deterministic last-use frees**: a value is released at its last use, which gives the
+  predictability of manual management without the management.
+- **Zero annotations**: the 2025 State of Rust survey has 41.6% of *current users*
+  worried about complexity, and Lobster demonstrates the alternative posture: Rust-grade
+  lifetime analysis used as an invisible optimizer (~95% of RC ops elided), never as a
+  gatekeeper.
 - **No pauses, no safepoints, no write barriers** to complicate the green-thread
   scheduler; Lean 4's two-mode (non-atomic/atomic) split is production evidence.
 - **WebAssembly-friendly**: RC is plain loads/stores in linear memory, with no shadow stack,

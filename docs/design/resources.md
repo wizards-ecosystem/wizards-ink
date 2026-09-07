@@ -1,5 +1,13 @@
 # Design: Resource Types vs. Uniqueness Inference
 
+A `resource` is a type whose values have exactly one owner, such as a file handle or a
+transaction: passing one moves it, and every exit runs its cleanup once.
+
+Using a resource after the move is a compile error. Separately, the compiler proves
+ordinary values unique so it can update them in place. This page draws the line between
+the two: the first is a contract that can reject a program, and the second is an
+optimization that never can.
+
 Decision: [ADR-0015 §resources](../decisions/0015-object-model.md), refined by
 [ADR-0025](../decisions/0025-resource-cleanup.md) and structurally completed by
 [ADR-0082](../decisions/0082-linearity-is-structural.md). Structural aggregates, `Copy`,

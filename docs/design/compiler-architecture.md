@@ -1,5 +1,13 @@
 # Design: Compiler Architecture, IRs, Backends, and the Queryable Compiler
 
+The compiler is one library built as a database of memoized queries, so the command line,
+an editor, and an agent all ask the same engine the same questions.
+
+Source becomes a lossless tree, then a typed IR that keeps types, effects, ownership, and
+concurrency facts, then a register program that the bytecode VM, the native tier, and the
+portable image consume. This page names what each level must preserve and what each pass
+may change.
+
 Decision: [ADR-0011](../decisions/0011-interpreter-before-vm.md),
 [ADR-0001](../decisions/0001-rust-stage0.md),
 [ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md), and

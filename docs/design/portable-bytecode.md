@@ -1,5 +1,12 @@
 # Portable bytecode and runtime
 
+`wzi build` compiles a program in a closed scalar subset of Wizzy to a versioned image,
+and `wizrun`, a detached runtime that does not link the compiler, executes it.
+
+This page is the exact contract: the file layout, the instructions, the validation an
+image must pass before any platform operation runs, the source boundary, and the
+runtime's limits.
+
 Decision: [ADR-0114](../decisions/0114-portable-bytecode-is-a-closed-runtime-contract.md).
 
 `wzi build` is the compiler boundary and `wizrun` is the detached host adapter:

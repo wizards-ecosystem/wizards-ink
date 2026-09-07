@@ -25,8 +25,8 @@ programmer writes almost none of that down.
 > Humans should not have to prove mundane things the compiler can infer, and machines
 > should not be trusted with things the compiler can prove.
 
-This asymmetry is the product: the programmer sees a small program while the compiler sees
-a richer, machine-checkable model. Query answers such as "what can legally appear here?"
+That asymmetry is the design: the programmer sees a small program while the compiler sees
+a richer, mechanically checkable model. Query answers such as "what can legally appear here?"
 and "what authority can this function exercise?" serve human tools and generated edits
 without making AI a dependency. Generated and human edits face the same contracts; passing
 those contracts is not proof that either edit is correct.

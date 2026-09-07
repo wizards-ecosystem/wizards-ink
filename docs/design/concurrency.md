@@ -1,5 +1,14 @@
 # Design: Concurrency, Colorless and Structured
 
+Wizzy runs concurrent work on green tasks, lightweight threads its own runtime schedules,
+and no function is marked for them: there is no `async` keyword, and any function may
+suspend.
+
+A task is started with `spawn` inside a `scope`, and the scope does not finish until
+every task it started has finished, failed, or been cancelled. This page records why the
+design is shaped that way, how preemption, failure, and cancellation work, and which
+parts are built.
+
 Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
 ([research/runtime.md](../research/runtime.md)) and by
@@ -78,16 +87,18 @@ fn dashboard(id: Int) -> Page uses net {
 - Detaching (rare, explicit) is a stdlib call that requires a capability; an escaped
   background task is an authority, not a default.
 
-### Failure and cancellation semantics (Trio's, made exact)
+### Failure and cancellation semantics
+
+The rules follow Trio's structured-concurrency model, stated exactly:
 
 - **First unhandled child failure** cancels all siblings, the scope waits for *every*
   child to finish, then re-raises that first failure. Later failures can arise only from
   shielded cleanup and are attached as suppressed reasons in cleanup order. `Cancelled`
   results of siblings are swallowed by the scope that cancelled them.
 - **Cancellation is level-triggered**, delivered at every suspension point *and* every
-  fuel check, so even an authority-free spinning loop is cancellable (the trap Swift and Kotlin
-  cannot escape). Once a scope is cancelled, every subsequent checkpoint re-delivers
-  until it exits. User code may observe cancellation (for cleanup) but cannot discard
+  fuel check, so even an authority-free spinning loop is cancellable, which cancellation
+  checked only at suspension points cannot reach. Once a scope is cancelled, every
+  subsequent checkpoint re-delivers until it exits. User code may observe cancellation (for cleanup) but cannot discard
   it: it propagates on scope exit unless the cancelling scope is the one exiting.
 - **Cleanup is shielded**: on cancellation, structural resource cleanup runs in
   deterministic reverse order inside a cancellation-shielded region with ordinary fuel.
@@ -160,7 +171,7 @@ boundaries. This keeps the reference-counted language heap acyclic; it is a memo
 not a static deadlock claim. The all-blocked runtime detector remains the liveness
 backstop.
 
-## Shared state, when you really mean it
+## Shared state: actors, then an expert module
 
 Ordinary concurrency is structured tasks, values, moved resources, and actors
 ([ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)).

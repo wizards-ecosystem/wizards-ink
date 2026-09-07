@@ -1,5 +1,14 @@
 # Design: Authority, the Layered Capability Model
 
+Authority is what code is permitted to access or cause: the filesystem, the network, the
+clock, another process.
+
+Wizzy's design gives that question four layers, each answering one part of it: the
+compiler derives what code can do, a running program controls what its parts may do by
+handing them capability values, the launch command controls what the whole program may
+do, and package metadata is computed from all of it rather than written. The first and
+third layers are built; the second and fourth are designed and not built.
+
 Decision: [ADR-0009](../decisions/0009-layered-authority.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
 ([research/authority.md](../research/authority.md)), and reconciled by
@@ -16,9 +25,9 @@ not yet complete.
 
 The original draft brief had four overlapping security mechanisms (effect labels,
 capability values, in-language `allow`/`deny` blocks, hand-written package manifests)
-with undefined relationships. Wizzy replaces that with **one job per layer**, drawing on
-object-capability research (E, Pony, Austral) and Scala's Caprese capture-checking
-("effects as capabilities"), distilled to something small:
+with undefined relationships. The design replaces them with one job per layer, drawing on
+object-capability research (E, Pony, Austral) and Scala's Caprese capture checking, which
+treats effects as capabilities:
 
 ```text
 compile time   SUMMARIES    what code CAN do          (derived by the compiler)
@@ -74,9 +83,9 @@ fn main(caps: Caps) uses io, fs.read, net {
   the "two-stdlibs" ambient-authority hole the research pass found; CHERI's
   hybrid-mode lesson: convenient and strict code may coexist iff the boundary is visible
   in the type system.)
-- This is the object-capability discipline: **no ambient authority (or ambient-as-
-  declared-effect), attenuation by construction**. It is what makes third-party
-  packages, plugins, and AI-written code safely runnable.
+- This is the object-capability discipline: no ambient authority (or ambient as a
+  declared effect), and attenuation by construction. It is what would let a third-party
+  package, a plugin, or generated code run with only the authority it was handed.
 - Capabilities have **`Copy` by default**, because unforgeability rather than linearity is
   the security property. A capability is `resource`-typed
   ([resources.md](resources.md)) only when authority is fused with protocol state or
@@ -159,11 +168,11 @@ no observed attenuation for a manifest to record. The derivation rule
   (`caps.net.host("api.example.com")`) and labeled as observed attenuations. Since
   effects are capability capture sets at the core ([ADR-0023](../decisions/0023-theory-first.md),
   [effects.md](effects.md)), capture tracking can graduate scopes to soundness-backed
-  claims: the future manifest-soundness theorem in [formal.md](formal.md). Until then,
-  honesty beats theater.
+  claims: the future manifest-soundness theorem in [formal.md](formal.md). Until then a
+  scope is reported as best-effort, never as sound.
 - **Escape hatches are top-of-lattice**: anything reaching `unsafe.ffi`, `proc.spawn`,
   or dynamic code loading reports as **⊤ full-authority-equivalent**, never as a peer of
-  `fs.read` (the exact hole the NDSS Deno study found), and silencing it in the diff
+  `fs.read`, which is the hole the NDSS Deno study found, and silencing it in the diff
   requires an explicit audit entry.
 
 Scopes and the install-time diff below are not built: they need a package system, which
@@ -184,13 +193,13 @@ First install shows the full manifest once; upgrades show only deltas; acknowled
 are recorded in the lockfile; CI fails on unacknowledged deltas. A dependency update
 that gains authority is visible before any code runs.
 
-## Why this is the whole design
+## How the four layers compose
 
-Each layer answers one question, and composes with the next: the compiler derives what a
-program can do (effects) → the program controls what its parts may do (values) → the user
-controls what the whole program may do (flags) → the ecosystem sees all of it (manifests).
-No mechanism duplicates another; deleting any one reopens a hole. Foreign code is not an
-escape hatch from the design:
+Each layer answers one question and feeds the next: the compiler derives what a program
+can do (effects), the program controls what its parts may do (capability values), the
+user controls what the whole program may do (launch flags), and the ecosystem sees all of
+it (manifests). No mechanism duplicates another, and deleting any one reopens a hole.
+Foreign code is not an escape hatch from the design:
 [ADR-0128](../decisions/0128-there-are-two-foreign-boundaries.md) gives Wizzy exactly two
 foreign boundaries, a capability-enforced Wasm component and a generated, contract-checked
 native C-ABI binding, and every foreign reach carries one of four evidence classes
