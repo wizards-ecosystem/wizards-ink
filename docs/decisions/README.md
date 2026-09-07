@@ -150,6 +150,7 @@ decision instead.
 | [0137](0137-call-depth-is-a-declared-execution-budget.md) | One declared per-task guest-call budget, typed resource-limit outcome and native continuation contract |
 | [0138](0138-line-separators-and-fillers-are-hidden-characters.md) | Six more code points that render as a line break or as nothing join ADR-0124's refused set |
 | [0139](0139-secrets-are-minted-under-their-own-effect.md) | `std.secrets` mints under its own effect with a redacted, fixed-time-compared `Secret` holder, and `std.crypto` stays ordinary Wizzy proven by vectors |
+| [0140](0140-teardown-retires-through-bounded-synthetic-turns.md) | Final VM teardown retires the deferred queue through bounded synthetic turns instead of one unbudgeted drain |
 
 ## Researched and not taken
 

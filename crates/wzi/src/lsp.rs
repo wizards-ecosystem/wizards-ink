@@ -1461,23 +1461,32 @@ impl Cancellations {
         let Ok(parts) = message_parts(message.clone()) else {
             return;
         };
-        let mut state = self.state.lock().expect("cancellation state");
-        if parts.method == "$/cancelRequest" {
-            let Some(key) = parts.params.get("id").map(Value::to_string) else {
-                return;
-            };
-            match &state.in_flight {
-                Some((current, handle)) if *current == key => {
-                    handle.cancel();
-                }
-                _ => {
-                    if let Some(cancelled) = state.queued.get_mut(&key) {
-                        *cancelled = true;
+        let cancel = {
+            let mut state = self.state.lock().expect("cancellation state");
+            if parts.method == "$/cancelRequest" {
+                let Some(key) = parts.params.get("id").map(Value::to_string) else {
+                    return;
+                };
+                match &state.in_flight {
+                    Some((current, handle)) if *current == key => Some(handle.clone()),
+                    _ => {
+                        if let Some(cancelled) = state.queued.get_mut(&key) {
+                            *cancelled = true;
+                        }
+                        None
                     }
                 }
+            } else {
+                if let Some(id) = parts.id {
+                    state.queued.insert(id.to_string(), false);
+                }
+                None
             }
-        } else if let Some(id) = parts.id {
-            state.queued.insert(id.to_string(), false);
+        };
+        // A handle names one compiler operation, so a cancellation that loses
+        // the race with retirement reaches a finished operation, never the next.
+        if let Some(handle) = cancel {
+            handle.cancel();
         }
     }
 
@@ -2783,6 +2792,28 @@ mod tests {
         assert_eq!(later.poll(), Ok(()));
         cancellations.observe(&cancel(8));
         assert_eq!(later.poll(), Err(CompilerError::Cancelled));
+    }
+
+    #[test]
+    fn a_cancellation_racing_retirement_never_reaches_the_next_request() {
+        let cancellations = std::sync::Arc::new(Cancellations::default());
+        for round in 0..256 {
+            let first = CompilerRequest::new(CompilerProfile::default());
+            let in_flight = cancellations.begin(&json!(round), first.cancel_handle());
+            let racing = {
+                let cancellations = std::sync::Arc::clone(&cancellations);
+                std::thread::spawn(move || {
+                    cancellations.observe(&cancel_with(json!(round)));
+                })
+            };
+            drop(in_flight);
+
+            let next = CompilerRequest::new(CompilerProfile::default());
+            let _in_flight = cancellations.begin(&json!(round + 1), next.cancel_handle());
+            racing.join().expect("the reader thread");
+
+            assert_eq!(next.poll(), Ok(()));
+        }
     }
 
     fn cancel_with(id: Value) -> Value {

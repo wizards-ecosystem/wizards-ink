@@ -24,6 +24,10 @@ impl<T> InputSlots<T> {
         }
     }
 
+    pub(super) fn has_spare(&self) -> bool {
+        self.spare.is_some()
+    }
+
     fn publish(&mut self, next: T) {
         self.spare = Some(std::mem::replace(&mut self.active, next));
     }

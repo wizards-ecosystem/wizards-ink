@@ -1,6 +1,6 @@
 ---
 name: wizzy-language
-description: "Use whenever a task creates, edits, reviews, explains, debugs, or migrates Wizzy source (`.wzi`) or a Wizzy project (`wzi.toml`). Also use for Wizzy diagnostics, typed holes, effects, capabilities, formatting, tests, compiler queries, MCP, or LSP setup, even when the request only says to add a function or fix an error. Do not use for unrelated Rust work on the compiler implementation unless the task also requires reasoning about Wizzy language behavior."
+description: "Use whenever a task creates, edits, reviews, explains, debugs, or migrates Wizzy source (`.wzi`) or a Wizzy project. Also use for Wizzy diagnostics, typed holes, effects, capabilities, formatting, tests, compiler queries, MCP, or LSP setup, even when the request only says to add a function or fix an error. Do not use for unrelated Rust work on the compiler implementation unless the task also requires reasoning about Wizzy language behavior."
 metadata:
   short-description: Develop Wizzy with compiler-owned facts
   canonical-site: https://wizzylang.org
@@ -12,8 +12,7 @@ metadata:
 
 ## Core principles
 
-1. **Resolve the language version before coding.** Run `wzi --version`. Inspect
-   `wzi.toml` for a toolchain or language-level pin when those fields exist. Compare the
+1. **Resolve the language version before coding.** Run `wzi --version` and compare the
    result with `references/metadata.json`.
 2. **Use compiler-owned facts.** Wizzy is new; training data is not authoritative for its
    syntax or semantics. Diagnostics, advertised query schemas, accepted design decisions,

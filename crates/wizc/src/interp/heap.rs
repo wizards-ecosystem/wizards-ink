@@ -59,8 +59,6 @@ pub struct RuntimeCounters {
     pub deferred_drained: u64,
     pub deferred_turns: u64,
     pub max_deferred_batch: u64,
-    /// Values retired outside a scheduler turn. Only teardown reaches this.
-    pub unbudgeted_drained: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -147,7 +145,8 @@ struct Engine {
     next_task: u64,
     tasks: HashMap<u64, DeferredQueue>,
     /// Drops left by a retired green thread. They keep the scheduler's per-turn
-    /// budget ([ADR-0018]); only teardown drains them whole.
+    /// budget ([ADR-0018]); teardown retires them through synthetic turns under
+    /// the same bound ([ADR-0140]).
     orphaned: DeferredQueue,
     live: u64,
     counters: RuntimeCounters,
@@ -418,39 +417,27 @@ pub(crate) fn return_deferred_chunk(values: Vec<Value>, orphaned: bool) {
     assert!(returned, "deferred work belongs to an active heap task");
 }
 
-/// Teardown only: no turn remains to pay a budget.
+/// Whether a synthetic teardown turn has orphaned work to retire (ADR-0140).
 ///
 /// The queue is shared by every VM on this thread, so a machine that leaves
-/// while another still has tasks is not the last turn and drains nothing.
-pub(crate) fn drain_orphaned_deferred() {
-    let measured = tracking();
-    let chunks = engine(|engine| {
-        if !engine.tasks.is_empty() || engine.active_task.is_some() {
-            return Vec::new();
-        }
-        let queue = std::mem::take(&mut engine.orphaned);
-        if measured {
-            engine.counters.deferred -= queue.len as u64;
-        }
-        queue.chunks
+/// while another still has tasks is not the last turn and retires nothing.
+pub(crate) fn orphaned_deferred_remains() -> bool {
+    engine(|engine| {
+        engine.tasks.is_empty()
+            && engine.active_task.is_none()
+            && !engine.orphaned.chunks.is_empty()
     })
-    .unwrap_or_default();
-    super::value::drain_deferred_chunks(chunks);
+    .unwrap_or(false)
 }
 
-pub(crate) fn record_deferred_drained(values: usize, scheduler_turn: bool) {
+pub(crate) fn record_deferred_drained(values: usize) {
     if !tracking() {
         return;
     }
     let _ = engine(|engine| {
         engine.counters.deferred_drained += values as u64;
-        if scheduler_turn {
-            engine.counters.deferred_turns += 1;
-            engine.counters.max_deferred_batch =
-                engine.counters.max_deferred_batch.max(values as u64);
-        } else {
-            engine.counters.unbudgeted_drained += values as u64;
-        }
+        engine.counters.deferred_turns += 1;
+        engine.counters.max_deferred_batch = engine.counters.max_deferred_batch.max(values as u64);
     });
 }
 
@@ -988,7 +975,6 @@ mod tests {
                 deferred_drained: 0,
                 deferred_turns: 0,
                 max_deferred_batch: 0,
-                unbudgeted_drained: 0,
             }
         );
     }
@@ -1085,7 +1071,7 @@ mod tests {
 
         let mut still_running = TaskContext::new(false);
         leaving.finish();
-        drain_orphaned_deferred();
+        assert!(!orphaned_deferred_remains());
         assert_eq!(
             counters().deferred,
             1024,
@@ -1093,9 +1079,12 @@ mod tests {
         );
 
         still_running.finish();
-        drain_orphaned_deferred();
+        while orphaned_deferred_remains() {
+            super::super::value::drain_deferred(256);
+        }
         assert_eq!(counters().deferred, 0);
-        assert_eq!(counters().unbudgeted_drained, 1024);
+        assert_eq!(counters().deferred_drained, 1024);
+        assert_eq!(counters().max_deferred_batch, 256);
     }
 
     #[test]
@@ -1120,9 +1109,19 @@ mod tests {
         assert_eq!(counters().deferred, 768);
         assert_eq!(counters().max_deferred_batch, 256);
 
-        drain_orphaned_deferred();
+        let mut turns = counters().deferred_turns;
+        while orphaned_deferred_remains() {
+            super::super::value::drain_deferred(256);
+            turns += 1;
+            assert_eq!(counters().deferred_turns, turns);
+        }
         assert_eq!(counters().deferred, 0);
         assert_eq!(counters().deferred_drained, 1024);
+        assert_eq!(
+            counters().max_deferred_batch,
+            256,
+            "no turn exceeds the bound"
+        );
     }
 
     #[test]

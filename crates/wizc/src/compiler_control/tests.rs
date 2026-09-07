@@ -399,3 +399,116 @@ fn typed_control_errors_render_distinctly_without_source_diagnostics() {
     assert_eq!(CompilerError::Invalidated.code(), "compiler-invalidated");
     assert_ne!(CompilerError::AllocationFailed, CompilerError::Invalidated);
 }
+
+#[test]
+fn dropping_a_registration_waits_for_an_inflight_signal() {
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let control = control(CompilerLimits::default());
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let registration = {
+        let order = Arc::clone(&order);
+        let entered = Arc::clone(&entered);
+        let release = Arc::clone(&release);
+        control
+            .register_signal(move || {
+                entered.wait();
+                release.wait();
+                order.lock().unwrap().push("callback returned");
+            })
+            .unwrap()
+    };
+    let handle = control.cancel_handle();
+    let firing = std::thread::spawn(move || assert!(handle.cancel()));
+    entered.wait();
+    let retiring = {
+        let order = Arc::clone(&order);
+        std::thread::spawn(move || {
+            drop(registration);
+            order.lock().unwrap().push("registration retired");
+        })
+    };
+    release.wait();
+    retiring.join().unwrap();
+    firing.join().unwrap();
+
+    assert_eq!(
+        *order.lock().unwrap(),
+        ["callback returned", "registration retired"]
+    );
+}
+
+#[test]
+fn a_retired_signal_cannot_reach_the_next_operation() {
+    for _ in 0..64 {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let first = control(CompilerLimits::default());
+        let handle = first.cancel_handle();
+        let registration = {
+            let observed = Arc::clone(&observed);
+            first
+                .register_signal(move || observed.lock().unwrap().push("first"))
+                .unwrap()
+        };
+        let start = Arc::new(Barrier::new(2));
+        let racing = {
+            let start = Arc::clone(&start);
+            std::thread::spawn(move || {
+                start.wait();
+                handle.cancel()
+            })
+        };
+        start.wait();
+        drop(registration);
+        racing.join().unwrap();
+
+        let second = control(CompilerLimits::default());
+        let observed_second = Arc::clone(&observed);
+        let _registration = second
+            .register_signal(move || observed_second.lock().unwrap().push("second"))
+            .unwrap();
+        assert!(second.cancel_handle().cancel());
+
+        let observed = observed.lock().unwrap();
+        assert_eq!(observed.last(), Some(&"second"));
+        assert_eq!(observed.iter().filter(|name| **name == "second").count(), 1);
+    }
+}
+
+#[test]
+fn cancellation_callback_may_observe_stop_reason_without_deadlock() {
+    let control = control(CompilerLimits::default());
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let registration = {
+        let observed = Arc::clone(&observed);
+        let control = control.clone();
+        control
+            .clone()
+            .register_signal(move || {
+                observed.lock().unwrap().push(control.stop_reason());
+                assert!(control.poll().is_err());
+                assert!(!control.cancel_handle().cancel());
+            })
+            .unwrap()
+    };
+    assert!(control.cancel_handle().cancel());
+    drop(registration);
+
+    assert_eq!(*observed.lock().unwrap(), [Some(CompilerError::Cancelled)]);
+}
+
+#[test]
+fn a_panicking_callback_still_retires_its_registration() {
+    let control = control(CompilerLimits::default());
+    let registration = control.register_signal(|| panic!("callback")).unwrap();
+    let handle = control.cancel_handle();
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let firing = std::thread::spawn(move || handle.cancel());
+    assert!(firing.join().is_err());
+    std::panic::set_hook(previous);
+
+    drop(registration);
+    assert_eq!(control.stop_reason(), Some(CompilerError::Cancelled));
+    assert!(control.register_signal(|| {}).is_err());
+}

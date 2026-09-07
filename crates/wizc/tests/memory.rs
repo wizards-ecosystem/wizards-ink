@@ -199,10 +199,30 @@ fn a_retiring_task_hands_its_drops_to_the_scheduler() {
     ));
     assert!(counters.deferred_enqueued > 0, "{counters:?}");
     assert!(counters.deferred_turns > 0, "{counters:?}");
-    // Drained a budget per turn while the sibling runs; the remainder is paid at teardown.
+    // Every turn keeps the bound, including the synthetic ones teardown takes.
     assert!(counters.max_deferred_batch <= 256, "{counters:?}");
-    assert!(counters.unbudgeted_drained > 0, "{counters:?}");
     assert_eq!(counters.deferred, 0, "{counters:?}");
     assert_eq!(counters.live, 0, "{counters:?}");
     assert_eq!(counters.allocations, counters.logical_frees);
+}
+
+/// Teardown has no scheduler turn to charge, so it takes synthetic ones under
+/// the same bound ([ADR-0140]). Deep chains and copy-on-write sharing that
+/// survive to shutdown are the case that used to be paid in one step.
+#[test]
+fn teardown_retires_wide_and_deep_structures_through_bounded_turns() {
+    let counters = run_vm(include_str!(
+        "fixtures/embedded/programs/memory/teardown_retires_wide_and_deep_structures_through_bounded_turns-01.wzi"
+    ));
+    assert!(counters.deferred_enqueued > 0, "{counters:?}");
+    assert!(counters.cow_clones > 0, "{counters:?}");
+    assert!(
+        counters.deferred_turns > counters.deferred_enqueued / 256,
+        "every retired value belongs to some bounded turn: {counters:?}"
+    );
+    assert!(counters.max_deferred_batch <= 256, "{counters:?}");
+    assert_eq!(counters.deferred, 0, "{counters:?}");
+    assert_eq!(counters.live, 0, "{counters:?}");
+    assert_eq!(counters.allocations, counters.logical_frees);
+    assert_eq!(counters.system_allocations, counters.system_frees);
 }

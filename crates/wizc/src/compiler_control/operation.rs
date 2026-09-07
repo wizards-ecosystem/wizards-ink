@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 
 use super::{ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage};
 #[cfg(test)]
@@ -27,7 +27,13 @@ enum Progress {
 }
 
 struct Signal {
-    callback: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    state: Mutex<SignalState>,
+    quiet: Condvar,
+}
+
+struct SignalState {
+    callback: Option<Arc<dyn Fn() + Send + Sync>>,
+    firing: bool,
 }
 
 #[derive(Clone)]
@@ -216,7 +222,8 @@ impl CompilerControl {
         Ok(())
     }
 
-    /// The signal must not drop or reenter its own registration.
+    /// The callback runs with no compiler lock held; it must not drop its own
+    /// registration, which is the one wait it would be waiting on itself.
     pub(crate) fn register_signal(
         &self,
         callback: impl Fn() + Send + Sync + 'static,
@@ -231,7 +238,11 @@ impl CompilerControl {
             return Err(CompilerError::Invalidated);
         }
         let signal = Arc::new(Signal {
-            callback: Mutex::new(Some(Box::new(callback))),
+            state: Mutex::new(SignalState {
+                callback: Some(Arc::new(callback)),
+                firing: false,
+            }),
+            quiet: Condvar::new(),
         });
         state.signal = Arc::downgrade(&signal);
         Ok(StopRegistration {
@@ -285,15 +296,52 @@ impl CancellationHandle {
 
 impl Signal {
     fn fire(&self) {
-        if let Some(callback) = &*self.callback.lock().unwrap() {
-            callback();
-        }
+        let callback = {
+            let mut state = self.state.lock().unwrap();
+            let Some(callback) = state.callback.clone() else {
+                return;
+            };
+            state.firing = true;
+            callback
+        };
+        let _quiet = Quiet(self);
+        callback();
+    }
+}
+
+/// A callback that panics still has to leave the signal quiet, or the
+/// registration waiting on it would wait forever.
+struct Quiet<'a>(&'a Signal);
+
+impl Drop for Quiet<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .0
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.firing = false;
+        drop(state);
+        self.0.quiet.notify_all();
     }
 }
 
 impl Drop for StopRegistration {
     fn drop(&mut self) {
-        self.signal.callback.lock().unwrap().take();
+        let mut state = self
+            .signal
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.callback = None;
+        while state.firing {
+            state = self
+                .signal
+                .quiet
+                .wait(state)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        drop(state);
         if let Some(operation) = self.operation.upgrade() {
             let mut state = operation.state.lock().unwrap();
             if state.signal.ptr_eq(&Arc::downgrade(&self.signal)) {

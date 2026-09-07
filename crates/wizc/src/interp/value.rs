@@ -1176,15 +1176,8 @@ pub(crate) fn drain_deferred(budget: usize) {
         return;
     };
     let drained = drain_values_for(&mut work, budget);
-    super::heap::record_deferred_drained(drained, true);
+    super::heap::record_deferred_drained(drained);
     super::heap::return_deferred_chunk(work, orphaned);
-}
-
-pub(crate) fn drain_deferred_chunks(chunks: Vec<Vec<Value>>) {
-    for mut work in chunks {
-        let drained = drain_values_for(&mut work, usize::MAX);
-        super::heap::record_deferred_drained(drained, false);
-    }
 }
 
 impl HeapPayload for Value {

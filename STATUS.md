@@ -13,7 +13,7 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 | Program milestone | M0 (law reconciliation) held on 2026-09-06 ([declaration](docs/research/milestone-declarations-2026-09-06.md)); M1 (Foundation repair) in progress; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
 | Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root; nothing narrows it below the entry and no standard-library operation takes one, so authority below the entry is still ambient | [ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) |
 | Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal that runs on both backends, not a compiler that builds the compiler | [readiness record](docs/research/self-hosting-readiness-2026-09-01.md) |
-| Packages | Not built: no resolver, lockfile, registry, or build plugins; `wzi.toml` is parsed by nothing | [ROADMAP.md](ROADMAP.md#m2-authority-package-and-interop-vertical-slice) |
+| Packages | Not built: no resolver, lockfile, registry, or build plugins, and no manifest; `wzi new` writes none because nothing would read one | [ROADMAP.md](ROADMAP.md#m2-authority-package-and-interop-vertical-slice) |
 | WebAssembly and native | Neither foreign boundary exists; CI compiles `wizc` for `wasm32` as a target only, and the native C-ABI boundary is accepted but unbuilt | [ADR-0128](docs/decisions/0128-there-are-two-foreign-boundaries.md) |
 | Multicore | One host thread; the scheduler is single-threaded and schedule-deterministic, which is a property of this scheduler, not a language guarantee | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
 | Graph domains | Accepted and unbuilt; the ordinary heap stays acyclic and there is no cycle collector | [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md) |
@@ -34,11 +34,11 @@ than a maturity claim ([tooling](docs/design/tooling.md)).
 | Independent semantic checks | Mathematical integer expectations, bounded Core call/control and ownership-pass references; structural bytecode checks surround ownership optimization | [Selected conformance and sensitivity evidence](docs/research/semantic-oracles-2026-09-05.md); wider Core and semantic-preservation gates remain open |
 | Effects | Rank-1 inference across the call graph; `uses` checked both ways | Effect rows in stored function types are M1 work |
 | Authority | Compiler-computed report; whole-program `--allow` and `--deny-all` narrowing at launch, for `run`, `test` and `repl`; the root `Caps` it authorizes handed to `fn main(caps: Caps)` | Attenuation, scoped grants, capability-taking primitives, and package approval are M2 work |
-| Resources | Structural linearity, one unwind, derived reverse-order cleanup | No standard-library resource handles; some data positions stay forbidden |
+| Resources | Structural linearity, one unwind, derived reverse-order cleanup; every deferred-drop drain keeps the per-turn bound, teardown included, through synthetic teardown turns | No standard-library resource handles; some data positions stay forbidden |
 | Concurrency | Green tasks, scopes, channels, cancellation, deterministic simulation | One host thread; no shared mutable state; VM only |
 | Collections | Insertion-ordered maps and sets over one tombstoned representation | Maps never reach the native tier by design |
 | Tooling | Every command in the [CLI reference](site/src/content/docs/reference/cli.md); `wzi --help` at the same revision is the fact | No released editor integration |
-| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); every query now runs under [declared compiler limits](docs/research/compiler-budgets-2026-09-06.md), and the language server cancels a request its client withdraws; the CLI and MCP still run every request to completion |
+| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); every query now runs under [declared compiler limits](docs/research/compiler-budgets-2026-09-06.md), and the language server cancels a request its client withdraws; the CLI and MCP still run every request to completion. Retained session state plateaus across a [measured soak](benchmarks/editor-retention/RESULTS.md) of alternating, discarded, refused, withdrawn, file-cycling and whole-session operations |
 | Portable bytecode | A verified, budgeted scalar contract and a detached runner | A closed subset, not the whole language |
 
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
@@ -170,11 +170,6 @@ specifies and builds it; until then the reserved spellings are landing sites, no
   The measurement runner behind the `stack-profile` feature did not compile between
   `32557e8` and `07218f6`, because the plain Clippy gate never builds it; the contributor
   gate now names the feature-enabled check.
-- **VM teardown drains without a budget.** During execution every deferred-drop drain
-  keeps ADR-0018's per-turn budget, including at task retirement. Teardown drains what is
-  left in one step, because no turn remains to charge it to. `unbudgeted_drained` in
-  `wizc::memory::runtime_counters` counts exactly that, and it is the only path that
-  reaches it.
 - Deadlock is a runtime error. The language offers no static liveness guarantee.
 - Scheduling is single-threaded and schedule-deterministic. That is a property of this
   scheduler, not a language guarantee, and it is weaker than the schedule independence a

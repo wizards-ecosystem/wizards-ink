@@ -462,8 +462,11 @@ impl Drop for Vm<'_> {
                 heap.finish();
             }
         }
-        // The scheduler is gone, so this is the one drain the bound misses.
-        heap::drain_orphaned_deferred();
+        // The scheduler is gone, so teardown takes synthetic turns of its own,
+        // each under the same bound a scheduler turn obeys ([ADR-0140]).
+        while heap::orphaned_deferred_remains() {
+            drain_deferred(DEFERRED_DROP_BUDGET);
+        }
     }
 }
 

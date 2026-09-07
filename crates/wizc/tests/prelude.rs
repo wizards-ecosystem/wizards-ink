@@ -218,3 +218,33 @@ fn the_documented_inventory_is_generated_from_the_compiler() {
         wizc::inventory::standard_inventory_markdown().unwrap()
     );
 }
+
+/// Ordinary concurrency is tasks, values, moves and actors; direct shared
+/// memory is an expert library at M6 ([ADR-0135]). The shipped surface may not
+/// grow a lock or an atomic before then, and the way it would is by accident:
+/// a helper added beside the collections, not a decision anyone recorded.
+#[test]
+fn the_shipped_surface_exposes_no_shared_memory_primitive() {
+    let inventory = wizc::inventory::standard_inventory_markdown().unwrap();
+    let named: Vec<&str> = inventory
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .filter_map(|line| line.split('|').nth(2))
+        .map(str::trim)
+        .collect();
+    assert!(named.len() > 100, "the inventory has rows to check");
+    for name in &named {
+        let lowered = name.to_ascii_lowercase();
+        for reserved in [
+            "mutex", "rwlock", "shared", "atomic", "lock", "unlock", "cell", "guard", "spin",
+            "fence", "volatile",
+        ] {
+            assert!(
+                !lowered.contains(reserved),
+                "the shipped surface names {name}, which reads as `{reserved}`: direct shared \
+                 memory is the expert module at M6 (ADR-0135), so a new one needs a superseding \
+                 record, not a row"
+            );
+        }
+    }
+}

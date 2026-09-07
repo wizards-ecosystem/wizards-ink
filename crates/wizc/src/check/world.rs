@@ -884,6 +884,10 @@ impl World {
         !traits::holds_from_ordinary(self, from, ty, Trait::Copy, bounds)
     }
 
+    pub(crate) fn trait_table_entries(&self) -> usize {
+        self.trait_tables.entries()
+    }
+
     pub(in crate::check) fn trait_tables(&self) -> &traits::TableCache {
         &self.trait_tables
     }

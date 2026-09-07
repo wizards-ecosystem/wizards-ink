@@ -7,7 +7,7 @@ runner, and doc generator ship with v0.1, not "eventually".
 
 | Command | Does |
 | --- | --- |
-| `wzi new <name>` | Scaffold `wzi.toml` + `src/main.wzi` + `tests/` |
+| `wzi new <name>` | Scaffold `src/main.wzi` + `tests/` + the project instruction files; no manifest until the package system parses one |
 | `wzi run [file]` | Type-check and execute. The v0.1 checkpoint used the tree walker; the VM is now the default and `--tree-walk` selects the reference backend. |
 | `wzi check` | Type-check only; structured diagnostics |
 | `wzi test` | Run every `test "..."` block; structured results. `--filter <text>` runs the ones whose name contains it, and a filter nothing matches is a failure rather than a clean run of no tests. `--allow` and `--deny-all` gate it exactly as they gate `run`, checked against the tests about to run before any of them starts, because `git clone` then `wzi test` is the ordinary way to run code one did not write |

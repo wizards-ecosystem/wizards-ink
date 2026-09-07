@@ -1208,6 +1208,29 @@ mod tests {
         assert_eq!(service.programs.len(), 1);
     }
 
+    /// A service that has answered many buffers must own no more than one that
+    /// is open: what it retains follows the client, not the history.
+    #[test]
+    fn repeated_buffer_cycles_leave_no_program_or_buffer_behind() {
+        let source = |value: usize| format!("fn main() -> Int {{ {value} }}\n");
+        let mut service = Service::new();
+        for round in 0..400 {
+            let file = format!("untitled:cycle{}.wzi", round % 8);
+            service
+                .open_buffer(&file, source(round))
+                .expect("the buffer opens");
+            assert_eq!(service.programs.len(), 1, "round {round}");
+            assert_eq!(service.buffers.len(), 1, "round {round}");
+            service
+                .open_buffer(&file, source(round + 1))
+                .expect("the buffer changes");
+            service.close(&file).expect("the buffer closes");
+            assert!(service.programs.is_empty(), "round {round}");
+            assert!(service.buffers.is_empty(), "round {round}");
+        }
+        assert_eq!(service.current, None);
+    }
+
     #[test]
     fn a_virtual_target_never_fabricates_a_missing_buffer() {
         let target = ProgramTarget::Virtual("untitled:missing.wzi".to_string());

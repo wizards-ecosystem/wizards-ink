@@ -21,6 +21,19 @@ contributor, human or AI. Design docs are law:
   records, or what the docs explain. No long prose comments.
 - **Simple and powerful: one mechanism per job.** If two constructs are secretly one,
   ship one.
+- **No inert configuration.** A config field is introduced only in the change that
+  validates and consumes it. An unknown field on a supported config surface is rejected,
+  never silently ignored.
+- **Locks cover state, not work.** Never hold a shared-state lock across compiler
+  analysis, a callback, host I/O, cancellation, suspension, or other externally controlled
+  work unless an invariant strictly requires it. Copy what the work needs, unlock, then do
+  the work.
+- **Failure boundaries are tested on the abnormal exit too.** Every new boundary that owns
+  a failure gets a success test and an abnormal-exit test: ordinary failure plus
+  cancellation, panic, or resource limit wherever that path exists.
+- **Direct over abstract.** Prefer plain functions and explicit values. Introduce a
+  dependency abstraction only once multiple real implementations or a genuine
+  architectural boundary requires it.
 
 ## Rust
 

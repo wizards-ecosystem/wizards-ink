@@ -11,7 +11,6 @@ Decisions: [ADR-0052](../decisions/0052-imports-name-their-binding.md),
 
 ```text
 my_project/
-├── wzi.toml
 ├── src/
 │   ├── main.wzi           // entry module: has fn main() uses io
 │   └── geometry.wzi       // project module `geometry`
@@ -19,16 +18,11 @@ my_project/
     └── geometry_test.wzi  // extra test modules (also runnable: any file's test blocks)
 ```
 
-`wzi.toml`:
-
-```toml
-[package]
-name = "my_project"
-version = "0.1.0"
-
-[dependencies]
-# third-party packages, post-v0.1: http = "1.2"
-```
+A project has no manifest at this stage. The package system is M2 work
+([ROADMAP](../../ROADMAP.md#m2-authority-package-and-interop-vertical-slice)), and
+`wzi.toml` returns in the slice that ships its parser, strict schema validation, the
+consumers that read it, its tests, and its scaffold generation together. Until then
+nothing writes one and nothing reads one.
 
 `src/` and `tests/` share one project-module namespace. Two `.wzi` files with the same
 filename stem are `duplicate-module`, including when one test file is loaded directly;

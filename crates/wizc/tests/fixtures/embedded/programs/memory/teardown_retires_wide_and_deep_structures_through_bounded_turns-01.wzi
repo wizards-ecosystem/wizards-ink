@@ -1,0 +1,40 @@
+struct Node {
+    next: Node?
+    tag: List<Int>
+}
+
+fn chain(depth: Int) -> Node {
+    var node = Node(next: None, tag: [depth])
+    for i in 0..depth {
+        node = Node(next: Some(node), tag: [i, i + 1, i + 2])
+    }
+    node
+}
+
+fn build(depth: Int, width: Int) -> Int {
+    var forest: List<Node> = []
+    for _ in 0..width {
+        forest.push(chain(depth))
+    }
+    let alias = forest
+    forest.push(chain(depth))
+    alias.len() + forest.len()
+}
+
+fn spin(rounds: Int) -> Int {
+    var total = 0
+    for i in 0..rounds {
+        total += i
+    }
+    total
+}
+
+fn main() uses io {
+    var done = 0
+    scope {
+        let builder = spawn build(2000, 8)
+        let sibling = spawn spin(200000)
+        done = builder.join() + sibling.join()
+    }
+    print("{done}")
+}

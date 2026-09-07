@@ -10,7 +10,7 @@ pub(super) fn project(root: &Path, name: &str) -> Result<(), Failure> {
 enum Point {
     RootClaimed,
     DirectoriesClaimed,
-    ManifestWritten,
+    SourceWritten,
 }
 
 fn project_with(root: &Path, name: &str, mut at: impl FnMut(Point)) -> Result<(), Failure> {
@@ -26,15 +26,14 @@ fn project_with(root: &Path, name: &str, mut at: impl FnMut(Point)) -> Result<()
     };
     at(Point::RootClaimed);
 
-    let manifest = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
     let main = "fn main() uses io {\n    print(\"Hello, Wizzy!\")\n}\n";
     let test = "test \"it works\" {\n    assert 2 + 2 == 4\n}\n";
     let agents = "# Wizzy project\n\n\
 <!-- wzi-project-instructions: 1 -->\n\n\
-Read `wzi.toml` and run `wzi --version` before changing code. When the manifest pins a\n\
-toolchain, use its matching machine-documentation index at\n\
-`https://wizzylang.org/versions/<toolchain-semver>/llms.txt`; otherwise use\n\
-`https://wizzylang.org/llms.txt`. Verify the language level in the snapshot metadata.\n\n\
+Run `wzi --version` before changing code and use the machine-documentation index for that\n\
+toolchain at `https://wizzylang.org/versions/<toolchain-semver>/llms.txt`; use\n\
+`https://wizzylang.org/llms.txt` only when no released toolchain matches. Verify the\n\
+language level in the snapshot metadata.\n\n\
 - Treat compiler diagnostics and queries as the authority on Wizzy.\n\
 - Run `wzi fmt --check`, `wzi check --deny-warnings`, and `wzi test`.\n\
 - Inspect `wzi capabilities` before execution. Never broaden authority without explicit\n\
@@ -50,12 +49,11 @@ toolchain, use its matching machine-documentation index at\n\
     }
     let result = result
         .and_then(|()| scaffold.verify_all())
-        .and_then(|()| scaffold.file(root.join("wzi.toml"), manifest.as_bytes()));
+        .and_then(|()| scaffold.file(root.join("src/main.wzi"), main.as_bytes()));
     if result.is_ok() {
-        at(Point::ManifestWritten);
+        at(Point::SourceWritten);
     }
     let result = result
-        .and_then(|()| scaffold.file(root.join("src/main.wzi"), main.as_bytes()))
         .and_then(|()| scaffold.file(root.join("tests/main_test.wzi"), test.as_bytes()))
         .and_then(|()| scaffold.file(root.join("AGENTS.md"), agents.as_bytes()))
         .and_then(|()| scaffold.file(root.join("CLAUDE.md"), claude.as_bytes()))
@@ -353,16 +351,16 @@ mod tests {
             .find_map(|result| result.as_ref().err())
             .expect("one creator loses the exclusive claim");
         assert_eq!(failure.code(), "already-exists");
-        assert_eq!(
-            std::fs::read_to_string(root.join("wzi.toml")).expect("manifest"),
-            "[package]\nname = \"race_project\"\nversion = \"0.1.0\"\n"
-        );
         assert!(root.join("src/main.wzi").is_file());
         assert!(root.join("tests/main_test.wzi").is_file());
         assert!(root.join("AGENTS.md").is_file());
         assert_eq!(
             std::fs::read_to_string(root.join("CLAUDE.md")).expect("Claude import"),
             "@AGENTS.md\n"
+        );
+        assert!(
+            !root.join("wzi.toml").exists(),
+            "no manifest exists before a package system parses one"
         );
         std::fs::remove_dir_all(&parent).expect("cleanup");
     }
@@ -498,12 +496,12 @@ mod tests {
         let parent = std::env::temp_dir().join(unique);
         std::fs::create_dir(&parent).expect("scratch");
         let root = parent.join("raced_project");
-        let manifest = root.join("wzi.toml");
-        let withdrawn = root.join("withdrawn-manifest");
+        let source = root.join("src/main.wzi");
+        let withdrawn = root.join("src/withdrawn-main.wzi");
         let error = project_with(&root, "raced_project", |point| {
-            if point == Point::ManifestWritten {
-                std::fs::rename(&manifest, &withdrawn).expect("withdraw manifest");
-                std::fs::write(&manifest, "keep me").expect("replacement manifest");
+            if point == Point::SourceWritten {
+                std::fs::rename(&source, &withdrawn).expect("withdraw source");
+                std::fs::write(&source, "keep me").expect("replacement source");
             }
         })
         .expect_err("a replaced project file must fail");
@@ -515,14 +513,14 @@ mod tests {
             error.message()
         );
         assert_eq!(
-            std::fs::read_to_string(&manifest).expect("newcomer"),
+            std::fs::read_to_string(&source).expect("newcomer"),
             "keep me"
         );
         assert_eq!(
-            std::fs::read_to_string(&withdrawn).expect("original manifest"),
-            "[package]\nname = \"raced_project\"\nversion = \"0.1.0\"\n"
+            std::fs::read_to_string(&withdrawn).expect("original source"),
+            "fn main() uses io {\n    print(\"Hello, Wizzy!\")\n}\n"
         );
-        assert!(!root.join("src/main.wzi").exists());
+        assert!(!root.join("tests/main_test.wzi").exists());
         std::fs::remove_dir_all(&parent).expect("cleanup");
     }
 

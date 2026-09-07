@@ -16,11 +16,6 @@ fn scaffold(name: &str) -> PathBuf {
     std::fs::create_dir_all(root.join("src")).expect("src");
     std::fs::create_dir_all(root.join("tests")).expect("tests");
     std::fs::write(
-        root.join("wzi.toml"),
-        format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"),
-    )
-    .expect("manifest");
-    std::fs::write(
         root.join("src/main.wzi"),
         include_str!("fixtures/embedded/programs/project/scaffold-01.wzi"),
     )

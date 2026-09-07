@@ -21,9 +21,10 @@ On Windows, use `target\debug\wzi.exe` and adjust the relative path after changi
 directories. If you prefer `cargo run -p wzi --`, pass the new project's entry file
 explicitly from the repository root rather than letting the command target the repository.
 
-The generated project contains a `wzi.toml`, source, tests, an `AGENTS.md` with the
-project workflow and authority rules, and a `CLAUDE.md` that imports that single authored
-instruction source. `wzi fmt` owns one canonical style. `wzi check --deny-warnings`
+The generated project contains source, tests, an `AGENTS.md` with the project workflow
+and authority rules, and a `CLAUDE.md` that imports that single authored instruction
+source. There is no manifest: the package system is unbuilt, so nothing would read one.
+`wzi fmt` owns one canonical style. `wzi check --deny-warnings`
 treats unused names and typed holes as CI failures. `wzi test` runs named test blocks,
 while `wzi run` invokes `fn main()`.
 

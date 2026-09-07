@@ -1957,13 +1957,11 @@ fn fmt(paths: &[PathBuf], check_only: bool, json: bool) -> ExitCode {
 
 /// A project name is a Wizzy identifier, and nothing else is one.
 ///
-/// The name is three things at once: a directory, the `name` in `wzi.toml`,
-/// and what the project is called. Anything that is not an identifier breaks at
-/// least one of them: `wzi new ""` scaffolded into the working directory and
-/// overwrote the `src/main.wzi` that was already there, `wzi new ../x` wrote
-/// outside it, and a backslash in the name produced a `wzi.toml` that is not
-/// TOML. Checking the shape once, before anything is written, answers all of
-/// them.
+/// The name is two things at once: a directory and what the project is called.
+/// Anything that is not an identifier breaks at least one of them: `wzi new ""`
+/// scaffolded into the working directory and overwrote the `src/main.wzi` that
+/// was already there, and `wzi new ../x` wrote outside it. Checking the shape
+/// once, before anything is written, answers both.
 fn project_name(name: &str) -> Result<(), Failure> {
     let refuse = |why: &str| {
         Err(Failure::Message {

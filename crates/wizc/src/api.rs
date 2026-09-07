@@ -57,6 +57,18 @@ pub struct Session {
     role: AnalysisRole,
 }
 
+/// What a long-lived session still owns, so a retention measurement names the
+/// owner that grew instead of a total.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct RetainedCounts {
+    pub source_inputs: usize,
+    pub spare_source_inputs: usize,
+    pub program_inputs: usize,
+    pub spare_program_inputs: usize,
+    pub trait_tables: usize,
+}
+
 /// A point in a file, as an editor thinks of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct At {
@@ -319,6 +331,21 @@ impl Session {
     /// Actual query work, including preparations that were later discarded.
     pub fn query_counts(&self) -> QueryCounts {
         self.db.query_counts()
+    }
+
+    #[doc(hidden)]
+    pub fn retained(&self) -> RetainedCounts {
+        RetainedCounts {
+            source_inputs: self.module_files.len(),
+            spare_source_inputs: self
+                .module_files
+                .iter()
+                .filter(|slots| slots.has_spare())
+                .count(),
+            program_inputs: 1,
+            spare_program_inputs: usize::from(self.program.has_spare()),
+            trait_tables: self.checked.world().trait_table_entries(),
+        }
     }
 
     pub fn view(&self) -> ProgramView<'_> {

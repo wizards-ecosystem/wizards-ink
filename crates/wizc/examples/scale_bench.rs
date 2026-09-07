@@ -88,11 +88,6 @@ fn write_project(target_lines: usize) -> Project {
     let root = std::env::temp_dir().join(format!("wizzy-scale-{}", std::process::id()));
     let src = root.join("src");
     std::fs::create_dir_all(&src).expect("scratch project directory");
-    std::fs::write(
-        root.join("wzi.toml"),
-        "[package]\nname = \"scale\"\nversion = \"0.1.0\"\n",
-    )
-    .expect("manifest");
     let mut lines = 0;
     let mut bytes = 0;
     for module in 0..modules {
