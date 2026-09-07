@@ -80,6 +80,7 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.13.7"
+      - run: python -m unittest discover -s scripts -p "test_check_change_contract.py"
       - name: Ordinary callers and sampled frame addresses
         run: python scripts/stack_profile.py
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
