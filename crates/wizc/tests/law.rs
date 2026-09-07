@@ -98,8 +98,8 @@ fn reference_surfaces() -> Vec<PathBuf> {
 }
 
 /// The number each record filename claims, paired with the filename, for the
-/// names shaped like a record: four digits and a dash. The index and any other
-/// file are ignored.
+/// names shaped like a record: four digits, a dash, and the Markdown suffix.
+/// The index and any other file are ignored.
 fn decision_records<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<(String, String)> {
     let mut records: Vec<(String, String)> = names
         .into_iter()
@@ -107,11 +107,68 @@ fn decision_records<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<(String
             name.len() > 5
                 && name.as_bytes()[..4].iter().all(u8::is_ascii_digit)
                 && name.as_bytes()[4] == b'-'
+                && name.ends_with(".md")
         })
         .map(|name| (name[..4].to_owned(), name.to_owned()))
         .collect();
     records.sort();
     records
+}
+
+/// The sections CONTRIBUTING's template requires of every record from
+/// ADR-0125 on, in the template's order. Earlier records predate the template
+/// and are exempt by that same rule.
+const REQUIRED_SECTIONS: [&str; 9] = [
+    "Problem",
+    "Program",
+    "Decision",
+    "Rejected",
+    "Interactions",
+    "Migration status",
+    "Acceptance",
+    "Rationale",
+    "Revisit if",
+];
+const TEMPLATE_FROM: u32 = 125;
+
+/// Governed records that do not carry the template's shape, each with the
+/// reason it is admitted by name instead of repaired here.
+const SECTION_EXCEPTIONS: [(&str, &str); 1] = [(
+    "0140",
+    "accepted 2026-09-06 with Problem, Decision, Alternatives refused and Acceptance; \
+     completing it is the owner's choice between an addendum and a superseding record \
+     (review finding F10, 2026-09-07)",
+)];
+
+/// The required sections `text` lacks, and whether the ones it carries follow
+/// the template's order; extra sections between them are allowed.
+fn required_section_problems(text: &str) -> (Vec<&'static str>, bool) {
+    let headings: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("## "))
+        .map(str::trim)
+        .collect();
+    let mut missing = Vec::new();
+    let mut positions = Vec::new();
+    for required in REQUIRED_SECTIONS {
+        match headings.iter().position(|heading| *heading == required) {
+            None => missing.push(required),
+            Some(at) => positions.push(at),
+        }
+    }
+    let in_order = positions.windows(2).all(|pair| pair[0] < pair[1]);
+    (missing, in_order)
+}
+
+/// A record opens with the identity its filename claims, or it is not the
+/// record the filename says it is.
+fn record_identity_problem(name: &str, text: &str) -> Option<String> {
+    let expected = format!("# ADR-{}: ", &name[..4]);
+    (!text
+        .lines()
+        .next()
+        .is_some_and(|first| first.starts_with(&expected)))
+    .then(|| format!("{name} does not open with {expected:?}"))
 }
 
 /// Every number claimed by more than one record, with the records claiming it.
@@ -317,8 +374,106 @@ fn every_decision_number_names_one_record() {
     );
 }
 
-/// The duplicate scanner fires on a shared number, ignores the index and
-/// stray files, and hands the reference check the same numbers it always had.
+/// Every governed record carries the template's nine sections in its order,
+/// unless it is a named exception with its reason, and every record opens with
+/// the identity its filename claims.
+#[test]
+fn every_governed_record_has_the_template_shape_and_its_own_identity() {
+    let decisions = root().join("docs/decisions");
+    let names: Vec<String> = std::fs::read_dir(&decisions)
+        .expect("decision directory")
+        .map(|entry| {
+            entry
+                .expect("decision entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let records = decision_records(names.iter().map(String::as_str));
+    assert!(
+        records.len() > 100,
+        "the decision directory has {} records",
+        records.len()
+    );
+    let mut problems = Vec::new();
+    for (number, name) in &records {
+        let text = std::fs::read_to_string(decisions.join(name)).expect("decision record");
+        problems.extend(record_identity_problem(name, &text));
+        if number.parse::<u32>().expect("four digits") < TEMPLATE_FROM {
+            continue;
+        }
+        let (missing, in_order) = required_section_problems(&text);
+        let exception = SECTION_EXCEPTIONS
+            .iter()
+            .find(|(excepted, _)| excepted == number);
+        match (exception, missing.is_empty() && in_order) {
+            (None, true) | (Some(_), false) => {}
+            (None, false) => problems.push(format!(
+                "{name} lacks the required sections {missing:?}{}",
+                if in_order {
+                    ""
+                } else {
+                    " and has required sections out of the template's order"
+                }
+            )),
+            (Some(_), true) => problems.push(format!(
+                "{name} carries every required section and no longer needs its exception"
+            )),
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "decision records off the template or their identity:\n{}",
+        problems.join("\n")
+    );
+    for (_, reason) in SECTION_EXCEPTIONS {
+        assert!(!reason.trim().is_empty(), "an exception must say why");
+    }
+}
+
+/// The shape scanner names each missing section, accepts extra sections, and
+/// reports a required section that comes out of order.
+#[test]
+fn the_shape_scanner_names_what_a_record_lacks() {
+    let complete = REQUIRED_SECTIONS
+        .iter()
+        .map(|section| format!("## {section}\n"))
+        .collect::<String>();
+    let none: Vec<&str> = Vec::new();
+    assert_eq!(required_section_problems(&complete), (none.clone(), true));
+    let with_extras = complete.replace("## Rejected\n", "## Owner decisions\n## Rejected\n");
+    assert_eq!(
+        required_section_problems(&with_extras),
+        (none.clone(), true)
+    );
+    let (missing, in_order) = required_section_problems(
+        "## Problem\n## Decision\n## Alternatives refused\n## Acceptance\n",
+    );
+    assert_eq!(
+        missing,
+        [
+            "Program",
+            "Rejected",
+            "Interactions",
+            "Migration status",
+            "Rationale",
+            "Revisit if"
+        ]
+    );
+    assert!(in_order);
+    let reordered = complete
+        .replace("## Program\n", "")
+        .replace("## Revisit if\n", "## Revisit if\n## Program\n");
+    assert_eq!(required_section_problems(&reordered), (none, false));
+    assert!(record_identity_problem("0140-teardown.md", "# ADR-0140: Teardown\n").is_none());
+    assert!(record_identity_problem("0140-teardown.md", "# ADR-0141: Teardown\n").is_some());
+    assert!(record_identity_problem("0140-teardown.md", "Teardown\n").is_some());
+}
+
+/// The duplicate scanner fires on a shared number, ignores the index, stray
+/// files, and non-Markdown files, and hands the reference check the same
+/// numbers it always had.
 #[test]
 fn the_decision_scanner_catches_a_number_claimed_twice() {
     let records = decision_records([
@@ -327,6 +482,7 @@ fn the_decision_scanner_catches_a_number_claimed_twice() {
         "README.md",
         "notes.txt",
         "0003.md",
+        "0004-not-a-record.txt",
         "0001-first.md",
     ]);
     assert_eq!(
