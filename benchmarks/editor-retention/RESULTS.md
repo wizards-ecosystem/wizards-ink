@@ -42,13 +42,54 @@ trait tables.
 > about 8 for the 25,000-operation ones, not that there was no growth at all
 > ([README.md](README.md#the-rule)). The numbers above are unchanged.
 
+## soak-2026-09-07.json
+
+Measured on 2026-09-07 on the same Windows 11 machine, `x86_64-pc-windows-gnu`, Rust
+1.97.1, release profile, from commit `825eb9f0e0dc54c322ef9ffedf54d4ba679dcb6c` on the
+`repair-2026-09-07` branch, which carries the harness changes described in
+[README.md](README.md): sample storage allocated before the first sample, all five owner
+dimensions gated, and every withdrawal classified. Other gates were compiling and running
+on the host at the same time, so the wall times carry that contention. Total run 1,889 s.
+The retained record is [soak-2026-09-07.json](soak-2026-09-07.json).
+
+| Workload | Operations | Wall | Floor, first half | Floor, second half | Growth | Allowed | Detectable per operation |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `alternating-edits` | 100,000 | 12.5 s | 1,428,832 | 1,428,832 | 0 | 87,861 | 2.0 |
+| `prepared-and-discarded` | 100,000 | 431.1 s | 1,430,395 | 1,430,395 | 0 | 87,885 | 2.0 |
+| `budget-failures` | 25,000 | 60.3 s | 1,163,293 | 1,163,293 | 0 | 83,712 | 7.6 |
+| `cancelled-edits` | 25,000 | 89.7 s | 1,136,617 | 1,104,544 | -32,073 | 83,295 | 7.6 |
+| `file-cycling` | 50,000 | 503.0 s | 5,798,536 | 5,798,536 | 0 | 156,138 | 7.1 |
+| `session-cycles` | 50,000 | 791.9 s | 771,895 | 771,895 | 0 | 77,596 | 3.5 |
+
+Bytes are live allocated bytes from the benchmark's counting allocator. The last column
+is the allowance divided by the operations in the second half of the window: the smallest
+sustained growth per operation the rule could have detected in that workload.
+
+**Five floors did not move at all.** With the sample storage allocated before the first
+sample, the 1,568 to 1,792 bytes the 2026-09-06 run attributed to the harness's own
+vector are gone, and the first-half and second-half floors are identical to the byte in
+every workload but one. `cancelled-edits` has a lower floor in its second half: its
+samples follow operations of three kinds, and the second half's minimum fell on a leaner
+one, which the plateau rule allows and does not read as a leak.
+
+The owner counts are constant throughout, and all five are gated in this run: 10 source
+inputs and one spare for the small project, 102 and 100 for the wide one, one program
+input with one spare wherever a candidate has been prepared and none in `session-cycles`,
+and five trait tables.
+
+The withdrawals classify exactly. Of 25,000 requests, 7,741 completed before the
+withdrawal reached them, 17,251 were withdrawn during the check, and 8 were withdrawn
+after the check finished and before publication. No request produced any other outcome.
+
 ## What the numbers do not say
 
-- One machine, one toolchain pairing, one run. No variance is measured.
+- One machine, one toolchain pairing, one run per record. No variance is measured.
 - The byte rule cannot see sustained growth below its allowance divided by the
   second-half operations: about 2 bytes per operation for the 100,000-operation
-  workloads, about 4 for the 50,000-operation ones and about 8 for the 25,000-operation
-  ones in this run.
+  workloads, between 3.5 and 7 for the 50,000-operation ones depending on their floors,
+  and about 8 for the 25,000-operation ones. The 2026-09-07 table states the limit per
+  workload. A flat floor over a finite window is evidence within that sensitivity, not a
+  proof that nothing grows.
 - Live allocated bytes is not resident set size. The allocator's own retained arenas and
   fragmentation are outside this count by construction.
 - `file-cycling` holds a spare source input for each of the 100 files it edits. That is
