@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
@@ -97,18 +97,56 @@ fn reference_surfaces() -> Vec<PathBuf> {
     out
 }
 
-fn decision_numbers() -> BTreeSet<String> {
-    std::fs::read_dir(root().join("docs/decisions"))
-        .expect("decision directory")
-        .map(|entry| entry.expect("decision entry").file_name())
-        .filter_map(|name| {
-            let name = name.to_string_lossy();
-            let numbered = name.len() > 5
+/// The number each record filename claims, paired with the filename, for the
+/// names shaped like a record: four digits and a dash. The index and any other
+/// file are ignored.
+fn decision_records<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<(String, String)> {
+    let mut records: Vec<(String, String)> = names
+        .into_iter()
+        .filter(|name| {
+            name.len() > 5
                 && name.as_bytes()[..4].iter().all(u8::is_ascii_digit)
-                && name.as_bytes()[4] == b'-';
-            numbered.then(|| name[..4].to_owned())
+                && name.as_bytes()[4] == b'-'
         })
+        .map(|name| (name[..4].to_owned(), name.to_owned()))
+        .collect();
+    records.sort();
+    records
+}
+
+/// Every number claimed by more than one record, with the records claiming it.
+fn duplicated_decision_numbers(records: &[(String, String)]) -> Vec<(String, Vec<String>)> {
+    let mut by_number: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for (number, name) in records {
+        by_number.entry(number).or_default().push(name.clone());
+    }
+    by_number
+        .into_iter()
+        .filter(|(_, names)| names.len() > 1)
+        .map(|(number, names)| (number.to_owned(), names))
         .collect()
+}
+
+/// The record numbers on disk. Two records with one number is a broken
+/// chain, so it fails here, before any reference check trusts the set.
+fn decision_numbers() -> BTreeSet<String> {
+    let names: Vec<String> = std::fs::read_dir(root().join("docs/decisions"))
+        .expect("decision directory")
+        .map(|entry| {
+            entry
+                .expect("decision entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let records = decision_records(names.iter().map(String::as_str));
+    let duplicates = duplicated_decision_numbers(&records);
+    assert!(
+        duplicates.is_empty(),
+        "a decision number names more than one record: {duplicates:?}"
+    );
+    records.into_iter().map(|(number, _)| number).collect()
 }
 
 fn roadmap_rows() -> BTreeSet<String> {
@@ -267,6 +305,52 @@ fn the_reference_scanners_catch_what_they_exist_to_catch() {
     assert_eq!(
         dangling_index_targets("[a](README.md) [b](missing-report.md#x)", &dir),
         vec!["missing-report.md".to_owned()]
+    );
+}
+
+/// Every record on disk claims a number of its own.
+#[test]
+fn every_decision_number_names_one_record() {
+    assert!(
+        !decision_numbers().is_empty(),
+        "the decision directory has no numbered records"
+    );
+}
+
+/// The duplicate scanner fires on a shared number, ignores the index and
+/// stray files, and hands the reference check the same numbers it always had.
+#[test]
+fn the_decision_scanner_catches_a_number_claimed_twice() {
+    let records = decision_records([
+        "0002-third.md",
+        "0001-second.md",
+        "README.md",
+        "notes.txt",
+        "0003.md",
+        "0001-first.md",
+    ]);
+    assert_eq!(
+        records,
+        vec![
+            ("0001".to_owned(), "0001-first.md".to_owned()),
+            ("0001".to_owned(), "0001-second.md".to_owned()),
+            ("0002".to_owned(), "0002-third.md".to_owned()),
+        ]
+    );
+    assert_eq!(
+        duplicated_decision_numbers(&records),
+        vec![(
+            "0001".to_owned(),
+            vec!["0001-first.md".to_owned(), "0001-second.md".to_owned()]
+        )]
+    );
+
+    let distinct = decision_records(["0001-first.md", "0002-second.md", "README.md"]);
+    assert!(duplicated_decision_numbers(&distinct).is_empty());
+    let numbers: BTreeSet<String> = distinct.into_iter().map(|(number, _)| number).collect();
+    assert_eq!(
+        missing_decision_references("ADR-0001 and ADR-0002 exist; ADR-0003 does not", &numbers),
+        vec!["0003".to_owned()]
     );
 }
 
