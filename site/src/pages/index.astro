@@ -22,7 +22,7 @@ const structuredData = {
   name: "Wizzy",
   alternateName: "The Wizard's Ink",
   description:
-    "An experimental, pre-0.1, source-only language that moves safety, ownership, concurrency, and authority reasoning into the compiler.",
+    "An experimental, pre-0.1, source-only language whose compiler checks value semantics, structured concurrency, and program authority.",
   ...(canonical ? { url: canonical } : {}),
   codeRepository: "https://github.com/wizards-ecosystem/wizards-ink",
   runtimePlatform: "Wizzy bytecode VM",
@@ -34,8 +34,8 @@ const structuredData = {
 ---
 
 <BaseLayout
-  title="Wizzy | Technical leverage, compiler-carried"
-  description="Wizzy is an experimental language that moves mechanically checkable reasoning into the compiler while keeping source small and predictable."
+  title="Wizzy | A language whose compiler carries the bookkeeping"
+  description="Wizzy is an experimental language for backend and userland software. Values copy instead of aliasing, tasks stay inside their scope, and the compiler reports what a program may do."
   structuredData={structuredData}
 >
   <section class="hero" aria-labelledby="hero-title">
@@ -51,10 +51,11 @@ const structuredData = {
           More leverage, <span>less source-level bookkeeping.</span>
         </h1>
         <p class="hero-lede">
-          Build durable backend and userland software with value semantics,
-          structured concurrency, and authority the compiler can see. The hard,
-          mechanically checkable reasoning belongs in the toolchain, not in
-          every line you write.
+          Wizzy is a language for long-lived backend and userland software.
+          Values copy instead of aliasing, tasks live inside the scope that
+          started them, and the compiler reports what a program is allowed to
+          do. The compiler carries the reasoning those guarantees need, so the
+          source stays small.
         </p>
         <p class="status-line">
           Experimental · pre-0.1 · source-only · not for production · repository
@@ -77,46 +78,45 @@ const structuredData = {
 
   <section class="section" aria-labelledby="pillars-title">
     <div class="shell">
-      <p class="section-kicker">What you get</p>
-      <h2 id="pillars-title">Serious guarantees, readable source.</h2>
+      <p class="section-kicker">What works today</p>
+      <h2 id="pillars-title">What the compiler checks for you</h2>
       <p class="section-intro">
-        Wizzy is designed for the space between pleasant scripting and systems
-        work that has to hold up under failure. It is early, but these
-        foundations execute today.
+        Wizzy is early, and the three groups below run in the current source
+        build. The <a href={sitePath("project/status/")}>status page</a> says where
+        each one stops.
       </p>
       <div class="pillars">
         <article class="pillar">
-          <h3>Modern guarantees without the tax</h3>
+          <h3>Checks on every ordinary program</h3>
           <p>
-            Wizzy is designed and checked for memory safety at its experimental
-            language boundary, without lifetime syntax. Values do not mutate at
-            a distance, inference carries routine type detail, bindings are
-            immutable by default, and mutation stays visible. Failures use{" "}
-            <code>Result</code> and prefix <code>try</code>, matches are
-            exhaustive, and one formatter owns canonical style. On the current
-            VM, green tasks use{" "}
-            <code>spawn</code> inside <code>scope</code>, without <code
+            Assigning or passing a value never lets another name see a later
+            mutation, and a function that updates its caller's variable says so
+            with <code>inout</code> at both ends. There is no lifetime syntax; the
+            compiler decides where a value is copied, moved, or reused in place. Bindings
+            are immutable unless declared <code>var</code>. Failures use <code
+              >Result</code
+            > and prefix <code>try</code>, and a{" "}
+            <code>match</code> must cover every case. On the current VM, green tasks
+            use <code>spawn</code> inside <code>scope</code>, without <code
               >async</code
             >/<code>await</code>
             {" "}coloring, and a child panic propagates cancellation to its
-            siblings.
+            siblings. One formatter owns the canonical style.
           </p>
         </article>
         <article class="pillar">
-          <h3>Behavior stays honest</h3>
+          <h3>Authority is checked before main runs</h3>
           <p>
-            Authority means what code is permitted to access or cause. The
-            compiler infers it across calls, <code>wzi fix</code> maintains <code
-              >uses</code
-            >{" "}clauses,{" "}
-            <code>wzi capabilities</code> reports a program's reach, and
-            {" "}<code>wzi run --allow</code> can reject authority outside the launch
-            allow-list before{" "}
-            <code>main</code> starts. A permitted launch then hands{" "}
-            <code>fn main(caps: Caps)</code> a root capability no program can construct,
-            holding exactly the effects the entry was checked to need. Structural
-            resource ownership routes normal exit, failure, and cancellation through
-            one cleanup mechanism.
+            Authority means what code is permitted to access or cause: the
+            filesystem, the network, the clock. The compiler infers it across
+            calls, <code>wzi fix</code> maintains the <code>uses</code> clauses that
+            declare it, <code>wzi capabilities</code> reports a program's reach, and{
+              " "
+            }
+            <code>wzi run --allow</code> refuses a program that needs more than the
+            launch grants, before <code>main</code> starts. A permitted launch then
+            hands <code>fn main(caps: Caps)</code> a root capability no program can
+            construct, holding exactly the effects the entry was checked to need.
           </p>
           <span class="road-ahead">Road ahead</span>
           <p>
@@ -140,13 +140,13 @@ const structuredData = {
       </div>
       <div class="compiler-demo" id="typed-hole-demo">
         <div>
-          <p class="section-kicker">Compiler-owned answer</p>
-          <h3>A useful hole, not a cascade.</h3>
+          <p class="section-kicker">Typed holes</p>
+          <h3>The compiler names the type a hole needs.</h3>
           <p>
             The checked source leaves an intentional <code>???</code>. The
-            current compiler reports its expected <code>Int</code> type in machine-readable
-            output and points tools to the same <code>fits</code> query they can invoke
-            through the service protocols.
+            compiler reports the expected <code>Int</code> as a warning, keeps checking
+            the rest of the program, and points tools to the{" "}
+            <code>fits</code> query that ranks expressions which could fill it.
           </p>
           <a href={sitePath("concepts/compiler-as-service/")}
             >How compiler queries fit together</a
@@ -169,13 +169,14 @@ const structuredData = {
 
   <section class="section soft" aria-labelledby="demo-title">
     <div class="shell">
-      <p class="section-kicker">Show, don't tell</p>
+      <p class="section-kicker">Authority</p>
       <h2 id="demo-title">Authority is compiler output.</h2>
       <p class="section-intro">
-        This checked program reads filesystem state and prints a result. The
-        report is derived from the call graph. Granting only <code>io</code> refuses
-        the missing <code>fs.read</code>
-        {" "}authority before the program runs.
+        This checked program asks the filesystem whether a cache file exists and
+        prints the answer. The report below is derived from its call graph, not
+        from a manifest anyone wrote. Granting only <code>io</code>
+        {" "}refuses the missing <code>fs.read</code> authority before the program
+        runs.
       </p>
       <div class="demo-grid">
         <WizzyExample name="authority" title="authority.wzi" />
@@ -185,10 +186,10 @@ const structuredData = {
             lang="text"
             title="compiler report"
           />
-          <Code code={denialTranscript} lang="text" title="attenuated launch" />
+          <Code code={denialTranscript} lang="text" title="refused launch" />
           <p class="terminal-note">
             Both transcripts are captured from the current CLI and checked for
-            drift in CI. This is whole-program preflight enforcement, not an
+            drift in CI. This is a whole-program check before launch, not an
             operating-system sandbox.
           </p>
         </div>
@@ -198,8 +199,8 @@ const structuredData = {
 
   <section class="section" aria-labelledby="proof-title">
     <div class="shell">
-      <p class="section-kicker">Evidence, not promises</p>
-      <h2 id="proof-title">Keep the evidence close.</h2>
+      <p class="section-kicker">Evidence</p>
+      <h2 id="proof-title">Where each claim's evidence lives</h2>
       <p class="section-intro">
         Every number and status claim below points back to retained source,
         tests, or records. Passing a project gate is evidence about that gate,
@@ -207,7 +208,7 @@ const structuredData = {
       </p>
       <div class="proof-grid">
         <article class="proof">
-          <h3><strong>Checked corpus</strong></h3>
+          <h3>Checked corpus</h3>
           <p>
             CI defines the v0.1 and v0.2 acceptance checks for Linux, macOS, and
             Windows, plus an Ubuntu CLI gate for formatting and warnings; the
@@ -221,12 +222,14 @@ const structuredData = {
           </p>
         </article>
         <article class="proof">
-          <h3><strong>Differential and adversarial gates</strong></h3>
+          <h3>Differential and adversarial gates</h3>
           <p>
-            Shared VM and tree-walker behavior is compared where both backends
-            support the program. VM-only concurrency is called out explicitly.
-            Formatter idempotence, generated programs, deep stacks, and nightly
-            soak cases are retained in the{" "}
+            Where both backends support a program, the VM and the tree walker
+            must produce identical output. Concurrency runs on the VM only and
+            the tree walker refuses it by name. Formatter idempotence, generated
+            programs, deep stacks, and nightly soak cases are retained in the{
+              " "
+            }
             <a
               href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/crates/wizc/tests/differential.rs"
               >differential harness</a
@@ -241,7 +244,7 @@ const structuredData = {
           </p>
         </article>
         <article class="proof">
-          <h3><strong>Measured, scoped performance</strong></h3>
+          <h3>Measured, scoped performance</h3>
           <p>
             All seven workloads held the project's 1.5x gate in one
             source-bound, five-sample Windows record measured on 2026-09-02. The
@@ -254,9 +257,9 @@ const structuredData = {
           </p>
         </article>
         <article class="proof">
-          <h3><strong>Bootstrap rehearsal</strong></h3>
+          <h3>Bootstrap rehearsal</h3>
           <p>
-            A checked-in Wizzy compiler-shaped rehearsal runs on both supported
+            A checked-in compiler-shaped program written in Wizzy runs on both
             non-concurrent backends in the soak gate. It is preparation for
             self-hosting, not a self-hosted compiler. <a
               href={sitePath(
@@ -266,7 +269,7 @@ const structuredData = {
           </p>
         </article>
         <article class="proof">
-          <h3><strong>Portable contract</strong></h3>
+          <h3>Portable contract</h3>
           <p>
             Versioned bytecode has a verified, budgeted scalar-v1 contract and a
             detached runner. Its closed subset excludes aggregates, resources,
@@ -277,7 +280,7 @@ const structuredData = {
           </p>
         </article>
         <article class="proof">
-          <h3><strong>Repository-native review</strong></h3>
+          <h3>Decisions on the record</h3>
           <p>
             Language law lives in accepted decision records and the spec. The
             site stages those files without changing their canonical source, and
@@ -292,10 +295,10 @@ const structuredData = {
 
   <section class="section soft" aria-labelledby="status-title">
     <div class="shell">
-      <p class="section-kicker">Honest status</p>
-      <h2 id="status-title">Substantial foundation. Experimental boundary.</h2>
+      <p class="section-kicker">Status</p>
+      <h2 id="status-title">What runs today, and what does not</h2>
       <p class="section-intro">
-        Wizzy programs run today, but there are no public release artifacts, no
+        Wizzy programs run today. There are no public release artifacts, no
         package ecosystem, and no self-hosted compiler. The
         {" "}<a href={sitePath("project/status/")}>status page</a> is the full picture
         and this page does not restate it.
@@ -376,21 +379,20 @@ const structuredData = {
   <section class="section" aria-labelledby="invitation-title">
     <div class="shell invitation">
       <div>
-        <p class="section-kicker">Open source, open questions</p>
-        <h2 id="invitation-title">
-          Challenge the language where it is weakest.
-        </h2>
+        <p class="section-kicker">Contribute</p>
+        <h2 id="invitation-title">Where a contribution helps most</h2>
         <p class="section-intro">
-          Read the decisions, report compiler defects, improve the executable
-          examples, find a contradiction in the spec, or make the documentation
-          clearer. Contributions are licensed under MIT or Apache-2.0.
+          Read the decisions, report compiler defects, add an executable example
+          that exposes a problem, find a contradiction in the spec, or make the
+          documentation clearer. Contributions are licensed under MIT or
+          Apache-2.0.
         </p>
       </div>
       <nav class="invitation-links" aria-label="Contribute to Wizzy">
         <a href={sitePath("design/decisions/")}
           >Read the architecture decisions</a
         >
-        <a href={sitePath("reference/spec/")}>Challenge the specification</a>
+        <a href={sitePath("reference/spec/")}>Read the specification</a>
         <a href={sitePath("project/contributing/")}
           >Follow the contribution guide</a
         >

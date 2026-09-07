@@ -9,7 +9,7 @@ import {
 export const siteName = "Wizzy";
 
 export const siteDescription =
-  "An experimental language that moves mechanically checkable reasoning into the compiler, with compiler-reported authority.";
+  "An experimental language for backend and userland software whose compiler checks value semantics, structured concurrency, and program authority.";
 
 export const socialImageAlt =
   "Wizzy: technical leverage, compiler-carried. Experimental, pre-0.1, source-only.";

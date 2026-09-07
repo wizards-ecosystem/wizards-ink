@@ -60,27 +60,34 @@ fn main() uses io, fs.read {
 }
 ```
 
-## Key features
+## What the language does
 
-- **Leverage without bookkeeping**: the compiler infers ownership, effects, and
-  suspension, so `let` / `var` bindings say what changes and nothing else has to be
-  written down; mutation is always visible.
-- **Value semantics everywhere**: no mutation-at-a-distance, made cheap by
-  compiler-optimized reference counting with in-place reuse (the Lean 4 / Koka engine
-  under a Swift-like surface).
-- **Ordinary failure in types**: `Result` + a `try` prefix; panics remain for bugs.
-- **Effects as checked signatures**: the compiler infers rank-1 function effects, checks
-  public `uses` contracts, and maintains those clauses through its tooling.
-- **Colorless concurrency on the VM**: any function may suspend; green threads, `spawn` +
-  structured `scope`; no `async`/`await` coloring.
-- **Compiler-reported authority**: `wzi capabilities` derives a report from compiler
-  capture summaries, while `wzi run --allow` enforces a whole-program launch allow-list.
-- **Queryable tooling, AI optional**: typed holes, supported incomplete contexts, and
-  structured diagnostics share one compiler service. Generated and human edits face the
-  same compiler contracts; passing them is not proof of correctness, and no LLM is ever
-  needed to parse, compile, or run Wizzy.
+- **Values do not alias.** Assigning or passing a struct, list, or string is a semantic
+  copy, so a mutation is never visible through another name. A function that updates its
+  caller's variable declares the parameter `inout` and the caller writes `&place`. The
+  compiler infers where a value can be moved or updated in place instead of copied
+  (compiler-optimized reference counting with reuse, the Lean 4 and Koka engine under a
+  Swift-like surface), and no lifetime or ownership annotation is ever written.
+- **Failure is a value.** A fallible function returns `Result<T, E>`; prefix `try`
+  returns the `Err` to the caller. Panics are for bugs and are never caught.
+- **Effects are checked signatures.** The compiler infers what each function may do
+  (`io`, `fs.read`, `net`, and so on) across the whole call graph, checks every `uses`
+  clause against that inference, and `wzi fix` writes the clauses so nobody maintains them
+  by hand. Effect rows inside stored function types are not built yet.
+- **Concurrency is colorless and scoped.** Any function may suspend; there is no `async`
+  or `await`. `spawn` starts a green task inside `scope`, and leaving the scope waits for
+  its tasks. The bytecode VM runs this on one host thread.
+- **Authority is reported and checked.** `wzi capabilities` derives what a program can do
+  from the compiler's effect analysis, and `wzi run --allow` refuses a program that needs
+  more than the launch grants, before `main` runs. A permitted launch hands `main` a root
+  capability; nothing narrows it yet, so this is a whole-program check, not a sandbox.
+- **The compiler is a query service.** Diagnostics, typed holes, expected types, ranked
+  fits, and rename all come from one compiler model, reachable from the CLI, `wzi serve`,
+  `wzi lsp`, and `wzi mcp`. A generated edit faces the same checks as a human one, and
+  passing them is not proof of correctness. No LLM is needed to parse, compile, or run
+  Wizzy.
 
-The full thesis, identity register, and feature subtraction rubric live in
+The thesis, identity register, and feature subtraction rubric are in
 [docs/vision.md](docs/vision.md).
 
 ## Status

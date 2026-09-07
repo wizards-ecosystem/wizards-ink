@@ -362,7 +362,7 @@ async function checkInternal(pages) {
     "Failures use Result and prefix try",
     "green tasks use spawn inside scope",
     "without async/await coloring",
-    "uses clauses, wzi capabilities",
+    "the uses clauses that declare it, wzi capabilities reports",
     "and wzi run --allow",
     "before main starts",
     "missing fs.read authority",
