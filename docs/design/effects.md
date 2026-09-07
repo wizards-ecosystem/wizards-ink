@@ -4,6 +4,9 @@ An effect is a kind of authority a function may exercise, such as `io` or `fs.re
 Functions that exercise authority show their effects in a `uses` clause the compiler
 infers and checks.
 
+A function that exercises no authority has no clause: a bare signature is the promise that
+it exercises none, not an omission ([spec/13](../spec/13-effects.md)).
+
 "Dial 3" names that setting on a dial of how visible effects could be: invisible and
 fully inferred, declared only at public boundaries, or always visible and maintained by
 the machine. Wizzy chose the third, and `wzi fix` writes the clauses. This page gives the

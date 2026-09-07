@@ -242,27 +242,59 @@ fn a_rejected_import_answers_every_query_like_the_fixed_one() {
 
     let written = session(WRITTEN);
     let bare = session(BARE);
-    for needle in ["fs.read_text", "read_text(\"a.txt\")", "print("] {
+    // Each equality below is anchored on the written side to a fact that must
+    // exist, so two empty answers cannot satisfy it; where an empty answer is
+    // the specified one, it is asserted as such rather than compared.
+    for (needle, ty) in [
+        ("fs.read_text", "Result<String, Error>"),
+        ("read_text(\"a.txt\")", "Result<String, Error>"),
+        ("print(", "()"),
+    ] {
+        let facts = hover_facts(&written, WRITTEN, needle);
+        let (_, hovered, _, _) = facts
+            .clone()
+            .unwrap_or_else(|| panic!("hover answers at {needle:?}"));
+        assert_eq!(hovered.as_deref(), Some(ty), "hover type at {needle:?}");
         assert_eq!(
-            hover_facts(&written, WRITTEN, needle),
+            facts,
             hover_facts(&bare, BARE, needle),
             "hover at {needle:?}"
         );
     }
-    assert_eq!(
-        definition_text(&written, WRITTEN, "read_text(\"a.txt\")"),
-        definition_text(&bare, BARE, "read_text(\"a.txt\")")
+
+    // A standard-library builtin is not a place to jump to, so both sessions
+    // answer nothing here by design; the equality alone would prove nothing.
+    for (session, source) in [(&written, WRITTEN), (&bare, BARE)] {
+        assert_eq!(
+            definition_text(session, source, "read_text(\"a.txt\")"),
+            None,
+            "a builtin has no definition location"
+        );
+    }
+
+    let allowed = written.allowed_effects("main.wzi", offset(WRITTEN, "print("));
+    let inside_main = allowed.clone().expect("the cursor is inside main");
+    assert!(
+        inside_main.iter().any(|effect| effect == "io"),
+        "{inside_main:?}"
+    );
+    assert!(
+        inside_main.iter().any(|effect| effect == "fs.read"),
+        "{inside_main:?}"
     );
     assert_eq!(
-        written.allowed_effects("main.wzi", offset(WRITTEN, "print(")),
+        allowed,
         bare.allowed_effects("main.wzi", offset(BARE, "print("))
     );
+
+    let effects = serde_json::to_value(written.effects()).unwrap();
+    assert!(effects.to_string().contains("fs.read"), "{effects}");
+    assert_eq!(effects, serde_json::to_value(bare.effects()).unwrap());
+
+    let manifest = serde_json::to_value(wizc::authority::manifest(&written)).unwrap();
+    assert!(manifest.to_string().contains("fs.read"), "{manifest}");
     assert_eq!(
-        serde_json::to_value(written.effects()).unwrap(),
-        serde_json::to_value(bare.effects()).unwrap()
-    );
-    assert_eq!(
-        serde_json::to_value(wizc::authority::manifest(&written)).unwrap(),
+        manifest,
         serde_json::to_value(wizc::authority::manifest(&bare)).unwrap()
     );
     assert!(written.diagnostics().is_empty());

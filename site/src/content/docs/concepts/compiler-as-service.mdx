@@ -10,9 +10,10 @@ import WizzyExample from "../../../components/WizzyExample.astro";
 The compiler library owns parsing, checking, effect and authority analysis, formatting,
 documentation, and the answers to every query. The command line, the JSON-line service,
 the language server, and the MCP server are thin clients of that one model. There is no
-second implementation of the language inside a frontend. An editor query and
-`wzi check` use the same analysis; they may examine different inputs when the editor has
-unsaved changes.
+second implementation of the language inside any tool, so an editor's hover and
+`wzi check` cannot disagree about the same revision of the same sources. An unsaved editor
+buffer and the file on disk are different inputs, and each tool answers for the one it was
+given.
 
 <WizzyExample name="typed_hole" />
 

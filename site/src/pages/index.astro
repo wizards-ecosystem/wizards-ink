@@ -85,9 +85,10 @@ const structuredData = {
           <h3>Checks on every ordinary program</h3>
           <p>
             Assigning or passing a value never lets another name see a later
-            mutation, and a function that updates its caller's variable says so
-            with <code>inout</code> at both ends. There is no lifetime syntax; the
-            compiler decides where a value is copied, moved, or reused in place. Bindings
+            mutation, and a function that updates its caller's variable declares
+            the parameter <code>inout</code> while the caller writes{" "}
+            <code>&amp;place</code>. There is no lifetime syntax; the compiler
+            decides where a value is copied, moved, or reused in place. Bindings
             are immutable unless declared <code>var</code>. Failures use <code
               >Result</code
             > and prefix <code>try</code>, and a{" "}
