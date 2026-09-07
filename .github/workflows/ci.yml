@@ -174,6 +174,9 @@ jobs:
             archive="target/package/${root}.crate"
             tar -xOf "$archive" "$root/LICENSE-MIT" | cmp - LICENSE-MIT
             tar -xOf "$archive" "$root/LICENSE-APACHE" | cmp - LICENSE-APACHE
+            # Apache-2.0 section 4(d) only binds a redistributor who can read the
+            # NOTICE, so an absent one is a silently weaker licence, not a warning.
+            tar -xOf "$archive" "$root/NOTICE" | cmp - NOTICE
           done
 
   # The playground and any future browser tooling need the compiler to build
@@ -235,6 +238,21 @@ jobs:
         with:
           tool: cargo-audit@0.22.2
       - run: cargo audit --deny warnings
+
+  # The licence set in deny.toml is closed (ADR-0141). A dependency arriving under
+  # other terms is a decision to take, and the only moment it is cheap to take is
+  # before the dependency is load-bearing, which is why this fails rather than warns.
+  licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: taiki-e/install-action@742a3317eac7bd62f91cd888b4eead5e784ba833 # v2.87.1
+        with:
+          tool: cargo-deny@0.20.2
+      - run: cargo deny --locked check licenses
 
   # Miri covers the aliasing rules the heap and detached runtime rely on. Cranelift
   # cannot run under it, and the two tests skipped by name are sized for native speed.

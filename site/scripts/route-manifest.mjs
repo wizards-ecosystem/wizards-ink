@@ -15,6 +15,7 @@ const exactRoutes = [
   ["GOVERNANCE.md", "project/governance", "Governance"],
   ["SECURITY.md", "project/security", "Security reporting"],
   ["SUPPORT.md", "project/support", "Getting help"],
+  ["TRADEMARK.md", "project/trademark", "Trademark policy"],
   ["docs/README.md", "project/documentation", "Documentation map"],
   ["docs/vision.md", "design/vision", "Vision"],
   [

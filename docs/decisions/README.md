@@ -151,6 +151,7 @@ decision instead.
 | [0138](0138-line-separators-and-fillers-are-hidden-characters.md) | Six more code points that render as a line break or as nothing join ADR-0124's refused set |
 | [0139](0139-secrets-are-minted-under-their-own-effect.md) | `std.secrets` mints under its own effect with a redacted, fixed-time-compared `Secret` holder, and `std.crypto` stays ordinary Wizzy proven by vectors |
 | [0140](0140-teardown-retires-through-bounded-synthetic-turns.md) | Final VM teardown retires the deferred queue through bounded synthetic turns instead of one unbudgeted drain |
+| [0141](0141-the-license-stays-permissive-and-the-name-carries-the-credit.md) | Every crate stays `MIT OR Apache-2.0`; the trademark, not the license, is the attribution mechanism; contributors sign off under the DCO with no CLA |
 
 ## Researched and not taken
 
@@ -316,3 +317,13 @@ guarantee. Preference, familiarity, and incumbent practice are not evidence.
   [docs/launch/claims.md](../launch/claims.md). Kill reason: public wording that outruns
   the strongest retained evidence is a false claim, and the claims test exists so it cannot
   be made by accident. Never reopens.
+- **Copyleft reaching the Wizzy runtime.** Refused by
+  [ADR-0141](0141-the-license-stays-permissive-and-the-name-carries-the-credit.md). Kill
+  reason: `wizrt` is linked into programs users build, so a reciprocal or attribution
+  obligation there lands on every program ever written in the language; Swift, LLVM and GCC
+  each had to write a bespoke runtime exception to undo exactly this. Never reopens.
+- **A contributor license agreement.** Refused by
+  [ADR-0141](0141-the-license-stays-permissive-and-the-name-carries-the-credit.md). Kill
+  reason: the only option it preserves is commercial relicensing, which the owner has ruled
+  out, and it is paid for in contributors at the moment the project most needs them. Reopen
+  only on an owner decision to monetize, and only before the next outside contribution.

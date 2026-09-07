@@ -189,7 +189,7 @@ for how decisions get made, and [AGENTS.md](AGENTS.md) for the working standards
 decides: the language owner is final design authority before 1.0, and public reaction is
 evidence, not a vote.
 
-## License
+## License and name
 
 Licensed under either of
 
@@ -197,8 +197,18 @@ Licensed under either of
   <http://www.apache.org/licenses/LICENSE-2.0>)
 - MIT license ([LICENSE-MIT](LICENSE-MIT) or <http://opensource.org/licenses/MIT>)
 
-at your option.
+at your option. Programs you write and compile with `wzi` are yours; compiling is not
+redistribution, and the license reaches nothing you build.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for
 inclusion in the work by you, as defined in the Apache-2.0 license, shall be
-dual-licensed as above, without any additional terms or conditions.
+dual-licensed as above, without any additional terms or conditions. Commits carry a
+Developer Certificate of Origin sign-off; there is no contributor license agreement
+([CONTRIBUTING.md](CONTRIBUTING.md#license-and-sign-off)).
+
+The code is open. The name is not part of that grant: "Wizzy", "The Wizard's Ink", the
+`wzi` command name, and the logo are trademarks, and [TRADEMARK.md](TRADEMARK.md) sets out
+what you may do without asking, which is nearly everything, and the one thing reserved,
+which is that a fork changing behavior ships under its own name.
+[ADR-0141](docs/decisions/0141-the-license-stays-permissive-and-the-name-carries-the-credit.md)
+records why the two are separate mechanisms.

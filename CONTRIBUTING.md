@@ -254,8 +254,28 @@ disposition.
 - Cross-link with relative Markdown links; keep chapters short enough to read in one
   sitting.
 
-## License
+## License and sign-off
 
 By contributing, you agree that your contributions are dual-licensed under
 MIT OR Apache-2.0 (see [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE)),
-without any additional terms or conditions.
+without any additional terms or conditions. There is no contributor license agreement, and
+[ADR-0141](docs/decisions/0141-the-license-stays-permissive-and-the-name-carries-the-credit.md)
+records why: the only option one would preserve is commercial relicensing, which this
+project has ruled out, and it is paid for in contributors.
+
+You keep your copyright. Every commit certifies its provenance under the
+[Developer Certificate of Origin](https://developercertificate.org/) with a sign-off line
+naming you and a real address:
+
+```
+Signed-off-by: Jane Q. Contributor <jane@example.com>
+```
+
+`git commit -s` adds it. Sign-off says you wrote the change, or that you have the right to
+submit it under this project's license; it transfers nothing beyond that. A commit without
+one is not merged, and that includes machine-assisted work, where the submitter is the one
+certifying.
+
+The name is governed separately from the code. See [TRADEMARK.md](TRADEMARK.md): it grants
+descriptive use freely and reserves the marks themselves, which is the project's actual
+attribution mechanism.

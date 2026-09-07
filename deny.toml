@@ -1,0 +1,20 @@
+# Consumed by the `licenses` job in .github/workflows/ci.yml.
+#
+# The set is closed on purpose: a dependency arriving under terms outside it is a
+# decision (ADR-0141), not a line to append. Every entry below is reachable from
+# the current graph, and `cargo deny check licenses` fails on an unlisted expression.
+
+[graph]
+all-features = true
+
+[licenses]
+# Apache-2.0 WITH LLVM-exception is cranelift and the cap-std family; Unicode-3.0 is
+# the data half of unicode-ident; Zlib is foldhash, which offers no other arm.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.93
