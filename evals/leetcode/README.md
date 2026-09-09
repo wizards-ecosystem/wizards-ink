@@ -12,65 +12,6 @@ with one search and never mistaken for an accepted example, a spec fixture, or a
 decision. Nothing here is law: `docs/decisions/` and `docs/spec/` remain authoritative, and
 an audit program that disagrees with them is evidence, not a proposal.
 
-Started 2026-09-05 against commit `d2e9519` on Windows 11 with the release `wzi` binary.
-
-The interrupted session is now part of the owner's active Foundation preparation.
-The [integration record](../../docs/research/audit-suite-integration-2026-09-05.md)
-maps unfinished coverage, reviews, reports, and findings to the existing roadmap.
-Recovered author claims are historical evidence; the run harness and independent
-review establish current results. The suite retains its reporting role while the
-implementation program repairs accepted defects through ordinary compiler changes.
-
-The latest complete [portfolio run](results/memory-oracle-reviewed82-2026-09-05.json)
-passes all **82 files**, with 390 test blocks per backend at a 120-second subprocess
-budget. Its [dated reconciliation](results/memory-oracle-7ae3565-reconciliation.md)
-retains 82 source-matching reviews and 82 passes across the unchanged 150-task catalog;
-68 tasks had no implementation at that checkpoint. The 1,551 recorded compiler inputs
-match the 1,518-pass Rust gate on preparation base `7ae3565` with the independent
-ownership oracle. The [composition packet](../../docs/research/artifacts/memory-oracle-combined-7ae3565/README.md)
-retains the source joins and independent raw-output readback; this is a preparation-tree
-result. The prior [Core/scalar/validator run](results/oracles-combined-reviewed82-2026-09-05.json),
-[checker-owner run](results/owners-combined-reviewed82-2026-09-05.json),
-[canonical-source run](results/preparation-0bdc012-reviewed82-2026-09-05.json) and its
-committed `0bdc012` input proof remain unchanged. The remaining Foundation gates apply.
-
-The [ten new implementations](results/author-batch10-2026-09-05.json) have a separate
-[independent review](results/review-batch11-2026-09-05.json) covering their original
-constraints, 27 functions, 39 test blocks and 169 assertion statements. Independent
-finite-domain counting checks cover 27,477 principal small cases. Their original
-maximum-size workloads pass in the complete run. The retained
-[format record](results/batch10-format-2026-09-05/record.json) preserves the author's
-pre-format bytes and the reviewed layout-only transformation.
-
-The [scope review](results/scope-review-2026-09-05.json) covers all 150 catalog entries:
-143 official statements were readable and seven remain unverified behind subscription
-access. Its recorded `STATUS.md` and `ROADMAP.md` context has since changed; the original
-snapshot stays intact and the manifest exposes that staleness. A passing local test
-file does not establish omitted original-depth coverage, node-splicing or identity
-requirements, or LC0271's unavailable original contract.
-
-The earlier [six-file batch](results/author-batch9-2026-09-05.json) has a separate
-[independent review](results/review-batch9-2026-09-05.json), including original bounds,
-oracle mechanisms, finite-domain counts and materialization costs. The
-[header cleanup](results/source-header-cleanup-2026-09-05/transform.json) archives every
-pre-edit file and preserves all 222,776 declaration/body bytes. A
-[conservation review](results/review-batch10-2026-09-05.json) binds the previous 66
-algorithm reviews to the new comment-only hashes; it is not another complete algorithm
-opinion and grants no runtime credit. Verification state belongs in the
-[manifest](problems/manifest.json) and retained results, not source comments.
-
-The earlier [preparation snapshot](results/preparation-4c6a214-reconciliation.md), failed
-runs, reviewed author repairs and longer-budget observations remain unchanged.
-WZA-008/009's [runtime repair evidence](../../docs/research/artifacts/runtime-owner-bounds-f31e56c/README.md)
-explains the generic cleanup and place-alias costs that the new compiler removes.
-The original Min Stack workload now passes; its earlier 600-second timeouts remain
-historical evidence. Concurrent elapsed times are not controlled benchmarks.
-
-The [report](REPORT.md) retains the checkpoint history and remaining gaps. Final
-correctness, readability and cross-language cost grades remain unassigned until their
-required evidence is complete. Later compiler or problem changes invalidate current
-verification automatically; dated snapshots remain available.
-
 ## Layout
 
 | Path | What it holds |
@@ -155,3 +96,64 @@ The report grades seven dimensions A to F. A grade without evidence rows is not 
 | P1 | A lawful, common program cannot be written, or a documented tool contract is broken |
 | P2 | Friction with a workaround, a misleading diagnostic, or a documentation gap |
 | P3 | Polish |
+
+## Retained checkpoints
+
+Started 2026-09-05 against commit `d2e9519` on Windows 11 with the release `wzi` binary.
+
+The interrupted session is now part of the owner's active Foundation preparation.
+The [integration record](../../docs/research/audit-suite-integration-2026-09-05.md)
+maps unfinished coverage, reviews, reports, and findings to the existing roadmap.
+Recovered author claims are historical evidence; the run harness and independent
+review establish current results. The suite retains its reporting role while the
+implementation program repairs accepted defects through ordinary compiler changes.
+
+The latest complete [portfolio run](results/memory-oracle-reviewed82-2026-09-05.json)
+passes all **82 files**, with 390 test blocks per backend at a 120-second subprocess
+budget. Its [dated reconciliation](results/memory-oracle-7ae3565-reconciliation.md)
+retains 82 source-matching reviews and 82 passes across the unchanged 150-task catalog;
+68 tasks had no implementation at that checkpoint. The 1,551 recorded compiler inputs
+match the 1,518-pass Rust gate on preparation base `7ae3565` with the independent
+ownership oracle. The [composition packet](../../docs/research/artifacts/memory-oracle-combined-7ae3565/README.md)
+retains the source joins and independent raw-output readback; this is a preparation-tree
+result. The prior [Core/scalar/validator run](results/oracles-combined-reviewed82-2026-09-05.json),
+[checker-owner run](results/owners-combined-reviewed82-2026-09-05.json),
+[canonical-source run](results/preparation-0bdc012-reviewed82-2026-09-05.json) and its
+committed `0bdc012` input proof remain unchanged. The remaining Foundation gates apply.
+
+The [ten new implementations](results/author-batch10-2026-09-05.json) have a separate
+[independent review](results/review-batch11-2026-09-05.json) covering their original
+constraints, 27 functions, 39 test blocks and 169 assertion statements. Independent
+finite-domain counting checks cover 27,477 principal small cases. Their original
+maximum-size workloads pass in the complete run. The retained
+[format record](results/batch10-format-2026-09-05/record.json) preserves the author's
+pre-format bytes and the reviewed layout-only transformation.
+
+The [scope review](results/scope-review-2026-09-05.json) covers all 150 catalog entries:
+143 official statements were readable and seven remain unverified behind subscription
+access. Its recorded `STATUS.md` and `ROADMAP.md` context has since changed; the original
+snapshot stays intact and the manifest exposes that staleness. A passing local test
+file does not establish omitted original-depth coverage, node-splicing or identity
+requirements, or LC0271's unavailable original contract.
+
+The earlier [six-file batch](results/author-batch9-2026-09-05.json) has a separate
+[independent review](results/review-batch9-2026-09-05.json), including original bounds,
+oracle mechanisms, finite-domain counts and materialization costs. The
+[header cleanup](results/source-header-cleanup-2026-09-05/transform.json) archives every
+pre-edit file and preserves all 222,776 declaration/body bytes. A
+[conservation review](results/review-batch10-2026-09-05.json) binds the previous 66
+algorithm reviews to the new comment-only hashes; it is not another complete algorithm
+opinion and grants no runtime credit. Verification state belongs in the
+[manifest](problems/manifest.json) and retained results, not source comments.
+
+The earlier [preparation snapshot](results/preparation-4c6a214-reconciliation.md), failed
+runs, reviewed author repairs and longer-budget observations remain unchanged.
+WZA-008/009's [runtime repair evidence](../../docs/research/artifacts/runtime-owner-bounds-f31e56c/README.md)
+explains the generic cleanup and place-alias costs that the new compiler removes.
+The original Min Stack workload now passes; its earlier 600-second timeouts remain
+historical evidence. Concurrent elapsed times are not controlled benchmarks.
+
+The [report](REPORT.md) retains the checkpoint history and remaining gaps. Final
+correctness, readability and cross-language cost grades remain unassigned until their
+required evidence is complete. Later compiler or problem changes invalidate current
+verification automatically; dated snapshots remain available.

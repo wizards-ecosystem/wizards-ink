@@ -1,4 +1,4 @@
-# Design: Compiler Architecture, IRs, Backends, and the Queryable Compiler
+# Compiler architecture
 
 The compiler is one library built as a database of memoized queries, so the command line,
 an editor, and an agent all ask the same engine the same questions.
@@ -128,12 +128,10 @@ Backend specifics decided by the research pass ([research/runtime.md](../researc
   fallback); linear-memory RC always, never WasmGC; emitted WASI components carry WIT
   worlds mirroring the capability manifest.
 
-## The compiler is a queryable service, built that way from day one
+## Compiler queries
 
-Traditional compilers serve one client (a human running a batch build). Wizzy's compiler
-assumes five: human, IDE, CI, static analyzers, and AI agents. To avoid the rewrite
-every batch compiler eventually faces, **stage 0 is built on a Salsa query spine from
-its first commit** ([research/syntax-tooling.md](../research/syntax-tooling.md)):
+The CLI, editors, CI, static analyzers, and agents share a Salsa query database
+([research/syntax-tooling.md](../research/syntax-tooling.md)):
 
 - Crates: `salsa` (incremental memoized queries, the extraction of rustc's query
   system), `rowan` (lossless error-tolerant CST), `la-arena`, `line-index`.
@@ -294,10 +292,9 @@ of the frontier integration record keeps the two apart.
 
 ## Partial programs and typed holes
 
-Editors and agents live in broken intermediate states, so the frontend degrades
-
-gracefully, with Hazel's marked-calculus principle adopted from day one: **the checker
-produces a typed result for every parseable program** (error nodes get an error type
+Editors and agents work with incomplete programs. Following Hazel's marked-calculus
+principle, **the checker produces a typed result for every parseable program**
+(error nodes get an error type
 that unifies with everything, so one mistake never cascades into fifty). `???` is a
 first-class **typed hole**, **shipped early**: it arrived with the query API rather
 than waiting for v0.3, because the queries are what make it worth having:

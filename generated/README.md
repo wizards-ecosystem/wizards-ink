@@ -5,11 +5,9 @@ programs against the specification and the compiler; the harness
 ([crates/wizc/tests/generated.rs](../crates/wizc/tests/generated.rs)) runs everything they
 write through `check`, `fmt`, `run` and `test` on both backends and sorts what fails.
 
-This exists because every "revisit if" in the decision corpus asks for the same thing (
-*a program that should work and does not*) and nothing else in the project produces one.
-The acceptance corpus is seventeen programs written by the language's own designers to
-demonstrate the design, and adoption is deliberately not the success metric. Without this,
-the condition that reopens a decision can never fire.
+Generated programs test whether a new user can express a complete task using the spec
+and compiler feedback. They complement the designer-written acceptance corpus and supply
+reproducible evidence for a decision's revisit conditions.
 
 `programs/` is **not checked in**. It is a stress population, not an acceptance corpus.
 
@@ -77,11 +75,11 @@ graduates individually, rewritten to the corpus's standard, with a human reason 
 
 [`selfhost/`](selfhost/) is a compiler for a small language, written in Wizzy: lexer,
 parser, resolver and type checker, evaluator, and structured diagnostics, over nine
-modules. It exists to answer the question [ROADMAP.md](../ROADMAP.md)'s v0.4 actually
-asks, which a single algorithm problem cannot: whether the language carries a compiler at
-the shape and size of one. What it found is recorded in the
-[pre-bootstrap readiness report](../docs/research/archive/pre-bootstrap-readiness-2026-08-29.md),
-including the two gaps that block the real bootstrap.
+modules. It tests whether Wizzy can express a program shaped like a compiler; it does
+not compile Wizzy or establish self-hosting. The
+[pre-bootstrap readiness report](../docs/research/archive/pre-bootstrap-readiness-2026-08-29.md)
+retains the original findings. [STATUS.md](../STATUS.md) owns current limitations and
+[ROADMAP.md](../ROADMAP.md#program-map) owns the bootstrap acceptance.
 
 Like the catalogue, it is evidence rather than acceptance corpus, so it stays here and
 nothing in it is promoted into [`examples/`](../examples/) wholesale.

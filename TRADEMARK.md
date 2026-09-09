@@ -1,16 +1,16 @@
-# Trademark Policy
+# Trademark policy
 
-This policy governs use of the Wizzy name and logo. The source code is open under
-permissive licenses; the name is not part of that grant.
+You may use the Wizzy name to describe compatible software, distribute unmodified
+releases, and teach or write about the language. **A fork that changes behavior ships
+under its own name.** The permissions and reserved uses below govern the names and logo.
 
 "Wizzy", "The Wizard's Ink", the `wzi` command name, and the Wizzy logo are trademarks of
 Isaac Limb. Neither [LICENSE-MIT](LICENSE-MIT) nor [LICENSE-APACHE](LICENSE-APACHE)
-conveys them: Apache-2.0 section 6 declines to grant trademark rights explicitly, and the
-MIT license grants copyright permissions only.
+conveys ownership of them. Apache-2.0 section 6 addresses trademark use; the MIT license
+grants copyright permissions.
 
-The whole policy in one sentence: **use the name to describe what something is, not to
-name what something is.** Nothing here places a condition on your use of the code or
-restricts what either license already permits.
+Nothing here places a condition on your use of the code or restricts what either
+license already permits.
 
 ## You do not need permission to
 
@@ -30,8 +30,7 @@ restricts what either license already permits.
 ## You do need permission to
 
 - Call a modified compiler, runtime, or toolchain "Wizzy", or anything near enough to be
-  mistaken for it. **A fork that changes behavior ships under its own name.** It may, and
-  should, say it is derived from Wizzy.
+  mistaken for it. A fork may, and should, say it is derived from Wizzy.
 - Use the marks so as to state or imply that the project endorses, sponsors, certifies, or
   maintains your product, service, event, or credential.
 - Use the marks in your company name, product name, domain name, or as your own logo.
@@ -41,37 +40,31 @@ restricts what either license already permits.
 
 ## Why a fork renames
 
-A programming language is a compatibility promise. When two different compilers answer to
-the same name, a program that runs under one and fails under the other has no way to say
-which one was wrong, and every bug report, benchmark, and security advisory inherits that
-ambiguity. Renaming is not a restriction on the fork's freedom; it is what keeps the
-promise attached to something checkable.
+A distinct name identifies which compiler a program, bug report, benchmark, or security
+advisory concerns. The rationale is recorded in
+[ADR-0141](docs/decisions/0141-the-license-stays-permissive-and-the-name-carries-the-credit.md).
 
 ## Crediting Wizzy
 
-Nothing in this section is required.
+Public credit is optional: "Built with Wizzy", "Powered by Wizzy", a README line, or a
+project link. For a modified distribution, naming Wizzy as the upstream in your README
+and release notes is encouraged, not required.
 
-If Wizzy was useful to you, say so in the form that fits: "Built with Wizzy", "Powered by
-Wizzy", a line in your README, or a link to the project. If you ship a modified
-distribution, name Wizzy as the upstream in your README and your release notes.
+Redistribution of Wizzy code has separate license obligations:
 
-What the licenses do require, if you redistribute Wizzy or a derivative:
+- Follow [LICENSE-MIT](LICENSE-MIT) or [LICENSE-APACHE](LICENSE-APACHE), whichever you
+  choose, including its notice requirements.
+- Apache-2.0 section 4 also covers modified-file notices and retention of applicable
+  attribution from [NOTICE](NOTICE); it specifies where that attribution may appear.
 
-- Keep the copyright notice and license text, per [LICENSE-MIT](LICENSE-MIT) or
-  [LICENSE-APACHE](LICENSE-APACHE), whichever you take.
-- Under Apache-2.0, reproduce the attribution text in [NOTICE](NOTICE) wherever your
-  distribution normally displays third-party notices (Apache-2.0 section 4(d)).
-
-Compiling a program with `wzi` is not redistributing Wizzy. Programs you write and build
-are yours, and you owe the project nothing for them.
+Merely compiling a program with `wzi` is not redistributing Wizzy. If you distribute
+Wizzy code, including the runtime, the chosen license applies to that code.
 
 ## Asking
 
-Open an issue describing the use. For anything you would rather not raise in public, use
-the private owner channel in [GOVERNANCE.md](GOVERNANCE.md#releases-and-publication).
-Permission for a specific, described use is usually quick and usually yes. The cases this
-policy reserves are the ones where a user could be misled about what they are running or
-who stands behind it.
+Describe the proposed use in an issue once public issue tracking opens. Before then, or
+for a private request, use the owner channel in
+[GOVERNANCE.md](GOVERNANCE.md#releases-and-publication).
 
 ## Changes
 

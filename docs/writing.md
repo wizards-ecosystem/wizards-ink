@@ -1,10 +1,8 @@
 # Writing Wizzy documentation
 
-This is the house style for every page a reader sees: the README, the site, and the
-canonical documents under `docs/` that the site stages.
-
-Read it before changing documentation. It is short on purpose; the review checklist at
-the end is the part to keep open while editing.
+Write documentation for the reader's task, with the answer first and evidence beside
+claims. This guide applies to the README, the site, and canonical documents under
+`docs/`. Read it before editing; use the [checklist](#review-checklist) during review.
 
 ## Voice
 
@@ -118,100 +116,18 @@ Technical vocabulary and correct punctuation are never defects.
 
 ## Before and after
 
-Each pair is a real passage from this repository and the edit that replaced it.
+| Problem | Before | After |
+| --- | --- | --- |
+| Abstract claim | "Compiler-carried technical leverage" | Name the checks: values do not alias, failures are handled or propagated, and tasks stay inside their starting scope. |
+| Undefined term | "A `uses` clause declares authority." | "An effect is a kind of authority a function may exercise: `io` for the console, `fs.read` for reading files. A `uses` clause names the permitted effects." |
+| Slogan heading | "Behavior stays honest" | "Authority is checked before main runs" |
+| Incomplete procedure | Commands without a starting directory or result | State the working directory, run the commands, and quote the observed output. |
+| Process in a tutorial | "CI compares the two backends." | Explain what the example prints. Put the verification procedure in contributor documentation. |
 
-**Replace an abstract claim with what happens** (`site/src/content/docs/learn/index.md`).
-
-Before: "Wizzy is an experimental language for compiler-carried technical leverage."
-
-After: "Wizzy is an experimental language for backend and userland programs. Its compiler
-checks that values never alias, that failures are handled or propagated, that tasks stay
-inside the scope that started them, and that a program does not reach more of the host
-than it declares."
-
-Why: "compiler-carried technical leverage" names a thesis, not a behavior. The reader of
-the Learn index needs to know what the compiler will do for them.
-
-**Define the term before using it** (`site/src/content/docs/learn/tour.mdx`).
-
-Before: "A `uses` clause declares the authority a function promises to permit. The
-compiler infers actual authority across the call graph and requires it to fit that
-declaration. Public APIs may reserve compatible headroom."
-
-After: "An effect is a kind of authority a function may exercise: `io` for the console,
-`fs.read` for reading files, `net` for the network. Every function's signature carries a
-`uses` clause naming the effects it may use, and the compiler infers the true set across
-every call, so a clause that says less than the body does is an error."
-
-Why: the original used "authority", "call graph", and "headroom" before defining any of
-them. The rewrite defines effect and authority with three concrete examples, then states
-the rule.
-
-**Make the heading name its subject** (`site/src/pages/index.astro`).
-
-Before: "Behavior stays honest".
-
-After: "Authority is checked before main runs".
-
-Why: the section is about the compiler inferring authority and refusing a launch that
-exceeds its grant. The new heading says so; the old one could head any section.
-
-**Give a procedure its directory and its result** (`site/src/content/docs/learn/first-project.md`).
-
-Before: a command list starting with `cargo build -p wzi --locked`, followed by "The
-generated project contains source, tests, an `AGENTS.md` with the project workflow and
-authority rules, and a `CLAUDE.md` that imports that single authored instruction source."
-
-After: "This page assumes you have built the toolchain and are in the repository root, so
-the binary is at `target/debug/wzi`." Then, per command, what it prints: "`wzi new` prints
-`created hello_wizzy/` and writes four files"; "`wzi run` runs `fn main()` and prints
-`Hello, Wizzy!`", with the test summary quoted.
-
-Why: a tutorial step needs a starting point and an observable result. The reader can now
-tell whether each step worked.
-
-**Keep the caveat beside the claim, and repair the sentence** (`site/src/content/docs/reference/capabilities.mdx`).
-
-Before: "Holding a root is not yet an enforcement mechanism. Nothing in the standard
-library asks for one, so a program that ignores its `caps` parameter reaches the same host
-surface as a program that takes it, and authority remains ambient below the entry. What
-the root buys today is that the value attenuation will start from exists and cannot be
-forged."
-
-After: "Holding the root is not yet an enforcement mechanism. No standard-library
-operation asks for it, so a program that ignores its `caps` parameter reaches the same host
-surface as one that uses it, and authority below the entry is still ambient. What the root
-provides today is a starting point that attenuation can build on and that no program can
-forge."
-
-Why: the last sentence was ungrammatical, and the caveat is material: the status page
-states it and the claims matrix requires it in the same passage as any mention of the
-root. The rewrite keeps every condition and fixes only the wording.
-
-**Remove project process from a tutorial** (`site/src/content/docs/learn/tour.mdx`).
-
-Before: "The site runs this program, checks its test block, compares its stdout, and runs
-the same non-concurrent source on the VM and reference tree walker."
-
-After: "`exposed` copies `service` into `next`, pushes a port, and returns the new value.
-The original is untouched, so the program prints:" followed by the two output lines.
-
-Why: a first-time reader wants to know what the program does. How CI checks the example
-is stated once, on the Checked examples page and in `examples/site/README.md`.
-
-**Split a slogan section into its subjects** (`site/src/pages/index.astro`).
-
-Before: a pillar titled "Modern guarantees without the tax" covering memory safety,
-value semantics, immutability, `Result`, exhaustive matching, the formatter, and
-structured concurrency in one paragraph.
-
-After: the pillar is titled "Checks on every ordinary program" and each sentence names
-one check and its mechanism: values do not alias and `inout` marks both ends of a
-mutation; failures use `Result` and prefix `try`; a `match` covers every case; on the VM,
-green tasks use `spawn` inside `scope`.
-
-Why: the old title promised a benefit without saying which; the new one names the subject
-that unites the paragraph, and each sentence carries its own mechanism.
+A shorter caveat must keep the same boundary. For example: "Holding the root is not yet
+an enforcement mechanism. No standard-library operation asks for it, so authority below
+the entry is still ambient." Keep that limitation beside any root-capability claim;
+[STATUS.md](../STATUS.md) owns the fact and [claims.md](launch/claims.md) governs its use.
 
 ## Passages to leave alone
 

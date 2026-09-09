@@ -1,4 +1,4 @@
-# Design: Tooling, the `wzi` CLI
+# Tooling and the wzi CLI
 
 `wzi` is the one toolchain binary: the formatter, test runner, documentation generator,
 and query servers ship with the compiler and read its model directly.
@@ -213,6 +213,17 @@ fuzzing.
    before staging any file. It verifies the backed-up originals still match the analyzed
    revisions, then installs every staged output or restores every original. `--check`
    executes the identical virtual transaction without touching the filesystem.
+
+## Editor integrations
+
+The planned 1.0 extension is a thin client: syntax highlighting plus `wzi lsp`, with no
+bundled compiler. It resolves an explicit `wizzy.server.path` before `wzi` on `PATH`
+and starts the server only in trusted workspaces. This is a planned configuration
+surface, not a setting consumed by the current toolchain.
+
+Until an extension is released, use a generic Language Server Protocol client as
+explained in [editor setup](../../site/src/content/docs/guides/editor-setup.md).
+[STATUS.md](../../STATUS.md) owns release and implementation status.
 
 ## Distribution
 

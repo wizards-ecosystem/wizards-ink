@@ -15,11 +15,10 @@ panics. This program has one:
 
 ## Run tests
 
-From a project directory, `wzi test` runs every test block under `src/` and `tests/`.
-Given a file, it runs that file's blocks:
+With your built `wzi` on `PATH`, run `wzi test` from a project directory to execute every
+test block under `src/` and `tests/`. To run the example above, use the repository root:
 
 ```sh
-wzi test
 wzi test examples/site/query_target.wzi
 ```
 
@@ -56,7 +55,7 @@ Tests that use `spawn` or `scope` are VM-only; the tree walker refuses them.
 
 ## Keep the tree clean in CI
 
-The three commands that gate a change are:
+From your Wizzy project directory, run:
 
 ```sh
 wzi fmt --check

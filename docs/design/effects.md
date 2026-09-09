@@ -1,7 +1,8 @@
-# Design: Effects, Always Visible and Machine-Maintained ("Dial 3")
+# Effects and capture summaries
 
-An effect is a kind of authority a function may exercise, such as `io` or `fs.read`, and
-every signature shows its effects in a `uses` clause the compiler infers and checks.
+An effect is a kind of authority a function may exercise, such as `io` or `fs.read`.
+Functions that exercise authority show their effects in a `uses` clause the compiler
+infers and checks.
 
 "Dial 3" names that setting on a dial of how visible effects could be: invisible and
 fully inferred, declared only at public boundaries, or always visible and maintained by
@@ -14,11 +15,9 @@ research pass ([research/effects.md](../research/effects.md)), and reconciled by
 [ADR-0080](../decisions/0080-uses-projects-nominal-captures.md). Clause merging follows
 [ADR-0103](../decisions/0103-uses-merge-is-base-aware.md).
 
-**The normative surface is [spec/13](../spec/13-effects.md).** What a clause means, what
-the compiler checks, and what is not built yet are settled there; this document is the
-rationale: why Dial 3 rather than the four alternatives, why suspension is never
-displayed, why mocking is capability values and not handlers. Where the two differ, the
-chapter is right and this is stale.
+[Specification chapter 13](../spec/13-effects.md) owns the normative rules. This page
+explains visible clauses, hidden suspension facts, and capability-based mocking.
+The specification wins if the two disagree.
 
 **Status: enforced.** Set-based rank-1 inference over the call graph, both-directions
 clause checking, machine-applicable fixes behind `wzi fix`, sorted-and-rolled-up

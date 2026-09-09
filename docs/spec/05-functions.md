@@ -298,12 +298,11 @@ moves it to its own indented line, with the opening brace below it, when it does
 Effects inside a clause are always sorted, and a namespace is rolled up (`uses fs`) when
 every effect under it is present.
 
-The clause is an authority contract checked in **both** directions: an authority kind the
-body reaches and the clause omits is an error, and one the clause claims and the body never
-reaches is an error too. **A bare signature is a compiler-verified proof of authority
-freedom, not referential purity.** Nobody writes a clause by hand; every such error carries a machine-applicable fix, and
-`wzi fix` applies them all. The whole of it is [chapter 13](13-effects.md); decision:
-[ADR-0008](../decisions/0008-effects-dial-3.md).
+The clause is an authority contract: reaching an undeclared authority kind is an error.
+Private clauses must also omit unused effects; a public clause may reserve headroom.
+[Chapter 13](13-effects.md) owns these rules and their diagnostics. For a complete body,
+the compiler checks a bare signature for authority freedom, not referential purity.
+`wzi fix` maintains the clauses.
 
 Effects are **declared**, never built in. A module that owns effectful primitives
 declares the effect they carry:
@@ -325,7 +324,8 @@ to `uses fs`.
 
 A *declared* effect has no primitive to carry it until host functions arrive with the
 capability runtime in v0.3, so today `effect ai` reserves the name and nothing can yet
-claim it honestly.
+perform it. A public signature may reserve it under
+[chapter 13's headroom rule](13-effects.md#pub-may-reserve-headroom).
 
 Effects are transitive: a function has the union of its own primitive effects and those
 of everything it calls, computed to a fixpoint (so recursion and mutual recursion are
@@ -347,12 +347,13 @@ the capability runtime in v0.3.
 
 ## Entry point
 
-`fn main()` or `fn main() -> Result<(), E>` where `E: Show`, with no parameters until the
-capability runtime lands. It carries an authority clause like any other function, so a
-`main` that prints is `fn main() uses io`
-([chapter 13](13-effects.md)). Command-line arguments come from `std.env`
-([chapter 9](09-modules.md)). After the root call and its ordinary cleanup complete, the
-host maps an `Err` to its displayed stderr text and process code 1. This mapping is not a
-guest `io` or `proc` operation ([ADR-0105](../decisions/0105-entry-errors-are-host-outcomes.md)).
-In v0.3+, `main` is also where the root capability arrives
-([design/authority.md](../design/authority.md)).
+`main` accepts either no parameters or one `caps: Caps` parameter. It returns unit or
+`Result<(), E>` where `E: Show`, and carries a `uses` clause like any function.
+[Chapter 9](09-modules.md#standard-surface-inventory) owns the four signatures, root
+grant, and entry ABI; [ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md)
+fixes what the root contains. Root attenuation remains unbuilt.
+
+Command-line arguments come from `std.env`. After the root call and ordinary cleanup,
+the host maps an `Err` to displayed stderr text and process code 1. This is not a guest
+`io` or `proc` operation
+([ADR-0105](../decisions/0105-entry-errors-are-host-outcomes.md)).

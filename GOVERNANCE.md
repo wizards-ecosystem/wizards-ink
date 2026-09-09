@@ -1,11 +1,10 @@
 # Governance
 
-Wizzy is owner-led before 1.0. The language owner is the final authority for language
-design, roadmap scope, compatibility baselines, and releases. Contributions are welcome;
-acceptance is based on evidence and fit with the recorded design, not on a vote.
+Before 1.0, the language owner decides language design, roadmap scope, compatibility
+baselines, and releases. Acceptance depends on evidence and the recorded design, not a vote.
 
 This policy implements [ADR-0125](docs/decisions/0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md)
-and the staged stability policy in
+and the staged stability of
 [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md). The contribution mechanics
 live in [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -31,9 +30,8 @@ proof conflict, or reproducible measurement. The owner resolves the conflict by 
 2. recording an explicit limitation and moving the work to its owning milestone; or
 3. accepting a superseding ADR before the conflicting behavior lands.
 
-Review disagreement follows the same path. Repeating preferences is not escalation;
-bringing stronger evidence is. Conduct or safety concerns may be raised privately to the
-owner and are handled separately from the technical merits of a proposal.
+Review disagreements follow the same evidence-based path. Conduct or safety concerns
+may be raised privately to the owner, separately from a proposal's technical merits.
 
 ## Supersession
 
@@ -62,11 +60,9 @@ The declaration binds one source revision to the required tests, retained eviden
 limitations, compatibility promise, artifacts, and public wording. Planned behavior is
 never published as shipped behavior.
 
-Security reports are not design votes and do not wait for roadmap priority. Until a public
-reporting route exists, report a suspected vulnerability to the owner through the private
-channel by which repository access was granted, without placing exploit details in a
-public issue. A public preview cannot ship until its release record names a private
-reporting route, supported versions, disclosure process, and response owner.
+Security reports follow [SECURITY.md](SECURITY.md) and do not wait for roadmap priority.
+A public preview cannot ship until its release record names a private reporting route,
+supported versions, disclosure process, and response owner.
 
 ## Amendments
 

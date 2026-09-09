@@ -23,11 +23,9 @@ configuration file. To use it:
 The server provides diagnostics, hover, go-to-definition, completion, formatting, and
 rename edits; [Language Server Protocol](../lsp/) describes that surface and its limits.
 
-There is no released editor extension or marketplace package. Manual configuration is the
-supported path until an extension exists, and the extension is planned as a thin client
-for Wizzy 1.0: highlighting plus `wzi lsp`, with no bundled compiler, resolving an
-explicit `wizzy.server.path` before `wzi` on `PATH` and starting the server only in
-trusted workspaces.
+There is no released editor extension or marketplace package. Configure a generic LSP
+client manually; [Tooling](../../reference/tooling/#editor-integrations) owns the
+planned extension contract.
 
 If the server exits, read its standard error, then reproduce the problem with `wzi check`
 on the same file before reporting a compiler defect.

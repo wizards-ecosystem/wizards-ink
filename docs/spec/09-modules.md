@@ -97,14 +97,11 @@ pub fn area(p: Polygon) -> Float { ... }
 fn helper() { ... }        // private to this module
 ```
 
-A `pub` item's **signature may not name a private type**, which is `private-in-public`. A public
-function's parameters and return, a public struct's fields, a public enum's payloads, and
-an annotated public constant's type are all part of what the module exports, so a private
-type in one of them is exported too: the importing module is refused the name `Closed`
-and can still hold one, and read every field of it. Privacy that a single public function
-undoes is not privacy. Either mark the type `pub`, or keep the item off the module's
-surface, and the author hears about it at the signature, which is where the decision was
-made, rather than at somebody else's use.
+A `pub` item's **signature may not name a private type**, which is `private-in-public`.
+The rule covers function parameters and returns, struct fields, enum payloads, and
+annotated public constants. It prevents a public item from exposing a type the importing
+module cannot name. Mark the type `pub` or keep the item private; the diagnostic points
+to the exporting signature.
 
 ### Opaque public types
 

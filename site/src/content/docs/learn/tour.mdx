@@ -7,9 +7,9 @@ sidebar:
 
 import WizzyExample from "../../../components/WizzyExample.astro";
 
-Each section below shows one thing the compiler checks, on a complete program that the
-site runs. Read the program, then the sentence that says what it prints. You do not need
-a toolchain to follow along; [Installation](../installation/) comes next.
+Learn value semantics, errors, effects, tasks, resources, and compiler queries through
+short examples and their output. You do not need a toolchain to read the tour;
+[Installation](../installation/) comes next.
 
 ## Values copy; they never alias
 
@@ -46,9 +46,9 @@ to full error-handling programs in the acceptance corpus.
 ## The compiler knows what a function may do
 
 An effect is a kind of authority a function may exercise: `io` for the console, `fs.read`
-for reading files, `net` for the network. Every function's signature carries a `uses`
-clause naming the effects it may use, and the compiler infers the true set across every
-call, so a clause that says less than the body does is an error. A signature with no
+for reading files, `net` for the network. A function's `uses` clause names the effects
+it may use. The compiler infers the true set across every call, so a clause that says
+less than the body does is an error. A signature with no
 clause is a checked promise that the function exercises no authority at all. `wzi fix`
 writes and updates the clauses, so nobody maintains them by hand.
 

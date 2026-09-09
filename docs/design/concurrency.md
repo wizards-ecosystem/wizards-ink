@@ -1,4 +1,4 @@
-# Design: Concurrency, Colorless and Structured
+# Colorless concurrency
 
 Wizzy runs concurrent work on green tasks, lightweight threads its own runtime schedules,
 and no function is marked for them: there is no `async` keyword, and any function may
@@ -117,10 +117,10 @@ The rules follow Trio's structured-concurrency model, stated exactly:
 
 ### Implemented runtime
 
-The production scheduler is **single-threaded with a FIFO ready queue**, so concurrent
-programs have reproducible output. Simulation and replay replace only driver choices;
-they use the same VM transitions, fuel checkpoints, host-result mapping, and unwind
-machine.
+The production scheduler is **single-threaded with a FIFO ready queue**. Its scheduling
+is deterministic; host effects can still change output between runs. Simulation and
+replay replace only driver choices; they use the same VM transitions, fuel checkpoints,
+host-result mapping, and unwind machine.
 
 - First child failure is primary. Sibling cancellation is level-triggered, and cleanup
   runs under a shield until all structural plans retire.

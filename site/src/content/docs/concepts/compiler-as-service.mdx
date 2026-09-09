@@ -10,8 +10,9 @@ import WizzyExample from "../../../components/WizzyExample.astro";
 The compiler library owns parsing, checking, effect and authority analysis, formatting,
 documentation, and the answers to every query. The command line, the JSON-line service,
 the language server, and the MCP server are thin clients of that one model. There is no
-second implementation of the language inside any tool, so an editor's hover and
-`wzi check` cannot disagree.
+second implementation of the language inside a frontend. An editor query and
+`wzi check` use the same analysis; they may examine different inputs when the editor has
+unsaved changes.
 
 <WizzyExample name="typed_hole" />
 
@@ -29,10 +30,8 @@ The same model reaches every tool:
 - `wzi mcp`, which exposes the shared query catalogue to agents;
 - semantic rename, formatting, `wzi doc`, and `wzi explain`.
 
-A tool that wants a fact the compiler has not kept is fixed by keeping the fact, not by
-re-deriving it from text. An editor's unsaved buffers are inputs to the model, and a
-proposed edit can be checked against the revision it was written for before it is applied.
+An editor's unsaved buffers are inputs to the model. A proposed edit can be checked
+against the revision it was written for before it is applied.
 
 No AI system is required for any of this. An agent receives the same compiler-owned facts
-an editor does, and a generated edit that passes the checks has passed the checks, which is
-not the same as being correct.
+an editor does. Passing compiler checks does not prove that a generated edit is correct.

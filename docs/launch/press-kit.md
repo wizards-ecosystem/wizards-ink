@@ -169,7 +169,8 @@ HN rules.
 Keep assets functional:
 
 - project wordmark and icon in SVG plus accessible raster sizes;
-- 1280 by 640 repository/social preview;
+- 1280 by 640 GitHub repository preview and a separate 1200 by 630 website social card,
+  as specified in the [site operations runbook](site-operations.md#finish-the-launch);
 - one architecture diagram with text alternative;
 - two terminal recordings with raw command transcripts;
 - syntax-highlighted code images whose complete source is linked;

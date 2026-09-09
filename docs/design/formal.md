@@ -1,4 +1,4 @@
-# Design: the theory track, Wizzy Core and its theorems
+# Wizzy Core and evidence
 
 Wizzy Core is the small calculus every surface construct is translated into, and it is
 the definitive answer to what a construct means.

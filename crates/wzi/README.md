@@ -1,13 +1,20 @@
 # wzi
 
-The command-line toolchain for [Wizzy](https://github.com/wizards-ecosystem/wizards-ink), a
-statically typed language whose compiler knows about effects, resources, authority, and
-concurrency.
+`wzi` is the command-line toolchain for
+[Wizzy](https://github.com/wizards-ecosystem/wizards-ink). It runs, checks, tests, and
+formats programs, and exposes the compiler through CLI, LSP, MCP, and JSON queries.
 
-One binary, batteries included: `wzi run`, `check`, `test`, `fmt`, `new`, `fix`,
-`effects`, `explain`, `doc`, `repl`, and the `lsp`, `mcp`, and `serve` query frontends.
-The formatter has no options.
+Run `wzi --help` for the command list. The
+[CLI reference](https://github.com/wizards-ecosystem/wizards-ink/blob/main/site/src/content/docs/reference/cli.md)
+documents arguments and defaults; the
+[installation guide](https://github.com/wizards-ecosystem/wizards-ink/blob/main/site/src/content/docs/learn/installation.md)
+explains building from source.
 
-Wizzy is pre-0.1. See the repository for what currently holds.
+Wizzy is experimental. See
+[STATUS.md](https://github.com/wizards-ecosystem/wizards-ink/blob/main/STATUS.md) for
+implementation and release limits.
 
-Licensed under either of MIT or Apache-2.0, at your option.
+Licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE), at your option.
+[NOTICE](NOTICE) carries distribution attribution; the
+[trademark policy](https://github.com/wizards-ecosystem/wizards-ink/blob/main/TRADEMARK.md)
+governs the names and logo.

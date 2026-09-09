@@ -11,58 +11,21 @@ truth. The public-documentation pass must refresh HEAD-sensitive facts before
 publication, and the release owner must repeat the checks in
 [launch readiness](readiness.md) at the candidate release SHA.
 
-## Executive recommendation
+## Launch approach
 
-1. **Core story.** The thesis is owned by [docs/vision.md](../vision.md) and copied
-   byte for byte into the README and [positioning](positioning.md); no launch document
-   restates it. The strongest differentiator is the connected authority story, not a
-   collage of favorite features from other languages. The durable design line is
-   **Simple source. Sophisticated compiler.**
-2. **First public launch.** Do not launch at the current private pre-release state.
-   Target [Gate 2](readiness.md#gate-2-public-preview), which follows Gate 1 (the
-   Foundation and Bootstrap Baseline) and the v0.4 self-hosting fixed point. Call the
-   release whatever version engineering warrants; the gate, not the number, triggers
-   launch eligibility.
-3. **Hard blockers.** Close known soundness issues; complete the end-to-end package and
-   runtime-authority path; reach the A, B, C fixed point; ship reproducible, checksummed
-   and attested artifacts; document supported and unsupported platforms; publish
-   runnable examples, a credible website, a security model, license, governance,
-   conduct and contribution paths; rehearse a clean install; and pass the full
-   cross-platform release gate. The complete list is under
-   [Gate 2](readiness.md#gate-2-public-preview).
-4. **Five priority channels.** They are: (1) the repository and release page as the proof
-   surface, (2) the author's personal technical network, (3) Changelog as the first
-   editorial submission, (4) LWN for a matched technical proof, and (5) InfoQ for a
-   later practitioner article. Hacker News sits outside the five and is conditional:
-   Show HN is valuable only if the author is already a genuine community participant
-   and writes every HN submission and reply personally. Channel constraints and exact
-   routes are in
-   [outlets and communities](outlets.md).
-5. **Social timing.** Begin public social activity only when the repository is public
-   and the Beat 1 candidate can be installed and run. The first post is a short personal
-   demonstration of the authority path with exact release and reproduction links, not
-   a countdown or teaser. Use LinkedIn plus one long-form video home; treat X as
-   optional distribution. See [social strategy](social.md).
-6. **First follow-up beat.** Self-hosting ships inside Beat 1; Beat 2 is the first
-   public compatibility transition, a named language-level change executed with
-   `wzi fix` and a rehearsed migration. Until Beat 1, the checked-in bootstrap
-   rehearsal is evidence of preparation, not self-hosting.
-7. **Credibility risks.** The largest risks are overstating capability isolation before
-   Gate 1 holds, implying formal proof where laws are only specified or tested,
-   generalizing a seven-row Windows benchmark, implying deterministic scheduling is a
-   language guarantee, calling the rehearsal self-hosting, and making AI authorship the
-   story. The [claims matrix](claims.md) defines safe wording.
-8. **Deliberate non-actions.** Do not make the repository public yet; do not solicit
-   votes, stars, or testimonials; do not buy attention; do not pitch mainstream press;
-   do not open a branded account on every network; do not seek GitHub Linguist
-   recognition before organic eligibility; do not pitch r/ProgrammingLanguages while
-   its current rule rejects LLM-reliant projects; and do not submit AI-written or
-   AI-edited prose to Hacker News.
-9. **Between beats.** Launch events do not create adoption on their own. After Beat 1
-   the project runs the [adoption system](adoption.md): feature-led release posts on a
-   steady cadence, a zero-install first touch, one community venue, a contributor
-   ladder, honest funding transparency, and the agent-enablement set that gives coding
-   assistants a working path into a language absent from their training data.
+Lead with the connected authority model and a runnable demonstration. The thesis belongs
+to [vision.md](../vision.md); [positioning](positioning.md) owns public vocabulary and
+[claims.md](claims.md) limits every claim to its retained evidence.
+
+Prepare privately until [Gate 2](readiness.md#gate-2-public-preview), after the Foundation
+and Bootstrap Baseline and the self-hosting fixed point. At that gate, publish the
+repository, verified artifacts, documentation, and demonstration together. Version numbers
+alone do not establish readiness.
+
+The [maintainer decisions](#maintainer-decisions) below record channel, timing, disclosure,
+and funding recommendations with their evidence. Between announcements, follow the
+[adoption plan](adoption.md) for onboarding, releases, and contributor support. These are
+plans; they authorize no publication or outreach.
 
 ## Shared timing map
 
@@ -102,8 +65,9 @@ publication, and the release owner must repeat the checks in
 
 ## Ownership and refresh rule
 
-The engineering roadmap owns feature state, gates, and phase order. This directory owns
-launch eligibility, messaging constraints, and outreach evidence. When the roadmap marks
+[STATUS.md](../../STATUS.md) owns implementation state; the roadmap owns sequence and
+acceptance. This directory owns launch eligibility, messaging constraints, and outreach
+evidence. When the roadmap marks
 Gate 1, the fixed point, Gate 2, a public language-level transition, a retained technical
 proof, or external adoption as held, the release owner updates the corresponding news
 beat and claims rows in the same change. Before any public action, that owner also

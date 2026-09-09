@@ -92,6 +92,9 @@ Stop if a step fails; do not work around a gate or upload a locally modified rep
    an evidence branch has the same visibility as the repository.
 2. Confirm the intended `v<toolchain-semver>` equals the `wzi` workspace version and the
    released language level has a checked-in generated skill reference.
+   Prepare the required 1200 by 630 site social card. Rasterize the canonical artwork
+   separately at 1280 by 640 for the GitHub repository social preview and set that preview
+   in repository settings.
 3. Rotate the bootstrap Global API Key if that has not already happened. Confirm that no
    credential value exists in shell history, workflow logs, repository files, or issues.
 4. Make the repository public as part of the coordinated Gate 2 change, applying every

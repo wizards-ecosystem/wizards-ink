@@ -5,7 +5,8 @@ sidebar:
   order: 1
 ---
 
-Reference pages state what the current toolchain accepts, does, and refuses:
+Use these pages for exact language rules, tool commands, and architectural contracts.
+Design pages also describe accepted work that is not implemented; each names its boundary:
 
 - [Language specification](./spec/): the normative rules for syntax and semantics, in
   thirteen chapters.

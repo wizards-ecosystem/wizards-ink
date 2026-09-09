@@ -1,19 +1,16 @@
-# The Wizzy Specification
+# Wizzy language specification
 
-Thirteen short chapters, each meant to be read in a sitting. Every `wzi` fence is governed
-by the build: it is syntax-checked unless `wzi no-parse` marks a deliberately invalid or
-non-program fragment. That is the one opt-out. The stronger invariant is that every sample
-follows every accepted [decision record](../decisions/). The live implementation and
-evidence status is the [foundation matrix](../research/foundation-law-matrix.md); the
-[syntax-lock handoff](../research/archive/syntax-lock-handoff-2026-08-26.md) and earlier
-[foundation audit](../research/archive/audit-2026-08-26-foundations.md) are historical evidence.
+These thirteen chapters define Wizzy's syntax and semantics under the accepted
+[decision records](../decisions/). Consult [STATUS.md](../../STATUS.md) for what is
+implemented and the [foundation matrix](../research/foundation-law-matrix.md) for
+evidence by decision.
 
 | Chapter | What it settles |
 | --- | --- |
 | [01. Lexical](01-lexical.md) | Tokens, keywords, comments, newline-terminated statements, reserved words that exist only to power a diagnostic |
 | [02. Bindings and mutation](02-bindings-and-mutation.md) | `let` / `var`, value semantics, `inout`, shadowing |
 | [03. Types](03-types.md) | Scalars, structs, enums, generics, `Option` / `Result`, collections, `Task` / `Channel`, no null |
-| [04. Expressions and control flow](04-expressions-and-control-flow.md) | One `for`, `if` as an expression, typed holes, ranges, tuples, precedence |
+| [04. Expressions and control flow](04-expressions-and-control-flow.md) | `for` / `while` / `loop`, `if` as an expression, typed holes, ranges, tuples, precedence |
 | [05. Functions](05-functions.md) | UFCS, labels and defaults, closures and escape analysis, effect clauses |
 | [06. Pattern matching](06-pattern-matching.md) | `match`, exhaustiveness with witnesses, guards, or-patterns |
 | [07. Errors](07-errors.md) | `Result`, the `try` prefix, panics, no exceptions |
@@ -37,3 +34,14 @@ Beyond the language itself:
 - [../decisions/README.md](../decisions/README.md#researched-and-not-taken): what was
   researched and refused, with the kill reason and the condition that would reopen it, so
   nobody rediscovers a good idea that was rejected for a real reason.
+
+## Maintaining this specification
+
+Every sample must follow the accepted decisions. The build syntax-checks each `wzi`
+fence; `wzi no-parse` is the only opt-out, for deliberately invalid or non-program
+fragments. Follow the [writing guide](../writing.md) and
+[documentation workflow](../README.md#changing-a-fact) when editing.
+
+The [syntax-lock handoff](../research/archive/syntax-lock-handoff-2026-08-26.md) and
+[foundation audit](../research/archive/audit-2026-08-26-foundations.md) retain historical
+reconciliation evidence.

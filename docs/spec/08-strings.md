@@ -7,8 +7,8 @@ Decisions: [ADR-0006 (always-on `{}` + tags)](../decisions/0006-string-interpola
 [ADR-0091 (raw strings)](../decisions/0091-raw-strings-are-a-word-prefix.md), with
 [ADR-0104 (unreleased migrations)](../decisions/0104-unreleased-semantics-need-no-migration-epoch.md).
 
-All of Wizzy's string power flows through one mechanism: `{}` holes. One prefix turns
-them off, and nothing else does.
+Strings interpolate expressions through `{}` holes. The `raw` prefix disables both
+interpolation and escapes.
 
 ## Always-on interpolation
 
@@ -19,9 +19,9 @@ let msg = "Hello {user.name}, you have {count + 1} items"
 let lit = "a literal {{brace}}"          // → a literal {brace}
 ```
 
-- `{expr}` embeds any expression whose type has `Show` ([chapter 10](10-traits.md)),
-  which is every type built without a function in it. A generic writes `<T: Show>` to
-  interpolate its parameter.
+- `{expr}` embeds any expression whose type has `Show`; the
+  [trait table](10-traits.md#derivation-is-structural) defines which types qualify.
+  A generic writes `<T: Show>` to interpolate its parameter.
 - `{{` and `}}` are the escapes for literal braces.
 - A hole contains a full expression, including **nested string literals, unescaped**
   (the lexer tracks string/hole modes, so quotes need no escaping inside a hole;
@@ -254,7 +254,7 @@ fn hex_value(digit: String) -> Int? {
 ```
 
 **There is no string `+`** ([ADR-0020](../decisions/0020-simplicity-triple.md)): `+` is
-purely numeric. Strings are built exactly two ways, and both are the right way:
+purely numeric. Use interpolation to combine values and a list of parts with `join` for accumulation:
 
 ```wzi
 let full = "{first} {last}"      // combining: interpolation
@@ -267,8 +267,8 @@ let s = a + b                    // error: `+` is numeric
                                  //   help: write "{a}{b}"
 ```
 
-This closes the classic accidental-O(n²) loop-concatenation trap, because repeated
-`s = s + piece` is unwritable.
+Repeated `s = s + piece` is unwritable, but rebuilding a growing string through
+interpolation can still copy its prior contents. Accumulate parts and join once.
 
 Strings are not bracket-indexable (`s[0]` and `s[0..2]` are compile errors); no bracket
 has units a reader must remember. Iterate `chars()` or use the named slicing functions.

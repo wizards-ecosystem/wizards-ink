@@ -2,16 +2,16 @@
 
 ## `match`
 
+Arms are `pattern => expression`, or `pattern => { block }` where an arm needs several
+steps, separated by newlines or commas. `match` is an expression; all arm results must
+share one type (or all be used for effect).
+
 ```wzi
 match response {
     Ok(data) => process(data)
     Err(error) => recover(error)
 }
 ```
-
-Arms are `pattern => expression`, or `pattern => { block }` where an arm needs several
-steps, separated by newlines or commas. `match` is an expression; all arm results must
-share one type (or all be used for effect).
 
 A `return`, `break` or `continue` is an expression of type `Never`
 ([ADR-0045](../decisions/0045-never-expressions.md)), so an arm holding one needs no
@@ -60,8 +60,6 @@ match u {
     User(name: n, ..) => ...         // pattern: one field by label, rest ignored
 }
 ```
-
-The two differ because their jobs differ, not by accident.
 
 ## Guards
 

@@ -121,10 +121,9 @@ exists. The between-beat evidence adds two constraints:
 - Label a small set of scoped, test-backed starter issues before Beat 1; the readiness
   list already requires this. Keep the label maintained afterward, because an empty
   starter-issue list reads as "contributions unwelcome."
-- Publish what proposals are welcome and what will be declined. Wizzy already has the
-  ADR process; the missing piece is one paragraph in CONTRIBUTING telling outsiders
-  which territory is open, which is decided law, and that implementing an unaccepted
-  proposal risks wasted work, as Zig's contributing guide warns.
+- Keep [CONTRIBUTING.md](../../CONTRIBUTING.md) clear about welcome work, decided law,
+  and agreement on an approach before substantial implementation. Its opening and
+  decision process own that guidance.
 - Name every external contributor in the release post that ships their work. This costs
   nothing and is the most consistently reported retention mechanism in the studied
   projects.
@@ -210,12 +209,12 @@ Two evidence-backed constraints frame everything below:
 
 | Action | State and effort | Evidence strength |
 | --- | --- | --- |
-| Curated `llms.txt` on the site, linked from the README and docs footer, plus a full-content companion (`llms-full.txt` or per-page Markdown routes) for bulk ingestion. | The site build already generates the curated index ([site/src/pages/llms.txt.ts](../../site/src/pages/llms.txt.ts)); the linking pass and full-content companion are small site work. | Strong for agent consumption when linked; zero for search. |
-| Serve every docs page as clean Markdown at a stable URL. | Site build work; the content is already Markdown-sourced, so this is an export path, not a rewrite. | Strong: the majority of measured agent requests use machine routes, and few sites serve them, so it differentiates. |
-| Ship an `AGENTS.md` in every project template `wzi new` generates, covering build, test, format, and check commands plus core idioms. | Small tooling work at the v0.3 template stage. AGENTS.md is a Linux Foundation standard read natively by every major agent ([announcement](https://openai.com/index/agentic-ai-foundation/)); the effect measurements are small-n but positive ([AAIF benchmark](https://aaif.io/blog/measuring-agents-md-what-five-runs-show-that-one-doesn-t)). | Medium-strong. |
-| Publish one single-file language primer for agents: current syntax, idioms, anti-patterns, and the commands that verify a program, sized to paste into a context window and regenerated each release. | Assembly from the spec and tested examples; the [historical syntax study](../research/archive/syntax-style-archive-2026-09-05.md) is archived evidence. | Medium: this is what practitioners actually load; Modular ships the equivalent as installable "skills" that exist to correct stale model patterns ([Mojo skills](https://mojolang.org/docs/tools/skills/)). |
-| Treat `wzi mcp` as an adoption channel, not only a demo: document the "point your agent at the Wizzy compiler" setup as a first-class guide, so an agent that has never seen Wizzy can query expected types, allowed effects, and hole fits instead of hallucinating them. | The protocol exists at tested scope; the work is one guide plus a captured transcript. After the repository is public, submit the docs to the dominant docs-MCP index ([Context7](https://context7mcp.com/)). | Medium, and it is the most Wizzy-shaped item on this list: the compiler-as-teacher loop is exactly how models overcome missing training data. |
-| Publish a small eval set of Wizzy tasks and report frontier-model pass rates each release. | Medium ongoing effort. MoonBit's equivalent ([SWE-AGI](https://arxiv.org/abs/2602.09447)) earned research credibility precisely because low training-data presence prevents benchmark leakage. | Medium, and it is the only honest basis for ever claiming agents write Wizzy well; the [claims matrix](claims.md) gates that wording on this artifact existing. |
+| Curated `llms.txt` on the site, linked from the README and docs footer, plus a full-content companion (`llms-full.txt` or per-page Markdown routes) for bulk ingestion. | Implemented in the [site's machine documentation](../../site/README.md#machine-readable-documentation), including the full-content companion. Public availability waits for Gate 2. | Strong for agent consumption when linked; zero for search. |
+| Serve every docs page as clean Markdown at a stable URL. | The site build emits and validates same-route Markdown twins; promoted builds also retain immutable version snapshots ([site README](../../site/README.md#machine-readable-documentation)). | Strong: the majority of measured agent requests use machine routes, and few sites serve them, so it differentiates. |
+| Ship an `AGENTS.md` in every project template `wzi new` generates, covering build, test, format, and check commands plus core idioms. | Implemented by `wzi new` ([first-project tutorial](../../site/src/content/docs/learn/first-project.md)). AGENTS.md is a Linux Foundation standard read natively by every major agent ([announcement](https://openai.com/index/agentic-ai-foundation/)); the effect measurements are small-n but positive ([AAIF benchmark](https://aaif.io/blog/measuring-agents-md-what-five-runs-show-that-one-doesn-t)). | Medium-strong. |
+| Publish one single-file language primer for agents: current syntax, idioms, anti-patterns, and the commands that verify a program, sized to paste into a context window and regenerated each release. | The [portable skill](../../skills/wizzy-language/SKILL.md) includes a generated language reference. The [agent guide](../../site/src/content/docs/guides/agents.mdx) owns setup; release checks reject stale reference content. | Medium: this is what practitioners actually load; Modular ships the equivalent as installable "skills" that exist to correct stale model patterns ([Mojo skills](https://mojolang.org/docs/tools/skills/)). |
+| Treat `wzi mcp` as an adoption channel, not only a demo: document the "point your agent at the Wizzy compiler" setup as a first-class guide, so an agent that has never seen Wizzy can query expected types, allowed effects, and hole fits instead of hallucinating them. | The [agent guide](../../site/src/content/docs/guides/agents.mdx) exists. The [retained rehearsal](../../evals/agents/README.md) specifies release-bound transcripts; passing those remains a release gate. After the repository is public, submit the docs to the dominant docs-MCP index ([Context7](https://context7mcp.com/)). | Medium, and it is the most Wizzy-shaped item on this list: the compiler-as-teacher loop is exactly how models overcome missing training data. |
+| Publish a small eval set of Wizzy tasks and report frontier-model pass rates each release. | The [rehearsal tasks and protocol](../../evals/agents/README.md) exist; a task definition is not a measured pass rate. Publish only completed, reviewed release evidence. MoonBit's equivalent ([SWE-AGI](https://arxiv.org/abs/2602.09447)) earned research credibility precisely because low training-data presence prevents benchmark leakage. | Medium, and it is the only honest basis for ever claiming agents write Wizzy well; the [claims matrix](claims.md) gates that wording on this artifact existing. |
 | Keep diagnostics agent-legible: deterministic wording and, where a diagnostic has a canonical explanation, a stable reference the agent can follow. | `wzi explain` exists; stable doc references are an engineering decision to take through the normal process, recorded here as attention-relevant, not as a roadmap requirement. | Medium: the write, compile, read, fix loop is the primary lever for low-resource languages. |
 | Keep the public corpus growing under permissive licenses so future training crawls include real Wizzy. | Free and ongoing once public. | Medium, slow, compounding. |
 
@@ -248,8 +247,9 @@ not already permit.
 
 ## Ownership and refresh
 
-This document follows the ownership rule in the [launch README](README.md): the
-engineering roadmap owns feature state; this directory owns attention and adoption
-practice. The maintainer revisits this document at every beat and at least every six
+This document follows the ownership rule in the [launch README](README.md):
+[STATUS.md](../../STATUS.md) owns implementation state, the
+[roadmap](../../ROADMAP.md) owns accepted work, and this directory owns attention and
+adoption practice. The maintainer revisits this document at every beat and at least every six
 months between beats, because the agent-facing landscape in particular is moving
 quickly enough that a year-old practice list is stale.

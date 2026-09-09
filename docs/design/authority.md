@@ -1,4 +1,4 @@
-# Design: Authority, the Layered Capability Model
+# Authority and capabilities
 
 Authority is what code is permitted to access or cause: the filesystem, the network, the
 clock, another process.
@@ -23,16 +23,13 @@ opaque representation boundaries, the unified production/simulation/replay drive
 capability-taking standard-library operations are unbuilt; the v0.3 capability runtime is
 not yet complete.
 
-The original draft brief had four overlapping security mechanisms (effect labels,
-capability values, in-language `allow`/`deny` blocks, hand-written package manifests)
-with undefined relationships. The design replaces them with one job per layer, drawing on
-object-capability research (E, Pony, Austral) and Scala's Caprese capture checking, which
-treats effects as capabilities:
+Each layer has one job. The [authority study](../research/authority.md) records the
+object-capability and capture-checking research behind their composition:
 
 ```text
 compile time   SUMMARIES    what code CAN do          (derived by the compiler)
 run time       CAPABILITIES what code MAY do          (authority = holding a value)
-launch time    FLAGS        the outer sandbox         (shrinks the root capability)
+launch time    FLAGS        whole-program grant       (checked before entry)
 install time   MANIFESTS    computed evidence         (derived from effects, never written)
 ```
 
@@ -93,7 +90,7 @@ fn main(caps: Caps) uses io, fs.read, net {
   revocation handles. Rule of thumb: linear when using it twice (or silently dropping
   it) is a bug. Attenuators on resource capabilities borrow, never consume.
 
-## Layer 3: launch flags (the outer sandbox)
+## Layer 3: launch flags
 
 The deleted `allow { } / deny { }` language blocks return as *how you run a program*: a
 launch is refused unless the grant covers what the checked entry needs, and the root
@@ -153,7 +150,8 @@ its permit, deny, cancellation and cleanup cases, is
 
 ## Layer 4: manifests (computed, never promised)
 
-`wzi capabilities` computes a package's requirement set from inferred capture summaries.
+`wzi capabilities` computes a program's requirement set from inferred capture summaries.
+The package manifest is designed to consume the same analysis.
 The command consumes nominal origins/provenance, forwarded higher-order positions,
 cleanup type positions, behavior facets, and explicit unknown marks. Scoped capability
 attenuation remains future: the root value exists, but nothing narrows it yet, so there is
@@ -163,8 +161,8 @@ no observed attenuation for a manifest to record. The derivation rule
 - **Categories are conservative by construction**: the union of the package's *ground effects* (effects of its
   public API and init code, with effect variables excluded, so a `retry(f)` middleware
   does not absorb its callers' effects).
-- **Scopes are best-effort, with a committed path to soundness**: recovered today by
-  constant-propagating literal arguments to attenuation calls
+- **Scopes are best-effort, with a committed path to soundness**: the design recovers
+  them by constant-propagating literal arguments to attenuation calls
   (`caps.net.host("api.example.com")`) and labeled as observed attenuations. Since
   effects are capability capture sets at the core ([ADR-0023](../decisions/0023-theory-first.md),
   [effects.md](effects.md)), capture tracking can graduate scopes to soundness-backed

@@ -13,7 +13,9 @@ four crate names on crates.io are `0.0.0` placeholders that install nothing
 If you have repository access, build the compiler from source:
 
 1. Install [rustup](https://rustup.rs/). The checked-in `rust-toolchain.toml` selects the
-   exact Rust version (1.97.1 today) when you run Cargo inside the checkout.
+   exact Rust version when you run Cargo inside the checkout. On Windows, choose a
+   shallow checkout path; [contributor setup](../../project/contributing/#getting-set-up)
+   explains Git's long-path option.
 2. Clone and build:
 
    ```sh
@@ -26,17 +28,9 @@ If you have repository access, build the compiler from source:
    The last command prints the command list. The binary is at `target/debug/wzi`
    (`target\debug\wzi.exe` on Windows).
 
-3. Optionally confirm the tree is healthy with the same checks CI runs:
-
-   ```sh
-   cargo fmt --all -- --check
-   cargo clippy --all-targets --locked -- -D warnings
-   cargo test --locked
-   ```
-
-On Windows, clone into a shallow directory or run
-`git config --global core.longpaths true` first: some test fixture paths are long, and a
-checkout that exceeds the default path limit is silently incomplete.
+The source-build contribution checks are in
+[Contributing](../../project/contributing/#getting-set-up). To write and run a program,
+continue with [Your first project](../first-project/).
 
 When a release gate is held, this page will be replaced by instructions that install and
 verify the published artifacts. A local build is not a public installation path; see

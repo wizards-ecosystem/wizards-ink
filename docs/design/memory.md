@@ -1,4 +1,4 @@
-# Design: Memory Management
+# Memory management
 
 Wizzy reclaims memory with reference counts the compiler inserts and mostly removes
 again: there is no tracing collector, no cycle collector, and no lifetime syntax.
@@ -12,10 +12,8 @@ Decision: [ADR-0010](../decisions/0010-memory-optimized-rc.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md),
 [ADR-0086](../decisions/0086-native-execution-holds-the-performance-gate.md), and
 [ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)
-after the round-2 deep dive
-([research/memory.md](../research/memory.md)). Status: **decided**, compiler-optimized
-reference counting with reuse analysis. This document records the research, the refined
-engine specification, and the native benchmark gate that holds the implemented engine.
+after the [memory research](../research/memory.md). The design includes later multicore
+and shared-state work; [STATUS.md](../../STATUS.md) owns the implementation boundary.
 
 ## The decision in one paragraph
 

@@ -3,14 +3,14 @@
 Decisions: [ADR-0012 (generics in v0.1)](../decisions/0012-generics-in-v01.md),
 [ADR-0013 (numerics)](../decisions/0013-numeric-semantics.md),
 [ADR-0015 (object model)](../decisions/0015-object-model.md),
-[ADR-0058 (Float is total)](../decisions/0058-float-is-total.md), and
-[ADR-0065 (type syntax)](../decisions/0065-type-syntax.md), and
-[ADR-0067 (`Set` and `Deque`)](../decisions/0067-set-and-deque.md), and
+[ADR-0058 (Float is total)](../decisions/0058-float-is-total.md),
+[ADR-0065 (type syntax)](../decisions/0065-type-syntax.md),
+[ADR-0067 (`Set` and `Deque`)](../decisions/0067-set-and-deque.md),
 [ADR-0069 (Float order)](../decisions/0069-float-order-agrees-with-equality.md),
 [ADR-0073 (bitwise `Int`)](../decisions/0073-bitwise-int-uses-the-fixed-width-pattern.md),
 [ADR-0077 (ordering keys)](../decisions/0077-ordering-keys-are-evaluated-before-mutation.md),
 [ADR-0079 (explicit type application)](../decisions/0079-one-explicit-type-application.md),
-[ADR-0081 (opaque types)](../decisions/0081-opaque-types-seal-construction.md), and
+[ADR-0081 (opaque types)](../decisions/0081-opaque-types-seal-construction.md),
 [ADR-0082 (structural linearity)](../decisions/0082-linearity-is-structural.md), and
 [ADR-0116 (map literal collisions)](../decisions/0116-map-literal-collisions-are-explicit-abandonment.md).
 
@@ -25,7 +25,8 @@ Decisions: [ADR-0012 (generics in v0.1)](../decisions/0012-generics-in-v01.md),
 
 There is no implicit numeric conversion: `Int` and `Float` never mix silently
 (`1 + 2.0` is a compile error; write `Float(1) + 2.0` or `1 + Int(2.0)`). Sized and
-unsigned integer types (`Int32`, `UInt`, …) are deferred to the FFI milestone and do not
+unsigned integer types, including `Int32` and `Uint32`, are accepted M1 work under
+[ADR-0134](../decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md) and do not
 exist in v0.1.
 
 Because they never mix, they never *print* alike either: `Show` for `Float` is the shortest

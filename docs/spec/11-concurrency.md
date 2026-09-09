@@ -8,8 +8,7 @@ Decision: [ADR-0005](../decisions/0005-colorless-concurrency.md), amended by
 [design/concurrency.md](../design/concurrency.md).
 
 Wizzy has green threads, and no function is coloured for them. There is no `async`, no
-`await`, and no async function type: **any function may suspend**, and the ones that
-never do pay nothing for the ones that do.
+`await`, and no async function type: **any function may suspend**.
 
 `scope`, its `deterministic` mode, `spawn`, one handle type, and one channel type are the
 whole concurrency surface.
@@ -128,9 +127,9 @@ call entries and loop back-edges, and then yields to the scheduler. Straight-lin
 between back-edges is finite, so every Wizzy loop is preemptible and no program can starve
 another by refusing to cooperate.
 
-The v0.2 scheduler runs one thread at a time with a FIFO ready queue, so a program's
-interleaving is **schedule-deterministic**: the same program prints the same lines in the
-same order on every run and every machine.
+The v0.2 scheduler runs one thread at a time with a FIFO ready queue. Its scheduling
+policy is deterministic for the same ready tasks and events; host I/O and other external
+inputs can still vary between runs.
 
 That is a property of *this* scheduler, and it is **not a language guarantee**. A future
 scheduler may run threads in parallel and interleave them differently, and a program that
@@ -223,8 +222,9 @@ panic: every task is blocked: the program cannot make progress
   a shield and preserves later cleanup failures as suppressed reasons.
 - **`scope deterministic` and one runtime driver are implemented.** Production,
   simulation, replay, seeded and PCT scheduling all cross the same driver interface.
-- **Detaching a task**, `Shared<T>`, and actors are v0.3
-  ([design/concurrency.md](../design/concurrency.md)).
+- **Detaching a task is unbuilt.** `Shared<T>` and actors are scheduled for M6, after the
+  public preview ([ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md),
+  [design/concurrency.md](../design/concurrency.md)).
 - **The tree-walker does not implement concurrency.** Green threads are a VM facility;
   this deliberate frontend boundary says:
   `structured concurrency needs the bytecode VM: drop `--tree-walk``.

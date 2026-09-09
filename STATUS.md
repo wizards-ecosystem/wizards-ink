@@ -1,9 +1,8 @@
 # Wizzy status
 
-What is true of this tree today. [ROADMAP.md](ROADMAP.md) says what is planned and in what
-order; this page says what is built, what is only specified, and what is known to be
-missing or wrong. Accepted decisions in [docs/decisions/](docs/decisions/) and the
-normative [spec](docs/spec/) remain law over both.
+This page records implemented behavior, limitations, and evidence for the current tree.
+[ROADMAP.md](ROADMAP.md) owns planned work and sequence; the accepted
+[decisions](docs/decisions/) and [specification](docs/spec/) govern both.
 
 <!-- status:start -->
 Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The workspace version is `0.0.1`, the repository is private, and there are no released toolchain artifacts or published site.
@@ -82,17 +81,17 @@ restrictions; hosted platform qualification remains open.
   admits its 1M-line target; that measurement also shows an edit, a completion or a
   rename re-checking the whole program, which funds finer checker invalidation.
 
-- **Guest-call budget.** G-027 now implements validated
+- **Guest-call budget.** G-027 implements validated
   default/explicit profiles, per-task admission, typed host failures, CLI controls,
   profile-bound replay and native continuations. Scoped tests pass, including one fixed
   lawful countdown through 65,536 simultaneous calls on eight backend/profile paths on
   Windows. [The implementation record](docs/research/guest-depth-runtime-2026-09-05.md)
-  records the independent reference comparisons, call-transfer controls and passing
+  retains independent reference comparisons, call-transfer controls, and the passing
   combined Windows Rust gate. Feature/MSRV/target checks, fresh CLI corpus and site
-  examples, and local package verification also pass. The runtime checkout was
-  integrated into `main` on 2026-09-06, and G-027 is held on the local Windows GNU and
-  Linux gates ([declaration](docs/research/milestone-declarations-2026-09-06.md)); hosted platform qualification is a recorded
-  limitation.
+  examples, and local package verification also pass.
+  G-027 is held on local Windows GNU and Linux gates
+  ([declaration](docs/research/milestone-declarations-2026-09-06.md)); hosted platform
+  qualification remains open.
 
 ## Specified but not implemented
 
@@ -167,9 +166,8 @@ specifies and builds it; until then the reserved spellings are landing sites, no
   held on those local gates ([declaration](docs/research/milestone-declarations-2026-09-06.md)). The hosted
   matrix has never run, and sampled frame-address measurements are observations, not
   total stack bounds ([repair evidence](docs/research/compiler-stack-repair-2026-09-05.md)).
-  The measurement runner behind the `stack-profile` feature did not compile between
-  `32557e8` and `07218f6`, because the plain Clippy gate never builds it; the contributor
-  gate now names the feature-enabled check.
+  The [contributor gate](CONTRIBUTING.md#getting-set-up) also checks the measurement
+  runner behind `stack-profile`, which plain Clippy does not build.
 - Deadlock is a runtime error. The language offers no static liveness guarantee.
 - Scheduling is single-threaded and schedule-deterministic. That is a property of this
   scheduler, not a language guarantee, and it is weaker than the schedule independence a

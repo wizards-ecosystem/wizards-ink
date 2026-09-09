@@ -1,23 +1,50 @@
 # Wizzy documentation map
 
-This page is the entry point to the repository's documentation: where each kind of fact
-lives, which reading path fits a task, and how a change travels from owner to view.
-
-It states no fact of its own: every claim about the language, its status, or its plan
-belongs to one of the files below, and this page only points at them.
+Use this map to find the document for your task and the file to edit. Language rules,
+implementation status, plans, and evidence have separate owners; a short overview links
+to them instead of becoming another source of truth.
 
 ## Reading paths
 
-| Task | Read, in order |
+| Task | Start here | Continue with |
+| --- | --- | --- |
+| Learn Wizzy | [Tour](../site/src/content/docs/learn/tour.mdx) | [Specification](spec/README.md), [running examples](../examples/v0.1/) |
+| Build and run it | [Installation](../site/src/content/docs/learn/installation.md) | [First project](../site/src/content/docs/learn/first-project.md), [CLI reference](../site/src/content/docs/reference/cli.md) |
+| Check what works | [STATUS.md](../STATUS.md) | [Program map](../ROADMAP.md#program-map) for accepted work and sequence |
+| Contribute | [CONTRIBUTING.md](../CONTRIBUTING.md) | [Working standards](../AGENTS.md), [governance](../GOVERNANCE.md), then the affected decision and roadmap row |
+| Investigate a decision | [Decision index](decisions/README.md) | The record's rationale and revisit conditions; the [foundation matrix](research/foundation-law-matrix.md) for implementation evidence |
+| Execute a milestone | [Program map](../ROADMAP.md#program-map) | Its acceptance rows, [decision points](../ROADMAP.md#decision-points), [declaration](research/milestone-declarations-2026-09-06.md), and [release gates](launch/readiness.md) |
+| Review evidence | [Research index](research/README.md) | Follow its lifecycle labels and the record's dated limitations |
+| Write documentation or public copy | [Writing guide](writing.md) | [Claims matrix](launch/claims.md), [positioning](launch/positioning.md), then the canonical owner below |
+
+## Why these files are separate
+
+Keep a document when it owns a distinct rule, procedure, evidence record, or entry point.
+Use links for shared background. The root files serve these different needs:
+
+| Files | Purpose and retention |
 | --- | --- |
-| Understand what Wizzy is | [vision.md](vision.md) for the thesis, identity register, and subtraction rubric; the [specification index](spec/README.md); the running programs in [examples/v0.1/](../examples/v0.1/) and [examples/v0.2/](../examples/v0.2/) |
-| Know what works today | [STATUS.md](../STATUS.md), the only current-state page; [ROADMAP.md](../ROADMAP.md#program-map) for what is planned and in what order |
-| Contribute a change | [CONTRIBUTING.md](../CONTRIBUTING.md), [AGENTS.md](../AGENTS.md), and [GOVERNANCE.md](../GOVERNANCE.md); then the owning record and roadmap row of the thing being changed |
-| Investigate a decision | the [decision index](decisions/README.md) for the record and the researched-and-refused ledger; the [foundation matrix](research/foundation-law-matrix.md) for the record's governing edge, supersessions, spec chapter, backend status, fixtures, and evidence class; the record's own Revisit-if for what would reopen it |
-| Execute the next milestone | the [program map](../ROADMAP.md#program-map) and the open rows of the active milestone table, each of which states what holding means; the [decision points](../ROADMAP.md#decision-points) for what is deliberately undecided and when it gets decided; the [latest declaration](research/milestone-declarations-2026-09-06.md) for what is held and under which limitations; [launch/readiness.md](launch/readiness.md) for the gate each milestone closes |
-| Review the research | the [research index](research/README.md), whose lifecycle column says how to read each record; the six pillar studies ([effects](research/effects.md), [memory](research/memory.md), [value semantics](research/value-semantics.md), [authority](research/authority.md), [syntax and tooling](research/syntax-tooling.md), [runtime](research/runtime.md)); the two alignment audits ([2026-08-23](research/archive/alignment.md), [2026-09-03](research/alignment-2026-09-03.md)); the [documentation reset](research/documentation-reset-2026-09-06.md) for dated evidence records, cluster dispositions, and open experiments |
-| Make a public claim | [launch/claims.md](launch/claims.md) first, then [launch/positioning.md](launch/positioning.md) for the vocabulary |
-| Change documentation | [writing.md](writing.md) for the voice, the page forms, and the review checklist; then the owner of the fact from the table below |
+| [README.md](../README.md) | Repository introduction and first run; its thesis and status blocks are checked copies |
+| [LICENSE-MIT](../LICENSE-MIT), [LICENSE-APACHE](../LICENSE-APACHE) | The two license choices; keep both full texts unchanged |
+| [NOTICE](../NOTICE) | Distribution attribution; ADR-0141 requires it and both license texts in every crate, byte-identical to the root copies |
+| [TRADEMARK.md](../TRADEMARK.md) | Permissions for names and logo, separate from copyright licensing |
+| [CONTRIBUTING.md](../CONTRIBUTING.md) | Setup, submission, review, decision-record mechanics, and DCO sign-off |
+| [GOVERNANCE.md](../GOVERNANCE.md) | Who decides, delegates, resolves conflicts, and releases |
+| [SUPPORT.md](../SUPPORT.md) | Ordinary problem reports and help; a short entry point to the contribution process |
+| [SECURITY.md](../SECURITY.md) | Private vulnerability reporting and the boundary of current support commitments |
+| [STATUS.md](../STATUS.md), [ROADMAP.md](../ROADMAP.md) | Current evidence and limitations versus future sequence and acceptance |
+| [AGENTS.md](../AGENTS.md), [CLAUDE.md](../CLAUDE.md) | Shared contributor instructions and a tool-specific import of that single source |
+
+Crate READMEs explain each package in its distribution. Directory READMEs explain local
+workflows or index their contents. The [site README](../site/README.md) owns local site
+builds; the [operations runbook](launch/site-operations.md) owns deployment. The site's
+[license page](../site/src/content/docs/project/license.md) is navigation and explanation,
+not another license text.
+
+Do not add a second license overview, status log, or contribution manual. Public conduct,
+moderation, and support commitments remain the
+[Gate 2 checklist's](launch/readiness.md#contributor-and-community-readiness) responsibility;
+placeholder policies would not satisfy it.
 
 ## Who owns which fact
 
@@ -40,6 +67,10 @@ to it, or teaches around it without restating it.
 | Release gates and their checklists | [launch/readiness.md](launch/readiness.md) | ROADMAP names the gate each milestone closes |
 | Dated evidence: studies, proposals, implementation records, live audits | [research/](research/README.md) | Nonnormative; a record's date is the state it examined, never a current claim |
 | Closed handoffs, retired plans, preserved studies, finished audits | [research/archive/](research/README.md#archive) | Kept for the trail behind a dated banner; never a live instruction, and `law.rs` keeps live records out of it |
+| License terms and attribution | [LICENSE-MIT](../LICENSE-MIT), [LICENSE-APACHE](../LICENSE-APACHE), [NOTICE](../NOTICE) | Summaries link to the full texts; crate distribution copies remain byte-identical |
+| Names and logo permissions | [TRADEMARK.md](../TRADEMARK.md) | README and site explanations link to this policy |
+| Contribution and decision authority | [CONTRIBUTING.md](../CONTRIBUTING.md), [GOVERNANCE.md](../GOVERNANCE.md) | Support and community pages route readers to the relevant procedure |
+| Site builds and external operations | [site/README.md](../site/README.md), [launch/site-operations.md](launch/site-operations.md) | Build instructions and account/deployment procedures each have one home |
 | How documentation is written and reviewed | [writing.md](writing.md) | AGENTS.md and CONTRIBUTING.md point at it; no other file restates its rules |
 
 ## Lifecycle labels

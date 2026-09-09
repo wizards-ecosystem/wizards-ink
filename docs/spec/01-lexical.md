@@ -15,9 +15,8 @@ This chapter is normative for v0.1. Source files are UTF-8 text with extension `
 fn documented() {}
 ```
 
-There are no block comments. `/* ... */` is a compile error naming itself, the way
-`do while` and `++` are. Every language a newcomer arrives from has one, and read as the
-two arithmetic operators it otherwise is, it produces errors about anything but itself:
+There are no block comments. `/* ... */` produces a direct compile error instead of
+being read as arithmetic operators:
 
 ```text
 error: Wizzy has no block comments: a comment is `//` to the end of the line
@@ -63,8 +62,8 @@ that is reporting on it.
 
 ## Identifiers and canonical names
 
-Identifiers use ASCII letters, digits, and `_`, and start with a letter or `_`. The
-lexer accepts that broad alphabet; declaration roles then require one canonical spelling
+The lexical identifier alphabet is ASCII: `[A-Za-z_][A-Za-z0-9_]*`. Declaration roles
+require one canonical spelling
 ([ADR-0075](../decisions/0075-naming-grammar-and-semantic-renames.md)):
 
 - functions, values, fields, effects, module path components and filenames, and import
@@ -74,20 +73,19 @@ lexer accepts that broad alphabet; declaration roles then require one canonical 
   `[A-Z](?:[a-z0-9]+[A-Z]?)*`.
 
 `_` alone is the wildcard. A digit belongs to its word: `http2_server` and `Http2Client`
-are canonical, while `foo_2`, `HTTPClient`, repeated underscores, and acronym runs are
-compile errors. Interop spellings are string data at component boundaries and do not
-become exceptions to Wizzy naming.
+are canonical, as are `Http2Server`, `E9`, and `_reason`. `foo_2`, `HTTPClient`,
+`HTTPServer`, `_Type`, repeated underscores, and acronym runs are compile errors.
+Top-level values use the ordinary value class
+([ADR-0074](../decisions/0074-top-level-let-uses-value-case.md)). Interop spellings are
+string data at component boundaries and do not become exceptions to Wizzy naming.
 
 ## Statement termination and line continuation
 
 Statements are **newline-terminated**. There are no semicolons.
 
-A **line terminator** is `\n`, `\r\n`, or a lone `\r`, all three, because in a language
-where a newline ends a statement, which byte sequences end a line decides what the
-program *is*, and a file whose line endings the compiler does not recognise is not a
-file with an odd style but a file with one enormous line. None of the three is a
-diagnostic. `wzi fmt` writes `\n`, exactly as it drops a leading byte-order mark: an
-encoding detail the formatter canonicalises and `--check` reports like any other change.
+A **line terminator** is `\n`, `\r\n`, or a lone `\r`; none produces a diagnostic.
+`wzi fmt` writes `\n` and drops a leading byte-order mark. `--check` reports those
+normalizations like any other formatting change.
 
 A line **continues** onto the next (the newline is not a terminator) if and only if:
 
@@ -142,7 +140,7 @@ fn summarise(rows: List<Row>, cutoff: Int) -> Summary
 }
 ```
 
-Two companion rules close the classic newline-inference bug holes
+Three companion rules close the classic newline-inference bug holes
 ([research](../research/syntax-tooling.md)):
 
 - **Prefix operators are whitespace-sensitive.** `-`, `!`, and `&` are prefix operators
@@ -195,20 +193,6 @@ points to `??`, `?.`, or prefix `try` as appropriate.
 ([spec/04](04-expressions-and-control-flow.md)). `for` has only the iteration grammar;
 condition-form and bare `for` are not compatibility forms and receive no migration
 fix-it. `do` remains permanently shut because Wizzy has no post-test loop form.
-
-## Identifiers
-
-The lexer accepts `[A-Za-z_][A-Za-z0-9_]*`. Checked names have one exact canonical form
-([ADR-0075](../decisions/0075-naming-grammar-and-semantic-renames.md)):
-
-- values, functions, fields, effects, modules and import bindings use
-  `[a-z][a-z0-9]*(?:_[a-z][a-z0-9]*)*`;
-- a lexical binder may add exactly one leading `_`; `_` alone is the wildcard; and
-- types, variants and generic parameters use `[A-Z](?:[a-z0-9]+[A-Z]?)*`.
-
-Thus `http2_server`, `Http2Server`, `E9`, and `_reason` are canonical; `foo_2`,
-`HTTPServer`, and `_Type` are not. Top-level values use the same value class as every
-other value ([ADR-0074](../decisions/0074-top-level-let-uses-value-case.md)).
 
 ## Literals
 

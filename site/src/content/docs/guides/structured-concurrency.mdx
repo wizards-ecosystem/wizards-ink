@@ -38,9 +38,10 @@ different: its `Err` comes back through `join()` like any value and cancels nobo
 ## Where it runs
 
 Concurrency runs on the bytecode VM, which is the default for `wzi run` and `wzi test`.
-The scheduler runs one host thread with a first-in, first-out ready queue, so the same
-program produces the same output on every run. That is a property of this scheduler and
-not a language guarantee; a future scheduler may run tasks in parallel. Programs that
+The scheduler uses one host thread and a first-in, first-out ready queue. Its scheduling
+is deterministic, but host effects can still change a program's output between runs.
+This scheduling policy is not a language guarantee; a future scheduler may run tasks
+in parallel. Programs that
 need the same result under every schedule use `scope deterministic`, which the compiler
 checks ([specification chapter 11](../../reference/spec/11-concurrency/)).
 

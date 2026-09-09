@@ -1,5 +1,9 @@
 # Launch readiness and timing
 
+These three gates define the Foundation baseline, the first public preview, and 1.0
+stability. Each requires its stated evidence at the candidate revision; only the owner
+or named release delegate declares it held under [governance](../../GOVERNANCE.md).
+
 ## Timing decision
 
 The first public launch follows Gate 2. Gate 2 follows Gate 1, the Foundation and
@@ -188,7 +192,8 @@ moves alone. Flipping visibility is therefore one change, not a setting:
 - [ ] `README.md` drops the note that the clone works for people with access.
 - [ ] `site/src/content/docs/learn/installation.md` drops "the repository is private" and
   the contributors-with-access framing.
-- [ ] `docs/launch/README.md` drops "do not make the repository public yet".
+- [ ] `docs/launch/README.md` replaces private preparation instructions with the held
+  Gate 2 record and public launch path.
 - [ ] `site/src/content/docs/learn/index.md` drops the repository-access qualifier.
 - [ ] `site/src/content/docs/community/index.md` drops "not public yet".
 - [ ] `site/src/pages/index.astro` drops "not public yet".

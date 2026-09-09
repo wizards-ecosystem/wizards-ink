@@ -149,13 +149,8 @@ Use direct, technically modest language. Prefer "the compiler rejects this progr
 boundary is not obvious. Public copy uses no em dash. The writing guide that applies this
 voice to every page is [docs/writing.md](../writing.md).
 
-That rule covers everything written to be read now: the README, the roadmap, the vision,
-this directory, `STATUS.md`, the authored site pages, and the normative spec and design
-documents the site stages from `docs/`. It stops at the record. Accepted decisions in
-`docs/decisions/` and dated audits in `docs/research/` are evidence of what was decided
-and when, so they are not restyled after the fact, and `docs/spec/prelude-inventory.md` is
-generated from the compiler tables rather than written. It also stops at anything quoted:
-a fenced block is a transcript or a program, and a transcript of a diagnostic has to match
-the compiler exactly, so restyling one would make the document wrong rather than tidy.
-`site/scripts/site.test.mjs` enforces exactly this boundary; widening or narrowing it is a
-change to that test, not a judgment call per file.
+The rule covers living public prose, including the staged spec and design pages.
+Protected records, generated content, and quoted programs or transcripts retain their
+exact text under the [writing guide](../writing.md#rules).
+`site/scripts/site.test.mjs` enforces this boundary; changing it requires changing the
+test, not making exceptions per file.

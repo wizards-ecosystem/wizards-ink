@@ -1,19 +1,15 @@
 # Research
 
-The evidence trail. Nothing here is normative — the spec, the ADRs and the design docs
-are. These are the passes that produced them, kept so a conclusion can be traced to what
-justified it.
+These dated studies, audits, proposals, measurements, and implementation records
+preserve the evidence behind Wizzy's decisions. They are nonnormative: the spec, ADRs,
+and design documents govern. A record's date identifies the state it examined;
+[STATUS.md](../../STATUS.md) and the [roadmap](../../ROADMAP.md#program-map) own current
+state and accepted work. A proposal schedules nothing without the decision process.
 
-`crates/wizc/tests/law.rs` keeps this index complete, so every file below is listed, and
-keeps closed records in `archive/`.
-
-The directory holds studies, proposals, implementation records, measurements,
-reconciliations, declarations and the live audits. Their dates identify the examined
-state; historical findings and proposed schedules do not override
-[STATUS.md](../../STATUS.md) or the [roadmap](../../ROADMAP.md#program-map). A proposal
-schedules no work until it enters the existing decision and subtraction process. Closed
-handoffs, retired plans, preserved studies and finished audits are listed in the
-[archive table](#archive) and live in `archive/`.
+Use the lifecycle label in each row to choose a record. Closed handoffs, retired plans,
+preserved studies, and finished audits live in `archive/` and the
+[archive table](#archive). `crates/wizc/tests/law.rs` checks index completeness and
+keeps live records out of the archive.
 
 The earliest sequence was the original draft-brief audit, the six-pillar research pass
 (2026-08-23), and the implementation corpus review (2026-08-24). The research conclusions

@@ -1,10 +1,10 @@
 # Wizzy Spec, 10. Traits (v0.2)
 
 Decisions: [ADR-0024](../decisions/0024-derived-traits.md),
-[ADR-0058](../decisions/0058-float-is-total.md), and
-[ADR-0067](../decisions/0067-set-and-deque.md), and
-[ADR-0069](../decisions/0069-float-order-agrees-with-equality.md), and
-[ADR-0071](../decisions/0071-identity-payloads-require-data.md), and
+[ADR-0058](../decisions/0058-float-is-total.md),
+[ADR-0067](../decisions/0067-set-and-deque.md),
+[ADR-0069](../decisions/0069-float-order-agrees-with-equality.md),
+[ADR-0071](../decisions/0071-identity-payloads-require-data.md),
 [ADR-0077](../decisions/0077-ordering-keys-are-evaluated-before-mutation.md), and
 [ADR-0082](../decisions/0082-linearity-is-structural.md).
 

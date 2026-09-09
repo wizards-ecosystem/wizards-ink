@@ -56,8 +56,9 @@ fn load_config(path: String) -> Result<Config, ConfigError> {
   `try` at end of line is a parse error, closing the JS-`return` newline hazard).
 - `try expr` where `expr: Result<T, E>` has type `T`.
 - A function containing `try` must return `Result<_, E2>` where the propagated `E`
-  converts to `E2` (in v0.1: `E` and `E2` must be the same type; error-type conversion
-  comes with traits in v0.2).
+  converts to `E2`. In the implemented surface, `E` and `E2` must be the same type;
+  interface-based error conversion is accepted M1 work under
+  [ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md).
 - Scanning the left edge of a function shows every failure point, which is why the prefix
   form won over postfix `?`.
 

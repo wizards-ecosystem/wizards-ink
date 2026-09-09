@@ -1,4 +1,4 @@
-# Design: Resource Types vs. Uniqueness Inference
+# Resources and uniqueness
 
 A `resource` is a type whose values have exactly one owner, such as a file handle or a
 transaction: passing one moves it, and every exit runs its cleanup once.

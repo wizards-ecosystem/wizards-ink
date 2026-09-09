@@ -1,4 +1,4 @@
-# Design: interactions and failure domains
+# Interactions and failure domains
 
 This document is the shared cross-feature contract required by
 [ADR-0130](../decisions/0130-a-bug-kills-a-fault-domain-and-a-supervisor-reports-it.md)
