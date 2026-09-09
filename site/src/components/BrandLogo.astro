@@ -1,0 +1,50 @@
+---
+import { sitePath } from "../lib/urls";
+---
+
+<span class="brand-logo" aria-hidden="true">
+  <img
+    class="brand-light"
+    src={sitePath("brand/ink-logo.svg")}
+    alt=""
+    width="431"
+    height="112"
+  />
+  <img
+    class="brand-dark"
+    src={sitePath("brand/ink-logo-dark.svg")}
+    alt=""
+    width="431"
+    height="112"
+  />
+</span>
+
+<style>
+  .brand-logo {
+    display: block;
+    width: 12rem;
+    max-width: 100%;
+  }
+  .brand-logo img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .brand-logo .brand-dark {
+    display: none;
+  }
+  :global(:root[data-theme="dark"]) .brand-light {
+    display: none;
+  }
+  :global(:root[data-theme="dark"]) .brand-dark {
+    display: block;
+  }
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-theme="light"])) .brand-light {
+      display: none;
+    }
+    :global(:root:not([data-theme="light"])) .brand-dark {
+      display: block;
+    }
+  }
+</style>

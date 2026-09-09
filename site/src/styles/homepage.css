@@ -30,7 +30,7 @@ li {
 }
 
 a {
-  color: var(--wiz-violet);
+  color: var(--wiz-accent);
   text-underline-offset: 0.18em;
   text-decoration-thickness: 0.08em;
 }
@@ -42,7 +42,7 @@ a:hover {
 a:focus-visible,
 button:focus-visible,
 select:focus-visible {
-  outline: 3px solid var(--wiz-gold);
+  outline: 3px solid var(--wiz-focus);
   outline-offset: 3px;
   border-radius: 0.2rem;
 }
@@ -55,7 +55,7 @@ select:focus-visible {
   transform: translateY(-180%);
   background: var(--wiz-paper-raised);
   color: var(--wiz-ink);
-  border: 2px solid var(--wiz-violet);
+  border: 2px solid var(--wiz-accent);
   border-radius: var(--wiz-radius-sm);
   padding: 0.65rem 0.9rem;
 }
@@ -97,12 +97,6 @@ select:focus-visible {
   text-decoration: none;
 }
 
-.wordmark-mark {
-  width: 1.8rem;
-  height: 1.8rem;
-  border-radius: 0.3rem;
-}
-
 .primary-nav {
   display: flex;
   align-items: center;
@@ -121,7 +115,7 @@ select:focus-visible {
 }
 
 .primary-nav a:hover {
-  color: var(--wiz-violet);
+  color: var(--wiz-accent);
 }
 
 .theme-control {
@@ -151,7 +145,7 @@ select:focus-visible {
 .hero {
   position: relative;
   overflow: hidden;
-  padding: clamp(4.6rem, 10vw, 8rem) 0 clamp(4rem, 8vw, 6.5rem);
+  padding: clamp(3rem, 7vw, 5rem) 0 clamp(4rem, 8vw, 6.5rem);
   border-bottom: 1px solid var(--wiz-border);
 }
 
@@ -167,16 +161,6 @@ select:focus-visible {
   pointer-events: none;
 }
 
-.hero-brand {
-  display: block;
-  width: min(100%, 30rem);
-  margin: -1.2rem 0 1rem;
-  border: 1px solid var(--wiz-border);
-  border-radius: var(--wiz-radius);
-  background: #f7f6f2;
-  padding: 0.6rem 1rem;
-}
-
 .hero-grid {
   position: relative;
   display: grid;
@@ -188,7 +172,7 @@ select:focus-visible {
 .eyebrow,
 .section-kicker {
   margin: 0 0 0.9rem;
-  color: var(--wiz-gold);
+  color: var(--wiz-focus);
   font-family: var(--wiz-mono);
   font-size: 0.76rem;
   font-weight: 760;
@@ -206,7 +190,7 @@ select:focus-visible {
 }
 
 .hero h1 span {
-  color: var(--wiz-violet);
+  color: var(--wiz-accent);
 }
 
 .hero-lede {
@@ -221,9 +205,9 @@ select:focus-visible {
   flex-wrap: wrap;
   gap: 0.42rem;
   margin-top: 1.25rem;
-  border: 1px solid color-mix(in srgb, var(--wiz-gold) 45%, var(--wiz-border));
+  border: 1px solid color-mix(in srgb, var(--wiz-focus) 45%, var(--wiz-border));
   border-radius: 99rem;
-  background: var(--wiz-gold-soft);
+  background: var(--wiz-focus-soft);
   color: var(--wiz-ink);
   padding: 0.42rem 0.72rem;
   font-size: 0.82rem;
@@ -242,7 +226,7 @@ select:focus-visible {
   min-height: 2.8rem;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--wiz-violet);
+  border: 1px solid var(--wiz-accent);
   border-radius: 99rem;
   padding: 0.65rem 1.05rem;
   font-weight: 740;
@@ -250,7 +234,7 @@ select:focus-visible {
 }
 
 .button.primary {
-  background: var(--wiz-violet-deep);
+  background: var(--wiz-accent-strong);
   color: var(--wiz-paper-raised);
 }
 
@@ -260,7 +244,7 @@ select:focus-visible {
 
 .button.secondary {
   background: var(--wiz-paper-raised);
-  color: var(--wiz-violet);
+  color: var(--wiz-accent);
 }
 
 .code-card {
@@ -325,11 +309,11 @@ select:focus-visible {
 }
 
 .pillar:first-child {
-  border-top: 4px solid var(--wiz-violet);
+  border-top: 4px solid var(--wiz-accent);
 }
 
 .pillar:nth-child(2) {
-  border-top: 4px solid var(--wiz-gold);
+  border-top: 4px solid var(--wiz-focus);
 }
 
 .pillar:nth-child(3) {
@@ -355,7 +339,7 @@ select:focus-visible {
   display: inline-block;
   margin-top: 1rem;
   border-radius: 0.3rem;
-  background: var(--wiz-gold-soft);
+  background: var(--wiz-focus-soft);
   color: var(--wiz-ink);
   padding: 0.2rem 0.45rem;
   font-family: var(--wiz-mono);
@@ -421,7 +405,7 @@ select:focus-visible {
 }
 
 .status-card .future {
-  color: var(--wiz-gold);
+  color: var(--wiz-focus);
 }
 
 .invitation {
@@ -434,7 +418,7 @@ select:focus-visible {
 .invitation-links {
   display: grid;
   gap: 0.15rem;
-  border-left: 2px solid var(--wiz-gold);
+  border-left: 2px solid var(--wiz-focus);
   padding-left: 1.25rem;
 }
 
@@ -504,10 +488,6 @@ select:focus-visible {
 
   .hero {
     padding-top: 3.5rem;
-  }
-
-  .hero-brand {
-    margin-top: -0.75rem;
   }
 
   .hero-grid,

@@ -1,8 +1,9 @@
-<p align="center">
-  <img src="docs/assets/brand/ink-header.png" alt="The Wizard's Ink, home of Wizzy" width="100%">
-</p>
-
-# Wizzy
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/ink-logo-dark.svg">
+    <img src="docs/assets/brand/ink-logo.svg" alt="The Wizard's Ink, home of Wizzy" width="420">
+  </picture>
+</h1>
 
 <!-- thesis:start -->
 Wizzy is a frontier-first, human-first, evidence-bound programming language. Its job is to turn the strongest applicable results from modern programming-language research into practical leverage: more power, speed, safety, correctness, security, concurrency, and toolability, without making ordinary programmers carry the full complexity of those guarantees by hand. It is broadly applicable, with a center of gravity in durable backend and userland software: long-lived services, command-line tools, compilers, build and package tools, automation, local applications, data systems, and the userland of an operating system.

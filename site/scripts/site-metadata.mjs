@@ -12,7 +12,7 @@ export const siteDescription =
   "An experimental language for backend and userland software whose compiler checks value semantics, structured concurrency, and program authority.";
 
 export const socialImageAlt =
-  "Wizzy: technical leverage, compiler-carried. Experimental, pre-0.1, source-only.";
+  "The Wizard's Ink, home of Wizzy. Experimental, pre-0.1, source-only.";
 
 export const socialImageWidth = 1200;
 export const socialImageHeight = 630;

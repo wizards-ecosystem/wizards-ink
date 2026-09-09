@@ -52,7 +52,7 @@ a:focus-visible,
 button:focus-visible,
 select:focus-visible,
 summary:focus-visible {
-  outline: 3px solid var(--wiz-gold);
+  outline: 3px solid var(--wiz-focus);
   outline-offset: 3px;
   border-radius: 0.2rem;
 }
@@ -63,24 +63,14 @@ header.header {
 }
 
 .site-title {
-  font-family: var(--wiz-display);
-  font-weight: 650;
-  letter-spacing: -0.035em;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  text-decoration: none;
 }
 
 .content-panel :is(h1, h2, h3) {
   font-family: var(--wiz-display);
-}
-
-.site-title::after {
-  content: "";
-  display: inline-block;
-  width: 0.35rem;
-  height: 0.35rem;
-  margin-left: 0.42rem;
-  border-radius: 50%;
-  background: var(--wiz-gold);
-  vertical-align: 0.18em;
 }
 
 .sl-markdown-content {

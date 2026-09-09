@@ -48,13 +48,6 @@
     "Cascadia Code", "IBM Plex Mono", "JetBrains Mono", ui-monospace,
     SFMono-Regular, Consolas, monospace;
   --wiz-tap: 2.75rem;
-
-  /* Compatibility aliases while the site moves from palette names to roles. */
-  --wiz-violet: var(--wiz-accent);
-  --wiz-violet-deep: var(--wiz-accent-strong);
-  --wiz-violet-soft: var(--wiz-accent-soft);
-  --wiz-gold: var(--wiz-focus);
-  --wiz-gold-soft: var(--wiz-focus-soft);
 }
 
 :root[data-theme="dark"] {

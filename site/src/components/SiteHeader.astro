@@ -1,13 +1,13 @@
 ---
 import ThemeControl from "./ThemeControl.astro";
+import BrandLogo from "./BrandLogo.astro";
 import { sitePath } from "../lib/urls";
 ---
 
 <header class="site-header">
   <div class="shell header-inner">
     <a class="wordmark" href={sitePath("")} aria-label="Wizzy home">
-      <img class="wordmark-mark" src={sitePath("favicon.svg")} alt="" />
-      Wizzy
+      <BrandLogo />
     </a>
     <nav class="primary-nav" aria-label="Primary">
       <a href={sitePath("learn/")}>Learn</a>
