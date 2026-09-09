@@ -1,0 +1,13 @@
+diff --git a/crates/wizc/src/vm/memory.rs b/crates/wizc/src/vm/memory.rs
+index f350409..375f4d8 100644
+--- a/crates/wizc/src/vm/memory.rs
++++ b/crates/wizc/src/vm/memory.rs
+@@ -89,7 +89,7 @@ pub(crate) fn optimize(program: &mut Program, unwinding: &[Vec<Reg>]) {
+                         && !cells.contains(&slot)
+                         && !cleanup_slots.contains(&slot)
+                         && !unwound.contains(&slot)
+-                        && !borrowed_roots.contains(&slot) =>
++                        || borrowed_roots.contains(&slot) =>
+                 {
+                     Op::TakeLoad(dst, Root::Local(slot))
+                 }

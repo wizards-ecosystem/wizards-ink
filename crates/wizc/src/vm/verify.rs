@@ -1,4 +1,6 @@
-//! Structural checks at the bytecode lowering and ownership boundaries.
+//! Structural and initialization checks at the lowering and ownership boundaries.
+
+mod initialization;
 
 use crate::interp::ExecutionError;
 
@@ -83,6 +85,7 @@ pub(super) fn verify(program: &Program, unwinding: &[Vec<Reg>]) -> Result<(), Ex
             verifier.op(op)?;
         }
     }
+    initialization::verify(program)?;
     Ok(())
 }
 
@@ -428,10 +431,15 @@ impl BodyVerifier<'_> {
                     index,
                     "a writeback index names an existing plan",
                 )?;
+                let mut parameters = std::collections::HashSet::new();
                 for writeback in writebacks {
                     self.site.require(
                         writeback.param < count,
                         "a writeback names a supplied parameter",
+                    )?;
+                    self.site.require(
+                        parameters.insert(writeback.param),
+                        "a writeback parameter has one destination",
                     )?;
                     self.root(writeback.root)?;
                     self.path(writeback.path)?;
@@ -460,3 +468,6 @@ impl BodyVerifier<'_> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod initialization_tests;

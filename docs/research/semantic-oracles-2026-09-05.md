@@ -180,3 +180,87 @@ Hosted CI and site runs at `493b199` and pushed `7ae3565` failed before any job 
 The inspected Windows and site annotations cite the account billing/spending gate. The
 later readback is retained in the ownership composition packet. These infrastructure
 results add no platform test evidence; local runs retain their source and tool identities.
+
+## Whole-register initialization, 2026-09-08
+
+The bytecode validator now checks definite initialization before and after ownership
+optimization: a register read must have an initialized whole slot on every reachable
+incoming path. This is `implemented` dataflow validation under the first level of
+[G-023's validation ladder](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface).
+It extends the earlier structural boundary without establishing semantic equivalence or
+closing G-023, M1 or the Foundation gate. The
+[pass contracts](../design/compiler-architecture.md#pass-contracts) keep their existing
+preconditions and evidence boundaries; the earlier dated results above remain historical.
+
+The [analysis](../../crates/wizc/src/vm/verify/initialization.rs) traverses reachable
+control-flow blocks with a worklist. Each block receives only the initialization facts
+common to all incoming paths, including backward edges. Entry initializes parameter
+registers only; frame capacity, cell declarations and unwind metadata do not initialize
+other slots. Unreachable instructions still receive structural validation. Refusal uses
+the existing internal bytecode-invariant error with the body and instruction position.
+
+An exhaustive opcode match follows reads, writes and consuming operations in execution
+order. Aggregate and call operand windows consume their slots, while concatenation reads
+its window. Local closure captures are checked in capture order. Dynamic place indices,
+keys and slice operands must remain initialized when read, including after an earlier
+operand or root has been consumed in the same instruction. An empty-slot release is
+permitted and creates no initialization fact.
+
+Slot state also distinguishes cells that have actually been created from registers merely
+declared to hold cells. Parameter cells exist at entry; root stores create other declared
+cells. A take or release preserves an existing cell slot, while a plain slot is consumed.
+Borrowed-slot facts account for projection operations that retain a borrowed source;
+transfers preserve those facts, copies materialize a value, and overwrites clear them.
+At a join, a definite cell or borrowed-slot fact survives only when every incoming path
+has it. Possible cells are also tracked: a destination that might be a cell cannot
+establish a borrowed-slot fact, because writing into a cell materializes the value.
+These facts describe slot behavior, not whether a borrowed owner remains valid.
+
+Calls check `inout` seating, which takes each destination place into its argument slot,
+before checking and consuming the complete argument window. Ordinary arguments still
+require their own initialized values. Every direct named call also requires its callee's
+writeback parameters to remain initialized at explicit returns and implicit body exits;
+each parameter has only one writeback destination. On a normal return, writebacks check
+their destination places before the call result initializes its register. Cleanup consumes
+the owners named by its plan; its scratch register is neither an input value nor
+guaranteed to be initialized afterward, because cleanup need not make a close call. A
+possible close call clears a borrowed scratch fact. This does not check whether the plan lists every cleanup obligation
+or preserves its required order.
+
+The [fixtures](../../crates/wizc/src/vm/verify/initialization_tests.rs) pair valid bytecode
+with refusals for missing initialization across joins, backward edges, transfers,
+constructor windows, calls, captures, places and cleanup. They also cover cells,
+borrowed-slot transitions, unreachable operands, empty releases and register bitsets
+spanning machine words. A checked source fixture exercises repeated local arguments
+through the production ownership pass.
+
+The [sensitivity packet](artifacts/bytecode-initialization-f5811db/manifest.json)
+binds base `f5811db` to the exact three-file compiler/test patch, its source hashes, the
+Windows GNU toolchain and both control logs. All 40 verifier tests pass on that patch.
+In the same isolated checkout, changing the ownership pass to take a borrowed local
+without its last-use protection makes the repeated-argument fixture fail compilation:
+body 1, instruction 5 reads a register that is no longer initialized. The fixture's
+expectation is unchanged, and the altered bytecode is never executed. The deliberately
+failing test is retained separately from the passing control. Production ownership
+rewrites are unchanged by this slice.
+
+The final Windows GNU working tree passes `cargo fmt --all -- --check`, both
+`cargo clippy --all-targets --locked -- -D warnings` and its `--features stack-profile`
+configuration, and `cargo test --locked --no-fail-fast`: 2,023 passed, zero failed and
+three existing soak tests ignored. Documentation checks pass, including
+`pnpm --dir site check` and `node scripts/generate_agent_reference.mjs --check`.
+The site command reports the host's Node 22.13.1 below its declared engine range,
+but its tests and Astro checks complete successfully. These working-tree results are
+separate from the isolated controls retained above; they add no hosted-platform evidence.
+The commit-only change-contract checker was not run: this slice is uncommitted and no
+owner-supplied contract was provided. The implementation diff was reviewed from `f5811db`.
+
+The admitted property is whole-register initialization. Dynamic capture contents and
+arity, field or element initialization, borrowed-owner validity, owner disposition, scope
+balance, cleanup completeness, value types, pointwise representation facts and semantic
+preservation remain outside it. Resumed REPL entry state is not independently validated
+by this ordinary-frame analysis. In particular, a retained cell or aggregate slot says
+nothing about a moved payload inside it. The analysis adds no budget controls; its
+allocation cost and convergence work have not been measured by this slice. Wider
+independent references and bounded native translation validation remain separate G-023
+work.

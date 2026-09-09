@@ -1,0 +1,52 @@
+{
+  "baseCommit": "f5811db452acece73f7aef3f9cbabec33cd061e4",
+  "date": "2026-09-08",
+  "evidence": "A deliberately wrong ownership transfer is rejected during compilation; malformed bytecode is never executed.",
+  "scope": "Selected whole-register initialization sensitivity, not semantic equivalence or the complete G-023 gate.",
+  "candidatePatch": "candidate.patch",
+  "sourceSha256": {
+    "crates/wizc/src/vm/verify.rs": "385c58c1133f8484961e1009e03f01066cda9eb403917ebd11131f33bad96360",
+    "crates/wizc/src/vm/verify/initialization.rs": "e9a80bd251efb6518321ffa777cb561412a19083e4262ee9eb9520044aaa35d1",
+    "crates/wizc/src/vm/verify/initialization_tests.rs": "8e77d9eba686a28a4e0e44ebf963bf2fc2b12cc90a51ab95175e409ba77cac99"
+  },
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: x86_64-pc-windows-gnu\nrelease: 1.97.1\nLLVM version: 22.1.6\n",
+  "positive": {
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "wizc",
+      "--lib",
+      "vm::verify",
+      "--locked",
+      "--target-dir",
+      "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink\\target"
+    ],
+    "exitCode": 0,
+    "log": "positive-control.log"
+  },
+  "negative": {
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "wizc",
+      "--lib",
+      "vm::verify::initialization_tests::repeated_local_arguments_survive_ownership_optimization",
+      "--locked",
+      "--target-dir",
+      "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink\\target",
+      "--",
+      "--exact"
+    ],
+    "exitCode": 101,
+    "log": "negative-control.log",
+    "patch": "negative-control.patch"
+  },
+  "sha256": {
+    "candidate.patch": "3724185e47358530baf9a2e74c44e7998a20a891eff774515586b2760e2127d9",
+    "positive-control.log": "3165a6f5b53c65817cae979f9347374fd35cd59b8c10fa70b43b7c02397f65a4",
+    "negative-control.patch": "9031254a0e4740dc65170591af049165dbf58decd9a69e2c63fad25c932b53cf",
+    "negative-control.log": "6caa5d447f11fa88bb0a1ee7af1f25550c4f76de113a3779b4e3abbda611f13e"
+  }
+}

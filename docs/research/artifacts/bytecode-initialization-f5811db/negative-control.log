@@ -1,0 +1,22 @@
+   Compiling wizc v0.0.1 (C:\Users\isaac\AppData\Local\Temp\wzi-init-f5811db\crates\wizc)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.38s
+     Running unittests src\lib.rs (C:\Users\isaac\Documents\wizards-ecosystem\language\wizards-ink\target\debug\deps\wizc-f8f281374600656f.exe)
+error: test failed, to rerun pass `-p wizc --lib`
+
+running 1 test
+test vm::verify::initialization_tests::repeated_local_arguments_survive_ownership_optimization ... FAILED
+
+failures:
+
+---- vm::verify::initialization_tests::repeated_local_arguments_survive_ownership_optimization stdout ----
+
+thread 'vm::verify::initialization_tests::repeated_local_arguments_survive_ownership_optimization' (43580) panicked at crates\wizc\src\vm\verify\initialization_tests.rs:642:10:
+repeated channel arguments keep their owner initialized through optimization: InvalidBytecode { body: Some(1), pc: Some(5), invariant: "a register read is definitely initialized" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    vm::verify::initialization_tests::repeated_local_arguments_survive_ownership_optimization
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 865 filtered out; finished in 0.05s
+
