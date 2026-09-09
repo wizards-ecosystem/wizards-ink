@@ -1,5 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-labelledby="title"><title id="title">The Wizard's Ink mark</title>
-    <path d="M32 10 45 30 32 50 19 30Z" fill="none" stroke="#F7F6F2" stroke-width="2.8" stroke-linejoin="round"/>
-    <path d="M32 11v23m-6 6h12" fill="none" stroke="#E2A3AC" stroke-width="3" stroke-linecap="round"/>
-    <circle cx="32" cy="34" r="3" fill="#E2A3AC"/>
-    <path d="M20 53c8-3 16-3 24 0" fill="none" stroke="#E2A3AC" stroke-width="2.5" stroke-linecap="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title"><title id="title">The Wizard's Ink mark</title><style>:root{--ink:#DFE8DA;--paper:#F0E8D1;--gold:#C9B47E;--wood:#A38365;--metal:#9CB5B4;--wax:#CB7752;--clear:none;--accent:#E6ABB4}</style>
+    <path d="M68 65 95 12C99 5 112 9 112 17L81 72Z" fill="var(--wood)" stroke="var(--ink)" stroke-width="3"/>
+    <path d="m68 58 19 11-9 16-20-12Z" fill="var(--gold)" stroke="var(--ink)" stroke-width="3"/>
+    <path d="M60 70C49 74 35 81 31 105 52 104 70 93 79 82Z" fill="var(--gold)" stroke="var(--ink)" stroke-width="3" stroke-linejoin="round"/>
+    <path d="m33 102 24-19" stroke="var(--ink)" stroke-width="3.5"/><circle cx="58" cy="82" r="4" fill="var(--ink)"/>
+    <path d="M33 108c-22-6-33 6-18 10 14 4 35-6 58-7 21-1 37 7 43-4-4 17-29 8-44 9-22 0-41 11-57 7-24-6-9-26 18-15Z" fill="var(--accent)"/>
+    <path d="m77 52 23-36m-53 73 11-7" stroke="var(--paper)" stroke-width="2.5" stroke-linecap="round"/></svg>

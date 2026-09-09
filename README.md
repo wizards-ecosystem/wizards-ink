@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/ink-logo-dark.svg">
-    <img src="docs/assets/brand/ink-logo.svg" alt="The Wizard's Ink, home of Wizzy" width="420">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/ink-logo-dark.png">
+    <img src="docs/assets/brand/ink-logo.png" alt="The Wizard's Ink, home of Wizzy" width="420">
   </picture>
 </h1>
 
