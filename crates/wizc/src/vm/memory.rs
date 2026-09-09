@@ -57,6 +57,7 @@ pub(crate) fn optimize(program: &mut Program, unwinding: &[Vec<Reg>]) {
             .map(|op| flow(op, paths, captures, cleanups, writebacks))
             .collect();
         let (_, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
+        borrow_call_arguments(body, &flows, &live_out, writebacks);
         let cells = &body.cells;
         let cleanup_slots: Vec<Reg> = body
             .code
@@ -110,9 +111,104 @@ pub(crate) fn optimize(program: &mut Program, unwinding: &[Vec<Reg>]) {
             };
         }
 
-        borrow_projection_bases(body, paths, captures, cleanups, writebacks);
+        // The rewrites preserve liveness: TakeLoad's added definition is also a use.
+        borrow_projection_bases(body, paths, captures, cleanups, writebacks, &live_out);
         insert_releases(body, paths, captures, cleanups, writebacks, &unwound);
     }
+}
+
+fn borrow_call_arguments(
+    body: &mut Body,
+    flows: &[Flow],
+    live_out: &[Vec<bool>],
+    writebacks: &[Vec<super::code::Writeback>],
+) {
+    let entries = branch_entries(&body.code);
+    for load in 0..body.code.len() {
+        let Op::Load(mut value, Root::Local(owner)) = body.code[load] else {
+            continue;
+        };
+        if value == owner || body.cells.contains(&owner) || body.holds_resource(load, owner) {
+            continue;
+        }
+        for pc in load + 1..body.code.len() {
+            let op = body.code[pc];
+            let flow = &flows[pc];
+            if entries[pc]
+                || flow.defs.contains(&owner)
+                || (flow.uses.contains(&owner)
+                    && !matches!(
+                        op,
+                        Op::Load(_, Root::Local(_)) | Op::Borrow(_, Root::Local(_))
+                    ))
+            {
+                break;
+            }
+            if let Op::Call(_, Callee::Fn(_), start, count, plan) = op {
+                if in_range(value, start, count)
+                    && !in_range(owner, start, count)
+                    && !live_out[pc][value as usize]
+                    && !writebacks[plan as usize]
+                        .iter()
+                        .any(|writeback| start + writeback.param == value)
+                {
+                    let Op::Load(dst, root) = body.code[load] else {
+                        unreachable!()
+                    };
+                    body.code[load] = Op::Borrow(dst, root);
+                }
+                break;
+            }
+            if matches!(
+                op,
+                Op::Jump(_)
+                    | Op::JumpIfFalse(..)
+                    | Op::JumpIfTrue(..)
+                    | Op::JumpIfIntGe(..)
+                    | Op::IncrementInt(..)
+                    | Op::Return(_)
+                    | Op::Panic(_)
+                    | Op::Call(..)
+                    | Op::CallDefault(..)
+                    | Op::ConstRef(..)
+                    | Op::Spawn(..)
+                    | Op::ScopeEnter
+                    | Op::ScopeExit
+                    | Op::Cleanup(..)
+            ) {
+                break;
+            }
+            if flow.uses.contains(&value) {
+                match op {
+                    Op::Dup(dst, src) | Op::Move(dst, src)
+                        if src == value
+                            && !live_out[pc][value as usize]
+                            && !body.cells.contains(&dst) =>
+                    {
+                        value = dst;
+                    }
+                    _ => break,
+                }
+            } else if flow.defs.contains(&value) {
+                break;
+            }
+        }
+    }
+}
+
+fn branch_entries(code: &[Op]) -> Vec<bool> {
+    let mut entries = vec![false; code.len() + 1];
+    for &op in code {
+        match op {
+            Op::Jump(target)
+            | Op::JumpIfFalse(_, target)
+            | Op::JumpIfTrue(_, target)
+            | Op::JumpIfIntGe(_, _, target)
+            | Op::IncrementInt(_, target) => entries[target as usize] = true,
+            _ => {}
+        }
+    }
+    entries
 }
 
 fn borrow_projection_bases(
@@ -121,17 +217,19 @@ fn borrow_projection_bases(
     captures: &[Vec<CaptureSrc>],
     cleanups: &[Vec<super::code::CleanupDrop>],
     writebacks: &[Vec<super::code::Writeback>],
+    live_out: &[Vec<bool>],
 ) {
     let flows: Vec<Flow> = body
         .code
         .iter()
         .map(|op| flow(op, paths, captures, cleanups, writebacks))
         .collect();
+    let entries = branch_entries(&body.code);
     for load in 0..body.code.len() {
         let Op::Load(value, Root::Local(owner)) = body.code[load] else {
             continue;
         };
-        if body.cells.contains(&owner) {
+        if value == owner || body.cells.contains(&owner) {
             continue;
         }
         for (consumer, flow) in flows.iter().enumerate().skip(load + 1) {
@@ -143,21 +241,28 @@ fn borrow_projection_bases(
                     | Op::JumpIfIntGe(_, _, _)
                     | Op::IncrementInt(_, _)
                     | Op::Return(_)
-            ) || flow.defs.contains(&owner)
+            ) || entries[consumer]
+                || flow.defs.contains(&owner)
                 || flow.defs.contains(&value)
+                || consumes(body.code[consumer], owner, captures)
+                || matches!(body.code[consumer], Op::IterTake(_, src, _) if src == owner)
+                || matches!(body.code[consumer], Op::Cleanup(_, plan)
+                    if cleanups[plan as usize].iter().any(|drop| drop.slot == owner))
             {
                 break;
             }
             if !flow.uses.contains(&value) {
                 continue;
             }
-            if matches!(
-                body.code[consumer],
-                Op::ReadPath(_, src, _)
-                    | Op::TakeReadPath(_, src, _)
-                    | Op::ReadPlace(_, src, _)
-                    if src == value
-            ) {
+            if !live_out[consumer][value as usize]
+                && matches!(
+                    body.code[consumer],
+                    Op::ReadPath(_, src, _)
+                        | Op::TakeReadPath(_, src, _)
+                        | Op::ReadPlace(_, src, _)
+                        if src == value
+                )
+            {
                 body.code[load] = Op::Borrow(value, Root::Local(owner));
             }
             break;
@@ -861,6 +966,137 @@ mod tests {
             program.bodies[0].code[0],
             Op::Borrow(1, Root::Local(0))
         ));
+    }
+
+    #[test]
+    fn projection_borrowing_refuses_consumed_and_mutated_owners() {
+        for change in [
+            Op::Call(4, Callee::Fn(crate::check::types::FnId(0)), 0, 1, 0),
+            Op::IterTake(4, 0, 2),
+        ] {
+            let mut caller = body(
+                5,
+                vec![
+                    Op::Load(1, Root::Local(0)),
+                    Op::Int(2, 0),
+                    change,
+                    Op::ReadPath(3, 1, 0),
+                    Op::Return(3),
+                ],
+            );
+            caller.params = 1;
+            let mut program = Program {
+                bodies: vec![caller],
+                paths: vec![vec![Proj::Index(2)]],
+                writebacks: vec![Vec::new()],
+                ..Program::default()
+            };
+            optimize(&mut program, &[]);
+            assert!(matches!(program.bodies[0].code[0], Op::Load(..)));
+        }
+    }
+
+    fn argument_program(between: Vec<Op>) -> Program {
+        let mut code = vec![Op::Load(1, Root::Local(0))];
+        code.extend(between);
+        code.extend([
+            Op::Dup(2, 1),
+            Op::Call(3, Callee::Fn(crate::check::types::FnId(0)), 2, 1, 0),
+            Op::Return(3),
+        ]);
+        let mut caller = body(5, code);
+        caller.params = 1;
+        Program {
+            bodies: vec![caller],
+            writebacks: vec![Vec::new()],
+            ..Program::default()
+        }
+    }
+
+    #[test]
+    fn a_call_argument_borrows_its_stable_owner_through_seating() {
+        let mut program = argument_program(vec![Op::Int(4, 7)]);
+        optimize(&mut program, &[]);
+        assert_eq!(program.bodies[0].code[0], Op::Borrow(1, Root::Local(0)));
+        assert!(program.bodies[0].code.contains(&Op::Move(2, 1)));
+        assert!(!program.bodies[0].code.contains(&Op::Release(0)));
+    }
+
+    #[test]
+    fn call_argument_borrowing_refuses_owner_changes_and_unknown_intervals() {
+        for between in [
+            vec![Op::Int(0, 2)],
+            vec![Op::Store(Root::Local(0), 4)],
+            vec![Op::Release(0)],
+            vec![Op::Dup(4, 0)],
+            vec![Op::TakeLoad(4, Root::Local(0))],
+            vec![Op::Call(
+                4,
+                Callee::Fn(crate::check::types::FnId(0)),
+                4,
+                0,
+                0,
+            )],
+            vec![Op::CallDefault(4, super::super::code::BodyId(0))],
+            vec![Op::JumpIfFalse(0, 2)],
+        ] {
+            let mut program = argument_program(between);
+            optimize(&mut program, &[]);
+            assert!(!matches!(program.bodies[0].code[0], Op::Borrow(..)));
+        }
+    }
+
+    #[test]
+    fn call_argument_borrowing_refuses_cells_and_resource_owners() {
+        let mut cell = argument_program(Vec::new());
+        cell.bodies[0].cells.push(0);
+        optimize(&mut cell, &[]);
+        assert!(matches!(cell.bodies[0].code[0], Op::Load(..)));
+
+        let mut resource = argument_program(Vec::new());
+        resource.bodies[0].resource_masks[0] = vec![true];
+        optimize(&mut resource, &[]);
+        assert!(matches!(resource.bodies[0].code[0], Op::Load(..)));
+    }
+
+    #[test]
+    fn call_argument_borrowing_checks_the_complete_call_boundary() {
+        let call = Callee::Fn(crate::check::types::FnId(0));
+        for code in [
+            vec![Op::Load(1, Root::Local(0)), Op::Call(3, call, 0, 2, 0)],
+            vec![Op::Load(1, Root::Local(0)), Op::Call(0, call, 1, 1, 0)],
+            vec![Op::Load(1, Root::Local(0)), Op::Call(3, call, 1, 1, 1)],
+            vec![
+                Op::Load(1, Root::Local(0)),
+                Op::Call(3, call, 1, 1, 0),
+                Op::Dup(4, 1),
+            ],
+        ] {
+            let mut program = argument_program(Vec::new());
+            program.bodies[0] = body(5, code);
+            program.bodies[0].params = 1;
+            program.paths.push(Vec::new());
+            program.writebacks.push(vec![super::super::code::Writeback {
+                param: 0,
+                root: Root::Local(4),
+                path: 0,
+                span: Span::new(0, 0),
+            }]);
+            optimize(&mut program, &[]);
+            assert!(!matches!(program.bodies[0].code[0], Op::Borrow(..)));
+        }
+    }
+
+    #[test]
+    fn call_argument_borrowing_stays_inside_one_control_flow_block() {
+        let mut program = argument_program(Vec::new());
+        program.bodies[0].code.push(Op::Jump(1));
+        program.bodies[0].spans.push(Span::new(0, 0));
+        program.bodies[0].resource_states.push(0);
+        program.bodies[0].scalar_results.push(None);
+        program.bodies[0].pending_call_drops.push(None);
+        optimize(&mut program, &[]);
+        assert!(matches!(program.bodies[0].code[0], Op::Load(..)));
     }
 
     #[test]

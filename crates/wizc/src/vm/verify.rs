@@ -1,6 +1,10 @@
-//! Structural and initialization checks at the lowering and ownership boundaries.
+//! Structural and slot dataflow checks at the lowering and ownership boundaries.
 
+mod borrows;
 mod initialization;
+
+#[cfg(test)]
+mod borrow_tests;
 
 use crate::interp::ExecutionError;
 
@@ -57,6 +61,16 @@ pub(super) fn verify(program: &Program, unwinding: &[Vec<Reg>]) -> Result<(), Ex
         .chain(&program.consts)
     {
         site.get(&program.bodies, body.0, "a body map names an existing body")?;
+    }
+    for body in program.tests.iter().chain(&program.consts) {
+        Site {
+            body: Some(body.0),
+            pc: None,
+        }
+        .require(
+            program.bodies[body.0 as usize].params == 0,
+            "a constant or test body takes no arguments",
+        )?;
     }
     for (&(module, closure), body) in &program.closure_bodies {
         let body = site.get(

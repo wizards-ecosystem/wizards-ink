@@ -499,11 +499,12 @@ fn slot_transfers_preserve_borrow_tags_and_consume_the_source() {
                 Op::Borrow(1, Root::Local(0)),
                 transfer,
                 Op::TakeReadPath(3, 2, 0),
-                Op::Return(2),
+                Op::Dup(3, 2),
+                Op::Return(3),
             ],
         );
         assert_eq!(check(&program), Ok(()));
-        program.bodies[0].code[3] = Op::Return(1);
+        program.bodies[0].code[3] = Op::Dup(3, 1);
         refuses(&program, 3);
     }
 }
@@ -522,11 +523,12 @@ fn copied_borrows_materialize_while_the_original_borrow_stays_initialized() {
                 Op::Borrow(1, Root::Local(0)),
                 copy,
                 Op::TakeReadPath(3, 2, 0),
-                Op::Return(1),
+                Op::Dup(3, 1),
+                Op::Return(3),
             ],
         );
         assert_eq!(check(&program), Ok(()));
-        program.bodies[0].code[3] = Op::Return(2);
+        program.bodies[0].code[3] = Op::Dup(3, 2);
         refuses(&program, 3);
     }
 }
@@ -542,7 +544,8 @@ fn a_join_preserves_a_borrow_only_when_every_incoming_path_has_one() {
             Op::Jump(4),
             Op::Borrow(1, Root::Local(0)),
             Op::TakeReadPath(2, 1, 0),
-            Op::Return(1),
+            Op::Dup(2, 1),
+            Op::Return(2),
         ],
     );
     assert_eq!(check(&program), Ok(()));
@@ -563,7 +566,8 @@ fn a_possible_cell_materializes_a_borrow_before_a_slot_transfer() {
             Op::Borrow(1, Root::Local(0)),
             Op::Move(2, 1),
             Op::TakeReadPath(3, 2, 0),
-            Op::Return(2),
+            Op::Dup(3, 2),
+            Op::Return(3),
         ],
     );
     program.bodies[0].cells = vec![1];
@@ -613,7 +617,8 @@ fn possible_cleanup_calls_clear_a_borrowed_scratch_tag() {
             Op::Borrow(1, Root::Local(2)),
             Op::Cleanup(1, 0),
             Op::TakeReadPath(3, 1, 0),
-            Op::Return(1),
+            Op::Dup(3, 1),
+            Op::Return(3),
         ],
     );
     program.cleanups.push(Vec::new());

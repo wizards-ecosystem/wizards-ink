@@ -159,6 +159,38 @@ fn projection_owner(replaced: bool, index: usize) -> Case {
     }
 }
 
+#[test]
+fn a_snapshot_used_after_owner_replacement_is_never_a_projection_borrow() {
+    let original = rows(0);
+    let inputs = vec![matrix(&original), matrix(&rows(1))];
+    let expected = Observation {
+        value: list(&original[0]),
+        closed: Vec::new(),
+    };
+    let mut program = program(
+        6,
+        2,
+        vec![
+            Op::Load(2, Root::Local(0)),
+            Op::Int(3, 0),
+            Op::ReadPath(4, 2, 0),
+            Op::Store(Root::Local(0), 1),
+            Op::ReadPath(5, 2, 0),
+            Op::Return(5),
+        ],
+        vec![vec![Proj::Index(3)]],
+    );
+    let unwinding = vec![Vec::new()];
+    crate::vm::verify::verify(&program, &unwinding).expect("valid snapshot input");
+    let before = reference::run(&decode(&program).unwrap(), 6, &inputs).unwrap();
+    assert_eq!(before.observation, expected);
+    super::optimize(&mut program, &unwinding);
+    crate::vm::verify::verify(&program, &unwinding).expect("valid optimized snapshot");
+    let after = reference::run(&decode(&program).unwrap(), 6, &inputs).unwrap();
+    assert_eq!(after.observation, expected);
+    assert!(after.borrowed.is_empty());
+}
+
 fn diamond(flag: bool, inverted: bool) -> Case {
     let left = list(&[101, 102]);
     let right = list(&[201, 202]);

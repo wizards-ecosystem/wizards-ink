@@ -264,3 +264,112 @@ nothing about a moved payload inside it. The analysis adds no budget controls; i
 allocation cost and convergence work have not been measured by this slice. Wider
 independent references and bounded native translation validation remain separate G-023
 work.
+
+## Local borrowed owners and argument snapshots, 2026-09-08
+
+The ordinary-frame validator now rejects reads through local borrowed slots after an
+owner is replaced or consumed. This is `implemented` dataflow validation at the existing
+boundaries before and after ownership optimization. It extends the initialization chunk
+committed as `ce56921`; that chunk's dated working-tree results above remain historical.
+This slice advances G-023 without closing its semantic-preservation or wider Foundation
+gates.
+
+The investigation found a source-level value-semantics defect, retained in the
+[argument regression](../../crates/wizc/tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-01.wzi). In
+`first(x, bump(&x))`, where `x` starts at 1 and `first` returns its first argument,
+the VM returned 2 while the tree walker returned 1. A later argument that invoked a
+callback mutating captured `x` reproduced the same disagreement. Lowering borrowed the
+first local before evaluating the remaining arguments, then seated it in the call
+window afterward. The later read observed the replacement value, contrary to
+[argument value semantics](../spec/02-bindings-and-mutation.md#value-semantics).
+
+Ordinary argument lowering now takes its snapshot when the argument is evaluated.
+The ownership pass may replace a load with a borrow when a straight-line stability check
+follows moves into argument registers to a direct call. Branch entries, intervening call
+instructions, cell owners, consuming owner uses and owner replacement prevent that
+rewrite. Stable repeated arguments retain their borrowing optimization. Projection
+borrowing requires the first projection to be the loaded temporary's final use and
+excludes branch entries. A first projection therefore cannot license a later read after
+owner replacement. Unproved shapes keep their explicit copies. No language decision or pass preservation
+obligation changes.
+
+Projection borrowing reuses the ownership pass's existing liveness result instead of
+solving it again. The intervening rewrites preserve the solver's use/definition
+transfer function: `TakeLoad` adds an owner definition while retaining that owner as a
+use. Instruction positions and control flow remain unchanged. The projection check
+still rebuilds instruction flow records because it needs the new owner definitions.
+
+The [slot analysis](../../crates/wizc/src/vm/verify/initialization.rs) uses the same
+opcode transfer and control-flow worklist for initialization and borrowed provenance.
+[Provenance](../../crates/wizc/src/vm/verify/borrows.rs) records possible local dependencies,
+including intermediate borrowed slots, and whether any dependency became stale. Joins
+retain every possible dependency, including a borrowed alternative beside an owned
+value. Reinitializing the same register, even at the same instruction on a later loop
+iteration, does not repair an earlier borrow. Copies and materialization detach values;
+raw slot transfers retain dependencies. Dead stale slots may be released or overwritten.
+Only slots with provenance occupy the sparse fact map. Slots known to be owned add no
+entry; non-cell parameters carry possible external provenance until materialized.
+
+Constant and test entries must declare zero parameters, matching the arguments their
+runtime entry points supply. Named-call summaries record which incoming parameters can
+be returned as raw borrowed slots and which must be owned. Body analysis repeats until
+these summaries stop changing, including recursive calls. Every raw argument's
+dependencies must survive collection of the complete caller window before callee
+parameter cells materialize their values. Returned external borrows are mapped back to
+the caller's owners; a return cannot carry a dependency on its retiring frame. Cleanup,
+consuming iteration, local shared-capture sources, pending-call cleanup and writeback
+extraction impose owned-slot requirements. The summaries propagate those requirements
+to direct callers.
+
+Cell payload replacement invalidates dependent borrows even when the cell itself remains
+initialized. Calls, potentially displaced map cleanup, nonempty cleanup plans, scope
+completion, spawning and scheduling backedges conservatively invalidate dependencies on
+possible cells. Unknown function-value and builtin calls apply this check after `inout`
+seating and before reading the callee and ordinary argument slots, because a blocking
+call can retain and reread those slots after suspension. Copies into definite cells
+materialize before replacing the destination payload. The
+validator follows operand order for paths, captures and aggregate construction as well
+as calls. Refusal retains the existing body and instruction context, before malformed
+bytecode can execute.
+
+The [borrow fixtures](../../crates/wizc/src/vm/verify/borrow_tests.rs) pair stable owners
+with stale, consumed, cyclic or escaping alternatives, including joins, loops, cells,
+cleanup and recursive call summaries. Five earlier initialization fixtures now
+materialize their final read before returning: their initialization assertions and
+refusal positions are unchanged, while their formerly local borrowed returns would
+violate the newly checked lifetime. Source regressions cover later `inout` mutation,
+callback mutation, labeled list arguments and failure in a later argument before the
+callee starts. The independent ownership model also compares two projections separated
+by owner replacement against its own value expectation.
+
+The [sensitivity packet](artifacts/bytecode-borrows-ce56921/manifest.json) retains the
+exact 15-file compiler/test patch against component base `ce56921`, source hashes,
+Windows GNU toolchain and both control logs. The original task base remains `f5811db`.
+All 111 VM library tests pass in the isolated positive control. Removing only the
+projection pass's owner-definition barrier makes the unchanged ownership-model test
+fail at postoptimization validation: body 0, instruction 3 reports that a borrowed slot
+no longer retains its original live owner. The model never executes that malformed
+output. The mutation is confined to the isolated negative control; the production guard
+remains in place.
+
+The final Windows GNU working tree passes `cargo fmt --all`, both
+`cargo clippy --all-targets --locked -- -D warnings` and its `--features stack-profile`
+configuration, and `cargo test --locked --no-fail-fast`: 2,062 passed, zero failed and
+three existing soak tests ignored. Documentation checks pass, including
+`pnpm --dir site check` and `node scripts/generate_agent_reference.mjs --check`.
+The site command reports the host's Node 22.13.1 below its declared engine range,
+but its tests and Astro checks complete successfully. These local results add no
+hosted-platform evidence. The commit-only change-contract checker was not run because
+no owner-supplied contract was provided. The cumulative implementation diff was reviewed
+from original task base `f5811db`.
+
+This admitted property concerns local whole-slot borrowed owners in ordinary WIR-M
+frames. The validator conservatively rejects local borrowed returns even when a
+particular caller's writeback would materialize that return. It does not establish
+dynamic capture contents or arity, payload initialization, complete owner disposition,
+scope balance, ordinary unwind-plan correctness, native representation ownership,
+resumed REPL entry state or semantic equivalence. Pending-call plans identify cleanup
+owners at an instruction; this check does not establish that a plan is complete. The
+ordinary unwind register union does not supply pointwise cleanup evidence. Sparse storage
+omits slots known to be owned, but this slice adds no analysis budget and establishes no
+large-program cost bound.

@@ -1,0 +1,2066 @@
+diff --git a/crates/wizc/src/vm/compile.rs b/crates/wizc/src/vm/compile.rs
+index 9a2703849a56f749ff5fc2f00c9480942a50952f..8fc5e2645fde2b5f44d8613e28bd4fc560b52814 100644
+--- a/crates/wizc/src/vm/compile.rs
++++ b/crates/wizc/src/vm/compile.rs
+@@ -907,17 +907,6 @@ impl<'a> Compiler<'a> {
+         self.tables(module).float_exprs.contains(&expr)
+     }
+ 
+-    fn borrowable_local(&self, expr: ExprId) -> Option<Root> {
+-        let module = self.module();
+-        if self.tables(module).linear_exprs.contains_key(&expr) {
+-            return None;
+-        }
+-        match self.tables(module).name_res.get(&expr).copied() {
+-            Some(NameRes::Local(slot)) => Some(Root::Local(slot)),
+-            _ => None,
+-        }
+-    }
+-
+     /// Closes the resources a path leaves behind, newest first. The checker
+     /// worked out exactly which ones are live here ([crate::check::linear]).
+     fn abandon(&mut self, at: Span) {
+@@ -996,6 +985,25 @@ mod tests {
+         compile(&checked, &units).expect("valid program")
+     }
+ 
++    #[test]
++    fn stable_repeated_arguments_still_borrow_after_value_lowering() {
++        let program = compile_source(include_str!(
++            "../../tests/fixtures/embedded/programs/concurrency/one_local_passed_twice_keeps_its_borrowed_argument_alive-01.wzi"
++        ));
++        let main = program
++            .bodies
++            .iter()
++            .find(|body| body.name == "main")
++            .unwrap();
++        assert_eq!(
++            main.code
++                .iter()
++                .filter(|op| matches!(op, Op::Borrow(..)))
++                .count(),
++            2,
++        );
++    }
++
+     #[test]
+     fn deep_block_continuations_preserve_body_metadata_on_an_ordinary_stack() {
+         std::thread::spawn(|| {
+diff --git a/crates/wizc/src/vm/compile/calls.rs b/crates/wizc/src/vm/compile/calls.rs
+index 10a2022f8fe5bebf5fa6cd3ae2d0b1d678d0cf01..34cd8de56c1e1bfe8a402fd186a0657159d07a73 100644
+--- a/crates/wizc/src/vm/compile/calls.rs
++++ b/crates/wizc/src/vm/compile/calls.rs
+@@ -7,7 +7,6 @@ struct CallState {
+     mark: u32,
+     window: Reg,
+     args: std::iter::Enumerate<std::vec::IntoIter<ast::Arg>>,
+-    direct_fn: Option<FnId>,
+     optional: bool,
+     dst: Reg,
+     span: Span,
+@@ -141,10 +140,6 @@ impl<'a> Compiler<'a> {
+             CallTarget::Builtin(id) => self.checked.world.builtin(id).first_inout,
+             _ => false,
+         };
+-        let direct_fn = match res.target {
+-            CallTarget::Fn(id) => Some(id),
+-            _ => None,
+-        };
+         let window = self.temps(res.args.len() as u32);
+         let filled = vec![false; res.args.len()];
+         let given = Vec::with_capacity(args.len());
+@@ -155,7 +150,6 @@ impl<'a> Compiler<'a> {
+             mark,
+             window,
+             args: args.into_iter().enumerate(),
+-            direct_fn,
+             optional,
+             dst,
+             span,
+@@ -203,7 +197,7 @@ impl<'a> Compiler<'a> {
+     }
+ 
+     fn call_arguments(&mut self, mut state: CallState) {
+-        while let Some((index, arg)) = state.args.next() {
++        if let Some((index, arg)) = state.args.next() {
+             let module = state.module;
+             if arg.is_ref {
+                 let at = self.ast(module).expr(arg.value).span;
+@@ -228,28 +222,11 @@ impl<'a> Compiler<'a> {
+                 );
+                 return;
+             }
+-            let source = ArgSource::Given(index as u32);
+-            let param = state
+-                .res
+-                .args
+-                .iter()
+-                .position(|candidate| *candidate == source)
+-                .expect("a given argument fills one parameter");
+-            let borrow = state
+-                .direct_fn
+-                .filter(|id| !self.checked.world.fn_info(*id).params[param].inout)
+-                .and_then(|_| self.borrowable_local(arg.value));
+-            if let Some(root) = borrow {
+-                let reg = self.temp();
+-                self.emit(Op::Borrow(reg, root), self.ast(module).expr(arg.value).span);
+-                state.given.push(reg);
+-            } else {
+-                self.after_temp(arg.value, move |this, value| {
+-                    state.given.push(value);
+-                    this.call_arguments(state);
+-                });
+-                return;
+-            }
++            self.after_temp(arg.value, move |this, value| {
++                state.given.push(value);
++                this.call_arguments(state);
++            });
++            return;
+         }
+         self.finish_call(state);
+     }
+diff --git a/crates/wizc/src/vm/memory.rs b/crates/wizc/src/vm/memory.rs
+index f350409daad678770c4dacaf45d769e4b3fae1be..bc193f6f6e72599f9f6d951639118c16d4698e4f 100644
+--- a/crates/wizc/src/vm/memory.rs
++++ b/crates/wizc/src/vm/memory.rs
+@@ -57,6 +57,7 @@ pub(crate) fn optimize(program: &mut Program, unwinding: &[Vec<Reg>]) {
+             .map(|op| flow(op, paths, captures, cleanups, writebacks))
+             .collect();
+         let (_, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
++        borrow_call_arguments(body, &flows, &live_out, writebacks);
+         let cells = &body.cells;
+         let cleanup_slots: Vec<Reg> = body
+             .code
+@@ -110,28 +111,125 @@ pub(crate) fn optimize(program: &mut Program, unwinding: &[Vec<Reg>]) {
+             };
+         }
+ 
+-        borrow_projection_bases(body, paths, captures, cleanups, writebacks);
++        // The rewrites preserve liveness: TakeLoad's added definition is also a use.
++        borrow_projection_bases(body, paths, captures, cleanups, writebacks, &live_out);
+         insert_releases(body, paths, captures, cleanups, writebacks, &unwound);
+     }
+ }
+ 
++fn borrow_call_arguments(
++    body: &mut Body,
++    flows: &[Flow],
++    live_out: &[Vec<bool>],
++    writebacks: &[Vec<super::code::Writeback>],
++) {
++    let entries = branch_entries(&body.code);
++    for load in 0..body.code.len() {
++        let Op::Load(mut value, Root::Local(owner)) = body.code[load] else {
++            continue;
++        };
++        if value == owner || body.cells.contains(&owner) || body.holds_resource(load, owner) {
++            continue;
++        }
++        for pc in load + 1..body.code.len() {
++            let op = body.code[pc];
++            let flow = &flows[pc];
++            if entries[pc]
++                || flow.defs.contains(&owner)
++                || (flow.uses.contains(&owner)
++                    && !matches!(
++                        op,
++                        Op::Load(_, Root::Local(_)) | Op::Borrow(_, Root::Local(_))
++                    ))
++            {
++                break;
++            }
++            if let Op::Call(_, Callee::Fn(_), start, count, plan) = op {
++                if in_range(value, start, count)
++                    && !in_range(owner, start, count)
++                    && !live_out[pc][value as usize]
++                    && !writebacks[plan as usize]
++                        .iter()
++                        .any(|writeback| start + writeback.param == value)
++                {
++                    let Op::Load(dst, root) = body.code[load] else {
++                        unreachable!()
++                    };
++                    body.code[load] = Op::Borrow(dst, root);
++                }
++                break;
++            }
++            if matches!(
++                op,
++                Op::Jump(_)
++                    | Op::JumpIfFalse(..)
++                    | Op::JumpIfTrue(..)
++                    | Op::JumpIfIntGe(..)
++                    | Op::IncrementInt(..)
++                    | Op::Return(_)
++                    | Op::Panic(_)
++                    | Op::Call(..)
++                    | Op::CallDefault(..)
++                    | Op::ConstRef(..)
++                    | Op::Spawn(..)
++                    | Op::ScopeEnter
++                    | Op::ScopeExit
++                    | Op::Cleanup(..)
++            ) {
++                break;
++            }
++            if flow.uses.contains(&value) {
++                match op {
++                    Op::Dup(dst, src) | Op::Move(dst, src)
++                        if src == value
++                            && !live_out[pc][value as usize]
++                            && !body.cells.contains(&dst) =>
++                    {
++                        value = dst;
++                    }
++                    _ => break,
++                }
++            } else if flow.defs.contains(&value) {
++                break;
++            }
++        }
++    }
++}
++
++fn branch_entries(code: &[Op]) -> Vec<bool> {
++    let mut entries = vec![false; code.len() + 1];
++    for &op in code {
++        match op {
++            Op::Jump(target)
++            | Op::JumpIfFalse(_, target)
++            | Op::JumpIfTrue(_, target)
++            | Op::JumpIfIntGe(_, _, target)
++            | Op::IncrementInt(_, target) => entries[target as usize] = true,
++            _ => {}
++        }
++    }
++    entries
++}
++
+ fn borrow_projection_bases(
+     body: &mut Body,
+     paths: &[Vec<Proj>],
+     captures: &[Vec<CaptureSrc>],
+     cleanups: &[Vec<super::code::CleanupDrop>],
+     writebacks: &[Vec<super::code::Writeback>],
++    live_out: &[Vec<bool>],
+ ) {
+     let flows: Vec<Flow> = body
+         .code
+         .iter()
+         .map(|op| flow(op, paths, captures, cleanups, writebacks))
+         .collect();
++    let entries = branch_entries(&body.code);
+     for load in 0..body.code.len() {
+         let Op::Load(value, Root::Local(owner)) = body.code[load] else {
+             continue;
+         };
+-        if body.cells.contains(&owner) {
++        if value == owner || body.cells.contains(&owner) {
+             continue;
+         }
+         for (consumer, flow) in flows.iter().enumerate().skip(load + 1) {
+@@ -143,21 +241,28 @@ fn borrow_projection_bases(
+                     | Op::JumpIfIntGe(_, _, _)
+                     | Op::IncrementInt(_, _)
+                     | Op::Return(_)
+-            ) || flow.defs.contains(&owner)
++            ) || entries[consumer]
++                || flow.defs.contains(&owner)
+                 || flow.defs.contains(&value)
++                || consumes(body.code[consumer], owner, captures)
++                || matches!(body.code[consumer], Op::IterTake(_, src, _) if src == owner)
++                || matches!(body.code[consumer], Op::Cleanup(_, plan)
++                    if cleanups[plan as usize].iter().any(|drop| drop.slot == owner))
+             {
+                 break;
+             }
+             if !flow.uses.contains(&value) {
+                 continue;
+             }
+-            if matches!(
+-                body.code[consumer],
+-                Op::ReadPath(_, src, _)
+-                    | Op::TakeReadPath(_, src, _)
+-                    | Op::ReadPlace(_, src, _)
+-                    if src == value
+-            ) {
++            if !live_out[consumer][value as usize]
++                && matches!(
++                    body.code[consumer],
++                    Op::ReadPath(_, src, _)
++                        | Op::TakeReadPath(_, src, _)
++                        | Op::ReadPlace(_, src, _)
++                        if src == value
++                )
++            {
+                 body.code[load] = Op::Borrow(value, Root::Local(owner));
+             }
+             break;
+@@ -863,6 +968,137 @@ mod tests {
+         ));
+     }
+ 
++    #[test]
++    fn projection_borrowing_refuses_consumed_and_mutated_owners() {
++        for change in [
++            Op::Call(4, Callee::Fn(crate::check::types::FnId(0)), 0, 1, 0),
++            Op::IterTake(4, 0, 2),
++        ] {
++            let mut caller = body(
++                5,
++                vec![
++                    Op::Load(1, Root::Local(0)),
++                    Op::Int(2, 0),
++                    change,
++                    Op::ReadPath(3, 1, 0),
++                    Op::Return(3),
++                ],
++            );
++            caller.params = 1;
++            let mut program = Program {
++                bodies: vec![caller],
++                paths: vec![vec![Proj::Index(2)]],
++                writebacks: vec![Vec::new()],
++                ..Program::default()
++            };
++            optimize(&mut program, &[]);
++            assert!(matches!(program.bodies[0].code[0], Op::Load(..)));
++        }
++    }
++
++    fn argument_program(between: Vec<Op>) -> Program {
++        let mut code = vec![Op::Load(1, Root::Local(0))];
++        code.extend(between);
++        code.extend([
++            Op::Dup(2, 1),
++            Op::Call(3, Callee::Fn(crate::check::types::FnId(0)), 2, 1, 0),
++            Op::Return(3),
++        ]);
++        let mut caller = body(5, code);
++        caller.params = 1;
++        Program {
++            bodies: vec![caller],
++            writebacks: vec![Vec::new()],
++            ..Program::default()
++        }
++    }
++
++    #[test]
++    fn a_call_argument_borrows_its_stable_owner_through_seating() {
++        let mut program = argument_program(vec![Op::Int(4, 7)]);
++        optimize(&mut program, &[]);
++        assert_eq!(program.bodies[0].code[0], Op::Borrow(1, Root::Local(0)));
++        assert!(program.bodies[0].code.contains(&Op::Move(2, 1)));
++        assert!(!program.bodies[0].code.contains(&Op::Release(0)));
++    }
++
++    #[test]
++    fn call_argument_borrowing_refuses_owner_changes_and_unknown_intervals() {
++        for between in [
++            vec![Op::Int(0, 2)],
++            vec![Op::Store(Root::Local(0), 4)],
++            vec![Op::Release(0)],
++            vec![Op::Dup(4, 0)],
++            vec![Op::TakeLoad(4, Root::Local(0))],
++            vec![Op::Call(
++                4,
++                Callee::Fn(crate::check::types::FnId(0)),
++                4,
++                0,
++                0,
++            )],
++            vec![Op::CallDefault(4, super::super::code::BodyId(0))],
++            vec![Op::JumpIfFalse(0, 2)],
++        ] {
++            let mut program = argument_program(between);
++            optimize(&mut program, &[]);
++            assert!(!matches!(program.bodies[0].code[0], Op::Borrow(..)));
++        }
++    }
++
++    #[test]
++    fn call_argument_borrowing_refuses_cells_and_resource_owners() {
++        let mut cell = argument_program(Vec::new());
++        cell.bodies[0].cells.push(0);
++        optimize(&mut cell, &[]);
++        assert!(matches!(cell.bodies[0].code[0], Op::Load(..)));
++
++        let mut resource = argument_program(Vec::new());
++        resource.bodies[0].resource_masks[0] = vec![true];
++        optimize(&mut resource, &[]);
++        assert!(matches!(resource.bodies[0].code[0], Op::Load(..)));
++    }
++
++    #[test]
++    fn call_argument_borrowing_checks_the_complete_call_boundary() {
++        let call = Callee::Fn(crate::check::types::FnId(0));
++        for code in [
++            vec![Op::Load(1, Root::Local(0)), Op::Call(3, call, 0, 2, 0)],
++            vec![Op::Load(1, Root::Local(0)), Op::Call(0, call, 1, 1, 0)],
++            vec![Op::Load(1, Root::Local(0)), Op::Call(3, call, 1, 1, 1)],
++            vec![
++                Op::Load(1, Root::Local(0)),
++                Op::Call(3, call, 1, 1, 0),
++                Op::Dup(4, 1),
++            ],
++        ] {
++            let mut program = argument_program(Vec::new());
++            program.bodies[0] = body(5, code);
++            program.bodies[0].params = 1;
++            program.paths.push(Vec::new());
++            program.writebacks.push(vec![super::super::code::Writeback {
++                param: 0,
++                root: Root::Local(4),
++                path: 0,
++                span: Span::new(0, 0),
++            }]);
++            optimize(&mut program, &[]);
++            assert!(!matches!(program.bodies[0].code[0], Op::Borrow(..)));
++        }
++    }
++
++    #[test]
++    fn call_argument_borrowing_stays_inside_one_control_flow_block() {
++        let mut program = argument_program(Vec::new());
++        program.bodies[0].code.push(Op::Jump(1));
++        program.bodies[0].spans.push(Span::new(0, 0));
++        program.bodies[0].resource_states.push(0);
++        program.bodies[0].scalar_results.push(None);
++        program.bodies[0].pending_call_drops.push(None);
++        optimize(&mut program, &[]);
++        assert!(matches!(program.bodies[0].code[0], Op::Load(..)));
++    }
++
+     #[test]
+     fn immediate_scalar_registers_need_no_release() {
+         let mut program = Program {
+diff --git a/crates/wizc/src/vm/memory/oracle.rs b/crates/wizc/src/vm/memory/oracle.rs
+index c6a618d96fd4fd6f1aa98b43b83f35aafd72a6b6..166bf304b9f933ac78a3e22de5c368674e998e87 100644
+--- a/crates/wizc/src/vm/memory/oracle.rs
++++ b/crates/wizc/src/vm/memory/oracle.rs
+@@ -159,6 +159,38 @@ fn projection_owner(replaced: bool, index: usize) -> Case {
+     }
+ }
+ 
++#[test]
++fn a_snapshot_used_after_owner_replacement_is_never_a_projection_borrow() {
++    let original = rows(0);
++    let inputs = vec![matrix(&original), matrix(&rows(1))];
++    let expected = Observation {
++        value: list(&original[0]),
++        closed: Vec::new(),
++    };
++    let mut program = program(
++        6,
++        2,
++        vec![
++            Op::Load(2, Root::Local(0)),
++            Op::Int(3, 0),
++            Op::ReadPath(4, 2, 0),
++            Op::Store(Root::Local(0), 1),
++            Op::ReadPath(5, 2, 0),
++            Op::Return(5),
++        ],
++        vec![vec![Proj::Index(3)]],
++    );
++    let unwinding = vec![Vec::new()];
++    crate::vm::verify::verify(&program, &unwinding).expect("valid snapshot input");
++    let before = reference::run(&decode(&program).unwrap(), 6, &inputs).unwrap();
++    assert_eq!(before.observation, expected);
++    super::optimize(&mut program, &unwinding);
++    crate::vm::verify::verify(&program, &unwinding).expect("valid optimized snapshot");
++    let after = reference::run(&decode(&program).unwrap(), 6, &inputs).unwrap();
++    assert_eq!(after.observation, expected);
++    assert!(after.borrowed.is_empty());
++}
++
+ fn diamond(flag: bool, inverted: bool) -> Case {
+     let left = list(&[101, 102]);
+     let right = list(&[201, 202]);
+diff --git a/crates/wizc/src/vm/verify.rs b/crates/wizc/src/vm/verify.rs
+index f5d407355b81a45f473e848b81e5eadde099c18c..14d5356750ca52814bfe3b54e04498b421edd250 100644
+--- a/crates/wizc/src/vm/verify.rs
++++ b/crates/wizc/src/vm/verify.rs
+@@ -1,7 +1,11 @@
+-//! Structural and initialization checks at the lowering and ownership boundaries.
++//! Structural and slot dataflow checks at the lowering and ownership boundaries.
+ 
++mod borrows;
+ mod initialization;
+ 
++#[cfg(test)]
++mod borrow_tests;
++
+ use crate::interp::ExecutionError;
+ 
+ use super::code::{Body, BodyId, Callee, CaptureSrc, Op, Program, Proj, Reg, Root};
+@@ -58,6 +62,16 @@ pub(super) fn verify(program: &Program, unwinding: &[Vec<Reg>]) -> Result<(), Ex
+     {
+         site.get(&program.bodies, body.0, "a body map names an existing body")?;
+     }
++    for body in program.tests.iter().chain(&program.consts) {
++        Site {
++            body: Some(body.0),
++            pc: None,
++        }
++        .require(
++            program.bodies[body.0 as usize].params == 0,
++            "a constant or test body takes no arguments",
++        )?;
++    }
+     for (&(module, closure), body) in &program.closure_bodies {
+         let body = site.get(
+             &program.bodies,
+diff --git a/crates/wizc/src/vm/verify/borrow_tests.rs b/crates/wizc/src/vm/verify/borrow_tests.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..25405164febc46d2920c8595f2a3291528c26487
+--- /dev/null
++++ b/crates/wizc/src/vm/verify/borrow_tests.rs
+@@ -0,0 +1,703 @@
++use super::*;
++use crate::check::types::{FnId, ModuleId};
++use crate::span::Span;
++
++use super::super::code::{CleanupDrop, Writeback};
++
++const STALE: &str = "a borrowed slot retains its original live owner";
++const OWNED: &str = "an owning operation has an owned slot";
++const ESCAPE: &str = "a returned borrow outlives its frame";
++
++fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
++    Body {
++        name: "borrow fixture".into(),
++        module: ModuleId(0),
++        span: Span::new(0, 0),
++        site: None,
++        params,
++        registers,
++        scalar: vec![false; registers as usize],
++        scalar_types: vec![None; registers as usize],
++        scalar_results: vec![None; code.len()],
++        result_scalar: None,
++        resource_masks: vec![Vec::new()],
++        resource_states: vec![0; code.len()],
++        pending_call_drops: vec![None; code.len()],
++        reuse_capacity: 0,
++        cells: Vec::new(),
++        spans: vec![Span::new(0, 0); code.len()],
++        code,
++    }
++}
++
++fn program(bodies: Vec<Body>) -> Program {
++    Program {
++        fns: (0..bodies.len() as u32).map(BodyId).collect(),
++        bodies,
++        writebacks: vec![Vec::new()],
++        ..Program::default()
++    }
++}
++
++fn check(program: &Program) -> Result<(), ExecutionError> {
++    verify(program, &vec![Vec::new(); program.bodies.len()])
++}
++
++fn refuses(program: &Program, body: u32, pc: u32, invariant: &'static str) {
++    assert_eq!(
++        check(program),
++        Err(ExecutionError::InvalidBytecode {
++            body: Some(body),
++            pc: Some(pc),
++            invariant,
++        })
++    );
++}
++
++fn drop_slot(slot: Reg) -> CleanupDrop {
++    CleanupDrop {
++        slot,
++        moved: Vec::new(),
++    }
++}
++
++#[test]
++fn replacing_an_owner_invalidates_a_borrow_even_after_reinitialization() {
++    for replacement in [Op::Int(0, 2), Op::Release(0)] {
++        let mut program = program(vec![body(
++            4,
++            0,
++            vec![
++                Op::Int(0, 1),
++                Op::Borrow(1, Root::Local(0)),
++                Op::Unit(3),
++                Op::Dup(2, 1),
++                Op::Return(2),
++            ],
++        )]);
++        assert_eq!(check(&program), Ok(()));
++        program.bodies[0].code[2] = replacement;
++        refuses(&program, 0, 3, STALE);
++    }
++}
++
++#[test]
++fn dead_stale_borrows_can_be_released_or_overwritten() {
++    for retire in [Op::Release(1), Op::Unit(1)] {
++        assert_eq!(
++            check(&program(vec![body(
++                3,
++                0,
++                vec![
++                    Op::Int(0, 1),
++                    Op::Borrow(1, Root::Local(0)),
++                    Op::Dup(2, 1),
++                    Op::Int(0, 2),
++                    retire,
++                    Op::Return(2),
++                ],
++            )])),
++            Ok(())
++        );
++    }
++}
++
++#[test]
++fn a_join_keeps_borrowed_alternatives_beside_owned_values() {
++    let mut program = program(vec![body(
++        4,
++        1,
++        vec![
++            Op::Int(1, 7),
++            Op::JumpIfFalse(0, 4),
++            Op::Borrow(2, Root::Local(1)),
++            Op::Jump(5),
++            Op::Dup(2, 1),
++            Op::Unit(0),
++            Op::Dup(3, 2),
++            Op::Return(3),
++        ],
++    )]);
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[5] = Op::Int(1, 8);
++    refuses(&program, 0, 6, STALE);
++}
++
++#[test]
++fn a_join_keeps_every_possible_borrowed_owner() {
++    for owner in [1, 2] {
++        let mut program = program(vec![body(
++            5,
++            1,
++            vec![
++                Op::Int(1, 7),
++                Op::Int(2, 8),
++                Op::JumpIfFalse(0, 5),
++                Op::Borrow(3, Root::Local(1)),
++                Op::Jump(6),
++                Op::Borrow(3, Root::Local(2)),
++                Op::Unit(0),
++                Op::Dup(4, 3),
++                Op::Return(4),
++            ],
++        )]);
++        assert_eq!(check(&program), Ok(()));
++        program.bodies[0].code[6] = Op::Int(owner, 9);
++        refuses(&program, 0, 7, STALE);
++    }
++}
++
++#[test]
++fn repeating_the_same_writer_does_not_restore_an_earlier_borrow() {
++    let mut program = program(vec![body(
++        4,
++        0,
++        vec![
++            Op::Bool(2, true),
++            Op::Unit(1),
++            Op::Bool(0, true),
++            Op::JumpIfFalse(2, 6),
++            Op::Dup(1, 0),
++            Op::Bool(2, false),
++            Op::Dup(3, 1),
++            Op::Jump(2),
++        ],
++    )]);
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[4] = Op::Borrow(1, Root::Local(0));
++    refuses(&program, 0, 6, STALE);
++}
++
++#[test]
++fn borrow_chains_depend_on_intermediate_slots_and_the_final_owner() {
++    for owner in [0, 1] {
++        let mut program = program(vec![body(
++            5,
++            0,
++            vec![
++                Op::Int(0, 1),
++                Op::Borrow(1, Root::Local(0)),
++                Op::Borrow(2, Root::Local(1)),
++                Op::Unit(4),
++                Op::Dup(3, 2),
++                Op::Return(3),
++            ],
++        )]);
++        assert_eq!(check(&program), Ok(()));
++        program.bodies[0].code[3] = Op::Release(owner);
++        refuses(&program, 0, 4, STALE);
++    }
++}
++
++#[test]
++fn self_borrows_and_transfer_cycles_fail_before_resolution() {
++    let self_borrow = program(vec![body(
++        2,
++        0,
++        vec![
++            Op::Int(0, 1),
++            Op::Borrow(0, Root::Local(0)),
++            Op::Dup(1, 0),
++            Op::Return(1),
++        ],
++    )]);
++    refuses(&self_borrow, 0, 2, STALE);
++    let transfer_cycle = program(vec![body(
++        3,
++        0,
++        vec![
++            Op::Int(0, 1),
++            Op::Borrow(1, Root::Local(0)),
++            Op::Move(0, 1),
++            Op::Dup(2, 0),
++            Op::Return(2),
++        ],
++    )]);
++    refuses(&transfer_cycle, 0, 3, STALE);
++}
++
++#[test]
++fn materializing_copies_detach_while_raw_transfers_preserve_dependencies() {
++    for (copy, transfer) in [
++        (Op::Dup(2, 1), Op::Move(2, 1)),
++        (Op::Load(2, Root::Local(1)), Op::TakeLoad(2, Root::Local(1))),
++        (
++            Op::Store(Root::Local(2), 1),
++            Op::TakeStore(Root::Local(2), 1),
++        ),
++    ] {
++        let mut program = program(vec![body(
++            4,
++            0,
++            vec![
++                Op::Int(0, 1),
++                Op::Borrow(1, Root::Local(0)),
++                copy,
++                Op::Int(0, 2),
++                Op::Dup(3, 2),
++                Op::Return(3),
++            ],
++        )]);
++        assert_eq!(check(&program), Ok(()));
++        program.bodies[0].code[2] = transfer;
++        refuses(&program, 0, 4, STALE);
++    }
++}
++
++#[test]
++fn aggregate_materialization_respects_argument_consumption_order() {
++    let valid = program(vec![body(
++        4,
++        0,
++        vec![
++            Op::Int(2, 1),
++            Op::Borrow(1, Root::Local(2)),
++            Op::Tuple(3, 1, 2),
++            Op::Return(3),
++        ],
++    )]);
++    assert_eq!(check(&valid), Ok(()));
++    let invalid = program(vec![body(
++        4,
++        0,
++        vec![
++            Op::Int(1, 1),
++            Op::Borrow(2, Root::Local(1)),
++            Op::Tuple(3, 1, 2),
++            Op::Return(3),
++        ],
++    )]);
++    refuses(&invalid, 0, 2, STALE);
++}
++
++#[test]
++fn local_borrows_cannot_escape_the_retiring_frame() {
++    let mut program = program(vec![body(
++        3,
++        0,
++        vec![
++            Op::Int(0, 1),
++            Op::Borrow(1, Root::Local(0)),
++            Op::Dup(2, 1),
++            Op::Return(2),
++        ],
++    )]);
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[3] = Op::Return(1);
++    refuses(&program, 0, 3, ESCAPE);
++}
++
++#[test]
++fn cleanup_and_pending_cleanup_require_owned_slots() {
++    for pending in [false, true] {
++        let mut program = program(vec![body(
++            4,
++            0,
++            vec![
++                Op::Int(0, 1),
++                Op::Dup(1, 0),
++                if pending {
++                    Op::Unit(3)
++                } else {
++                    Op::Cleanup(2, 0)
++                },
++                Op::Unit(3),
++                Op::Return(3),
++            ],
++        )]);
++        program.cleanups = vec![vec![drop_slot(1)]];
++        if pending {
++            program.bodies[0].pending_call_drops[2] = Some(0);
++        }
++        assert_eq!(check(&program), Ok(()));
++        program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
++        refuses(&program, 0, 2, OWNED);
++    }
++}
++
++#[test]
++fn releasing_a_cell_preserves_its_borrows_but_cleanup_consumes_its_payload() {
++    let mut program = program(vec![body(
++        4,
++        1,
++        vec![
++            Op::Borrow(1, Root::Local(0)),
++            Op::Release(0),
++            Op::Dup(2, 1),
++            Op::Return(2),
++        ],
++    )]);
++    program.bodies[0].cells = vec![0];
++    program.cleanups = vec![vec![drop_slot(0)]];
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[1] = Op::Cleanup(3, 0);
++    refuses(&program, 0, 2, STALE);
++}
++
++#[test]
++fn a_destination_cell_materializes_before_replacing_its_own_payload() {
++    for transfer in [Op::Move(0, 1), Op::TakeStore(Root::Local(0), 1)] {
++        let mut program = program(vec![body(
++            3,
++            1,
++            vec![
++                Op::Borrow(1, Root::Local(0)),
++                transfer,
++                Op::Dup(2, 0),
++                Op::Return(2),
++            ],
++        )]);
++        program.bodies[0].cells = vec![0];
++        assert_eq!(check(&program), Ok(()));
++    }
++}
++
++#[test]
++fn a_possible_cell_does_not_hide_a_cycle_on_the_plain_slot_path() {
++    let mut program = program(vec![body(
++        5,
++        1,
++        vec![
++            Op::Int(1, 9),
++            Op::JumpIfFalse(0, 4),
++            Op::Store(Root::Local(2), 1),
++            Op::Jump(5),
++            Op::Int(2, 9),
++            Op::Borrow(3, Root::Local(2)),
++            Op::Dup(2, 3),
++            Op::Dup(4, 2),
++            Op::Return(4),
++        ],
++    )]);
++    program.bodies[0].cells = vec![2];
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[6] = Op::Move(2, 3);
++    refuses(&program, 0, 7, STALE);
++}
++
++#[test]
++fn named_calls_keep_argument_owners_alive_until_the_whole_window_is_seated() {
++    for owner in [1, 2] {
++        let borrower = if owner == 1 { 2 } else { 1 };
++        let mut invalid = program(vec![
++            body(
++                5,
++                0,
++                vec![
++                    Op::Int(owner, 1),
++                    Op::Borrow(borrower, Root::Local(owner)),
++                    Op::Call(0, Callee::Fn(FnId(1)), 1, 2, 0),
++                    Op::Unit(4),
++                    Op::Return(4),
++                ],
++            ),
++            body(2, 2, vec![Op::Return(0)]),
++        ]);
++        refuses(&invalid, 0, 2, STALE);
++        invalid.bodies[1].cells = vec![borrower - 1];
++        refuses(&invalid, 0, 2, STALE);
++    }
++    let valid = program(vec![
++        body(
++            5,
++            0,
++            vec![
++                Op::Int(3, 1),
++                Op::Borrow(1, Root::Local(3)),
++                Op::Borrow(2, Root::Local(3)),
++                Op::Call(0, Callee::Fn(FnId(1)), 1, 2, 0),
++                Op::Dup(4, 0),
++                Op::Return(4),
++            ],
++        ),
++        body(2, 2, vec![Op::Return(0)]),
++    ]);
++    assert_eq!(check(&valid), Ok(()));
++}
++
++fn returning_caller(target: u32) -> Body {
++    body(
++        4,
++        0,
++        vec![
++            Op::Int(0, 1),
++            Op::Borrow(1, Root::Local(0)),
++            Op::Call(2, Callee::Fn(FnId(target)), 1, 1, 0),
++            Op::Unit(3),
++            Op::Dup(3, 2),
++            Op::Return(3),
++        ],
++    )
++}
++
++#[test]
++fn named_return_summaries_preserve_external_borrows_across_multiple_calls() {
++    let mut program = program(vec![
++        returning_caller(2),
++        body(1, 1, vec![Op::Return(0)]),
++        body(
++            3,
++            1,
++            vec![
++                Op::Move(1, 0),
++                Op::Call(2, Callee::Fn(FnId(1)), 1, 1, 0),
++                Op::Return(2),
++            ],
++        ),
++    ]);
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[3] = Op::Int(0, 2);
++    refuses(&program, 0, 4, STALE);
++}
++
++#[test]
++fn recursive_return_summaries_reach_the_caller() {
++    let mut program = program(vec![
++        body(
++            5,
++            0,
++            vec![
++                Op::Int(0, 1),
++                Op::Borrow(1, Root::Local(0)),
++                Op::Bool(2, true),
++                Op::Call(3, Callee::Fn(FnId(1)), 1, 2, 0),
++                Op::Unit(4),
++                Op::Dup(4, 3),
++                Op::Return(4),
++            ],
++        ),
++        body(
++            5,
++            2,
++            vec![
++                Op::JumpIfFalse(1, 5),
++                Op::Move(2, 0),
++                Op::Bool(3, false),
++                Op::Call(4, Callee::Fn(FnId(1)), 2, 2, 0),
++                Op::Return(4),
++                Op::Return(0),
++            ],
++        ),
++    ]);
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[4] = Op::Int(0, 2);
++    refuses(&program, 0, 5, STALE);
++}
++
++#[test]
++fn a_named_return_cannot_be_delivered_over_its_borrowed_owner() {
++    let mut program = program(vec![returning_caller(1), body(1, 1, vec![Op::Return(0)])]);
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[2] = Op::Call(0, Callee::Fn(FnId(1)), 1, 1, 0);
++    program.bodies[0].code[4] = Op::Dup(3, 0);
++    refuses(&program, 0, 4, STALE);
++}
++
++#[test]
++fn callee_owned_demands_propagate_through_forwarding_functions() {
++    let mut program = program(vec![
++        returning_caller(2),
++        body(2, 1, vec![Op::Cleanup(1, 0), Op::Unit(1), Op::Return(1)]),
++        body(
++            3,
++            1,
++            vec![
++                Op::Move(1, 0),
++                Op::Call(2, Callee::Fn(FnId(1)), 1, 1, 0),
++                Op::Return(2),
++            ],
++        ),
++    ]);
++    program.cleanups = vec![vec![drop_slot(0)]];
++    program.bodies[0].code[1] = Op::Dup(1, 0);
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
++    refuses(&program, 0, 2, OWNED);
++}
++
++#[test]
++fn cell_parameters_materialize_admitted_borrows() {
++    let mut program = program(vec![
++        returning_caller(1),
++        body(2, 1, vec![Op::Cleanup(1, 0), Op::Unit(1), Op::Return(1)]),
++    ]);
++    program.cleanups = vec![vec![drop_slot(0)]];
++    program.bodies[1].cells = vec![0];
++    program.bodies[0].code[3] = Op::Int(0, 2);
++    assert_eq!(check(&program), Ok(()));
++}
++
++#[test]
++fn a_callee_cell_snapshots_a_caller_cell_before_callbacks_can_mutate_it() {
++    let mut program = program(vec![returning_caller(1), body(1, 1, vec![Op::Return(0)])]);
++    program.bodies[0].params = 1;
++    program.bodies[0].cells = vec![0];
++    program.bodies[1].cells = vec![0];
++    program.bodies[0].code[3] = Op::Int(0, 2);
++    assert_eq!(check(&program), Ok(()));
++}
++
++#[test]
++fn a_call_invalidates_cell_borrows_retained_by_the_caller() {
++    let mut program = program(vec![
++        body(
++            4,
++            1,
++            vec![
++                Op::Load(1, Root::Local(0)),
++                Op::Call(2, Callee::Fn(FnId(1)), 0, 0, 0),
++                Op::Dup(3, 1),
++                Op::Return(3),
++            ],
++        ),
++        body(1, 0, vec![Op::Unit(0), Op::Return(0)]),
++    ]);
++    program.bodies[0].cells = vec![0];
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[0] = Op::Borrow(1, Root::Local(0));
++    refuses(&program, 0, 2, STALE);
++}
++
++#[test]
++fn named_calls_do_not_admit_borrows_of_callback_mutable_cells() {
++    let mut program = program(vec![returning_caller(1), body(1, 1, vec![Op::Return(0)])]);
++    program.bodies[0].params = 1;
++    program.bodies[0].cells = vec![0];
++    program.bodies[0].code[1] = Op::Load(1, Root::Local(0));
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
++    refuses(&program, 0, 2, STALE);
++}
++
++#[test]
++fn consuming_iteration_requires_an_owner_and_invalidates_existing_borrows() {
++    let mut program = program(vec![body(
++        5,
++        0,
++        vec![
++            Op::Unit(1),
++            Op::List(0, 1, 1),
++            Op::Int(2, 0),
++            Op::Dup(3, 0),
++            Op::IterTake(4, 3, 2),
++            Op::Return(4),
++        ],
++    )]);
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[3] = Op::Borrow(3, Root::Local(0));
++    refuses(&program, 0, 4, OWNED);
++
++    let mut program = program_with_iteration_and_later_snapshot();
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[3] = Op::Borrow(3, Root::Local(0));
++    refuses(&program, 0, 5, STALE);
++}
++
++fn program_with_iteration_and_later_snapshot() -> Program {
++    program(vec![body(
++        6,
++        0,
++        vec![
++            Op::Unit(1),
++            Op::List(0, 1, 1),
++            Op::Int(2, 0),
++            Op::Dup(3, 0),
++            Op::IterTake(4, 0, 2),
++            Op::Dup(5, 3),
++            Op::Return(5),
++        ],
++    )])
++}
++
++#[test]
++fn normal_writeback_extraction_requires_an_owned_parameter() {
++    let mut program = program(vec![
++        body(
++            3,
++            0,
++            vec![
++                Op::Int(0, 1),
++                Op::Unit(1),
++                Op::Call(2, Callee::Fn(FnId(1)), 1, 1, 1),
++                Op::Return(2),
++            ],
++        ),
++        body(
++            3,
++            1,
++            vec![Op::Int(1, 2), Op::Dup(0, 1), Op::Unit(2), Op::Return(2)],
++        ),
++    ]);
++    program.paths = vec![Vec::new()];
++    program.writebacks.push(vec![Writeback {
++        param: 0,
++        root: Root::Local(0),
++        path: 0,
++        span: Span::new(0, 0),
++    }]);
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[1].code[1] = Op::Borrow(0, Root::Local(1));
++    refuses(&program, 1, 3, OWNED);
++}
++
++#[test]
++fn map_displacement_cleanup_invalidates_callback_mutable_borrows() {
++    let mut program = program(vec![body(
++        8,
++        1,
++        vec![
++            Op::Borrow(1, Root::Local(0)),
++            Op::Int(2, 3),
++            Op::Int(3, 5),
++            Op::Int(4, 3),
++            Op::Int(5, 6),
++            Op::MapLit(6, 2, 2, false),
++            Op::Dup(7, 1),
++            Op::Return(7),
++        ],
++    )]);
++    program.bodies[0].cells = vec![0];
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[5] = Op::MapLit(6, 2, 2, true);
++    refuses(&program, 0, 6, STALE);
++}
++
++#[test]
++fn scope_completion_invalidates_cell_borrows() {
++    let mut program = program(vec![body(
++        3,
++        1,
++        vec![
++            Op::ScopeEnter,
++            Op::Load(1, Root::Local(0)),
++            Op::ScopeExit,
++            Op::Dup(2, 1),
++            Op::Return(2),
++        ],
++    )]);
++    program.bodies[0].cells = vec![0];
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
++    refuses(&program, 0, 3, STALE);
++}
++
++#[test]
++fn a_possibly_blocking_call_cannot_retry_with_a_borrow_of_a_mutable_cell() {
++    let mut program = program(vec![
++        body(
++            4,
++            1,
++            vec![
++                Op::FnRef(2, FnId(1)),
++                Op::Load(1, Root::Local(0)),
++                Op::Call(3, Callee::Value(2), 1, 1, 0),
++                Op::Return(3),
++            ],
++        ),
++        body(1, 1, vec![Op::Return(0)]),
++    ]);
++    program.bodies[0].cells = vec![0];
++    assert_eq!(check(&program), Ok(()));
++    program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
++    refuses(&program, 0, 2, STALE);
++}
+diff --git a/crates/wizc/src/vm/verify/borrows.rs b/crates/wizc/src/vm/verify/borrows.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..fcc394fd3051f2d510393ebf1e8afa848dbd20cf
+--- /dev/null
++++ b/crates/wizc/src/vm/verify/borrows.rs
+@@ -0,0 +1,80 @@
++use std::collections::BTreeSet;
++
++use super::{ExecutionError, Reg, Site};
++
++#[derive(Clone, Default, PartialEq, Eq)]
++pub(super) struct Provenance {
++    pub(super) locals: BTreeSet<Reg>,
++    pub(super) parameters: BTreeSet<Reg>,
++    stale: bool,
++}
++
++pub(super) static OWNED: Provenance = Provenance {
++    locals: BTreeSet::new(),
++    parameters: BTreeSet::new(),
++    stale: false,
++};
++
++impl Provenance {
++    pub(super) fn tracked(&self) -> bool {
++        !self.locals.is_empty() || !self.parameters.is_empty() || self.stale
++    }
++
++    pub(super) fn parameter(reg: Reg) -> Self {
++        Self {
++            parameters: BTreeSet::from([reg]),
++            ..Self::default()
++        }
++    }
++
++    pub(super) fn borrow(&self, owner: Reg) -> Self {
++        let mut result = self.clone();
++        result.locals.insert(owner);
++        result
++    }
++
++    pub(super) fn invalidate(&mut self, owner: Reg) {
++        self.stale |= self.locals.contains(&owner);
++    }
++
++    pub(super) fn read(&self, site: Site) -> Result<(), ExecutionError> {
++        site.require(
++            !self.stale,
++            "a borrowed slot retains its original live owner",
++        )
++    }
++
++    pub(super) fn owned(&self, summary: &mut Summary, site: Site) -> Result<(), ExecutionError> {
++        self.read(site)?;
++        site.require(
++            self.locals.is_empty(),
++            "an owning operation has an owned slot",
++        )?;
++        summary.owned.extend(&self.parameters);
++        Ok(())
++    }
++
++    pub(super) fn returned(&self, summary: &mut Summary, site: Site) -> Result<(), ExecutionError> {
++        self.read(site)?;
++        site.require(
++            self.locals.is_empty(),
++            "a returned borrow outlives its frame",
++        )?;
++        summary.returned.extend(&self.parameters);
++        Ok(())
++    }
++
++    pub(super) fn meet(&mut self, other: &Self) -> bool {
++        let before = (self.locals.len(), self.parameters.len(), self.stale);
++        self.locals.extend(&other.locals);
++        self.parameters.extend(&other.parameters);
++        self.stale |= other.stale;
++        before != (self.locals.len(), self.parameters.len(), self.stale)
++    }
++}
++
++#[derive(Clone, Default, PartialEq, Eq)]
++pub(super) struct Summary {
++    pub(super) returned: BTreeSet<Reg>,
++    pub(super) owned: BTreeSet<Reg>,
++}
+diff --git a/crates/wizc/src/vm/verify/initialization.rs b/crates/wizc/src/vm/verify/initialization.rs
+index 623afe6e8b05853ef3b29de2db6c6ed2fe2c24d9..79ee720f700a60acb1fe6a87398d086b03e2b579 100644
+--- a/crates/wizc/src/vm/verify/initialization.rs
++++ b/crates/wizc/src/vm/verify/initialization.rs
+@@ -1,5 +1,6 @@
+-use std::collections::VecDeque;
++use std::collections::{BTreeMap, VecDeque};
+ 
++use super::borrows::{Provenance, Summary};
+ use super::{Body, Callee, CaptureSrc, ExecutionError, Op, Program, Proj, Reg, Root, Site};
+ 
+ #[derive(Clone)]
+@@ -8,6 +9,7 @@ struct State {
+     cells: Vec<u64>,
+     may_cells: Vec<u64>,
+     borrowed: Vec<u64>,
++    provenance: BTreeMap<Reg, Provenance>,
+ }
+ 
+ impl State {
+@@ -18,9 +20,13 @@ impl State {
+             cells: vec![0; words],
+             may_cells: vec![0; words],
+             borrowed: vec![0; words],
++            provenance: BTreeMap::new(),
+         };
+         for reg in 0..body.params {
+-            state.write(reg);
++            Self::insert(&mut state.initialized, reg);
++            if !body.cells.contains(&reg) {
++                state.provenance.insert(reg, Provenance::parameter(reg));
++            }
+         }
+         for &reg in &body.cells {
+             if reg < body.params {
+@@ -43,7 +49,12 @@ impl State {
+         site.require(
+             Self::contains(&self.initialized, reg),
+             "a register read is definitely initialized",
+-        )
++        )?;
++        self.slot(reg).read(site)
++    }
++
++    fn slot(&self, reg: Reg) -> &Provenance {
++        self.provenance.get(&reg).unwrap_or(&super::borrows::OWNED)
+     }
+ 
+     fn write(&mut self, reg: Reg) {
+@@ -51,6 +62,8 @@ impl State {
+     }
+ 
+     fn write_slot(&mut self, reg: Reg, borrowed: bool) {
++        self.invalidate(reg);
++        self.provenance.remove(&reg);
+         Self::insert(&mut self.initialized, reg);
+         self.borrowed[reg as usize / 64] &= !(1 << (reg % 64));
+         if borrowed && !Self::contains(&self.may_cells, reg) {
+@@ -60,14 +73,62 @@ impl State {
+ 
+     fn release(&mut self, reg: Reg) {
+         if !Self::contains(&self.cells, reg) {
++            self.invalidate(reg);
++            self.provenance.remove(&reg);
+             self.initialized[reg as usize / 64] &= !(1 << (reg % 64));
+             self.borrowed[reg as usize / 64] &= !(1 << (reg % 64));
+         }
+     }
+ 
+     fn take(&mut self, reg: Reg, site: Site) -> Result<(), ExecutionError> {
++        self.transfer(reg, site)?.read(site)
++    }
++
++    fn invalidate(&mut self, reg: Reg) {
++        for provenance in self.provenance.values_mut() {
++            provenance.invalidate(reg);
++        }
++    }
++
++    fn invalidate_cells(&mut self) {
++        for word in 0..self.may_cells.len() {
++            let mut bits = self.may_cells[word];
++            while bits != 0 {
++                self.invalidate(word as Reg * 64 + bits.trailing_zeros());
++                bits &= bits - 1;
++            }
++        }
++    }
++
++    fn transfer(&mut self, reg: Reg, site: Site) -> Result<Provenance, ExecutionError> {
+         self.read(reg, site)?;
++        let mut provenance = self.slot(reg).clone();
++        if !Self::contains(&self.cells, reg) {
++            provenance.invalidate(reg);
++        }
+         self.release(reg);
++        Ok(provenance)
++    }
++
++    fn assign(
++        &mut self,
++        dst: Reg,
++        borrowed: bool,
++        mut provenance: Provenance,
++        site: Site,
++    ) -> Result<(), ExecutionError> {
++        if Self::contains(&self.may_cells, dst) {
++            provenance.read(site)?;
++        }
++        if Self::contains(&self.cells, dst) {
++            provenance = Provenance::default();
++        } else {
++            provenance.invalidate(dst);
++        }
++        self.write_slot(dst, borrowed);
++        if provenance.tracked() {
++            self.provenance.insert(dst, provenance);
++        }
+         Ok(())
+     }
+ 
+@@ -89,6 +150,8 @@ impl State {
+                 Self::insert(&mut self.may_cells, reg);
+             }
+             self.write_slot(reg, borrowed);
++        } else {
++            self.invalidate_cells();
+         }
+     }
+ 
+@@ -112,7 +175,9 @@ impl State {
+     ) -> Result<(), ExecutionError> {
+         self.root(root, site)?;
+         if let Root::Local(reg) = root {
+-            self.release(reg);
++            self.take(reg, site)?;
++        } else {
++            self.invalidate_cells();
+         }
+         self.path(program, path, site)?;
+         self.store(root, body);
+@@ -137,6 +202,9 @@ impl State {
+             changed |= possible != *ours;
+             *ours = possible;
+         }
++        for (&reg, theirs) in &other.provenance {
++            changed |= self.provenance.entry(reg).or_default().meet(theirs);
++        }
+         changed
+     }
+ 
+@@ -146,6 +214,8 @@ impl State {
+         body: &Body,
+         op: Op,
+         site: Site,
++        summaries: &[Summary],
++        summary: &mut Summary,
+     ) -> Result<(), ExecutionError> {
+         match op {
+             Op::Int(dst, _)
+@@ -157,11 +227,13 @@ impl State {
+             | Op::BuiltinRef(dst, _)
+             | Op::StructCtorRef(dst, _)
+             | Op::VariantRef(dst, _, _)
+-            | Op::ConstRef(dst, _)
+             | Op::Set(dst)
+             | Op::Deque(dst)
+-            | Op::None(dst)
+-            | Op::CallDefault(dst, _) => self.write(dst),
++            | Op::None(dst) => self.write(dst),
++            Op::ConstRef(dst, _) | Op::CallDefault(dst, _) => {
++                self.invalidate_cells();
++                self.write(dst);
++            }
+             Op::Dup(dst, src)
+             | Op::NegInt(dst, src)
+             | Op::NegFloat(dst, src)
+@@ -175,15 +247,14 @@ impl State {
+             | Op::Format(dst, src, _)
+             | Op::IsVariant(dst, src, _, _)
+             | Op::Some(dst, src)
+-            | Op::IterLen(dst, src)
+-            | Op::Spawn(dst, src) => {
++            | Op::IterLen(dst, src) => {
+                 self.read(src, site)?;
+                 self.write(dst);
+             }
+             Op::Move(dst, src) => {
+                 let borrowed = Self::contains(&self.borrowed, src);
+-                self.take(src, site)?;
+-                self.write_slot(dst, borrowed);
++                let provenance = self.transfer(src, site)?;
++                self.assign(dst, borrowed, provenance, site)?;
+             }
+             Op::TakeProject(dst, src, _) | Op::TakeSome(dst, src) => {
+                 self.take(src, site)?;
+@@ -197,21 +268,39 @@ impl State {
+                     (Op::TakeLoad(..), Root::Local(reg)) => Self::contains(&self.borrowed, reg),
+                     _ => false,
+                 };
+-                if matches!(op, Op::TakeLoad(..))
+-                    && let Root::Local(reg) = root
+-                {
+-                    self.release(reg);
+-                }
+-                self.write_slot(dst, borrowed);
++                let provenance = match (op, root) {
++                    (Op::Borrow(..), Root::Local(reg)) => self.slot(reg).borrow(reg),
++                    (Op::TakeLoad(..), Root::Local(reg)) => self.transfer(reg, site)?,
++                    (Op::TakeLoad(..), Root::Capture(_)) => {
++                        self.invalidate_cells();
++                        Provenance::default()
++                    }
++                    _ => Provenance::default(),
++                };
++                self.assign(dst, borrowed, provenance, site)?;
+             }
+             Op::Store(root, src) | Op::TakeStore(root, src) => {
+                 self.read(src, site)?;
+                 let borrowed =
+                     matches!(op, Op::TakeStore(..)) && Self::contains(&self.borrowed, src);
+-                if matches!(op, Op::TakeStore(..)) {
+-                    self.release(src);
++                let provenance = if matches!(op, Op::TakeStore(..)) {
++                    self.transfer(src, site)?
++                } else {
++                    Provenance::default()
++                };
++                match root {
++                    Root::Local(dst) => {
++                        if body.cells.contains(&dst) {
++                            Self::insert(&mut self.cells, dst);
++                            Self::insert(&mut self.may_cells, dst);
++                        }
++                        self.assign(dst, borrowed, provenance, site)?;
++                    }
++                    Root::Capture(_) => {
++                        provenance.read(site)?;
++                        self.invalidate_cells();
++                    }
+                 }
+-                self.store_slot(root, body, borrowed);
+             }
+             Op::AddInt(dst, a, b)
+             | Op::SubInt(dst, a, b)
+@@ -229,18 +318,34 @@ impl State {
+             | Op::Le(dst, a, b)
+             | Op::Gt(dst, a, b)
+             | Op::Ge(dst, a, b)
+-            | Op::IterElem(dst, a, b)
+-            | Op::IterTake(dst, a, b) => {
++            | Op::IterElem(dst, a, b) => {
+                 self.read(a, site)?;
+                 self.read(b, site)?;
+                 self.write(dst);
+             }
+-            Op::JumpIfFalse(reg, _) | Op::JumpIfTrue(reg, _) | Op::Return(reg) | Op::Panic(reg) => {
++            Op::JumpIfFalse(reg, _) | Op::JumpIfTrue(reg, _) | Op::Panic(reg) => {
+                 self.read(reg, site)?
+             }
++            Op::Return(reg) => {
++                self.read(reg, site)?;
++                self.slot(reg).returned(summary, site)?;
++            }
++            Op::Spawn(dst, src) => {
++                self.read(src, site)?;
++                self.invalidate_cells();
++                self.write(dst);
++            }
++            Op::IterTake(dst, src, at) => {
++                self.read(at, site)?;
++                self.read(src, site)?;
++                self.slot(src).owned(summary, site)?;
++                self.invalidate(src);
++                self.write(dst);
++            }
+             Op::IncrementInt(reg, _) => {
+                 self.read(reg, site)?;
+                 self.write(reg);
++                self.invalidate_cells();
+             }
+             Op::JumpIfIntGe(a, b, _) => {
+                 self.read(a, site)?;
+@@ -253,9 +358,14 @@ impl State {
+             }
+             Op::Cleanup(scratch, plan) => {
+                 for drop in &program.cleanups[plan as usize] {
++                    self.read(drop.slot, site)?;
++                    self.slot(drop.slot).owned(summary, site)?;
++                    self.invalidate(drop.slot);
+                     self.take(drop.slot, site)?;
+                 }
+                 if !program.cleanups[plan as usize].is_empty() {
++                    self.invalidate_cells();
++                    self.invalidate(scratch);
+                     self.borrowed[scratch as usize / 64] &= !(1 << (scratch % 64));
+                 }
+             }
+@@ -265,10 +375,13 @@ impl State {
+                 }
+                 self.write(dst);
+             }
+-            Op::MapLit(dst, start, pairs, _) => {
++            Op::MapLit(dst, start, pairs, cleanup_displaced) => {
+                 for reg in start..start + pairs * 2 {
+                     self.take(reg, site)?;
+                 }
++                if cleanup_displaced {
++                    self.invalidate_cells();
++                }
+                 self.write(dst);
+             }
+             Op::Concat(dst, start, count) => {
+@@ -280,9 +393,13 @@ impl State {
+             Op::Closure(dst, _, captures) => {
+                 for &capture in &program.captures[captures as usize] {
+                     match capture {
+-                        CaptureSrc::LocalShared(reg)
+-                        | CaptureSrc::LocalBoxed(reg)
+-                        | CaptureSrc::LocalCopy(reg) => self.read(reg, site)?,
++                        CaptureSrc::LocalShared(reg) => {
++                            self.read(reg, site)?;
++                            self.slot(reg).owned(summary, site)?;
++                        }
++                        CaptureSrc::LocalBoxed(reg) | CaptureSrc::LocalCopy(reg) => {
++                            self.read(reg, site)?
++                        }
+                         CaptureSrc::LocalMove(reg) => self.take(reg, site)?,
+                         CaptureSrc::CaptureShared(_)
+                         | CaptureSrc::CaptureBoxed(_)
+@@ -297,7 +414,7 @@ impl State {
+             | Op::TakeReadPath(dst, src, path) => {
+                 self.read(src, site)?;
+                 if matches!(op, Op::TakeReadPath(..)) && !Self::contains(&self.borrowed, src) {
+-                    self.release(src);
++                    self.take(src, site)?;
+                 }
+                 self.path(program, path, site)?;
+                 self.write(dst);
+@@ -305,7 +422,7 @@ impl State {
+             Op::WritePath(root, path, src) | Op::TakeWritePath(root, path, src) => {
+                 self.read(src, site)?;
+                 if matches!(op, Op::TakeWritePath(..)) {
+-                    self.release(src);
++                    self.take(src, site)?;
+                 }
+                 self.place(program, body, root, path, site)?;
+             }
+@@ -329,18 +446,64 @@ impl State {
+                     self.place(program, body, writeback.root, writeback.path, site)?;
+                     self.write(start + writeback.param);
+                 }
++                if matches!(callee, Callee::Value(_) | Callee::Builtin(_)) {
++                    self.invalidate_cells();
++                }
+                 if let Callee::Value(reg) = callee {
+                     self.read(reg, site)?;
+                 }
+-                for reg in start..start + count {
+-                    self.take(reg, site)?;
++                let mut result = Provenance::default();
++                if let Callee::Fn(function) = callee {
++                    let target = program.fns[function.0 as usize].0 as usize;
++                    let mut arguments = Vec::with_capacity(count as usize);
++                    for reg in start..start + count {
++                        arguments.push(self.transfer(reg, site)?);
++                    }
++                    for (param, argument) in arguments.iter_mut().enumerate() {
++                        for reg in start..start + count {
++                            if !Self::contains(&self.cells, reg) {
++                                argument.invalidate(reg);
++                            }
++                        }
++                        argument.read(site)?;
++                        if program.bodies[target].cells.contains(&(param as Reg)) {
++                            *argument = Provenance::default();
++                        }
++                        for &reg in &body.cells {
++                            if Self::contains(&self.may_cells, reg) {
++                                argument.invalidate(reg);
++                            }
++                        }
++                        argument.read(site)?;
++                        if summaries[target].owned.contains(&(param as Reg)) {
++                            argument.owned(summary, site)?;
++                        }
++                        if summaries[target].returned.contains(&(param as Reg)) {
++                            result.meet(argument);
++                        }
++                    }
++                    self.invalidate_cells();
++                } else {
++                    for reg in start..start + count {
++                        self.take(reg, site)?;
++                    }
+                 }
+                 for writeback in &program.writebacks[writebacks as usize] {
+                     self.place(program, body, writeback.root, writeback.path, site)?;
++                    if let Root::Local(reg) = writeback.root {
++                        result.invalidate(reg);
++                    }
+                 }
+-                self.write(dst);
++                result.read(site)?;
++                self.assign(dst, false, result, site)?;
+             }
+-            Op::Jump(_) | Op::ScopeEnter | Op::ScopeExit => {}
++            Op::ScopeExit => self.invalidate_cells(),
++            Op::Jump(target) => {
++                if Some(target) <= site.pc {
++                    self.invalidate_cells();
++                }
++            }
++            Op::ScopeEnter => {}
+         }
+         Ok(())
+     }
+@@ -371,30 +534,44 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
+             }
+         }
+     }
+-    for (index, (body, returned)) in program.bodies.iter().zip(&mut returned).enumerate() {
++    for returned in &mut returned {
+         returned.sort_unstable();
+         returned.dedup();
+-        verify_body(
+-            program,
+-            body,
+-            returned,
+-            Site {
+-                body: Some(index as u32),
+-                pc: None,
+-            },
+-        )?;
+     }
+-    Ok(())
++    let mut summaries = vec![Summary::default(); program.bodies.len()];
++    loop {
++        let mut changed = false;
++        for (index, body) in program.bodies.iter().enumerate() {
++            let summary = verify_body(
++                program,
++                body,
++                &returned[index],
++                &summaries,
++                Site {
++                    body: Some(index as u32),
++                    pc: None,
++                },
++            )?;
++            changed |= summaries[index] != summary;
++            summaries[index] = summary;
++        }
++        if !changed {
++            return Ok(());
++        }
++    }
+ }
+ 
+ fn verify_body(
+     program: &Program,
+     body: &Body,
+     returned: &[Reg],
++    summaries: &[Summary],
+     site: Site,
+-) -> Result<(), ExecutionError> {
++) -> Result<Summary, ExecutionError> {
++    let mut summary = Summary::default();
+     if body.code.is_empty() {
+-        return Ok(());
++        summary.owned.extend(returned);
++        return Ok(summary);
+     }
+     let mut starts = vec![0, body.code.len()];
+     for (pc, &op) in body.code.iter().enumerate() {
+@@ -427,15 +604,17 @@ fn verify_body(
+             .expect("a queued block is reachable");
+         let end = starts[block + 1];
+         for pc in starts[block]..end {
+-            state.step(
+-                program,
+-                body,
+-                body.code[pc],
+-                Site {
+-                    pc: Some(pc as u32),
+-                    ..site
+-                },
+-            )?;
++            let site = Site {
++                pc: Some(pc as u32),
++                ..site
++            };
++            if let Some(plan) = body.pending_call_drops[pc] {
++                for drop in &program.cleanups[plan as usize] {
++                    state.read(drop.slot, site)?;
++                    state.slot(drop.slot).owned(&mut summary, site)?;
++                }
++            }
++            state.step(program, body, body.code[pc], site, summaries, &mut summary)?;
+         }
+         let exits = successors(body.code[end - 1], end);
+         if matches!(body.code[end - 1], Op::Return(_)) || exits.contains(&Some(body.code.len())) {
+@@ -447,6 +626,13 @@ fn verify_body(
+                         ..site
+                     },
+                 )?;
++                state.slot(reg).owned(
++                    &mut summary,
++                    Site {
++                        pc: Some((end - 1) as u32),
++                        ..site
++                    },
++                )?;
+             }
+         }
+         for successor in exits.into_iter().flatten() {
+@@ -466,5 +652,5 @@ fn verify_body(
+             }
+         }
+     }
+-    Ok(())
++    Ok(summary)
+ }
+diff --git a/crates/wizc/src/vm/verify/initialization_tests.rs b/crates/wizc/src/vm/verify/initialization_tests.rs
+index c6d36aa6c6f6722ce83a1198522961fb77f5356e..5c5e3322b4c9f3df95dc28eb22e6289024ef93b5 100644
+--- a/crates/wizc/src/vm/verify/initialization_tests.rs
++++ b/crates/wizc/src/vm/verify/initialization_tests.rs
+@@ -499,11 +499,12 @@ fn slot_transfers_preserve_borrow_tags_and_consume_the_source() {
+                 Op::Borrow(1, Root::Local(0)),
+                 transfer,
+                 Op::TakeReadPath(3, 2, 0),
+-                Op::Return(2),
++                Op::Dup(3, 2),
++                Op::Return(3),
+             ],
+         );
+         assert_eq!(check(&program), Ok(()));
+-        program.bodies[0].code[3] = Op::Return(1);
++        program.bodies[0].code[3] = Op::Dup(3, 1);
+         refuses(&program, 3);
+     }
+ }
+@@ -522,11 +523,12 @@ fn copied_borrows_materialize_while_the_original_borrow_stays_initialized() {
+                 Op::Borrow(1, Root::Local(0)),
+                 copy,
+                 Op::TakeReadPath(3, 2, 0),
+-                Op::Return(1),
++                Op::Dup(3, 1),
++                Op::Return(3),
+             ],
+         );
+         assert_eq!(check(&program), Ok(()));
+-        program.bodies[0].code[3] = Op::Return(2);
++        program.bodies[0].code[3] = Op::Dup(3, 2);
+         refuses(&program, 3);
+     }
+ }
+@@ -542,7 +544,8 @@ fn a_join_preserves_a_borrow_only_when_every_incoming_path_has_one() {
+             Op::Jump(4),
+             Op::Borrow(1, Root::Local(0)),
+             Op::TakeReadPath(2, 1, 0),
+-            Op::Return(1),
++            Op::Dup(2, 1),
++            Op::Return(2),
+         ],
+     );
+     assert_eq!(check(&program), Ok(()));
+@@ -563,7 +566,8 @@ fn a_possible_cell_materializes_a_borrow_before_a_slot_transfer() {
+             Op::Borrow(1, Root::Local(0)),
+             Op::Move(2, 1),
+             Op::TakeReadPath(3, 2, 0),
+-            Op::Return(2),
++            Op::Dup(3, 2),
++            Op::Return(3),
+         ],
+     );
+     program.bodies[0].cells = vec![1];
+@@ -613,7 +617,8 @@ fn possible_cleanup_calls_clear_a_borrowed_scratch_tag() {
+             Op::Borrow(1, Root::Local(2)),
+             Op::Cleanup(1, 0),
+             Op::TakeReadPath(3, 1, 0),
+-            Op::Return(1),
++            Op::Dup(3, 1),
++            Op::Return(3),
+         ],
+     );
+     program.cleanups.push(Vec::new());
+diff --git a/crates/wizc/src/vm/verify/tests.rs b/crates/wizc/src/vm/verify/tests.rs
+index df1c77769eb99f9da8a55399cf9bbdb59977cd77..27ce700590b3de976e459c22e56644ca7c06ebf0 100644
+--- a/crates/wizc/src/vm/verify/tests.rs
++++ b/crates/wizc/src/vm/verify/tests.rs
+@@ -66,6 +66,29 @@ fn accepts_body_end_empty_windows_and_compact_masks() {
+     assert_eq!(verify_program(&program), Ok(()));
+ }
+ 
++#[test]
++fn constant_and_test_entries_cannot_assume_unsupplied_parameters() {
++    for constant in [false, true] {
++        let mut program = program(vec![Op::Unit(0), Op::Return(0)]);
++        if constant {
++            program.consts.push(BodyId(0));
++        } else {
++            program.tests.push(BodyId(0));
++        }
++        assert_eq!(verify_program(&program), Ok(()));
++        program.bodies[0].params = 1;
++        program.bodies[0].code[0] = Op::Return(0);
++        assert_eq!(
++            verify_program(&program),
++            Err(ExecutionError::InvalidBytecode {
++                body: Some(0),
++                pc: None,
++                invariant: "a constant or test body takes no arguments",
++            })
++        );
++    }
++}
++
+ #[test]
+ fn unwinding_metadata_aligns_with_body_frames() {
+     let program = program(vec![Op::Unit(0), Op::Return(0)]);
+diff --git a/crates/wizc/tests/fixtures/embedded/programs/run/later_argument_failure_keeps_evaluation_order_and_never_enters_the_callee-01.wzi b/crates/wizc/tests/fixtures/embedded/programs/run/later_argument_failure_keeps_evaluation_order_and_never_enters_the_callee-01.wzi
+new file mode 100644
+index 0000000000000000000000000000000000000000..afff5946cd808099c9b7f0215275bda341d712b7
+--- /dev/null
++++ b/crates/wizc/tests/fixtures/embedded/programs/run/later_argument_failure_keeps_evaluation_order_and_never_enters_the_callee-01.wzi
+@@ -0,0 +1,15 @@
++fn first(x: Int, y: Int) -> Int uses io {
++    print("entered")
++    x + y
++}
++
++fn fail(x: inout Int) -> Int uses io {
++    x += 1
++    print("{x}")
++    panic("later argument failed")
++}
++
++fn main() uses io {
++    var x = 1
++    print("{first(x, fail(&x))}")
++}
+diff --git a/crates/wizc/tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-01.wzi b/crates/wizc/tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-01.wzi
+new file mode 100644
+index 0000000000000000000000000000000000000000..323a5376427e563f7bff42ab773aa3c93f1d4b3d
+--- /dev/null
++++ b/crates/wizc/tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-01.wzi
+@@ -0,0 +1,14 @@
++fn first(x: Int, y: Int) -> Int {
++    x + y * 0
++}
++
++fn bump(x: inout Int) -> Int {
++    x += 1
++    x
++}
++
++fn main() uses io {
++    var x = 1
++    print("{first(x, bump(&x))}")
++    print("{x}")
++}
+diff --git a/crates/wizc/tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-02.wzi b/crates/wizc/tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-02.wzi
+new file mode 100644
+index 0000000000000000000000000000000000000000..a6e73f4e7ece70862d432befe782eb63c2f02637
+--- /dev/null
++++ b/crates/wizc/tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-02.wzi
+@@ -0,0 +1,22 @@
++fn first(x: Int, y: Int) -> Int {
++    x + y * 0
++}
++
++fn run(callback: fn() -> Int) -> Int {
++    callback()
++}
++
++fn main() uses io {
++    var x = 1
++    let answer = first(
++        x,
++        run(
++            fn() -> Int {
++                x += 1
++                x
++            },
++        ),
++    )
++    print("{answer}")
++    print("{x}")
++}
+diff --git a/crates/wizc/tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-03.wzi b/crates/wizc/tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-03.wzi
+new file mode 100644
+index 0000000000000000000000000000000000000000..b560b947f55367079a22f95a6bc85b9bf5819372
+--- /dev/null
++++ b/crates/wizc/tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-03.wzi
+@@ -0,0 +1,15 @@
++fn first(xs: List<Int>, later: Int) -> Int {
++    xs[0] + later * 0
++}
++
++fn bump(xs: inout List<Int>) -> Int {
++    xs[0] += 1
++    xs[0]
++}
++
++fn main() uses io {
++    var xs = [1]
++    let answer = first(xs, later: bump(&xs))
++    print("{answer}")
++    print("{xs[0]}")
++}
+diff --git a/crates/wizc/tests/run.rs b/crates/wizc/tests/run.rs
+index 39a7f047436315ffc77ee9b21d18fdc409f9b35b..3cc76ddff2f0489c259fc08d013ba7f6b5ba2d1d 100644
+--- a/crates/wizc/tests/run.rs
++++ b/crates/wizc/tests/run.rs
+@@ -254,6 +254,41 @@ fn escaping_closures_snapshot_captures() {
+     assert_eq!(out, "10\n");
+ }
+ 
++#[test]
++fn ordinary_arguments_snapshot_before_later_inout_and_callback_mutation() {
++    for source in [
++        include_str!(
++            "fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-01.wzi"
++        ),
++        include_str!(
++            "fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-02.wzi"
++        ),
++        include_str!(
++            "fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-03.wzi"
++        ),
++    ] {
++        assert_eq!(run_ok(source), "1\n2\n");
++        assert_eq!(
++            run_on_vm(vec![("main".into(), source.into())], vec!["main".into()]),
++            (Ok(()), "1\n2\n".into()),
++        );
++    }
++}
++
++#[test]
++fn later_argument_failure_keeps_evaluation_order_and_never_enters_the_callee() {
++    let source = include_str!(
++        "fixtures/embedded/programs/run/later_argument_failure_keeps_evaluation_order_and_never_enters_the_callee-01.wzi"
++    );
++    for (result, output) in [
++        run(source),
++        run_on_vm(vec![("main".into(), source.into())], vec!["main".into()]),
++    ] {
++        assert_eq!(output, "2\n");
++        assert!(result.unwrap_err().contains("later argument failed"));
++    }
++}
++
+ #[test]
+ fn optional_chain_short_circuits_argument_evaluation() {
+     let out = run_ok(include_str!(

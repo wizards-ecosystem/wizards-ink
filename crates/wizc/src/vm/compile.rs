@@ -907,17 +907,6 @@ impl<'a> Compiler<'a> {
         self.tables(module).float_exprs.contains(&expr)
     }
 
-    fn borrowable_local(&self, expr: ExprId) -> Option<Root> {
-        let module = self.module();
-        if self.tables(module).linear_exprs.contains_key(&expr) {
-            return None;
-        }
-        match self.tables(module).name_res.get(&expr).copied() {
-            Some(NameRes::Local(slot)) => Some(Root::Local(slot)),
-            _ => None,
-        }
-    }
-
     /// Closes the resources a path leaves behind, newest first. The checker
     /// worked out exactly which ones are live here ([crate::check::linear]).
     fn abandon(&mut self, at: Span) {
@@ -994,6 +983,25 @@ mod tests {
             .map(|module| module.unit())
             .collect::<Vec<_>>();
         compile(&checked, &units).expect("valid program")
+    }
+
+    #[test]
+    fn stable_repeated_arguments_still_borrow_after_value_lowering() {
+        let program = compile_source(include_str!(
+            "../../tests/fixtures/embedded/programs/concurrency/one_local_passed_twice_keeps_its_borrowed_argument_alive-01.wzi"
+        ));
+        let main = program
+            .bodies
+            .iter()
+            .find(|body| body.name == "main")
+            .unwrap();
+        assert_eq!(
+            main.code
+                .iter()
+                .filter(|op| matches!(op, Op::Borrow(..)))
+                .count(),
+            2,
+        );
     }
 
     #[test]

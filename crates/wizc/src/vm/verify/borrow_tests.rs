@@ -1,0 +1,703 @@
+use super::*;
+use crate::check::types::{FnId, ModuleId};
+use crate::span::Span;
+
+use super::super::code::{CleanupDrop, Writeback};
+
+const STALE: &str = "a borrowed slot retains its original live owner";
+const OWNED: &str = "an owning operation has an owned slot";
+const ESCAPE: &str = "a returned borrow outlives its frame";
+
+fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
+    Body {
+        name: "borrow fixture".into(),
+        module: ModuleId(0),
+        span: Span::new(0, 0),
+        site: None,
+        params,
+        registers,
+        scalar: vec![false; registers as usize],
+        scalar_types: vec![None; registers as usize],
+        scalar_results: vec![None; code.len()],
+        result_scalar: None,
+        resource_masks: vec![Vec::new()],
+        resource_states: vec![0; code.len()],
+        pending_call_drops: vec![None; code.len()],
+        reuse_capacity: 0,
+        cells: Vec::new(),
+        spans: vec![Span::new(0, 0); code.len()],
+        code,
+    }
+}
+
+fn program(bodies: Vec<Body>) -> Program {
+    Program {
+        fns: (0..bodies.len() as u32).map(BodyId).collect(),
+        bodies,
+        writebacks: vec![Vec::new()],
+        ..Program::default()
+    }
+}
+
+fn check(program: &Program) -> Result<(), ExecutionError> {
+    verify(program, &vec![Vec::new(); program.bodies.len()])
+}
+
+fn refuses(program: &Program, body: u32, pc: u32, invariant: &'static str) {
+    assert_eq!(
+        check(program),
+        Err(ExecutionError::InvalidBytecode {
+            body: Some(body),
+            pc: Some(pc),
+            invariant,
+        })
+    );
+}
+
+fn drop_slot(slot: Reg) -> CleanupDrop {
+    CleanupDrop {
+        slot,
+        moved: Vec::new(),
+    }
+}
+
+#[test]
+fn replacing_an_owner_invalidates_a_borrow_even_after_reinitialization() {
+    for replacement in [Op::Int(0, 2), Op::Release(0)] {
+        let mut program = program(vec![body(
+            4,
+            0,
+            vec![
+                Op::Int(0, 1),
+                Op::Borrow(1, Root::Local(0)),
+                Op::Unit(3),
+                Op::Dup(2, 1),
+                Op::Return(2),
+            ],
+        )]);
+        assert_eq!(check(&program), Ok(()));
+        program.bodies[0].code[2] = replacement;
+        refuses(&program, 0, 3, STALE);
+    }
+}
+
+#[test]
+fn dead_stale_borrows_can_be_released_or_overwritten() {
+    for retire in [Op::Release(1), Op::Unit(1)] {
+        assert_eq!(
+            check(&program(vec![body(
+                3,
+                0,
+                vec![
+                    Op::Int(0, 1),
+                    Op::Borrow(1, Root::Local(0)),
+                    Op::Dup(2, 1),
+                    Op::Int(0, 2),
+                    retire,
+                    Op::Return(2),
+                ],
+            )])),
+            Ok(())
+        );
+    }
+}
+
+#[test]
+fn a_join_keeps_borrowed_alternatives_beside_owned_values() {
+    let mut program = program(vec![body(
+        4,
+        1,
+        vec![
+            Op::Int(1, 7),
+            Op::JumpIfFalse(0, 4),
+            Op::Borrow(2, Root::Local(1)),
+            Op::Jump(5),
+            Op::Dup(2, 1),
+            Op::Unit(0),
+            Op::Dup(3, 2),
+            Op::Return(3),
+        ],
+    )]);
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[5] = Op::Int(1, 8);
+    refuses(&program, 0, 6, STALE);
+}
+
+#[test]
+fn a_join_keeps_every_possible_borrowed_owner() {
+    for owner in [1, 2] {
+        let mut program = program(vec![body(
+            5,
+            1,
+            vec![
+                Op::Int(1, 7),
+                Op::Int(2, 8),
+                Op::JumpIfFalse(0, 5),
+                Op::Borrow(3, Root::Local(1)),
+                Op::Jump(6),
+                Op::Borrow(3, Root::Local(2)),
+                Op::Unit(0),
+                Op::Dup(4, 3),
+                Op::Return(4),
+            ],
+        )]);
+        assert_eq!(check(&program), Ok(()));
+        program.bodies[0].code[6] = Op::Int(owner, 9);
+        refuses(&program, 0, 7, STALE);
+    }
+}
+
+#[test]
+fn repeating_the_same_writer_does_not_restore_an_earlier_borrow() {
+    let mut program = program(vec![body(
+        4,
+        0,
+        vec![
+            Op::Bool(2, true),
+            Op::Unit(1),
+            Op::Bool(0, true),
+            Op::JumpIfFalse(2, 6),
+            Op::Dup(1, 0),
+            Op::Bool(2, false),
+            Op::Dup(3, 1),
+            Op::Jump(2),
+        ],
+    )]);
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[4] = Op::Borrow(1, Root::Local(0));
+    refuses(&program, 0, 6, STALE);
+}
+
+#[test]
+fn borrow_chains_depend_on_intermediate_slots_and_the_final_owner() {
+    for owner in [0, 1] {
+        let mut program = program(vec![body(
+            5,
+            0,
+            vec![
+                Op::Int(0, 1),
+                Op::Borrow(1, Root::Local(0)),
+                Op::Borrow(2, Root::Local(1)),
+                Op::Unit(4),
+                Op::Dup(3, 2),
+                Op::Return(3),
+            ],
+        )]);
+        assert_eq!(check(&program), Ok(()));
+        program.bodies[0].code[3] = Op::Release(owner);
+        refuses(&program, 0, 4, STALE);
+    }
+}
+
+#[test]
+fn self_borrows_and_transfer_cycles_fail_before_resolution() {
+    let self_borrow = program(vec![body(
+        2,
+        0,
+        vec![
+            Op::Int(0, 1),
+            Op::Borrow(0, Root::Local(0)),
+            Op::Dup(1, 0),
+            Op::Return(1),
+        ],
+    )]);
+    refuses(&self_borrow, 0, 2, STALE);
+    let transfer_cycle = program(vec![body(
+        3,
+        0,
+        vec![
+            Op::Int(0, 1),
+            Op::Borrow(1, Root::Local(0)),
+            Op::Move(0, 1),
+            Op::Dup(2, 0),
+            Op::Return(2),
+        ],
+    )]);
+    refuses(&transfer_cycle, 0, 3, STALE);
+}
+
+#[test]
+fn materializing_copies_detach_while_raw_transfers_preserve_dependencies() {
+    for (copy, transfer) in [
+        (Op::Dup(2, 1), Op::Move(2, 1)),
+        (Op::Load(2, Root::Local(1)), Op::TakeLoad(2, Root::Local(1))),
+        (
+            Op::Store(Root::Local(2), 1),
+            Op::TakeStore(Root::Local(2), 1),
+        ),
+    ] {
+        let mut program = program(vec![body(
+            4,
+            0,
+            vec![
+                Op::Int(0, 1),
+                Op::Borrow(1, Root::Local(0)),
+                copy,
+                Op::Int(0, 2),
+                Op::Dup(3, 2),
+                Op::Return(3),
+            ],
+        )]);
+        assert_eq!(check(&program), Ok(()));
+        program.bodies[0].code[2] = transfer;
+        refuses(&program, 0, 4, STALE);
+    }
+}
+
+#[test]
+fn aggregate_materialization_respects_argument_consumption_order() {
+    let valid = program(vec![body(
+        4,
+        0,
+        vec![
+            Op::Int(2, 1),
+            Op::Borrow(1, Root::Local(2)),
+            Op::Tuple(3, 1, 2),
+            Op::Return(3),
+        ],
+    )]);
+    assert_eq!(check(&valid), Ok(()));
+    let invalid = program(vec![body(
+        4,
+        0,
+        vec![
+            Op::Int(1, 1),
+            Op::Borrow(2, Root::Local(1)),
+            Op::Tuple(3, 1, 2),
+            Op::Return(3),
+        ],
+    )]);
+    refuses(&invalid, 0, 2, STALE);
+}
+
+#[test]
+fn local_borrows_cannot_escape_the_retiring_frame() {
+    let mut program = program(vec![body(
+        3,
+        0,
+        vec![
+            Op::Int(0, 1),
+            Op::Borrow(1, Root::Local(0)),
+            Op::Dup(2, 1),
+            Op::Return(2),
+        ],
+    )]);
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[3] = Op::Return(1);
+    refuses(&program, 0, 3, ESCAPE);
+}
+
+#[test]
+fn cleanup_and_pending_cleanup_require_owned_slots() {
+    for pending in [false, true] {
+        let mut program = program(vec![body(
+            4,
+            0,
+            vec![
+                Op::Int(0, 1),
+                Op::Dup(1, 0),
+                if pending {
+                    Op::Unit(3)
+                } else {
+                    Op::Cleanup(2, 0)
+                },
+                Op::Unit(3),
+                Op::Return(3),
+            ],
+        )]);
+        program.cleanups = vec![vec![drop_slot(1)]];
+        if pending {
+            program.bodies[0].pending_call_drops[2] = Some(0);
+        }
+        assert_eq!(check(&program), Ok(()));
+        program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
+        refuses(&program, 0, 2, OWNED);
+    }
+}
+
+#[test]
+fn releasing_a_cell_preserves_its_borrows_but_cleanup_consumes_its_payload() {
+    let mut program = program(vec![body(
+        4,
+        1,
+        vec![
+            Op::Borrow(1, Root::Local(0)),
+            Op::Release(0),
+            Op::Dup(2, 1),
+            Op::Return(2),
+        ],
+    )]);
+    program.bodies[0].cells = vec![0];
+    program.cleanups = vec![vec![drop_slot(0)]];
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[1] = Op::Cleanup(3, 0);
+    refuses(&program, 0, 2, STALE);
+}
+
+#[test]
+fn a_destination_cell_materializes_before_replacing_its_own_payload() {
+    for transfer in [Op::Move(0, 1), Op::TakeStore(Root::Local(0), 1)] {
+        let mut program = program(vec![body(
+            3,
+            1,
+            vec![
+                Op::Borrow(1, Root::Local(0)),
+                transfer,
+                Op::Dup(2, 0),
+                Op::Return(2),
+            ],
+        )]);
+        program.bodies[0].cells = vec![0];
+        assert_eq!(check(&program), Ok(()));
+    }
+}
+
+#[test]
+fn a_possible_cell_does_not_hide_a_cycle_on_the_plain_slot_path() {
+    let mut program = program(vec![body(
+        5,
+        1,
+        vec![
+            Op::Int(1, 9),
+            Op::JumpIfFalse(0, 4),
+            Op::Store(Root::Local(2), 1),
+            Op::Jump(5),
+            Op::Int(2, 9),
+            Op::Borrow(3, Root::Local(2)),
+            Op::Dup(2, 3),
+            Op::Dup(4, 2),
+            Op::Return(4),
+        ],
+    )]);
+    program.bodies[0].cells = vec![2];
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[6] = Op::Move(2, 3);
+    refuses(&program, 0, 7, STALE);
+}
+
+#[test]
+fn named_calls_keep_argument_owners_alive_until_the_whole_window_is_seated() {
+    for owner in [1, 2] {
+        let borrower = if owner == 1 { 2 } else { 1 };
+        let mut invalid = program(vec![
+            body(
+                5,
+                0,
+                vec![
+                    Op::Int(owner, 1),
+                    Op::Borrow(borrower, Root::Local(owner)),
+                    Op::Call(0, Callee::Fn(FnId(1)), 1, 2, 0),
+                    Op::Unit(4),
+                    Op::Return(4),
+                ],
+            ),
+            body(2, 2, vec![Op::Return(0)]),
+        ]);
+        refuses(&invalid, 0, 2, STALE);
+        invalid.bodies[1].cells = vec![borrower - 1];
+        refuses(&invalid, 0, 2, STALE);
+    }
+    let valid = program(vec![
+        body(
+            5,
+            0,
+            vec![
+                Op::Int(3, 1),
+                Op::Borrow(1, Root::Local(3)),
+                Op::Borrow(2, Root::Local(3)),
+                Op::Call(0, Callee::Fn(FnId(1)), 1, 2, 0),
+                Op::Dup(4, 0),
+                Op::Return(4),
+            ],
+        ),
+        body(2, 2, vec![Op::Return(0)]),
+    ]);
+    assert_eq!(check(&valid), Ok(()));
+}
+
+fn returning_caller(target: u32) -> Body {
+    body(
+        4,
+        0,
+        vec![
+            Op::Int(0, 1),
+            Op::Borrow(1, Root::Local(0)),
+            Op::Call(2, Callee::Fn(FnId(target)), 1, 1, 0),
+            Op::Unit(3),
+            Op::Dup(3, 2),
+            Op::Return(3),
+        ],
+    )
+}
+
+#[test]
+fn named_return_summaries_preserve_external_borrows_across_multiple_calls() {
+    let mut program = program(vec![
+        returning_caller(2),
+        body(1, 1, vec![Op::Return(0)]),
+        body(
+            3,
+            1,
+            vec![
+                Op::Move(1, 0),
+                Op::Call(2, Callee::Fn(FnId(1)), 1, 1, 0),
+                Op::Return(2),
+            ],
+        ),
+    ]);
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[3] = Op::Int(0, 2);
+    refuses(&program, 0, 4, STALE);
+}
+
+#[test]
+fn recursive_return_summaries_reach_the_caller() {
+    let mut program = program(vec![
+        body(
+            5,
+            0,
+            vec![
+                Op::Int(0, 1),
+                Op::Borrow(1, Root::Local(0)),
+                Op::Bool(2, true),
+                Op::Call(3, Callee::Fn(FnId(1)), 1, 2, 0),
+                Op::Unit(4),
+                Op::Dup(4, 3),
+                Op::Return(4),
+            ],
+        ),
+        body(
+            5,
+            2,
+            vec![
+                Op::JumpIfFalse(1, 5),
+                Op::Move(2, 0),
+                Op::Bool(3, false),
+                Op::Call(4, Callee::Fn(FnId(1)), 2, 2, 0),
+                Op::Return(4),
+                Op::Return(0),
+            ],
+        ),
+    ]);
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[4] = Op::Int(0, 2);
+    refuses(&program, 0, 5, STALE);
+}
+
+#[test]
+fn a_named_return_cannot_be_delivered_over_its_borrowed_owner() {
+    let mut program = program(vec![returning_caller(1), body(1, 1, vec![Op::Return(0)])]);
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[2] = Op::Call(0, Callee::Fn(FnId(1)), 1, 1, 0);
+    program.bodies[0].code[4] = Op::Dup(3, 0);
+    refuses(&program, 0, 4, STALE);
+}
+
+#[test]
+fn callee_owned_demands_propagate_through_forwarding_functions() {
+    let mut program = program(vec![
+        returning_caller(2),
+        body(2, 1, vec![Op::Cleanup(1, 0), Op::Unit(1), Op::Return(1)]),
+        body(
+            3,
+            1,
+            vec![
+                Op::Move(1, 0),
+                Op::Call(2, Callee::Fn(FnId(1)), 1, 1, 0),
+                Op::Return(2),
+            ],
+        ),
+    ]);
+    program.cleanups = vec![vec![drop_slot(0)]];
+    program.bodies[0].code[1] = Op::Dup(1, 0);
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
+    refuses(&program, 0, 2, OWNED);
+}
+
+#[test]
+fn cell_parameters_materialize_admitted_borrows() {
+    let mut program = program(vec![
+        returning_caller(1),
+        body(2, 1, vec![Op::Cleanup(1, 0), Op::Unit(1), Op::Return(1)]),
+    ]);
+    program.cleanups = vec![vec![drop_slot(0)]];
+    program.bodies[1].cells = vec![0];
+    program.bodies[0].code[3] = Op::Int(0, 2);
+    assert_eq!(check(&program), Ok(()));
+}
+
+#[test]
+fn a_callee_cell_snapshots_a_caller_cell_before_callbacks_can_mutate_it() {
+    let mut program = program(vec![returning_caller(1), body(1, 1, vec![Op::Return(0)])]);
+    program.bodies[0].params = 1;
+    program.bodies[0].cells = vec![0];
+    program.bodies[1].cells = vec![0];
+    program.bodies[0].code[3] = Op::Int(0, 2);
+    assert_eq!(check(&program), Ok(()));
+}
+
+#[test]
+fn a_call_invalidates_cell_borrows_retained_by_the_caller() {
+    let mut program = program(vec![
+        body(
+            4,
+            1,
+            vec![
+                Op::Load(1, Root::Local(0)),
+                Op::Call(2, Callee::Fn(FnId(1)), 0, 0, 0),
+                Op::Dup(3, 1),
+                Op::Return(3),
+            ],
+        ),
+        body(1, 0, vec![Op::Unit(0), Op::Return(0)]),
+    ]);
+    program.bodies[0].cells = vec![0];
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[0] = Op::Borrow(1, Root::Local(0));
+    refuses(&program, 0, 2, STALE);
+}
+
+#[test]
+fn named_calls_do_not_admit_borrows_of_callback_mutable_cells() {
+    let mut program = program(vec![returning_caller(1), body(1, 1, vec![Op::Return(0)])]);
+    program.bodies[0].params = 1;
+    program.bodies[0].cells = vec![0];
+    program.bodies[0].code[1] = Op::Load(1, Root::Local(0));
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
+    refuses(&program, 0, 2, STALE);
+}
+
+#[test]
+fn consuming_iteration_requires_an_owner_and_invalidates_existing_borrows() {
+    let mut program = program(vec![body(
+        5,
+        0,
+        vec![
+            Op::Unit(1),
+            Op::List(0, 1, 1),
+            Op::Int(2, 0),
+            Op::Dup(3, 0),
+            Op::IterTake(4, 3, 2),
+            Op::Return(4),
+        ],
+    )]);
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[3] = Op::Borrow(3, Root::Local(0));
+    refuses(&program, 0, 4, OWNED);
+
+    let mut program = program_with_iteration_and_later_snapshot();
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[3] = Op::Borrow(3, Root::Local(0));
+    refuses(&program, 0, 5, STALE);
+}
+
+fn program_with_iteration_and_later_snapshot() -> Program {
+    program(vec![body(
+        6,
+        0,
+        vec![
+            Op::Unit(1),
+            Op::List(0, 1, 1),
+            Op::Int(2, 0),
+            Op::Dup(3, 0),
+            Op::IterTake(4, 0, 2),
+            Op::Dup(5, 3),
+            Op::Return(5),
+        ],
+    )])
+}
+
+#[test]
+fn normal_writeback_extraction_requires_an_owned_parameter() {
+    let mut program = program(vec![
+        body(
+            3,
+            0,
+            vec![
+                Op::Int(0, 1),
+                Op::Unit(1),
+                Op::Call(2, Callee::Fn(FnId(1)), 1, 1, 1),
+                Op::Return(2),
+            ],
+        ),
+        body(
+            3,
+            1,
+            vec![Op::Int(1, 2), Op::Dup(0, 1), Op::Unit(2), Op::Return(2)],
+        ),
+    ]);
+    program.paths = vec![Vec::new()];
+    program.writebacks.push(vec![Writeback {
+        param: 0,
+        root: Root::Local(0),
+        path: 0,
+        span: Span::new(0, 0),
+    }]);
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[1].code[1] = Op::Borrow(0, Root::Local(1));
+    refuses(&program, 1, 3, OWNED);
+}
+
+#[test]
+fn map_displacement_cleanup_invalidates_callback_mutable_borrows() {
+    let mut program = program(vec![body(
+        8,
+        1,
+        vec![
+            Op::Borrow(1, Root::Local(0)),
+            Op::Int(2, 3),
+            Op::Int(3, 5),
+            Op::Int(4, 3),
+            Op::Int(5, 6),
+            Op::MapLit(6, 2, 2, false),
+            Op::Dup(7, 1),
+            Op::Return(7),
+        ],
+    )]);
+    program.bodies[0].cells = vec![0];
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[5] = Op::MapLit(6, 2, 2, true);
+    refuses(&program, 0, 6, STALE);
+}
+
+#[test]
+fn scope_completion_invalidates_cell_borrows() {
+    let mut program = program(vec![body(
+        3,
+        1,
+        vec![
+            Op::ScopeEnter,
+            Op::Load(1, Root::Local(0)),
+            Op::ScopeExit,
+            Op::Dup(2, 1),
+            Op::Return(2),
+        ],
+    )]);
+    program.bodies[0].cells = vec![0];
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
+    refuses(&program, 0, 3, STALE);
+}
+
+#[test]
+fn a_possibly_blocking_call_cannot_retry_with_a_borrow_of_a_mutable_cell() {
+    let mut program = program(vec![
+        body(
+            4,
+            1,
+            vec![
+                Op::FnRef(2, FnId(1)),
+                Op::Load(1, Root::Local(0)),
+                Op::Call(3, Callee::Value(2), 1, 1, 0),
+                Op::Return(3),
+            ],
+        ),
+        body(1, 1, vec![Op::Return(0)]),
+    ]);
+    program.bodies[0].cells = vec![0];
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
+    refuses(&program, 0, 2, STALE);
+}

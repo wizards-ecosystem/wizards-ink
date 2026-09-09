@@ -255,6 +255,41 @@ fn escaping_closures_snapshot_captures() {
 }
 
 #[test]
+fn ordinary_arguments_snapshot_before_later_inout_and_callback_mutation() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-03.wzi"
+        ),
+    ] {
+        assert_eq!(run_ok(source), "1\n2\n");
+        assert_eq!(
+            run_on_vm(vec![("main".into(), source.into())], vec!["main".into()]),
+            (Ok(()), "1\n2\n".into()),
+        );
+    }
+}
+
+#[test]
+fn later_argument_failure_keeps_evaluation_order_and_never_enters_the_callee() {
+    let source = include_str!(
+        "fixtures/embedded/programs/run/later_argument_failure_keeps_evaluation_order_and_never_enters_the_callee-01.wzi"
+    );
+    for (result, output) in [
+        run(source),
+        run_on_vm(vec![("main".into(), source.into())], vec!["main".into()]),
+    ] {
+        assert_eq!(output, "2\n");
+        assert!(result.unwrap_err().contains("later argument failed"));
+    }
+}
+
+#[test]
 fn optional_chain_short_circuits_argument_evaluation() {
     let out = run_ok(include_str!(
         "fixtures/embedded/programs/run/optional_chain_short_circuits_argument_evaluation-01.wzi"

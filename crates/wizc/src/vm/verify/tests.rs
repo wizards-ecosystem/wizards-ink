@@ -67,6 +67,29 @@ fn accepts_body_end_empty_windows_and_compact_masks() {
 }
 
 #[test]
+fn constant_and_test_entries_cannot_assume_unsupplied_parameters() {
+    for constant in [false, true] {
+        let mut program = program(vec![Op::Unit(0), Op::Return(0)]);
+        if constant {
+            program.consts.push(BodyId(0));
+        } else {
+            program.tests.push(BodyId(0));
+        }
+        assert_eq!(verify_program(&program), Ok(()));
+        program.bodies[0].params = 1;
+        program.bodies[0].code[0] = Op::Return(0);
+        assert_eq!(
+            verify_program(&program),
+            Err(ExecutionError::InvalidBytecode {
+                body: Some(0),
+                pc: None,
+                invariant: "a constant or test body takes no arguments",
+            })
+        );
+    }
+}
+
+#[test]
 fn unwinding_metadata_aligns_with_body_frames() {
     let program = program(vec![Op::Unit(0), Op::Return(0)]);
     assert_eq!(verify(&program, &[vec![0]]), Ok(()));

@@ -1,0 +1,15 @@
+fn first(xs: List<Int>, later: Int) -> Int {
+    xs[0] + later * 0
+}
+
+fn bump(xs: inout List<Int>) -> Int {
+    xs[0] += 1
+    xs[0]
+}
+
+fn main() uses io {
+    var xs = [1]
+    let answer = first(xs, later: bump(&xs))
+    print("{answer}")
+    print("{xs[0]}")
+}

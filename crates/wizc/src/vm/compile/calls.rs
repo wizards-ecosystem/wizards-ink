@@ -7,7 +7,6 @@ struct CallState {
     mark: u32,
     window: Reg,
     args: std::iter::Enumerate<std::vec::IntoIter<ast::Arg>>,
-    direct_fn: Option<FnId>,
     optional: bool,
     dst: Reg,
     span: Span,
@@ -141,10 +140,6 @@ impl<'a> Compiler<'a> {
             CallTarget::Builtin(id) => self.checked.world.builtin(id).first_inout,
             _ => false,
         };
-        let direct_fn = match res.target {
-            CallTarget::Fn(id) => Some(id),
-            _ => None,
-        };
         let window = self.temps(res.args.len() as u32);
         let filled = vec![false; res.args.len()];
         let given = Vec::with_capacity(args.len());
@@ -155,7 +150,6 @@ impl<'a> Compiler<'a> {
             mark,
             window,
             args: args.into_iter().enumerate(),
-            direct_fn,
             optional,
             dst,
             span,
@@ -203,7 +197,7 @@ impl<'a> Compiler<'a> {
     }
 
     fn call_arguments(&mut self, mut state: CallState) {
-        while let Some((index, arg)) = state.args.next() {
+        if let Some((index, arg)) = state.args.next() {
             let module = state.module;
             if arg.is_ref {
                 let at = self.ast(module).expr(arg.value).span;
@@ -228,28 +222,11 @@ impl<'a> Compiler<'a> {
                 );
                 return;
             }
-            let source = ArgSource::Given(index as u32);
-            let param = state
-                .res
-                .args
-                .iter()
-                .position(|candidate| *candidate == source)
-                .expect("a given argument fills one parameter");
-            let borrow = state
-                .direct_fn
-                .filter(|id| !self.checked.world.fn_info(*id).params[param].inout)
-                .and_then(|_| self.borrowable_local(arg.value));
-            if let Some(root) = borrow {
-                let reg = self.temp();
-                self.emit(Op::Borrow(reg, root), self.ast(module).expr(arg.value).span);
-                state.given.push(reg);
-            } else {
-                self.after_temp(arg.value, move |this, value| {
-                    state.given.push(value);
-                    this.call_arguments(state);
-                });
-                return;
-            }
+            self.after_temp(arg.value, move |this, value| {
+                state.given.push(value);
+                this.call_arguments(state);
+            });
+            return;
         }
         self.finish_call(state);
     }

@@ -1,0 +1,14 @@
+fn first(x: Int, y: Int) -> Int {
+    x + y * 0
+}
+
+fn bump(x: inout Int) -> Int {
+    x += 1
+    x
+}
+
+fn main() uses io {
+    var x = 1
+    print("{first(x, bump(&x))}")
+    print("{x}")
+}

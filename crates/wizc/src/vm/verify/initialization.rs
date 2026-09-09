@@ -1,5 +1,6 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
+use super::borrows::{Provenance, Summary};
 use super::{Body, Callee, CaptureSrc, ExecutionError, Op, Program, Proj, Reg, Root, Site};
 
 #[derive(Clone)]
@@ -8,6 +9,7 @@ struct State {
     cells: Vec<u64>,
     may_cells: Vec<u64>,
     borrowed: Vec<u64>,
+    provenance: BTreeMap<Reg, Provenance>,
 }
 
 impl State {
@@ -18,9 +20,13 @@ impl State {
             cells: vec![0; words],
             may_cells: vec![0; words],
             borrowed: vec![0; words],
+            provenance: BTreeMap::new(),
         };
         for reg in 0..body.params {
-            state.write(reg);
+            Self::insert(&mut state.initialized, reg);
+            if !body.cells.contains(&reg) {
+                state.provenance.insert(reg, Provenance::parameter(reg));
+            }
         }
         for &reg in &body.cells {
             if reg < body.params {
@@ -43,7 +49,12 @@ impl State {
         site.require(
             Self::contains(&self.initialized, reg),
             "a register read is definitely initialized",
-        )
+        )?;
+        self.slot(reg).read(site)
+    }
+
+    fn slot(&self, reg: Reg) -> &Provenance {
+        self.provenance.get(&reg).unwrap_or(&super::borrows::OWNED)
     }
 
     fn write(&mut self, reg: Reg) {
@@ -51,6 +62,8 @@ impl State {
     }
 
     fn write_slot(&mut self, reg: Reg, borrowed: bool) {
+        self.invalidate(reg);
+        self.provenance.remove(&reg);
         Self::insert(&mut self.initialized, reg);
         self.borrowed[reg as usize / 64] &= !(1 << (reg % 64));
         if borrowed && !Self::contains(&self.may_cells, reg) {
@@ -60,14 +73,62 @@ impl State {
 
     fn release(&mut self, reg: Reg) {
         if !Self::contains(&self.cells, reg) {
+            self.invalidate(reg);
+            self.provenance.remove(&reg);
             self.initialized[reg as usize / 64] &= !(1 << (reg % 64));
             self.borrowed[reg as usize / 64] &= !(1 << (reg % 64));
         }
     }
 
     fn take(&mut self, reg: Reg, site: Site) -> Result<(), ExecutionError> {
+        self.transfer(reg, site)?.read(site)
+    }
+
+    fn invalidate(&mut self, reg: Reg) {
+        for provenance in self.provenance.values_mut() {
+            provenance.invalidate(reg);
+        }
+    }
+
+    fn invalidate_cells(&mut self) {
+        for word in 0..self.may_cells.len() {
+            let mut bits = self.may_cells[word];
+            while bits != 0 {
+                self.invalidate(word as Reg * 64 + bits.trailing_zeros());
+                bits &= bits - 1;
+            }
+        }
+    }
+
+    fn transfer(&mut self, reg: Reg, site: Site) -> Result<Provenance, ExecutionError> {
         self.read(reg, site)?;
+        let mut provenance = self.slot(reg).clone();
+        if !Self::contains(&self.cells, reg) {
+            provenance.invalidate(reg);
+        }
         self.release(reg);
+        Ok(provenance)
+    }
+
+    fn assign(
+        &mut self,
+        dst: Reg,
+        borrowed: bool,
+        mut provenance: Provenance,
+        site: Site,
+    ) -> Result<(), ExecutionError> {
+        if Self::contains(&self.may_cells, dst) {
+            provenance.read(site)?;
+        }
+        if Self::contains(&self.cells, dst) {
+            provenance = Provenance::default();
+        } else {
+            provenance.invalidate(dst);
+        }
+        self.write_slot(dst, borrowed);
+        if provenance.tracked() {
+            self.provenance.insert(dst, provenance);
+        }
         Ok(())
     }
 
@@ -89,6 +150,8 @@ impl State {
                 Self::insert(&mut self.may_cells, reg);
             }
             self.write_slot(reg, borrowed);
+        } else {
+            self.invalidate_cells();
         }
     }
 
@@ -112,7 +175,9 @@ impl State {
     ) -> Result<(), ExecutionError> {
         self.root(root, site)?;
         if let Root::Local(reg) = root {
-            self.release(reg);
+            self.take(reg, site)?;
+        } else {
+            self.invalidate_cells();
         }
         self.path(program, path, site)?;
         self.store(root, body);
@@ -137,6 +202,9 @@ impl State {
             changed |= possible != *ours;
             *ours = possible;
         }
+        for (&reg, theirs) in &other.provenance {
+            changed |= self.provenance.entry(reg).or_default().meet(theirs);
+        }
         changed
     }
 
@@ -146,6 +214,8 @@ impl State {
         body: &Body,
         op: Op,
         site: Site,
+        summaries: &[Summary],
+        summary: &mut Summary,
     ) -> Result<(), ExecutionError> {
         match op {
             Op::Int(dst, _)
@@ -157,11 +227,13 @@ impl State {
             | Op::BuiltinRef(dst, _)
             | Op::StructCtorRef(dst, _)
             | Op::VariantRef(dst, _, _)
-            | Op::ConstRef(dst, _)
             | Op::Set(dst)
             | Op::Deque(dst)
-            | Op::None(dst)
-            | Op::CallDefault(dst, _) => self.write(dst),
+            | Op::None(dst) => self.write(dst),
+            Op::ConstRef(dst, _) | Op::CallDefault(dst, _) => {
+                self.invalidate_cells();
+                self.write(dst);
+            }
             Op::Dup(dst, src)
             | Op::NegInt(dst, src)
             | Op::NegFloat(dst, src)
@@ -175,15 +247,14 @@ impl State {
             | Op::Format(dst, src, _)
             | Op::IsVariant(dst, src, _, _)
             | Op::Some(dst, src)
-            | Op::IterLen(dst, src)
-            | Op::Spawn(dst, src) => {
+            | Op::IterLen(dst, src) => {
                 self.read(src, site)?;
                 self.write(dst);
             }
             Op::Move(dst, src) => {
                 let borrowed = Self::contains(&self.borrowed, src);
-                self.take(src, site)?;
-                self.write_slot(dst, borrowed);
+                let provenance = self.transfer(src, site)?;
+                self.assign(dst, borrowed, provenance, site)?;
             }
             Op::TakeProject(dst, src, _) | Op::TakeSome(dst, src) => {
                 self.take(src, site)?;
@@ -197,21 +268,39 @@ impl State {
                     (Op::TakeLoad(..), Root::Local(reg)) => Self::contains(&self.borrowed, reg),
                     _ => false,
                 };
-                if matches!(op, Op::TakeLoad(..))
-                    && let Root::Local(reg) = root
-                {
-                    self.release(reg);
-                }
-                self.write_slot(dst, borrowed);
+                let provenance = match (op, root) {
+                    (Op::Borrow(..), Root::Local(reg)) => self.slot(reg).borrow(reg),
+                    (Op::TakeLoad(..), Root::Local(reg)) => self.transfer(reg, site)?,
+                    (Op::TakeLoad(..), Root::Capture(_)) => {
+                        self.invalidate_cells();
+                        Provenance::default()
+                    }
+                    _ => Provenance::default(),
+                };
+                self.assign(dst, borrowed, provenance, site)?;
             }
             Op::Store(root, src) | Op::TakeStore(root, src) => {
                 self.read(src, site)?;
                 let borrowed =
                     matches!(op, Op::TakeStore(..)) && Self::contains(&self.borrowed, src);
-                if matches!(op, Op::TakeStore(..)) {
-                    self.release(src);
+                let provenance = if matches!(op, Op::TakeStore(..)) {
+                    self.transfer(src, site)?
+                } else {
+                    Provenance::default()
+                };
+                match root {
+                    Root::Local(dst) => {
+                        if body.cells.contains(&dst) {
+                            Self::insert(&mut self.cells, dst);
+                            Self::insert(&mut self.may_cells, dst);
+                        }
+                        self.assign(dst, borrowed, provenance, site)?;
+                    }
+                    Root::Capture(_) => {
+                        provenance.read(site)?;
+                        self.invalidate_cells();
+                    }
                 }
-                self.store_slot(root, body, borrowed);
             }
             Op::AddInt(dst, a, b)
             | Op::SubInt(dst, a, b)
@@ -229,18 +318,34 @@ impl State {
             | Op::Le(dst, a, b)
             | Op::Gt(dst, a, b)
             | Op::Ge(dst, a, b)
-            | Op::IterElem(dst, a, b)
-            | Op::IterTake(dst, a, b) => {
+            | Op::IterElem(dst, a, b) => {
                 self.read(a, site)?;
                 self.read(b, site)?;
                 self.write(dst);
             }
-            Op::JumpIfFalse(reg, _) | Op::JumpIfTrue(reg, _) | Op::Return(reg) | Op::Panic(reg) => {
+            Op::JumpIfFalse(reg, _) | Op::JumpIfTrue(reg, _) | Op::Panic(reg) => {
                 self.read(reg, site)?
+            }
+            Op::Return(reg) => {
+                self.read(reg, site)?;
+                self.slot(reg).returned(summary, site)?;
+            }
+            Op::Spawn(dst, src) => {
+                self.read(src, site)?;
+                self.invalidate_cells();
+                self.write(dst);
+            }
+            Op::IterTake(dst, src, at) => {
+                self.read(at, site)?;
+                self.read(src, site)?;
+                self.slot(src).owned(summary, site)?;
+                self.invalidate(src);
+                self.write(dst);
             }
             Op::IncrementInt(reg, _) => {
                 self.read(reg, site)?;
                 self.write(reg);
+                self.invalidate_cells();
             }
             Op::JumpIfIntGe(a, b, _) => {
                 self.read(a, site)?;
@@ -253,9 +358,14 @@ impl State {
             }
             Op::Cleanup(scratch, plan) => {
                 for drop in &program.cleanups[plan as usize] {
+                    self.read(drop.slot, site)?;
+                    self.slot(drop.slot).owned(summary, site)?;
+                    self.invalidate(drop.slot);
                     self.take(drop.slot, site)?;
                 }
                 if !program.cleanups[plan as usize].is_empty() {
+                    self.invalidate_cells();
+                    self.invalidate(scratch);
                     self.borrowed[scratch as usize / 64] &= !(1 << (scratch % 64));
                 }
             }
@@ -265,9 +375,12 @@ impl State {
                 }
                 self.write(dst);
             }
-            Op::MapLit(dst, start, pairs, _) => {
+            Op::MapLit(dst, start, pairs, cleanup_displaced) => {
                 for reg in start..start + pairs * 2 {
                     self.take(reg, site)?;
+                }
+                if cleanup_displaced {
+                    self.invalidate_cells();
                 }
                 self.write(dst);
             }
@@ -280,9 +393,13 @@ impl State {
             Op::Closure(dst, _, captures) => {
                 for &capture in &program.captures[captures as usize] {
                     match capture {
-                        CaptureSrc::LocalShared(reg)
-                        | CaptureSrc::LocalBoxed(reg)
-                        | CaptureSrc::LocalCopy(reg) => self.read(reg, site)?,
+                        CaptureSrc::LocalShared(reg) => {
+                            self.read(reg, site)?;
+                            self.slot(reg).owned(summary, site)?;
+                        }
+                        CaptureSrc::LocalBoxed(reg) | CaptureSrc::LocalCopy(reg) => {
+                            self.read(reg, site)?
+                        }
                         CaptureSrc::LocalMove(reg) => self.take(reg, site)?,
                         CaptureSrc::CaptureShared(_)
                         | CaptureSrc::CaptureBoxed(_)
@@ -297,7 +414,7 @@ impl State {
             | Op::TakeReadPath(dst, src, path) => {
                 self.read(src, site)?;
                 if matches!(op, Op::TakeReadPath(..)) && !Self::contains(&self.borrowed, src) {
-                    self.release(src);
+                    self.take(src, site)?;
                 }
                 self.path(program, path, site)?;
                 self.write(dst);
@@ -305,7 +422,7 @@ impl State {
             Op::WritePath(root, path, src) | Op::TakeWritePath(root, path, src) => {
                 self.read(src, site)?;
                 if matches!(op, Op::TakeWritePath(..)) {
-                    self.release(src);
+                    self.take(src, site)?;
                 }
                 self.place(program, body, root, path, site)?;
             }
@@ -329,18 +446,64 @@ impl State {
                     self.place(program, body, writeback.root, writeback.path, site)?;
                     self.write(start + writeback.param);
                 }
+                if matches!(callee, Callee::Value(_) | Callee::Builtin(_)) {
+                    self.invalidate_cells();
+                }
                 if let Callee::Value(reg) = callee {
                     self.read(reg, site)?;
                 }
-                for reg in start..start + count {
-                    self.take(reg, site)?;
+                let mut result = Provenance::default();
+                if let Callee::Fn(function) = callee {
+                    let target = program.fns[function.0 as usize].0 as usize;
+                    let mut arguments = Vec::with_capacity(count as usize);
+                    for reg in start..start + count {
+                        arguments.push(self.transfer(reg, site)?);
+                    }
+                    for (param, argument) in arguments.iter_mut().enumerate() {
+                        for reg in start..start + count {
+                            if !Self::contains(&self.cells, reg) {
+                                argument.invalidate(reg);
+                            }
+                        }
+                        argument.read(site)?;
+                        if program.bodies[target].cells.contains(&(param as Reg)) {
+                            *argument = Provenance::default();
+                        }
+                        for &reg in &body.cells {
+                            if Self::contains(&self.may_cells, reg) {
+                                argument.invalidate(reg);
+                            }
+                        }
+                        argument.read(site)?;
+                        if summaries[target].owned.contains(&(param as Reg)) {
+                            argument.owned(summary, site)?;
+                        }
+                        if summaries[target].returned.contains(&(param as Reg)) {
+                            result.meet(argument);
+                        }
+                    }
+                    self.invalidate_cells();
+                } else {
+                    for reg in start..start + count {
+                        self.take(reg, site)?;
+                    }
                 }
                 for writeback in &program.writebacks[writebacks as usize] {
                     self.place(program, body, writeback.root, writeback.path, site)?;
+                    if let Root::Local(reg) = writeback.root {
+                        result.invalidate(reg);
+                    }
                 }
-                self.write(dst);
+                result.read(site)?;
+                self.assign(dst, false, result, site)?;
             }
-            Op::Jump(_) | Op::ScopeEnter | Op::ScopeExit => {}
+            Op::ScopeExit => self.invalidate_cells(),
+            Op::Jump(target) => {
+                if Some(target) <= site.pc {
+                    self.invalidate_cells();
+                }
+            }
+            Op::ScopeEnter => {}
         }
         Ok(())
     }
@@ -371,30 +534,44 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
             }
         }
     }
-    for (index, (body, returned)) in program.bodies.iter().zip(&mut returned).enumerate() {
+    for returned in &mut returned {
         returned.sort_unstable();
         returned.dedup();
-        verify_body(
-            program,
-            body,
-            returned,
-            Site {
-                body: Some(index as u32),
-                pc: None,
-            },
-        )?;
     }
-    Ok(())
+    let mut summaries = vec![Summary::default(); program.bodies.len()];
+    loop {
+        let mut changed = false;
+        for (index, body) in program.bodies.iter().enumerate() {
+            let summary = verify_body(
+                program,
+                body,
+                &returned[index],
+                &summaries,
+                Site {
+                    body: Some(index as u32),
+                    pc: None,
+                },
+            )?;
+            changed |= summaries[index] != summary;
+            summaries[index] = summary;
+        }
+        if !changed {
+            return Ok(());
+        }
+    }
 }
 
 fn verify_body(
     program: &Program,
     body: &Body,
     returned: &[Reg],
+    summaries: &[Summary],
     site: Site,
-) -> Result<(), ExecutionError> {
+) -> Result<Summary, ExecutionError> {
+    let mut summary = Summary::default();
     if body.code.is_empty() {
-        return Ok(());
+        summary.owned.extend(returned);
+        return Ok(summary);
     }
     let mut starts = vec![0, body.code.len()];
     for (pc, &op) in body.code.iter().enumerate() {
@@ -427,21 +604,30 @@ fn verify_body(
             .expect("a queued block is reachable");
         let end = starts[block + 1];
         for pc in starts[block]..end {
-            state.step(
-                program,
-                body,
-                body.code[pc],
-                Site {
-                    pc: Some(pc as u32),
-                    ..site
-                },
-            )?;
+            let site = Site {
+                pc: Some(pc as u32),
+                ..site
+            };
+            if let Some(plan) = body.pending_call_drops[pc] {
+                for drop in &program.cleanups[plan as usize] {
+                    state.read(drop.slot, site)?;
+                    state.slot(drop.slot).owned(&mut summary, site)?;
+                }
+            }
+            state.step(program, body, body.code[pc], site, summaries, &mut summary)?;
         }
         let exits = successors(body.code[end - 1], end);
         if matches!(body.code[end - 1], Op::Return(_)) || exits.contains(&Some(body.code.len())) {
             for &reg in returned {
                 state.read(
                     reg,
+                    Site {
+                        pc: Some((end - 1) as u32),
+                        ..site
+                    },
+                )?;
+                state.slot(reg).owned(
+                    &mut summary,
                     Site {
                         pc: Some((end - 1) as u32),
                         ..site
@@ -466,5 +652,5 @@ fn verify_body(
             }
         }
     }
-    Ok(())
+    Ok(summary)
 }
