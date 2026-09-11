@@ -242,7 +242,7 @@ without any additional terms or conditions. There is no contributor license agre
 [ADR-0141](docs/decisions/0141-the-license-stays-permissive-and-the-name-carries-the-credit.md)
 records that decision.
 
-You keep your copyright. Every commit certifies its provenance under the
+You keep your copyright. Every contribution certifies its provenance under the
 [Developer Certificate of Origin](https://developercertificate.org/) with a sign-off line
 naming you and a real address:
 
@@ -251,8 +251,15 @@ Signed-off-by: Jane Q. Contributor <jane@example.com>
 ```
 
 `git commit -s` adds it. Sign-off says you wrote the change, or that you have the right to
-submit it under this project's license; it transfers nothing beyond that. A commit without
-one is not merged, and that includes machine-assisted work, where the submitter is the one
-certifying.
+submit it under this project's license; it transfers nothing beyond that. A contribution
+without one is not merged, and that includes machine-assisted work, where the submitter is
+the one certifying.
+
+The rule binds every contribution the repository owner did not write, and any commit the
+owner submits carrying someone else's work. The owner's own commits, machine-assisted work
+the owner directs included, do not carry the trailer: the owner is the sole copyright
+holder and the inbound-equals-outbound term is the owner's own, so there is no provenance
+question for it to answer
+([ADR-0142](docs/decisions/0142-sign-off-certifies-what-the-owner-did-not-write.md)).
 
 [TRADEMARK.md](TRADEMARK.md) governs use of the names and logo separately.

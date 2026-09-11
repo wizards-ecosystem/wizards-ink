@@ -619,3 +619,27 @@ fn an_archived_report_lives_in_the_archive_and_says_so() {
         }
     }
 }
+
+/// The published sign-off rule and [ADR-0142] decide the same scope, or a
+/// contributor reads a requirement the project does not hold them to.
+#[test]
+fn the_sign_off_rule_names_who_it_binds() {
+    let text = std::fs::read_to_string(root().join("CONTRIBUTING.md")).expect("CONTRIBUTING.md");
+    let (_, section) = text
+        .split_once("## License and sign-off")
+        .expect("the sign-off section");
+    let section = section.split("\n## ").next().expect("the section body");
+    let section = section.split_whitespace().collect::<Vec<_>>().join(" ");
+    for required in [
+        "Developer Certificate of Origin",
+        "Signed-off-by:",
+        "every contribution the repository owner did not write",
+        "The owner's own commits, machine-assisted work the owner directs included, do not carry the trailer",
+        "0142-sign-off-certifies-what-the-owner-did-not-write.md",
+    ] {
+        assert!(
+            section.contains(required),
+            "the sign-off section does not state {required:?}"
+        );
+    }
+}
