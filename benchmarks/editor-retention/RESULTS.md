@@ -45,11 +45,12 @@ trait tables.
 ## soak-2026-09-07.json
 
 Measured on 2026-09-07 on the same Windows 11 machine, `x86_64-pc-windows-gnu`, Rust
-1.97.1, release profile, from commit `825eb9f0e0dc54c322ef9ffedf54d4ba679dcb6c` on the
-`repair-2026-09-07` branch, which carries the harness changes described in
-[README.md](README.md): sample storage allocated before the first sample, all five owner
-dimensions gated, and every withdrawal classified. Other gates were compiling and running
-on the host at the same time, so the wall times carry that contention. Total run 1,889 s.
+1.97.1, release profile, with the harness changes described in [README.md](README.md):
+sample storage allocated before the first sample, all five owner dimensions gated, and
+every withdrawal classified. That harness reached `main` in commit
+`8a439d2684e2f17f5432745ebff729e4d16eff27`; the run predates the merge and was taken from
+the candidate revision that became it. Other gates were compiling and running on the host
+at the same time, so the wall times carry that contention. Total run 1,889 s.
 The retained record is [soak-2026-09-07.json](soak-2026-09-07.json).
 
 | Workload | Operations | Wall | Floor, first half | Floor, second half | Growth | Allowed | Detectable per operation |
