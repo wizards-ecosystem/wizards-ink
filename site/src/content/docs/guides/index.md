@@ -17,5 +17,4 @@ Each guide covers one task you can complete with the current source build:
 - [Compiler queries for agents](./agents/): give a coding agent the compiler through
   `wzi serve` or `wzi mcp`.
 
-There is no package guide because Wizzy has no package system yet. A feature that is not
-built does not get a guide.
+There is no package guide because Wizzy has no package system yet.

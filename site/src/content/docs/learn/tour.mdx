@@ -40,17 +40,19 @@ A function that can fail returns `Result<T, E>`. Writing `try` in front of a cal
 an `Ok` or returns the `Err` from the current function, so every failure point is visible
 at the left edge of a line. `match` handles a failure locally, and a `match` must cover
 every case; the compiler names the missing one. Panics are for bugs such as an index out
-of bounds, and ordinary code cannot catch them. The [checked examples](../examples/) link
-to full error-handling programs in the acceptance corpus.
+of bounds, and ordinary code cannot catch them.
+[`errors.wzi`](https://github.com/wizards-ecosystem/wizards-ink/blob/main/examples/v0.1/errors.wzi)
+in the acceptance corpus uses all four, and
+[specification chapter 7](../../reference/spec/07-errors/) states the rules.
 
 ## The compiler knows what a function may do
 
 An effect is a kind of authority a function may exercise: `io` for the console, `fs.read`
 for reading files, `net` for the network. A function's `uses` clause names the effects
 it may use. The compiler infers the true set across every call, so a clause that says
-less than the body does is an error. A signature with no
-clause is a checked promise that the function exercises no authority at all. `wzi fix`
-writes and updates the clauses, so nobody maintains them by hand.
+less than the body does is an error. A signature with no clause is a checked promise that
+the function exercises no authority at all. `wzi fix` writes and updates the clauses, so
+nobody maintains them by hand.
 
 <WizzyExample name="authority" title="authority.wzi" />
 

@@ -11,9 +11,11 @@ The compiler library owns parsing, checking, effect and authority analysis, form
 documentation, and the answers to every query. The command line, the JSON-line service,
 the language server, and the MCP server are thin clients of that one model. There is no
 second implementation of the language inside any tool, so an editor's hover and
-`wzi check` cannot disagree about the same revision of the same sources. An unsaved editor
-buffer and the file on disk are different inputs, and each tool answers for the one it was
-given.
+`wzi check` cannot disagree about the same revision of the same sources.
+
+An unsaved editor buffer and the file on disk are different inputs, and each tool answers
+for the one it was given. A proposed edit can be checked against the revision it was
+written for before it is applied.
 
 <WizzyExample name="typed_hole" />
 
@@ -30,9 +32,6 @@ The same model reaches every tool:
 - `wzi lsp`, which maps the editor operations it supports onto the same queries;
 - `wzi mcp`, which exposes the shared query catalogue to agents;
 - semantic rename, formatting, `wzi doc`, and `wzi explain`.
-
-An editor's unsaved buffers are inputs to the model. A proposed edit can be checked
-against the revision it was written for before it is applied.
 
 No AI system is required for any of this. An agent receives the same compiler-owned facts
 an editor does. Passing compiler checks does not prove that a generated edit is correct.

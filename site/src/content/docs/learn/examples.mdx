@@ -1,15 +1,17 @@
 ---
 title: Checked examples
-description: The five complete programs behind every snippet on this site, what each prints, and where the larger acceptance corpus lives.
+description: The six complete programs behind every snippet on this site, what each prints, and where the larger acceptance corpus lives.
 sidebar:
   order: 5
 ---
 
 import WizzyExample from "../../../components/WizzyExample.astro";
 
-Every complete program on this site comes from `examples/site/` in the repository. Each
-one is formatted, checked with warnings denied, and run with its expected output compared
-byte for byte, so the source and the outputs quoted here cannot drift apart.
+Every complete program on this site comes from `examples/site/` in the repository, so the
+source and the outputs quoted here cannot drift apart. The five runnable programs are
+formatted, checked with warnings denied, and run with their output compared byte for
+byte. The typed-hole program is formatted and checked for its exact JSON diagnostic; it
+carries a warning on purpose and does not run.
 
 ## Value semantics
 
@@ -46,6 +48,16 @@ library has no resource types yet.
 
 Prints `127.0.0.1:8080`. The guides use this file as the target for `wzi test` and for
 compiler queries because it is small and has one test block.
+
+## A deliberate typed hole
+
+<WizzyExample name="typed_hole" />
+
+Does not run. `???` is a typed hole, so `wzi check` reports
+``warning[hole]: `???` here is Int`` and still succeeds. CI compares the stored JSON form
+of that diagnostic byte for byte, so the output quoted in
+[Diagnostics](../../reference/diagnostics/) and in the
+[tour](../tour/#ask-the-compiler-what-goes-here) is the one the compiler prints.
 
 ## The larger corpus
 
