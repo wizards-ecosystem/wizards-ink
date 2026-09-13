@@ -1,5 +1,7 @@
 #[path = "../tests/support/stack_acceptance.rs"]
 mod acceptance;
+#[path = "../src/compiler/admission.rs"]
+mod compiler;
 #[path = "../src/lsp.rs"]
 mod lsp;
 #[path = "../src/mcp.rs"]

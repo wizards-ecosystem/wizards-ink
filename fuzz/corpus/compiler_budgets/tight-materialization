@@ -1,0 +1,46 @@
+// Option: absence is a value, never a null.
+
+struct User {
+    name: String
+    nickname: String?
+}
+
+fn display_name(u: User) -> String {
+    match u.nickname {
+        Some(nick) => nick
+        None => u.name
+    }
+}
+
+fn find_user(users: List<User>, name: String) -> User? {
+    for u in users {
+        if u.name == name {
+            return Some(u)
+        }
+    }
+    None
+}
+
+fn main() uses io {
+    let users = [
+        User(name: "Augusta Ada King", nickname: Some("Ada")),
+        User(name: "Alan Turing", nickname: None),
+    ]
+
+    for u in users {
+        print(display_name(u))
+    }
+
+    match find_user(users, "Alan Turing") {
+        Some(u) => print("found: {u.name}")
+        None => print("no such user")
+    }
+
+    // ?. chains through Option (UFCS included); ?? supplies the fallback
+    let missing = find_user(users, "Nobody")
+    assert missing.is_none()
+    print(missing?.display_name() ?? "<absent>")
+
+    let nick_length = find_user(users, "Alan Turing")?.nickname?.chars()?.len()
+    print("nickname length: {nick_length ?? 0}")
+}

@@ -6,6 +6,7 @@ use super::formula::{Key, Ordered};
 use super::policy::Policy;
 use super::solver::Table;
 use super::{Trait, TraitSet};
+use crate::check::types::materialize::Producer;
 
 enum Node<'a> {
     Borrowed(&'a Ty),
@@ -30,6 +31,8 @@ struct NominalKey {
 }
 
 impl Key for NominalKey {
+    const RETIREMENT_WORK: usize = 3;
+
     fn compare<M: Materializer>(
         &self,
         other: &Self,
@@ -56,10 +59,11 @@ pub(super) fn find<M: Policy>(
     if table.holds(ty, bounds, meter)? {
         return Ok(None);
     }
-    let mut seen = Ordered::new();
     meter.work(1)?;
-    meter.nodes(1)?;
-    let mut node = Node::Borrowed(ty);
+    meter.nodes(2)?;
+    meter.prepay_retirement(3)?;
+    let mut seen = Ordered::new();
+    let mut node = Node::borrowed(ty, meter)?;
     loop {
         meter.work(1)?;
         let key = match node.ty() {
@@ -79,7 +83,9 @@ pub(super) fn find<M: Policy>(
             seen.prepare_drop(meter)?;
             return Ok(Some(node.into_ty(meter)?));
         }
-        match node.descend(world, table, bounds, meter)? {
+        let next = node.descend(world, table, bounds, meter)?;
+        meter.work(1)?;
+        match next {
             Next::Child(next) => node = next,
             Next::Leaf(ty) => {
                 seen.prepare_drop(meter)?;
@@ -90,6 +96,16 @@ pub(super) fn find<M: Policy>(
 }
 
 impl<'a> Node<'a> {
+    fn borrowed<M: Producer>(ty: &'a Ty, meter: &M) -> Result<Self, M::Error> {
+        meter.prepay_retirement(1)?;
+        Ok(Self::Borrowed(ty))
+    }
+
+    fn owned<M: Producer>(ty: Ty, meter: &M) -> Result<Self, M::Error> {
+        meter.prepay_retirement(1)?;
+        Ok(Self::Owned(ty))
+    }
+
     fn ty(&self) -> &Ty {
         match self {
             Self::Borrowed(ty) => ty,
@@ -113,15 +129,17 @@ impl<'a> Node<'a> {
         meter: &M,
     ) -> Result<Next<'a>, M::Error> {
         let selected = select(self.ty(), world, table, bounds, meter)?;
+        meter.work(selected.retirement_work())?;
         match selected {
-            Selected::Leaf => Ok(Next::Leaf(self.into_ty(meter)?)),
+            Selected::Leaf => Next::leaf(self.into_ty(meter)?, meter),
             Selected::Materialized(next) => {
                 if let Self::Owned(ty) = &self {
                     meter.retire_ty(ty)?;
                 }
                 meter.work(3)?;
                 meter.nodes(1)?;
-                Ok(Next::Child(Self::Owned(next)))
+                meter.work(1)?;
+                Next::child(Self::owned(next, meter)?, meter)
             }
             Selected::Child(index) => {
                 if let Self::Owned(ty) = &self {
@@ -130,7 +148,7 @@ impl<'a> Node<'a> {
                 meter.work(3)?;
                 meter.nodes(1)?;
                 let next = match self {
-                    Self::Borrowed(ty) => Self::Borrowed(child(ty, index)),
+                    Self::Borrowed(ty) => Self::borrowed(child(ty, index), meter)?,
                     Self::Owned(mut ty) => {
                         let next = match &mut ty {
                             Ty::List(inner)
@@ -147,11 +165,48 @@ impl<'a> Node<'a> {
                             Ty::Tuple(parts) => parts.remove(index),
                             _ => unreachable!("a structural blame child"),
                         };
-                        Self::Owned(next)
+                        Self::owned(next, meter)?
                     }
                 };
-                Ok(Next::Child(next))
+                meter.work(1)?;
+                Next::child(next, meter)
             }
+        }
+    }
+}
+
+impl<'a> Next<'a> {
+    fn child<M: Producer>(node: Node<'a>, meter: &M) -> Result<Self, M::Error> {
+        meter.prepay_retirement(1)?;
+        Ok(Self::Child(node))
+    }
+
+    fn leaf<M: Producer>(ty: Ty, meter: &M) -> Result<Self, M::Error> {
+        meter.prepay_retirement(1)?;
+        Ok(Self::Leaf(ty))
+    }
+}
+
+impl Selected {
+    fn child<M: Producer>(index: usize, meter: &M) -> Result<Self, M::Error> {
+        meter.prepay_retirement(2)?;
+        Ok(Self::Child(index))
+    }
+
+    fn materialized<M: Producer>(ty: Ty, meter: &M) -> Result<Self, M::Error> {
+        meter.prepay_retirement(1)?;
+        Ok(Self::Materialized(ty))
+    }
+
+    fn leaf<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+        meter.prepay_retirement(1)?;
+        Ok(Self::Leaf)
+    }
+
+    fn retirement_work(&self) -> usize {
+        match self {
+            Self::Child(_) => 2,
+            Self::Materialized(_) | Self::Leaf => 1,
         }
     }
 }
@@ -234,7 +289,7 @@ fn select<M: Policy>(
                     meter.work(1)?;
                     let field = meter.instantiate_ty(field, args)?;
                     if fails(&field)? {
-                        return Ok(Selected::Materialized(field));
+                        return Selected::materialized(field, meter);
                     }
                     meter.retire_ty(&field)?;
                 }
@@ -251,7 +306,7 @@ fn select<M: Policy>(
                         meter.work(1)?;
                         let ty = meter.instantiate_ty(ty, args)?;
                         if fails(&ty)? {
-                            return Ok(Selected::Materialized(ty));
+                            return Selected::materialized(ty, meter);
                         }
                         meter.retire_ty(&ty)?;
                     }
@@ -261,7 +316,10 @@ fn select<M: Policy>(
         }
         _ => None,
     };
-    Ok(index.map_or(Selected::Leaf, Selected::Child))
+    match index {
+        Some(index) => Selected::child(index, meter),
+        None => Selected::leaf(meter),
+    }
 }
 
 #[cfg(test)]

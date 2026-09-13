@@ -43,6 +43,10 @@ fn main() -> ExitCode {
     };
     match wizrt::run(&bytes, &mut host) {
         Ok(_) => ExitCode::SUCCESS,
+        Err(wizrt::ExecutionError::Decode(wizrt::DecodeError::UnknownVersion)) => {
+            eprintln!("error: artifact version is unsupported");
+            ExitCode::FAILURE
+        }
         Err(error) => {
             eprintln!("error: {error}");
             ExitCode::FAILURE

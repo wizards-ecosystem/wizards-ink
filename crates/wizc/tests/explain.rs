@@ -25,6 +25,7 @@ fn compiler_sources() -> Vec<String> {
 fn every_explained_code_is_one_the_compiler_emits() {
     let sources = compiler_sources();
     let missing: Vec<&str> = wizc::explain::explained()
+        .unwrap()
         .into_iter()
         .filter(|code| {
             let quoted = format!("\"{code}\"");

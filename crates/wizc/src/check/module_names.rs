@@ -5,6 +5,8 @@ use crate::check::types::ModuleId;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, copy_text, reserve_map};
 
+use super::transaction::retire::{admit, prepare_transfer};
+
 pub(super) fn index(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
@@ -15,7 +17,7 @@ pub(super) fn index(
         return Err(budget.stop_error(CompilerError::Invalidated));
     }
     budget.nodes(1)?;
-    let mut names = HashMap::new();
+    let mut names = admit(budget, 1, HashMap::new)?;
     let mut capacity = 0;
     let mut stored_key_bytes = 0_u64;
     for ((name, _), id) in modules.iter().zip(ids) {
@@ -35,14 +37,18 @@ pub(super) fn index(
             .checked_add(key_bytes)
             .ok_or_else(|| budget.overflow_error())?;
         budget.nodes(1)?;
-        let key = copy_text(budget, name)?;
-        if u64::try_from(required).map_err(|_| budget.overflow_error())? > capacity {
-            budget.work(stored_key_bytes)?;
-        }
-        reserve_map(budget, &mut names, &mut capacity, required)?;
-        budget.lookup(key_bytes)?;
-        budget.work(1)?;
-        names.insert(key, *id);
+        let entry = prepare_transfer::<(String, ModuleId)>(budget)?.try_create(|| {
+            let key = copy_text(budget, name)?;
+            if u64::try_from(required).map_err(|_| budget.overflow_error())? > capacity {
+                budget.work(stored_key_bytes)?;
+            }
+            reserve_map(budget, &mut names, &mut capacity, required)?;
+            budget.lookup(key_bytes)?;
+            budget.work(1)?;
+            Ok((key, *id))
+        })?;
+        let (key, value) = entry.into_inner();
+        names.insert(key, value);
         stored_key_bytes = next_key_bytes;
     }
     budget.poll()?;

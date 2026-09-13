@@ -15,14 +15,15 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use crate::RootDatabase;
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use crate::db::SourceFile;
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::{NodeId, SyntaxTree};
-use crate::{RootDatabase, SourceFile};
 
 /// One function's clause, found by the name it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,12 +167,15 @@ fn analyze(
     db: &RootDatabase,
     source: &str,
 ) -> Result<(Arc<Lexed>, Arc<Parsed>), CompilerError> {
-    let file = SourceFile::new(
-        db,
-        request.control().copy_text("<merge>")?,
-        request.control().copy_text(source)?,
-    );
-    Ok((request.lex(db, file)?, request.parse(db, file)?))
+    db.with_database(|db| {
+        let file = SourceFile::new(
+            request,
+            db,
+            request.control().copy_text("<merge>")?,
+            request.control().copy_text(source)?,
+        )?;
+        Ok((request.lex(db, file)?, request.parse(db, file)?))
+    })
 }
 
 /// Every function's clause, in source order. A function with no clause still

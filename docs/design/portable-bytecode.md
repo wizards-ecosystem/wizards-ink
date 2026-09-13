@@ -9,12 +9,16 @@ runtime's limits.
 
 Decision: [ADR-0114](../decisions/0114-portable-bytecode-is-a-closed-runtime-contract.md).
 
-`wzi build` is the compiler boundary and `wizrun` is the detached host adapter:
+From the repository root, `wzi build` is the compiler boundary and `wizrun` is the
+detached host adapter:
 
 ```text
 wzi build src/main.wzi --output program.wzb
 wizrun program.wzb
 ```
+
+The first command creates `program.wzb`; the second exits with status zero and prints the
+program's console output.
 
 The output path must not exist. Publication uses a same-directory staged inode and an
 atomic no-clobber link, so a build never follows or truncates an existing link. A refused
@@ -170,3 +174,20 @@ law does not introduce a compiler dependency or a second artifact interpreter.
 implements the same two current console operations. The runtime never grants an operation
 because an artifact names an effect; the adapter supplies only authority the launcher has
 already chosen.
+
+The unpublished `wizrt-target-witness` crate is the minimal target-side seam check. It
+implements both console operations with `core` and fallible `alloc` strings. Its production
+dependency closure contains only `wizrt` and no compiler or host I/O; its host-side
+differential test uses `wizc` as a development dependency. From the repository root, build
+the production closure for the bare target with:
+
+```text
+cargo check -p wizrt -p wizrt-target-witness --target x86_64-unknown-none --locked
+```
+
+Success exits with status zero after checking both crates for that target.
+
+The compiler artifact differential runs one source-built fixture through both the ordinary
+host capture and this allocation-only adapter and requires identical output. The witness is
+not a Wizard's OS adapter or an ABI claim; the OS supplies its real callbacks after it pins
+this language-owned artifact and runtime contract.

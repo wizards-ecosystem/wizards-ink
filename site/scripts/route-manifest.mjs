@@ -145,6 +145,7 @@ const excludedExact = new Map([
   ["generated/problems/README.md", "generated benchmark instructions"],
   ["generated/tasks.md", "generated internal task ledger"],
   ["examples/site/README.md", "site fixture maintenance instructions"],
+  ["fuzz/README.md", "fuzz-runner contributor instructions"],
   [
     "examples/future/README.md",
     "sketch-directory rules for contributors, not reader documentation",

@@ -3,7 +3,95 @@ use std::collections::HashMap;
 use super::{Ty, Unifier, UnifierCheckpoint};
 use crate::check::transaction::retire::{Retirement, add};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, reserve_map};
+use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_map};
+
+struct Restored<'a> {
+    values: HashMap<u32, &'a Option<Ty>>,
+    capacity: u64,
+}
+
+impl<'a> Restored<'a> {
+    fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        budget.nodes(1)?;
+        Ok(RetirementPermit::new(budget, 1)?
+            .create(|| Self {
+                values: HashMap::new(),
+                capacity: 0,
+            })
+            .into_inner())
+    }
+
+    fn get(&self, var: &u32, budget: &dyn Budget) -> Result<Option<&'a Option<Ty>>, CompilerError> {
+        budget.lookup(4)?;
+        Ok(self.values.get(var).copied())
+    }
+
+    fn remember(
+        &mut self,
+        var: u32,
+        old: &'a Option<Ty>,
+        seen: bool,
+        budget: &dyn Budget,
+    ) -> Result<(), CompilerError> {
+        if seen {
+            budget.lookup(4)?;
+            budget.work(1)?;
+            budget.poll()?;
+            *self
+                .values
+                .get_mut(&var)
+                .expect("a previously restored binding") = old;
+            return Ok(());
+        }
+
+        budget.nodes(1)?;
+        let required = self
+            .values
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_map(budget, &mut self.values, &mut self.capacity, required)?;
+        let entry = RetirementPermit::new(budget, 3)?.create(|| (var, old));
+        budget.lookup(4)?;
+        budget.work(1)?;
+        budget.poll()?;
+        let (var, old) = entry.into_inner();
+        assert!(
+            self.values.insert(var, old).is_none(),
+            "a fresh restored binding"
+        );
+        Ok(())
+    }
+
+    fn finish<R>(
+        self,
+        budget: &dyn Budget,
+        result: Result<R, CompilerError>,
+    ) -> Result<R, CompilerError> {
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                let stopped = budget.poll();
+                drop(self);
+                stopped?;
+                return Err(error);
+            }
+        };
+        let retirement = (|| {
+            budget.poll()?;
+            budget.work(1)?;
+            let entries = u64::try_from(self.values.len())
+                .map_err(|_| budget.overflow_error())?
+                .checked_mul(3)
+                .ok_or_else(|| budget.overflow_error())?;
+            budget.work(entries)?;
+            budget.poll()
+        })();
+        drop(self);
+        retirement?;
+        Ok(result)
+    }
+}
 
 pub(super) fn work(
     unifier: &Unifier,
@@ -22,52 +110,43 @@ pub(super) fn work(
     // The selected dispatch consumes one checkpoint record.
     let mut future = 2;
     if rollback {
-        let mut restored = HashMap::<u32, &Option<Ty>>::new();
-        let mut capacity = 0;
-        for index in (checkpoint.trail..unifier.trail.len()).rev() {
-            budget.work(1)?;
-            let (var, old) = &unifier.trail[index];
-            budget.lookup(4)?;
-            let (current, seen) = match restored.get(var) {
-                Some(current) => (*current, true),
-                None => (
-                    unifier
-                        .bindings
-                        .get(*var as usize)
-                        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?,
-                    false,
-                ),
-            };
-            // Pop the trail record, assign its old value, and dispose the overwritten Option.
-            future = add(budget, future, 2)?;
-            future = add(budget, future, current.retirement_work_in(budget)?)?;
-            if !seen {
-                let required = restored
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| budget.overflow_error())?;
-                reserve_map(budget, &mut restored, &mut capacity, required)?;
-                budget.nodes(1)?;
+        let mut restored = Restored::new_in(budget)?;
+        let inspected = (|| {
+            for index in (checkpoint.trail..unifier.trail.len()).rev() {
+                budget.work(1)?;
+                let (var, old) = &unifier.trail[index];
+                let (current, seen) = match restored.get(var, budget)? {
+                    Some(current) => (current, true),
+                    None => (
+                        unifier
+                            .bindings
+                            .get(*var as usize)
+                            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?,
+                        false,
+                    ),
+                };
+                // Pop the trail record, assign its old value, and dispose the overwritten Option.
+                future = add(budget, future, 2)?;
+                future = add(budget, future, current.retirement_work_in(budget)?)?;
+                restored.remember(*var, old, seen, budget)?;
             }
-            budget.lookup(4)?;
-            budget.work(1)?;
-            restored.insert(*var, old);
-        }
-        for index in checkpoint.bindings..unifier.bindings.len() {
-            budget.work(1)?;
-            let var = u32::try_from(index).map_err(|_| budget.overflow_error())?;
-            budget.lookup(4)?;
-            let binding = match restored.get(&var) {
-                Some(binding) => *binding,
-                None => &unifier.bindings[index],
-            };
-            future = add(budget, future, binding.retirement_work_in(budget)?)?;
-        }
+            for index in checkpoint.bindings..unifier.bindings.len() {
+                budget.work(1)?;
+                let var = u32::try_from(index).map_err(|_| budget.overflow_error())?;
+                let binding = match restored.get(&var, budget)? {
+                    Some(binding) => binding,
+                    None => &unifier.bindings[index],
+                };
+                future = add(budget, future, binding.retirement_work_in(budget)?)?;
+            }
+            Ok(())
+        })();
+        restored.finish(budget, inspected)?;
     } else if checkpoint.depth == 1 {
         for index in 0..unifier.trail.len() {
             budget.work(1)?;
             let (_, binding) = &unifier.trail[index];
-            future = add(budget, future, 1)?;
+            future = add(budget, future, 2)?;
             future = add(budget, future, binding.retirement_work_in(budget)?)?;
         }
     }

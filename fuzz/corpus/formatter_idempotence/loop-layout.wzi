@@ -1,0 +1,11 @@
+fn f() {
+    for  item  in  items{ // iteration
+      use(item)
+    }
+    while  count<limit{ // pre-test
+      count+=1
+    }
+    loop{ // internal exit
+      break
+    }
+}

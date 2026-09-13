@@ -20,10 +20,10 @@ fn session() -> Session {
 
 fn answers(session: &Session) -> serde_json::Value {
     serde_json::json!({
-        "files": session.files(),
-        "diagnostics": session.diagnostics(),
-        "effects": session.effects(),
-        "holes": session.holes(),
+        "files": session.files().unwrap(),
+        "diagnostics": session.diagnostics().unwrap(),
+        "effects": session.effects().unwrap(),
+        "holes": session.holes().unwrap(),
     })
 }
 
@@ -35,7 +35,10 @@ fn assert_view_binding(view: ProgramView<'_>) {
         assert_eq!(checked.path, module.path);
         assert_eq!(checked.source, module.source);
         assert_eq!(checked.ast.0, std::ptr::from_ref(module.ast()) as usize);
-        assert!(Arc::ptr_eq(&checked.assembly, module.execution_identity()));
+        assert!(Arc::ptr_eq(
+            &checked.assembly.upgrade().expect("live module assembly"),
+            module.execution_identity()
+        ));
         assert_eq!(checked.is_prelude, module.is_prelude());
         assert_eq!(
             checked.has_syntax_errors,
@@ -59,7 +62,10 @@ fn assert_fresh(session: &Session) {
     for (checked, module) in binding.iter().zip(&session.modules) {
         assert_eq!(checked.source, module.source);
         assert_eq!(checked.ast.0, std::ptr::from_ref(module.ast()) as usize);
-        assert!(Arc::ptr_eq(&checked.assembly, module.execution_identity()));
+        assert!(Arc::ptr_eq(
+            &checked.assembly.upgrade().expect("live module assembly"),
+            module.execution_identity()
+        ));
     }
     assert_view_binding(session.view());
 }
@@ -116,9 +122,9 @@ fn dropping_a_prepared_edit_preserves_the_published_assembly() {
         prepared_counts,
         "the checked candidate can be reused"
     );
-    assert_eq!(session.revision("values.wzi"), Some(1));
+    assert_eq!(session.revision("values.wzi").unwrap(), Some(1));
     assert!(
-        !session.diagnostics().is_empty(),
+        !session.diagnostics().unwrap().is_empty(),
         "the changed return type is checked"
     );
     assert!(Arc::ptr_eq(
@@ -159,7 +165,7 @@ fn unchanged_and_unknown_preparations_do_not_create_inputs_or_query() {
 
 #[test]
 fn source_and_work_limits_refuse_edits_before_creating_spare_inputs() {
-    use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerUsage};
+    use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits};
 
     let mut session = session();
     let checked = Arc::clone(&session.checked);
@@ -183,13 +189,13 @@ fn source_and_work_limits_refuse_edits_before_creating_spare_inputs() {
             };
             assert_eq!(
                 session
-                    .prepare_edit_with_request(&request, "main.wzi", source.clone())
+                    .prepare_edit_with_request(&request, "main.wzi", &source)
                     .err()
                     .expect("edit preparation is bounded"),
                 expected
             );
             assert_eq!(request.try_publish(), Err(expected));
-            assert_eq!(session.source("main.wzi"), Some(MAIN));
+            assert_eq!(session.source("main.wzi").unwrap(), Some(MAIN));
             assert_eq!(session.query_counts(), counts);
             assert_eq!(session.revisions, revisions);
             assert!(Arc::ptr_eq(&session.checked, &checked));
@@ -201,7 +207,6 @@ fn source_and_work_limits_refuse_edits_before_creating_spare_inputs() {
     let request = CompilerRequest::new(
         CompilerLimits {
             source_bytes: 0,
-            work: 0,
             ..CompilerLimits::V1
         }
         .validate()
@@ -209,26 +214,84 @@ fn source_and_work_limits_refuse_edits_before_creating_spare_inputs() {
     );
     assert!(
         session
-            .prepare_edit_with_request(&request, "absent.wzi", MAIN.to_string())
+            .prepare_edit_with_request(&request, "absent.wzi", MAIN)
             .unwrap()
             .is_none()
     );
-    assert_eq!(request.control().usage(), CompilerUsage::default());
+    assert_eq!(request.control().usage().operation_source_bytes, 0);
+    assert!(request.control().usage().work > 0);
     request.try_publish().unwrap();
+
+    let request = CompilerRequest::new(
+        CompilerLimits {
+            work: 0,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let error = session
+        .prepare_edit_with_request(&request, "absent.wzi", MAIN)
+        .err()
+        .expect("even a missing-file lookup is bounded");
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(request.poll(), Err(error.clone()));
+    assert_eq!(request.try_publish(), Err(error));
 }
 
 #[test]
 fn no_op_aliases_share_source_admission_and_pay_for_each_exact_comparison() {
-    use crate::compiler_control::{CompilerLimits, CompilerUsage};
+    use crate::compiler_control::CompilerLimits;
+
+    fn prepare_twice(
+        session: &mut Session,
+        request: &CompilerRequest,
+    ) -> Result<(), CompilerError> {
+        drop(
+            session
+                .prepare_edit_with_request(request, "main.wzi", MAIN)?
+                .expect("known source"),
+        );
+        drop(
+            session
+                .prepare_edit_with_request(request, "main", MAIN)?
+                .expect("known module alias"),
+        );
+        Ok(())
+    }
 
     let bytes = MAIN.len() as u64;
-    let comparison = 1 + 2 * bytes;
-    let path_scan = if cfg!(windows) { 8 } else { 0 };
-    let first_admission = 97 + bytes + path_scan;
-    let repeated_admission = 56 + comparison + path_scan;
-    let first_storage = 420 + bytes;
-    let exact = first_admission + repeated_admission + 2 * comparison;
-    for work in [exact - 1, exact] {
+    let measured = CompilerRequest::new(
+        CompilerLimits {
+            source_bytes: bytes,
+            operation_source_bytes: bytes,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let mut measured_session = session();
+    drop(
+        measured_session
+            .prepare_edit_with_request(&measured, "main.wzi", MAIN)
+            .unwrap()
+            .expect("known source"),
+    );
+    let first = measured.usage();
+    drop(
+        measured_session
+            .prepare_edit_with_request(&measured, "main", MAIN)
+            .unwrap()
+            .expect("known module alias"),
+    );
+    let total = measured.usage();
+    assert_eq!(first.operation_source_bytes, bytes);
+    assert_eq!(total.operation_source_bytes, bytes);
+    assert!(total.work > first.work);
+    assert!(total.storage > first.storage);
+    measured.try_publish().unwrap();
+
+    for work in [total.work - 1, total.work] {
         let mut session = session();
         let checked = Arc::clone(&session.checked);
         let counts = session.query_counts();
@@ -244,35 +307,15 @@ fn no_op_aliases_share_source_admission_and_pay_for_each_exact_comparison() {
             .validate()
             .unwrap(),
         );
-        let prepared = session
-            .prepare_edit_with_request(&request, "main.wzi", MAIN.to_string())
-            .unwrap()
-            .expect("known source");
-        assert!(matches!(&prepared.change, Change::Unchanged));
-        drop(prepared);
-        assert_eq!(
-            request.control().usage(),
-            CompilerUsage {
-                operation_source_bytes: bytes,
-                work: first_admission + comparison,
-                storage: first_storage,
-                ..CompilerUsage::default()
-            }
-        );
-        let prepared = session.prepare_edit_with_request(&request, "main", MAIN.to_string());
-        if work == exact {
-            let prepared = prepared.unwrap().expect("known module alias");
-            assert!(matches!(&prepared.change, Change::Unchanged));
-            assert_eq!(request.control().usage().work, exact);
-            assert_eq!(request.control().usage().storage, first_storage + 90);
-            assert_eq!(request.control().usage().operation_source_bytes, bytes);
+        let prepared = prepare_twice(&mut session, &request);
+        if work == total.work {
+            prepared.unwrap();
+            assert_eq!(request.usage(), total);
             request.try_publish().unwrap();
-            prepared.commit();
         } else {
-            let error = prepared
-                .err()
-                .expect("the last byte pair exceeds the budget");
+            let error = prepared.expect_err("the final alias comparison exceeds the budget");
             assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+            assert_eq!(request.poll(), Err(error.clone()));
             assert_eq!(request.try_publish(), Err(error));
         }
         assert_eq!(session.query_counts(), counts);
@@ -352,7 +395,7 @@ fn later_candidates_use_only_current_modules_and_reuse_two_input_slots() {
                 if !module_ids[index].contains(&module) {
                     module_ids[index].push(module);
                 }
-                let source = module.source(&prepared.session.db);
+                let source = prepared.session.db.with_database(|db| module.source(db));
                 if !source_ids[index].contains(&source) {
                     source_ids[index].push(source);
                 }
@@ -376,15 +419,14 @@ fn later_candidates_use_only_current_modules_and_reuse_two_input_slots() {
             assert_eq!(session.modules[index].source, expected[index]);
             assert_eq!(session.revisions[index], revisions[index]);
         }
-        let files = session.program.active.files(&session.db);
-        assert!(
-            files
+        assert!(session.db.with_database(|db| {
+            session.program.active.files(db)
                 == &session
                     .module_files
                     .iter()
                     .map(|slots| slots.active)
                     .collect::<Vec<_>>()
-        );
+        }));
         assert_fresh(&session);
     }
     assert_eq!(programs.len(), 2);
@@ -397,7 +439,10 @@ fn later_candidates_use_only_current_modules_and_reuse_two_input_slots() {
         vec![2, 2, 1]
     );
     assert!(session.edit("main.wzi", MAIN.to_string()).unwrap());
-    assert_eq!(session.revision("main.wzi"), Some(revisions[0] + 1));
+    assert_eq!(
+        session.revision("main.wzi").unwrap(),
+        Some(revisions[0] + 1)
+    );
     assert_fresh(&session);
 }
 
@@ -428,9 +473,9 @@ fn a_prepared_graph_refresh_publishes_revision_mapping_only_on_commit() {
     assert_eq!(session.revisions, revisions);
     assert!(Arc::ptr_eq(&checked, &session.checked));
     session.prepare_refresh(next()).unwrap().commit();
-    assert_eq!(session.revision("values.wzi"), Some(1));
-    assert_eq!(session.revision("main.wzi"), Some(1));
-    assert_eq!(session.revision("extra.wzi"), Some(0));
+    assert_eq!(session.revision("values.wzi").unwrap(), Some(1));
+    assert_eq!(session.revision("main.wzi").unwrap(), Some(1));
+    assert_eq!(session.revision("extra.wzi").unwrap(), Some(0));
     assert_eq!(session.entry, 1);
     assert_fresh(&session);
 }
@@ -449,7 +494,7 @@ fn stopped_requests_refuse_even_unchanged_preparations() {
             request.cancel_handle().cancel();
             CompilerError::Cancelled
         };
-        let result = session.prepare_edit_with_request(&request, "main.wzi", MAIN.to_string());
+        let result = session.prepare_edit_with_request(&request, "main.wzi", MAIN);
         assert_eq!(result.err().expect("stopped request"), expected);
     }
     assert_eq!(answers(&session), before);
@@ -471,11 +516,11 @@ fn a_shared_request_stops_before_batch_publication_and_a_fresh_request_can_commi
     let second_before = answers(&second);
     let request = CompilerRequest::new(CompilerProfile::default());
     let prepared = first
-        .prepare_edit_with_request(&request, "values.wzi", CHANGED.to_string())
+        .prepare_edit_with_request(&request, "values.wzi", CHANGED)
         .unwrap()
         .expect("known module");
     request.cancel_handle().cancel();
-    let result = second.prepare_edit_with_request(&request, "values.wzi", CHANGED.to_string());
+    let result = second.prepare_edit_with_request(&request, "values.wzi", CHANGED);
     assert_eq!(
         result.err().expect("cancelled preparation"),
         CompilerError::Cancelled
@@ -487,11 +532,11 @@ fn a_shared_request_stops_before_batch_publication_and_a_fresh_request_can_commi
 
     let request = CompilerRequest::new(CompilerProfile::default());
     let first_edit = first
-        .prepare_edit_with_request(&request, "values.wzi", CHANGED.to_string())
+        .prepare_edit_with_request(&request, "values.wzi", CHANGED)
         .unwrap()
         .expect("known module");
     let second_edit = second
-        .prepare_edit_with_request(&request, "values.wzi", CHANGED.to_string())
+        .prepare_edit_with_request(&request, "values.wzi", CHANGED)
         .unwrap()
         .expect("known module");
     let first_counts = first_edit.session.query_counts();
@@ -501,8 +546,8 @@ fn a_shared_request_stops_before_batch_publication_and_a_fresh_request_can_commi
     second_edit.commit();
     assert_eq!(first.query_counts(), first_counts);
     assert_eq!(second.query_counts(), second_counts);
-    assert_eq!(first.revision("values.wzi"), Some(1));
-    assert_eq!(second.revision("values.wzi"), Some(1));
+    assert_eq!(first.revision("values.wzi").unwrap(), Some(1));
+    assert_eq!(second.revision("values.wzi").unwrap(), Some(1));
     assert_fresh(&first);
     assert_fresh(&second);
 }
@@ -527,20 +572,20 @@ fn reversed_shared_edits_keep_both_warm_check_payloads_coherent() {
     let second_counts = second.query_counts();
     let request = CompilerRequest::new(CompilerProfile::default());
     let second_edit = second
-        .prepare_edit_with_request(&request, "values.wzi", CHANGED.to_string())
+        .prepare_edit_with_request(&request, "values.wzi", CHANGED)
         .unwrap()
         .expect("second warm candidate");
     let first_edit = first
-        .prepare_edit_with_request(&request, "values.wzi", CHANGED.to_string())
+        .prepare_edit_with_request(&request, "values.wzi", CHANGED)
         .unwrap()
         .expect("first warm candidate");
     assert_eq!(first_edit.session.query_counts(), first_counts);
     assert_eq!(second_edit.session.query_counts(), second_counts);
     for prepared in [&first_edit, &second_edit] {
         assert_view_binding(prepared.view());
-        assert_eq!(prepared.view().source("values.wzi"), Some(CHANGED));
-        assert_eq!(prepared.session.source("values.wzi"), Some(VALUES));
-        assert_eq!(prepared.session.revision("values.wzi"), Some(0));
+        assert_eq!(prepared.view().source("values.wzi").unwrap(), Some(CHANGED));
+        assert_eq!(prepared.session.source("values.wzi").unwrap(), Some(VALUES));
+        assert_eq!(prepared.session.revision("values.wzi").unwrap(), Some(0));
     }
     request.try_publish().unwrap();
     second_edit.commit();
@@ -549,9 +594,9 @@ fn reversed_shared_edits_keep_both_warm_check_payloads_coherent() {
     assert_eq!(second.query_counts(), second_counts);
     for session in [&first, &second] {
         assert_view_binding(session.view());
-        assert_eq!(session.source("values.wzi"), Some(CHANGED));
-        assert_eq!(session.revision("main.wzi"), Some(0));
-        assert_eq!(session.revision("values.wzi"), Some(1));
+        assert_eq!(session.source("values.wzi").unwrap(), Some(CHANGED));
+        assert_eq!(session.revision("main.wzi").unwrap(), Some(0));
+        assert_eq!(session.revision("values.wzi").unwrap(), Some(1));
         assert_fresh(session);
     }
 }
@@ -601,8 +646,9 @@ fn refresh_admits_foreign_cached_work_before_publishing_its_original_assembly() 
 
     let request = CompilerRequest::new(CompilerProfile::default());
     let foreign = replacement();
-    let foreign_pair = request
-        .checked_program_in(&foreign.db, foreign.program.active, &foreign.role)
+    let foreign_pair = foreign
+        .db
+        .with_database(|db| request.checked_program_in(db, foreign.program.active, &foreign.role))
         .unwrap();
     assert!(Arc::ptr_eq(&foreign_pair.checked, &foreign.checked));
     let next = replacement();
@@ -623,7 +669,7 @@ fn refresh_admits_foreign_cached_work_before_publishing_its_original_assembly() 
     prepared.commit();
     assert!(Arc::ptr_eq(&current.checked, &next_checked));
     assert_eq!(current.query_counts(), prepared_counts);
-    assert_eq!(current.revision("values.wzi"), Some(1));
+    assert_eq!(current.revision("values.wzi").unwrap(), Some(1));
     for (before, after) in next_modules.iter().zip(&current.modules) {
         assert!(Arc::ptr_eq(
             before.execution_identity(),
@@ -632,4 +678,253 @@ fn refresh_admits_foreign_cached_work_before_publishing_its_original_assembly() 
         assert!(Arc::ptr_eq(&before.lowered, &after.lowered));
     }
     assert_fresh(&current);
+}
+
+#[test]
+fn whole_session_retirement_has_an_exact_sticky_request_boundary() {
+    use crate::compiler_control::CompilerLimits;
+
+    for (warm, retirement) in [(false, 52), (true, 54)] {
+        for work in [2 * retirement - 1, 2 * retirement] {
+            let mut session = session();
+            if warm {
+                drop(
+                    session
+                        .prepare_edit("values.wzi", CHANGED.to_string())
+                        .unwrap()
+                        .expect("known module"),
+                );
+            }
+            let request = CompilerRequest::new(
+                CompilerLimits {
+                    work,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            let measured = session
+                .retirement_work_with_request(&request)
+                .expect("the structural walk fits");
+            assert_eq!(measured, retirement);
+            let result = request.work(measured);
+            if work == 2 * retirement {
+                result.unwrap();
+                assert_eq!(request.usage().work, work);
+                request.try_publish().unwrap();
+            } else {
+                let error = result.expect_err("one unit cannot retire the whole session");
+                assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+                assert_eq!(request.usage().work, retirement);
+                assert_eq!(request.poll(), Err(error.clone()));
+                assert_eq!(request.try_publish(), Err(error));
+            }
+        }
+    }
+}
+
+#[test]
+fn edit_publication_retirement_refuses_one_under_without_publishing() {
+    use crate::compiler_control::CompilerLimits;
+
+    fn warmed() -> Session {
+        let mut session = session();
+        drop(
+            session
+                .prepare_edit("values.wzi", CHANGED.to_string())
+                .unwrap()
+                .expect("known module"),
+        );
+        session
+    }
+
+    let mut measured_session = warmed();
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    drop(
+        measured_session
+            .prepare_edit_with_request(&measured, "values.wzi", CHANGED)
+            .unwrap()
+            .expect("warm candidate"),
+    );
+    let exact = measured.usage().work;
+    measured.try_publish().unwrap();
+
+    for work in [exact - 1, exact] {
+        let mut session = warmed();
+        let before = answers(&session);
+        let checked = Arc::clone(&session.checked);
+        let revisions = session.revisions.clone();
+        let counts = session.query_counts();
+        let active = session.module_files[1].active;
+        let program = session.program.active;
+        let request = CompilerRequest::new(
+            CompilerLimits {
+                work,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let result = session.prepare_edit_with_request(&request, "values.wzi", CHANGED);
+        if work == exact {
+            let prepared = result.unwrap().expect("exact retirement reserve");
+            assert_eq!(request.usage().work, exact);
+            request.try_publish().unwrap();
+            prepared.commit();
+            assert_eq!(session.source("values.wzi").unwrap(), Some(CHANGED));
+            assert_eq!(session.revision("values.wzi").unwrap(), Some(1));
+            assert_fresh(&session);
+        } else {
+            let error = result
+                .err()
+                .expect("the final publication reserve is indivisible");
+            assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+            assert!(request.usage().work < work);
+            assert_eq!(request.poll(), Err(error.clone()));
+            assert_eq!(request.try_publish(), Err(error));
+            assert_eq!(answers(&session), before);
+            assert!(Arc::ptr_eq(&session.checked, &checked));
+            assert_eq!(session.revisions, revisions);
+            assert_eq!(session.query_counts(), counts);
+            assert!(session.module_files[1].active == active);
+            assert!(session.program.active == program);
+        }
+    }
+}
+
+#[test]
+fn refresh_retirement_refuses_one_under_without_replacing_the_session() {
+    use crate::compiler_control::CompilerLimits;
+
+    fn replacement() -> Session {
+        Session::from_modules(
+            vec![
+                analyze_source("values", "values.wzi", CHANGED.to_string()),
+                analyze_source("main", "main.wzi", MAIN.to_string()),
+                analyze_source(
+                    "extra",
+                    "extra.wzi",
+                    "pub fn extra() -> Int { 1 }\n".to_string(),
+                ),
+            ],
+            1,
+        )
+        .unwrap()
+    }
+
+    let mut measured_session = session();
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    drop(
+        measured_session
+            .prepare_refresh_with_request(&measured, replacement())
+            .unwrap(),
+    );
+    let exact = measured.usage().work;
+    measured.try_publish().unwrap();
+
+    for work in [exact - 1, exact] {
+        let mut session = session();
+        let before = answers(&session);
+        let checked = Arc::clone(&session.checked);
+        let revisions = session.revisions.clone();
+        let counts = session.query_counts();
+        let request = CompilerRequest::new(
+            CompilerLimits {
+                work,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let result = session.prepare_refresh_with_request(&request, replacement());
+        if work == exact {
+            let prepared = result.unwrap();
+            assert_eq!(request.usage().work, exact);
+            request.try_publish().unwrap();
+            prepared.commit();
+            assert_eq!(session.revision("values.wzi").unwrap(), Some(1));
+            assert_eq!(session.revision("main.wzi").unwrap(), Some(0));
+            assert_eq!(session.revision("extra.wzi").unwrap(), Some(0));
+            assert_fresh(&session);
+        } else {
+            let error = result
+                .err()
+                .expect("the final refresh reserve is indivisible");
+            assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+            assert!(request.usage().work < work);
+            assert_eq!(request.poll(), Err(error.clone()));
+            assert_eq!(request.try_publish(), Err(error));
+            assert_eq!(answers(&session), before);
+            assert!(Arc::ptr_eq(&session.checked, &checked));
+            assert_eq!(session.revisions, revisions);
+            assert_eq!(session.query_counts(), counts);
+        }
+    }
+}
+
+#[test]
+fn revision_overflow_is_sticky_and_never_publishes_the_candidate() {
+    let mut edited_session = session();
+    edited_session.revisions[1] = u64::MAX;
+    let before = answers(&edited_session);
+    let checked = Arc::clone(&edited_session.checked);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let error = edited_session
+        .prepare_edit_with_request(&request, "values.wzi", CHANGED)
+        .err()
+        .expect("the revision cannot saturate");
+    assert_eq!(error, CompilerError::Invalidated);
+    assert_eq!(request.poll(), Err(error.clone()));
+    assert_eq!(request.try_publish(), Err(error));
+    assert_eq!(answers(&edited_session), before);
+    assert!(Arc::ptr_eq(&edited_session.checked, &checked));
+    assert_eq!(
+        edited_session.revision("values.wzi").unwrap(),
+        Some(u64::MAX)
+    );
+
+    let mut current = session();
+    current.revisions[1] = u64::MAX;
+    let before = answers(&current);
+    let checked = Arc::clone(&current.checked);
+    let mut next = session();
+    next.edit("values.wzi", CHANGED.to_string()).unwrap();
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let error = current
+        .prepare_refresh_with_request(&request, next)
+        .err()
+        .expect("the refreshed revision cannot wrap");
+    assert_eq!(error, CompilerError::Invalidated);
+    assert_eq!(request.poll(), Err(error.clone()));
+    assert_eq!(request.try_publish(), Err(error));
+    assert_eq!(answers(&current), before);
+    assert!(Arc::ptr_eq(&current.checked, &checked));
+    assert_eq!(current.revision("values.wzi").unwrap(), Some(u64::MAX));
+}
+
+#[test]
+fn panic_after_preparation_drops_the_candidate_without_publishing_it() {
+    let mut session = session();
+    let before = answers(&session);
+    let checked = Arc::clone(&session.checked);
+    let revisions = session.revisions.clone();
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _prepared = session
+            .prepare_edit("values.wzi", CHANGED.to_string())
+            .unwrap()
+            .expect("known module");
+        panic!("abandon prepared edit");
+    }));
+    assert!(panic.is_err());
+    assert_eq!(answers(&session), before);
+    assert!(Arc::ptr_eq(&session.checked, &checked));
+    assert_eq!(session.revisions, revisions);
+
+    session
+        .prepare_edit("values.wzi", CHANGED.to_string())
+        .unwrap()
+        .expect("the candidate remains reusable")
+        .commit();
+    assert_eq!(session.revision("values.wzi").unwrap(), Some(1));
+    assert_fresh(&session);
 }

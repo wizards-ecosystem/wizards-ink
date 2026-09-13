@@ -1,5 +1,9 @@
 use super::*;
 use crate::check::types::{EnumId, StructId};
+use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 struct Entry {
     name: String,
@@ -36,6 +40,486 @@ fn rank(
         });
     }
     fits.finish()
+}
+
+fn control(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum AdmissionStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: Option<(usize, AdmissionStop)>,
+    admissions: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+    polls: Cell<usize>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl AdmissionBudget {
+    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            admissions: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+            polls: Cell::new(0),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn assert_unit_admissions(&self, expected: usize) {
+        let admitted = self.admitted.borrow();
+        assert_eq!(admitted.len(), expected);
+        assert!(admitted.iter().all(|work| *work == 1));
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.polls.set(self.polls.get() + 1);
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admitted.borrow_mut().push(work);
+        let admission = self.admissions.get() + 1;
+        self.admissions.set(admission);
+        let Some((target, stop)) = self.target else {
+            return Ok(());
+        };
+        if admission != target {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match stop {
+            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => {
+                assert!(self.control.cancel_handle().cancel());
+                Ok(())
+            }
+            AdmissionStop::Panic => panic!("retirement admission {target}"),
+        }
+    }
+}
+
+#[test]
+fn hole_fit_shells_have_exact_construction_and_empty_finish_boundaries() {
+    let expected = Ty::Int;
+    let allowed = Vec::new();
+    let budget = AdmissionBudget::new(None);
+    let fits = HoleFits::new_in(&budget, &expected, &allowed, None).unwrap();
+    assert_eq!(&*budget.admitted.borrow(), &[1, 1, 1]);
+    assert_eq!(budget.polls.get(), 3);
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 3,
+            ..CompilerUsage::default()
+        }
+    );
+    let choices = fits.finish_in(&budget).unwrap();
+    assert!(choices.is_empty());
+    assert_eq!(&*budget.admitted.borrow(), &[1, 1, 1, 1]);
+    assert_eq!(budget.polls.get(), 7);
+    retire_choice_collection(&budget, choices).unwrap();
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 8,
+            ..CompilerUsage::default()
+        }
+    );
+    assert_eq!(budget.polls.get(), 8);
+
+    let construction_short = control(2, 0);
+    assert!(matches!(
+        HoleFits::new_in(&construction_short, &expected, &allowed, None),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(
+        construction_short.usage(),
+        CompilerUsage {
+            work: 2,
+            ..CompilerUsage::default()
+        }
+    );
+
+    let finish_short = control(6, 0);
+    let fits = HoleFits::new_in(&finish_short, &expected, &allowed, None).unwrap();
+    assert!(matches!(
+        fits.finish_in(&finish_short),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(
+        finish_short.usage(),
+        CompilerUsage {
+            work: 6,
+            ..CompilerUsage::default()
+        }
+    );
+}
+
+#[test]
+fn every_hole_fit_shell_admission_preserves_abnormal_stops() {
+    let expected = Ty::Int;
+    let allowed = Vec::new();
+    for target in 1..=4 {
+        for stop in [
+            AdmissionStop::Error,
+            AdmissionStop::Cancel,
+            AdmissionStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            let run = || {
+                let fits = HoleFits::new_in(&budget, &expected, &allowed, None)?;
+                fits.finish_in(&budget)
+            };
+            match stop {
+                AdmissionStop::Error => {
+                    assert!(matches!(run(), Err(CompilerError::Invalidated)))
+                }
+                AdmissionStop::Cancel => {
+                    assert!(matches!(run(), Err(CompilerError::Cancelled)))
+                }
+                AdmissionStop::Panic => {
+                    assert!(catch_unwind(AssertUnwindSafe(run)).is_err())
+                }
+            }
+            assert_eq!(budget.admissions.get(), target);
+            budget.assert_unit_admissions(target);
+            let expected_usage = CompilerUsage {
+                work: target as u64,
+                ..CompilerUsage::default()
+            };
+            assert_eq!(budget.usage_at_stop.get(), Some(expected_usage));
+            assert_eq!(budget.control.usage(), expected_usage);
+            assert_eq!(
+                budget.polls.get(),
+                match stop {
+                    AdmissionStop::Cancel => target,
+                    AdmissionStop::Error | AdmissionStop::Panic => target - 1,
+                }
+            );
+            match stop {
+                AdmissionStop::Error => {
+                    assert_eq!(
+                        budget.control.stop_reason(),
+                        Some(CompilerError::Invalidated)
+                    )
+                }
+                AdmissionStop::Cancel => {
+                    assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled))
+                }
+                AdmissionStop::Panic => assert_eq!(budget.control.stop_reason(), None),
+            }
+            assert_eq!(budget.control.usage(), expected_usage);
+        }
+    }
+}
+
+#[test]
+fn typed_choice_and_collection_carriers_have_exact_transfer_boundaries() {
+    let budget = AdmissionBudget::new(None);
+    let meter = Controlled(&budget);
+    let mut choices = ExactChoices::new_for(&meter).unwrap();
+    let choice = PrepaidChoice::exact(&meter, 7, "x").unwrap();
+    choices.push(&meter, choice).unwrap();
+    assert_eq!(choices.values.len(), 1);
+    assert_eq!(choices.values[0].0.text, "x");
+    assert_eq!(&*budget.admitted.borrow(), &[1, 1, 1]);
+    assert_eq!(budget.polls.get(), 5);
+    let exact = CompilerUsage {
+        work: 5,
+        storage: 100,
+        ..CompilerUsage::default()
+    };
+    assert_eq!(budget.control.usage(), exact);
+    drop(choices);
+    assert_eq!(budget.control.usage(), exact);
+
+    let budget = AdmissionBudget::new(None);
+    let meter = Controlled(&budget);
+    let mut choices = ReturnedChoices::new_for(&meter).unwrap();
+    let choice = PrepaidChoice::exact(&meter, 7, "x").unwrap();
+    choices.push(&meter, choice).unwrap();
+    assert_eq!(choices.values.len(), 1);
+    assert_eq!(choices.values[0].text, "x");
+    assert_eq!(&*budget.admitted.borrow(), &[1, 1, 1]);
+    assert_eq!(budget.polls.get(), 6);
+    assert_eq!(budget.control.usage(), exact);
+    drop(choices);
+    assert_eq!(budget.control.usage(), exact);
+
+    let short = control(5, 99);
+    let meter = Controlled(&short);
+    let mut choices = ReturnedChoices::new_for(&meter).unwrap();
+    let choice = PrepaidChoice::exact(&meter, 7, "x").unwrap();
+    assert!(matches!(
+        choices.push(&meter, choice),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert!(choices.values.is_empty());
+    assert_eq!(
+        short.usage(),
+        CompilerUsage {
+            work: 5,
+            storage: 68,
+            ..CompilerUsage::default()
+        }
+    );
+}
+
+#[test]
+fn choice_owner_admissions_stop_before_choice_construction() {
+    for stop in [
+        AdmissionStop::Error,
+        AdmissionStop::Cancel,
+        AdmissionStop::Panic,
+    ] {
+        let budget = AdmissionBudget::new(Some((1, stop)));
+        let run = || PrepaidChoice::exact(&Controlled(&budget), 7, "x");
+        match stop {
+            AdmissionStop::Error => {
+                assert!(matches!(run(), Err(CompilerError::Invalidated)))
+            }
+            AdmissionStop::Cancel => {
+                assert!(matches!(run(), Err(CompilerError::Cancelled)))
+            }
+            AdmissionStop::Panic => {
+                assert!(catch_unwind(AssertUnwindSafe(run)).is_err())
+            }
+        }
+        assert_eq!(budget.admissions.get(), 1);
+        budget.assert_unit_admissions(1);
+        assert_eq!(
+            budget.polls.get(),
+            1 + usize::from(matches!(stop, AdmissionStop::Cancel))
+        );
+        let expected = CompilerUsage {
+            work: 3,
+            storage: 68,
+            ..CompilerUsage::default()
+        };
+        assert_eq!(budget.usage_at_stop.get(), Some(expected));
+        assert_eq!(budget.control.usage(), expected);
+    }
+
+    for (work, storage, expected) in [
+        (
+            2,
+            68,
+            CompilerUsage {
+                work: 2,
+                storage: 68,
+                ..CompilerUsage::default()
+            },
+        ),
+        (
+            3,
+            67,
+            CompilerUsage {
+                work: 2,
+                storage: 4,
+                ..CompilerUsage::default()
+            },
+        ),
+    ] {
+        let budget = control(work, storage);
+        assert!(matches!(
+            PrepaidChoice::exact(&Controlled(&budget), 7, "x"),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+        assert_eq!(budget.usage(), expected);
+    }
+}
+
+#[test]
+fn empty_choice_text_owns_no_text_retirement_work() {
+    let budget = AdmissionBudget::new(None);
+    let meter = Controlled(&budget);
+    let choice = PrepaidChoice::exact(&meter, 7, "").unwrap();
+
+    assert_eq!(choice.text(), "");
+    assert_eq!(&*budget.admitted.borrow(), &[1]);
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 1,
+            storage: 64,
+            ..CompilerUsage::default()
+        }
+    );
+    choice.retire(&meter).unwrap();
+    assert_eq!(budget.control.usage().work, 2);
+}
+
+#[test]
+fn shape_frames_admit_before_insertion_and_retire_at_exact_boundaries() {
+    let candidate = Ty::Int;
+    let expected = Ty::Int;
+    let budget = AdmissionBudget::new(None);
+    let meter = Controlled(&budget);
+    let mut frames = ShapeFrames::new_for(&meter).unwrap();
+    frames.push(&meter, &candidate, &expected).unwrap();
+    assert_eq!(frames.values.len(), 1);
+    assert_eq!(&*budget.admitted.borrow(), &[1, 1, 1]);
+    assert_eq!(budget.polls.get(), 4);
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 3,
+            storage: 96,
+            ..CompilerUsage::default()
+        }
+    );
+    assert!(frames.pop(&meter).unwrap().is_some());
+    assert!(frames.finish_bool(&meter, Ok(true)).unwrap());
+    assert_eq!(budget.polls.get(), 7);
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 6,
+            storage: 96,
+            ..CompilerUsage::default()
+        }
+    );
+
+    let short = control(5, 96);
+    let meter = Controlled(&short);
+    let mut frames = ShapeFrames::new_for(&meter).unwrap();
+    frames.push(&meter, &candidate, &expected).unwrap();
+    assert!(frames.pop(&meter).unwrap().is_some());
+    assert!(matches!(
+        frames.finish_bool(&meter, Ok(true)),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(
+        short.usage(),
+        CompilerUsage {
+            work: 5,
+            storage: 96,
+            ..CompilerUsage::default()
+        }
+    );
+
+    let storage_short = control(3, 95);
+    let meter = Controlled(&storage_short);
+    let mut frames = ShapeFrames::new_for(&meter).unwrap();
+    assert!(matches!(
+        frames.push(&meter, &candidate, &expected),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert!(frames.values.is_empty());
+    assert_eq!(
+        storage_short.usage(),
+        CompilerUsage {
+            work: 3,
+            storage: 64,
+            ..CompilerUsage::default()
+        }
+    );
+
+    for target in 2..=3 {
+        for stop in [
+            AdmissionStop::Error,
+            AdmissionStop::Cancel,
+            AdmissionStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            let meter = Controlled(&budget);
+            let mut frames = ShapeFrames::new_for(&meter).unwrap();
+            let mut run = || frames.push(&meter, &candidate, &expected);
+            match stop {
+                AdmissionStop::Error => {
+                    assert!(matches!(run(), Err(CompilerError::Invalidated)))
+                }
+                AdmissionStop::Cancel => {
+                    assert!(matches!(run(), Err(CompilerError::Cancelled)))
+                }
+                AdmissionStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+            }
+            assert!(frames.values.is_empty());
+            budget.assert_unit_admissions(target);
+            assert_eq!(
+                budget.polls.get(),
+                match stop {
+                    AdmissionStop::Cancel => target,
+                    AdmissionStop::Error | AdmissionStop::Panic => target - 1,
+                }
+            );
+            let expected = CompilerUsage {
+                work: target as u64,
+                ..CompilerUsage::default()
+            };
+            assert_eq!(budget.usage_at_stop.get(), Some(expected));
+            assert_eq!(budget.control.usage(), expected);
+        }
+    }
+}
+
+#[test]
+fn recoverable_shape_failure_retires_remaining_frames() {
+    let candidate = Ty::Int;
+    let expected = Ty::Int;
+    let budget = AdmissionBudget::new(None);
+    let meter = Controlled(&budget);
+    let mut frames = ShapeFrames::new_for(&meter).unwrap();
+    frames.push(&meter, &candidate, &expected).unwrap();
+
+    assert_eq!(
+        frames.finish_bool(&meter, Err(CompilerError::Invalidated)),
+        Err(CompilerError::Invalidated)
+    );
+    assert_eq!(budget.control.usage().work, 6);
+}
+
+fn rank_in(
+    budget: &dyn Budget,
+    entries: &[Entry],
+    expected: &Ty,
+    allowed: &[String],
+) -> Result<Vec<Choice>, CompilerError> {
+    let mut fits = HoleFits::new_in(budget, expected, allowed, None)?;
+    for (index, entry) in entries.iter().enumerate() {
+        fits.consider_in(
+            budget,
+            Candidate {
+                index,
+                name: &entry.name,
+                ty: entry.ty.clone(),
+                effects: &entry.effects,
+            },
+        )?;
+    }
+    fits.finish_in(budget)
 }
 
 fn spellings(choices: &[Choice]) -> Vec<(&str, Kind)> {
@@ -103,6 +587,192 @@ fn the_twenty_result_cap_applies_after_complete_ranking() {
             .all(|choice| choice.kind == Kind::Exact)
     );
     assert_eq!(choices[19].text, "zero()");
+}
+
+#[test]
+fn controlled_choice_lifecycle_has_exact_work_and_storage_boundaries() {
+    let entries: Vec<_> = (0..25)
+        .rev()
+        .map(|index| entry(&format!("value{index:02}"), Ty::Int, &[]))
+        .collect();
+    let allowed = Vec::new();
+    let measured = CompilerControl::new(CompilerProfile::default());
+    let choices = rank_in(&measured, &entries, &Ty::Int, &allowed).unwrap();
+    assert_eq!(choices.len(), 20);
+    let finish_usage = measured.usage();
+    retire_choice_collection(&measured, choices).unwrap();
+    let complete_usage = measured.usage();
+    assert_eq!(
+        complete_usage.work - finish_usage.work,
+        COLLECTION_SHELL_RETIREMENT_WORK
+            + 20 * (COLLECTION_ELEMENT_RETIREMENT_WORK
+                + CHOICE_RETIREMENT_WORK
+                + TEXT_RETIREMENT_WORK)
+    );
+    assert_eq!(complete_usage.storage, finish_usage.storage);
+    measured.try_publish().unwrap();
+
+    let exact = control(complete_usage.work, complete_usage.storage);
+    let choices = rank_in(&exact, &entries, &Ty::Int, &allowed).unwrap();
+    retire_choice_collection(&exact, choices).unwrap();
+    assert_eq!(exact.usage(), complete_usage);
+    exact.try_publish().unwrap();
+
+    let finish_exact = control(finish_usage.work, finish_usage.storage);
+    let choices = rank_in(&finish_exact, &entries, &Ty::Int, &allowed).unwrap();
+    assert_eq!(finish_exact.usage(), finish_usage);
+    assert!(finish_exact.cancel_handle().cancel());
+    drop(choices);
+    assert_eq!(finish_exact.usage(), finish_usage);
+    assert_eq!(finish_exact.try_publish(), Err(CompilerError::Cancelled));
+
+    let finish_one_under = control(finish_usage.work - 1, finish_usage.storage);
+    let Err(error) = rank_in(&finish_one_under, &entries, &Ty::Int, &allowed) else {
+        panic!("discarded choices require their complete retirement work");
+    };
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(finish_one_under.try_publish(), Err(error));
+
+    let retirement_one_under = control(complete_usage.work - 1, complete_usage.storage);
+    let choices = rank_in(&retirement_one_under, &entries, &Ty::Int, &allowed).unwrap();
+    let error = retire_choice_collection(&retirement_one_under, choices)
+        .expect_err("returned choices require their complete retirement work");
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(retirement_one_under.try_publish(), Err(error));
+
+    let storage_one_under = control(complete_usage.work, complete_usage.storage - 1);
+    let Err(error) = rank_in(&storage_one_under, &entries, &Ty::Int, &allowed) else {
+        panic!("choice storage is exact");
+    };
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(storage_one_under.try_publish(), Err(error));
+}
+
+#[test]
+fn choice_text_transfer_retires_records_and_preserves_text_owners() {
+    let entries: Vec<_> = (0..25)
+        .rev()
+        .map(|index| entry(&format!("value{index:02}"), Ty::Int, &[]))
+        .collect();
+    let allowed = Vec::new();
+    let transferred_records = COLLECTION_SHELL_RETIREMENT_WORK
+        + 20 * (COLLECTION_ELEMENT_RETIREMENT_WORK + CHOICE_RETIREMENT_WORK);
+    let transferred_texts = 20 * TEXT_RETIREMENT_WORK;
+
+    let measured = CompilerControl::new(CompilerProfile::default());
+    let choices = rank_in(&measured, &entries, &Ty::Int, &allowed).unwrap();
+    let finish_usage = measured.usage();
+    let choices = prepare_choice_text_transfer(&measured, choices).unwrap();
+    let transfer_usage = measured.usage();
+    assert_eq!(transfer_usage.work - finish_usage.work, transferred_records);
+    for choice in choices {
+        crate::compiler_control::materialize::retire_owned_text(&measured, choice.text).unwrap();
+    }
+    let complete_usage = measured.usage();
+    assert_eq!(complete_usage.work - transfer_usage.work, transferred_texts);
+    measured.try_publish().unwrap();
+
+    let exact = control(complete_usage.work, complete_usage.storage);
+    let choices = rank_in(&exact, &entries, &Ty::Int, &allowed).unwrap();
+    let choices = prepare_choice_text_transfer(&exact, choices).unwrap();
+    for choice in choices {
+        crate::compiler_control::materialize::retire_owned_text(&exact, choice.text).unwrap();
+    }
+    assert_eq!(exact.usage(), complete_usage);
+    exact.try_publish().unwrap();
+
+    let one_under = control(transfer_usage.work - 1, transfer_usage.storage);
+    let choices = rank_in(&one_under, &entries, &Ty::Int, &allowed).unwrap();
+    let error = prepare_choice_text_transfer(&one_under, choices)
+        .expect_err("choice record transfer requires every aggregate retirement");
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(one_under.try_publish(), Err(error));
+
+    let cancelled = CompilerControl::new(CompilerProfile::default());
+    let choices = rank_in(&cancelled, &entries, &Ty::Int, &allowed).unwrap();
+    let before_transfer = cancelled.usage();
+    assert!(cancelled.cancel_handle().cancel());
+    let error = prepare_choice_text_transfer(&cancelled, choices)
+        .expect_err("cancelled transfer drops its prepaid text owners");
+    assert_eq!(error, CompilerError::Cancelled);
+    assert_eq!(cancelled.usage(), before_transfer);
+    assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+}
+
+#[test]
+fn retained_choice_permits_cover_sticky_cancellation() {
+    let expected = Ty::Int;
+    let allowed = Vec::new();
+    let candidate = entry("answer", Ty::Int, &[]);
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut fits = HoleFits::new_in(&budget, &expected, &allowed, None).unwrap();
+    fits.consider_in(
+        &budget,
+        Candidate {
+            index: 0,
+            name: &candidate.name,
+            ty: candidate.ty.clone(),
+            effects: &candidate.effects,
+        },
+    )
+    .unwrap();
+    let retained_usage = budget.usage();
+    assert!(retained_usage.work > HOLE_FITS_RETIREMENT_WORK as u64);
+    assert!(retained_usage.storage > 0);
+    assert!(budget.cancel_handle().cancel());
+    assert_eq!(fits.finish_in(&budget), Err(CompilerError::Cancelled));
+    assert_eq!(budget.usage(), retained_usage);
+    assert_eq!(budget.try_publish(), Err(CompilerError::Cancelled));
+
+    let initially_cancelled = CompilerControl::new(CompilerProfile::default());
+    assert!(initially_cancelled.cancel_handle().cancel());
+    let error = HoleFits::new_in(&initially_cancelled, &expected, &allowed, None)
+        .err()
+        .expect("cancelled construction is refused");
+    assert_eq!(error, CompilerError::Cancelled);
+    assert_eq!(initially_cancelled.usage(), CompilerUsage::default());
+    assert_eq!(initially_cancelled.try_publish(), Err(error));
+}
+
+#[test]
+fn structural_mismatch_retires_the_pending_shape_walk_exactly() {
+    let entries = [entry(
+        "wrong",
+        Ty::Map(Box::new(Ty::Bool), Box::new(Ty::Int)),
+        &[],
+    )];
+    let expected = Ty::Map(Box::new(Ty::Int), Box::new(Ty::Int));
+    let allowed = Vec::new();
+    let measured = CompilerControl::new(CompilerProfile::default());
+    assert!(
+        rank_in(&measured, &entries, &expected, &allowed)
+            .unwrap()
+            .is_empty()
+    );
+    let usage = measured.usage();
+    assert!(usage.work > 0);
+    assert!(usage.storage > 0);
+    measured.try_publish().unwrap();
+
+    let exact = control(usage.work, usage.storage);
+    assert!(
+        rank_in(&exact, &entries, &expected, &allowed)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(exact.usage(), usage);
+    exact.try_publish().unwrap();
+
+    for limited in [
+        control(usage.work - 1, usage.storage),
+        control(usage.work, usage.storage - 1),
+    ] {
+        let Err(error) = rank_in(&limited, &entries, &expected, &allowed) else {
+            panic!("the pending shape owner requires its exact boundary");
+        };
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(limited.try_publish(), Err(error));
+    }
 }
 
 #[test]

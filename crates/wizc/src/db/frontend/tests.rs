@@ -1,12 +1,26 @@
 use super::*;
-use crate::RootDatabase;
-use crate::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
+use crate::compiler_control::{
+    ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerRequest, CompilerUsage,
+};
+use crate::db::SalsaDatabase;
+use crate::db::{AnalysisPurpose, AnalysisRole};
 
-fn request(work: u64, storage: u64) -> CompilerRequest {
+fn request() -> CompilerRequest {
+    CompilerRequest::new(CompilerLimits::default().validate().unwrap())
+}
+
+fn source(db: &SalsaDatabase, path: &str, text: &str) -> SourceFile {
+    let request = request();
+    let source = SourceFile::new(&request, db, path.into(), text.into()).unwrap();
+    request.try_publish().unwrap();
+    source
+}
+
+fn limited_request(usage: CompilerUsage, work_under: u64, storage_under: u64) -> CompilerRequest {
     CompilerRequest::new(
         CompilerLimits {
-            work,
-            storage,
+            work: usage.work.checked_sub(work_under).unwrap(),
+            storage: usage.storage.checked_sub(storage_under).unwrap(),
             ..CompilerLimits::default()
         }
         .validate()
@@ -14,90 +28,162 @@ fn request(work: u64, storage: u64) -> CompilerRequest {
     )
 }
 
+fn usage(work: u64, storage: u64) -> CompilerUsage {
+    CompilerUsage {
+        work,
+        storage,
+        ..CompilerUsage::default()
+    }
+}
+
+fn source_phase(
+    db: &SalsaDatabase,
+    file: SourceFile,
+    query: fn(&dyn Db, SourceFile) -> Arc<CompletedPhase>,
+) -> Arc<CompletedPhase> {
+    let request = request();
+    let source = request.source_key(file.path(db), file.text(db)).unwrap();
+    let role = AnalysisRole {
+        root: source.file,
+        purpose: AnalysisPurpose::Check,
+    };
+    let phase = operation::run(db, &request, &role, || query(db, file)).unwrap();
+    request.try_publish().unwrap();
+    phase
+}
+
+fn parse_dag_usage(node: &CompletedPhase) -> CompilerUsage {
+    let PhaseDependencies::Parse { lex } = &node.dependencies else {
+        panic!("parser returned another dependency topology")
+    };
+    assert!(matches!(&lex.dependencies, PhaseDependencies::Lex));
+    lex.exclusive.checked_add(node.exclusive).unwrap()
+}
+
+fn assert_parse_dag(node: &CompletedPhase) {
+    assert_eq!(parse_dag_usage(node), usage(15, 960));
+}
+
+fn assert_lower_dag(node: &CompletedPhase) {
+    let PhaseDependencies::Lower { lex, parse } = &node.dependencies else {
+        panic!("lowering returned another dependency topology")
+    };
+    let PhaseDependencies::Parse { lex: parse_lex } = &parse.dependencies else {
+        panic!("parser returned another dependency topology")
+    };
+    assert!(Arc::ptr_eq(lex, parse_lex));
+    let parse_usage = parse_dag_usage(parse);
+    assert_eq!(parse_usage, usage(15, 960));
+    assert_eq!(node.exclusive, usage(2, 128));
+    assert_eq!(
+        parse_usage.checked_add(node.exclusive).unwrap(),
+        usage(17, 1088)
+    );
+}
+
+fn budget_error(request: &CompilerRequest) -> CompilerError {
+    CompilerError::BudgetExceeded {
+        accounting_version: ACCOUNTING_VERSION,
+        limits: request.control().limits(),
+    }
+}
+
 #[test]
 fn actual_empty_frontend_has_the_same_cold_warm_and_spare_bill() {
-    let db = RootDatabase::default();
-    let first = SourceFile::new(&db, "empty.wzi".into(), String::new());
-    let spare = SourceFile::new(&db, "./empty.wzi".into(), String::new());
-    let admission_work = 106 + if cfg!(windows) { 9 } else { 0 };
-    let alias_work = 94 + if cfg!(windows) { 9 } else { 0 };
-    let cold = request(15 + admission_work + alias_work, 960 + 423 + 182);
+    let db = SalsaDatabase::default();
+    let first = source(&db, "empty.wzi", "");
+    let spare = source(&db, "./empty.wzi", "");
+    let cold = request();
     let expected = cold.parse(&db, first).unwrap();
-    assert_eq!(cold.control().usage().work, 15 + admission_work);
-    assert_eq!(cold.control().usage().storage, 960 + 423);
+    let cold_first_usage = cold.control().usage();
+    assert_parse_dag(&source_phase(&db, first, super::parse));
     assert!(Arc::ptr_eq(&cold.parse(&db, spare).unwrap(), &expected));
+    let cold_alias_usage = cold
+        .control()
+        .usage()
+        .checked_sub(cold_first_usage)
+        .unwrap();
     cold.try_publish().unwrap();
     let counts = db.query_counts();
 
-    let warm = request(15 + admission_work + alias_work, 960 + 423 + 182);
+    let warm = request();
     assert_eq!(*warm.parse(&db, first).unwrap(), *expected);
-    assert_eq!(warm.control().usage().work, 15 + admission_work);
-    assert_eq!(warm.control().usage().storage, 960 + 423);
+    let warm_first_usage = warm.control().usage();
     assert_eq!(db.query_counts(), counts);
     assert!(Arc::ptr_eq(&warm.parse(&db, spare).unwrap(), &expected));
-    assert_eq!(warm.control().usage(), cold.control().usage());
+    let warm_alias_usage = warm
+        .control()
+        .usage()
+        .checked_sub(warm_first_usage)
+        .unwrap();
+    assert_eq!(warm_alias_usage, cold_alias_usage);
     assert_eq!(db.query_counts(), counts);
     warm.try_publish().unwrap();
 
-    for (work, storage) in [(14, 960), (15, 959), (14, 959)] {
-        let cold_db = RootDatabase::default();
-        let file = SourceFile::new(&cold_db, "empty.wzi".into(), String::new());
-        let cold = request(work + admission_work, storage + 423);
-        let warm = request(work + admission_work, storage + 423);
-        let expected = CompilerError::BudgetExceeded {
-            accounting_version: 1,
-            limits: cold.control().limits(),
-        };
-        assert_eq!(cold.parse(&cold_db, file), Err(expected.clone()));
-        assert_eq!(warm.parse(&db, first), Err(expected.clone()));
-        assert_eq!(cold.try_publish(), Err(expected.clone()));
-        assert_eq!(warm.try_publish(), Err(expected));
+    for (work_under, storage_under) in [(1, 0), (0, 1), (1, 1)] {
+        let cold_db = SalsaDatabase::default();
+        let file = source(&cold_db, "empty.wzi", "");
+        let cold = limited_request(cold_first_usage, work_under, storage_under);
+        let warm = limited_request(warm_first_usage, work_under, storage_under);
+        let cold_error = budget_error(&cold);
+        let warm_error = budget_error(&warm);
+        assert_eq!(cold.parse(&cold_db, file), Err(cold_error.clone()));
+        assert_eq!(warm.parse(&db, first), Err(warm_error.clone()));
+        assert_eq!(cold.try_publish(), Err(cold_error));
+        assert_eq!(warm.try_publish(), Err(warm_error));
     }
 }
 
 #[test]
 fn actual_empty_lowering_replays_its_exclusive_and_shared_dependency_bills() {
-    let db = RootDatabase::default();
-    let first = SourceFile::new(&db, "empty.wzi".into(), String::new());
-    let spare = SourceFile::new(&db, "./empty.wzi".into(), String::new());
-    let admission_work = 106 + if cfg!(windows) { 9 } else { 0 };
-    let alias_work = 94 + if cfg!(windows) { 9 } else { 0 };
-    let cold = request(17 + admission_work + alias_work, 1088 + 423 + 182);
+    let db = SalsaDatabase::default();
+    let first = source(&db, "empty.wzi", "");
+    let spare = source(&db, "./empty.wzi", "");
+    let cold = request();
     let expected = cold.lower_source(&db, first).unwrap();
-    assert_eq!(cold.control().usage().work, 17 + admission_work);
-    assert_eq!(cold.control().usage().storage, 1088 + 423);
+    let cold_first_usage = cold.control().usage();
+    assert_lower_dag(&source_phase(&db, first, super::lower));
     assert!(Arc::ptr_eq(
         &cold.lower_source(&db, spare).unwrap(),
         &expected
     ));
+    let cold_alias_usage = cold
+        .control()
+        .usage()
+        .checked_sub(cold_first_usage)
+        .unwrap();
     cold.try_publish().unwrap();
     let counts = db.query_counts();
 
-    let warm = request(17 + admission_work + alias_work, 1088 + 423 + 182);
+    let warm = request();
     assert!(Arc::ptr_eq(
         &warm.lower_source(&db, first).unwrap(),
         &expected
     ));
+    let warm_first_usage = warm.control().usage();
     assert!(Arc::ptr_eq(
         &warm.lower_source(&db, spare).unwrap(),
         &expected
     ));
-    assert_eq!(warm.control().usage(), cold.control().usage());
+    let warm_alias_usage = warm
+        .control()
+        .usage()
+        .checked_sub(warm_first_usage)
+        .unwrap();
+    assert_eq!(warm_alias_usage, cold_alias_usage);
     assert_eq!(db.query_counts(), counts);
     warm.try_publish().unwrap();
 
-    for (work, storage) in [(16, 1088), (17, 1087), (16, 1087)] {
-        let cold_db = RootDatabase::default();
-        let file = SourceFile::new(&cold_db, "empty.wzi".into(), String::new());
-        let cold = request(work + admission_work, storage + 423);
-        let warm = request(work + admission_work, storage + 423);
-        let expected = CompilerError::BudgetExceeded {
-            accounting_version: 1,
-            limits: cold.control().limits(),
-        };
-        assert_eq!(cold.lower_source(&cold_db, file).unwrap_err(), expected);
-        assert_eq!(warm.lower_source(&db, first).unwrap_err(), expected);
-        assert_eq!(cold.try_publish(), Err(expected.clone()));
-        assert_eq!(warm.try_publish(), Err(expected));
+    for (work_under, storage_under) in [(1, 0), (0, 1), (1, 1)] {
+        let cold_db = SalsaDatabase::default();
+        let file = source(&cold_db, "empty.wzi", "");
+        let cold = limited_request(cold_first_usage, work_under, storage_under);
+        let warm = limited_request(warm_first_usage, work_under, storage_under);
+        let cold_error = budget_error(&cold);
+        let warm_error = budget_error(&warm);
+        assert_eq!(cold.lower_source(&cold_db, file).unwrap_err(), cold_error);
+        assert_eq!(warm.lower_source(&db, first).unwrap_err(), warm_error);
+        assert_eq!(cold.try_publish(), Err(cold_error));
+        assert_eq!(warm.try_publish(), Err(warm_error));
     }
 }

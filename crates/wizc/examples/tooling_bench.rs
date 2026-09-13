@@ -24,6 +24,7 @@ fn delta(after: QueryCounts, before: QueryCounts) -> Value {
 fn file_ending(session: &Session, ending: &str) -> String {
     session
         .files()
+        .expect("file query completes")
         .into_iter()
         .find(|file| file.replace('\\', "/").ends_with(ending))
         .unwrap_or_else(|| panic!("project has {ending}"))
@@ -53,6 +54,7 @@ fn main() {
 
     let checker_source = session
         .source(&checker)
+        .expect("source query completes")
         .expect("checker is open")
         .to_string();
     let before_noop = session.query_counts();
@@ -79,13 +81,19 @@ fn main() {
 
     let type_offset = session
         .source(&checker)
+        .expect("source query completes")
         .expect("edited checker is open")
         .find("depth - 1")
         .expect("integer expression remains") as u32;
-    let (type_at, type_at_after_edit_ns) = timed(|| session.type_at(&checker, type_offset + 1));
+    let (type_at, type_at_after_edit_ns) = timed(|| {
+        session
+            .type_at(&checker, type_offset + 1)
+            .expect("type query completes")
+    });
 
     let diagnostics_source = session
         .source(&diagnostics)
+        .expect("source query completes")
         .expect("diagnostics is open")
         .to_string();
     let diagnostics_edited = insert_after_function_open(&diagnostics_source, "pub fn lex_error(");
@@ -101,6 +109,7 @@ fn main() {
 
     let fit_offset = session
         .source(&checker)
+        .expect("source query completes")
         .expect("checker remains open")
         .find("report(&c, diag.")
         .map(|offset| offset + "report(&c, ".len())
@@ -110,6 +119,7 @@ fn main() {
 
     let rename_offset = session
         .source(&checker)
+        .expect("source query completes")
         .expect("checker remains open")
         .find("report(c:")
         .expect("checker has report") as u32;
@@ -121,7 +131,7 @@ fn main() {
         "{}",
         serde_json::to_string(&json!({
             "project": root,
-            "source_files": session.files().len(),
+            "source_files": session.files().expect("file query completes").len(),
             "source_bytes": session.modules.iter().filter(|module| !module.is_prelude()).map(|module| module.source.len()).sum::<usize>(),
             "first_check_ns": first_check_ns,
             "no_op_recheck_ns": no_op_recheck_ns,

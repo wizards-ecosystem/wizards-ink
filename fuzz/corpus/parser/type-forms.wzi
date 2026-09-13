@@ -1,0 +1,13 @@
+struct Boxed {
+    maybe: Option<Int>
+    nested: Option<Option<String>>
+    callback: Option<fn(Int) -> Int>
+    commented: Option<
+        // The wrapper stays because moving this comment would change its subject.
+        String
+    >
+}
+
+fn choose(xs: List<Option<Int>>, nested: Int? ?) -> Option<Int> {
+    xs[0] ?? nested
+}

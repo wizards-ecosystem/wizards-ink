@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use crate::check::transaction::retire::add;
+use crate::check::transaction::retire::{add, admit, admit_fixed};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, reserve_vec};
 
@@ -18,7 +18,7 @@ impl Clause {
     fn new(budget: &dyn Budget) -> Result<Self> {
         budget.work(1)?;
         budget.nodes(1)?;
-        Ok(Self {
+        admit(budget, 2, || Self {
             params: Vec::new(),
             capacity: 0,
         })
@@ -33,7 +33,7 @@ impl Clause {
             .checked_add(1)
             .ok_or_else(|| budget.overflow_error())?;
         reserve_vec(budget, &mut self.params, &mut self.capacity, required)?;
-        self.params.push(make());
+        self.params.push(admit_fixed(budget, make)?);
         Ok(())
     }
 
@@ -151,7 +151,7 @@ impl Formula {
     pub(super) fn never(budget: &dyn Budget) -> Result<Self> {
         budget.work(1)?;
         budget.nodes(1)?;
-        Ok(Self {
+        admit(budget, 2, || Self {
             clauses: Vec::new(),
             capacity: 0,
         })

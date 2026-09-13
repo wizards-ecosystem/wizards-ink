@@ -266,15 +266,11 @@ impl<'a> Walk<'a> {
                     let bounds = checker.builtin_bounds(id)?;
                     generic_args = checker.instantiate_for_call(expr, &bounds, sig.name, span)?;
                     match sig.kind {
-                        Builtin::MapNew => checker.push_obligation(
+                        Builtin::MapNew => checker
+                            .push_map_key_obligation(checker.copy_ty(&generic_args[0])?, span)?,
+                        Builtin::SetNew => checker.push_set_element_obligation(
                             checker.copy_ty(&generic_args[0])?,
                             span,
-                            Requirement::MapKey,
-                        )?,
-                        Builtin::SetNew => checker.push_obligation(
-                            checker.copy_ty(&generic_args[0])?,
-                            span,
-                            Requirement::SetElement,
                         )?,
                         _ => {}
                     }
@@ -413,16 +409,17 @@ impl<'a> Walk<'a> {
                                 None => {
                                     let ordinal = ordinal_in(checker.budget, i + 1)?;
                                     let shown = checker.show(&param.ty)?;
-                                    checker.error(
-                                        "missing-arg",
-                                        span,
-                                        format_args!(
-                                            "missing the {ordinal} argument, which is {shown}"
-                                        ),
-                                    )?;
-                                    checker.budget.work(2)?;
+                                    shown.retire_in(checker.budget, |shown| {
+                                        checker.error(
+                                            "missing-arg",
+                                            span,
+                                            format_args!(
+                                                "missing the {ordinal} argument, which is {shown}"
+                                            ),
+                                        )
+                                    })?;
+                                    checker.budget.work(1)?;
                                     drop(ordinal);
-                                    drop(shown);
                                 }
                             }
                             sources.push(ArgSource::Given(u32::MAX));

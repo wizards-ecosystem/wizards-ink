@@ -1,6 +1,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 
 use super::*;
+use crate::check::infer::TableStorage;
+use crate::check::transaction::retire::Retirement;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 thread_local! {
@@ -13,28 +15,33 @@ struct Allocator;
 fn record_allocation() {
     let _ = ALLOCATIONS.try_with(|allocations| {
         if let Some(count) = allocations.get() {
-            allocations.set(Some(count + 1));
+            allocations.set(Some(count.saturating_add(1)));
         }
     });
 }
 
+// SAFETY: accounting cannot unwind; every call preserves `System`'s contract.
 unsafe impl GlobalAlloc for Allocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record_allocation();
+        // SAFETY: `GlobalAlloc` gives this method a valid layout.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         record_allocation();
+        // SAFETY: `GlobalAlloc` gives this method a valid layout.
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        // SAFETY: the caller preserves `System`'s allocation and layout.
         unsafe { System.dealloc(pointer, layout) }
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         record_allocation();
+        // SAFETY: the caller supplies `System`'s block, layout, and new size.
         unsafe { System.realloc(pointer, layout, size) }
     }
 }
@@ -75,20 +82,95 @@ fn limited(work: u64, storage: u64) -> CompilerControl {
 }
 
 #[test]
+fn prepared_capacity_is_exact_and_commits_only_after_publication() {
+    let exact = limited(1, 32);
+    let retained = MapStorage::default();
+    let mut values = HashMap::<u32, u32>::new();
+    let prepared = retained
+        .prepare_reserve_insertions(&exact, &mut values, 1)
+        .unwrap();
+    assert_eq!(retained.capacity.get(), 0);
+    assert!(values.is_empty());
+    assert_eq!(
+        exact.usage(),
+        CompilerUsage {
+            work: 1,
+            storage: 32,
+            ..CompilerUsage::default()
+        }
+    );
+    prepared.commit();
+    assert_eq!(retained.capacity.get(), 4);
+
+    for (work, storage) in [(0, 32), (1, 31)] {
+        let budget = limited(work, storage);
+        let retained = MapStorage::default();
+        let mut values = HashMap::<u32, u32>::new();
+        assert!(matches!(
+            retained.prepare_reserve_insertions(&budget, &mut values, 1),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+        assert_eq!(retained.capacity.get(), 0);
+        assert!(values.is_empty());
+    }
+}
+
+#[test]
+fn table_storage_tracks_every_linear_map_owner_and_settlement() {
+    let construction = CompilerControl::new(CompilerProfile::default());
+    let storage = TableStorage::default();
+    let mut linear_temps = HashMap::<u32, u32>::new();
+    let mut drops = HashMap::<u32, u32>::new();
+    let mut unwind_drops = HashMap::<u32, u32>::new();
+    let mut pre_call_drops = HashMap::<u32, u32>::new();
+    let credits = [
+        storage
+            .linear_temps
+            .prepare_remove(&construction, &mut linear_temps)
+            .unwrap(),
+        storage
+            .drops
+            .prepare_remove(&construction, &mut drops)
+            .unwrap(),
+        storage
+            .unwind_drops
+            .prepare_remove(&construction, &mut unwind_drops)
+            .unwrap(),
+        storage
+            .pre_call_drops
+            .prepare_remove(&construction, &mut pre_call_drops)
+            .unwrap(),
+    ];
+    assert!(!storage.settled());
+    drop(credits);
+    assert!(storage.settled());
+
+    let retirement = limited(20, 0);
+    assert_eq!(storage.retirement_work_in(&retirement), Ok(5));
+    assert_eq!(retirement.usage().work, 20);
+
+    let one_under = limited(19, 0);
+    assert!(matches!(
+        storage.retirement_work_in(&one_under),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+}
+
+#[test]
 fn removal_credit_is_fully_prepared_before_membership_changes() {
-    for (work, storage) in [(2, 112), (3, 113), (1, 112), (2, 111)] {
+    for (work, storage) in [(4, 112), (5, 113), (3, 112), (4, 111)] {
         let budget = limited(work, storage);
         let retained = MapStorage::default();
         let mut values = HashMap::from([(1u32, true)]);
         let result = retained.prepare_remove(&budget, &mut values);
         assert_eq!(values.get(&1), Some(&true));
-        if work >= 2 && storage >= 112 {
+        if work >= 4 && storage >= 112 {
             let credit = result.unwrap();
             assert_eq!(retained.issued(), 1);
             assert_eq!(
                 budget.usage(),
                 CompilerUsage {
-                    work: 2,
+                    work: 4,
                     storage: 112,
                     ..CompilerUsage::default()
                 }

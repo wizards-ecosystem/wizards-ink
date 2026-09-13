@@ -1,8 +1,12 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
 
+use super::retirement::retire_file_diagnostic;
 use super::{At, FileDiagnostic, ProgramView};
-use crate::compiler_control::materialize::{Budget, reserve_map, reserve_vec, text_eq};
+use crate::compiler_control::materialize::{
+    Budget, RetirementPermit, admit_collection_growth, reserve_map, reserve_vec, retire_collection,
+    retire_owned_text, text_eq,
+};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::Diagnostic;
 use crate::project;
@@ -17,15 +21,20 @@ pub fn workspace_diagnostics_with_request<'a>(
     let mut found = Diagnostics::default();
     for program in programs {
         meter.work(1)?;
-        for diagnostic in program.diagnostics_with_request(request)? {
-            meter.work(1)?;
-            let file = project::file_key_with_budget(meter, &diagnostic.file)?;
-            let hash = fingerprint(meter, &file, &diagnostic)?;
-            found.insert(meter, hash, file, diagnostic)?;
-        }
+        let diagnostics = program.diagnostics_with_request(request)?;
+        let has_shell = !diagnostics.is_empty();
+        retire_collection(
+            meter,
+            diagnostics.into_iter(),
+            has_shell,
+            |meter, diagnostic| {
+                let file = project::file_key_with_budget(meter, &diagnostic.file)?;
+                let hash = fingerprint(meter, &file, &diagnostic)?;
+                found.insert(meter, hash, file, diagnostic)
+            },
+        )?;
     }
-    meter.poll()?;
-    Ok(found.values)
+    found.finish(meter)
 }
 
 #[derive(Default)]
@@ -63,6 +72,10 @@ impl Diagnostics {
                     &file,
                     &diagnostic,
                 )? {
+                    retire_owned_text(meter, file)?;
+                    let retirement = retire_file_diagnostic(meter, &diagnostic);
+                    drop(diagnostic);
+                    retirement?;
                     return Ok(());
                 }
             }
@@ -72,7 +85,9 @@ impl Diagnostics {
             .len()
             .checked_add(1)
             .ok_or_else(|| meter.overflow_error())?;
+        admit_collection_growth(meter, self.value_capacity, required)?;
         reserve_vec(meter, &mut self.values, &mut self.value_capacity, required)?;
+        admit_collection_growth(meter, self.file_capacity, required)?;
         reserve_vec(meter, &mut self.files, &mut self.file_capacity, required)?;
         meter.lookup(8)?;
         if !self.buckets.contains_key(&hash) {
@@ -81,6 +96,7 @@ impl Diagnostics {
                 .len()
                 .checked_add(1)
                 .ok_or_else(|| meter.overflow_error())?;
+            admit_collection_growth(meter, self.bucket_capacity, required)?;
             reserve_map(
                 meter,
                 &mut self.buckets,
@@ -88,9 +104,9 @@ impl Diagnostics {
                 required,
             )?;
             meter.nodes(1)?;
-            meter.work(1)?;
             meter.lookup(8)?;
-            self.buckets.insert(hash, Bucket::default());
+            let bucket = RetirementPermit::new(meter, 1)?.create(Bucket::default);
+            self.buckets.insert(hash, bucket.into_inner());
         }
         meter.lookup(8)?;
         let bucket = self
@@ -102,12 +118,47 @@ impl Diagnostics {
             .len()
             .checked_add(1)
             .ok_or_else(|| meter.overflow_error())?;
+        admit_collection_growth(meter, bucket.capacity, required)?;
         reserve_vec(meter, &mut bucket.indices, &mut bucket.capacity, required)?;
-        meter.work(3)?;
-        bucket.indices.push(self.values.len());
+        let index = self.values.len();
+        let prepared = RetirementPermit::new(meter, 3)?.create(|| (file, diagnostic));
+        let (file, diagnostic) = prepared.into_inner();
+        bucket.indices.push(index);
         self.files.push(file);
         self.values.push(diagnostic);
         meter.poll()
+    }
+
+    fn finish(self, meter: &dyn Budget) -> Result<Vec<FileDiagnostic>, CompilerError> {
+        let Self {
+            values,
+            value_capacity: _,
+            files,
+            file_capacity,
+            buckets,
+            bucket_capacity,
+        } = self;
+        retire_collection(
+            meter,
+            files.into_iter(),
+            file_capacity != 0,
+            |meter, file| retire_owned_text(meter, file),
+        )?;
+        retire_collection(
+            meter,
+            buckets.into_values(),
+            bucket_capacity != 0,
+            |meter, bucket| {
+                retire_collection(
+                    meter,
+                    bucket.indices.into_iter(),
+                    bucket.capacity != 0,
+                    |_, _| Ok(()),
+                )
+            },
+        )?;
+        meter.poll()?;
+        Ok(values)
     }
 }
 

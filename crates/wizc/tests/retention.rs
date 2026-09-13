@@ -25,8 +25,10 @@ struct Counting;
 
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 
+// SAFETY: atomic accounting cannot unwind; calls preserve `System`'s contract.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: `GlobalAlloc` gives this method a valid layout.
         let pointer = unsafe { System.alloc(layout) };
         if !pointer.is_null() {
             LIVE.fetch_add(layout.size(), Ordering::Relaxed);
@@ -36,10 +38,12 @@ unsafe impl GlobalAlloc for Counting {
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
         LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        // SAFETY: the caller preserves `System`'s allocation and layout.
         unsafe { System.dealloc(pointer, layout) }
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: the caller supplies `System`'s block, layout, and new size.
         let moved = unsafe { System.realloc(pointer, layout, new_size) };
         if !moved.is_null() {
             LIVE.fetch_add(new_size, Ordering::Relaxed);
@@ -49,6 +53,7 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: `GlobalAlloc` gives this method a valid layout.
         let pointer = unsafe { System.alloc_zeroed(layout) };
         if !pointer.is_null() {
             LIVE.fetch_add(layout.size(), Ordering::Relaxed);
@@ -139,6 +144,7 @@ impl Project {
         let ending = format!("lib{module}.wzi");
         session
             .files()
+            .unwrap()
             .into_iter()
             .find(|file| file.replace('\\', "/").ends_with(&ending))
             .unwrap_or_else(|| panic!("project has {ending}"))
@@ -395,7 +401,7 @@ fn prepared_and_discarded(project: &Project, cycles: usize) -> Measurement {
                 .prepare_edit(&file, project.variant(0, cycle % 8))
                 .expect("a prepared edit")
                 .expect("the file is in this program");
-            let _ = prepared.view().diagnostics().len();
+            let _ = prepared.view().diagnostics().unwrap().len();
             drop(prepared);
         },
     )
@@ -410,7 +416,7 @@ fn edit_fits(session: &mut Session, file: &str, source: String, work: u64) -> bo
     .expect("a smaller profile is inside V1");
     let request = CompilerRequest::new(profile);
     session
-        .prepare_edit_with_request(&request, file, source)
+        .prepare_edit_with_request(&request, file, &source)
         .is_ok()
 }
 
@@ -464,7 +470,7 @@ fn budget_failures(project: &Project, cycles: usize) -> Measurement {
         |session, cycle| {
             let request = CompilerRequest::new(profile);
             let refused = session
-                .prepare_edit_with_request(&request, &file, project.variant(0, cycle % 8))
+                .prepare_edit_with_request(&request, &file, &project.variant(0, cycle % 8))
                 .err()
                 .expect("one unit short of the cheapest edit cannot finish one");
             assert_eq!(refused.code(), "compiler-budget-exceeded");
@@ -481,7 +487,7 @@ fn edit_duration(project: &Project, session: &mut Session, file: &str) -> Durati
         let request = CompilerRequest::new(CompilerProfile::default());
         let started = Instant::now();
         session
-            .prepare_edit_with_request(&request, file, project.variant(0, round))
+            .prepare_edit_with_request(&request, file, &project.variant(0, round))
             .expect("an unconstrained edit");
         shortest = shortest.min(started.elapsed());
     }
@@ -529,7 +535,7 @@ fn cancelled_edits(project: &Project, cycles: usize) -> Measurement {
             // Nothing is committed either way. Publication is attempted only
             // to learn which side of that boundary the withdrawal landed on.
             let checked = session
-                .prepare_edit_with_request(&request, &file, project.variant(0, cycle % 8))
+                .prepare_edit_with_request(&request, &file, &project.variant(0, cycle % 8))
                 .map(|prepared| {
                     let _ = prepared.expect("the file is in this program");
                 })
@@ -644,14 +650,17 @@ fn withdrawal_is_classified_by_the_phase_it_reaches() {
     let project = Project::write("phases", 2, 2);
     let mut session = project.session();
     let file = project.file(&session, 0);
-    let before = session.revision(&file).expect("the file is in the session");
+    let before = session
+        .revision(&file)
+        .unwrap()
+        .expect("the file is in the session");
 
     // Before work: the first poll refuses, nothing is prepared, the revision stands.
     let request = CompilerRequest::new(CompilerProfile::default());
     let early = request.cancel_handle();
     assert!(early.cancel());
     let refused = session
-        .prepare_edit_with_request(&request, &file, project.variant(0, 0))
+        .prepare_edit_with_request(&request, &file, &project.variant(0, 0))
         .err()
         .expect("a withdrawn request refuses before work");
     assert_eq!(refused.code(), "compiler-cancelled");
@@ -659,7 +668,7 @@ fn withdrawal_is_classified_by_the_phase_it_reaches() {
         request.try_publish().map_err(|error| error.code()),
         Err("compiler-cancelled")
     );
-    assert_eq!(session.revision(&file), Some(before));
+    assert_eq!(session.revision(&file).unwrap(), Some(before));
     assert!(
         !early.cancel(),
         "a stopped operation cannot be withdrawn twice"
@@ -670,7 +679,7 @@ fn withdrawal_is_classified_by_the_phase_it_reaches() {
     let request = CompilerRequest::new(CompilerProfile::default());
     let handle = request.cancel_handle();
     let prepared = session
-        .prepare_edit_with_request(&request, &file, project.variant(0, 1))
+        .prepare_edit_with_request(&request, &file, &project.variant(0, 1))
         .expect("an unconstrained edit")
         .expect("the file is in this program");
     assert!(
@@ -682,25 +691,25 @@ fn withdrawal_is_classified_by_the_phase_it_reaches() {
         Err("compiler-cancelled")
     );
     drop(prepared);
-    assert_eq!(session.revision(&file), Some(before));
+    assert_eq!(session.revision(&file).unwrap(), Some(before));
 
     // After completion: publication wins, a late withdrawal reaches nothing,
     // and the commit advances the revision by one.
     let request = CompilerRequest::new(CompilerProfile::default());
     let late = request.cancel_handle();
     let prepared = session
-        .prepare_edit_with_request(&request, &file, project.variant(0, 2))
+        .prepare_edit_with_request(&request, &file, &project.variant(0, 2))
         .expect("an unconstrained edit")
         .expect("the file is in this program");
     request.try_publish().expect("a finished check publishes");
     assert!(!late.cancel(), "a published operation cannot be withdrawn");
     prepared.commit();
-    assert_eq!(session.revision(&file), Some(before + 1));
+    assert_eq!(session.revision(&file).unwrap(), Some(before + 1));
 
     // Stale handles name retired operations only, never the next one.
     let request = CompilerRequest::new(CompilerProfile::default());
     let prepared = session
-        .prepare_edit_with_request(&request, &file, project.variant(0, 3))
+        .prepare_edit_with_request(&request, &file, &project.variant(0, 3))
         .expect("an unconstrained edit")
         .expect("the file is in this program");
     assert!(!early.cancel());
@@ -709,7 +718,7 @@ fn withdrawal_is_classified_by_the_phase_it_reaches() {
         .try_publish()
         .expect("the stale handles reached nothing");
     prepared.commit();
-    assert_eq!(session.revision(&file), Some(before + 2));
+    assert_eq!(session.revision(&file).unwrap(), Some(before + 2));
 }
 
 const WARMED: RetainedCounts = RetainedCounts {

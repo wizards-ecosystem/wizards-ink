@@ -83,7 +83,7 @@ impl<'a> Walk<'a> {
                             span,
                             format_args!("`{name}` is constructed with `{name}.Variant(...)`"),
                         )?;
-                        walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                        walk.result(materialize::error_type(walk.budget)?)?;
                         return Ok(());
                     }
                     _ => {}
@@ -155,13 +155,11 @@ Ok(())
 })?;
                     }
                 }
-                Ty::Error | Ty::Never => { walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?; walk.ignored_arguments(args)?; }
+                Ty::Error | Ty::Never => { walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; }
                 other => {
                     let shown = checker.show(other)?;
-                    checker.error("not-callable", span, format_args!("this has type {shown}, which is not callable"))?;
-                    checker.budget.work(1)?;
-                    drop(shown);
-                    walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?; walk.ignored_arguments(args)?;
+                    shown.retire_in(checker.budget, |shown| checker.error("not-callable", span, format_args!("this has type {shown}, which is not callable")))?;
+                    walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?;
                 }
             }
 

@@ -1,6 +1,7 @@
 use super::*;
 use crate::check::types::ModuleId;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+use std::cell::Cell;
 
 fn limited(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -86,23 +87,23 @@ fn controlled_canonicalization_preserves_authority_nominality_and_sorted_text() 
 fn canonical_membership_and_temporary_disposal_have_exact_bills() {
     let effects = Effects::default();
     let empty = EffectSet::new();
-    exact(3, 64, EffectSet::new(), |budget| {
+    exact(7, 64, EffectSet::new(), |budget| {
         effects.canonical_in(budget, &empty)
     });
     let mut effects = Effects::default();
     let root = effects.declare("a");
     let set = EffectSet::of([root]);
-    exact(16, 256, set.clone(), |budget| {
+    exact(22, 256, set.clone(), |budget| {
         effects.canonical_in(budget, &set)
     });
-    exact(11, 160, EffectSet::new(), |budget| {
+    exact(16, 160, EffectSet::new(), |budget| {
         effects.canonical_in(budget, &empty)
     });
     let mut namespace = Effects::default();
     let leaf = namespace.declare("fs.read");
     let root = namespace.lookup("fs").unwrap();
     let leaves = EffectSet::of([leaf]);
-    exact(28, 320, EffectSet::of([root]), |budget| {
+    exact(35, 320, EffectSet::of([root]), |budget| {
         namespace.canonical_in(budget, &leaves)
     });
 }
@@ -111,15 +112,15 @@ fn canonical_membership_and_temporary_disposal_have_exact_bills() {
 fn rendering_bills_sorted_keys_each_row_and_shared_output_growth() {
     let effects = Effects::default();
     let empty = EffectSet::new();
-    exact(9, 64, String::new(), |budget| {
+    exact(15, 64, String::new(), |budget| {
         effects.render_in(budget, &empty)
     });
-    for work in [0, 1] {
+    for work in [1, 2] {
         let budget = limited(work, 0);
         let result = effects.clause_in(&budget, &empty);
-        if work == 1 {
+        if work == 2 {
             assert_eq!(result, Ok(String::new()));
-            assert_eq!(budget.usage().work, 1);
+            assert_eq!(budget.usage().work, 2);
             assert_eq!(budget.usage().storage, 0);
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
@@ -128,17 +129,17 @@ fn rendering_bills_sorted_keys_each_row_and_shared_output_growth() {
     let mut effects = Effects::default();
     let root = effects.declare("a");
     let set = EffectSet::of([root]);
-    exact(30, 292, "a".to_owned(), |budget| {
+    exact(39, 292, "a".to_owned(), |budget| {
         effects.render_in(budget, &set)
     });
-    exact(41, 298, "uses a".to_owned(), |budget| {
+    exact(50, 298, "uses a".to_owned(), |budget| {
         effects.clause_in(budget, &set)
     });
     let mut effects = Effects::default();
     let b = effects.declare("b");
     let a = effects.declare("a");
     let set = EffectSet::of([b, a]);
-    exact(61, 420, "a, b".to_owned(), |budget| {
+    exact(73, 420, "a, b".to_owned(), |budget| {
         effects.render_in(budget, &set)
     });
 }
@@ -150,7 +151,30 @@ struct CancelAtFinalRender {
 impl Budget for CancelAtFinalRender {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         self.control.charge(usage)?;
-        if self.control.usage().work == 30 {
+        if self.control.usage().work == 39 {
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+struct CancelAtScratchAllocation {
+    control: CompilerControl,
+}
+
+impl Budget for CancelAtScratchAllocation {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if self.control.usage().storage != 0 {
             self.control.cancel_handle().cancel();
         }
         Ok(())
@@ -167,11 +191,32 @@ impl Budget for CancelAtFinalRender {
 }
 
 #[test]
+fn covered_scratch_prepays_its_shell_before_allocation() {
+    let mut effects = Effects::default();
+    effects.declare("a");
+    let budget = CancelAtScratchAllocation {
+        control: limited(1, 32),
+    };
+    assert!(matches!(
+        effects.canonical_in(&budget, &EffectSet::new()),
+        Err(CompilerError::Cancelled)
+    ));
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 1,
+            storage: 32,
+            ..CompilerUsage::default()
+        }
+    );
+}
+
+#[test]
 fn stopped_or_late_cancelled_rendering_never_returns_partial_success() {
     let mut effects = Effects::default();
     let root = effects.declare("a");
     let set = EffectSet::of([root]);
-    let stopped = limited(30, 292);
+    let stopped = limited(39, 292);
     assert!(stopped.cancel_handle().cancel());
     assert_eq!(
         effects.render_in(&stopped, &set),
@@ -179,15 +224,81 @@ fn stopped_or_late_cancelled_rendering_never_returns_partial_success() {
     );
     assert_eq!(stopped.usage(), CompilerUsage::default());
     let late = CancelAtFinalRender {
-        control: limited(30, 292),
+        control: limited(39, 292),
     };
     assert_eq!(
         effects.render_in(&late, &set),
         Err(CompilerError::Cancelled)
     );
-    assert_eq!(late.control.usage().work, 30);
+    assert_eq!(late.control.usage().work, 39);
     assert_eq!(late.control.usage().storage, 292);
     assert_eq!(set, EffectSet::of([root]));
     assert_eq!(effects.path(root), "a");
-    assert_eq!(effects.render_in(&limited(30, 292), &set).unwrap(), "a");
+    assert_eq!(effects.render_in(&limited(39, 292), &set).unwrap(), "a");
+}
+
+struct CancelAtAdmission {
+    control: CompilerControl,
+    at: usize,
+    admissions: Cell<usize>,
+}
+
+impl Budget for CancelAtAdmission {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        let admissions = self.admissions.get() + 1;
+        self.admissions.set(admissions);
+        if admissions == self.at {
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn scratch_and_returned_text_use_producer_admission_before_allocation() {
+    let mut effects = Effects::default();
+    let root = effects.declare("a");
+    let set = EffectSet::of([root]);
+
+    let scratch = CancelAtAdmission {
+        control: CompilerControl::new(CompilerLimits::V1.validate().unwrap()),
+        at: 1,
+        admissions: Cell::new(0),
+    };
+    assert_eq!(
+        effects.canonical_in(&scratch, &set),
+        Err(CompilerError::Cancelled)
+    );
+    assert_eq!(scratch.control.usage().work, 1);
+    assert_eq!(scratch.control.usage().storage, 0);
+
+    let output = CancelAtAdmission {
+        control: CompilerControl::new(CompilerLimits::V1.validate().unwrap()),
+        at: 7,
+        admissions: Cell::new(0),
+    };
+    assert_eq!(
+        effects.render_in(&output, &set),
+        Err(CompilerError::Cancelled)
+    );
+    assert_eq!(output.admissions.get(), 7);
+    assert_eq!(output.control.usage().work, 33);
+    assert_eq!(output.control.usage().storage, 288);
 }

@@ -317,7 +317,9 @@ fn an_unparsed_hole_is_reported_at_its_brace() {
     // The fix-it makes the literal brace the author meant.
     let parsed = syntax::parse(UNPARSED_HOLE_TYPO).unwrap();
     let fixit = &parsed.diagnostics[0].fixits[0];
-    let repaired = wizc::diagnostics::apply(UNPARSED_HOLE_TYPO, &fixit.edits).expect("applies");
+    let repaired = wizc::diagnostics::apply(UNPARSED_HOLE_TYPO, &fixit.edits)
+        .expect("edit application succeeds")
+        .expect("applies");
     assert!(syntax_codes(&repaired).is_empty(), "{repaired}");
 }
 
@@ -385,7 +387,9 @@ fn a_raw_prefix_touches_its_quote() {
     );
     let lexed = syntax::lex(RAW_PREFIX_GAP).unwrap();
     let fixit = &lexed.diagnostics[0].fixits[0];
-    let repaired = wizc::diagnostics::apply(RAW_PREFIX_GAP, &fixit.edits).expect("applies");
+    let repaired = wizc::diagnostics::apply(RAW_PREFIX_GAP, &fixit.edits)
+        .expect("edit application succeeds")
+        .expect("applies");
     assert!(syntax_codes(&repaired).is_empty(), "{repaired}");
 }
 

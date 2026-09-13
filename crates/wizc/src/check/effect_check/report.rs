@@ -1,8 +1,13 @@
 use super::walker::Walker;
 use super::{BehaviorFacet, FnEffects};
 use crate::ast::ExprId;
-use crate::compiler_control::diagnostics;
-use crate::compiler_control::materialize::{Budget, append_text, format_text, reserve_vec};
+use crate::check::transaction::retire::{self, TransferredVec};
+use crate::check::types::materialize::{Controlled, Producer};
+use crate::check::world::World;
+use crate::compiler_control::materialize::{
+    Budget, OwnedText, copy_owned_text, format_owned_text, format_text, reserve_vec,
+    retire_collection,
+};
 use crate::compiler_control::{CompilerError, materialize};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
@@ -10,11 +15,12 @@ use crate::span::Span;
 #[cfg(test)]
 mod tests;
 
+pub(super) use crate::compiler_control::materialize::retire_owned_text as retire_text;
+
 pub(super) fn emit_with(
     budget: &dyn Budget,
     report: bool,
-    output: &mut Vec<Diagnostic>,
-    capacity: &mut u64,
+    output: &mut TransferredVec<Diagnostic>,
     code: &'static str,
     span: Span,
     message: impl FnOnce() -> Result<String, CompilerError>,
@@ -22,15 +28,9 @@ pub(super) fn emit_with(
     if !report {
         return budget.poll();
     }
-    let diagnostic = diagnostics::new_with(budget, Severity::Error, code, span, message)?;
-    budget.work(1)?;
-    let required = output
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, output, capacity, required)?;
-    output.push(diagnostic);
-    Ok(())
+    output.try_push_with(budget, || {
+        retire::prepare_diagnostic(budget, Severity::Error, code, span)?.try_create(message)
+    })
 }
 
 pub(super) fn join_names(
@@ -39,36 +39,64 @@ pub(super) fn join_names(
     separator: &str,
 ) -> Result<String, CompilerError> {
     budget.work(1)?;
-    let mut result = String::new();
-    let mut capacity = 0;
+    let mut result = OwnedText::default();
     for (index, name) in names.iter().enumerate() {
         budget.work(2)?;
         if index != 0 {
-            append_text(budget, &mut result, &mut capacity, separator)?;
+            result.append(budget, separator)?;
         }
-        append_text(budget, &mut result, &mut capacity, name)?;
+        result.append(budget, name)?;
     }
     budget.poll()?;
-    Ok(result)
+    Ok(result.into_inner())
 }
 
-pub(super) fn retire_text(budget: &dyn Budget, value: String) -> Result<(), CompilerError> {
-    budget.work(2)?;
-    drop(value);
-    Ok(())
+fn escape_description(budget: &dyn Budget, clause: &str) -> Result<String, CompilerError> {
+    budget.work(1)?;
+    if clause.is_empty() {
+        copy_owned_text(budget, "forwards a parameter's effects")
+    } else {
+        format_owned_text(budget, format_args!("uses {clause}"))
+    }
+}
+
+fn forbidden_names<'a>(
+    budget: &dyn Budget,
+    world: &'a World,
+    found: &FnEffects,
+) -> Result<Vec<&'a str>, CompilerError> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    Controlled(budget).prepay_retirement(1)?;
+    let mut forbidden = Vec::new();
+    let mut capacity = 0;
+    let mut effects = found.ground.iter();
+    loop {
+        budget.work(1)?;
+        let Some(effect) = effects.next() else {
+            break;
+        };
+        budget.work(1)?;
+        let path = world.effects.path(effect);
+        if world.deterministically_forbidden_in(budget, path)? {
+            budget.work(1)?;
+            let required = forbidden
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+            reserve_vec(budget, &mut forbidden, &mut capacity, required)?;
+            Controlled(budget).prepay_retirement(1)?;
+            forbidden.push(path);
+        }
+    }
+    budget.poll()?;
+    Ok(forbidden)
 }
 
 pub(super) fn retire_names(budget: &dyn Budget, values: Vec<&str>) -> Result<(), CompilerError> {
-    budget.work(1)?;
-    let count = u64::try_from(values.len()).map_err(|_| budget.overflow_error())?;
-    budget.work(count)?;
-    budget.work(
-        count
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?,
-    )?;
+    let retirement = retire_collection(budget, values.iter(), true, |_, _| Ok(()));
     drop(values);
-    Ok(())
+    retirement
 }
 
 impl Walker<'_> {
@@ -87,7 +115,6 @@ impl Walker<'_> {
             self.budget,
             true,
             &mut self.diagnostics,
-            &mut self.diagnostics_capacity,
             "effect-polymorphic-value",
             span,
             || {
@@ -127,17 +154,11 @@ impl Walker<'_> {
             self.budget,
             true,
             &mut self.diagnostics,
-            &mut self.diagnostics_capacity,
             "escaping-effectful-fn",
             span,
             || {
                 let clause = self.world.effects.render_in(self.budget, &found.ground)?;
-                self.budget.work(1)?;
-                let what = if clause.is_empty() {
-                    materialize::copy_text(self.budget, "forwards a parameter's effects")?
-                } else {
-                    format_text(self.budget, format_args!("uses {clause}"))?
-                };
+                let what = escape_description(self.budget, &clause)?;
                 let message = format_text(
                     self.budget,
                     format_args!(
@@ -167,7 +188,6 @@ impl Walker<'_> {
                 self.budget,
                 true,
                 &mut self.diagnostics,
-                &mut self.diagnostics_capacity,
                 "deterministic-unknown",
                 span,
                 || {
@@ -186,7 +206,6 @@ impl Walker<'_> {
                 self.budget,
                 true,
                 &mut self.diagnostics,
-                &mut self.diagnostics_capacity,
                 "deterministic-termination",
                 span,
                 || {
@@ -205,7 +224,6 @@ impl Walker<'_> {
                 self.budget,
                 true,
                 &mut self.diagnostics,
-                &mut self.diagnostics_capacity,
                 "nondeterministic-scope",
                 span,
                 || {
@@ -216,36 +234,13 @@ impl Walker<'_> {
                 },
             )?;
         }
-        self.budget.work(1)?;
-        self.budget.nodes(1)?;
-        let mut forbidden = Vec::new();
-        let mut capacity = 0;
-        let mut effects = found.ground.iter();
-        loop {
-            self.budget.work(1)?;
-            let Some(effect) = effects.next() else { break };
-            self.budget.work(1)?;
-            let path = self.world.effects.path(effect);
-            if self
-                .world
-                .deterministically_forbidden_in(self.budget, path)?
-            {
-                self.budget.work(1)?;
-                let required = forbidden
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| self.budget.overflow_error())?;
-                reserve_vec(self.budget, &mut forbidden, &mut capacity, required)?;
-                forbidden.push(path);
-            }
-        }
+        let forbidden = forbidden_names(self.budget, self.world, found)?;
         self.budget.work(1)?;
         if !forbidden.is_empty() {
             emit_with(
                 self.budget,
                 true,
                 &mut self.diagnostics,
-                &mut self.diagnostics_capacity,
                 "deterministic-effect",
                 span,
                 || {

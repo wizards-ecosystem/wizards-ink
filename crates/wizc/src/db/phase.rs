@@ -7,15 +7,19 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use crate::compiler_control::materialize::Budget;
-use crate::compiler_control::{CompilerError, CompilerUsage};
+use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
 
 use super::Db;
-use super::accounting::{AnalysisRole, CompletedPhase, PhaseAccount, PhaseKey, PhaseValue};
+use super::accounting::{
+    AnalysisRole, CompletedPhase, PhaseAccount, PhaseDependencies, PhaseKey, PhaseValue,
+};
 use super::operation::{self, Request};
 
 pub(super) fn retained(db: &dyn Db, key: &PhaseKey) -> Option<Arc<CompletedPhase>> {
     let (request, role) = operation::context(db);
-    let result = request.ledger().lookup(&role, key);
+    let result = request
+        .ledger()
+        .and_then(|ledger| ledger.lookup(&role, key));
     operation::outcome(db, result)
 }
 
@@ -33,7 +37,9 @@ pub(super) fn get_or_memo(
     if node.key != key {
         return operation::outcome(db, Err(CompilerError::Invalidated));
     }
-    let result = request.ledger().admit(&role, node);
+    let result = request
+        .ledger()
+        .and_then(|mut ledger| ledger.admit(&role, node));
     operation::outcome(db, result)
 }
 
@@ -44,12 +50,24 @@ pub(crate) struct PhaseMeter<'db> {
     key: PhaseKey,
     account: PhaseAccount,
     exclusive: Cell<CompilerUsage>,
+    phase_control: CompilerControl,
 }
 
 impl<'db> PhaseMeter<'db> {
     pub(super) fn begin(db: &'db dyn Db, key: PhaseKey) -> Result<Self, CompilerError> {
         let (request, role) = operation::context(db);
-        let account = request.ledger().begin(&role, &key)?;
+        let phase_control = request.control().clone();
+        Self::begin_with_control(db, request, role, key, phase_control)
+    }
+
+    fn begin_with_control(
+        db: &'db dyn Db,
+        request: Request,
+        role: AnalysisRole,
+        key: PhaseKey,
+        phase_control: CompilerControl,
+    ) -> Result<Self, CompilerError> {
+        let account = request.ledger()?.begin(&role, &key)?;
         Ok(Self {
             db,
             request,
@@ -57,11 +75,15 @@ impl<'db> PhaseMeter<'db> {
             key,
             account,
             exclusive: Cell::new(CompilerUsage::default()),
+            phase_control,
         })
     }
 
     pub(crate) fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        let exclusive = self.request.ledger().precharge(&self.account, usage)?;
+        let exclusive =
+            self.request
+                .ledger()?
+                .precharge_with(&self.phase_control, &self.account, usage)?;
         self.exclusive.set(exclusive);
         self.db.unwind_if_revision_cancelled();
         Ok(())
@@ -88,6 +110,7 @@ impl<'db> PhaseMeter<'db> {
     }
 
     pub(crate) fn poll(&self) -> Result<(), CompilerError> {
+        self.phase_control.poll()?;
         self.request.control().poll()?;
         self.db.unwind_if_revision_cancelled();
         Ok(())
@@ -96,22 +119,8 @@ impl<'db> PhaseMeter<'db> {
     pub(super) fn finish(
         self,
         value: PhaseValue,
-        children: impl IntoIterator<Item = Arc<CompletedPhase>>,
+        dependencies: PhaseDependencies,
     ) -> Result<Arc<CompletedPhase>, CompilerError> {
-        self.poll()?;
-        let mut dependencies = Vec::new();
-        for child in children {
-            self.poll()?;
-            dependencies
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| self.overflow_error())?;
-            dependencies
-                .try_reserve(1)
-                .map_err(|_| self.stop_error(CompilerError::AllocationFailed))?;
-            self.poll()?;
-            dependencies.push(child);
-        }
         self.poll()?;
         let node = Arc::new(CompletedPhase {
             key: self.key,
@@ -119,16 +128,16 @@ impl<'db> PhaseMeter<'db> {
             exclusive: self.exclusive.get(),
             dependencies,
         });
-        self.request.ledger().admit(&self.role, node)
+        self.request.ledger()?.admit(&self.role, node)
     }
 
     pub(crate) fn overflow_error(&self) -> CompilerError {
-        self.stop_error(self.request.control().budget_error())
+        self.stop_error(self.phase_control.budget_error())
     }
 
     pub(crate) fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.request.control().stop(error.clone());
-        self.request.control().stop_reason().unwrap_or(error)
+        self.phase_control.stop(error.clone());
+        self.phase_control.stop_reason().unwrap_or(error)
     }
 }
 
@@ -168,8 +177,9 @@ pub(crate) fn with_test_meter<T>(
         Ok(profile) => profile,
         Err(error) => return (Err(error), CompilerUsage::default()),
     };
-    let db = super::RootDatabase::default();
-    let request = Request::new(profile);
+    let db = super::SalsaDatabase::default();
+    let request = Request::new(crate::compiler_control::CompilerProfile::INTERNAL_UNBOUNDED);
+    let phase_control = CompilerControl::new(profile);
     let role = AnalysisRole {
         root: "fixture.wzi".into(),
         purpose: AnalysisPurpose::Check,
@@ -179,8 +189,19 @@ pub(crate) fn with_test_meter<T>(
         text: source.into(),
     });
     let result = operation::run(&db, &request, &role, || {
-        let meter = operation::outcome(&db, PhaseMeter::begin(&db, key));
-        operation::outcome(&db, work(&meter, request.control()))
+        let meter = operation::outcome(
+            &db,
+            PhaseMeter::begin_with_control(
+                &db,
+                request.clone(),
+                role.clone(),
+                key,
+                phase_control.clone(),
+            ),
+        );
+        let value = operation::outcome(&db, work(&meter, &phase_control));
+        operation::outcome(&db, phase_control.poll());
+        value
     });
-    (result, request.control().usage())
+    (result, phase_control.usage())
 }

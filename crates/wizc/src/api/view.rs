@@ -1,9 +1,10 @@
-use line_index::{LineIndex, TextSize};
-
 use super::positions::{Columns, Index, SourcePositions};
-use super::{At, FileDiagnostic, at, inside};
+use super::{At, FileDiagnostic};
 use crate::check::Checked;
-use crate::compiler_control::materialize::{Budget, copy_text, text_eq};
+use crate::compiler_control::materialize::{
+    Budget, RetirementPermit, admit_aggregate_owner, admit_collection_growth, copy_owned_text,
+    retire_collection, retire_owned_text, text_eq,
+};
 use crate::compiler_control::{CompilerError, CompilerRequest, diagnostics};
 use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
@@ -28,21 +29,53 @@ impl<'a> ProgramView<'a> {
         self.checked
     }
 
-    pub fn index_of(self, file: &str) -> Option<usize> {
-        self.modules()
-            .position(|m| !m.is_prelude() && (project::same_file(&m.path, file) || m.name == file))
+    pub fn index_of(self, file: &str) -> Result<Option<usize>, CompilerError> {
+        super::publish_unbounded(|request| self.index_of_with_request(request, file))
     }
 
-    pub fn source(self, file: &str) -> Option<&'a str> {
-        let index = self.index_of(file)?;
-        Some(self.modules[index].source.as_str())
+    pub fn index_of_with_request(
+        self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Option<usize>, CompilerError> {
+        let meter = request.control();
+        let key = project::file_key_with_request(request, file)?;
+        for (index, module) in self.modules().enumerate() {
+            meter.work(1)?;
+            if module.is_prelude() {
+                continue;
+            }
+            let candidate = project::file_key_with_request(request, &module.path)?;
+            let matches = text_eq(meter, &candidate, &key)? || text_eq(meter, &module.name, file)?;
+            retire_owned_text(meter, candidate)?;
+            if matches {
+                retire_owned_text(meter, key)?;
+                return Ok(Some(index));
+            }
+        }
+        retire_owned_text(meter, key)?;
+        meter.poll()?;
+        Ok(None)
     }
 
-    pub fn files(self) -> Vec<String> {
-        self.modules()
-            .filter(|m| !m.is_prelude())
-            .map(|m| m.path.clone())
-            .collect()
+    pub fn source(self, file: &str) -> Result<Option<&'a str>, CompilerError> {
+        super::publish_unbounded(|request| self.source_with_request(request, file))
+    }
+
+    pub fn source_with_request(
+        self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Option<&'a str>, CompilerError> {
+        let Some(index) = self.index_of_with_request(request, file)? else {
+            return Ok(None);
+        };
+        request.work(1)?;
+        Ok(Some(self.modules[index].source.as_str()))
+    }
+
+    pub fn files(self) -> Result<Vec<String>, CompilerError> {
+        super::publish_unbounded(|request| self.files_with_request(request))
     }
 
     pub fn files_with_request(
@@ -62,10 +95,11 @@ impl<'a> ProgramView<'a> {
                 .len()
                 .checked_add(1)
                 .ok_or_else(|| meter.overflow_error())?;
+            admit_collection_growth(meter, capacity, required)?;
             request.reserve_vec(&mut files, &mut capacity, required)?;
-            let path = copy_text(meter, &module.path)?;
-            meter.work(1)?;
-            files.push(path);
+            let slot = RetirementPermit::new(meter, 1)?;
+            let path = copy_owned_text(meter, &module.path)?;
+            files.push(slot.create(|| path).into_inner());
         }
         meter.poll()?;
         Ok(files)
@@ -85,50 +119,31 @@ impl<'a> ProgramView<'a> {
                 continue;
             }
             let candidate = project::file_key_with_budget(meter, &module.path)?;
-            if text_eq(meter, &candidate, &key)? || text_eq(meter, &module.name, file)? {
+            let matches = text_eq(meter, &candidate, &key)? || text_eq(meter, &module.name, file)?;
+            retire_owned_text(meter, candidate)?;
+            if matches {
+                retire_owned_text(meter, key)?;
                 return SourcePositions::new(request, &module.source).map(Some);
             }
         }
+        retire_owned_text(meter, key)?;
         meter.poll()?;
         Ok(None)
     }
 
-    pub fn at_utf16(self, file: &str, offset: u32) -> Option<At> {
-        let source = self.source(file)?;
-        inside(source, offset)?;
-        let lines = LineIndex::new(source);
-        let wide = lines.to_wide(
-            line_index::WideEncoding::Utf16,
-            lines.line_col(TextSize::new(offset)),
-        )?;
-        Some(At {
-            line: wide.line,
-            column: wide.col,
+    pub fn at_utf16(self, file: &str, offset: u32) -> Result<Option<At>, CompilerError> {
+        super::publish_unbounded(|request| {
+            let Some(positions) = self.positions_with_request(request, file)? else {
+                return Ok(None);
+            };
+            let result = positions.utf16_at(offset);
+            positions.retire_with_request(request)?;
+            result
         })
     }
 
-    pub fn diagnostics(self) -> Vec<FileDiagnostic> {
-        let mut all = Vec::new();
-        for (index, module) in self.modules().enumerate() {
-            let mut found = module.syntax_diagnostics();
-            found.extend(
-                self.checked.module_tables[index]
-                    .diagnostics
-                    .iter()
-                    .cloned(),
-            );
-            found.sort_by_key(|d| (d.span.start, d.span.end));
-            let lines = LineIndex::new(&module.source);
-            for diagnostic in found {
-                all.push(FileDiagnostic {
-                    file: module.path.clone(),
-                    start: at(&lines, diagnostic.span.start),
-                    end: at(&lines, diagnostic.span.end),
-                    diagnostic,
-                });
-            }
-        }
-        all
+    pub fn diagnostics(self) -> Result<Vec<FileDiagnostic>, CompilerError> {
+        super::publish_unbounded(|request| self.diagnostics_with_request(request))
     }
 
     pub fn diagnostics_with_request(
@@ -151,17 +166,29 @@ impl<'a> ProgramView<'a> {
                 .checked_add(found.len())
                 .and_then(|length| length.checked_add(semantic.len()))
                 .ok_or_else(|| meter.overflow_error())?;
+            admit_collection_growth(meter, capacity, required)?;
             request.reserve_vec(&mut all, &mut capacity, required)?;
             let lines = Index::new(meter, &module.source)?;
-            for diagnostic in found {
-                meter.work(1)?;
-                all.push(project_diagnostic(meter, &lines, &module.path, diagnostic)?);
-            }
+            let found_has_shell = !found.is_empty();
+            retire_collection(
+                meter,
+                found.into_iter(),
+                found_has_shell,
+                |meter, diagnostic| {
+                    let slot = RetirementPermit::new(meter, 1)?;
+                    let diagnostic = project_diagnostic(meter, &lines, &module.path, diagnostic)?;
+                    all.push(slot.create(|| diagnostic).into_inner());
+                    meter.poll()
+                },
+            )?;
             for diagnostic in semantic {
-                meter.work(1)?;
+                let slot = RetirementPermit::new(meter, 1)?;
                 let diagnostic = diagnostics::copy(meter, diagnostic)?;
-                all.push(project_diagnostic(meter, &lines, &module.path, diagnostic)?);
+                let diagnostic = project_diagnostic(meter, &lines, &module.path, diagnostic)?;
+                all.push(slot.create(|| diagnostic).into_inner());
+                meter.poll()?;
             }
+            lines.retire(meter)?;
             let count = u64::try_from(all.len() - from).map_err(|_| meter.overflow_error())?;
             meter.work(count.checked_mul(2).ok_or_else(|| meter.overflow_error())?)?;
             meter.sort(
@@ -192,10 +219,9 @@ fn project_diagnostic(
     let end = lines
         .at(meter, diagnostic.span.end, Columns::Scalar)?
         .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-    meter.nodes(1)?;
-    meter.work(1)?;
+    admit_aggregate_owner(meter)?;
     Ok(FileDiagnostic {
-        file: copy_text(meter, path)?,
+        file: copy_owned_text(meter, path)?,
         start,
         end,
         diagnostic,

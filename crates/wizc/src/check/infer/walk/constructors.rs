@@ -23,7 +23,7 @@ impl<'a> Walk<'a> {
         span: Span,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            if checker.sealed_enum(enm, span)? { walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?; walk.ignored_arguments(args)?; return Ok(()); }
+            if checker.sealed_enum(enm, span)? { walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; return Ok(()); }
             let info = checker.world.enum_info(enm);
             let name = crate::compiler_control::materialize::copy_text(checker.budget, &info.variants[index as usize].0)?;
             let generic_args = checker.instantiate_for_call(expr, &info.bounds, &name, span)?;
@@ -124,7 +124,7 @@ Ok(())
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             if checker.sealed_struct(id, span)? {
-                walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                walk.result(materialize::error_type(walk.budget)?)?;
                 walk.ignored_arguments(args)?;
                 return Ok(());
             }

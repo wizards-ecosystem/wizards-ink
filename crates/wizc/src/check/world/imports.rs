@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast;
 use crate::check::infer::TableStorage;
-use crate::check::types::materialize::{Controlled, Materializer, Ordinary, ordinary};
+use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::Diagnostic;
@@ -26,19 +26,23 @@ struct Declared<'a> {
 }
 
 impl<'a> Declared<'a> {
-    fn new<M: Materializer>(meter: &M) -> Result<Self, M::Error> {
+    fn new<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
-        Ok(Self {
+        meter.prepay_retirement(1)?;
+        let declared = Self {
             names: HashSet::new(),
             capacity: 0,
             key_bytes: 0,
-        })
+        };
+        meter.poll()?;
+        Ok(declared)
     }
 
-    fn insert<M: Materializer>(&mut self, meter: &M, name: &'a str) -> Result<bool, M::Error> {
+    fn insert<M: Producer>(&mut self, meter: &M, name: &'a str) -> Result<bool, M::Error> {
         meter.work(meter.add(1, name.len())?)?;
         if self.names.contains(name) {
+            meter.poll()?;
             return Ok(false);
         }
         let required = meter.add(self.names.len(), 1)?;
@@ -48,6 +52,7 @@ impl<'a> Declared<'a> {
             meter.work(self.key_bytes)?;
         }
         meter.grow_set(&mut self.names, &mut self.capacity, 1)?;
+        meter.prepay_retirement(1)?;
         meter.work(meter.add(1, name.len())?)?;
         meter.work(1)?;
         meter.poll()?;
@@ -59,7 +64,8 @@ impl<'a> Declared<'a> {
     fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
         meter.work(1)?;
         meter.work(self.names.len())?;
-        meter.work(meter.add(1, self.names.len())?)
+        meter.work(meter.add(1, self.names.len())?)?;
+        meter.poll()
     }
 }
 
@@ -128,11 +134,13 @@ impl World {
             meter.work(1)?;
             let alias = binding.text.as_str();
             if !marked && !declared.insert(meter, alias)? {
-                meter.diagnostic(diagnostics, bank, "duplicate-name", binding.span, || {
-                    meter.format(format_args!(
-                        "import binding `{alias}` is already declared in this module"
-                    ))
-                })?;
+                meter.diagnostic(
+                    diagnostics,
+                    bank,
+                    "duplicate-name",
+                    binding.span,
+                    format_args!("import binding `{alias}` is already declared in this module"),
+                )?;
                 continue;
             }
             meter.work(1)?;
@@ -146,9 +154,13 @@ impl World {
             };
             if collision {
                 if !marked {
-                    meter.diagnostic(diagnostics, bank, "duplicate-name", binding.span, || {
-                        meter.format(format_args!("`{alias}` is already defined in this module"))
-                    })?;
+                    meter.diagnostic(
+                        diagnostics,
+                        bank,
+                        "duplicate-name",
+                        binding.span,
+                        format_args!("`{alias}` is already defined in this module"),
+                    )?;
                 }
                 continue;
             }
@@ -164,6 +176,7 @@ impl World {
                         || {
                             meter.work(2)?;
                             meter.nodes(2)?;
+                            meter.prepay_retirement(2)?;
                             Ok(Some(id))
                         },
                     )?;
@@ -176,6 +189,7 @@ impl World {
                         || {
                             meter.work(1)?;
                             meter.nodes(1)?;
+                            meter.prepay_retirement(1)?;
                             Ok(None)
                         },
                     )?;
@@ -191,6 +205,7 @@ impl World {
                         .insert(meter, &mut info.imports, alias, || {
                             meter.work(1)?;
                             meter.nodes(1)?;
+                            meter.prepay_retirement(1)?;
                             Ok(id)
                         })?;
                 }
@@ -200,6 +215,7 @@ impl World {
                         .insert(meter, &mut info.types, alias, || {
                             meter.work(1)?;
                             meter.nodes(1)?;
+                            meter.prepay_retirement(1)?;
                             Ok(def)
                         })?;
                 }
@@ -234,9 +250,13 @@ impl World {
                     Some(id) => id,
                     None => {
                         let name = &name.text;
-                        meter.diagnostic(diagnostics, bank, "unknown-module", import.span, || {
-                            meter.format(format_args!("`std.{name}` does not exist yet \u{2014} std has fs, env, io, time, random"))
-                        })?;
+                        meter.diagnostic(
+                            diagnostics,
+                            bank,
+                            "unknown-module",
+                            import.span,
+                            format_args!("`std.{name}` does not exist yet \u{2014} std has fs, env, io, time, random"),
+                        )?;
                         return Ok(None);
                     }
                 }
@@ -250,17 +270,25 @@ impl World {
                         *id
                     }
                     None => {
-                        meter.diagnostic(diagnostics, bank, "unknown-module", import.span, || {
-                            meter.format(format_args!("cannot find module `{name}` \u{2014} expected `{name}.wzi` in this project"))
-                        })?;
+                        meter.diagnostic(
+                            diagnostics,
+                            bank,
+                            "unknown-module",
+                            import.span,
+                            format_args!("cannot find module `{name}` \u{2014} expected `{name}.wzi` in this project"),
+                        )?;
                         return Ok(None);
                     }
                 }
             }
             _ => {
-                meter.diagnostic(diagnostics, bank, "unknown-module", import.span, || {
-                    meter.format(format_args!("imports are `import std.<module> as <name>`, `import <project_module> as <name>`, or either followed by `.<Type>`"))
-                })?;
+                meter.diagnostic(
+                    diagnostics,
+                    bank,
+                    "unknown-module",
+                    import.span,
+                    format_args!("imports are `import std.<module> as <name>`, `import <project_module> as <name>`, or either followed by `.<Type>`"),
+                )?;
                 return Ok(None);
             }
         };
@@ -277,18 +305,23 @@ impl World {
         }
         meter.work(1)?;
         let module_name = &self.modules[id.0 as usize].name;
-        meter.diagnostic(
-            diagnostics,
-            bank,
-            "unknown-type",
-            import.span,
-            || match found {
-                Some(_) => meter.format(format_args!(
-                    "`{type_name}` is not `pub` in `{module_name}`"
-                )),
-                None => meter.format(format_args!("`{module_name}` has no type `{type_name}`")),
-            },
-        )?;
+        if found.is_some() {
+            meter.diagnostic(
+                diagnostics,
+                bank,
+                "unknown-type",
+                import.span,
+                format_args!("`{type_name}` is not `pub` in `{module_name}`"),
+            )?;
+        } else {
+            meter.diagnostic(
+                diagnostics,
+                bank,
+                "unknown-type",
+                import.span,
+                format_args!("`{module_name}` has no type `{type_name}`"),
+            )?;
+        }
         Ok(None)
     }
 

@@ -12,10 +12,12 @@ mod metering_tests;
 mod unifier_tests;
 
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::{Budget, RetirementPermit};
 
-use materialize::{Controlled, Materializer, Ordinary, ordinary};
+pub(in crate::check) use materialize::PrepaidText;
+use materialize::{Controlled, Ordinary, Producer, ordinary};
 pub(crate) use unifier::UnifierStorage;
+pub(in crate::check) use walk::PrepaidTy;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct StructId(pub u32);
@@ -84,11 +86,18 @@ impl Ty {
         walk::copy(self, &Controlled(budget))
     }
 
-    pub(in crate::check) fn copy_for<M: Materializer>(&self, meter: &M) -> Result<Ty, M::Error> {
+    pub(in crate::check) fn copy_prepaid_in(
+        &self,
+        budget: &dyn Budget,
+    ) -> Result<PrepaidTy, CompilerError> {
+        walk::copy_prepaid(self, &Controlled(budget))
+    }
+
+    pub(in crate::check) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Ty, M::Error> {
         walk::copy(self, meter)
     }
 
-    pub(in crate::check) fn instantiate_for<M: Materializer>(
+    pub(in crate::check) fn instantiate_for<M: Producer>(
         &self,
         meter: &M,
         args: &[Ty],
@@ -104,14 +113,13 @@ impl Ty {
         walk::instantiate(self, args, &Controlled(budget))
     }
 
-    pub(crate) fn rewrite_vars_in(
+    pub(in crate::check) fn rewrite_vars_in(
         &self,
         budget: &dyn Budget,
-        mut rewrite: impl FnMut(u32) -> Result<Ty, CompilerError>,
+        mut rewrite: impl FnMut(u32) -> Result<PrepaidTy, CompilerError>,
     ) -> Result<Ty, CompilerError> {
         let value = walk::rebuild_with(self, &Controlled(budget), |ty| match ty {
-            // The callback owns materialization of its replacement.
-            Ty::Var(index) => rewrite(*index).map(walk::Rewrite::Replace),
+            Ty::Var(index) => rewrite(*index).map(walk::Rewrite::prepaid),
             _ => Ok(walk::Rewrite::Descend(ty)),
         })?;
         budget.poll()?;
@@ -122,7 +130,7 @@ impl Ty {
         walk::retirement_work(self, budget)
     }
 
-    pub(in crate::check) fn retirement_work_for<M: Materializer>(
+    pub(in crate::check) fn retirement_work_for<M: Producer>(
         &self,
         meter: &M,
     ) -> Result<usize, M::Error> {
@@ -155,6 +163,26 @@ pub(super) struct UnifierCheckpoint {
 }
 
 impl Unifier {
+    pub(crate) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        Self::new_with(&Controlled(budget))
+    }
+
+    pub(crate) fn with_temporary_in<R: Copy>(
+        budget: &dyn Budget,
+        run: impl FnOnce(&mut Self, &UnifierStorage) -> Result<R, CompilerError>,
+    ) -> Result<R, CompilerError> {
+        Self::with_temporary_with(&Controlled(budget), run)
+    }
+
+    #[cfg(test)]
+    pub(in crate::check) fn retirement_work_in(
+        &self,
+        budget: &dyn Budget,
+    ) -> Result<u64, CompilerError> {
+        let work = self.retirement_work_with(&Controlled(budget))?;
+        u64::try_from(work).map_err(|_| budget.overflow_error())
+    }
+
     pub(super) fn prepare_checkpoint(&self) -> UnifierCheckpoint {
         UnifierCheckpoint {
             bindings: self.bindings.len(),
@@ -170,16 +198,21 @@ impl Unifier {
         &self,
         budget: &dyn Budget,
     ) -> Result<UnifierCheckpoint, CompilerError> {
+        let bindings = self.bindings.len();
+        let trail = self.trail.len();
+        let depth = self
+            .transactions
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
         budget.work(1)?;
         budget.nodes(1)?;
-        Ok(UnifierCheckpoint {
-            bindings: self.bindings.len(),
-            trail: self.trail.len(),
-            depth: self
-                .transactions
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?,
-        })
+        let checkpoint = RetirementPermit::new(budget, 1)?.create(|| UnifierCheckpoint {
+            bindings,
+            trail,
+            depth,
+        });
+        budget.poll()?;
+        Ok(checkpoint.into_inner())
     }
 
     pub(super) fn open_checkpoint(&mut self, prepared: UnifierCheckpoint) -> UnifierCheckpoint {
@@ -292,6 +325,14 @@ impl Unifier {
         self.resolve_with(ty, &Controlled(budget))
     }
 
+    pub(in crate::check) fn resolve_prepaid_in(
+        &self,
+        ty: &Ty,
+        budget: &dyn Budget,
+    ) -> Result<PrepaidTy, CompilerError> {
+        self.resolve_prepaid_with(ty, &Controlled(budget))
+    }
+
     /// Binds every variable still free in a type to `Error`.
     ///
     /// A unification that failed has already been reported; leaving its
@@ -364,6 +405,18 @@ impl Unifier {
         self.unify_with(left, right, &Controlled(budget), storage)
     }
 
+    pub(crate) fn is_compatible_in(
+        &mut self,
+        left: &Ty,
+        right: &Ty,
+        budget: &dyn Budget,
+        storage: &UnifierStorage,
+    ) -> Result<bool, CompilerError> {
+        let materializer = Controlled(budget);
+        self.unify_owned_with(left, right, &materializer, storage)?
+            .into_compatibility(&materializer)
+    }
+
     #[cfg(test)]
     fn set(&mut self, var: u32, binding: Option<Ty>) {
         ordinary(self.set_with(var, binding, &Ordinary, &UnifierStorage::empty()));
@@ -390,14 +443,38 @@ impl Unifier {
 }
 
 pub fn display(ty: &Ty, names: &dyn TypeNames) -> String {
-    ordinary(walk::write(ty, names, &Ordinary))
+    ordinary(walk::write(ty, names, &Ordinary)).into_inner()
 }
 
-pub(crate) fn display_in(
+pub(crate) fn with_display_in<R>(
     ty: &Ty,
     names: &dyn TypeNames,
     budget: &dyn Budget,
+    use_text: impl FnOnce(&str) -> Result<R, CompilerError>,
+) -> Result<R, CompilerError> {
+    walk::write(ty, names, &Controlled(budget))?.retire_with(&Controlled(budget), use_text)
+}
+
+pub(crate) fn display_for_parent_in(
+    ty: &Ty,
+    names: &dyn TypeNames,
+    budget: &dyn Budget,
+    permit: RetirementPermit,
 ) -> Result<String, CompilerError> {
+    walk::write_to(
+        ty,
+        names,
+        &Controlled(budget),
+        PrepaidText::from_permit(permit),
+    )
+    .map(PrepaidText::into_inner)
+}
+
+pub(in crate::check) fn display_prepaid_in(
+    ty: &Ty,
+    names: &dyn TypeNames,
+    budget: &dyn Budget,
+) -> Result<materialize::PrepaidText, CompilerError> {
     walk::write(ty, names, &Controlled(budget))
 }
 

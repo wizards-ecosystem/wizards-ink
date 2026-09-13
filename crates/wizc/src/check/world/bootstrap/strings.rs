@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn append<M: Materializer>(
+pub(super) fn append<M: BootstrapProducer>(
     meter: &M,
     output: &mut Vec<BuiltinSig>,
     capacity: &mut u64,

@@ -1,8 +1,11 @@
 use crate::check::types::materialize::Materializer;
 
 use super::{Trait, TraitSet};
+use crate::check::types::materialize::Producer;
 
 pub(super) trait Key: Copy {
+    const RETIREMENT_WORK: usize;
+
     fn compare<M: Materializer>(
         &self,
         other: &Self,
@@ -11,6 +14,8 @@ pub(super) trait Key: Copy {
 }
 
 impl Key for u32 {
+    const RETIREMENT_WORK: usize = 1;
+
     fn compare<M: Materializer>(
         &self,
         other: &Self,
@@ -34,11 +39,7 @@ impl<T: Key> Ordered<T> {
         }
     }
 
-    pub(super) fn insert<M: Materializer>(
-        &mut self,
-        value: T,
-        meter: &M,
-    ) -> Result<bool, M::Error> {
+    pub(super) fn insert<M: Producer>(&mut self, value: T, meter: &M) -> Result<bool, M::Error> {
         let mut low = 0;
         let mut high = self.items.len();
         while low < high {
@@ -53,6 +54,7 @@ impl<T: Key> Ordered<T> {
         meter.work(1)?;
         meter.nodes(1)?;
         meter.grow(&mut self.items, &mut self.capacity, 1)?;
+        meter.prepay_retirement(T::RETIREMENT_WORK)?;
         meter.work(self.items.len() - low)?;
         meter.poll()?;
         self.items.insert(low, value);
@@ -74,10 +76,11 @@ impl<T: Key> Ordered<T> {
     }
 
     pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(1)?;
-        meter.work(self.items.len())?;
-        meter.work(1)?;
-        meter.work(self.items.len())
+        meter.work(3)?;
+        for _ in &self.items {
+            meter.work(T::RETIREMENT_WORK)?;
+        }
+        meter.poll()
     }
 }
 
@@ -87,22 +90,23 @@ pub(super) struct Formula {
 }
 
 impl Formula {
-    pub(super) fn new<M: Materializer>(never: bool, meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn new<M: Producer>(never: bool, meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
+        meter.prepay_retirement(5)?;
         Ok(Self {
             never,
             params: Ordered::new(),
         })
     }
 
-    pub(super) fn param<M: Materializer>(index: u32, meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn param<M: Producer>(index: u32, meter: &M) -> Result<Self, M::Error> {
         let mut formula = Self::new(false, meter)?;
         formula.params.insert(index, meter)?;
         Ok(formula)
     }
 
-    pub(super) fn and<M: Materializer>(mut self, other: Self, meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn and<M: Producer>(mut self, other: Self, meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         if self.never {
             other.prepare_drop(meter)?;

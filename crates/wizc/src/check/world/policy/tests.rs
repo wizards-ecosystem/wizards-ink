@@ -1,5 +1,23 @@
 use super::*;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerUsage};
+use std::fmt;
+
+struct PanicMessage;
+
+impl fmt::Display for PanicMessage {
+    fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
+        panic!("a refused diagnostic must not build its message")
+    }
+}
+
+struct CancelMessage<'a>(&'a crate::compiler_control::CancellationHandle);
+
+impl fmt::Display for CancelMessage<'_> {
+    fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.cancel();
+        Ok(())
+    }
+}
 
 fn control(work: u64, storage: u64, diagnostics: u64) -> CompilerControl {
     CompilerControl::new(
@@ -16,7 +34,7 @@ fn control(work: u64, storage: u64, diagnostics: u64) -> CompilerControl {
 
 #[test]
 fn shared_diagnostic_bank_keeps_capacity_across_producers() {
-    let budget = control(19, 404, 5);
+    let budget = control(39, 404, 5);
     let meter = Controlled(&budget);
     let bank = TableStorage::default();
     let mut diagnostics = Vec::new();
@@ -27,7 +45,7 @@ fn shared_diagnostic_bank_keeps_capacity_across_producers() {
                 &bank,
                 "test",
                 Span::new(index, index),
-                || meter.format(format_args!("x")),
+                format_args!("x"),
             )
             .unwrap();
     }
@@ -35,7 +53,7 @@ fn shared_diagnostic_bank_keeps_capacity_across_producers() {
     assert_eq!(
         budget.usage(),
         CompilerUsage {
-            work: 19,
+            work: 39,
             storage: 404,
             diagnostics: 5,
             ..CompilerUsage::default()
@@ -48,11 +66,11 @@ fn shared_diagnostic_bank_keeps_capacity_across_producers() {
             &(),
             "test",
             Span::new(0, 0),
-            || Ordinary.format(format_args!("x")),
+            format_args!("x"),
         )
         .unwrap();
     assert_eq!(ordinary_diagnostics[0], diagnostics[0]);
-    for (work, storage) in [(18, 404), (19, 403)] {
+    for (work, storage) in [(38, 404), (39, 403)] {
         let limited = control(work, storage, 5);
         let meter = Controlled(&limited);
         let bank = TableStorage::default();
@@ -64,14 +82,18 @@ fn shared_diagnostic_bank_keeps_capacity_across_producers() {
                     &bank,
                     "test",
                     Span::new(index, index),
-                    || meter.format(format_args!("x")),
+                    format_args!("x"),
                 )
                 .unwrap();
         }
         assert!(matches!(
-            meter.diagnostic(&mut diagnostics, &bank, "test", Span::new(4, 4), || {
-                meter.format(format_args!("x"))
-            }),
+            meter.diagnostic(
+                &mut diagnostics,
+                &bank,
+                "test",
+                Span::new(4, 4),
+                format_args!("x")
+            ),
             Err(CompilerError::BudgetExceeded { .. })
         ));
         assert_eq!(diagnostics.len(), 4);
@@ -89,7 +111,7 @@ fn diagnostic_quota_precedes_message_and_final_cancellation_precedes_append() {
             &bank,
             "test",
             Span::new(0, 0),
-            || panic!("a refused diagnostic must not build its message"),
+            format_args!("{PanicMessage}"),
         ),
         Err(CompilerError::BudgetExceeded { .. })
     ));
@@ -99,18 +121,21 @@ fn diagnostic_quota_precedes_message_and_final_cancellation_precedes_append() {
     let cancelled = control(10, 100, 1);
     let handle = cancelled.cancel_handle();
     assert!(matches!(
-        Controlled(&cancelled).diagnostic(&mut diagnostics, &bank, "test", Span::new(0, 0), || {
-            handle.cancel();
-            Ok(String::new())
-        },),
+        Controlled(&cancelled).diagnostic(
+            &mut diagnostics,
+            &bank,
+            "test",
+            Span::new(0, 0),
+            format_args!("{}", CancelMessage(&handle)),
+        ),
         Err(CompilerError::Cancelled)
     ));
     assert!(diagnostics.is_empty());
     assert_eq!(
         cancelled.usage(),
         CompilerUsage {
-            work: 1,
-            storage: 64,
+            work: 6,
+            storage: 96,
             diagnostics: 1,
             ..CompilerUsage::default()
         }

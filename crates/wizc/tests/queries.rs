@@ -65,7 +65,7 @@ fn hovering_a_binding_declaration_answers_about_the_binding() {
     // whole enclosing block, with type `()`.
     let session = session(PROGRAM);
     let at = nth(PROGRAM, "let u = ", 0) + 4;
-    let hover = session.hover("main.wzi", at).expect("a hover");
+    let hover = session.hover("main.wzi", at).unwrap().expect("a hover");
     assert_eq!(hover.what, "binding");
     assert_eq!(hover.ty.as_deref(), Some("User"));
 }
@@ -74,9 +74,13 @@ fn hovering_a_binding_declaration_answers_about_the_binding() {
 fn a_tuple_binding_has_a_type_and_not_a_variable() {
     let session = session(PROGRAM);
     let at = nth(PROGRAM, "(low, high)", 0) + 1;
-    assert_eq!(session.type_at("main.wzi", at).as_deref(), Some("Int"));
+    assert_eq!(
+        session.type_at("main.wzi", at).unwrap().as_deref(),
+        Some("Int")
+    );
     let names: Vec<(String, String)> = session
         .symbols("main.wzi", nth(PROGRAM, "let n = shade", 0))
+        .unwrap()
         .into_iter()
         .filter(|s| s.name == "low" || s.name == "high")
         .map(|s| (s.name, s.ty.expect("every binding has a type")))
@@ -96,6 +100,7 @@ fn a_shadow_wins_where_it_shadows() {
     let inside = nth(PROGRAM, "print(x)", 0) + 6;
     let shadow = session
         .symbols("main.wzi", inside)
+        .unwrap()
         .into_iter()
         .find(|s| s.name == "x")
         .expect("x");
@@ -104,6 +109,7 @@ fn a_shadow_wins_where_it_shadows() {
     let after = nth(PROGRAM, "let (low, high)", 0);
     let outer = session
         .symbols("main.wzi", after)
+        .unwrap()
         .into_iter()
         .find(|s| s.name == "x")
         .expect("x");
@@ -120,6 +126,7 @@ fn a_binding_is_not_in_scope_inside_its_own_initializer() {
     assert!(
         !session
             .symbols("main.wzi", at)
+            .unwrap()
             .iter()
             .any(|s| s.name == "y"),
         "the checker calls this an unknown name, and so must the query"
@@ -129,7 +136,9 @@ fn a_binding_is_not_in_scope_inside_its_own_initializer() {
 #[test]
 fn a_type_is_nameable_too() {
     let session = session(PROGRAM);
-    let symbols = session.symbols("main.wzi", nth(PROGRAM, "let u = ", 0));
+    let symbols = session
+        .symbols("main.wzi", nth(PROGRAM, "let u = ", 0))
+        .unwrap();
     assert!(
         symbols
             .iter()
@@ -144,12 +153,14 @@ fn bare_variants_are_symbols_with_value_and_constructor_types() {
         include_str!("fixtures/embedded/programs/queries/bare_variants_are_queryable-01.wzi");
     let session = session(source);
     assert!(
-        session.diagnostics().is_empty(),
+        session.diagnostics().unwrap().is_empty(),
         "{:?}",
-        session.diagnostics()
+        session.diagnostics().unwrap()
     );
 
-    let symbols = session.symbols("main.wzi", nth(source, "if red", 0));
+    let symbols = session
+        .symbols("main.wzi", nth(source, "if red", 0))
+        .unwrap();
     let red = symbols
         .iter()
         .find(|symbol| symbol.name == "Red")
@@ -164,12 +175,16 @@ fn bare_variants_are_symbols_with_value_and_constructor_types() {
     assert_eq!(rgb.ty.as_deref(), Some("fn(Int) -> Color"));
 
     let red_value = nth(source, "Red", 1) + 1;
-    let hover = session.hover("main.wzi", red_value).expect("value hover");
+    let hover = session
+        .hover("main.wzi", red_value)
+        .unwrap()
+        .expect("value hover");
     assert_eq!(hover.what, "Color.Red");
     assert_eq!(hover.ty.as_deref(), Some("Color"));
     assert_eq!(
         session
             .definition("main.wzi", red_value)
+            .unwrap()
             .map(|location| location.start.line),
         Some(0)
     );
@@ -177,12 +192,14 @@ fn bare_variants_are_symbols_with_value_and_constructor_types() {
     let red_pattern = nth(source, "Red", 2) + 1;
     let hover = session
         .hover("main.wzi", red_pattern)
+        .unwrap()
         .expect("pattern hover");
     assert_eq!(hover.what, "Color.Red");
     assert_eq!(hover.ty.as_deref(), Some("Color"));
     assert_eq!(
         session
             .definition("main.wzi", red_pattern)
+            .unwrap()
             .map(|location| location.start.line),
         Some(0)
     );
@@ -193,10 +210,10 @@ fn a_direct_calls_callee_has_an_answer() {
     let session = session(PROGRAM);
     let at = nth(PROGRAM, "shade(true)", 0) + 1;
     assert_eq!(
-        session.type_at("main.wzi", at).as_deref(),
+        session.type_at("main.wzi", at).unwrap().as_deref(),
         Some("fn(Bool) -> Int")
     );
-    let hover = session.hover("main.wzi", at).expect("a hover");
+    let hover = session.hover("main.wzi", at).unwrap().expect("a hover");
     assert_eq!(hover.what, "fn shade");
 }
 
@@ -207,9 +224,9 @@ fn callable_field_queries_use_the_instantiated_type() {
     );
     let session = session(source);
     assert!(
-        session.diagnostics().is_empty(),
+        session.diagnostics().unwrap().is_empty(),
         "{:?}",
-        session.diagnostics()
+        session.diagnostics().unwrap()
     );
 
     for (needle, ty) in [
@@ -217,12 +234,19 @@ fn callable_field_queries_use_the_instantiated_type() {
         ("maybe?.make()", "fn() -> String"),
     ] {
         let at = nth(source, needle, 0) + needle.find("make").unwrap() as u32;
-        assert_eq!(session.type_at("main.wzi", at).as_deref(), Some(ty));
-        let hover = session.hover("main.wzi", at).expect("a field hover");
+        assert_eq!(
+            session.type_at("main.wzi", at).unwrap().as_deref(),
+            Some(ty)
+        );
+        let hover = session
+            .hover("main.wzi", at)
+            .unwrap()
+            .expect("a field hover");
         assert_eq!(hover.what, "field Factory.make");
         assert_eq!(hover.ty.as_deref(), Some(ty));
         let definition = session
             .definition("main.wzi", at)
+            .unwrap()
             .expect("the field declaration");
         assert_eq!((definition.start.line, definition.start.column), (1, 4));
         assert_eq!((definition.end.line, definition.end.column), (1, 8));
@@ -233,10 +257,13 @@ fn callable_field_queries_use_the_instantiated_type() {
 fn a_constructor_has_one_as_well() {
     let session = session(PROGRAM);
     let at = nth(PROGRAM, "User(id: 7", 0) + 1;
-    let hover = session.hover("main.wzi", at).expect("a hover");
+    let hover = session.hover("main.wzi", at).unwrap().expect("a hover");
     assert_eq!(hover.what, "struct User");
     assert_eq!(
-        session.definition("main.wzi", at).map(|at| at.start.line),
+        session
+            .definition("main.wzi", at)
+            .unwrap()
+            .map(|at| at.start.line),
         Some(0)
     );
 }
@@ -245,7 +272,10 @@ fn a_constructor_has_one_as_well() {
 fn a_jump_lands_on_the_name_not_the_whole_declaration() {
     let session = session(PROGRAM);
     let at = nth(PROGRAM, "shade(true)", 0) + 1;
-    let found = session.definition("main.wzi", at).expect("a definition");
+    let found = session
+        .definition("main.wzi", at)
+        .unwrap()
+        .expect("a definition");
     assert_eq!(found.start.line, 5);
     assert_eq!(found.start.column, 3, "the `s` of `shade`");
     assert_eq!(found.end.column, 8);
@@ -257,6 +287,7 @@ fn inside_a_test_block_effects_are_allowed() {
     let at = nth(PROGRAM, "inside a test", 0);
     let allowed = session
         .allowed_effects("main.wzi", at)
+        .unwrap()
         .expect("inside a test is somewhere");
     assert!(allowed.contains(&"io".to_string()), "{allowed:?}");
 }
@@ -272,11 +303,16 @@ fn nowhere_is_not_the_same_answer_as_nothing() {
         ),
         0,
     );
-    assert!(session.allowed_effects("main.wzi", nowhere).is_none());
+    assert!(
+        session
+            .allowed_effects("main.wzi", nowhere)
+            .unwrap()
+            .is_none()
+    );
     // Inside a pure function: here, and nothing.
     let pure = nth(PROGRAM, "if on {", 0);
     assert_eq!(
-        session.allowed_effects("main.wzi", pure),
+        session.allowed_effects("main.wzi", pure).unwrap(),
         Some(Vec::new()),
         "`shade` may do nothing, which is an answer"
     );
@@ -299,9 +335,117 @@ fn effects_answer_even_when_the_program_does_not_check() {
         "fixtures/embedded/programs/queries/effects_answer_even_when_the_program_does_not_check-01.wzi"
     ));
     assert!(session.checked.has_errors());
-    let rows = session.effects();
+    let rows = session.effects().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].function, "f");
+}
+
+#[test]
+fn public_source_positions_have_an_exact_retirement_boundary() {
+    const SOURCE: &str = include_str!(
+        "fixtures/embedded/programs/queries/public_source_positions_have_an_exact_retirement_boundary-01.wzi"
+    );
+    let session = session(SOURCE);
+    let measured = wizc::compiler_control::CompilerRequest::new(Default::default());
+    let positions = session
+        .view()
+        .positions_with_request(&measured, "main.wzi")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        positions
+            .utf16_span(wizc::span::Span::new(0, SOURCE.len() as u32))
+            .unwrap(),
+        (
+            wizc::api::At { line: 0, column: 0 },
+            wizc::api::At { line: 1, column: 0 }
+        )
+    );
+    let before_retirement = measured.usage();
+    positions.retire_with_request(&measured).unwrap();
+    let complete = measured.usage();
+    assert_eq!(complete.work - before_retirement.work, 4);
+    measured.try_publish().unwrap();
+
+    let exact = wizc::compiler_control::CompilerRequest::new(
+        wizc::compiler_control::CompilerLimits {
+            work: complete.work,
+            storage: complete.storage,
+            ..wizc::compiler_control::CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let positions = session
+        .view()
+        .positions_with_request(&exact, "main.wzi")
+        .unwrap()
+        .unwrap();
+    positions
+        .utf16_span(wizc::span::Span::new(0, SOURCE.len() as u32))
+        .unwrap();
+    positions.retire_with_request(&exact).unwrap();
+    assert_eq!(exact.usage(), complete);
+    exact.try_publish().unwrap();
+
+    let one_under = wizc::compiler_control::CompilerRequest::new(
+        wizc::compiler_control::CompilerLimits {
+            work: complete.work - 1,
+            storage: complete.storage,
+            ..wizc::compiler_control::CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let positions = session
+        .view()
+        .positions_with_request(&one_under, "main.wzi")
+        .unwrap()
+        .unwrap();
+    positions
+        .utf16_span(wizc::span::Span::new(0, SOURCE.len() as u32))
+        .unwrap();
+    let error = positions.retire_with_request(&one_under).unwrap_err();
+    assert!(matches!(
+        error,
+        wizc::compiler_control::CompilerError::BudgetExceeded { .. }
+    ));
+    assert_eq!(one_under.try_publish(), Err(error));
+
+    let cancelled = wizc::compiler_control::CompilerRequest::new(Default::default());
+    let positions = session
+        .view()
+        .positions_with_request(&cancelled, "main.wzi")
+        .unwrap()
+        .unwrap();
+    let before = cancelled.usage();
+    assert!(cancelled.cancel_handle().cancel());
+    assert_eq!(
+        positions.retire_with_request(&cancelled),
+        Err(wizc::compiler_control::CompilerError::Cancelled)
+    );
+    assert_eq!(cancelled.usage(), before);
+    assert_eq!(
+        cancelled.try_publish(),
+        Err(wizc::compiler_control::CompilerError::Cancelled)
+    );
+
+    let original = wizc::compiler_control::CompilerRequest::new(Default::default());
+    let other = wizc::compiler_control::CompilerRequest::new(Default::default());
+    let positions = session
+        .view()
+        .positions_with_request(&original, "main.wzi")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        positions.retire_with_request(&other),
+        Err(wizc::compiler_control::CompilerError::Invalidated)
+    );
+    assert_eq!(
+        original.try_publish(),
+        Err(wizc::compiler_control::CompilerError::Invalidated)
+    );
+    other.try_publish().unwrap();
 }
 
 #[test]
@@ -309,13 +453,23 @@ fn sarif_carries_the_change_a_fix_would_make() {
     let session = session(include_str!(
         "fixtures/embedded/programs/queries/sarif_carries_the_change_a_fix_would_make-01.wzi"
     ));
-    let found = session.diagnostics();
+    let found = session.diagnostics().unwrap();
     let sources: Vec<(String, String)> = session
         .modules
         .iter()
         .map(|m| (m.path.clone(), m.source.clone()))
         .collect();
-    let report = wizc::api::sarif(&found, &sources);
+    let report = wizc::api::sarif(&found, &sources).unwrap();
+    let report: serde_json::Value = serde_json::from_str(&report).expect("valid SARIF JSON");
+    let request = wizc::compiler_control::CompilerRequest::new(Default::default());
+    let prepared =
+        wizc::api::sarif_report_with_request(&request, &found, &session.modules).unwrap();
+    assert_eq!(
+        serde_json::to_string_pretty(&prepared).unwrap(),
+        serde_json::to_string_pretty(&report).unwrap()
+    );
+    prepared.retire_with_request().unwrap();
+    request.try_publish().unwrap();
     let result = &report["runs"][0]["results"][0];
     let fix = &result["fixes"][0];
     // SARIF requires a fix to say what it changes; a description alone made
@@ -338,6 +492,99 @@ fn sarif_carries_the_change_a_fix_would_make() {
 }
 
 #[test]
+fn sarif_preparation_obeys_the_selected_compiler_budget() {
+    let session = session(include_str!(
+        "fixtures/embedded/programs/queries/sarif_carries_the_change_a_fix_would_make-01.wzi"
+    ));
+    let found = session.diagnostics().unwrap();
+    let limits = wizc::compiler_control::CompilerLimits {
+        work: 0,
+        ..wizc::compiler_control::CompilerLimits::V1
+    };
+    let request = wizc::compiler_control::CompilerRequest::new(limits.validate().unwrap());
+    let result = wizc::api::sarif_report_with_request(&request, &found, &session.modules);
+    assert!(matches!(
+        result,
+        Err(wizc::compiler_control::CompilerError::BudgetExceeded { .. })
+    ));
+    assert!(matches!(
+        request.try_publish(),
+        Err(wizc::compiler_control::CompilerError::BudgetExceeded { .. })
+    ));
+}
+
+#[test]
+fn sarif_preparation_has_an_exact_storage_boundary() {
+    let session = session(include_str!(
+        "fixtures/embedded/programs/queries/sarif_carries_the_change_a_fix_would_make-01.wzi"
+    ));
+    let found = session.diagnostics().unwrap();
+    let baseline = wizc::compiler_control::CompilerRequest::new(Default::default());
+    let report = wizc::api::sarif_report_with_request(&baseline, &found, &session.modules).unwrap();
+    let required = baseline.usage().storage;
+    assert!(required > 0);
+    report.retire_with_request().unwrap();
+    baseline.try_publish().unwrap();
+
+    for storage in [required - 1, required] {
+        let limits = wizc::compiler_control::CompilerLimits {
+            storage,
+            ..wizc::compiler_control::CompilerLimits::V1
+        };
+        let request = wizc::compiler_control::CompilerRequest::new(limits.validate().unwrap());
+        let result = wizc::api::sarif_report_with_request(&request, &found, &session.modules);
+        if storage == required {
+            let report = result.unwrap();
+            assert_eq!(request.usage().storage, required);
+            report.retire_with_request().unwrap();
+            request.try_publish().unwrap();
+        } else {
+            assert!(matches!(
+                result,
+                Err(wizc::compiler_control::CompilerError::BudgetExceeded { .. })
+            ));
+        }
+    }
+}
+
+#[test]
+fn sarif_fix_columns_count_unicode_scalars() {
+    let source = "😀x";
+    let edit = wizc::diagnostics::TextEdit {
+        span: wizc::span::Span::new(4, 5),
+        replacement: "y".to_string(),
+    };
+    let found = [wizc::api::FileDiagnostic {
+        file: "unicode.wzi".to_string(),
+        start: wizc::api::At { line: 0, column: 1 },
+        end: wizc::api::At { line: 0, column: 2 },
+        diagnostic: wizc::diagnostics::Diagnostic::error(
+            "unicode-fix",
+            wizc::span::Span::new(4, 5),
+            "replace x",
+        )
+        .with_fixit(
+            "replace x",
+            vec![edit],
+            wizc::diagnostics::Applicability::MachineApplicable,
+        ),
+    }];
+    let request = wizc::compiler_control::CompilerRequest::new(Default::default());
+    let report = wizc::api::owned_sarif_report_with_request(
+        &request,
+        found.to_vec(),
+        &[("unicode.wzi", source)],
+    )
+    .unwrap();
+    let report = serde_json::to_value(report).unwrap();
+    request.try_publish().unwrap();
+    let region = &report["runs"][0]["results"][0]["fixes"][0]["artifactChanges"][0]["replacements"]
+        [0]["deletedRegion"];
+    assert_eq!(region["startColumn"], 2);
+    assert_eq!(region["endColumn"], 3);
+}
+
+#[test]
 fn sarif_turns_a_path_into_a_uri() {
     let modules = vec![
         project::analyze_source(
@@ -354,7 +601,8 @@ fn sarif_turns_a_path_into_a_uri() {
         .iter()
         .map(|m| (m.path.clone(), m.source.clone()))
         .collect();
-    let report = wizc::api::sarif(&session.diagnostics(), &sources);
+    let report = wizc::api::sarif(&session.diagnostics().unwrap(), &sources).unwrap();
+    let report: serde_json::Value = serde_json::from_str(&report).expect("valid SARIF JSON");
     assert_eq!(
         report["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
         serde_json::json!("file:///C:/scratch/a%20b/main.wzi")
@@ -369,12 +617,19 @@ fn a_position_in_utf16_is_not_a_position_in_bytes() {
     let session = session(source);
     let wide = session
         .offset_of_utf16("main.wzi", 2, 26)
+        .unwrap()
         .expect("a position");
-    let narrow = session.offset_of("main.wzi", 2, 26).expect("a position");
+    let narrow = session
+        .offset_of("main.wzi", 2, 26)
+        .unwrap()
+        .expect("a position");
     assert_ne!(wide, narrow, "three astral emoji sit between them");
     assert_eq!(&source[wide as usize..wide as usize + 3], "tag");
     // And back again.
-    let at = session.at_utf16("main.wzi", wide).expect("a position");
+    let at = session
+        .at_utf16("main.wzi", wide)
+        .unwrap()
+        .expect("a position");
     assert_eq!((at.line, at.column), (2, 26));
 }
 
@@ -501,13 +756,13 @@ fn a_position_outside_the_file_is_no_position() {
     );
     let session = session(source);
     // Line 2 is `}`, one character long.
-    assert_eq!(session.offset_of("main.wzi", 2, 9), None);
-    assert_eq!(session.offset_of("main.wzi", 0, 400), None);
-    assert_eq!(session.offset_of_utf16("main.wzi", 2, 9), None);
+    assert_eq!(session.offset_of("main.wzi", 2, 9).unwrap(), None);
+    assert_eq!(session.offset_of("main.wzi", 0, 400).unwrap(), None);
+    assert_eq!(session.offset_of_utf16("main.wzi", 2, 9).unwrap(), None);
     // The last position that *is* in the file still answers.
-    assert_eq!(session.offset_of("main.wzi", 1, 4), Some(16));
-    assert!(session.at("main.wzi", 4_000).is_none());
-    assert!(session.at_utf16("main.wzi", 4_000).is_none());
+    assert_eq!(session.offset_of("main.wzi", 1, 4).unwrap(), Some(16));
+    assert!(session.at("main.wzi", 4_000).unwrap().is_none());
+    assert!(session.at_utf16("main.wzi", 4_000).unwrap().is_none());
 }
 
 #[test]
@@ -517,7 +772,7 @@ fn a_column_inside_a_character_is_no_position() {
         "fixtures/embedded/programs/queries/a_column_inside_a_character_is_no_position-01.wzi"
     );
     let session = session(source);
-    assert!(session.at("main.wzi", 4).is_none());
+    assert!(session.at("main.wzi", 4).unwrap().is_none());
     assert!(session.members("main.wzi", 4).unwrap().is_empty());
 }
 
@@ -562,7 +817,7 @@ fn a_map_entry_is_both_a_lookup_and_a_place() {
         "fixtures/embedded/programs/queries/a_map_entry_is_both_a_lookup_and_a_place-01.wzi"
     );
     let session = session(source);
-    let found = session.diagnostics();
+    let found = session.diagnostics().unwrap();
     assert!(found.is_empty(), "{found:?}");
 
     let names: Vec<String> = members_after(&session, "main.wzi", source, "m[\"k\"].", 0)
@@ -585,9 +840,9 @@ fn map_entry_method_identities_use_full_call_viability() {
     );
     let checked = session(source);
     assert!(
-        checked.diagnostics().is_empty(),
+        checked.diagnostics().unwrap().is_empty(),
         "{:?}",
-        checked.diagnostics()
+        checked.diagnostics().unwrap()
     );
     assert_eq!(run_both(&checked), "10 1 2 [7, 8] [1, 4] [5, 6]\n");
 
@@ -705,6 +960,7 @@ fn map_entry_dot_calls_reject_the_two_invalid_receiver_identities() {
 fn reported(session: &Session) -> Vec<(&'static str, String)> {
     session
         .diagnostics()
+        .unwrap()
         .iter()
         .map(|diagnostic| {
             (
@@ -727,9 +983,9 @@ fn members_follow_home_module_shadowing_and_prelude_precedence() {
     let model = project::analyze_source("model", "model.wzi", model_source.to_string()).unwrap();
     let session = Session::from_modules(vec![main, model], 0).unwrap();
     assert!(
-        session.diagnostics().is_empty(),
+        session.diagnostics().unwrap().is_empty(),
         "{:?}",
-        session.diagnostics()
+        session.diagnostics().unwrap()
     );
 
     let members = members_after(&session, "main.wzi", main_source, "item.", 0);
@@ -764,6 +1020,7 @@ fn receiver_home_functions_stay_out_of_bare_prelude_overloads() {
     .unwrap();
     let codes: Vec<_> = session
         .diagnostics()
+        .unwrap()
         .iter()
         .map(|diagnostic| diagnostic.diagnostic.code)
         .collect();
@@ -771,10 +1028,11 @@ fn receiver_home_functions_stay_out_of_bare_prelude_overloads() {
     assert!(
         session
             .diagnostics()
+            .unwrap()
             .iter()
             .any(|diagnostic| diagnostic.diagnostic.message.contains("Did you mean `map`")),
         "{:?}",
-        session.diagnostics()
+        session.diagnostics().unwrap()
     );
     let members = members_after(&session, "main.wzi", main_source, "box.", 0);
     let map = members
@@ -787,11 +1045,14 @@ fn receiver_home_functions_stay_out_of_bare_prelude_overloads() {
     );
     let dot = nth(main_source, "box.map", 0) + "box.".len() as u32;
     assert_eq!(
-        session.definition("main.wzi", dot).map(|at| at.file),
+        session
+            .definition("main.wzi", dot)
+            .unwrap()
+            .map(|at| at.file),
         Some("shapes.wzi".to_string())
     );
     let bare = nth(main_source, "map(box", 0);
-    assert!(session.definition("main.wzi", bare).is_none());
+    assert!(session.definition("main.wzi", bare).unwrap().is_none());
 }
 
 #[test]
@@ -806,9 +1067,9 @@ fn struct_constructor_values_support_ufcs() {
     let types = project::analyze_source("types", "types.wzi", types_source.to_string()).unwrap();
     let session = Session::from_modules(vec![main, types], 0).unwrap();
     assert!(
-        session.diagnostics().is_empty(),
+        session.diagnostics().unwrap().is_empty(),
         "{:?}",
-        session.diagnostics()
+        session.diagnostics().unwrap()
     );
     assert_eq!(
         run_both(&session),
@@ -837,9 +1098,9 @@ fn members_recover_leading_dot_whitespace_and_unwrap_optional_receivers() {
     );
     let session = session(source);
     assert!(
-        session.diagnostics().is_empty(),
+        session.diagnostics().unwrap().is_empty(),
         "{:?}",
-        session.diagnostics()
+        session.diagnostics().unwrap()
     );
 
     let multiline = members_after(&session, "main.wzi", source, "\n        .", 0);
@@ -870,6 +1131,7 @@ fn map_place_members_follow_capture_mutability() {
     assert!(
         checked
             .diagnostics()
+            .unwrap()
             .iter()
             .any(|diagnostic| diagnostic.diagnostic.code == "escaping-capture")
     );
@@ -886,7 +1148,7 @@ fn map_place_members_follow_capture_mutability() {
         "fixtures/embedded/programs/queries/map_entry_members_on_immutable_maps_stay_read_only-01.wzi"
     );
     let immutable = session(immutable_source);
-    assert!(immutable.diagnostics().is_empty());
+    assert!(immutable.diagnostics().unwrap().is_empty());
     let members = members_after(
         &immutable,
         "main.wzi",
@@ -906,9 +1168,9 @@ fn member_matching_shares_each_generic_substitution() {
     );
     let session = session(source);
     assert!(
-        session.diagnostics().is_empty(),
+        session.diagnostics().unwrap().is_empty(),
         "{:?}",
-        session.diagnostics()
+        session.diagnostics().unwrap()
     );
 
     let hetero = members_after(&session, "main.wzi", source, "hetero.", 0);
@@ -928,6 +1190,7 @@ fn receiver_bounds_filter_member_candidates_without_changing_diagnostics_or_shad
     let session = session(source);
     let codes: Vec<_> = session
         .diagnostics()
+        .unwrap()
         .iter()
         .map(|diagnostic| diagnostic.diagnostic.code)
         .collect();
@@ -978,7 +1241,9 @@ fn receiver_bounds_filter_member_candidates_without_changing_diagnostics_or_shad
         "{bounded:?}"
     );
     assert_eq!(
-        session.type_at("main.wzi", nth(source, "= []", 0) + "= [".len() as u32,),
+        session
+            .type_at("main.wzi", nth(source, "= []", 0) + "= [".len() as u32,)
+            .unwrap(),
         Some("List<T>".to_string())
     );
     let shadow_source =
@@ -990,6 +1255,7 @@ fn receiver_bounds_filter_member_candidates_without_changing_diagnostics_or_shad
     .unwrap();
     let shadow_codes: Vec<_> = shadow_session
         .diagnostics()
+        .unwrap()
         .iter()
         .map(|diagnostic| diagnostic.diagnostic.code)
         .collect();
@@ -1008,9 +1274,9 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
     );
     let checked = session(source);
     assert!(
-        checked.diagnostics().is_empty(),
+        checked.diagnostics().unwrap().is_empty(),
         "{:#?}",
-        checked.diagnostics()
+        checked.diagnostics().unwrap()
     );
     assert_eq!(
         run_both(&checked),
@@ -1075,7 +1341,7 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
     );
     let hole_session = session(hole_source);
     assert!(!hole_session.checked.has_errors());
-    let holes = hole_session.holes();
+    let holes = hole_session.holes().unwrap();
     assert_eq!(holes.len(), 2);
     assert_eq!(holes[0].expected, "Int");
     assert_eq!(holes[1].expected, "List<Int>");
@@ -1086,6 +1352,7 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
     let overloads = session(overload_source);
     let codes: Vec<_> = overloads
         .diagnostics()
+        .unwrap()
         .iter()
         .map(|entry| entry.diagnostic.code)
         .collect();
@@ -1098,6 +1365,7 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
     assert!(
         ambiguous
             .diagnostics()
+            .unwrap()
             .iter()
             .any(|entry| entry.diagnostic.code == "ambiguous-variant")
     );
@@ -1113,7 +1381,11 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
         "fixtures/embedded/programs/queries/other_enum_variant_shadows_type_in_value_context-01.wzi"
     );
     let shadow = session(shadow_source);
-    assert!(!shadow.checked.has_errors(), "{:?}", shadow.diagnostics());
+    assert!(
+        !shadow.checked.has_errors(),
+        "{:?}",
+        shadow.diagnostics().unwrap()
+    );
     assert_eq!(run_both(&shadow), "ok ok\n");
     let shadow_members: Vec<_> = members_after(&shadow, "main.wzi", shadow_source, "Type.", 0)
         .into_iter()
@@ -1134,6 +1406,7 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
     let field = session(field_source);
     let field_codes: Vec<_> = field
         .diagnostics()
+        .unwrap()
         .iter()
         .map(|entry| entry.diagnostic.code)
         .collect();
@@ -1145,6 +1418,7 @@ fn unresolved_receivers_use_the_same_full_call_inputs_as_prefix_form() {
     let inout = session(inout_source);
     let inout_codes: Vec<_> = inout
         .diagnostics()
+        .unwrap()
         .iter()
         .map(|entry| entry.diagnostic.code)
         .collect();
@@ -1236,6 +1510,7 @@ fn ordinary_members_follow_place_and_capture_mutability() {
     assert!(
         session
             .diagnostics()
+            .unwrap()
             .iter()
             .any(|diagnostic| diagnostic.diagnostic.code == "escaping-capture")
     );
@@ -1268,9 +1543,9 @@ fn enum_qualifiers_offer_their_variants() {
     let types = project::analyze_source("types", "types.wzi", types_source.to_string()).unwrap();
     let session = Session::from_modules(vec![main, types], 0).unwrap();
     assert!(
-        session.diagnostics().is_empty(),
+        session.diagnostics().unwrap().is_empty(),
         "{:?}",
-        session.diagnostics()
+        session.diagnostics().unwrap()
     );
 
     let names = |needle: &str, n: usize| -> Vec<String> {
@@ -1421,6 +1696,7 @@ fn qualified_modules_export_only_types_they_declare() {
     .unwrap();
     let codes: Vec<_> = session
         .diagnostics()
+        .unwrap()
         .iter()
         .filter(|diagnostic| diagnostic.file == "main.wzi")
         .map(|diagnostic| diagnostic.diagnostic.code)
@@ -1430,10 +1706,11 @@ fn qualified_modules_export_only_types_they_declare() {
     assert!(
         session
             .diagnostics()
+            .unwrap()
             .iter()
             .all(|diagnostic| diagnostic.file != "bridge.wzi"),
         "{:?}",
-        session.diagnostics()
+        session.diagnostics().unwrap()
     );
 
     let type_exports: Vec<_> = members_after(&session, "main.wzi", main_source, "bridge.", 1)

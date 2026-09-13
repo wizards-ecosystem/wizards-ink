@@ -18,12 +18,12 @@ fn grouped(meter: &dyn Budget) -> FResult<String> {
 
 #[test]
 fn empty_layout_has_a_hand_enumerated_build_and_render_bill() {
-    check(empty, "\n", 7, 228);
+    check(empty, "\n", 8, 228);
 }
 
 #[test]
 fn fitting_counts_its_own_frame_and_scan_before_rendering() {
-    check(grouped, "x\n", 22, 456);
+    check(grouped, "x\n", 23, 456);
 }
 
 fn check(build: fn(&dyn Budget) -> FResult<String>, expected: &str, work: u64, storage: u64) {

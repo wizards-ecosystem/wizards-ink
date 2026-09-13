@@ -6,18 +6,29 @@
 //! supports through [`Service`], rather than exposing every catalogue entry.
 //!
 //! Catalogued `members` answers with a list, so "no member access" and "no
-//! candidates" both answer `[]`; LSP asks [`Service::member_context_with_request`], which
-//! keeps them apart. Widening the wire answer is an [ADR-0110] schema change.
+//! candidates" both answer `[]`; LSP keeps that distinction through the typed
+//! compiler query. Widening the wire answer is an [ADR-0110] schema change.
 
 #[cfg(test)]
 use std::collections::HashSet;
+use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use serde_json::{Value, json};
-use wizc::api::{FileDiagnostic, ProgramView, Session, SourcePositions};
+use serde::Serialize;
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
+use wizc::api::{
+    FileDiagnostic, FnEffects, HoleAt, HoleContext, Hover, Location, OwnedSarifReport, ProgramView,
+    RetireWithRequest, Session, SourcePositions, Symbol, WorkspaceChange,
+};
 #[cfg(test)]
 use wizc::compiler_control::CompilerProfile;
 use wizc::compiler_control::{CompilerError, CompilerRequest};
+use wizc::diagnostics::Diagnostic;
+
+use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner, retire_scalar_owner};
 
 #[path = "queries/edit.rs"]
 mod edit;
@@ -29,21 +40,245 @@ pub(crate) enum QueryError {
     Compiler(CompilerError),
 }
 
-impl From<String> for QueryError {
-    fn from(message: String) -> Self {
-        Self::Request(message)
+pub(crate) enum QueryAnswer<'request> {
+    Files {
+        files: Vec<String>,
+        workspace: Option<String>,
+    },
+    Edited,
+    Closed,
+    Diagnostics(Vec<FileDiagnostic>),
+    TypeAt(Option<String>),
+    ExpectedType(Option<String>),
+    AllowedEffects(Option<Vec<String>>),
+    Symbols(Vec<Symbol>),
+    Hover(Option<Hover>),
+    Definition(Option<Location>),
+    Rename(WorkspaceChange),
+    Holes(Vec<HoleAt>),
+    Fits(Option<HoleAt>),
+    ContextFor(Option<HoleContext>),
+    Effects(Vec<FnEffects>),
+    Formatted(String),
+    FormatDiagnostics(Vec<Diagnostic>),
+    Explain {
+        code: String,
+        explanation: Option<&'static str>,
+    },
+    Explained(Vec<&'static str>),
+    Sarif(OwnedSarifReport<'request>),
+}
+
+impl Serialize for QueryAnswer<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Files { files, workspace } => FilesAnswer {
+                files,
+                workspace: workspace.as_deref(),
+            }
+            .serialize(serializer),
+            Self::Edited => EditedAnswer { ok: true }.serialize(serializer),
+            Self::Closed => ClosedAnswer { closed: true }.serialize(serializer),
+            Self::Diagnostics(found) => found.serialize(serializer),
+            Self::TypeAt(ty) => TypeAnswer { ty }.serialize(serializer),
+            Self::ExpectedType(expected_type) => {
+                ExpectedTypeAnswer { expected_type }.serialize(serializer)
+            }
+            Self::AllowedEffects(allowed_effects) => {
+                AllowedEffectsAnswer { allowed_effects }.serialize(serializer)
+            }
+            Self::Symbols(symbols) => symbols.serialize(serializer),
+            Self::Hover(hover) => hover.serialize(serializer),
+            Self::Definition(definition) => definition.serialize(serializer),
+            Self::Rename(change) => change.serialize(serializer),
+            Self::Holes(holes) => holes.serialize(serializer),
+            Self::Fits(hole) => hole.serialize(serializer),
+            Self::ContextFor(context) => context.serialize(serializer),
+            Self::Effects(effects) => effects.serialize(serializer),
+            Self::Formatted(text) => FormattedAnswer { text }.serialize(serializer),
+            Self::FormatDiagnostics(diagnostics) => {
+                FormatDiagnosticsAnswer { diagnostics }.serialize(serializer)
+            }
+            Self::Explain { code, explanation } => ExplainAnswer {
+                code,
+                explanation: *explanation,
+            }
+            .serialize(serializer),
+            Self::Explained(codes) => codes.serialize(serializer),
+            Self::Sarif(report) => report.serialize(serializer),
+        }
     }
 }
 
-impl From<&str> for QueryError {
-    fn from(message: &str) -> Self {
-        Self::Request(message.to_string())
+#[cfg(test)]
+impl QueryAnswer<'_> {
+    pub(crate) fn to_value(&self) -> Value {
+        serde_json::to_value(self).expect("compiler query answer serializes")
     }
+}
+
+impl QueryAnswer<'_> {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        match self {
+            Self::Files { files, workspace } => {
+                files.retire_with_request(request)?;
+                workspace.retire_with_request(request)
+            }
+            Self::Edited | Self::Closed => request.poll(),
+            Self::Diagnostics(found) => found.retire_with_request(request),
+            Self::TypeAt(value) | Self::ExpectedType(value) => value.retire_with_request(request),
+            Self::AllowedEffects(effects) => effects.retire_with_request(request),
+            Self::Symbols(symbols) => symbols.retire_with_request(request),
+            Self::Hover(hover) => hover.retire_with_request(request),
+            Self::Definition(location) => location.retire_with_request(request),
+            Self::Rename(change) => change.retire_with_request(request),
+            Self::Holes(holes) => holes.retire_with_request(request),
+            Self::Fits(hole) => hole.retire_with_request(request),
+            Self::ContextFor(context) => context.retire_with_request(request),
+            Self::Effects(effects) => effects.retire_with_request(request),
+            Self::Formatted(text) => text.retire_with_request(request),
+            Self::FormatDiagnostics(diagnostics) => diagnostics.retire_with_request(request),
+            Self::Explain {
+                code,
+                explanation: _,
+            } => {
+                retire_scalar_owner(request)?;
+                code.retire_with_request(request)
+            }
+            Self::Explained(codes) => codes.retire_with_request(request),
+            Self::Sarif(report) => report.retire_with_request(),
+        }
+    }
+}
+
+pub(crate) fn prepare_query_answer<'request, R>(
+    request: &'request CompilerRequest,
+    answer: QueryAnswer<'request>,
+    prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
+) -> Result<R, QueryError> {
+    let response = request.run_external_callback(|| prepare(&answer));
+    answer.retire_with_request(request)?;
+    response
+}
+
+#[derive(Serialize)]
+struct FilesAnswer<'a> {
+    files: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct EditedAnswer {
+    ok: bool,
+}
+
+#[derive(Serialize)]
+struct ClosedAnswer {
+    closed: bool,
+}
+
+#[derive(Serialize)]
+struct TypeAnswer<'a> {
+    #[serde(rename = "type")]
+    ty: &'a Option<String>,
+}
+
+#[derive(Serialize)]
+struct ExpectedTypeAnswer<'a> {
+    expected_type: &'a Option<String>,
+}
+
+#[derive(Serialize)]
+struct AllowedEffectsAnswer<'a> {
+    allowed_effects: &'a Option<Vec<String>>,
+}
+
+#[derive(Serialize)]
+struct FormattedAnswer<'a> {
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+struct FormatDiagnosticsAnswer<'a> {
+    diagnostics: &'a [Diagnostic],
+}
+
+#[derive(Serialize)]
+struct ExplainAnswer<'a> {
+    code: &'a str,
+    explanation: Option<&'static str>,
 }
 
 impl From<CompilerError> for QueryError {
     fn from(error: CompilerError) -> Self {
         Self::Compiler(error)
+    }
+}
+
+impl QueryError {
+    pub(crate) fn retire_with_request(
+        self,
+        request: &CompilerRequest,
+    ) -> Result<(), CompilerError> {
+        match self {
+            Self::Request(message) => message.retire_with_request(request),
+            Self::Compiler(CompilerError::Load(error)) => match request.poll() {
+                Ok(()) => error.retire_with_request(request),
+                Err(sticky) => {
+                    drop(error);
+                    Err(sticky)
+                }
+            },
+            Self::Compiler(error) => {
+                drop(error);
+                match request.poll() {
+                    Err(error) => Err(error),
+                    Ok(()) => Err(request.fail(CompilerError::Invalidated)),
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn request_error(
+    request: &CompilerRequest,
+    arguments: fmt::Arguments<'_>,
+) -> QueryError {
+    match request.format_temporary_text(arguments) {
+        Ok(message) => QueryError::Request(message),
+        Err(error) => QueryError::Compiler(error),
+    }
+}
+
+pub(crate) fn prepare_query_error<R>(
+    request: &CompilerRequest,
+    error: QueryError,
+    prepare: impl FnOnce(&QueryError) -> Result<R, QueryError>,
+) -> Result<R, QueryError> {
+    let response = request.run_external_callback(|| prepare(&error));
+    error.retire_with_request(request)?;
+    response
+}
+
+#[cfg(test)]
+pub(crate) fn publish_prepared_query<T>(
+    request: &CompilerRequest,
+    result: Result<T, QueryError>,
+) -> Result<T, QueryError> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(error @ QueryError::Request(_)) => {
+            request.try_publish()?;
+            Err(error)
+        }
+        Err(error @ QueryError::Compiler(_)) => match request.poll() {
+            Ok(()) => {
+                request.try_publish()?;
+                Err(error)
+            }
+            Err(sticky) => Err(QueryError::Compiler(sticky)),
+        },
     }
 }
 
@@ -78,12 +313,146 @@ pub struct Service {
     current: Option<usize>,
     /// The directory every opened file must be under, when the client is not
     /// the one who chose the files. `None` answers about any path it is given.
-    root: Option<wizc::project::ConfinedSourceRoot>,
+    root: Option<Arc<wizc::project::ConfinedSourceRoot>>,
 }
 
 struct OpenProgram {
     target: ProgramTarget,
     session: Session,
+}
+
+fn add_retirement_work(
+    request: &CompilerRequest,
+    left: u64,
+    right: u64,
+) -> Result<u64, CompilerError> {
+    left.checked_add(right)
+        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
+}
+
+fn scalar_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    Ok(1)
+}
+
+fn charge_program_membership_retirement_walk(
+    request: &CompilerRequest,
+    retained: &[bool],
+) -> Result<(), CompilerError> {
+    request.work(1)?;
+    for _ in retained {
+        request.work(1)?;
+    }
+    Ok(())
+}
+
+fn collect_program_membership_with_request(
+    request: &CompilerRequest,
+    count: usize,
+    mut keep: impl FnMut(usize) -> Result<bool, CompilerError>,
+) -> Result<Vec<bool>, CompilerError> {
+    admit_scalar_collection_owner(request)?;
+    let mut retained = Vec::new();
+    let mut capacity = 0;
+    let collected = (|| -> Result<(), CompilerError> {
+        for index in 0..count {
+            request.work(1)?;
+            let keep = keep(index)?;
+            admit_scalar_owner(request)?;
+            request.push_vec(&mut retained, &mut capacity, keep)?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = collected {
+        if request.poll().is_ok() {
+            charge_program_membership_retirement_walk(request, &retained)?;
+        }
+        drop(retained);
+        return Err(error);
+    }
+    Ok(retained)
+}
+
+fn append_transferred_values<T>(
+    request: &CompilerRequest,
+    target: &mut Vec<T>,
+    capacity: &mut u64,
+    values: Vec<T>,
+) -> Result<(), CompilerError> {
+    if target.is_empty() && !values.is_empty() {
+        admit_scalar_collection_owner(request)?;
+    }
+    let required = target
+        .len()
+        .checked_add(values.len())
+        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+    request.reserve_vec(target, capacity, required)?;
+    let transfer =
+        u64::try_from(values.len()).map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+    let source_shell = u64::from(!values.is_empty());
+    request.work(
+        transfer
+            .checked_add(source_shell)
+            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?,
+    )?;
+    target.extend(values);
+    request.poll()
+}
+
+fn option_scalar_retirement_work(
+    request: &CompilerRequest,
+    present: bool,
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    if present {
+        add_retirement_work(request, 1, scalar_retirement_work(request)?)
+    } else {
+        Ok(1)
+    }
+}
+
+fn service_base_retirement_work(
+    request: &CompilerRequest,
+    current: bool,
+    confined: bool,
+) -> Result<u64, CompilerError> {
+    let mut work = 3;
+    work = add_retirement_work(request, work, 1 + u64::from(current))?;
+    add_retirement_work(request, work, 1 + u64::from(confined))
+}
+
+fn program_target_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
+    request.work(2)?;
+    Ok(2)
+}
+
+fn open_program_retirement_work(
+    request: &CompilerRequest,
+    program: &OpenProgram,
+) -> Result<u64, CompilerError> {
+    open_program_parts_retirement_work(request, &program.target, &program.session)
+}
+
+fn open_program_parts_retirement_work(
+    request: &CompilerRequest,
+    _target: &ProgramTarget,
+    session: &Session,
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    let work = add_retirement_work(request, 1, program_target_retirement_work(request)?)?;
+    add_retirement_work(
+        request,
+        work,
+        session.retirement_work_with_request(request)?,
+    )
+}
+
+fn open_program_after_target_retirement_work(
+    request: &CompilerRequest,
+    session: &Session,
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    add_retirement_work(request, 1, session.retirement_work_with_request(request)?)
 }
 
 #[derive(Clone, Copy)]
@@ -119,22 +488,58 @@ impl<'a> WorkspaceView<'a> {
         (0..self.len()).map(move |index| self.get(index).expect("workspace membership"))
     }
 
+    #[cfg(test)]
     fn find(self, file: &str) -> Option<usize> {
         self.current
             .filter(|index| {
                 self.get(*index)
-                    .is_some_and(|program| program.index_of(file).is_some())
+                    .is_some_and(|program| program.index_of(file).unwrap().is_some())
             })
             .or_else(|| {
                 (0..self.len()).rposition(|index| {
                     self.get(index)
-                        .is_some_and(|program| program.index_of(file).is_some())
+                        .is_some_and(|program| program.index_of(file).unwrap().is_some())
                 })
             })
     }
 
+    fn find_with_request(
+        self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Option<usize>, CompilerError> {
+        if let Some(index) = self.current
+            && let Some(program) = self.get(index)
+            && program.index_of_with_request(request, file)?.is_some()
+        {
+            return Ok(Some(index));
+        }
+        for index in (0..self.len()).rev() {
+            request.work(1)?;
+            if let Some(program) = self.get(index)
+                && program.index_of_with_request(request, file)?.is_some()
+            {
+                return Ok(Some(index));
+            }
+        }
+        request.poll()?;
+        Ok(None)
+    }
+
+    #[cfg(test)]
     pub(crate) fn session_of(self, file: &str) -> Option<ProgramView<'a>> {
         self.get(self.find(file)?)
+    }
+
+    pub(crate) fn session_of_with_request(
+        self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Option<ProgramView<'a>>, CompilerError> {
+        match self.find_with_request(request, file)? {
+            Some(index) => Ok(self.get(index)),
+            None => Ok(None),
+        }
     }
 
     pub(crate) fn positions_with_request<'r>(
@@ -142,14 +547,14 @@ impl<'a> WorkspaceView<'a> {
         request: &'r CompilerRequest,
         file: &str,
     ) -> Result<Option<SourcePositions<'r>>, QueryError> {
-        request.poll()?;
+        request.work(1)?;
         if let Some(program) = self.current.and_then(|index| self.get(index))
             && let Some(positions) = program.positions_with_request(request, file)?
         {
             return Ok(Some(positions));
         }
         for index in (0..self.len()).rev() {
-            request.poll()?;
+            request.work(1)?;
             if let Some(program) = self.get(index)
                 && let Some(positions) = program.positions_with_request(request, file)?
             {
@@ -179,6 +584,12 @@ enum ProgramTarget {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum ProjectLoadFailure {
+    Stop,
+    Recover,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ParamType {
     String,
     Position,
@@ -197,7 +608,7 @@ pub struct Param {
     pub about: &'static str,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum QueryKind {
     Open,
     Edit,
@@ -440,33 +851,62 @@ impl Service {
         }
     }
 
-    /// A service that opens nothing outside `root`: an agent is steered by
-    /// what it reads, and `format` returns the whole text of any file.
-    pub fn confined(root: &Path) -> Result<Service, String> {
-        let root = wizc::project::ConfinedSourceRoot::open(root)
-            .map_err(|error| format!("cannot confine to `{}`: {error}", root.display()))?;
-        Ok(Service {
+    pub(crate) fn within(root: Arc<wizc::project::ConfinedSourceRoot>) -> Service {
+        Service {
             root: Some(root),
             ..Service::new()
-        })
+        }
     }
 
-    fn admit(&self, path: &Path) -> Result<(), String> {
-        let Some(root) = &self.root else {
-            return Ok(());
-        };
-        root.admit(path).map_err(|error| error.message)
+    pub(crate) fn within_with_request(
+        request: &CompilerRequest,
+        root: &Arc<wizc::project::ConfinedSourceRoot>,
+    ) -> Result<Service, CompilerError> {
+        let retirement = service_base_retirement_work(request, false, true)?;
+        request.work(retirement)?;
+        Ok(Service::within(Arc::clone(root)))
+    }
+
+    pub(crate) fn retirement_work_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<u64, CompilerError> {
+        request.poll()?;
+        let mut work =
+            service_base_retirement_work(request, self.current.is_some(), self.root.is_some())?;
+        request.work(1)?;
+        request.work(1)?;
+        for program in &self.programs {
+            work = add_retirement_work(
+                request,
+                work,
+                open_program_retirement_work(request, program)?,
+            )?;
+        }
+
+        request.work(1)?;
+        for _ in &self.buffers {
+            request.work(3)?;
+            work = add_retirement_work(request, work, 3)?;
+        }
+
+        option_scalar_retirement_work(request, self.current.is_some())?;
+        option_scalar_retirement_work(request, self.root.is_some())?;
+        request.poll()?;
+        Ok(work)
     }
 
     fn load_target(
         &self,
         request: &CompilerRequest,
         target: &ProgramTarget,
+        failure: ProjectLoadFailure,
     ) -> Result<Session, CompilerError> {
-        target.load_confined(request, &self.buffers, self.root.as_ref())
+        target.load_confined_with_failure(request, &self.buffers, self.root.as_deref(), failure)
     }
 
     /// The session that knows a file, if any.
+    #[cfg(test)]
     pub fn session_of(&self, file: &str) -> Option<&Session> {
         self.find(file).map(|index| &self.programs[index].session)
     }
@@ -476,18 +916,6 @@ impl Service {
             programs: WorkspacePrograms::Published(&self.programs),
             current: self.current,
         }
-    }
-
-    pub(crate) fn member_context_with_request(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-        offset: u32,
-    ) -> Result<Option<Vec<wizc::api::Symbol>>, QueryError> {
-        request.poll()?;
-        Ok(self
-            .for_file(file)?
-            .member_context_with_request(request, file, offset)?)
     }
 
     /// Every open program, so a whole-workspace answer misses nothing.
@@ -500,7 +928,8 @@ impl Service {
     #[cfg(test)]
     pub fn open_buffer(&mut self, file: &str, source: String) -> Result<(), QueryError> {
         let request = CompilerRequest::new(CompilerProfile::default());
-        self.open_buffer_with_request(&request, file, source)
+        let opened = self.open_buffer_with_request(&request, file, source);
+        publish_prepared_query(&request, opened)
     }
 
     #[cfg(test)]
@@ -534,8 +963,8 @@ impl Service {
         self.change_buffer_view_prepared_with_request(
             request,
             BufferChange::Open {
-                file: file.to_string(),
-                source,
+                file,
+                source: &source,
             },
             prepare,
         )
@@ -549,7 +978,8 @@ impl Service {
     #[cfg(test)]
     pub fn close(&mut self, file: &str) -> Result<(), QueryError> {
         let request = CompilerRequest::new(CompilerProfile::default());
-        self.close_with_request(&request, file)
+        let closed = self.close_with_request(&request, file);
+        publish_prepared_query(&request, closed)
     }
 
     #[cfg(test)]
@@ -579,23 +1009,22 @@ impl Service {
     ) -> Result<R, QueryError> {
         self.change_buffer_view_prepared_with_request(
             request,
-            BufferChange::Close {
-                file: file.to_string(),
-            },
+            BufferChange::Close { file },
             prepare,
         )
     }
 
+    #[cfg(test)]
     fn find(&self, file: &str) -> Option<usize> {
         self.view().find(file)
     }
 
-    fn affected(&self, file: &str) -> Vec<usize> {
-        self.programs
-            .iter()
-            .enumerate()
-            .filter_map(|(index, program)| program.affects(file).then_some(index))
-            .collect()
+    fn find_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Option<usize>, CompilerError> {
+        self.view().find_with_request(request, file)
     }
 
     /// Runs one query. `Err` is a message for the client, never a panic: a
@@ -615,11 +1044,14 @@ impl Service {
         transport_params: &[&str],
     ) -> Result<Value, QueryError> {
         let request = CompilerRequest::new(CompilerProfile::default());
-        if transport_params.is_empty() {
+        let answer = if transport_params.is_empty() {
             self.call_with_request(&request, method, params)
         } else {
-            self.call_prepared_with_request(&request, method, params, transport_params, Ok)
-        }
+            self.call_prepared_with_request(&request, method, params, transport_params, |answer| {
+                Ok(answer.to_value())
+            })
+        };
+        publish_prepared_query(&request, answer)
     }
 
     #[cfg(test)]
@@ -629,100 +1061,223 @@ impl Service {
         method: &str,
         params: &Value,
     ) -> Result<Value, QueryError> {
-        self.call_prepared_with_request(request, method, params, &[], Ok)
+        self.call_prepared_with_request(
+            request,
+            method,
+            params,
+            &[],
+            |answer| Ok(answer.to_value()),
+        )
     }
 
-    pub(crate) fn call_prepared_with_request<R>(
+    pub(crate) fn open_project_recoverable_prepared_with_request<'request, R>(
         &mut self,
-        request: &CompilerRequest,
+        request: &'request CompilerRequest,
+        root: &str,
+        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        request.poll()?;
+        let target_retirement = program_target_retirement_work(request)?;
+        request.work(target_retirement)?;
+        let target = ProgramTarget::Project(PathBuf::from(request.copy_text(root)?));
+        self.open_target_prepared_with_request(
+            request,
+            target,
+            ProjectLoadFailure::Recover,
+            prepare,
+        )
+    }
+
+    fn open_target_prepared_with_request<'request, R>(
+        &mut self,
+        request: &'request CompilerRequest,
+        target: ProgramTarget,
+        failure: ProjectLoadFailure,
+        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        if let Some(root) = &self.root {
+            match &target {
+                ProgramTarget::File(path) | ProgramTarget::Project(path) => {
+                    root.admit_with_request(request, path)?;
+                }
+                ProgramTarget::Virtual(_) => {}
+            }
+        }
+        let mut existing = None;
+        for (index, program) in self.programs.iter().enumerate() {
+            request.work(1)?;
+            if program.target.same_as_with_request(request, &target)? {
+                existing = Some(index);
+                break;
+            }
+        }
+        if let Some(index) = existing {
+            let files = self.programs[index]
+                .session
+                .view()
+                .files_with_request(request)?;
+            let response = prepare_query_answer(
+                request,
+                QueryAnswer::Files {
+                    files,
+                    workspace: None,
+                },
+                prepare,
+            )?;
+            request.work(1)?;
+            request.try_publish()?;
+            self.current = Some(index);
+            return Ok(response);
+        }
+        let session = self.load_target(request, &target, failure)?;
+        let abandoned_retirement = open_program_after_target_retirement_work(request, &session)?;
+        request.work(abandoned_retirement)?;
+        let files = session.view().files_with_request(request)?;
+        let retained =
+            collect_program_membership_with_request(request, self.programs.len(), |index| {
+                let program = &self.programs[index];
+                let keep = match (&target, &program.target) {
+                    (ProgramTarget::Project(_), ProgramTarget::File(entry)) => session
+                        .index_of_with_request(request, path_text_with_request(request, entry)?)?
+                        .is_none(),
+                    _ => true,
+                };
+                Ok(keep)
+            })?;
+        let required = self
+            .programs
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+        charge_program_membership_retirement_walk(request, &retained)?;
+        let mut committed_retirement = 0;
+        for (program, keep) in self.programs.iter().zip(&retained) {
+            request.work(1)?;
+            if !keep {
+                committed_retirement = add_retirement_work(
+                    request,
+                    committed_retirement,
+                    open_program_retirement_work(request, program)?,
+                )?;
+            }
+        }
+        let commit_work = u64::try_from(self.programs.len())
+            .map_err(|_| request.fail(CompilerError::AllocationFailed))?
+            .checked_add(4)
+            .and_then(|work| work.checked_add(committed_retirement))
+            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+        request.work(commit_work)?;
+        let mut next_programs = Vec::new();
+        let mut next_capacity = 0;
+        request.reserve_vec(&mut next_programs, &mut next_capacity, required)?;
+        let response = prepare_query_answer(
+            request,
+            QueryAnswer::Files {
+                files,
+                workspace: None,
+            },
+            prepare,
+        )?;
+        request.try_publish()?;
+        for (program, keep) in std::mem::take(&mut self.programs).into_iter().zip(retained) {
+            if keep {
+                next_programs.push(program);
+            }
+        }
+        next_programs.push(OpenProgram { target, session });
+        self.programs = next_programs;
+        self.current = Some(self.programs.len() - 1);
+        Ok(response)
+    }
+
+    pub(crate) fn call_prepared_with_request<'request, R>(
+        &mut self,
+        request: &'request CompilerRequest,
         method: &str,
         params: &Value,
         transport_params: &[&str],
-        prepare: impl FnOnce(Value) -> Result<R, QueryError>,
+        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
     ) -> Result<R, QueryError> {
         request.poll()?;
-        let kind = validate_query(method, params, transport_params)?;
+        let kind = validate_query(request, method, params, transport_params)?;
         match kind {
             QueryKind::Open => {
                 // Opening a file that is already covered is a no-op, not a
                 // second copy that `edit` will never reach.
                 if let Some(file) = params.get("file").and_then(Value::as_str)
-                    && let Some(index) = self.find(file)
+                    && let Some(index) = self.find_with_request(request, file)?
                 {
-                    let response =
-                        prepare(json!({ "files": self.programs[index].session.files() }))?;
+                    let files = self.programs[index]
+                        .session
+                        .view()
+                        .files_with_request(request)?;
+                    let response = prepare_query_answer(
+                        request,
+                        QueryAnswer::Files {
+                            files,
+                            workspace: None,
+                        },
+                        prepare,
+                    )?;
+                    request.work(1)?;
                     request.try_publish()?;
                     self.current = Some(index);
                     return Ok(response);
                 }
+                let target_retirement = program_target_retirement_work(request)?;
+                request.work(target_retirement)?;
                 let target = if let Some(file) = params.get("file") {
-                    ProgramTarget::File(PathBuf::from(value_text(file, "file")?))
+                    ProgramTarget::File(PathBuf::from(
+                        request.copy_text(value_text(request, file, "file")?)?,
+                    ))
                 } else if let Some(root) = params.get("root") {
-                    ProgramTarget::Project(PathBuf::from(value_text(root, "root")?))
+                    ProgramTarget::Project(PathBuf::from(
+                        request.copy_text(value_text(request, root, "root")?)?,
+                    ))
                 } else {
-                    return Err("open needs exactly one of `file` or `root`".into());
+                    return Err(request_error(
+                        request,
+                        format_args!("open needs exactly one of `file` or `root`"),
+                    ));
                 };
-                match &target {
-                    ProgramTarget::File(path) | ProgramTarget::Project(path) => self.admit(path)?,
-                    ProgramTarget::Virtual(_) => {}
-                }
-                if let Some(index) = self
-                    .programs
-                    .iter()
-                    .position(|program| program.target.same_as(&target))
-                {
-                    let response =
-                        prepare(json!({ "files": self.programs[index].session.files() }))?;
-                    request.try_publish()?;
-                    self.current = Some(index);
-                    return Ok(response);
-                }
-                let session = self.load_target(request, &target)?;
-                let files = session.files();
-                let retained: Vec<_> = self
-                    .programs
-                    .iter()
-                    .map(|program| match (&target, &program.target) {
-                        (ProgramTarget::Project(_), ProgramTarget::File(entry)) => {
-                            session.index_of(&entry.to_string_lossy()).is_none()
-                        }
-                        _ => true,
-                    })
-                    .collect();
-                let mut capacity = 0;
-                let required = self.programs.len() + 1;
-                request.reserve_vec(&mut self.programs, &mut capacity, required)?;
-                let response = prepare(json!({ "files": files }))?;
-                request.try_publish()?;
-                let mut retained = retained.into_iter();
-                self.programs
-                    .retain(|_| retained.next().expect("prepared membership"));
-                self.programs.push(OpenProgram { target, session });
-                self.current = Some(self.programs.len() - 1);
-                Ok(response)
+                self.open_target_prepared_with_request(
+                    request,
+                    target,
+                    ProjectLoadFailure::Stop,
+                    prepare,
+                )
             }
             QueryKind::Edit => {
-                let file = value_text(params.get("file").ok_or("edit needs `file`")?, "file")?;
-                let source =
-                    value_text(params.get("source").ok_or("edit needs `source`")?, "source")?;
+                let file = value_text(
+                    request,
+                    params
+                        .get("file")
+                        .ok_or_else(|| request_error(request, format_args!("edit needs `file`")))?,
+                    "file",
+                )?;
+                let source = value_text(
+                    request,
+                    params.get("source").ok_or_else(|| {
+                        request_error(request, format_args!("edit needs `source`"))
+                    })?,
+                    "source",
+                )?;
                 self.change_buffer_prepared_with_request(
                     request,
-                    BufferChange::Edit {
-                        file: file.to_string(),
-                        source: source.to_string(),
-                    },
-                    || prepare(json!({ "ok": true })),
+                    BufferChange::Edit { file, source },
+                    || prepare_query_answer(request, QueryAnswer::Edited, prepare),
                 )
             }
             kind => {
                 let value = self.read_query(request, kind, params)?;
-                let response = prepare(value)?;
+                let response = prepare_query_answer(request, value, prepare)?;
                 request.try_publish()?;
                 Ok(response)
             }
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn read_with_request(
         &self,
         request: &CompilerRequest,
@@ -731,174 +1286,288 @@ impl Service {
         transport_params: &[&str],
     ) -> Result<Value, QueryError> {
         request.poll()?;
-        let kind = validate_query(method, params, transport_params)?;
-        self.read_query(request, kind, params)
+        let kind = validate_query(request, method, params, transport_params)?;
+        let answer = self.read_query(request, kind, params)?;
+        prepare_query_answer(request, answer, |answer| Ok(answer.to_value()))
     }
 
-    fn read_query(
+    fn read_query<'request>(
         &self,
-        request: &CompilerRequest,
+        request: &'request CompilerRequest,
         kind: QueryKind,
         params: &Value,
-    ) -> Result<Value, QueryError> {
+    ) -> Result<QueryAnswer<'request>, QueryError> {
         match kind {
-            QueryKind::Open | QueryKind::Edit => {
-                Err("a read-only query cannot open or edit a program".into())
-            }
+            QueryKind::Open | QueryKind::Edit => Err(request_error(
+                request,
+                format_args!("a read-only query cannot open or edit a program"),
+            )),
             QueryKind::Diagnostics => {
-                self.any_open()?;
-                Ok(json!(self.view().diagnostics(request)?))
+                self.any_open_with_request(request)?;
+                Ok(QueryAnswer::Diagnostics(self.view().diagnostics(request)?))
             }
             QueryKind::TypeAt => {
-                let (file, offset) = self.position(params)?;
-                let session = self.for_file(&file)?;
-                Ok(json!({ "type": session.type_at(&file, offset) }))
+                let (file, offset) = self.position_with_request(request, params)?;
+                let session = self.for_file_with_request(request, file)?;
+                Ok(QueryAnswer::TypeAt(
+                    session.type_at_with_request(request, file, offset)?,
+                ))
             }
             QueryKind::ExpectedType => {
-                let (file, offset) = self.position(params)?;
-                let session = self.for_file(&file)?;
-                Ok(
-                    json!({ "expected_type": session.expected_type_with_request(request, &file, offset)? }),
-                )
+                let (file, offset) = self.position_with_request(request, params)?;
+                let session = self.for_file_with_request(request, file)?;
+                Ok(QueryAnswer::ExpectedType(
+                    session.expected_type_with_request(request, file, offset)?,
+                ))
             }
             QueryKind::AllowedEffects => {
-                let (file, offset) = self.position(params)?;
-                let session = self.for_file(&file)?;
-                Ok(json!({ "allowed_effects": session.allowed_effects(&file, offset) }))
+                let (file, offset) = self.position_with_request(request, params)?;
+                let session = self.for_file_with_request(request, file)?;
+                Ok(QueryAnswer::AllowedEffects(
+                    session.allowed_effects_with_request(request, file, offset)?,
+                ))
             }
             QueryKind::Symbols => {
-                let (file, offset) = self.position(params)?;
-                let session = self.for_file(&file)?;
-                Ok(json!(session.symbols(&file, offset)))
+                let (file, offset) = self.position_with_request(request, params)?;
+                let session = self.for_file_with_request(request, file)?;
+                Ok(QueryAnswer::Symbols(
+                    session.symbols_with_request(request, file, offset)?,
+                ))
             }
             QueryKind::Members => {
-                let (file, offset) = self.position(params)?;
-                let session = self.for_file(&file)?;
-                Ok(json!(session.members_with_request(request, &file, offset)?))
+                let (file, offset) = self.position_with_request(request, params)?;
+                let session = self.for_file_with_request(request, file)?;
+                Ok(QueryAnswer::Symbols(
+                    session.members_with_request(request, file, offset)?,
+                ))
             }
             QueryKind::Hover => {
-                let (file, offset) = self.position(params)?;
-                let session = self.for_file(&file)?;
-                Ok(json!(session.hover(&file, offset)))
+                let (file, offset) = self.position_with_request(request, params)?;
+                let session = self.for_file_with_request(request, file)?;
+                Ok(QueryAnswer::Hover(
+                    session.hover_with_request(request, file, offset)?,
+                ))
             }
             QueryKind::Definition => {
-                let (file, offset) = self.position(params)?;
-                let session = self.for_file(&file)?;
-                Ok(json!(session.definition(&file, offset)))
+                let (file, offset) = self.position_with_request(request, params)?;
+                let session = self.for_file_with_request(request, file)?;
+                Ok(QueryAnswer::Definition(
+                    session.definition_with_request(request, file, offset)?,
+                ))
             }
             QueryKind::Rename => {
-                let (file, offset) = self.position(params)?;
+                let (file, offset) = self.position_with_request(request, params)?;
                 let new_name = value_text(
-                    params.get("new_name").ok_or("rename needs `new_name`")?,
+                    request,
+                    params.get("new_name").ok_or_else(|| {
+                        request_error(request, format_args!("rename needs `new_name`"))
+                    })?,
                     "new_name",
                 )?;
-                let session = self.for_file(&file)?;
+                let session = self.for_file_with_request(request, file)?;
                 session
-                    .rename_with_request(request, &file, offset, new_name)
-                    .map(|change| json!(change))
-                    .map_err(|failure| match failure {
-                        wizc::api::RenameError::Rejected(failure) => {
-                            QueryError::Request(format!("{}: {}", failure.code, failure.message))
-                        }
-                        wizc::api::RenameError::Compiler(error) => QueryError::Compiler(error),
-                    })
+                    .rename_with_request(request, file, offset, new_name)
+                    .map(QueryAnswer::Rename)
+                    .map_err(|failure| rename_query_error(request, failure))
             }
             QueryKind::Holes => {
-                self.any_open()?;
+                self.any_open_with_request(request)?;
                 let mut all = Vec::new();
+                let mut capacity = 0;
                 for session in self.sessions() {
-                    all.extend(session.holes());
+                    request.work(1)?;
+                    let holes = session.holes_with_request(request)?;
+                    append_transferred_values(request, &mut all, &mut capacity, holes)?;
                 }
-                Ok(json!(all))
+                Ok(QueryAnswer::Holes(all))
             }
             QueryKind::Fits => {
-                let (file, offset) = self.position(params)?;
-                let session = self.for_file(&file)?;
-                Ok(json!(session.fits_with_request(request, &file, offset)?))
+                let (file, offset) = self.position_with_request(request, params)?;
+                let session = self.for_file_with_request(request, file)?;
+                Ok(QueryAnswer::Fits(
+                    session.fits_with_request(request, file, offset)?,
+                ))
             }
             QueryKind::ContextFor => {
-                let (file, offset) = self.position(params)?;
-                let session = self.for_file(&file)?;
-                Ok(json!(
-                    session.context_for_with_request(request, &file, offset)?
+                let (file, offset) = self.position_with_request(request, params)?;
+                let session = self.for_file_with_request(request, file)?;
+                Ok(QueryAnswer::ContextFor(
+                    session.context_for_with_request(request, file, offset)?,
                 ))
             }
             QueryKind::Effects => {
-                self.any_open()?;
+                self.any_open_with_request(request)?;
                 let mut all = Vec::new();
+                let mut capacity = 0;
                 for session in self.sessions() {
-                    all.extend(session.effects());
+                    request.work(1)?;
+                    let effects = session.effects_with_request(request)?;
+                    append_transferred_values(request, &mut all, &mut capacity, effects)?;
                 }
-                Ok(json!(all))
+                Ok(QueryAnswer::Effects(all))
             }
             QueryKind::Format => {
-                let file = value_text(params.get("file").ok_or("format needs `file`")?, "file")?;
-                let session = self.for_file(file)?;
+                let file = value_text(
+                    request,
+                    params.get("file").ok_or_else(|| {
+                        request_error(request, format_args!("format needs `file`"))
+                    })?,
+                    "file",
+                )?;
+                let session = self.for_file_with_request(request, file)?;
                 match session.format_with_request(request, file) {
-                    Ok(Some(text)) => Ok(json!({ "text": text })),
+                    Ok(Some(text)) => Ok(QueryAnswer::Formatted(text)),
                     Err(wizc::fmt::FormatError::Diagnostics(diagnostics)) => {
-                        Ok(json!({ "diagnostics": diagnostics }))
+                        Ok(QueryAnswer::FormatDiagnostics(diagnostics))
                     }
                     Err(wizc::fmt::FormatError::Compiler(error)) => Err(error.into()),
-                    Ok(None) => Err(format!("`{file}` is not open").into()),
+                    Ok(None) => Err(request_error(request, format_args!("`{file}` is not open"))),
                 }
             }
             QueryKind::Explain => {
-                let code = value_text(params.get("code").ok_or("explain needs `code`")?, "code")?;
-                Ok(json!({
-                    "code": code,
-                    "explanation": wizc::explain::explain(code),
-                }))
+                let code = value_text(
+                    request,
+                    params.get("code").ok_or_else(|| {
+                        request_error(request, format_args!("explain needs `code`"))
+                    })?,
+                    "code",
+                )?;
+                admit_scalar_owner(request)?;
+                Ok(QueryAnswer::Explain {
+                    code: request.copy_text(code)?,
+                    explanation: wizc::explain::explain_with_request(request, code)?,
+                })
             }
-            QueryKind::Explained => Ok(json!(wizc::explain::explained())),
+            QueryKind::Explained => Ok(QueryAnswer::Explained(
+                wizc::explain::explained_with_request(request)?,
+            )),
             QueryKind::Sarif => {
-                self.any_open()?;
+                self.any_open_with_request(request)?;
                 let mut found = Vec::new();
+                let mut found_capacity = 0;
                 let mut sources = Vec::new();
+                let mut source_capacity = 0;
                 for session in self.sessions() {
-                    found.extend(session.diagnostics());
+                    request.work(1)?;
+                    let diagnostics = session.diagnostics_with_request(request)?;
+                    append_transferred_values(
+                        request,
+                        &mut found,
+                        &mut found_capacity,
+                        diagnostics,
+                    )?;
+                    let required = sources
+                        .len()
+                        .checked_add(session.modules.len())
+                        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+                    if sources.is_empty() && required != 0 {
+                        admit_scalar_collection_owner(request)?;
+                    }
+                    request.reserve_vec(&mut sources, &mut source_capacity, required)?;
                     for module in &session.modules {
-                        sources.push((module.path.clone(), module.source.clone()));
+                        admit_scalar_owner(request)?;
+                        request.push_vec(
+                            &mut sources,
+                            &mut source_capacity,
+                            (module.path.as_str(), module.source.as_str()),
+                        )?;
                     }
                 }
-                Ok(wizc::api::sarif(&found, &sources))
+                let report = wizc::api::owned_sarif_report_with_request(request, found, &sources)?;
+                let retirement = u64::try_from(sources.len())
+                    .ok()
+                    .and_then(|work| work.checked_add(u64::from(!sources.is_empty())))
+                    .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+                request.work(retirement)?;
+                drop(sources);
+                Ok(QueryAnswer::Sarif(report))
             }
         }
     }
 
-    fn any_open(&self) -> Result<(), String> {
+    fn any_open_with_request(&self, request: &CompilerRequest) -> Result<(), QueryError> {
+        request.work(1)?;
         if self.programs.is_empty() {
-            return Err("no program is open: call `open` first".to_string());
+            return Err(request_error(
+                request,
+                format_args!("no program is open: call `open` first"),
+            ));
         }
         Ok(())
     }
 
-    fn for_file(&self, file: &str) -> Result<&Session, String> {
-        self.any_open()?;
-        self.session_of(file)
-            .ok_or_else(|| format!("`{file}` is not open"))
+    pub(crate) fn for_file_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<&Session, QueryError> {
+        self.any_open_with_request(request)?;
+        match self.find_with_request(request, file)? {
+            Some(index) => Ok(&self.programs[index].session),
+            None => Err(request_error(request, format_args!("`{file}` is not open"))),
+        }
     }
 
     /// A file and an offset from an editor's line and column.
-    pub fn position(&self, params: &Value) -> Result<(String, u32), String> {
-        let file =
-            value_text(params.get("file").ok_or("this query needs `file`")?, "file")?.to_string();
-        let line = number(params.get("line").ok_or("this query needs `line`")?, "line")?;
+    fn position_with_request<'params>(
+        &self,
+        request: &CompilerRequest,
+        params: &'params Value,
+    ) -> Result<(&'params str, u32), QueryError> {
+        let file = value_text(
+            request,
+            params
+                .get("file")
+                .ok_or_else(|| request_error(request, format_args!("this query needs `file`")))?,
+            "file",
+        )?;
+        let line = number(
+            request,
+            params
+                .get("line")
+                .ok_or_else(|| request_error(request, format_args!("this query needs `line`")))?,
+            "line",
+        )?;
         let column = number(
-            params.get("column").ok_or("this query needs `column`")?,
+            request,
+            params
+                .get("column")
+                .ok_or_else(|| request_error(request, format_args!("this query needs `column`")))?,
             "column",
         )?;
-        let session = self.for_file(&file)?;
-        let offset = session
-            .offset_of(&file, line, column)
-            .ok_or_else(|| format!("{file}:{line}:{column} is not in the file"))?;
+        let session = self.for_file_with_request(request, file)?;
+        let positions = session
+            .view()
+            .positions_with_request(request, file)?
+            .ok_or_else(|| request_error(request, format_args!("`{file}` is not open")))?;
+        let offset = positions.scalar_offset(line, column)?;
+        positions.retire_with_request(request)?;
+        let offset = offset.ok_or_else(|| {
+            request_error(
+                request,
+                format_args!("{file}:{line}:{column} is not in the file"),
+            )
+        })?;
         Ok((file, offset))
     }
 }
 
-impl OpenProgram {
-    fn affects(&self, file: &str) -> bool {
-        self.session.index_of(file).is_some() || self.target.covers(file)
+pub(crate) fn rename_query_error(
+    request: &CompilerRequest,
+    error: wizc::api::RenameError,
+) -> QueryError {
+    match error {
+        wizc::api::RenameError::Rejected(failure) => {
+            let replacement = request_error(
+                request,
+                format_args!("{}: {}", failure.code, failure.message),
+            );
+            match failure.retire_with_request(request) {
+                Ok(()) => replacement,
+                Err(error) => QueryError::Compiler(error),
+            }
+        }
+        wizc::api::RenameError::Compiler(error) => QueryError::Compiler(error),
     }
 }
 
@@ -908,6 +1577,16 @@ impl ProgramTarget {
         request: &CompilerRequest,
         sources: &[(String, String)],
         confined: Option<&wizc::project::ConfinedSourceRoot>,
+    ) -> Result<Session, CompilerError> {
+        self.load_confined_with_failure(request, sources, confined, ProjectLoadFailure::Stop)
+    }
+
+    fn load_confined_with_failure(
+        &self,
+        request: &CompilerRequest,
+        sources: &[(String, String)],
+        confined: Option<&wizc::project::ConfinedSourceRoot>,
+        failure: ProjectLoadFailure,
     ) -> Result<Session, CompilerError> {
         match self {
             ProgramTarget::File(file) => match confined {
@@ -920,23 +1599,54 @@ impl ProgramTarget {
                 Some(root) => Session::open_project_confined_with_sources_with_request(
                     request, root, project, sources,
                 ),
+                None if failure == ProjectLoadFailure::Recover => {
+                    Session::open_project_recoverable_with_sources_with_request(
+                        request, project, sources,
+                    )
+                }
                 None => Session::open_project_with_sources_with_request(request, project, sources),
             },
             ProgramTarget::Virtual(file) => {
-                let source = sources
-                    .iter()
-                    .find(|(open, _)| wizc::project::same_file(open, file))
-                    .map(|(_, source)| source.clone())
-                    .ok_or_else(|| wizc::project::LoadError {
-                        code: "missing-buffer",
-                        path: file.clone(),
-                        message: format!("virtual document `{file}` has no open buffer"),
-                    })?;
-                virtual_session(request, file, source)
+                let mut found = None;
+                for (open, source) in sources {
+                    request.work(1)?;
+                    if wizc::project::same_file_with_request(request, open, file)? {
+                        found = Some(source.as_str());
+                        break;
+                    }
+                }
+                let Some(source) = found else {
+                    return Err(CompilerError::Load(
+                        wizc::project::LoadError::missing_buffer_with_request(request, file)?,
+                    ));
+                };
+                Session::from_buffer_with_request(request, file, source)
             }
         }
     }
 
+    fn same_as_with_request(
+        &self,
+        request: &CompilerRequest,
+        other: &ProgramTarget,
+    ) -> Result<bool, CompilerError> {
+        match (self, other) {
+            (ProgramTarget::File(left), ProgramTarget::File(right))
+            | (ProgramTarget::Project(left), ProgramTarget::Project(right)) => {
+                Ok(wizc::project::same_file_with_request(
+                    request,
+                    path_text_with_request(request, left)?,
+                    path_text_with_request(request, right)?,
+                )?)
+            }
+            (ProgramTarget::Virtual(left), ProgramTarget::Virtual(right)) => {
+                Ok(wizc::project::same_file_with_request(request, left, right)?)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    #[cfg(test)]
     fn is_document(&self, file: &str) -> bool {
         match self {
             ProgramTarget::File(entry) => wizc::project::same_file(&entry.to_string_lossy(), file),
@@ -945,22 +1655,7 @@ impl ProgramTarget {
         }
     }
 
-    fn covers(&self, file: &str) -> bool {
-        match self {
-            ProgramTarget::Project(root) if !wizc::project::is_virtual_uri(file) => {
-                let Some(parent) = Path::new(file).parent() else {
-                    return false;
-                };
-                [root.join("src"), root.join("tests")].iter().any(|dir| {
-                    wizc::project::same_file(&parent.to_string_lossy(), &dir.to_string_lossy())
-                })
-            }
-            ProgramTarget::File(entry) => wizc::project::same_file(&entry.to_string_lossy(), file),
-            ProgramTarget::Virtual(open) => wizc::project::same_file(open, file),
-            ProgramTarget::Project(_) => false,
-        }
-    }
-
+    #[cfg(test)]
     fn same_as(&self, other: &ProgramTarget) -> bool {
         match (self, other) {
             (ProgramTarget::File(left), ProgramTarget::File(right))
@@ -975,26 +1670,6 @@ impl ProgramTarget {
     }
 }
 
-fn virtual_session(
-    request: &CompilerRequest,
-    file: &str,
-    source: String,
-) -> Result<Session, CompilerError> {
-    let name = if wizc::project::is_virtual_uri(file) {
-        "buffer".to_string()
-    } else {
-        Path::new(file)
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "buffer".to_string())
-    };
-    let db = wizc::RootDatabase::default();
-    let modules = vec![wizc::project::analyze_source_with_request(
-        request, &db, &name, file, source,
-    )?];
-    Session::from_modules_with_request(request, modules, 0)
-}
-
 impl Default for Service {
     fn default() -> Self {
         Service::new()
@@ -1002,34 +1677,78 @@ impl Default for Service {
 }
 
 fn validate_query(
+    request: &CompilerRequest,
     method: &str,
     params: &Value,
     transport_params: &[&str],
 ) -> Result<QueryKind, QueryError> {
-    let Some(query) = QUERIES.iter().find(|query| query.name == method) else {
+    let mut found = None;
+    for query in QUERIES {
+        request.work(1)?;
+        request.lookup(wire_len(request, method.len())?)?;
+        if query.name == method {
+            found = Some(query);
+            break;
+        }
+    }
+    let Some(query) = found else {
         return if method.is_empty() {
-            Err("a request needs a `method`".into())
+            Err(request_error(
+                request,
+                format_args!("a request needs a `method`"),
+            ))
         } else {
-            Err(format!("no query `{method}`").into())
+            Err(request_error(request, format_args!("no query `{method}`")))
         };
     };
-    let object = params
-        .as_object()
-        .ok_or_else(|| format!("`{method}` parameters must be an object"))?;
-    if let Some(name) = object.keys().find(|name| {
-        !query.params.iter().any(|param| param.name == name.as_str())
-            && !transport_params.contains(&name.as_str())
-    }) {
-        return Err(format!("`{method}` has no `{name}` parameter").into());
-    }
-    if let Some(param) = query
-        .params
-        .iter()
-        .find(|param| param.rule == ParamRule::Required && !object.contains_key(param.name))
-    {
-        return Err(format!("`{method}` needs `{}`", param.name).into());
+    let object = params.as_object().ok_or_else(|| {
+        request_error(
+            request,
+            format_args!("`{method}` parameters must be an object"),
+        )
+    })?;
+    for name in object.keys() {
+        request.work(1)?;
+        request.lookup(wire_len(request, name.len())?)?;
+        let mut known = false;
+        for param in query.params {
+            request.work(1)?;
+            if param.name == name {
+                known = true;
+                break;
+            }
+        }
+        if !known {
+            for transport in transport_params {
+                request.work(1)?;
+                if *transport == name {
+                    known = true;
+                    break;
+                }
+            }
+        }
+        if !known {
+            return Err(request_error(
+                request,
+                format_args!("`{method}` has no `{name}` parameter"),
+            ));
+        }
     }
     for param in query.params {
+        request.work(1)?;
+        if param.rule == ParamRule::Required {
+            request.lookup(wire_len(request, param.name.len())?)?;
+            if !object.contains_key(param.name) {
+                return Err(request_error(
+                    request,
+                    format_args!("`{method}` needs `{}`", param.name),
+                ));
+            }
+        }
+    }
+    for param in query.params {
+        request.work(1)?;
+        request.lookup(wire_len(request, param.name.len())?)?;
         let Some(value) = object.get(param.name) else {
             continue;
         };
@@ -1042,54 +1761,110 @@ fn validate_query(
                 ParamType::String => "a string",
                 ParamType::Position => "a non-negative integer",
             };
-            return Err(format!("`{method}` parameter `{}` must be {expected}", param.name).into());
+            return Err(request_error(
+                request,
+                format_args!("`{method}` parameter `{}` must be {expected}", param.name),
+            ));
         }
     }
     for (index, param) in query.params.iter().enumerate() {
+        request.work(1)?;
         let ParamRule::ExactlyOne(group) = param.rule else {
             continue;
         };
-        if query.params[..index]
-            .iter()
-            .any(|earlier| earlier.rule == ParamRule::ExactlyOne(group))
-        {
+        let mut seen_group = false;
+        for earlier in &query.params[..index] {
+            request.work(1)?;
+            if earlier.rule == ParamRule::ExactlyOne(group) {
+                seen_group = true;
+                break;
+            }
+        }
+        if seen_group {
             continue;
         }
-        let members: Vec<_> = query
-            .params
-            .iter()
-            .filter(|member| member.rule == ParamRule::ExactlyOne(group))
-            .map(|member| member.name)
-            .collect();
-        let supplied = members
-            .iter()
-            .filter(|name| object.contains_key(**name))
-            .count();
+        let mut supplied = 0usize;
+        for member in query.params {
+            request.work(1)?;
+            if member.rule == ParamRule::ExactlyOne(group) {
+                request.lookup(wire_len(request, member.name.len())?)?;
+                supplied = supplied
+                    .checked_add(usize::from(object.contains_key(member.name)))
+                    .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+            }
+        }
         if supplied != 1 {
-            let names = members
-                .iter()
-                .map(|name| format!("`{name}`"))
-                .collect::<Vec<_>>()
-                .join(" or ");
-            return Err(format!("{method} needs exactly one of {names}").into());
+            return Err(request_error(
+                request,
+                format_args!(
+                    "{method} needs exactly one of {}",
+                    ExclusiveNames { query, group }
+                ),
+            ));
         }
     }
     Ok(query.kind)
 }
 
-fn value_text<'a>(value: &'a Value, name: &str) -> Result<&'a str, String> {
-    value
-        .as_str()
-        .ok_or_else(|| format!("`{name}` must be a string"))
+fn wire_len(request: &CompilerRequest, value: usize) -> Result<u64, QueryError> {
+    u64::try_from(value)
+        .map_err(|_| QueryError::Compiler(request.fail(CompilerError::AllocationFailed)))
 }
 
-fn number(value: &Value, name: &str) -> Result<u32, String> {
+fn path_text_with_request<'a>(
+    request: &CompilerRequest,
+    path: &'a Path,
+) -> Result<&'a str, CompilerError> {
+    wizc::project::module_path_text_with_request(request, path)
+}
+
+struct ExclusiveNames<'a> {
+    query: &'a Query,
+    group: &'static str,
+}
+
+impl fmt::Display for ExclusiveNames<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut separator = "";
+        for member in self
+            .query
+            .params
+            .iter()
+            .filter(|member| member.rule == ParamRule::ExactlyOne(self.group))
+        {
+            write!(formatter, "{separator}`{}`", member.name)?;
+            separator = " or ";
+        }
+        Ok(())
+    }
+}
+
+fn value_text<'a>(
+    request: &CompilerRequest,
+    value: &'a Value,
+    name: &str,
+) -> Result<&'a str, QueryError> {
+    request.work(1)?;
+    request.lookup(wire_len(request, name.len())?)?;
+    value
+        .as_str()
+        .ok_or_else(|| request_error(request, format_args!("`{name}` must be a string")))
+}
+
+fn number(request: &CompilerRequest, value: &Value, name: &str) -> Result<u32, QueryError> {
     // Truncating to `u32` would answer for a *different* position, which is
     // worse than refusing.
+    request.work(1)?;
+    request.lookup(wire_len(request, name.len())?)?;
     value
         .as_u64()
         .and_then(|n| u32::try_from(n).ok())
-        .ok_or_else(|| format!("`{name}` must be a number that fits a file"))
+        .ok_or_else(|| {
+            request_error(
+                request,
+                format_args!("`{name}` must be a number that fits a file"),
+            )
+        })
 }
 
 #[cfg(test)]
@@ -1117,6 +1892,713 @@ mod tests {
         service
             .call("open", &json!({ "file": file.to_string_lossy() }))
             .expect("program opens");
+    }
+
+    #[cfg(unix)]
+    fn confined(root: &Path) -> Service {
+        Service::within(Arc::new(
+            wizc::project::ConfinedSourceRoot::open(root).expect("confined source root"),
+        ))
+    }
+
+    #[test]
+    fn query_owned_text_has_exact_and_partial_cancellation_boundaries() {
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let expected = request_error(&measured, format_args!("unknown request"));
+        assert_eq!(expected, QueryError::Request("unknown request".to_string()));
+        let construction = measured.usage();
+        assert!(construction.work > 0);
+        assert!(construction.storage > 0);
+        expected.retire_with_request(&measured).unwrap();
+        let complete = measured.usage();
+        assert_eq!(complete.work, construction.work + 1);
+        assert_eq!(complete.storage, construction.storage);
+        measured.try_publish().unwrap();
+
+        let exact = CompilerRequest::new(
+            wizc::compiler_control::CompilerLimits {
+                work: complete.work,
+                storage: complete.storage,
+                ..wizc::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let expected = request_error(&exact, format_args!("unknown request"));
+        assert_eq!(expected, QueryError::Request("unknown request".to_string()));
+        assert_eq!(exact.usage(), construction);
+        expected.retire_with_request(&exact).unwrap();
+        assert_eq!(exact.usage(), complete);
+        exact.try_publish().unwrap();
+
+        let one_under = CompilerRequest::new(
+            wizc::compiler_control::CompilerLimits {
+                work: complete.work - 1,
+                storage: complete.storage,
+                ..wizc::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let error = request_error(&one_under, format_args!("unknown request"));
+        assert_eq!(one_under.usage(), construction);
+        let refusal = error.retire_with_request(&one_under).unwrap_err();
+        assert!(matches!(refusal, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.try_publish(), Err(refusal));
+
+        let no_owner = CompilerRequest::new(
+            wizc::compiler_control::CompilerLimits {
+                work: 0,
+                ..wizc::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let QueryError::Compiler(error) = request_error(&no_owner, format_args!("unknown request"))
+        else {
+            panic!("an unadmitted query-owned String was constructed")
+        };
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(
+            no_owner.usage(),
+            wizc::compiler_control::CompilerUsage::default()
+        );
+        assert_eq!(no_owner.try_publish(), Err(error));
+
+        struct CancelAfterText<'a>(&'a CompilerRequest);
+
+        impl fmt::Display for CancelAfterText<'_> {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("partial")?;
+                assert!(self.0.cancel_handle().cancel());
+                Ok(())
+            }
+        }
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        assert_eq!(
+            request_error(&cancelled, format_args!("{}", CancelAfterText(&cancelled))),
+            QueryError::Compiler(CompilerError::Cancelled)
+        );
+        assert!(cancelled.usage().work > "partial".len() as u64);
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    #[test]
+    fn query_error_preparation_retires_on_success_and_stops_on_abnormal_exit() {
+        let success = CompilerRequest::new(CompilerProfile::default());
+        let error = request_error(&success, format_args!("invalid request"));
+        let construction = success.usage();
+        assert_eq!(
+            prepare_query_error(&success, error, |error| Ok(error.to_string())).unwrap(),
+            "invalid request"
+        );
+        assert_eq!(success.usage().work, construction.work + 1);
+        success.try_publish().unwrap();
+
+        let refused = CompilerRequest::new(CompilerProfile::default());
+        let error = request_error(&refused, format_args!("invalid request"));
+        let before = refused.usage();
+        let result: Result<(), QueryError> = prepare_query_error(&refused, error, |_| {
+            Err(QueryError::Compiler(
+                refused.fail(CompilerError::AllocationFailed),
+            ))
+        });
+        assert_eq!(
+            result,
+            Err(QueryError::Compiler(CompilerError::AllocationFailed))
+        );
+        assert_eq!(refused.usage(), before);
+        assert_eq!(refused.try_publish(), Err(CompilerError::AllocationFailed));
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        let error = request_error(&cancelled, format_args!("invalid request"));
+        let before = cancelled.usage();
+        let cancel = cancelled.cancel_handle();
+        let result = prepare_query_error(&cancelled, error, |_| {
+            assert!(cancel.cancel());
+            Ok(())
+        });
+        assert_eq!(result, Err(QueryError::Compiler(CompilerError::Cancelled)));
+        assert_eq!(cancelled.usage(), before);
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+
+        let panicked = CompilerRequest::new(CompilerProfile::default());
+        let error = request_error(&panicked, format_args!("invalid request"));
+        let before = panicked.usage();
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            prepare_query_error(&panicked, error, |_| -> Result<(), QueryError> {
+                panic!("error renderer panic")
+            })
+        }));
+        assert!(panic.is_err());
+        assert_eq!(panicked.usage(), before);
+        assert_eq!(panicked.try_publish(), Err(CompilerError::Invalidated));
+    }
+
+    #[test]
+    fn recoverable_load_error_has_exact_and_abnormal_retirement_boundaries() {
+        let load_error = |request: &CompilerRequest| {
+            QueryError::Compiler(CompilerError::Load(
+                wizc::project::LoadError::missing_buffer_with_request(request, "main.wzi").unwrap(),
+            ))
+        };
+
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let error = load_error(&measured);
+        let construction = measured.usage();
+        prepare_query_error(&measured, error, |_| Ok(())).unwrap();
+        let complete = measured.usage();
+        assert_eq!(complete.work, construction.work + 3);
+        assert_eq!(complete.storage, construction.storage);
+        measured.try_publish().unwrap();
+
+        let profile = |work| {
+            wizc::compiler_control::CompilerLimits {
+                work,
+                storage: complete.storage,
+                ..wizc::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap()
+        };
+        let exact = CompilerRequest::new(profile(complete.work));
+        let error = load_error(&exact);
+        assert_eq!(exact.usage(), construction);
+        prepare_query_error(&exact, error, |_| Ok(())).unwrap();
+        assert_eq!(exact.usage(), complete);
+        exact.try_publish().unwrap();
+
+        let one_under = CompilerRequest::new(profile(complete.work - 1));
+        let error = load_error(&one_under);
+        assert_eq!(one_under.usage(), construction);
+        let refusal = prepare_query_error(&one_under, error, |_| Ok(())).unwrap_err();
+        let QueryError::Compiler(refusal) = refusal else {
+            panic!("load-error retirement must fail through the compiler boundary")
+        };
+        assert!(matches!(refusal, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.try_publish(), Err(refusal));
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        let error = load_error(&cancelled);
+        let before = cancelled.usage();
+        let cancel = cancelled.cancel_handle();
+        assert_eq!(
+            prepare_query_error(&cancelled, error, |_| {
+                assert!(cancel.cancel());
+                Ok(())
+            }),
+            Err(QueryError::Compiler(CompilerError::Cancelled))
+        );
+        assert_eq!(cancelled.usage(), before);
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+
+        let panicked = CompilerRequest::new(CompilerProfile::default());
+        let error = load_error(&panicked);
+        let before = panicked.usage();
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            prepare_query_error(&panicked, error, |_| -> Result<(), QueryError> {
+                panic!("load-error renderer panic")
+            })
+        }));
+        assert!(panic.is_err());
+        assert_eq!(panicked.usage(), before);
+        assert_eq!(panicked.try_publish(), Err(CompilerError::Invalidated));
+    }
+
+    #[test]
+    fn prepared_query_adapter_avoids_republication_and_publishes_recoverable_errors() {
+        let published = CompilerRequest::new(CompilerProfile::default());
+        published.try_publish().unwrap();
+        assert_eq!(publish_prepared_query(&published, Ok(7)), Ok(7));
+
+        let recoverable = CompilerRequest::new(CompilerProfile::default());
+        let error = QueryError::Compiler(CompilerError::Load(
+            wizc::project::LoadError::missing_buffer_with_request(&recoverable, "main.wzi")
+                .unwrap(),
+        ));
+        assert!(matches!(
+            publish_prepared_query::<()>(&recoverable, Err(error)),
+            Err(QueryError::Compiler(CompilerError::Load(error)))
+                if error.code == "missing-buffer"
+        ));
+        assert_eq!(recoverable.try_publish(), Err(CompilerError::Invalidated));
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(
+            publish_prepared_query::<()>(
+                &cancelled,
+                Err(QueryError::Compiler(CompilerError::AllocationFailed)),
+            ),
+            Err(QueryError::Compiler(CompilerError::Cancelled))
+        );
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    #[test]
+    fn semantic_rename_rejection_has_exact_and_abnormal_retirement_boundaries() {
+        let rename_error = || {
+            wizc::api::RenameError::Rejected(wizc::api::RenameFailure {
+                code: "invalid-rename",
+                message: "the requested name is reserved".to_string(),
+            })
+        };
+        let mapped = |request: &CompilerRequest| rename_query_error(request, rename_error());
+
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let error = mapped(&measured);
+        assert!(matches!(&error, QueryError::Request(message) if message ==
+            "invalid-rename: the requested name is reserved"));
+        let construction = measured.usage();
+        prepare_query_error(&measured, error, |_| Ok(())).unwrap();
+        let complete = measured.usage();
+        assert_eq!(complete.work, construction.work + 1);
+        assert_eq!(complete.storage, construction.storage);
+        measured.try_publish().unwrap();
+
+        let profile = |work| {
+            wizc::compiler_control::CompilerLimits {
+                work,
+                storage: complete.storage,
+                ..wizc::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap()
+        };
+        let exact = CompilerRequest::new(profile(complete.work));
+        let error = mapped(&exact);
+        assert_eq!(exact.usage(), construction);
+        prepare_query_error(&exact, error, |_| Ok(())).unwrap();
+        assert_eq!(exact.usage(), complete);
+        exact.try_publish().unwrap();
+
+        let one_under = CompilerRequest::new(profile(complete.work - 1));
+        let error = mapped(&one_under);
+        assert_eq!(one_under.usage(), construction);
+        let refusal = prepare_query_error(&one_under, error, |_| Ok(())).unwrap_err();
+        let QueryError::Compiler(refusal) = refusal else {
+            panic!("rename-error retirement must fail through the compiler boundary")
+        };
+        assert!(matches!(refusal, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.try_publish(), Err(refusal));
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        let error = mapped(&cancelled);
+        let before = cancelled.usage();
+        let cancel = cancelled.cancel_handle();
+        assert_eq!(
+            prepare_query_error(&cancelled, error, |_| {
+                assert!(cancel.cancel());
+                Ok(())
+            }),
+            Err(QueryError::Compiler(CompilerError::Cancelled))
+        );
+        assert_eq!(cancelled.usage(), before);
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+
+        let panicked = CompilerRequest::new(CompilerProfile::default());
+        let error = mapped(&panicked);
+        let before = panicked.usage();
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            prepare_query_error(&panicked, error, |_| -> Result<(), QueryError> {
+                panic!("rename-error renderer panic")
+            })
+        }));
+        assert!(panic.is_err());
+        assert_eq!(panicked.usage(), before);
+        assert_eq!(panicked.try_publish(), Err(CompilerError::Invalidated));
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn confined_service_owner_is_admitted_before_construction() {
+        let directory = scratch("confined-service-owner");
+        let root = Arc::new(
+            wizc::project::ConfinedSourceRoot::open(&directory).expect("confined source root"),
+        );
+
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let service = Service::within_with_request(&measured, &root).unwrap();
+        let admitted = measured.usage().work;
+        assert!(admitted > 0);
+        assert_eq!(
+            service.retirement_work_with_request(&measured).unwrap(),
+            admitted
+        );
+        assert_eq!(measured.usage().work, 2 * admitted);
+        drop(service);
+        measured.try_publish().unwrap();
+
+        let exact = CompilerRequest::new(
+            wizc::compiler_control::CompilerLimits {
+                work: 2 * admitted,
+                ..wizc::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let service = Service::within_with_request(&exact, &root).unwrap();
+        assert_eq!(
+            service.retirement_work_with_request(&exact).unwrap(),
+            admitted
+        );
+        drop(service);
+        assert_eq!(exact.usage().work, 2 * admitted);
+        exact.try_publish().unwrap();
+
+        let one_under = CompilerRequest::new(
+            wizc::compiler_control::CompilerLimits {
+                work: admitted - 1,
+                ..wizc::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let references = Arc::strong_count(&root);
+        let error = match Service::within_with_request(&one_under, &root) {
+            Ok(_) => panic!("confined Service was constructed without its owner permit"),
+            Err(error) => error,
+        };
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(
+            one_under.usage(),
+            wizc::compiler_control::CompilerUsage::default()
+        );
+        assert_eq!(Arc::strong_count(&root), references);
+        assert_eq!(one_under.try_publish(), Err(error));
+
+        let cancelled = CompilerRequest::new(
+            wizc::compiler_control::CompilerLimits {
+                work: admitted,
+                ..wizc::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let service = Service::within_with_request(&cancelled, &root).unwrap();
+        assert!(cancelled.cancel_handle().cancel());
+        drop(service);
+        assert_eq!(cancelled.usage().work, admitted);
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+
+        drop(root);
+        std::fs::remove_dir_all(directory).expect("remove scratch directory");
+    }
+
+    fn cancel_second_membership(
+        request: &CompilerRequest,
+        calls: &std::cell::Cell<usize>,
+        boundary: &std::cell::Cell<u64>,
+    ) -> Result<Vec<bool>, CompilerError> {
+        collect_program_membership_with_request(request, 2, |_| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                boundary.set(request.usage().work);
+                assert!(request.cancel_handle().cancel());
+                return Err(CompilerError::Cancelled);
+            }
+            Ok(true)
+        })
+    }
+
+    #[test]
+    fn program_membership_prepays_partial_collection_retirement() {
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let calls = std::cell::Cell::new(0);
+        let boundary = std::cell::Cell::new(0);
+        assert_eq!(
+            cancel_second_membership(&measured, &calls, &boundary),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(calls.get(), 2);
+        let boundary = boundary.get();
+        assert!(boundary > 2);
+        assert_eq!(measured.usage().work, boundary);
+        assert_eq!(measured.try_publish(), Err(CompilerError::Cancelled));
+
+        let exact = CompilerRequest::new(
+            wizc::compiler_control::CompilerLimits {
+                work: boundary,
+                ..wizc::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let calls = std::cell::Cell::new(0);
+        let exact_boundary = std::cell::Cell::new(0);
+        assert_eq!(
+            cancel_second_membership(&exact, &calls, &exact_boundary),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(calls.get(), 2);
+        assert_eq!(exact_boundary.get(), boundary);
+        assert_eq!(exact.usage().work, boundary);
+        assert_eq!(exact.try_publish(), Err(CompilerError::Cancelled));
+
+        let one_under = CompilerRequest::new(
+            wizc::compiler_control::CompilerLimits {
+                work: boundary - 1,
+                ..wizc::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let calls = std::cell::Cell::new(0);
+        let refused_boundary = std::cell::Cell::new(0);
+        let error = cancel_second_membership(&one_under, &calls, &refused_boundary).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(calls.get(), 1);
+        assert_eq!(refused_boundary.get(), 0);
+        assert_eq!(one_under.usage().work, boundary - 1);
+        assert_eq!(one_under.try_publish(), Err(error));
+
+        let no_shell = CompilerRequest::new(
+            wizc::compiler_control::CompilerLimits {
+                work: 0,
+                ..wizc::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let calls = std::cell::Cell::new(0);
+        let no_boundary = std::cell::Cell::new(0);
+        let error = cancel_second_membership(&no_shell, &calls, &no_boundary).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(calls.get(), 0);
+        assert_eq!(
+            no_shell.usage(),
+            wizc::compiler_control::CompilerUsage::default()
+        );
+        assert_eq!(no_shell.try_publish(), Err(error));
+    }
+
+    #[test]
+    fn transferred_query_collections_have_exact_and_cancelled_boundaries() {
+        let run = |request: &CompilerRequest| {
+            let mut output = Vec::new();
+            let mut capacity = 0;
+            append_transferred_values(request, &mut output, &mut capacity, vec![1, 2])?;
+            Ok::<_, CompilerError>(output)
+        };
+
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        assert_eq!(run(&measured).unwrap(), [1, 2]);
+        let usage = measured.usage();
+        measured.try_publish().unwrap();
+
+        let exact = CompilerRequest::new(
+            wizc::compiler_control::CompilerLimits {
+                work: usage.work,
+                storage: usage.storage,
+                ..wizc::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        assert_eq!(run(&exact).unwrap(), [1, 2]);
+        assert_eq!(exact.usage(), usage);
+        exact.try_publish().unwrap();
+
+        for limits in [
+            wizc::compiler_control::CompilerLimits {
+                work: usage.work - 1,
+                storage: usage.storage,
+                ..wizc::compiler_control::CompilerLimits::V1
+            },
+            wizc::compiler_control::CompilerLimits {
+                work: usage.work,
+                storage: usage.storage - 1,
+                ..wizc::compiler_control::CompilerLimits::V1
+            },
+        ] {
+            let request = CompilerRequest::new(limits.validate().unwrap());
+            let error = run(&request).unwrap_err();
+            assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+            assert_eq!(request.poll(), Err(error.clone()));
+            assert_eq!(request.try_publish(), Err(error));
+        }
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(run(&cancelled), Err(CompilerError::Cancelled));
+        assert_eq!(
+            cancelled.usage(),
+            wizc::compiler_control::CompilerUsage::default()
+        );
+    }
+
+    fn one_code_answer(
+        request: &CompilerRequest,
+        prepare: impl FnOnce(&QueryAnswer<'_>) -> Result<(), QueryError>,
+    ) -> Result<(), QueryError> {
+        admit_scalar_collection_owner(request)?;
+        let mut codes = Vec::new();
+        let mut capacity = 0;
+        admit_scalar_owner(request)?;
+        request.push_vec(&mut codes, &mut capacity, "code")?;
+        prepare_query_answer(request, QueryAnswer::Explained(codes), prepare)
+    }
+
+    fn one_explain_answer(
+        request: &CompilerRequest,
+        prepare: impl FnOnce(&QueryAnswer<'_>) -> Result<(), QueryError>,
+    ) -> Result<(), QueryError> {
+        admit_scalar_owner(request)?;
+        let code = request.copy_text("not-iterable")?;
+        prepare_query_answer(
+            request,
+            QueryAnswer::Explain {
+                code,
+                explanation: Some("explanation"),
+            },
+            prepare,
+        )
+    }
+
+    #[test]
+    fn explain_answer_carrier_has_exact_and_abnormal_retirement_boundaries() {
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        one_explain_answer(&measured, |_| Ok(())).unwrap();
+        let usage = measured.usage();
+        assert!(usage.work > 0);
+        assert!(usage.storage > 0);
+        measured.try_publish().unwrap();
+
+        let profile = |work, storage| {
+            wizc::compiler_control::CompilerLimits {
+                work,
+                storage,
+                ..wizc::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap()
+        };
+        let exact = CompilerRequest::new(profile(usage.work, usage.storage));
+        one_explain_answer(&exact, |_| Ok(())).unwrap();
+        assert_eq!(exact.usage(), usage);
+        exact.try_publish().unwrap();
+
+        for (work, storage) in [
+            (usage.work - 1, usage.storage),
+            (usage.work, usage.storage - 1),
+        ] {
+            let refused = CompilerRequest::new(profile(work, storage));
+            let QueryError::Compiler(error) = one_explain_answer(&refused, |_| Ok(())).unwrap_err()
+            else {
+                panic!("one-under explain cleanup did not return a compiler refusal")
+            };
+            assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+            assert_eq!(refused.try_publish(), Err(error));
+        }
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        admit_scalar_owner(&cancelled).unwrap();
+        let code = cancelled.copy_text("not-iterable").unwrap();
+        let before = cancelled.usage();
+        let cancel = cancelled.cancel_handle();
+        assert_eq!(
+            prepare_query_answer(
+                &cancelled,
+                QueryAnswer::Explain {
+                    code,
+                    explanation: Some("explanation"),
+                },
+                |_| {
+                    assert!(cancel.cancel());
+                    Ok(())
+                },
+            ),
+            Err(QueryError::Compiler(CompilerError::Cancelled))
+        );
+        assert_eq!(cancelled.usage(), before);
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    #[test]
+    fn query_answer_cleanup_has_exact_empty_error_and_one_under_boundaries() {
+        let empty = CompilerRequest::new(CompilerProfile::default());
+        prepare_query_answer(&empty, QueryAnswer::Explained(Vec::new()), |_| Ok(())).unwrap();
+        assert_eq!(empty.usage(), Default::default());
+        empty.try_publish().unwrap();
+
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        one_code_answer(&measured, |_| Ok(())).unwrap();
+        let usage = measured.usage();
+        assert_eq!(usage.work, 5);
+        assert!(usage.storage > 0);
+        measured.try_publish().unwrap();
+
+        let exact = CompilerRequest::new(
+            wizc::compiler_control::CompilerLimits {
+                work: usage.work,
+                storage: usage.storage,
+                ..wizc::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        one_code_answer(&exact, |_| {
+            Err(QueryError::Request("renderer refused".to_string()))
+        })
+        .unwrap_err();
+        assert_eq!(exact.usage(), usage);
+        exact.try_publish().unwrap();
+
+        let one_under = CompilerRequest::new(
+            wizc::compiler_control::CompilerLimits {
+                work: usage.work - 1,
+                storage: usage.storage,
+                ..wizc::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let QueryError::Compiler(error) = one_code_answer(&one_under, |_| Ok(())).unwrap_err()
+        else {
+            panic!("one-under cleanup did not return a compiler refusal")
+        };
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.usage().work, usage.work - 1);
+        assert_eq!(one_under.try_publish(), Err(error));
+    }
+
+    #[test]
+    fn panicking_query_callback_invalidates_without_running_normal_cleanup() {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        admit_scalar_collection_owner(&request).unwrap();
+        admit_scalar_owner(&request).unwrap();
+        let before = request.usage();
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            prepare_query_answer(
+                &request,
+                QueryAnswer::Explained(vec!["code"]),
+                |_| -> Result<(), QueryError> { panic!("renderer panic") },
+            )
+        }));
+        assert!(panic.is_err());
+        assert_eq!(request.usage(), before);
+        assert_eq!(request.poll(), Err(CompilerError::Invalidated));
+        assert_eq!(request.try_publish(), Err(CompilerError::Invalidated));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invalid_native_module_paths_use_controlled_project_materialization() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+
+        let path = PathBuf::from(OsString::from_vec(b"bad-\xff.wzi".to_vec()));
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let error = path_text_with_request(&request, &path).unwrap_err();
+        let CompilerError::Load(load) = &error else {
+            panic!("invalid native module path did not produce a load error")
+        };
+        assert_eq!(load.code, "invalid-module-path");
+        assert_eq!(load.path, "bad-\u{fffd}.wzi");
+        assert!(load.message.contains("bad-\u{fffd}.wzi"));
+        assert_eq!(request.poll(), Err(error.clone()));
+        assert_eq!(request.try_publish(), Err(error));
     }
 
     #[test]
@@ -1153,7 +2635,9 @@ mod tests {
                 view.session_of("./shared.wzi")
                     .unwrap()
                     .at_utf16("./shared.wzi", 9)
+                    .unwrap()
             );
+            positions.retire_with_request(&request).unwrap();
         }
         request.try_publish().unwrap();
     }
@@ -1162,10 +2646,11 @@ mod tests {
     fn read_composition_leaves_one_publication_to_its_caller() {
         let service = Service::new();
         let request = CompilerRequest::new(CompilerProfile::default());
-        assert!(matches!(
-            service.read_with_request(&request, "open", &json!({ "file": "unused.wzi" }), &[]),
-            Err(QueryError::Request(_))
-        ));
+        let error = service
+            .read_with_request(&request, "open", &json!({ "file": "unused.wzi" }), &[])
+            .unwrap_err();
+        assert!(matches!(&error, QueryError::Request(_)));
+        prepare_query_error(&request, error, |_| Ok(())).unwrap();
         assert!(
             service
                 .read_with_request(&request, "explained", &json!({}), &[])
@@ -1179,6 +2664,56 @@ mod tests {
         request.try_publish().unwrap();
         assert!(!request.cancel_handle().cancel());
         assert!(service.programs.is_empty());
+    }
+
+    #[test]
+    fn query_validation_accounts_for_its_error_at_exact_limits() {
+        let params = json!({});
+        let validate_and_retire = |request: &CompilerRequest| {
+            let error = validate_query(request, "not-a-query", &params, &[]).unwrap_err();
+            let rendered = error.to_string();
+            prepare_query_error(request, error, |_| Ok(()))?;
+            Ok::<_, QueryError>(rendered)
+        };
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let expected = validate_and_retire(&measured).unwrap();
+        let usage = measured.usage();
+        assert!(usage.work > 0);
+        assert!(usage.storage > 0);
+        measured.try_publish().unwrap();
+
+        let exact_limits = wizc::compiler_control::CompilerLimits {
+            work: usage.work,
+            storage: usage.storage,
+            ..wizc::compiler_control::CompilerLimits::V1
+        };
+        let exact = CompilerRequest::new(exact_limits.validate().unwrap());
+        assert_eq!(validate_and_retire(&exact).unwrap(), expected);
+        assert_eq!(exact.usage().work, usage.work);
+        assert_eq!(exact.usage().storage, usage.storage);
+        exact.try_publish().unwrap();
+
+        for limits in [
+            wizc::compiler_control::CompilerLimits {
+                work: usage.work - 1,
+                storage: usage.storage,
+                ..wizc::compiler_control::CompilerLimits::V1
+            },
+            wizc::compiler_control::CompilerLimits {
+                work: usage.work,
+                storage: usage.storage - 1,
+                ..wizc::compiler_control::CompilerLimits::V1
+            },
+        ] {
+            let refused = CompilerRequest::new(limits.validate().unwrap());
+            let error = validate_and_retire(&refused).unwrap_err();
+            let QueryError::Compiler(error) = error else {
+                panic!("a one-under request must stop with a compiler refusal")
+            };
+            assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+            assert_eq!(refused.poll(), Err(error.clone()));
+            assert_eq!(refused.try_publish(), Err(error));
+        }
     }
 
     #[test]
@@ -1202,10 +2737,46 @@ mod tests {
         assert!(service.buffers.is_empty());
         assert!(service.programs.is_empty());
         assert_eq!(service.current, None);
+        let QueryError::Compiler(error) = error else {
+            unreachable!()
+        };
+        assert_eq!(request.try_publish(), Err(error));
         service
             .open_buffer("untitled:limited", "fn main() {}".to_string())
             .unwrap();
         assert_eq!(service.programs.len(), 1);
+    }
+
+    #[test]
+    fn cancellation_at_catalogue_open_admission_preserves_service_capacity_and_state() {
+        let root = scratch("cancelled-catalogue-open");
+        let file = root.join("main.wzi");
+        write(&file, "fn main() {}\n");
+        let mut service = Service::new();
+        let program_capacity = service.programs.capacity();
+        let buffer_capacity = service.buffers.capacity();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let cancel = request.cancel_handle();
+
+        let result = service.call_prepared_with_request(
+            &request,
+            "open",
+            &json!({ "file": file }),
+            &[],
+            |answer| {
+                assert!(matches!(answer, QueryAnswer::Files { .. }));
+                assert!(cancel.cancel());
+                Ok(())
+            },
+        );
+
+        assert_eq!(result, Err(QueryError::Compiler(CompilerError::Cancelled)));
+        assert!(service.programs.is_empty());
+        assert!(service.buffers.is_empty());
+        assert_eq!(service.programs.capacity(), program_capacity);
+        assert_eq!(service.buffers.capacity(), buffer_capacity);
+        assert_eq!(service.current, None);
+        assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
     }
 
     /// A service that has answered many buffers must own no more than one that
@@ -1234,15 +2805,32 @@ mod tests {
     #[test]
     fn a_virtual_target_never_fabricates_a_missing_buffer() {
         let target = ProgramTarget::Virtual("untitled:missing.wzi".to_string());
-        let error = match target.load_confined(
-            &CompilerRequest::new(CompilerProfile::default()),
-            &[],
-            None,
-        ) {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let error = match target.load_confined(&request, &[], None) {
             Ok(_) => panic!("a virtual document exists only while its buffer does"),
             Err(error) => error,
         };
         assert_eq!(error.code(), "missing-buffer");
+        assert_eq!(request.poll(), Ok(()));
+        prepare_query_error(&request, QueryError::Compiler(error), |_| Ok(())).unwrap();
+        request.try_publish().unwrap();
+    }
+
+    #[test]
+    fn a_virtual_target_loads_through_the_standalone_buffer_boundary() {
+        let file = "untitled:live.wzi";
+        let source = "fn main() -> Int { 42 }\n";
+        let target = ProgramTarget::Virtual(file.to_string());
+        let sources = [(file.to_string(), source.to_string())];
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let session = target
+            .load_confined(&request, &sources, None)
+            .expect("the live buffer loads");
+        assert_eq!(session.entry, 0);
+        assert_eq!(session.modules[0].name, "buffer");
+        assert_eq!(session.modules[0].path, file);
+        assert_eq!(session.modules[0].source, source);
+        request.try_publish().unwrap();
     }
 
     #[test]
@@ -1269,9 +2857,9 @@ mod tests {
             )
             .expect("shared edit");
         assert!(
-            service
-                .sessions()
-                .all(|session| { session.source(&shared.to_string_lossy()) == Some(edited) })
+            service.sessions().all(|session| {
+                session.source(&shared.to_string_lossy()).unwrap() == Some(edited)
+            })
         );
 
         std::fs::remove_dir_all(root).expect("remove scratch directory");
@@ -1305,11 +2893,16 @@ mod tests {
         let session = service
             .session_of(&main.to_string_lossy())
             .expect("entry session");
-        assert!(session.index_of(&extra.to_string_lossy()).is_some());
         assert!(
-            session.diagnostics().is_empty(),
+            session
+                .index_of(&extra.to_string_lossy())
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            session.diagnostics().unwrap().is_empty(),
             "{:?}",
-            session.diagnostics()
+            session.diagnostics().unwrap()
         );
 
         std::fs::remove_dir_all(root).expect("remove scratch directory");
@@ -1341,9 +2934,9 @@ mod tests {
             .expect("shared buffer closes");
 
         assert!(
-            service
-                .sessions()
-                .all(|session| { session.source(&shared.to_string_lossy()) == Some(saved) })
+            service.sessions().all(|session| {
+                session.source(&shared.to_string_lossy()).unwrap() == Some(saved)
+            })
         );
         std::fs::remove_dir_all(root).expect("remove scratch directory");
     }
@@ -1378,7 +2971,7 @@ mod tests {
             .session_of(&imported.to_string_lossy())
             .expect("the imported tab remains queryable");
         assert_eq!(
-            remaining.source(&imported.to_string_lossy()),
+            remaining.source(&imported.to_string_lossy()).unwrap(),
             Some(imported_source)
         );
         assert_eq!(service.sessions().count(), 1);
@@ -1515,7 +3108,7 @@ mod tests {
         assert_eq!(
             service
                 .session_of(&main.to_string_lossy())
-                .and_then(|session| session.source(&main.to_string_lossy())),
+                .and_then(|session| session.source(&main.to_string_lossy()).unwrap()),
             Some(saved)
         );
 
@@ -1547,7 +3140,7 @@ mod tests {
         let secret = outside_src.join("secret.wzi");
         write(&secret, "pub fn sentinel() -> Int { 8675309 }\n");
 
-        let mut service = Service::confined(&confinement).expect("confined service");
+        let mut service = confined(&confinement);
         service
             .call("open", &json!({ "root": project.to_string_lossy() }))
             .expect("project opens");
@@ -1596,7 +3189,7 @@ mod tests {
         let outside = scratch("replacement-root");
         write(&outside.join("main.wzi"), "fn main() -> Int { 8675309 }\n");
 
-        let mut service = Service::confined(&root).expect("confined service");
+        let mut service = confined(&root);
         std::fs::rename(&root, &retained).expect("rename opened root");
         symlink(&outside, &root).expect("replace named root");
         service
@@ -1608,7 +3201,11 @@ mod tests {
         assert_eq!(
             service
                 .session_of(&root.join("main.wzi").to_string_lossy())
-                .and_then(|session| session.source(&root.join("main.wzi").to_string_lossy())),
+                .and_then(|session| {
+                    session
+                        .source(&root.join("main.wzi").to_string_lossy())
+                        .unwrap()
+                }),
             Some("fn main() -> Int { 1 }\n")
         );
 
@@ -1631,7 +3228,7 @@ mod tests {
         symlink("real", &relative).expect("relative in-root link");
         symlink(&real, &absolute).expect("absolute in-root link");
 
-        let mut service = Service::confined(&root).expect("confined service");
+        let mut service = confined(&root);
         service
             .call(
                 "open",
@@ -1669,10 +3266,10 @@ mod tests {
         let before = service
             .session_of(&entry.to_string_lossy())
             .expect("loose session");
-        let revision = before.revision(&entry.to_string_lossy());
+        let revision = before.revision(&entry.to_string_lossy()).unwrap();
         let counts = before.query_counts();
-        let files = before.files();
-        let diagnostics = serde_json::to_value(before.diagnostics()).expect("diagnostics");
+        let files = before.files().unwrap();
+        let diagnostics = serde_json::to_value(before.diagnostics().unwrap()).expect("diagnostics");
         let rename = before
             .rename(&entry.to_string_lossy(), 3, "start")
             .expect_err("loose programs do not promise project rename");
@@ -1696,12 +3293,15 @@ mod tests {
         let after = service
             .session_of(&entry.to_string_lossy())
             .expect("original loose session remains");
-        assert_eq!(after.source(&entry.to_string_lossy()), Some(original));
-        assert_eq!(after.revision(&entry.to_string_lossy()), revision);
-        assert_eq!(after.query_counts(), counts);
-        assert_eq!(after.files(), files);
         assert_eq!(
-            serde_json::to_value(after.diagnostics()).expect("diagnostics"),
+            after.source(&entry.to_string_lossy()).unwrap(),
+            Some(original)
+        );
+        assert_eq!(after.revision(&entry.to_string_lossy()).unwrap(), revision);
+        assert_eq!(after.query_counts(), counts);
+        assert_eq!(after.files().unwrap(), files);
+        assert_eq!(
+            serde_json::to_value(after.diagnostics().unwrap()).expect("diagnostics"),
             diagnostics
         );
         let after_rename = after

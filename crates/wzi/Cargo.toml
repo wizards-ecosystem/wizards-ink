@@ -10,6 +10,9 @@ readme = "README.md"
 keywords = ["wizzy", "cli", "compiler", "language", "toolchain"]
 categories = ["command-line-utilities", "development-tools", "compilers"]
 
+[lints]
+workspace = true
+
 [features]
 stack-profile = ["wizc/stack-profile"]
 

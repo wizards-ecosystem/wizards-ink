@@ -1,7 +1,7 @@
 use std::fmt;
 use std::iter::FusedIterator;
 
-use crate::check::types::materialize::{Controlled, Materializer, Ordinary, ordinary};
+use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
@@ -74,9 +74,10 @@ impl TraitSet {
         Ok(work)
     }
 
-    fn new_with<M: Materializer>(meter: &M) -> Result<Self, M::Error> {
+    fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
+        meter.prepay_retirement(1)?;
         Ok(Self::new())
     }
 
@@ -89,27 +90,39 @@ impl TraitSet {
         Ok(self.bits & bit(*value) != 0)
     }
 
-    fn insert_with<M: Materializer>(&mut self, value: Trait, meter: &M) -> Result<bool, M::Error> {
+    fn insert_with<M: Producer>(&mut self, value: Trait, meter: &M) -> Result<bool, M::Error> {
         meter.work(1)?;
         let bit = bit(value);
         if self.bits & bit != 0 {
             return Ok(false);
         }
         meter.nodes(1)?;
+        meter.prepay_retirement(1)?;
         meter.poll()?;
         self.bits |= bit;
         Ok(true)
     }
 
-    fn copy_with<M: Materializer>(&self, meter: &M) -> Result<Self, M::Error> {
+    pub(in crate::check) fn copy_with<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
+        meter.prepay_retirement(1)?;
         for _ in self {
             meter.work(2)?;
             meter.nodes(1)?;
+            meter.prepay_retirement(1)?;
         }
         meter.poll()?;
         Ok(Self { bits: self.bits })
+    }
+
+    pub(in crate::check) fn prepare_drop<M: Materializer>(
+        &self,
+        meter: &M,
+    ) -> Result<(), M::Error> {
+        meter.work(1)?;
+        meter.work(self.len())?;
+        meter.poll()
     }
 }
 
@@ -244,7 +257,7 @@ pub(super) fn parse_with<M: Materializer>(
     })
 }
 
-pub(super) fn close_with<M: Materializer>(
+pub(super) fn close_with<M: Producer>(
     values: impl IntoIterator<Item = Trait>,
     meter: &M,
 ) -> Result<TraitSet, M::Error> {

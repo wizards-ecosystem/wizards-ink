@@ -111,6 +111,7 @@ fn write_project(target_lines: usize) -> Project {
 fn file_ending(session: &Session, ending: &str) -> String {
     session
         .files()
+        .expect("file query completes")
         .into_iter()
         .find(|file| file.replace('\\', "/").ends_with(ending))
         .unwrap_or_else(|| panic!("project has {ending}"))
@@ -178,13 +179,18 @@ fn main() {
     };
     let errors = session
         .diagnostics()
+        .expect("diagnostics query completes")
         .iter()
         .filter(|diagnostic| diagnostic.diagnostic.severity == wizc::diagnostics::Severity::Error)
         .count();
     report["cold_errors"] = json!(errors);
 
     let lib0 = file_ending(&session, "/src/lib0.wzi");
-    let lib0_source = session.source(&lib0).expect("lib0 is open").to_string();
+    let lib0_source = session
+        .source(&lib0)
+        .expect("source query completes")
+        .expect("lib0 is open")
+        .to_string();
 
     let before = session.query_counts();
     let (_, warm_noop_ns) = timed(|| {
@@ -211,7 +217,11 @@ fn main() {
     report["function_edit_checks"] = json!(after.check - before.check);
 
     let type_offset = edited.find("y * 2").expect("the expression remains") as u32;
-    let (shown, type_at_ns) = timed(|| session.type_at(&lib0, type_offset));
+    let (shown, type_at_ns) = timed(|| {
+        session
+            .type_at(&lib0, type_offset)
+            .expect("type query completes")
+    });
     report["type_at_ns"] = json!(type_at_ns);
     report["type_at"] = json!(shown);
 

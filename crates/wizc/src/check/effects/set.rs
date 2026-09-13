@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use crate::check::types::materialize::{Controlled, Materializer, Ordinary, ordinary};
+use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
@@ -57,21 +57,23 @@ impl EffectSet {
         Self::new_for(&Controlled(budget))
     }
 
-    pub(in crate::check) fn new_for<M: Materializer>(meter: &M) -> Result<Self, M::Error> {
-        meter.work(1)?;
+    pub(in crate::check) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+        meter.work(2)?;
         meter.nodes(1)?;
-        meter.poll()?;
-        Ok(Self {
+        meter.prepay_retirement(2)?;
+        let output = Self {
             items: Vec::new(),
             capacity: 0,
-        })
+        };
+        meter.poll()?;
+        Ok(output)
     }
 
     pub fn of(ids: impl IntoIterator<Item = EffectId>) -> Self {
         ordinary(Self::of_for(&Ordinary, ids))
     }
 
-    fn of_for<M: Materializer>(
+    fn of_for<M: Producer>(
         meter: &M,
         ids: impl IntoIterator<Item = EffectId>,
     ) -> Result<Self, M::Error> {
@@ -106,7 +108,7 @@ impl EffectSet {
         self.insert_for(&Controlled(budget), id)
     }
 
-    pub(in crate::check) fn insert_for<M: Materializer>(
+    pub(in crate::check) fn insert_for<M: Producer>(
         &mut self,
         meter: &M,
         id: EffectId,
@@ -122,12 +124,12 @@ impl EffectSet {
         meter.nodes(1)?;
         meter.grow(&mut self.items, &mut self.capacity, 1)?;
         meter.work(self.items.len() - index)?;
-        meter.poll()?;
+        meter.prepay_retirement(1)?;
         self.items.insert(index, id);
         Ok(true)
     }
 
-    pub(super) fn append_ordered<M: Materializer>(
+    pub(super) fn append_ordered<M: Producer>(
         &mut self,
         meter: &M,
         id: EffectId,
@@ -135,6 +137,7 @@ impl EffectSet {
         meter.work(1)?;
         meter.nodes(1)?;
         meter.grow(&mut self.items, &mut self.capacity, 1)?;
+        meter.prepay_retirement(1)?;
         self.items.push(id);
         Ok(())
     }
@@ -188,7 +191,7 @@ impl EffectSet {
         self.extend_for(&Controlled(budget), other)
     }
 
-    pub(in crate::check) fn extend_for<M: Materializer>(
+    pub(in crate::check) fn extend_for<M: Producer>(
         &mut self,
         meter: &M,
         other: &Self,
@@ -208,6 +211,7 @@ impl EffectSet {
         union(meter, &self.items, &other.items, |id| {
             meter.work(1)?;
             meter.nodes(1)?;
+            meter.prepay_retirement(1)?;
             next.items.push(*id);
             Ok(())
         })?;
@@ -222,12 +226,23 @@ impl EffectSet {
         self.copy_for(&Controlled(budget))
     }
 
-    pub(in crate::check) fn copy_for<M: Materializer>(&self, meter: &M) -> Result<Self, M::Error> {
+    pub(crate) fn retire_in(self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        let retirement = (|| {
+            budget.poll()?;
+            self.prepare_drop(&Controlled(budget))?;
+            budget.poll()
+        })();
+        drop(self);
+        retirement
+    }
+
+    pub(in crate::check) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
         let mut output = Self::new_for(meter)?;
         meter.grow(&mut output.items, &mut output.capacity, self.items.len())?;
         for index in 0..self.items.len() {
             meter.work(1)?;
             meter.nodes(1)?;
+            meter.prepay_retirement(1)?;
             output.items.push(self.items[index]);
         }
         meter.poll()?;

@@ -133,7 +133,7 @@ fn exact_projection_limits_refuse_the_whole_answer_after_partial_preparation() {
         Vec::new(),
     );
     let expected = vec![marker("earlier", 0, 1), marker("later", 2, 3)];
-    for (work, storage, succeeds) in [(44, 160, true), (43, 160, false), (44, 159, false)] {
+    for (work, storage, succeeds) in [(55, 160, true), (54, 160, false), (55, 159, false)] {
         let meter = control(CompilerLimits {
             work,
             storage,
@@ -146,7 +146,7 @@ fn exact_projection_limits_refuse_the_whole_answer_after_partial_preparation() {
             assert_eq!(
                 meter.usage(),
                 CompilerUsage {
-                    work: 44,
+                    work: 55,
                     storage: 160,
                     ..CompilerUsage::default()
                 }
@@ -219,7 +219,7 @@ fn cancellation_rejects_empty_and_fully_prepared_projections() {
     assert_eq!(
         meter.0.usage(),
         CompilerUsage {
-            work: 44,
+            work: 55,
             storage: 160,
             ..CompilerUsage::default()
         }

@@ -29,7 +29,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use policy::Policy;
 use solver::Table;
-pub(in crate::check) use tables::TableCache;
+pub(in crate::check) use tables::{OpaqueOwners, TableCache};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Trait {

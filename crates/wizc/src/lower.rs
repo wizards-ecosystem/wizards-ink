@@ -13,7 +13,7 @@ mod finish;
 mod items;
 mod patterns;
 mod public;
-pub use public::lower;
+pub use public::{lower, lower_with_request};
 mod text;
 mod types;
 mod walk;
@@ -857,7 +857,9 @@ mod tests {
         assert!(import.binding.is_none());
         assert_eq!(import.bound_name(), None);
         assert_eq!(
-            crate::diagnostics::apply(source, &diagnostic.fixits[0].edits).as_deref(),
+            crate::diagnostics::apply(source, &diagnostic.fixits[0].edits)
+                .unwrap()
+                .as_deref(),
             Some("import std.fs as fs\n")
         );
 
@@ -866,7 +868,9 @@ mod tests {
         let parsed = crate::syntax::parse(crlf).unwrap();
         let lowered = lower(crlf, &lexed, &parsed.tree);
         assert_eq!(
-            crate::diagnostics::apply(crlf, &lowered.diagnostics[0].fixits[0].edits).as_deref(),
+            crate::diagnostics::apply(crlf, &lowered.diagnostics[0].fixits[0].edits)
+                .unwrap()
+                .as_deref(),
             Some("import std.fs as fs  // keep\r\n")
         );
     }

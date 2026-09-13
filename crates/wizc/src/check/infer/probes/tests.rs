@@ -120,15 +120,42 @@ impl Fixture {
         self.unifier.fresh_in(&self.control, &self.storage).unwrap()
     }
     fn obligation(&mut self, ty: Ty, span: Span, requirement: Requirement) {
-        self.obligations
-            .push(
+        let result = match requirement {
+            Requirement::Discarded => self.obligations.push_discarded(
                 ty,
                 span,
-                requirement,
                 &self.control,
                 &mut self.obligation_capacity,
-            )
-            .unwrap()
+            ),
+            Requirement::Interpolation(format) => self.obligations.push_interpolation(
+                ty,
+                span,
+                format,
+                &self.control,
+                &mut self.obligation_capacity,
+            ),
+            Requirement::MapKey => self.obligations.push_map_key(
+                ty,
+                span,
+                &self.control,
+                &mut self.obligation_capacity,
+            ),
+            Requirement::SetElement => self.obligations.push_set_element(
+                ty,
+                span,
+                &self.control,
+                &mut self.obligation_capacity,
+            ),
+            Requirement::Bound { wanted, why } => self.obligations.push_bound(
+                ty,
+                span,
+                wanted,
+                &why,
+                &self.control,
+                &mut self.obligation_capacity,
+            ),
+        };
+        result.unwrap()
     }
 
     fn inputs(&self) -> Inputs<'_> {
@@ -355,9 +382,9 @@ fn committed_recovery_survives_while_only_top_level_commit_clears_use_history() 
 }
 
 #[test]
-fn candidate_is_retained_until_the_last_fallible_finish_preparation() {
+fn candidate_finish_includes_typed_pair_admission_and_retains_on_refusal() {
     use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
-    for (work, bytes, accepted) in [(21, 544, true), (20, 544, false), (21, 543, false)] {
+    for (work, bytes, accepted) in [(24, 544, true), (23, 544, false), (24, 543, false)] {
         let budget = CompilerControl::new(
             CompilerLimits {
                 work,
@@ -411,7 +438,7 @@ fn candidate_is_retained_until_the_last_fallible_finish_preparation() {
             assert_eq!(
                 budget.usage(),
                 CompilerUsage {
-                    work: 21,
+                    work: 24,
                     storage: 544,
                     ..CompilerUsage::default()
                 }

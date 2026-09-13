@@ -1,11 +1,13 @@
 use crate::ast;
 use crate::check::traits::{self, Trait, TraitSet};
-use crate::check::transaction::retire::{Retirement, add};
-use crate::check::transaction::{Append, Appended, ControlledSnapshot, Snapshot};
-use crate::check::types::{ModuleId, Ty, Unifier, WithParams, display_in};
+use crate::check::transaction::retire::{
+    Publication, Retirement, Transferred, add, finish, prepare_transfer, try_admit_fixed,
+};
+use crate::check::transaction::{Append, Appended, ControlledSnapshot, Snapshot, TransferredVec};
+use crate::check::types::{ModuleId, Ty, Unifier, WithParams, display_prepaid_in};
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, copy_text, format_text, reserve_vec, text_eq};
+use crate::compiler_control::materialize::{Budget, copy_text, format_text, text_eq};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 
@@ -74,6 +76,10 @@ impl Retirement for Obligation {
     }
 }
 
+impl Publication for Obligation {
+    const ADMISSION_WORK: u64 = 2;
+}
+
 #[derive(Default, Debug, PartialEq)]
 pub(super) struct Obligations(Append<Obligation>);
 
@@ -116,24 +122,92 @@ impl Obligations {
         self.0.len()
     }
 
-    pub(super) fn push(
+    fn push_with(
         &mut self,
         ty: Ty,
         span: Span,
-        requirement: Requirement,
+        budget: &dyn Budget,
+        capacity: &mut u64,
+        make: impl FnOnce() -> Result<Requirement, CompilerError>,
+    ) -> Result<(), CompilerError> {
+        let prepared = match self.0.prepare_push_in(budget, capacity) {
+            Ok(prepared) => prepared,
+            Err(error) => return finish(budget, ty, Err(error)),
+        };
+        let producer = match prepare_transfer::<Obligation>(budget) {
+            Ok(producer) => producer,
+            Err(error) => return finish(budget, ty, Err(error)),
+        };
+        let obligation = producer.try_create(|| {
+            Ok(Obligation {
+                ty,
+                span,
+                requirement: make()?,
+            })
+        })?;
+        prepared.publish_transferred(obligation)?;
+        Ok(())
+    }
+
+    pub(super) fn push_discarded(
+        &mut self,
+        ty: Ty,
+        span: Span,
         budget: &dyn Budget,
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
-        self.0.push_in(
-            budget,
-            capacity,
-            Obligation {
-                ty,
-                span,
-                requirement,
-            },
-        )?;
-        Ok(())
+        self.push_with(ty, span, budget, capacity, || Ok(Requirement::Discarded))
+    }
+
+    pub(super) fn push_interpolation(
+        &mut self,
+        ty: Ty,
+        span: Span,
+        format: Option<ast::FormatSpec>,
+        budget: &dyn Budget,
+        capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        self.push_with(ty, span, budget, capacity, || {
+            Ok(Requirement::Interpolation(format))
+        })
+    }
+
+    pub(super) fn push_map_key(
+        &mut self,
+        ty: Ty,
+        span: Span,
+        budget: &dyn Budget,
+        capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        self.push_with(ty, span, budget, capacity, || Ok(Requirement::MapKey))
+    }
+
+    pub(super) fn push_set_element(
+        &mut self,
+        ty: Ty,
+        span: Span,
+        budget: &dyn Budget,
+        capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        self.push_with(ty, span, budget, capacity, || Ok(Requirement::SetElement))
+    }
+
+    pub(super) fn push_bound(
+        &mut self,
+        ty: Ty,
+        span: Span,
+        wanted: Trait,
+        why: &str,
+        budget: &dyn Budget,
+        capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        budget.nodes(1)?;
+        self.push_with(ty, span, budget, capacity, || {
+            Ok(Requirement::Bound {
+                wanted,
+                why: try_admit_fixed(budget, || copy_text(budget, why))?,
+            })
+        })
     }
 
     pub(super) fn discard_lookup_bounds(
@@ -158,11 +232,18 @@ impl Obligations {
         for obligation in &self.0[start..] {
             context.budget.work(1)?;
             if obligation.requirement.phase() == phase {
-                for diagnostic in context.evaluate(obligation)? {
-                    context.budget.work(1)?;
-                    if diagnostic.severity == Severity::Error {
-                        return Ok(false);
+                let diagnostics = context.evaluate(obligation)?;
+                let accepted = (|| {
+                    for diagnostic in diagnostics.as_ref() {
+                        context.budget.work(1)?;
+                        if diagnostic.severity == Severity::Error {
+                            return Ok(false);
+                        }
                     }
+                    Ok(true)
+                })();
+                if !diagnostics.finish_in(context.budget, accepted)? {
+                    return Ok(false);
                 }
             }
         }
@@ -174,18 +255,16 @@ impl Obligations {
         context: Context<'_>,
         start: usize,
         phase: Phase,
-    ) -> Result<Vec<Diagnostic>, CompilerError> {
-        let mut diagnostics = Vec::new();
-        let mut capacity = 0;
+    ) -> Result<Transferred<Vec<Diagnostic>>, CompilerError> {
+        let mut diagnostics = TransferredVec::new(context.budget)?;
         for obligation in &self.0[start..] {
             context.budget.work(1)?;
             if obligation.requirement.phase() == phase {
-                for diagnostic in context.evaluate(obligation)? {
-                    context.append(&mut diagnostics, &mut capacity, diagnostic)?;
-                }
+                let found = context.evaluate(obligation)?;
+                diagnostics.extend(context.budget, found)?;
             }
         }
-        Ok(diagnostics)
+        Ok(diagnostics.finish())
     }
 }
 
@@ -208,8 +287,8 @@ impl Context<'_> {
         code: &'static str,
         span: Span,
         message: String,
-    ) -> Result<Diagnostic, CompilerError> {
-        crate::compiler_control::diagnostics::new(
+    ) -> Result<Transferred<Diagnostic>, CompilerError> {
+        crate::check::transaction::retire::diagnostic(
             self.budget,
             Severity::Error,
             code,
@@ -220,42 +299,39 @@ impl Context<'_> {
 
     fn append(
         &self,
-        output: &mut Vec<Diagnostic>,
-        capacity: &mut u64,
-        value: Diagnostic,
+        output: &mut TransferredVec<Diagnostic>,
+        value: Transferred<Diagnostic>,
     ) -> Result<(), CompilerError> {
-        self.budget.work(1)?;
-        let required = output
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| self.budget.overflow_error())?;
-        reserve_vec(self.budget, output, capacity, required)?;
-        output.push(value);
-        Ok(())
+        output.push(self.budget, value)
     }
 
-    fn evaluate(&self, obligation: &Obligation) -> Result<Vec<Diagnostic>, CompilerError> {
+    fn evaluate(
+        &self,
+        obligation: &Obligation,
+    ) -> Result<Transferred<Vec<Diagnostic>>, CompilerError> {
         self.budget.work(1)?;
         let ty = self.unifier.resolve_in(&obligation.ty, self.budget)?;
         let span = obligation.span;
-        let mut diagnostics = Vec::new();
-        let mut capacity = 0;
+        let mut diagnostics = TransferredVec::new(self.budget)?;
         match &obligation.requirement {
             Requirement::Discarded => {
                 if !may_discard(&ty) {
-                    let shown = display_in(&ty, self.world, self.budget)?;
-                    self.append(&mut diagnostics, &mut capacity, self.error(
-                        "unused-result",
-                        span,
-                        format_text(self.budget, format_args!(
-                            "this {shown} value is unused: a discarded value is written `let _ = ...`{}",
-                            if self.world.holds_resource_in(self.budget, &obligation.ty)? {
-                                ", except a resource, which has to be consumed"
-                            } else {
-                                ""
-                            }
-                        ))?,
-                    )?)?;
+                    let shown = display_prepaid_in(&ty, self.world, self.budget)?;
+                    let diagnostic = shown.retire_in(self.budget, |shown| {
+                        self.error(
+                            "unused-result",
+                            span,
+                            format_text(self.budget, format_args!(
+                                "this {shown} value is unused: a discarded value is written `let _ = ...`{}",
+                                if self.world.holds_resource_in(self.budget, &obligation.ty)? {
+                                    ", except a resource, which has to be consumed"
+                                } else {
+                                    ""
+                                }
+                            ))?,
+                        )
+                    })?;
+                    self.append(&mut diagnostics, diagnostic)?;
                 }
             }
             Requirement::Interpolation(format) => {
@@ -267,7 +343,7 @@ impl Context<'_> {
                     Trait::Show,
                     self.bounds,
                 )? {
-                    let shown = display_in(&ty, self.world, self.budget)?;
+                    let shown = display_prepaid_in(&ty, self.world, self.budget)?;
                     let culprit = match traits::blame_from_in(
                         self.budget,
                         self.world,
@@ -279,52 +355,64 @@ impl Context<'_> {
                         Some(ty) => ty,
                         None => ty.copy_in(self.budget)?,
                     };
-                    let blamed = display_in(&culprit, self.world, self.budget)?;
-                    let message = if matches!(culprit, Ty::Param(_)) {
-                        format_text(
-                            self.budget,
-                            format_args!(
-                                "`{shown}` has no text form: `{blamed}` is a type parameter without a `Show` bound"
-                            ),
-                        )?
-                    } else if text_eq(self.budget, &blamed, &shown)? {
-                        format_text(self.budget, format_args!("`{shown}` has no text form"))?
-                    } else {
-                        format_text(
-                            self.budget,
-                            format_args!(
-                                "`{shown}` has no text form: `{blamed}` inside it has none"
-                            ),
-                        )?
-                    };
-                    self.append(
-                        &mut diagnostics,
-                        &mut capacity,
-                        self.error("not-displayable", span, message)?,
-                    )?;
+                    let blamed = display_prepaid_in(&culprit, self.world, self.budget)?;
+                    let diagnostic = shown.retire_in(self.budget, |shown| {
+                        blamed.retire_in(self.budget, |blamed| {
+                            let message = if matches!(culprit, Ty::Param(_)) {
+                                format_text(
+                                    self.budget,
+                                    format_args!(
+                                        "`{shown}` has no text form: `{blamed}` is a type parameter without a `Show` bound"
+                                    ),
+                                )?
+                            } else if text_eq(self.budget, blamed, shown)? {
+                                format_text(
+                                    self.budget,
+                                    format_args!("`{shown}` has no text form"),
+                                )?
+                            } else {
+                                format_text(
+                                    self.budget,
+                                    format_args!(
+                                        "`{shown}` has no text form: `{blamed}` inside it has none"
+                                    ),
+                                )?
+                            };
+                            self.error("not-displayable", span, message)
+                        })
+                    })?;
+                    self.append(&mut diagnostics, diagnostic)?;
                 }
                 if let Some(spec) = format
                     && let Some(diagnostic) = self.check_format(&ty, spec, span)?
                 {
-                    self.append(&mut diagnostics, &mut capacity, diagnostic)?;
+                    self.append(&mut diagnostics, diagnostic)?;
                 }
             }
-            Requirement::MapKey => self.world.require_hashable_key(
-                self.module,
-                &ty,
-                self.bounds,
-                self.names,
-                span,
-                &mut diagnostics,
-            ),
-            Requirement::SetElement => self.world.require_hashable_set_element(
-                self.module,
-                &ty,
-                self.bounds,
-                self.names,
-                span,
-                &mut diagnostics,
-            ),
+            Requirement::MapKey => {
+                if let Some(diagnostic) = self.world.require_hashable_key_in(
+                    self.budget,
+                    self.module,
+                    &ty,
+                    self.bounds,
+                    self.names,
+                    span,
+                )? {
+                    self.append(&mut diagnostics, diagnostic)?;
+                }
+            }
+            Requirement::SetElement => {
+                if let Some(diagnostic) = self.world.require_hashable_set_element_in(
+                    self.budget,
+                    self.module,
+                    &ty,
+                    self.bounds,
+                    self.names,
+                    span,
+                )? {
+                    self.append(&mut diagnostics, diagnostic)?;
+                }
+            }
             Requirement::Bound { wanted, why } => {
                 if traits::holds_from_in(
                     self.budget,
@@ -334,7 +422,7 @@ impl Context<'_> {
                     *wanted,
                     self.bounds,
                 )? {
-                    return Ok(diagnostics);
+                    return Ok(diagnostics.finish());
                 }
                 let culprit = match traits::blame_from_in(
                     self.budget,
@@ -351,47 +439,54 @@ impl Context<'_> {
                     names: self.world,
                     params: self.names,
                 };
-                let shown = display_in(&ty, &named, self.budget)?;
-                let blamed = display_in(&culprit, &named, self.budget)?;
-                let detail = match culprit {
-                    Ty::Param(_) => {
-                        let wanted = wanted.name();
-                        let article = if wanted.starts_with(['A', 'E', 'I', 'O', 'U']) {
-                            "an"
-                        } else {
-                            "a"
+                let shown = display_prepaid_in(&ty, &named, self.budget)?;
+                let blamed = display_prepaid_in(&culprit, &named, self.budget)?;
+                let diagnostic = shown.retire_in(self.budget, |shown| {
+                    blamed.retire_in(self.budget, |blamed| {
+                        let detail = match culprit {
+                            Ty::Param(_) => {
+                                let wanted = wanted.name();
+                                let article =
+                                    if wanted.starts_with(['A', 'E', 'I', 'O', 'U']) {
+                                        "an"
+                                    } else {
+                                        "a"
+                                    };
+                                format_text(
+                                    self.budget,
+                                    format_args!(
+                                        "`{blamed}` is a type parameter without {article} `{wanted}` bound"
+                                    ),
+                                )?
+                            }
+                            Ty::Float if *wanted == Trait::Hash => {
+                                copy_text(self.budget, "`Float` is deliberately not hashable")?
+                            }
+                            Ty::Fn(..) => format_text(
+                                self.budget,
+                                format_args!("`{blamed}` is a function"),
+                            )?,
+                            _ => {
+                                format_text(self.budget, format_args!("`{blamed}` does not"))?
+                            }
                         };
-                        format_text(
-                            self.budget,
-                            format_args!(
-                                "`{blamed}` is a type parameter without {article} `{wanted}` bound"
-                            ),
-                        )?
-                    }
-                    Ty::Float if *wanted == Trait::Hash => {
-                        copy_text(self.budget, "`Float` is deliberately not hashable")?
-                    }
-                    Ty::Fn(..) => {
-                        format_text(self.budget, format_args!("`{blamed}` is a function"))?
-                    }
-                    _ => format_text(self.budget, format_args!("`{blamed}` does not"))?,
-                };
-                let requirement = wanted.requirement();
-                self.append(
-                    &mut diagnostics,
-                    &mut capacity,
-                    self.error(
-                        "missing-bound",
-                        span,
-                        format_text(
-                            self.budget,
-                            format_args!("`{shown}` must {requirement} here: {why}, but {detail}"),
-                        )?,
-                    )?,
-                )?;
+                        let requirement = wanted.requirement();
+                        self.error(
+                            "missing-bound",
+                            span,
+                            format_text(
+                                self.budget,
+                                format_args!(
+                                    "`{shown}` must {requirement} here: {why}, but {detail}"
+                                ),
+                            )?,
+                        )
+                    })
+                })?;
+                self.append(&mut diagnostics, diagnostic)?;
             }
         }
-        Ok(diagnostics)
+        Ok(diagnostics.finish())
     }
 
     fn check_format(
@@ -399,7 +494,7 @@ impl Context<'_> {
         ty: &Ty,
         spec: &ast::FormatSpec,
         span: Span,
-    ) -> Result<Option<Diagnostic>, CompilerError> {
+    ) -> Result<Option<Transferred<Diagnostic>>, CompilerError> {
         self.budget.work(1)?;
         let is_int = matches!(ty, Ty::Int);
         let is_float = matches!(ty, Ty::Float);
@@ -407,46 +502,48 @@ impl Context<'_> {
         if matches!(ty, Ty::Error) {
             return Ok(None);
         }
-        let shown = display_in(ty, self.world, self.budget)?;
-        // Report the first incompatible format rule once.
-        let wrong = match spec.kind {
-            Some(ast::FmtKind::HexLower | ast::FmtKind::HexUpper | ast::FmtKind::Binary)
-                if !is_int =>
-            {
-                format_text(
+        let shown = display_prepaid_in(ty, self.world, self.budget)?;
+        shown.retire_in(self.budget, |shown| {
+            // Report the first incompatible format rule once.
+            let wrong = match spec.kind {
+                Some(ast::FmtKind::HexLower | ast::FmtKind::HexUpper | ast::FmtKind::Binary)
+                    if !is_int =>
+                {
+                    format_text(
+                        self.budget,
+                        format_args!("hex and binary formats need Int: this is {shown}"),
+                    )?
+                }
+                Some(ast::FmtKind::Scientific | ast::FmtKind::Percent) if !is_float => format_text(
                     self.budget,
-                    format_args!("hex and binary formats need Int: this is {shown}"),
-                )?
-            }
-            Some(ast::FmtKind::Scientific | ast::FmtKind::Percent) if !is_float => format_text(
-                self.budget,
-                format_args!("`e` and `%` formats need Float: this is {shown}"),
-            )?,
-            Some(kind)
-                if spec.comma
-                    && matches!(
-                        kind,
-                        ast::FmtKind::HexLower
-                            | ast::FmtKind::HexUpper
-                            | ast::FmtKind::Binary
-                            | ast::FmtKind::Scientific
-                    ) =>
-            {
-                copy_text(
+                    format_args!("`e` and `%` formats need Float: this is {shown}"),
+                )?,
+                Some(kind)
+                    if spec.comma
+                        && matches!(
+                            kind,
+                            ast::FmtKind::HexLower
+                                | ast::FmtKind::HexUpper
+                                | ast::FmtKind::Binary
+                                | ast::FmtKind::Scientific
+                        ) =>
+                {
+                    copy_text(
+                        self.budget,
+                        "`,` groups thousands, which base 16, base 2 and an exponent do not have",
+                    )?
+                }
+                _ if spec.precision.is_some() && !is_float => format_text(
                     self.budget,
-                    "`,` groups thousands, which base 16, base 2 and an exponent do not have",
-                )?
-            }
-            _ if spec.precision.is_some() && !is_float => format_text(
-                self.budget,
-                format_args!("`.N` fixes decimal digits on Float: this is {shown}"),
-            )?,
-            _ if (spec.comma || spec.plus || spec.zero) && !is_num => format_text(
-                self.budget,
-                format_args!("`,`, `+`, and zero-padding are numeric: this is {shown}"),
-            )?,
-            _ => return Ok(None),
-        };
-        Ok(Some(self.error("bad-format-for-type", span, wrong)?))
+                    format_args!("`.N` fixes decimal digits on Float: this is {shown}"),
+                )?,
+                _ if (spec.comma || spec.plus || spec.zero) && !is_num => format_text(
+                    self.budget,
+                    format_args!("`,`, `+`, and zero-padding are numeric: this is {shown}"),
+                )?,
+                _ => return Ok(None),
+            };
+            Ok(Some(self.error("bad-format-for-type", span, wrong)?))
+        })
     }
 }

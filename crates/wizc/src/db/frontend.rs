@@ -7,7 +7,9 @@ use crate::project::{AnalysisIdentity, ModuleData};
 use crate::syntax::lexer::{self, Lexed};
 use crate::syntax::parser::{self, Parsed};
 
-use super::accounting::{CompletedPhase, ModuleKey, PhaseKey, PhaseValue, SourceKey};
+use super::accounting::{
+    CompletedPhase, ModuleKey, PhaseDependencies, PhaseKey, PhaseValue, SourceKey,
+};
 use super::operation;
 use super::phase::{self, PhaseMeter};
 use super::{Db, ModuleFile, SourceFile};
@@ -50,30 +52,30 @@ pub(super) fn analyze(db: &dyn Db, module: ModuleFile) -> Arc<CompletedPhase> {
     })
 }
 
-pub(super) fn lexed(node: &CompletedPhase) -> Arc<Lexed> {
+pub(super) fn lexed(node: &CompletedPhase) -> &Arc<Lexed> {
     match &node.value {
-        PhaseValue::Lex(value) => value.clone(),
+        PhaseValue::Lex(value) => value,
         _ => unreachable!("lexical query returned another phase"),
     }
 }
 
-pub(super) fn parsed(node: &CompletedPhase) -> Arc<Parsed> {
+pub(super) fn parsed(node: &CompletedPhase) -> &Arc<Parsed> {
     match &node.value {
-        PhaseValue::Parse(value) => value.clone(),
+        PhaseValue::Parse(value) => value,
         _ => unreachable!("parser query returned another phase"),
     }
 }
 
-pub(super) fn lowered(node: &CompletedPhase) -> Arc<Lowered> {
+pub(super) fn lowered(node: &CompletedPhase) -> &Arc<Lowered> {
     match &node.value {
-        PhaseValue::Lower(value) => value.clone(),
+        PhaseValue::Lower(value) => value,
         _ => unreachable!("lowering query returned another phase"),
     }
 }
 
-pub(super) fn analyzed(node: &CompletedPhase) -> Arc<ModuleData> {
+pub(super) fn analyzed(node: &CompletedPhase) -> &Arc<ModuleData> {
     match &node.value {
-        PhaseValue::Analyze(value) => value.clone(),
+        PhaseValue::Analyze(value) => value,
         _ => unreachable!("analysis query returned another phase"),
     }
 }
@@ -83,11 +85,15 @@ fn lex_memo(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
     db.query_counters().lex.fetch_add(1, Ordering::Relaxed);
     let key = PhaseKey::Lex(source_key(db, file));
     if let Some(node) = phase::retained(db, &key) {
-        return node;
+        node
+    } else {
+        let meter = operation::outcome(db, PhaseMeter::begin(db, key));
+        let value = operation::outcome(db, lexer::lex_with_meter(file.text(db), &meter));
+        operation::outcome(
+            db,
+            meter.finish(PhaseValue::Lex(Arc::new(value)), PhaseDependencies::Lex),
+        )
     }
-    let meter = operation::outcome(db, PhaseMeter::begin(db, key));
-    let value = operation::outcome(db, lexer::lex_with_meter(file.text(db), &meter));
-    operation::outcome(db, meter.finish(PhaseValue::Lex(Arc::new(value)), []))
 }
 
 #[salsa::tracked(returns(clone), no_eq)]
@@ -95,16 +101,22 @@ fn parse_memo(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
     db.query_counters().parse.fetch_add(1, Ordering::Relaxed);
     let key = PhaseKey::Parse(source_key(db, file));
     if let Some(node) = phase::retained(db, &key) {
-        return node;
+        node
+    } else {
+        let meter = operation::outcome(db, PhaseMeter::begin(db, key));
+        let dependency = lex(db, file);
+        let value = operation::outcome(
+            db,
+            parser::parse_with_meter(file.text(db), lexed(&dependency), &meter),
+        );
+        operation::outcome(
+            db,
+            meter.finish(
+                PhaseValue::Parse(Arc::new(value)),
+                PhaseDependencies::Parse { lex: dependency },
+            ),
+        )
     }
-    let meter = operation::outcome(db, PhaseMeter::begin(db, key));
-    let dependency = lex(db, file);
-    let lexed = lexed(&dependency);
-    let value = operation::outcome(db, parser::parse_with_meter(file.text(db), &lexed, &meter));
-    operation::outcome(
-        db,
-        meter.finish(PhaseValue::Parse(Arc::new(value)), [dependency]),
-    )
 }
 
 #[salsa::tracked(returns(clone), no_eq)]
@@ -112,24 +124,31 @@ fn lower_memo(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
     db.query_counters().lower.fetch_add(1, Ordering::Relaxed);
     let key = PhaseKey::Lower(source_key(db, file));
     if let Some(node) = phase::retained(db, &key) {
-        return node;
+        node
+    } else {
+        let meter = operation::outcome(db, PhaseMeter::begin(db, key));
+        let lex_dependency = lex(db, file);
+        let parse_dependency = parse(db, file);
+        let value = operation::outcome(
+            db,
+            lower::lower_with_meter(
+                file.text(db),
+                lexed(&lex_dependency),
+                &parsed(&parse_dependency).tree,
+                &meter,
+            ),
+        );
+        operation::outcome(
+            db,
+            meter.finish(
+                PhaseValue::Lower(Arc::new(value)),
+                PhaseDependencies::Lower {
+                    lex: lex_dependency,
+                    parse: parse_dependency,
+                },
+            ),
+        )
     }
-    let meter = operation::outcome(db, PhaseMeter::begin(db, key));
-    let lex_dependency = lex(db, file);
-    let parse_dependency = parse(db, file);
-    let lexed = lexed(&lex_dependency);
-    let parsed = parsed(&parse_dependency);
-    let value = operation::outcome(
-        db,
-        lower::lower_with_meter(file.text(db), &lexed, &parsed.tree, &meter),
-    );
-    operation::outcome(
-        db,
-        meter.finish(
-            PhaseValue::Lower(Arc::new(value)),
-            [lex_dependency, parse_dependency],
-        ),
-    )
 }
 
 #[salsa::tracked(returns(clone), no_eq)]
@@ -138,15 +157,19 @@ fn analyze_memo(db: &dyn Db, module: ModuleFile) -> Arc<CompletedPhase> {
     let input = module_key(db, module);
     let key = PhaseKey::Analyze(input.clone());
     if let Some(node) = phase::retained(db, &key) {
-        return node;
+        node
+    } else {
+        let meter = operation::outcome(db, PhaseMeter::begin(db, key));
+        let dependency = lower(db, module.source(db));
+        let value = operation::outcome(db, module_value(&meter, &input, &dependency));
+        operation::outcome(
+            db,
+            meter.finish(
+                PhaseValue::Analyze(Arc::new(value)),
+                PhaseDependencies::Analyze { lower: dependency },
+            ),
+        )
     }
-    let meter = operation::outcome(db, PhaseMeter::begin(db, key));
-    let dependency = lower(db, module.source(db));
-    let value = operation::outcome(db, module_value(&meter, &input, &dependency));
-    operation::outcome(
-        db,
-        meter.finish(PhaseValue::Analyze(Arc::new(value)), [dependency]),
-    )
 }
 
 fn module_value(
@@ -154,7 +177,7 @@ fn module_value(
     input: &ModuleKey,
     lower: &CompletedPhase,
 ) -> Result<ModuleData, CompilerError> {
-    let [lex, parse] = lower.dependencies.as_slice() else {
+    let PhaseDependencies::Lower { lex, parse } = &lower.dependencies else {
         return Err(meter.stop_error(CompilerError::Invalidated));
     };
     meter.work(1)?;
@@ -172,9 +195,9 @@ fn module_value(
             Arc::clone(&input.name),
             Arc::clone(&input.original_path),
             Arc::clone(&input.source.text),
-            lexed(lex),
-            parsed(parse),
-            lowered(lower),
+            Arc::clone(lexed(lex)),
+            Arc::clone(parsed(parse)),
+            Arc::clone(lowered(lower)),
         ),
         input.is_prelude,
     ))

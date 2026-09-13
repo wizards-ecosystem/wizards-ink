@@ -1,5 +1,6 @@
 use super::*;
 use crate::check::traits::{close, close_in};
+use crate::check::transaction::retire;
 use crate::check::types::BuiltinId;
 use crate::check::types::materialize::Controlled;
 use crate::check::world::{Builtin, World, builtin_bounds};
@@ -87,17 +88,17 @@ fn trait_name_lookup_has_exact_key_admission_and_cancellation() {
 #[test]
 fn closure_admits_each_unique_member_and_preserves_implications() {
     let cases: &[(&[Trait], &[Trait], u64, u64)] = &[
-        (&[], &[], 2, 64),
-        (&[Trait::Show], &[Trait::Show], 9, 128),
-        (&[Trait::Ord], &[Trait::Eq, Trait::Ord], 16, 192),
-        (&[Trait::Hash], &[Trait::Eq, Trait::Hash], 16, 192),
-        (&[Trait::Data], &[Trait::Data, Trait::Copy], 16, 192),
-        (&[Trait::Copy], &[Trait::Copy], 9, 128),
-        (&[Trait::Ord, Trait::Ord], &[Trait::Eq, Trait::Ord], 18, 192),
+        (&[], &[], 3, 64),
+        (&[Trait::Show], &[Trait::Show], 11, 128),
+        (&[Trait::Ord], &[Trait::Eq, Trait::Ord], 19, 192),
+        (&[Trait::Hash], &[Trait::Eq, Trait::Hash], 19, 192),
+        (&[Trait::Data], &[Trait::Data, Trait::Copy], 19, 192),
+        (&[Trait::Copy], &[Trait::Copy], 11, 128),
+        (&[Trait::Ord, Trait::Ord], &[Trait::Eq, Trait::Ord], 21, 192),
         (
             &[Trait::Ord, Trait::Hash, Trait::Data],
             &[Trait::Eq, Trait::Ord, Trait::Hash, Trait::Data, Trait::Copy],
-            39,
+            45,
             384,
         ),
     ];
@@ -114,7 +115,7 @@ fn closure_admits_each_unique_member_and_preserves_implications() {
             assert_eq!(limited.poll(), Err(error));
         }
     }
-    let cancelled = CompilerControl::new(profile(16, 192));
+    let cancelled = CompilerControl::new(profile(19, 192));
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(
         close_in(&cancelled, &[Trait::Ord]),
@@ -126,10 +127,10 @@ fn closure_admits_each_unique_member_and_preserves_implications() {
 #[test]
 fn member_copy_and_retirement_preserve_the_owned_set_bill() {
     let original = TraitSet::from([Trait::Eq, Trait::Ord]);
-    let budget = CompilerControl::new(profile(5, 192));
+    let budget = CompilerControl::new(profile(8, 192));
     assert_eq!(original.copy_in(&budget).unwrap(), original);
-    assert_eq!(budget.usage(), usage(5, 192));
-    for (work, storage) in [(4, 192), (5, 191)] {
+    assert_eq!(budget.usage(), usage(8, 192));
+    for (work, storage) in [(7, 192), (8, 191)] {
         let limited = CompilerControl::new(profile(work, storage));
         assert!(matches!(
             original.copy_in(&limited),
@@ -151,26 +152,28 @@ fn member_copy_and_retirement_preserve_the_owned_set_bill() {
     assert_eq!(limited.usage(), usage(2, 64));
     assert_eq!(limited.poll(), Err(error));
 
-    let fresh = CompilerControl::new(profile(5, 128));
+    let fresh = CompilerControl::new(profile(7, 128));
     let mut set = TraitSet::new_in(&fresh).unwrap();
     assert!(set.insert_in(&fresh, Trait::Ord).unwrap());
     assert!(!set.insert_in(&fresh, Trait::Ord).unwrap());
     assert!(set.contains_with(&Trait::Ord, &Controlled(&fresh)).unwrap());
     assert!(!set.contains_with(&Trait::Eq, &Controlled(&fresh)).unwrap());
-    assert_eq!(fresh.usage(), usage(5, 128));
+    assert_eq!(fresh.usage(), usage(7, 128));
 }
 
 #[test]
 fn builtin_bound_builders_admit_metadata_output_and_closed_temporaries() {
     let world = World::new();
-    for (kind, generics, expected, work, storage) in [
-        (Builtin::Print, 0, Vec::new(), 3, 64),
-        (Builtin::ListNew, 1, vec![TraitSet::new()], 6, 160),
+    for (kind, generics, expected, construction_work, retirement_work, total_work, storage) in [
+        (Builtin::Print, 0, Vec::new(), 4, 1, 6, 64),
+        (Builtin::ListNew, 1, vec![TraitSet::new()], 8, 2, 12, 160),
         (
             Builtin::SetNew,
             1,
             vec![TraitSet::from([Trait::Eq, Trait::Hash, Trait::Copy])],
-            51,
+            61,
+            5,
+            71,
             672,
         ),
     ] {
@@ -186,20 +189,59 @@ fn builtin_bound_builders_admit_metadata_output_and_closed_temporaries() {
         } else {
             assert!(builtin_bounds(kind).is_empty());
         }
-        let budget = CompilerControl::new(profile(work, storage));
-        assert_eq!(
-            world.builtin_param_bounds_in(id, &budget).unwrap(),
-            expected
-        );
-        assert_eq!(budget.usage(), usage(work, storage));
-        for (work, storage) in [(work - 1, storage), (work, storage - 1)] {
+
+        let construction = CompilerControl::new(profile(construction_work, storage));
+        let bounds = world.builtin_param_bounds_in(id, &construction).unwrap();
+        assert_eq!(bounds, expected);
+        assert_eq!(construction.usage(), usage(construction_work, storage));
+        drop(bounds);
+
+        for (work, storage) in [
+            (construction_work - 1, storage),
+            (construction_work, storage - 1),
+        ] {
             let limited = CompilerControl::new(profile(work, storage));
             assert!(matches!(
                 world.builtin_param_bounds_in(id, &limited),
                 Err(CompilerError::BudgetExceeded { .. })
             ));
         }
-        let cancelled = CompilerControl::new(profile(work, storage));
+
+        let orderly = CompilerControl::new(profile(total_work, storage));
+        let bounds = world.builtin_param_bounds_in(id, &orderly).unwrap();
+        assert_eq!(retire::finish(&orderly, bounds, Ok(())), Ok(()));
+        assert_eq!(orderly.usage(), usage(total_work, storage));
+
+        let one_under = CompilerControl::new(profile(total_work - 1, storage));
+        let bounds = world.builtin_param_bounds_in(id, &one_under).unwrap();
+        assert!(matches!(
+            retire::finish(&one_under, bounds, Ok(())),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+        assert_eq!(
+            one_under.usage(),
+            usage(construction_work + retirement_work, storage)
+        );
+
+        let failed = CompilerControl::new(profile(construction_work, storage));
+        let bounds = world.builtin_param_bounds_in(id, &failed).unwrap();
+        let before_failure = failed.usage();
+        let result: Result<(), CompilerError> =
+            retire::finish(&failed, bounds, Err(CompilerError::Invalidated));
+        assert_eq!(result, Err(CompilerError::Invalidated));
+        assert_eq!(failed.usage(), before_failure);
+        assert_eq!(failed.poll(), Ok(()));
+
+        let stopped = CompilerControl::new(profile(construction_work, storage));
+        let bounds = world.builtin_param_bounds_in(id, &stopped).unwrap();
+        let before_stop = stopped.usage();
+        assert!(stopped.cancel_handle().cancel());
+        let result: Result<(), CompilerError> =
+            retire::finish(&stopped, bounds, Err(CompilerError::Invalidated));
+        assert_eq!(result, Err(CompilerError::Cancelled));
+        assert_eq!(stopped.usage(), before_stop);
+
+        let cancelled = CompilerControl::new(profile(construction_work, storage));
         assert!(cancelled.cancel_handle().cancel());
         assert_eq!(
             world.builtin_param_bounds_in(id, &cancelled),

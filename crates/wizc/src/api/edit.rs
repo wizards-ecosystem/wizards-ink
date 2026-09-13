@@ -4,12 +4,10 @@ use salsa::Setter;
 
 use super::{ProgramView, Session};
 use crate::check::Checked;
-use crate::compiler_control::materialize::text_eq;
-use crate::compiler_control::{
-    CompilerError, CompilerProfile, CompilerRequest, LOGICAL_NODE_BYTES,
-};
+use crate::compiler_control::materialize::{Budget, text_eq};
+use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use crate::db::{ModuleFile, Program};
 use crate::project::{self, ModuleData};
-use crate::{ModuleFile, Program, SourceFile};
 
 pub(super) struct InputSlots<T> {
     active: T,
@@ -89,6 +87,51 @@ impl PreparedSessionEdit<'_> {
 }
 
 impl Session {
+    /// Measures this session's structural retirement. The walk is charged as
+    /// it runs; a caller that will drop the session also charges the result.
+    #[doc(hidden)]
+    pub fn retirement_work_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<u64, CompilerError> {
+        request.poll()?;
+        let work = session_retirement_work(request, self)?;
+        request.poll()?;
+        Ok(work)
+    }
+
+    #[doc(hidden)]
+    pub fn into_modules_with_request(
+        self,
+        request: &CompilerRequest,
+    ) -> Result<(Vec<ModuleData>, usize), CompilerError> {
+        request.poll()?;
+        let retirement = session_without_modules_retirement_work(request, &self)?;
+        request.work(retirement)?;
+        let Session {
+            modules,
+            checked,
+            entry,
+            db,
+            program,
+            module_files,
+            revisions,
+            complete_project,
+            role,
+        } = self;
+        drop((
+            checked,
+            db,
+            program,
+            module_files,
+            revisions,
+            complete_project,
+            role,
+        ));
+        request.poll()?;
+        Ok((modules, entry))
+    }
+
     /// Checks a candidate without publishing its source, tables, or revision.
     pub fn prepare_edit(
         &mut self,
@@ -96,7 +139,7 @@ impl Session {
         source: String,
     ) -> Result<Option<PreparedSessionEdit<'_>>, CompilerError> {
         let request = CompilerRequest::new(CompilerProfile::default());
-        let prepared = self.prepare_edit_with_request(&request, file, source)?;
+        let prepared = self.prepare_edit_with_request(&request, file, &source)?;
         request.try_publish()?;
         Ok(prepared)
     }
@@ -105,76 +148,137 @@ impl Session {
         &mut self,
         request: &CompilerRequest,
         file: &str,
-        source: String,
+        source: &str,
     ) -> Result<Option<PreparedSessionEdit<'_>>, CompilerError> {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("query.edit");
         request.poll()?;
-        let Some(index) = self.index_of(file) else {
+        let Some(index) = self.index_of_with_request(request, file)? else {
             return Ok(None);
         };
         let control = request.control();
-        let active = self.module_files[index].active;
-        let path = active.source(&self.db).path(&self.db);
-        request.admit_source(path, &source)?;
-        if text_eq(control, &self.modules[index].source, &source)? {
+        request.work(3)?;
+        let slots = self
+            .module_files
+            .get(index)
+            .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+        let active = slots.active;
+        let spare = slots.spare;
+        request.work(1)?;
+        let active_source = self.db.with_database(|db| active.source(db));
+        request.work(1)?;
+        let path = self.db.with_database(|db| active_source.path(db));
+        request.admit_source(path, source)?;
+        request.work(1)?;
+        let published = self
+            .modules
+            .get(index)
+            .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+        if text_eq(control, &published.source, source)? {
+            request.work(1)?;
             return Ok(Some(PreparedSessionEdit {
                 session: self,
                 change: Change::Unchanged,
             }));
         }
-        request.admit_module(path, &source, active.name(&self.db), false)?;
-        let module_file = match self.module_files[index].spare {
+        request.work(1)?;
+        let name = self.db.with_database(|db| active.name(db));
+        request.admit_module(path, source, name, false)?;
+        let module_file = match spare {
             Some(module_file) => {
-                let source_file = module_file.source(&self.db);
-                if !text_eq(control, source_file.text(&self.db), &source)? {
-                    control.charge_work(1)?;
-                    source_file.set_text(&mut self.db).to(source);
+                request.work(1)?;
+                let source_file = self.db.with_database(|db| module_file.source(db));
+                request.work(1)?;
+                let previous = self.db.with_database(|db| source_file.text(db));
+                if !text_eq(control, previous, source)? {
+                    let retirement = scalar_retirement_work(request)?;
+                    request.work(add_work(request, retirement, 1)?)?;
+                    let source = request.copy_text(source)?;
+                    self.db
+                        .with_database_mut(|db| source_file.set_text(db).to(source));
                 }
                 module_file
             }
             None => {
-                let path = request.copy_text(path)?;
-                let name = request.copy_text(active.name(&self.db))?;
-                control.charge_storage(2 * LOGICAL_NODE_BYTES)?;
-                control.charge_work(2)?;
-                let source_file = SourceFile::new(&self.db, path, source);
-                let module_file = ModuleFile::new(&self.db, source_file, name);
-                self.module_files[index].spare = Some(module_file);
+                let retirement = option_handle_retirement_work(request, false)?;
+                request.work(add_work(request, retirement, 1)?)?;
+                request.work(1)?;
+                let source = request.copy_text(source)?;
+                let module_file = self.db.with_database(|db| {
+                    project::module_input(request, db, name, path, source, false)
+                })?;
+                self.module_files
+                    .get_mut(index)
+                    .ok_or_else(|| request.fail(CompilerError::Invalidated))?
+                    .spare = Some(module_file);
                 module_file
             }
         };
+        request.work(1)?;
         let mut files = Vec::new();
         let mut capacity = 0;
         request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
-        for slots in &self.module_files {
+        for (candidate, slots) in self.module_files.iter().enumerate() {
             control.charge_work(1)?;
-            files.push(slots.active);
+            let file = if candidate == index {
+                module_file
+            } else {
+                slots.active
+            };
+            request.push_vec(&mut files, &mut capacity, file)?;
         }
-        control.charge_work(1)?;
-        files[index] = module_file;
-        let program = match self.program.spare {
+        request.work(1)?;
+        let program_spare = self.program.spare;
+        let program = match program_spare {
             Some(program) => {
-                if !same_files(request, program.files(&self.db), &files)? {
-                    control.charge_work(1)?;
-                    program.set_files(&mut self.db).to(files);
+                request.work(1)?;
+                let previous = self.db.with_database(|db| program.files(db));
+                if !same_files(request, previous, &files)? {
+                    let retirement = scalar_vec_retirement_work(request, previous)?;
+                    let publication = add_work(request, retirement, 1)?;
+                    request.work(publication)?;
+                    self.db
+                        .with_database_mut(|db| program.set_files(db).to(files));
+                } else {
+                    let retirement = scalar_vec_retirement_work(request, &files)?;
+                    request.work(retirement)?;
                 }
                 program
             }
             None => {
-                control.charge_storage(LOGICAL_NODE_BYTES)?;
                 control.charge_work(1)?;
-                let program = Program::new(&self.db, files, self.program.active.entry(&self.db));
+                request.work(2)?;
+                let entry = self.db.with_database(|db| self.program.active.entry(db));
+                let program = self
+                    .db
+                    .with_database(|db| Program::new(request, db, files, entry))?;
+                let retirement = option_handle_retirement_work(request, false)?;
+                request.work(add_work(request, retirement, 1)?)?;
                 self.program.spare = Some(program);
                 program
             }
         };
-        let pair = request.checked_program_in(&self.db, program, &self.role)?;
-        let modules = project::copy_modules(control, &pair.modules)?;
+        request.work(1)?;
+        let pair = self
+            .db
+            .with_database(|db| request.checked_program_in(db, program, &self.role))?;
+        request.work(1)?;
+        let modules = project::copy_modules(request, &pair.modules)?;
         control.charge_work(1)?;
         control.charge_storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
         let checked = Arc::clone(&pair.checked);
-        let revision = self.revisions[index].saturating_add(1);
+        request.work(1)?;
+        let revision = self
+            .revisions
+            .get(index)
+            .copied()
+            .ok_or_else(|| request.fail(CompilerError::Invalidated))?
+            .checked_add(1)
+            .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+        request.nodes(1)?;
+        request.work(1)?;
+        let publication = edited_publication_work(request, self, index, &modules)?;
+        request.work(publication)?;
         Ok(Some(PreparedSessionEdit {
             session: self,
             change: Change::Edited(Box::new(Edited {
@@ -205,21 +309,42 @@ impl Session {
         mut next: Session,
     ) -> Result<PreparedSessionEdit<'_>, CompilerError> {
         request.poll()?;
-        request.check_program_in(&next.db, next.program.active, &next.role)?;
-        next.revisions = next
-            .modules
-            .iter()
-            .map(|module| {
-                self.modules
-                    .iter()
-                    .position(|old| project::same_file(&old.path, &module.path))
-                    .map(|index| {
-                        self.revisions[index]
-                            .saturating_add(u64::from(self.modules[index].source != module.source))
-                    })
-                    .unwrap_or(0)
-            })
-            .collect();
+        request.work(3)?;
+        let next_program = next.program.active;
+        next.db
+            .with_database(|db| request.check_program_in(db, next_program, &next.role))?;
+        let mut revisions = Vec::new();
+        let mut revisions_capacity = 0;
+        request.reserve_vec(&mut revisions, &mut revisions_capacity, next.modules.len())?;
+        for module in &next.modules {
+            request.work(1)?;
+            let mut revision = 0;
+            for (index, old) in self.modules.iter().enumerate() {
+                request.work(1)?;
+                if !project::same_file_with_request(request, &old.path, &module.path)? {
+                    continue;
+                }
+                request.work(1)?;
+                let previous = self
+                    .revisions
+                    .get(index)
+                    .copied()
+                    .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+                let changed = u64::from(!text_eq(request.control(), &old.source, &module.source)?);
+                revision = previous
+                    .checked_add(changed)
+                    .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+                break;
+            }
+            request.push_vec(&mut revisions, &mut revisions_capacity, revision)?;
+        }
+        let revisions_retirement = scalar_vec_retirement_work(request, &next.revisions)?;
+        request.work(add_work(request, revisions_retirement, 1)?)?;
+        next.revisions = revisions;
+        request.nodes(1)?;
+        request.work(1)?;
+        let publication = refreshed_publication_work(request, self, &next)?;
+        request.work(publication)?;
         request.poll()?;
         Ok(PreparedSessionEdit {
             session: self,
@@ -243,7 +368,201 @@ fn same_files(
             return Ok(false);
         }
     }
+    request.poll()?;
     Ok(true)
+}
+
+fn add_work(request: &CompilerRequest, left: u64, right: u64) -> Result<u64, CompilerError> {
+    left.checked_add(right)
+        .ok_or_else(|| request.control().overflow_error())
+}
+
+fn scalar_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    Ok(1)
+}
+
+fn scalar_vec_retirement_work<T>(
+    request: &CompilerRequest,
+    values: &[T],
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    let mut work = 1;
+    for _ in values {
+        work = add_work(request, work, scalar_retirement_work(request)?)?;
+    }
+    Ok(work)
+}
+
+fn module_retirement_work(
+    request: &CompilerRequest,
+    _module: &ModuleData,
+) -> Result<u64, CompilerError> {
+    request.work(9)?;
+    Ok(9)
+}
+
+fn module_vec_retirement_work(
+    request: &CompilerRequest,
+    modules: &[ModuleData],
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    let mut work = 1;
+    for module in modules {
+        work = add_work(request, work, module_retirement_work(request, module)?)?;
+    }
+    Ok(work)
+}
+
+fn option_handle_retirement_work(
+    request: &CompilerRequest,
+    present: bool,
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    if present {
+        add_work(request, 1, scalar_retirement_work(request)?)
+    } else {
+        Ok(1)
+    }
+}
+
+fn input_slots_retirement_work<T>(
+    request: &CompilerRequest,
+    slots: &InputSlots<T>,
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    let active = scalar_retirement_work(request)?;
+    let spare = option_handle_retirement_work(request, slots.spare.is_some())?;
+    add_work(request, add_work(request, 1, active)?, spare)
+}
+
+fn input_slots_vec_retirement_work<T>(
+    request: &CompilerRequest,
+    slots: &[InputSlots<T>],
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    let mut work = 1;
+    for slot in slots {
+        work = add_work(request, work, input_slots_retirement_work(request, slot)?)?;
+    }
+    Ok(work)
+}
+
+fn role_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
+    request.work(3)?;
+    Ok(3)
+}
+
+fn session_retirement_work(
+    request: &CompilerRequest,
+    session: &Session,
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    let mut work = 1;
+    work = add_work(
+        request,
+        work,
+        module_vec_retirement_work(request, &session.modules)?,
+    )?;
+    work = add_work(request, work, scalar_retirement_work(request)?)?;
+    work = add_work(request, work, scalar_retirement_work(request)?)?;
+    work = add_work(
+        request,
+        work,
+        input_slots_retirement_work(request, &session.program)?,
+    )?;
+    work = add_work(
+        request,
+        work,
+        input_slots_vec_retirement_work(request, &session.module_files)?,
+    )?;
+    work = add_work(
+        request,
+        work,
+        scalar_vec_retirement_work(request, &session.revisions)?,
+    )?;
+    work = add_work(request, work, scalar_retirement_work(request)?)?;
+    add_work(request, work, role_retirement_work(request)?)
+}
+
+fn session_without_modules_retirement_work(
+    request: &CompilerRequest,
+    session: &Session,
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    let mut work = 1;
+    work = add_work(request, work, scalar_retirement_work(request)?)?;
+    work = add_work(request, work, scalar_retirement_work(request)?)?;
+    work = add_work(
+        request,
+        work,
+        input_slots_retirement_work(request, &session.program)?,
+    )?;
+    work = add_work(
+        request,
+        work,
+        input_slots_vec_retirement_work(request, &session.module_files)?,
+    )?;
+    work = add_work(
+        request,
+        work,
+        scalar_vec_retirement_work(request, &session.revisions)?,
+    )?;
+    work = add_work(request, work, scalar_retirement_work(request)?)?;
+    add_work(request, work, role_retirement_work(request)?)
+}
+
+fn edited_publication_work(
+    request: &CompilerRequest,
+    session: &Session,
+    index: usize,
+    candidate_modules: &[ModuleData],
+) -> Result<u64, CompilerError> {
+    let slots = session
+        .module_files
+        .get(index)
+        .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+    let mut committed = 8;
+    committed = add_work(
+        request,
+        committed,
+        option_handle_retirement_work(request, slots.spare.is_some())?,
+    )?;
+    committed = add_work(
+        request,
+        committed,
+        option_handle_retirement_work(request, session.program.spare.is_some())?,
+    )?;
+    committed = add_work(
+        request,
+        committed,
+        module_vec_retirement_work(request, &session.modules)?,
+    )?;
+    committed = add_work(request, committed, scalar_retirement_work(request)?)?;
+    committed = add_work(request, committed, scalar_retirement_work(request)?)?;
+    committed = add_work(request, committed, scalar_retirement_work(request)?)?;
+
+    request.work(1)?;
+    let mut abandoned = 2;
+    for _ in 0..5 {
+        abandoned = add_work(request, abandoned, scalar_retirement_work(request)?)?;
+    }
+    abandoned = add_work(
+        request,
+        abandoned,
+        module_vec_retirement_work(request, candidate_modules)?,
+    )?;
+    Ok(committed.max(abandoned))
+}
+
+fn refreshed_publication_work(
+    request: &CompilerRequest,
+    session: &Session,
+    candidate: &Session,
+) -> Result<u64, CompilerError> {
+    let retired = add_work(request, session.retirement_work_with_request(request)?, 2)?;
+    let abandoned = add_work(request, candidate.retirement_work_with_request(request)?, 2)?;
+    Ok(retired.max(abandoned))
 }
 
 #[cfg(test)]

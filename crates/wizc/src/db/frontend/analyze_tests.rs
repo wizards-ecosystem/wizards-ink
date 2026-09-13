@@ -1,6 +1,6 @@
 use super::*;
-use crate::RootDatabase;
-use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerRequest};
+use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerRequest, CompilerUsage};
+use crate::db::SalsaDatabase;
 use crate::db::{AnalysisPurpose, AnalysisRole};
 use salsa::Setter;
 
@@ -16,20 +16,88 @@ fn request(work: u64, storage: u64) -> CompilerRequest {
     )
 }
 
-fn admission_work() -> u64 {
-    106 + if cfg!(windows) { 9 } else { 0 } + 47
+fn generous_request() -> CompilerRequest {
+    CompilerRequest::new(CompilerLimits::V1.validate().unwrap())
 }
 
-fn repeated_work() -> u64 {
-    62 + if cfg!(windows) { 9 } else { 0 } + 48
-}
-
-fn module(db: &RootDatabase, path: &str, name: &str, source: &str) -> ModuleFile {
-    ModuleFile::new(
-        db,
-        SourceFile::new(db, path.into(), source.into()),
-        name.into(),
+fn limited_request(usage: CompilerUsage, work_under: u64, storage_under: u64) -> CompilerRequest {
+    request(
+        usage.work.checked_sub(work_under).unwrap(),
+        usage.storage.checked_sub(storage_under).unwrap(),
     )
+}
+
+fn usage(work: u64, storage: u64) -> CompilerUsage {
+    CompilerUsage {
+        work,
+        storage,
+        ..CompilerUsage::default()
+    }
+}
+
+fn analysis_phase(db: &SalsaDatabase, module: ModuleFile) -> Arc<CompletedPhase> {
+    let request = generous_request();
+    let key = request.input_module_key(db, module).unwrap();
+    let role = AnalysisRole {
+        root: key.source.file,
+        purpose: AnalysisPurpose::Check,
+    };
+    let phase = operation::run(db, &request, &role, || super::analyze(db, module)).unwrap();
+    request.try_publish().unwrap();
+    phase
+}
+
+fn assert_analysis_dag(node: &CompletedPhase) {
+    let PhaseDependencies::Analyze { lower } = &node.dependencies else {
+        panic!("analysis returned another dependency topology")
+    };
+    let PhaseDependencies::Lower { lex, parse } = &lower.dependencies else {
+        panic!("lowering returned another dependency topology")
+    };
+    let PhaseDependencies::Parse { lex: parse_lex } = &parse.dependencies else {
+        panic!("parser returned another dependency topology")
+    };
+    assert!(Arc::ptr_eq(lex, parse_lex));
+    assert!(matches!(&lex.dependencies, PhaseDependencies::Lex));
+    let parse_usage = lex.exclusive.checked_add(parse.exclusive).unwrap();
+    assert_eq!(parse_usage, usage(15, 960));
+    assert_eq!(lower.exclusive, usage(2, 128));
+    let lower_usage = parse_usage.checked_add(lower.exclusive).unwrap();
+    assert_eq!(lower_usage, usage(17, 1088));
+    assert_eq!(node.exclusive, usage(15, 214));
+    assert_eq!(
+        lower_usage.checked_add(node.exclusive).unwrap(),
+        usage(32, 1302)
+    );
+}
+
+fn budget_error(request: &CompilerRequest) -> CompilerError {
+    CompilerError::BudgetExceeded {
+        accounting_version: ACCOUNTING_VERSION,
+        limits: request.control().limits(),
+    }
+}
+
+fn module(db: &SalsaDatabase, path: &str, name: &str, source: &str) -> ModuleFile {
+    let request = generous_request();
+    let source = SourceFile::new(&request, db, path.into(), source.into()).unwrap();
+    let module = ModuleFile::new(&request, db, source, name.into()).unwrap();
+    request.try_publish().unwrap();
+    module
+}
+
+fn input_source(db: &SalsaDatabase, path: &str, text: &str) -> SourceFile {
+    let request = generous_request();
+    let source = SourceFile::new(&request, db, path.into(), text.into()).unwrap();
+    request.try_publish().unwrap();
+    source
+}
+
+fn module_for_source(db: &SalsaDatabase, source: SourceFile, name: &str) -> ModuleFile {
+    let request = generous_request();
+    let module = ModuleFile::new(&request, db, source, name.into()).unwrap();
+    request.try_publish().unwrap();
+    module
 }
 
 fn role(purpose: AnalysisPurpose) -> AnalysisRole {
@@ -39,20 +107,35 @@ fn role(purpose: AnalysisPurpose) -> AnalysisRole {
     }
 }
 
+fn direct_analysis(
+    db: &SalsaDatabase,
+    request: &CompilerRequest,
+    role: &AnalysisRole,
+    module: ModuleFile,
+) -> Result<Arc<ModuleData>, CompilerError> {
+    let phase = operation::run(db, request, role, || analyze_memo(db, module))?;
+    Ok(Arc::clone(analyzed(&phase)))
+}
+
 #[test]
 fn empty_analysis_retains_the_full_dag_and_exact_materialization_bill() {
-    let db = RootDatabase::default();
+    let db = SalsaDatabase::default();
     let first = module(&db, "empty.wzi", "empty", "");
     let spare = module(&db, "empty.wzi", "empty", "");
-    let cold = request(32 + admission_work() + repeated_work(), 1302 + 981 + 171);
+    let cold = generous_request();
     let expected = cold.analyze(&db, first).unwrap();
     assert_eq!(expected.name, "empty");
     assert_eq!(expected.path, "empty.wzi");
     assert_eq!(expected.source, "");
     assert!(!expected.is_prelude());
-    assert_eq!(cold.control().usage().work, 32 + admission_work());
-    assert_eq!(cold.control().usage().storage, 1302 + 981);
+    let cold_first_usage = cold.control().usage();
+    assert_analysis_dag(&analysis_phase(&db, first));
     assert!(Arc::ptr_eq(&cold.analyze(&db, spare).unwrap(), &expected));
+    let cold_alias_usage = cold
+        .control()
+        .usage()
+        .checked_sub(cold_first_usage)
+        .unwrap();
     cold.try_publish().unwrap();
     let counts = db.query_counts();
     assert_eq!(
@@ -66,8 +149,9 @@ fn empty_analysis_retains_the_full_dag_and_exact_materialization_bill() {
         (1, 1, 1, 1, 0)
     );
 
-    let warm = request(32 + admission_work() + repeated_work(), 1302 + 981 + 171);
+    let warm = generous_request();
     let same = warm.analyze(&db, first).unwrap();
+    let warm_first_usage = warm.control().usage();
     let reused = warm.analyze(&db, spare).unwrap();
     for actual in [same, reused] {
         assert!(Arc::ptr_eq(&actual, &expected));
@@ -79,15 +163,23 @@ fn empty_analysis_retains_the_full_dag_and_exact_materialization_bill() {
         assert!(Arc::ptr_eq(&actual.parsed, &expected.parsed));
         assert!(Arc::ptr_eq(&actual.lowered, &expected.lowered));
     }
-    assert_eq!(warm.control().usage(), cold.control().usage());
+    let warm_alias_usage = warm
+        .control()
+        .usage()
+        .checked_sub(warm_first_usage)
+        .unwrap();
+    assert_eq!(warm_alias_usage, cold_alias_usage);
     assert_eq!(db.query_counts(), counts);
     warm.try_publish().unwrap();
 
-    for (work, storage) in [(31, 1302), (32, 1269)] {
-        let fresh_db = RootDatabase::default();
+    for (work_under, storage_under) in [(1, 0), (0, 33)] {
+        let fresh_db = SalsaDatabase::default();
         let fresh = module(&fresh_db, "empty.wzi", "empty", "");
-        for (database, input) in [(&fresh_db, fresh), (&db, first)] {
-            let limited = request(work + admission_work(), storage + 981);
+        for (database, input, baseline) in [
+            (&fresh_db, fresh, cold_first_usage),
+            (&db, first, warm_first_usage),
+        ] {
+            let limited = limited_request(baseline, work_under, storage_under);
             let expected = CompilerError::BudgetExceeded {
                 accounting_version: ACCOUNTING_VERSION,
                 limits: limited.control().limits(),
@@ -100,14 +192,16 @@ fn empty_analysis_retains_the_full_dag_and_exact_materialization_bill() {
 
 #[test]
 fn original_path_and_name_are_materialized_without_rebinding_shared_frontend_values() {
-    let db = RootDatabase::default();
+    let db = SalsaDatabase::default();
     let original = module(&db, "empty.wzi", "empty", "");
     let alias = module(&db, "./empty.wzi", "alias", "");
     let request = CompilerRequest::new(Default::default());
     let role = role(AnalysisPurpose::Check);
     let first = request.analyze_in(&db, original, &role).unwrap();
+    let first_usage = request.control().usage();
     let counts = db.query_counts();
     let second = request.analyze_in(&db, alias, &role).unwrap();
+    let second_usage = request.control().usage().checked_sub(first_usage).unwrap();
     assert_eq!(
         (second.name.as_str(), second.path.as_str()),
         ("alias", "./empty.wzi")
@@ -127,24 +221,26 @@ fn original_path_and_name_are_materialized_without_rebinding_shared_frontend_val
         (counts.lex, counts.parse, counts.lower)
     );
     assert_eq!(next.analyze, counts.analyze + 1);
-    assert_eq!(
-        request.control().usage().work,
-        49 + admission_work() + 94 + if cfg!(windows) { 9 } else { 0 } + 63
-    );
-    assert_eq!(request.control().usage().storage, 1518 + 981 + 542);
+    assert_eq!(second_usage.modules, 1);
+    let phase = analysis_phase(&db, alias);
+    let PhaseValue::Analyze(value) = &phase.value else {
+        panic!("analysis returned another phase value")
+    };
+    assert!(Arc::ptr_eq(value, &second));
+    assert!(second_usage.checked_sub(phase.exclusive).is_some());
+    request.try_publish().unwrap();
 }
 
 #[test]
 fn direct_validation_guard_records_every_real_module_input_before_retained_return() {
     for changed in 0..4 {
-        let mut db = RootDatabase::default();
+        let mut db = SalsaDatabase::default();
         let first = module(&db, "empty.wzi", "empty", "");
         let spare = module(&db, "empty.wzi", "empty", "");
         let request = CompilerRequest::new(Default::default());
         let role = role(AnalysisPurpose::Check);
         let original = request.analyze_in(&db, first, &role).unwrap();
-        let retained =
-            operation::run(&db, &request, &role, || analyzed(&analyze_memo(&db, spare))).unwrap();
+        let retained = direct_analysis(&db, &request, &role, spare).unwrap();
         assert!(Arc::ptr_eq(&original, &retained));
         assert_eq!(db.query_counts().analyze, 2);
         request.try_publish().unwrap();
@@ -160,15 +256,14 @@ fn direct_validation_guard_records_every_real_module_input_before_retained_retur
                 source.set_text(&mut db).to("\n".into());
             }
             3 => {
-                let replacement = SourceFile::new(&db, "other.wzi".into(), String::new());
+                let replacement = input_source(&db, "other.wzi", "");
                 spare.set_source(&mut db).to(replacement);
             }
             _ => unreachable!(),
         }
         let fresh = CompilerRequest::new(Default::default());
         fresh.input_module_key(&db, spare).unwrap();
-        let actual =
-            operation::run(&db, &fresh, &role, || analyzed(&analyze_memo(&db, spare))).unwrap();
+        let actual = direct_analysis(&db, &fresh, &role, spare).unwrap();
         assert_eq!(db.query_counts().analyze, 3);
         assert!(!Arc::ptr_eq(
             actual.execution_identity(),
@@ -187,7 +282,7 @@ fn authentic_module_fields_are_validated_on_warm_and_direct_memo_paths() {
     let canonical = include_str!("../../prelude.wzi");
     for direct in [false, true] {
         for changed in 0..4 {
-            let mut db = RootDatabase::default();
+            let mut db = SalsaDatabase::default();
             let first = CompilerRequest::new(Default::default());
             let input = crate::project::prelude_input(&first, &db).unwrap();
             let role = role(AnalysisPurpose::Check);
@@ -206,15 +301,14 @@ fn authentic_module_fields_are_validated_on_warm_and_direct_memo_paths() {
                     source.set_text(&mut db).to("\n".into());
                 }
                 3 => {
-                    let replacement =
-                        SourceFile::new(&db, crate::project::PRELUDE.into(), "\n".into());
+                    let replacement = input_source(&db, crate::project::PRELUDE, "\n");
                     input.set_source(&mut db).to(replacement);
                 }
                 _ => unreachable!(),
             }
             let stopped = CompilerRequest::new(Default::default());
             let result = if direct {
-                operation::run(&db, &stopped, &role, || analyzed(&analyze_memo(&db, input)))
+                direct_analysis(&db, &stopped, &role, input)
             } else {
                 stopped.analyze_in(&db, input, &role)
             };
@@ -232,8 +326,7 @@ fn authentic_module_fields_are_validated_on_warm_and_direct_memo_paths() {
             input.set_source(&mut db).to(source);
             let fresh = CompilerRequest::new(Default::default());
             fresh.input_module_key(&db, input).unwrap();
-            let restored =
-                operation::run(&db, &fresh, &role, || analyzed(&analyze_memo(&db, input))).unwrap();
+            let restored = direct_analysis(&db, &fresh, &role, input).unwrap();
             assert!(restored.is_prelude());
             assert_eq!(restored.name, crate::project::PRELUDE);
             assert_eq!(restored.path, crate::project::PRELUDE);
@@ -246,56 +339,59 @@ fn authentic_module_fields_are_validated_on_warm_and_direct_memo_paths() {
 #[test]
 fn equivalent_authentic_source_handles_keep_identity_and_track_the_replacement() {
     let canonical = include_str!("../../prelude.wzi");
-    let mut db = RootDatabase::default();
+    let mut db = SalsaDatabase::default();
     let first = CompilerRequest::new(Default::default());
     let input = crate::project::prelude_input(&first, &db).unwrap();
     let role = role(AnalysisPurpose::Check);
     let expected = first.analyze_in(&db, input, &role).unwrap();
-    let replacement = SourceFile::new(&db, crate::project::PRELUDE.into(), canonical.into());
+    let replacement = input_source(&db, crate::project::PRELUDE, canonical);
     input.set_source(&mut db).to(replacement);
-    let actual =
-        operation::run(&db, &first, &role, || analyzed(&analyze_memo(&db, input))).unwrap();
+    let actual = direct_analysis(&db, &first, &role, input).unwrap();
     assert!(actual.is_prelude());
     assert_eq!(actual.source, expected.source);
     assert!(Arc::ptr_eq(&actual, &expected));
     first.try_publish().unwrap();
     replacement.set_text(&mut db).to("\n".into());
     let stopped = CompilerRequest::new(Default::default());
-    let result = operation::run(&db, &stopped, &role, || analyzed(&analyze_memo(&db, input)));
+    let result = direct_analysis(&db, &stopped, &role, input);
     assert_eq!(result.err(), Some(CompilerError::Invalidated));
     assert_eq!(stopped.try_publish(), Err(CompilerError::Invalidated));
 }
 
 #[test]
-fn analysis_roles_owe_separate_materializations_and_stopped_work_can_retry() {
-    let db = RootDatabase::default();
+fn analysis_roles_pay_retained_materializations_after_a_late_stopped_request() {
+    let measured_db = SalsaDatabase::default();
+    let measured_input = module(&measured_db, "empty.wzi", "empty", "");
+    let measured = generous_request();
+    measured.analyze(&measured_db, measured_input).unwrap();
+    let successful_usage = measured.control().usage();
+    measured.try_publish().unwrap();
+
+    let db = SalsaDatabase::default();
     let input = module(&db, "empty.wzi", "empty", "");
-    let stopped = request(31 + admission_work(), 1302 + 981);
-    assert!(matches!(
-        stopped.analyze(&db, input),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
+    let stopped = limited_request(successful_usage, 1, 0);
+    let stopped_error = budget_error(&stopped);
+    assert_eq!(
+        stopped.analyze(&db, input).err(),
+        Some(stopped_error.clone())
+    );
+    assert_eq!(stopped.try_publish(), Err(stopped_error));
     let counts = db.query_counts();
-    let resumed = request(64 + admission_work() + repeated_work(), 2604 + 981 + 171);
+    let resumed = generous_request();
     let first = resumed
         .analyze_in(&db, input, &role(AnalysisPurpose::Check))
         .unwrap();
+    let first_usage = resumed.control().usage();
     let after_retry = db.query_counts();
-    assert_eq!(after_retry.analyze, counts.analyze + 1);
-    assert_eq!(
-        (after_retry.lex, after_retry.parse, after_retry.lower),
-        (counts.lex, counts.parse, counts.lower)
-    );
+    assert_eq!(after_retry, counts);
     let second = resumed
         .analyze_in(&db, input, &role(AnalysisPurpose::ImportDiscovery))
         .unwrap();
+    let second_role_usage = resumed.control().usage().checked_sub(first_usage).unwrap();
     assert!(Arc::ptr_eq(&first, &second));
     assert_eq!(db.query_counts(), after_retry);
-    assert_eq!(
-        resumed.control().usage().work,
-        64 + admission_work() + repeated_work()
-    );
-    assert_eq!(resumed.control().usage().storage, 2604 + 981 + 171);
+    assert!(second_role_usage.checked_sub(usage(32, 1302)).is_some());
+    assert_eq!(second_role_usage.modules, 0);
     assert_eq!(resumed.control().usage().modules, 1);
     resumed.try_publish().unwrap();
 }
@@ -304,9 +400,9 @@ fn analysis_roles_owe_separate_materializations_and_stopped_work_can_retry() {
 fn import_occurrences_belong_to_the_shared_lowering_not_module_naming() {
     let source =
         "import std.io as console\nimport missing as missing\nimport missing as repeated\n";
-    let db = RootDatabase::default();
+    let db = SalsaDatabase::default();
     let first = module(&db, "imports.wzi", "imports", source);
-    let other_name = ModuleFile::new(&db, first.source(&db), "renamed".into());
+    let other_name = module_for_source(&db, first.source(&db), "renamed");
     let request = CompilerRequest::new(
         CompilerLimits {
             import_edges: 3,

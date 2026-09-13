@@ -1,5 +1,9 @@
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::rc::Rc;
 
+use super::retire::{Publication, Transferred, prepare_transfer};
 use super::*;
 use crate::check::types::Ty;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
@@ -24,6 +28,437 @@ fn usage(work: u64, storage: u64) -> CompilerUsage {
     }
 }
 
+fn transferred_values(
+    budget: &dyn Budget,
+    values: impl IntoIterator<Item = u32>,
+) -> Transferred<Vec<u32>> {
+    let mut output = TransferredVec::new(budget).unwrap();
+    for value in values {
+        let value = prepare_transfer::<u32>(budget)
+            .unwrap()
+            .create(|| value)
+            .unwrap();
+        output.push(budget, value).unwrap();
+    }
+    output.finish()
+}
+
+#[test]
+fn transferred_list_batch_has_exact_and_one_under_bills() {
+    let exact = limited(15, 320);
+    let values = transferred_values(&exact, [2, 3]);
+    let mut merged = TransferredVec::new(&exact).unwrap();
+    merged.extend(&exact, values).unwrap();
+    assert_eq!(merged.logical_capacity(), 4);
+    let merged = merged.finish();
+    assert_eq!(merged.as_ref(), &[2, 3]);
+    merged.retire_in(&exact).unwrap();
+    assert_eq!(exact.usage(), usage(15, 320));
+
+    let publication_one_under = limited(8, 320);
+    let values = transferred_values(&publication_one_under, [2, 3]);
+    let mut merged = TransferredVec::new(&publication_one_under).unwrap();
+    assert!(matches!(
+        merged.extend(&publication_one_under, values),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(merged.logical_capacity(), 0);
+    assert!(merged.finish().as_ref().is_empty());
+    assert_eq!(publication_one_under.usage(), usage(8, 320));
+
+    let storage_one_under = limited(15, 319);
+    let values = transferred_values(&storage_one_under, [2, 3]);
+    let mut merged = TransferredVec::new(&storage_one_under).unwrap();
+    assert!(matches!(
+        merged.extend(&storage_one_under, values),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(merged.logical_capacity(), 0);
+    assert!(merged.finish().as_ref().is_empty());
+    assert_eq!(storage_one_under.usage(), usage(8, 288));
+
+    let retirement_one_under = limited(14, 320);
+    let values = transferred_values(&retirement_one_under, [2, 3]);
+    let mut merged = TransferredVec::new(&retirement_one_under).unwrap();
+    merged.extend(&retirement_one_under, values).unwrap();
+    assert!(matches!(
+        merged.finish().retire_in(&retirement_one_under),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(retirement_one_under.usage(), usage(12, 320));
+}
+
+#[derive(Clone, Copy)]
+enum SplitStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct SplitProbe {
+    control: CompilerControl,
+    polls: Cell<usize>,
+    stop_at: usize,
+    stop: SplitStop,
+}
+
+impl Budget for SplitProbe {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if poll == self.stop_at {
+            match self.stop {
+                SplitStop::Error => {
+                    return Err(self.control.stop_error(CompilerError::AllocationFailed));
+                }
+                SplitStop::Cancel => {
+                    assert!(self.control.cancel_handle().cancel());
+                }
+                SplitStop::Panic => panic!("injected transferred-list split panic"),
+            }
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+#[test]
+fn transferred_list_batch_is_atomic_at_preparation_and_final_poll() {
+    for (stop_at, stopped_usage) in [(11, usage(8, 320)), (12, usage(9, 320))] {
+        for stop in [SplitStop::Error, SplitStop::Cancel, SplitStop::Panic] {
+            let budget = SplitProbe {
+                control: CompilerControl::new(CompilerProfile::default()),
+                polls: Cell::new(0),
+                stop_at,
+                stop,
+            };
+            let dropped = [Rc::new(Cell::new(false)), Rc::new(Cell::new(false))];
+            let mut values = TransferredVec::new(&budget).unwrap();
+            for dropped in &dropped {
+                let value = prepare_transfer::<PublicationOwner>(&budget)
+                    .unwrap()
+                    .create(|| PublicationOwner {
+                        dropped: Rc::clone(dropped),
+                    })
+                    .unwrap();
+                values.push(&budget, value).unwrap();
+            }
+            let values = values.finish();
+            let mut merged = TransferredVec::new(&budget).unwrap();
+            let result = catch_unwind(AssertUnwindSafe(|| merged.extend(&budget, values)));
+            match (stop, result) {
+                (SplitStop::Error, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::AllocationFailed)
+                }
+                (SplitStop::Cancel, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::Cancelled)
+                }
+                (SplitStop::Panic, Err(_)) => {}
+                _ => panic!("unexpected transferred-list batch outcome"),
+            }
+            assert_eq!(
+                budget.polls.get(),
+                stop_at + usize::from(!matches!(stop, SplitStop::Panic))
+            );
+            assert_eq!(budget.control.usage(), stopped_usage);
+            assert_eq!(merged.logical_capacity(), 0);
+            assert!(merged.finish().as_ref().is_empty());
+            assert!(dropped.iter().all(|dropped| dropped.get()));
+        }
+    }
+}
+
+#[test]
+fn append_publication_has_exact_admission_and_one_under_refusals() {
+    for (work, storage, succeeds) in [(2, 96, true), (3, 97, true), (1, 96, false), (2, 95, false)]
+    {
+        let budget = limited(work, storage);
+        let mut values = Append::<u32>::default();
+        let mut capacity = 0;
+        let result = values
+            .prepare_push_in(&budget, &mut capacity)
+            .and_then(|prepared| prepared.producer())
+            .and_then(|producer| producer.publish(|| 7));
+        if succeeds {
+            assert_eq!(result, Ok(0));
+            assert_eq!(values.as_slice(), [7]);
+            assert_eq!(capacity, 4);
+            assert_eq!(budget.usage(), usage(2, 96));
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            assert!(values.is_empty());
+            assert_eq!(capacity, 0);
+        }
+    }
+}
+
+struct PublicationOwner {
+    dropped: Rc<Cell<bool>>,
+}
+
+struct FailingPublicationOwner {
+    dropped: Rc<Cell<bool>>,
+}
+
+impl Retirement for FailingPublicationOwner {
+    fn retirement_work_in(&self, _budget: &dyn Budget) -> Result<u64, CompilerError> {
+        Err(CompilerError::AllocationFailed)
+    }
+}
+
+impl Publication for FailingPublicationOwner {
+    const ADMISSION_WORK: u64 = 1;
+}
+
+impl Drop for FailingPublicationOwner {
+    fn drop(&mut self) {
+        assert!(!self.dropped.replace(true));
+    }
+}
+
+impl Retirement for PublicationOwner {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        Ok(1)
+    }
+}
+
+impl Publication for PublicationOwner {
+    const ADMISSION_WORK: u64 = 1;
+}
+
+impl Drop for PublicationOwner {
+    fn drop(&mut self) {
+        assert!(!self.dropped.replace(true));
+    }
+}
+
+struct PublicationProbe {
+    control: CompilerControl,
+    armed: Cell<bool>,
+    armed_polls: Cell<usize>,
+    stop: SplitStop,
+}
+
+impl Budget for PublicationProbe {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        if self.armed.get() {
+            let poll = self.armed_polls.get() + 1;
+            self.armed_polls.set(poll);
+            if poll == 1 {
+                match self.stop {
+                    SplitStop::Error => {
+                        return Err(self.control.stop_error(CompilerError::AllocationFailed));
+                    }
+                    SplitStop::Cancel => {
+                        assert!(self.control.cancel_handle().cancel());
+                    }
+                    SplitStop::Panic => panic!("injected journal publication panic"),
+                }
+            }
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+fn publication_probe(stop: SplitStop) -> PublicationProbe {
+    PublicationProbe {
+        control: CompilerControl::new(CompilerProfile::default()),
+        armed: Cell::new(false),
+        armed_polls: Cell::new(0),
+        stop,
+    }
+}
+
+#[test]
+fn journal_push_final_poll_retires_the_owner_without_mutation() {
+    for stop in [SplitStop::Error, SplitStop::Cancel, SplitStop::Panic] {
+        let budget = publication_probe(stop);
+        let dropped = Rc::new(Cell::new(false));
+        let value = prepare_transfer::<PublicationOwner>(&budget)
+            .unwrap()
+            .create(|| PublicationOwner {
+                dropped: Rc::clone(&dropped),
+            })
+            .unwrap();
+        let mut journal = Journal::new(Vec::<PublicationOwner>::new());
+        let mut storage = JournalStorage::new(&journal);
+        let mut capacity = 0;
+        let saved = journal.open(journal.prepare_in(&budget).unwrap());
+        let prepared = journal
+            .prepare_push_in(|values| values, &budget, &mut storage, &mut capacity)
+            .unwrap();
+        budget.armed.set(true);
+        let result = catch_unwind(AssertUnwindSafe(|| prepared.publish_transferred(value)));
+        match (stop, result) {
+            (SplitStop::Error, Ok(Err(error))) => {
+                assert_eq!(error, CompilerError::AllocationFailed)
+            }
+            (SplitStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
+            (SplitStop::Panic, Err(_)) => {}
+            _ => panic!("unexpected journal publication outcome"),
+        }
+        assert!(dropped.get());
+        assert_eq!(
+            budget.armed_polls.get(),
+            if matches!(stop, SplitStop::Panic) {
+                1
+            } else {
+                2
+            }
+        );
+        assert!(journal.is_empty());
+        assert!(journal.undo.is_empty());
+        journal.restore(saved);
+        assert!(journal.settled());
+    }
+}
+
+#[test]
+fn append_construction_error_is_atomic_and_keeps_a_sticky_cancellation() {
+    for cancel in [false, true] {
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let mut values = Append::<PublicationOwner>::default();
+        let mut capacity = 0;
+        let prepared = values.prepare_push_in(&budget, &mut capacity).unwrap();
+        let result = prepared.producer().unwrap().try_publish(|| {
+            if cancel {
+                budget.cancel_handle().cancel();
+            }
+            Err(CompilerError::AllocationFailed)
+        });
+        assert_eq!(
+            result,
+            Err(if cancel {
+                CompilerError::Cancelled
+            } else {
+                CompilerError::AllocationFailed
+            })
+        );
+        assert!(values.is_empty());
+        assert_eq!(capacity, 0);
+    }
+
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut values = Append::<PublicationOwner>::default();
+    let mut capacity = 0;
+    let prepared = values.prepare_push_in(&budget, &mut capacity).unwrap();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        prepared
+            .producer()
+            .unwrap()
+            .try_publish(|| panic!("injected append builder panic"))
+    }));
+    assert!(result.is_err());
+    assert!(values.is_empty());
+    assert_eq!(capacity, 0);
+}
+
+#[test]
+fn journal_transferred_builder_error_cancel_or_panic_is_atomic() {
+    for stop in [SplitStop::Error, SplitStop::Cancel, SplitStop::Panic] {
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let dropped = Rc::new(Cell::new(false));
+        let mut journal = Journal::new(Vec::<PublicationOwner>::new());
+        let mut storage = JournalStorage::new(&journal);
+        let mut capacity = 0;
+        let marker = journal.open(journal.prepare_in(&budget).unwrap());
+        let prepared = journal
+            .prepare_push_in(|values| values, &budget, &mut storage, &mut capacity)
+            .unwrap();
+        let dropped_in_builder = Rc::clone(&dropped);
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            prepared.try_publish_transferred(|| {
+                let _value =
+                    prepare_transfer::<PublicationOwner>(&budget)?.create(|| PublicationOwner {
+                        dropped: Rc::clone(&dropped_in_builder),
+                    })?;
+                match stop {
+                    SplitStop::Error => Err(CompilerError::AllocationFailed),
+                    SplitStop::Cancel => {
+                        assert!(budget.cancel_handle().cancel());
+                        Err(CompilerError::AllocationFailed)
+                    }
+                    SplitStop::Panic => panic!("injected journal builder panic"),
+                }
+            })
+        }));
+        match (stop, result) {
+            (SplitStop::Error, Ok(Err(error))) => {
+                assert_eq!(error, CompilerError::AllocationFailed)
+            }
+            (SplitStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
+            (SplitStop::Panic, Err(_)) => {}
+            _ => panic!("unexpected journal builder outcome"),
+        }
+        assert!(dropped.get());
+        assert!(journal.is_empty());
+        assert!(journal.undo.is_empty());
+        journal.restore(marker);
+        assert!(journal.settled());
+    }
+}
+
+#[test]
+fn rollback_measurement_error_is_atomic_and_keeps_a_sticky_cancellation() {
+    for cancel in [false, true] {
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let dropped = Rc::new(Cell::new(false));
+        let value = prepare_transfer::<FailingPublicationOwner>(&budget)
+            .unwrap()
+            .create(|| FailingPublicationOwner {
+                dropped: Rc::clone(&dropped),
+            })
+            .unwrap();
+        let mut journal = Journal::new(Vec::<FailingPublicationOwner>::new());
+        let mut storage = JournalStorage::new(&journal);
+        let mut capacity = 0;
+        let marker = journal.open(journal.prepare_in(&budget).unwrap());
+        let prepared = journal
+            .prepare_push_in(|values| values, &budget, &mut storage, &mut capacity)
+            .unwrap();
+        if cancel {
+            budget.cancel_handle().cancel();
+        }
+        assert_eq!(
+            prepared.publish_transferred(value),
+            Err(if cancel {
+                CompilerError::Cancelled
+            } else {
+                CompilerError::AllocationFailed
+            })
+        );
+        assert!(dropped.get());
+        assert!(journal.is_empty());
+        assert!(journal.undo.is_empty());
+        journal.restore(marker);
+        assert!(journal.settled());
+    }
+}
+
 #[test]
 fn cloned_snapshot_copies_each_owned_text_and_container_before_opening() {
     let value = vec!["ab".to_owned(), "c".to_owned()];
@@ -45,7 +480,7 @@ fn cloned_snapshot_copies_each_owned_text_and_container_before_opening() {
 
 #[test]
 fn journal_marker_and_append_have_exact_pre_mutation_bills() {
-    for (work, storage) in [(3, 264), (4, 265), (2, 264), (3, 263)] {
+    for (work, storage) in [(4, 264), (5, 265), (3, 264), (4, 263)] {
         let budget = limited(work, storage);
         let mut journal = Journal::new(Vec::<u32>::new());
         let mut retained = JournalStorage::new(&journal);
@@ -53,11 +488,14 @@ fn journal_marker_and_append_have_exact_pre_mutation_bills() {
         let marker = journal.prepare_in(&budget).unwrap();
         assert!(journal.settled());
         let marker = journal.open(marker);
-        let result = journal.push_in(|values| values, 7, &budget, &mut retained, &mut capacity);
-        if work >= 3 && storage >= 264 {
+        let result = journal
+            .prepare_push_in(|values| values, &budget, &mut retained, &mut capacity)
+            .and_then(|prepared| prepared.producer())
+            .and_then(|producer| producer.publish(|| 7));
+        if work >= 4 && storage >= 264 {
             result.unwrap();
             assert_eq!(*journal, [7]);
-            assert_eq!(budget.usage(), usage(3, 264));
+            assert_eq!(budget.usage(), usage(4, 264));
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
             assert!(journal.is_empty());
@@ -72,18 +510,158 @@ fn journal_marker_and_append_have_exact_pre_mutation_bills() {
 }
 
 #[test]
+fn journal_extend_has_exact_pre_mutation_bills() {
+    for (work, storage, succeeds) in [
+        (12, 424, true),
+        (13, 425, true),
+        (11, 424, false),
+        (12, 423, false),
+    ] {
+        let budget = limited(work, storage);
+        let values = transferred_values(&budget, [2, 3]);
+        let mut journal = Journal::new(Vec::<u32>::new());
+        let mut retained = JournalStorage::new(&journal);
+        let mut capacity = 0;
+        let marker = journal.open(journal.prepare_in(&budget).unwrap());
+        let result = journal
+            .prepare_extend_in(
+                |values| values,
+                values.as_ref().len(),
+                &budget,
+                &mut retained,
+                &mut capacity,
+            )
+            .and_then(|prepared| prepared.publish_transferred(values));
+        if succeeds {
+            result.unwrap();
+            assert_eq!(*journal, [2, 3]);
+            assert_eq!(budget.usage(), usage(12, 424));
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            assert!(journal.is_empty());
+            assert!(journal.undo.is_empty());
+        }
+        let before_cleanup = budget.usage();
+        journal.restore(marker);
+        assert!(journal.settled());
+        assert_eq!(budget.usage(), before_cleanup);
+    }
+}
+
+struct JournalExtendProbe {
+    control: CompilerControl,
+    polls: Cell<usize>,
+    stop: SplitStop,
+}
+
+impl Budget for JournalExtendProbe {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if poll == 14 {
+            match self.stop {
+                SplitStop::Error => {
+                    return Err(self.control.stop_error(CompilerError::AllocationFailed));
+                }
+                SplitStop::Cancel => {
+                    assert!(self.control.cancel_handle().cancel());
+                }
+                SplitStop::Panic => panic!("injected journal extend panic"),
+            }
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+#[test]
+fn journal_extend_source_retirement_is_atomic_on_error_cancellation_and_panic() {
+    for stop in [SplitStop::Error, SplitStop::Cancel, SplitStop::Panic] {
+        let budget = JournalExtendProbe {
+            control: CompilerControl::new(CompilerProfile::default()),
+            polls: Cell::new(0),
+            stop,
+        };
+        let dropped = [Rc::new(Cell::new(false)), Rc::new(Cell::new(false))];
+        let mut values = TransferredVec::new(&budget).unwrap();
+        for owner in &dropped {
+            let owner = prepare_transfer::<PublicationOwner>(&budget)
+                .unwrap()
+                .create(|| PublicationOwner {
+                    dropped: Rc::clone(owner),
+                })
+                .unwrap();
+            values.push(&budget, owner).unwrap();
+        }
+        let values = values.finish();
+        let mut journal = Journal::new(Vec::<PublicationOwner>::new());
+        let mut retained = JournalStorage::new(&journal);
+        let mut capacity = 0;
+        let marker = journal.open(journal.prepare_in(&budget).unwrap());
+        let prepared = journal
+            .prepare_extend_in(
+                |values| values,
+                values.as_ref().len(),
+                &budget,
+                &mut retained,
+                &mut capacity,
+            )
+            .unwrap();
+        let result = catch_unwind(AssertUnwindSafe(|| prepared.publish_transferred(values)));
+        match (stop, result) {
+            (SplitStop::Error, Ok(Err(error))) => {
+                assert_eq!(error, CompilerError::AllocationFailed)
+            }
+            (SplitStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
+            (SplitStop::Panic, Err(_)) => {}
+            _ => panic!("unexpected journal extend outcome"),
+        }
+        assert!(journal.is_empty());
+        assert!(journal.undo.is_empty());
+        assert!(dropped.iter().all(|owner| owner.get()));
+        assert_eq!(
+            budget.polls.get(),
+            if matches!(stop, SplitStop::Panic) {
+                14
+            } else {
+                15
+            }
+        );
+        assert_eq!(budget.control.usage(), usage(12, 424));
+        journal.restore(marker);
+        assert!(journal.settled());
+    }
+}
+
+#[test]
 fn type_beforeimage_refusal_cannot_pop_the_original_value() {
-    for storage in [720, 719] {
-        let budget = limited(11, storage);
+    for (work, storage, succeeds) in [
+        (26, 912, true),
+        (27, 913, true),
+        (25, 912, false),
+        (26, 911, false),
+    ] {
+        let budget = limited(work, storage);
         let original = Ty::List(Box::new(Ty::Int));
         let mut journal = Journal::new(vec![original.clone()]);
         let mut retained = JournalStorage::new(&journal);
         let marker = journal.open(journal.prepare_in(&budget).unwrap());
         let result = journal.pop_in(|values| values, &budget, &mut retained);
-        if storage == 720 {
+        if succeeds {
             assert_eq!(result.unwrap(), Some(original.clone()));
             assert!(journal.is_empty());
-            assert_eq!(budget.usage(), usage(11, 720));
+            assert_eq!(budget.usage(), usage(26, 912));
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
             assert_eq!(*journal, std::slice::from_ref(&original));
@@ -150,7 +728,10 @@ fn post_reservation_cancellation_keeps_capacities_without_publishing_a_mutation(
     let mut capacity = 0;
     let marker = journal.open(journal.prepare_in(&budget).unwrap());
     assert_eq!(
-        journal.push_in(|values| values, 7, &budget, &mut retained, &mut capacity),
+        journal
+            .prepare_push_in(|values| values, &budget, &mut retained, &mut capacity,)
+            .and_then(|prepared| prepared.producer())
+            .and_then(|producer| producer.publish(|| 7)),
         Err(CompilerError::Cancelled)
     );
     assert!(journal.is_empty());
@@ -158,7 +739,7 @@ fn post_reservation_cancellation_keeps_capacities_without_publishing_a_mutation(
     assert_eq!((retained.undo, capacity), (4, 4));
     journal.restore(marker);
     assert!(journal.settled());
-    assert_eq!(budget.0.usage(), usage(3, 264));
+    assert_eq!(budget.0.usage(), usage(2, 264));
 }
 
 #[test]
@@ -169,11 +750,24 @@ fn nested_prepared_edits_restore_in_reverse_without_refunding_storage() {
     let mut capacity = 0;
     let outer = journal.open(journal.prepare_in(&budget).unwrap());
     journal
-        .push_in(|v| v, 1, &budget, &mut retained, &mut capacity)
+        .prepare_push_in(|v| v, &budget, &mut retained, &mut capacity)
+        .unwrap()
+        .producer()
+        .unwrap()
+        .publish(|| 1)
         .unwrap();
     let inner = journal.open(journal.prepare_in(&budget).unwrap());
+    let values = transferred_values(&budget, [2, 3]);
     journal
-        .extend_in(|v| v, vec![2, 3], &budget, &mut retained, &mut capacity)
+        .prepare_extend_in(
+            |v| v,
+            values.as_ref().len(),
+            &budget,
+            &mut retained,
+            &mut capacity,
+        )
+        .unwrap()
+        .publish_transferred(values)
         .unwrap();
     assert_eq!(
         journal.pop_in(|v| v, &budget, &mut retained).unwrap(),
@@ -281,11 +875,24 @@ fn nested_commit_keeps_inverse_debt_for_its_parent() {
     let mut capacity = 0;
     let outer = journal.open(journal.prepare_in(&budget).unwrap());
     journal
-        .push_in(|v| v, 1, &budget, &mut storage, &mut capacity)
+        .prepare_push_in(|v| v, &budget, &mut storage, &mut capacity)
+        .unwrap()
+        .producer()
+        .unwrap()
+        .publish(|| 1)
         .unwrap();
     let inner = journal.open(journal.prepare_in(&budget).unwrap());
+    let values = transferred_values(&budget, [2, 3]);
     journal
-        .extend_in(|v| v, vec![2, 3], &budget, &mut storage, &mut capacity)
+        .prepare_extend_in(
+            |v| v,
+            values.as_ref().len(),
+            &budget,
+            &mut storage,
+            &mut capacity,
+        )
+        .unwrap()
+        .publish_transferred(values)
         .unwrap();
     assert_eq!(
         journal.pop_in(|v| v, &budget, &mut storage).unwrap(),

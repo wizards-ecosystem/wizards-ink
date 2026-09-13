@@ -1,4 +1,4 @@
-use crate::check::transaction::retire::add;
+use crate::check::transaction::retire::{add, admit};
 use crate::check::types::Ty;
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
@@ -17,10 +17,10 @@ impl Table {
     pub(super) fn solve(budget: &dyn Budget, world: &World, inhabited: bool) -> Result<Self> {
         budget.work(1)?;
         budget.nodes(1)?;
-        let mut table = Self {
+        let mut table = admit(budget, 3, || Self {
             structs: Vec::new(),
             enums: Vec::new(),
-        };
+        })?;
         reserve_vec(budget, &mut table.structs, &mut 0, world.structs.len())?;
         for _ in &world.structs {
             budget.work(1)?;
@@ -73,7 +73,7 @@ impl Table {
     }
 
     pub(super) fn of(&self, budget: &dyn Budget, ty: &Ty) -> Result<Formula> {
-        let mut walk = Walk::default();
+        let mut walk = Walk::new(budget)?;
         walk.step(budget, || Step::Enter(ty))?;
         while !walk.pending.is_empty() {
             budget.work(2)?;
@@ -170,6 +170,12 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
+    fn new(budget: &dyn Budget) -> Result<Self> {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        admit(budget, 3, Self::default)
+    }
+
     fn step(&mut self, budget: &dyn Budget, make: impl FnOnce() -> Step<'a>) -> Result<()> {
         budget.work(1)?;
         budget.nodes(1)?;
@@ -184,7 +190,7 @@ impl<'a> Walk<'a> {
             &mut self.pending_capacity,
             required,
         )?;
-        self.pending.push(make());
+        self.pending.push(admit(budget, 1, make)?);
         Ok(())
     }
 

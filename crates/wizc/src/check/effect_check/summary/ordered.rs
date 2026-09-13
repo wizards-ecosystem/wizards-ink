@@ -3,7 +3,7 @@ use std::fmt;
 use std::slice;
 
 use crate::check::types::FnId;
-use crate::check::types::materialize::{Controlled, Materializer, Ordinary, ordinary};
+use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
@@ -16,10 +16,7 @@ pub struct OrderedSet<T> {
 
 impl<T> OrderedSet<T> {
     pub fn new() -> Self {
-        Self {
-            values: Vec::new(),
-            capacity: 0,
-        }
+        ordinary(Self::new_for(&Ordinary))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -31,7 +28,7 @@ impl<T> OrderedSet<T> {
     pub fn iter(&self) -> slice::Iter<'_, T> {
         self.values.iter()
     }
-    pub(super) fn as_slice(&self) -> &[T] {
+    pub(in crate::check::effect_check) fn as_slice(&self) -> &[T] {
         &self.values
     }
 
@@ -39,11 +36,14 @@ impl<T> OrderedSet<T> {
         Self::new_for(&Controlled(budget))
     }
 
-    pub(super) fn new_for<M: Materializer>(meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
-        meter.poll()?;
-        Ok(Self::new())
+        meter.prepay_retirement(2)?;
+        Ok(Self {
+            values: Vec::new(),
+            capacity: 0,
+        })
     }
 
     pub(crate) fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
@@ -71,12 +71,13 @@ impl<T: Copy + Ord> OrderedSet<T> {
         ordinary(self.contains_for(&Ordinary, value, scalar_compare))
     }
 
-    pub(super) fn copy_for<M: Materializer>(&self, meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
         let mut copied = Self::new_for(meter)?;
         meter.grow(&mut copied.values, &mut copied.capacity, self.values.len())?;
         for index in 0..self.values.len() {
             meter.work(1)?;
             meter.nodes(1)?;
+            meter.prepay_retirement(1)?;
             copied.values.push(self.values[index]);
         }
         meter.poll()?;
@@ -113,7 +114,7 @@ impl<T: Copy + Ord> OrderedSet<T> {
         Ok(result)
     }
 
-    pub(super) fn insert_for<M: Materializer>(
+    pub(super) fn insert_for<M: Producer>(
         &mut self,
         meter: &M,
         value: T,
@@ -130,7 +131,7 @@ impl<T: Copy + Ord> OrderedSet<T> {
         meter.nodes(1)?;
         meter.grow(&mut self.values, &mut self.capacity, 1)?;
         meter.work(self.values.len() - index)?;
-        meter.poll()?;
+        meter.prepay_retirement(1)?;
         self.values.insert(index, value);
         Ok(true)
     }
@@ -157,7 +158,7 @@ impl<T: Copy + Ord> OrderedSet<T> {
         Ok(true)
     }
 
-    pub(super) fn extend_for<M: Materializer>(
+    pub(super) fn extend_for<M: Producer>(
         &mut self,
         meter: &M,
         other: &Self,
@@ -178,6 +179,7 @@ impl<T: Copy + Ord> OrderedSet<T> {
         union(meter, &self.values, &other.values, compare, |value| {
             meter.work(1)?;
             meter.nodes(1)?;
+            meter.prepay_retirement(1)?;
             next.values.push(*value);
             Ok(())
         })?;

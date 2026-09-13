@@ -1,14 +1,52 @@
 use super::*;
 use crate::check::traits::TraitSet;
+use crate::check::transaction::retire::{self, FixedRetirement, Retirement, admit_fixed};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, reserve_map, reserve_vec};
+use crate::compiler_control::materialize::{
+    Budget, Prepaid, RetirementPermit, reserve_map, reserve_vec,
+};
 
 type Result<T> = std::result::Result<T, CompilerError>;
 
 #[cfg(test)]
 mod tests;
 
-fn push<T>(budget: &dyn Budget, values: &mut Vec<T>, capacity: &mut u64, value: T) -> Result<()> {
+#[must_use = "inspect candidates through their typed accessors, then finish or retire the owner"]
+pub(crate) struct UfcsCandidates {
+    functions: Vec<FnId>,
+    builtins: Vec<BuiltinId>,
+    rejected_functions: Vec<FnId>,
+    rejected_builtins: Vec<BuiltinId>,
+    capacities: [u64; 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UfcsSelection {
+    None,
+    Function(FnId),
+    MultipleFunctions,
+    Builtin(BuiltinId),
+    MultipleBuiltins,
+}
+
+impl std::fmt::Debug for UfcsCandidates {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output
+            .debug_struct("UfcsCandidates")
+            .field("functions", &self.functions)
+            .field("builtins", &self.builtins)
+            .field("rejected_functions", &self.rejected_functions)
+            .field("rejected_builtins", &self.rejected_builtins)
+            .finish()
+    }
+}
+
+fn push_scalar<T: FixedRetirement>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    make: impl FnOnce() -> T,
+) -> Result<()> {
     budget.work(1)?;
     budget.nodes(1)?;
     let required = values
@@ -16,8 +54,45 @@ fn push<T>(budget: &dyn Budget, values: &mut Vec<T>, capacity: &mut u64, value: 
         .checked_add(1)
         .ok_or_else(|| budget.overflow_error())?;
     reserve_vec(budget, values, capacity, required)?;
-    values.push(value);
+    values.push(admit_fixed(budget, make)?);
     Ok(())
+}
+
+fn push_transferred(
+    budget: &dyn Budget,
+    values: &mut Vec<UfcsCandidates>,
+    capacity: &mut u64,
+    value: UfcsCandidates,
+) -> Result<()> {
+    let result = (|| {
+        budget.work(1)?;
+        let required = values
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, values, capacity, required)
+    })();
+    match result {
+        Ok(()) => {
+            values.push(value);
+            Ok(())
+        }
+        Err(error) => finish_error(budget, value, error),
+    }
+}
+
+fn finish_key_with_ty(
+    budget: &dyn Budget,
+    key: Prepaid<u32>,
+    result: Result<PrepaidTy>,
+) -> Result<PrepaidTy> {
+    match result {
+        Ok(result) => {
+            retire::finish(budget, key.into_inner(), Ok(()))?;
+            Ok(result)
+        }
+        Err(error) => Err(retire::reject_owner(budget, key.into_inner(), error)),
+    }
 }
 
 fn contains<T: PartialEq>(budget: &dyn Budget, values: &[T], value: &T) -> Result<bool> {
@@ -30,72 +105,302 @@ fn contains<T: PartialEq>(budget: &dyn Budget, values: &[T], value: &T) -> Resul
     Ok(false)
 }
 
-#[derive(Default)]
-struct Candidates {
-    value: UfcsCandidates,
-    capacities: [u64; 4],
+fn finish_error<T: Retirement, R>(
+    budget: &dyn Budget,
+    owner: T,
+    error: CompilerError,
+) -> Result<R> {
+    Err(retire::reject_owner(budget, owner, error))
 }
 
-impl Candidates {
-    fn function(&mut self, budget: &dyn Budget, id: FnId, rejected: bool) -> Result<()> {
+struct CandidateTiers {
+    values: Vec<UfcsCandidates>,
+    capacity: u64,
+}
+
+impl CandidateTiers {
+    fn new_in(budget: &dyn Budget) -> Result<Self> {
+        budget.work(1)?;
+        budget.nodes(2)?;
+        Ok(RetirementPermit::new(budget, 2)?
+            .create(|| Self {
+                values: Vec::new(),
+                capacity: 0,
+            })
+            .into_inner())
+    }
+
+    fn push(&mut self, budget: &dyn Budget, value: UfcsCandidates) -> Result<()> {
+        push_transferred(budget, &mut self.values, &mut self.capacity, value)
+    }
+
+    fn iter(&self) -> std::slice::Iter<'_, UfcsCandidates> {
+        self.values.iter()
+    }
+
+    fn take(&mut self, budget: &dyn Budget, index: usize) -> Result<UfcsCandidates> {
+        budget.work(1)?;
+        Ok(self.values.swap_remove(index))
+    }
+
+    fn finish(self, budget: &dyn Budget, result: Result<UfcsCandidates>) -> Result<UfcsCandidates> {
+        finish_with_candidates(budget, self, result)
+    }
+}
+
+impl Retirement for CandidateTiers {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        budget.work(2)?;
+        let mut work = 2;
+        for value in &self.values {
+            work = retire::add(budget, work, value.retirement_work_in(budget)?)?;
+        }
+        Ok(work)
+    }
+}
+
+impl UfcsCandidates {
+    fn new_in(budget: &dyn Budget) -> Result<Self> {
+        budget.work(1)?;
+        budget.nodes(5)?;
+        Ok(RetirementPermit::new(budget, 5)?
+            .create(|| Self {
+                functions: Vec::new(),
+                builtins: Vec::new(),
+                rejected_functions: Vec::new(),
+                rejected_builtins: Vec::new(),
+                capacities: [0; 4],
+            })
+            .into_inner())
+    }
+
+    pub(crate) fn functions(&self) -> &[FnId] {
+        &self.functions
+    }
+
+    pub(crate) fn builtins(&self) -> &[BuiltinId] {
+        &self.builtins
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.functions.is_empty() && self.builtins.is_empty()
+    }
+
+    pub(crate) fn selection(&self) -> UfcsSelection {
+        match self.functions.as_slice() {
+            [id] => UfcsSelection::Function(*id),
+            [_, _, ..] => UfcsSelection::MultipleFunctions,
+            [] => match self.builtins.as_slice() {
+                [] => UfcsSelection::None,
+                [id] => UfcsSelection::Builtin(*id),
+                [_, _, ..] => UfcsSelection::MultipleBuiltins,
+            },
+        }
+    }
+
+    pub(crate) fn for_checking(mut self) -> Self {
+        if self.is_empty() {
+            std::mem::swap(&mut self.functions, &mut self.rejected_functions);
+            std::mem::swap(&mut self.builtins, &mut self.rejected_builtins);
+            self.capacities.swap(0, 2);
+            self.capacities.swap(1, 3);
+        }
+        self
+    }
+
+    fn has_receiver_match(&self) -> bool {
+        !self.functions.is_empty()
+            || !self.builtins.is_empty()
+            || !self.rejected_functions.is_empty()
+            || !self.rejected_builtins.is_empty()
+    }
+}
+
+fn finish_with_candidates<T: Retirement>(
+    budget: &dyn Budget,
+    owner: T,
+    result: Result<UfcsCandidates>,
+) -> Result<UfcsCandidates> {
+    match result {
+        Ok(result) => {
+            retire::finish(budget, owner, Ok(()))?;
+            Ok(result)
+        }
+        Err(error) => finish_error(budget, owner, error),
+    }
+}
+
+impl UfcsCandidates {
+    #[cfg(test)]
+    pub(crate) fn one_function_in(budget: &dyn Budget, id: FnId) -> Result<Self> {
+        let mut value = Self::new_in(budget)?;
+        let result = value.function(budget, &id, false);
+        value.finish_build_in(budget, result)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn one_builtin_in(budget: &dyn Budget, id: BuiltinId) -> Result<Self> {
+        let mut value = Self::new_in(budget)?;
+        let result = value.builtin(budget, &id, false);
+        value.finish_build_in(budget, result)
+    }
+
+    fn function(&mut self, budget: &dyn Budget, id: &FnId, rejected: bool) -> Result<()> {
         let (values, capacity) = if rejected {
-            (&mut self.value.rejected_functions, &mut self.capacities[2])
+            (&mut self.rejected_functions, &mut self.capacities[2])
         } else {
-            (&mut self.value.functions, &mut self.capacities[0])
+            (&mut self.functions, &mut self.capacities[0])
         };
-        if !contains(budget, values, &id)? {
-            push(budget, values, capacity, id)?;
+        if !contains(budget, values, id)? {
+            push_scalar(budget, values, capacity, || *id)?;
         }
         Ok(())
     }
 
-    fn builtin(&mut self, budget: &dyn Budget, id: BuiltinId, rejected: bool) -> Result<()> {
+    fn builtin(&mut self, budget: &dyn Budget, id: &BuiltinId, rejected: bool) -> Result<()> {
         let (values, capacity) = if rejected {
-            (&mut self.value.rejected_builtins, &mut self.capacities[3])
+            (&mut self.rejected_builtins, &mut self.capacities[3])
         } else {
-            (&mut self.value.builtins, &mut self.capacities[1])
+            (&mut self.builtins, &mut self.capacities[1])
         };
-        push(budget, values, capacity, id)
+        push_scalar(budget, values, capacity, || *id)
     }
 
-    fn append(&mut self, budget: &dyn Budget, other: UfcsCandidates) -> Result<()> {
-        for id in other.functions {
-            push(
-                budget,
-                &mut self.value.functions,
-                &mut self.capacities[0],
-                id,
-            )?;
+    fn append(&mut self, budget: &dyn Budget, other: &UfcsCandidates) -> Result<()> {
+        for id in &other.functions {
+            push_scalar(budget, &mut self.functions, &mut self.capacities[0], || *id)?;
         }
-        for id in other.rejected_functions {
-            push(
+        for id in &other.rejected_functions {
+            push_scalar(
                 budget,
-                &mut self.value.rejected_functions,
+                &mut self.rejected_functions,
                 &mut self.capacities[2],
-                id,
+                || *id,
             )?;
         }
-        for id in other.builtins {
-            push(
-                budget,
-                &mut self.value.builtins,
-                &mut self.capacities[1],
-                id,
-            )?;
+        for id in &other.builtins {
+            push_scalar(budget, &mut self.builtins, &mut self.capacities[1], || *id)?;
         }
-        for id in other.rejected_builtins {
-            push(
+        for id in &other.rejected_builtins {
+            push_scalar(
                 budget,
-                &mut self.value.rejected_builtins,
+                &mut self.rejected_builtins,
                 &mut self.capacities[3],
-                id,
+                || *id,
             )?;
         }
         Ok(())
     }
+
+    pub(crate) fn finish_in<R: Copy>(self, budget: &dyn Budget, result: Result<R>) -> Result<R> {
+        retire::finish(budget, self, result)
+    }
+
+    fn finish_build_in(self, budget: &dyn Budget, result: Result<()>) -> Result<Self> {
+        match result {
+            Ok(()) => Ok(self),
+            Err(error) => finish_error(budget, self, error),
+        }
+    }
+
+    pub(crate) fn use_in<R: Copy>(
+        self,
+        budget: &dyn Budget,
+        use_candidates: impl FnOnce(&Self) -> Result<R>,
+    ) -> Result<R> {
+        let result = use_candidates(&self);
+        self.finish_in(budget, result)
+    }
+
+    pub(crate) fn retire_in(self, budget: &dyn Budget) -> Result<()> {
+        self.finish_in(budget, Ok(()))
+    }
+}
+
+impl Retirement for UfcsCandidates {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        budget.work(5)?;
+        let count = self
+            .functions
+            .len()
+            .checked_add(self.builtins.len())
+            .and_then(|count| count.checked_add(self.rejected_functions.len()))
+            .and_then(|count| count.checked_add(self.rejected_builtins.len()))
+            .ok_or_else(|| budget.overflow_error())?;
+        let count = u64::try_from(count).map_err(|_| budget.overflow_error())?;
+        budget.work(count)?;
+        retire::add(budget, 5, count)
+    }
+}
+
+struct FunctionBuffer {
+    values: Vec<FnId>,
+    capacity: u64,
+}
+
+impl FunctionBuffer {
+    fn new_in(budget: &dyn Budget) -> Result<Self> {
+        budget.work(1)?;
+        budget.nodes(2)?;
+        Ok(RetirementPermit::new(budget, 2)?
+            .create(|| Self {
+                values: Vec::new(),
+                capacity: 0,
+            })
+            .into_inner())
+    }
+
+    fn push(&mut self, budget: &dyn Budget, id: &FnId) -> Result<()> {
+        push_scalar(budget, &mut self.values, &mut self.capacity, || *id)
+    }
+
+    fn functions(&self) -> &[FnId] {
+        &self.values
+    }
+
+    fn finish(self, budget: &dyn Budget, result: Result<UfcsCandidates>) -> Result<UfcsCandidates> {
+        finish_with_candidates(budget, self, result)
+    }
+}
+
+impl Retirement for FunctionBuffer {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        budget.work(2)?;
+        let count = u64::try_from(self.values.len()).map_err(|_| budget.overflow_error())?;
+        budget.work(count)?;
+        retire::add(budget, 2, count)
+    }
+}
+
+fn retain_candidates<T>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    keep: impl Fn(&T) -> bool,
+) -> Result<()> {
+    let mut removed = 0u64;
+    for value in values.iter() {
+        budget.work(1)?;
+        if !keep(value) {
+            removed = removed
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+        }
+    }
+    budget.work(removed)?;
+    budget.poll()?;
+    values.retain(keep);
+    budget.poll()
 }
 
 impl World {
+    fn receiver_home_module(&self, receiver: &Ty) -> Option<ModuleId> {
+        match receiver {
+            Ty::Struct(id, _) => Some(self.struct_info(*id).module),
+            Ty::Enum(id, _) => Some(self.enum_info(*id).module),
+            _ => None,
+        }
+    }
+
     pub(crate) fn ufcs_candidates_in(
         &self,
         module: ModuleId,
@@ -141,15 +446,23 @@ impl World {
         scope: ReceiverCandidateScope,
         budget: &dyn Budget,
     ) -> Result<UfcsCandidates> {
-        for tier in
-            self.receiver_candidate_tiers(module, name, receiver, caller_bounds, scope, budget)?
-        {
-            budget.work(1)?;
-            if tier.has_receiver_match() {
-                return Ok(tier);
+        let mut tiers =
+            self.receiver_candidate_tiers(module, name, receiver, caller_bounds, scope, budget)?;
+        let result = (|| {
+            let mut selected = None;
+            for (index, tier) in tiers.iter().enumerate() {
+                budget.work(1)?;
+                if tier.has_receiver_match() {
+                    selected = Some(index);
+                    break;
+                }
             }
-        }
-        Ok(UfcsCandidates::default())
+            match selected {
+                Some(index) => tiers.take(budget, index),
+                None => UfcsCandidates::new_in(budget),
+            }
+        })();
+        tiers.finish(budget, result)
     }
 
     fn receiver_candidate_tiers(
@@ -160,78 +473,100 @@ impl World {
         caller_bounds: &[TraitSet],
         scope: ReceiverCandidateScope,
         budget: &dyn Budget,
-    ) -> Result<Vec<UfcsCandidates>> {
+    ) -> Result<CandidateTiers> {
         budget.work(1)?;
+        let mut tiers = CandidateTiers::new_in(budget)?;
         if matches!(receiver, Ty::Error) {
-            return Ok(Vec::new());
+            return Ok(tiers);
         }
-        budget.lookup(name.len() as u64)?;
-        let local = match self.module(module).values.get(name) {
-            Some(definition) => self.function_candidates_in(
-                module,
-                definition.fns(),
-                receiver,
-                caller_bounds,
-                budget,
-            )?,
-            None => UfcsCandidates::default(),
-        };
-        let mut outer = Vec::new();
-        let mut capacity = 0;
-        if scope == ReceiverCandidateScope::Dot
-            && let Some(home) = self.receiver_home_module(receiver)
-            && home != module
-        {
+        let result = (|| {
             budget.lookup(name.len() as u64)?;
-            if let Some(definition) = self.module(home).values.get(name) {
-                for id in definition.fns() {
-                    budget.work(1)?;
-                    if self.fn_info(*id).is_pub {
-                        push(budget, &mut outer, &mut capacity, *id)?;
-                    }
-                }
-            }
-        }
-        budget.lookup(name.len() as u64)?;
-        if let Some(prelude) = self.prelude_fns.get(name) {
-            for id in prelude {
-                budget.work(1)?;
-                if !contains(budget, &outer, id)? {
-                    push(budget, &mut outer, &mut capacity, *id)?;
-                }
-            }
-        }
-        let outer = self.function_candidates_in(module, &outer, receiver, caller_bounds, budget)?;
-        let mut builtins = Candidates::default();
-        budget.lookup(name.len() as u64)?;
-        if let Some(ValueDef::Builtins(set)) = self.prelude_values.get(name) {
-            for id in set {
-                budget.work(1)?;
-                let sig = self.builtin(*id);
-                let Some(first) = sig.params.first() else {
-                    continue;
-                };
-                let bounds = self.builtin_param_bounds_in(*id, budget)?;
-                match self.receiver_viability(
+            let local = match self.module(module).values.get(name) {
+                Some(definition) => self.function_candidates_in(
                     module,
+                    definition.fns(),
                     receiver,
-                    first,
-                    &bounds,
                     caller_bounds,
                     budget,
-                )? {
-                    ReceiverViability::Mismatch => {}
-                    ReceiverViability::MissingBound => builtins.builtin(budget, *id, true)?,
-                    ReceiverViability::Viable => builtins.builtin(budget, *id, false)?,
+                )?,
+                None => UfcsCandidates::new_in(budget)?,
+            };
+            tiers.push(budget, local)?;
+
+            let mut outer = FunctionBuffer::new_in(budget)?;
+            let outer_result = (|| {
+                if scope == ReceiverCandidateScope::Dot
+                    && let Some(home) = self.receiver_home_module(receiver)
+                    && home != module
+                {
+                    budget.lookup(name.len() as u64)?;
+                    if let Some(definition) = self.module(home).values.get(name) {
+                        for id in definition.fns() {
+                            budget.work(1)?;
+                            if self.fn_info(*id).is_pub {
+                                outer.push(budget, id)?;
+                            }
+                        }
+                    }
                 }
-            }
+                budget.lookup(name.len() as u64)?;
+                if let Some(prelude) = self.prelude_fns.get(name) {
+                    for id in prelude {
+                        budget.work(1)?;
+                        if !contains(budget, outer.functions(), id)? {
+                            outer.push(budget, id)?;
+                        }
+                    }
+                }
+                self.function_candidates_in(
+                    module,
+                    outer.functions(),
+                    receiver,
+                    caller_bounds,
+                    budget,
+                )
+            })();
+            let outer = outer.finish(budget, outer_result)?;
+            tiers.push(budget, outer)?;
+
+            let mut builtins = UfcsCandidates::new_in(budget)?;
+            let builtins_result = (|| {
+                budget.lookup(name.len() as u64)?;
+                if let Some(ValueDef::Builtins(set)) = self.prelude_values.get(name) {
+                    for id in set {
+                        budget.work(1)?;
+                        let sig = self.builtin(*id);
+                        let Some(first) = sig.params.first() else {
+                            continue;
+                        };
+                        let bounds = self.builtin_param_bounds_in(*id, budget)?;
+                        let viability = self.receiver_viability(
+                            module,
+                            receiver,
+                            first,
+                            &bounds,
+                            caller_bounds,
+                            budget,
+                        );
+                        match retire::finish(budget, bounds, viability)? {
+                            ReceiverViability::Mismatch => {}
+                            ReceiverViability::MissingBound => {
+                                builtins.builtin(budget, id, true)?
+                            }
+                            ReceiverViability::Viable => builtins.builtin(budget, id, false)?,
+                        }
+                    }
+                }
+                Ok(())
+            })();
+            let builtins = builtins.finish_build_in(budget, builtins_result)?;
+            tiers.push(budget, builtins)?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => Ok(tiers),
+            Err(error) => finish_error(budget, tiers, error),
         }
-        let mut tiers = Vec::new();
-        let mut capacity = 0;
-        for tier in [local, outer, builtins.value] {
-            push(budget, &mut tiers, &mut capacity, tier)?;
-        }
-        Ok(tiers)
     }
 
     pub(crate) fn shadowed_dot_candidates_in(
@@ -286,21 +621,30 @@ impl World {
     ) -> Result<UfcsCandidates> {
         let tiers =
             self.receiver_candidate_tiers(module, name, receiver, caller_bounds, scope, budget)?;
-        let mut winner: Option<UfcsCandidates> = None;
-        let mut shadowed = Candidates::default();
-        for tier in tiers {
-            budget.work(1)?;
-            match (&winner, tier.has_receiver_match()) {
-                (None, true) => winner = Some(tier),
-                (Some(_), _) => shadowed.append(budget, tier)?,
-                (None, false) => {}
+        let mut shadowed = match UfcsCandidates::new_in(budget) {
+            Ok(shadowed) => shadowed,
+            Err(error) => return finish_error(budget, tiers, error),
+        };
+        let selected = (|| {
+            let mut winner = None;
+            for tier in tiers.iter() {
+                budget.work(1)?;
+                match (winner, tier.has_receiver_match()) {
+                    (None, true) => winner = Some(!tier.is_empty()),
+                    (Some(_), _) => shadowed.append(budget, tier)?,
+                    (None, false) => {}
+                }
             }
-        }
-        if winner.is_some_and(|tier| !tier.is_empty()) {
-            self.restrict_to_use(shadowed.value, receiver_use, budget)
-        } else {
-            Ok(UfcsCandidates::default())
-        }
+            Ok(winner == Some(true))
+        })();
+        let result = match selected {
+            Ok(true) => self.restrict_to_use(shadowed, receiver_use, budget),
+            Ok(false) => shadowed
+                .retire_in(budget)
+                .and_then(|()| UfcsCandidates::new_in(budget)),
+            Err(error) => finish_error(budget, shadowed, error),
+        };
+        tiers.finish(budget, result)
     }
 
     pub(crate) fn ufcs_candidates_for_use_in(
@@ -322,17 +666,27 @@ impl World {
         receiver_use: ReceiverUse,
         budget: &dyn Budget,
     ) -> Result<UfcsCandidates> {
+        let result = self.restrict_candidates_to_use(&mut found, receiver_use, budget);
+        found.finish_build_in(budget, result)
+    }
+
+    fn restrict_candidates_to_use(
+        &self,
+        found: &mut UfcsCandidates,
+        receiver_use: ReceiverUse,
+        budget: &dyn Budget,
+    ) -> Result<()> {
         for functions in [&mut found.functions, &mut found.rejected_functions] {
-            budget.work(functions.len() as u64)?;
-            functions.retain(|id| {
+            retain_candidates(budget, functions, |id| {
                 receiver_use.accepts(self.fn_info(*id).params.first().is_some_and(|p| p.inout))
-            });
+            })?;
         }
         for builtins in [&mut found.builtins, &mut found.rejected_builtins] {
-            budget.work(builtins.len() as u64)?;
-            builtins.retain(|id| receiver_use.accepts(self.builtin(*id).first_inout));
+            retain_candidates(budget, builtins, |id| {
+                receiver_use.accepts(self.builtin(*id).first_inout)
+            })?;
         }
-        Ok(found)
+        Ok(())
     }
 
     pub(crate) fn ufcs_candidate_pool_in(
@@ -341,35 +695,38 @@ impl World {
         name: &str,
         budget: &dyn Budget,
     ) -> Result<UfcsCandidates> {
-        let mut found = Candidates::default();
-        for info in &self.modules {
-            budget.work(1)?;
-            budget.lookup(name.len() as u64)?;
-            let Some(definition) = info.values.get(name) else {
-                continue;
-            };
-            for id in definition.fns() {
+        let mut found = UfcsCandidates::new_in(budget)?;
+        let result = (|| {
+            for info in &self.modules {
                 budget.work(1)?;
-                let function = self.fn_info(*id);
-                if function.module == module || function.is_pub {
-                    found.function(budget, *id, false)?;
+                budget.lookup(name.len() as u64)?;
+                let Some(definition) = info.values.get(name) else {
+                    continue;
+                };
+                for id in definition.fns() {
+                    budget.work(1)?;
+                    let function = self.fn_info(*id);
+                    if function.module == module || function.is_pub {
+                        found.function(budget, id, false)?;
+                    }
                 }
             }
-        }
-        budget.lookup(name.len() as u64)?;
-        if let Some(prelude) = self.prelude_fns.get(name) {
-            for id in prelude {
-                budget.work(1)?;
-                found.function(budget, *id, false)?;
+            budget.lookup(name.len() as u64)?;
+            if let Some(prelude) = self.prelude_fns.get(name) {
+                for id in prelude {
+                    budget.work(1)?;
+                    found.function(budget, id, false)?;
+                }
             }
-        }
-        budget.lookup(name.len() as u64)?;
-        if let Some(ValueDef::Builtins(builtins)) = self.prelude_values.get(name) {
-            for id in builtins {
-                found.builtin(budget, *id, false)?;
+            budget.lookup(name.len() as u64)?;
+            if let Some(ValueDef::Builtins(builtins)) = self.prelude_values.get(name) {
+                for id in builtins {
+                    found.builtin(budget, id, false)?;
+                }
             }
-        }
-        Ok(found.value)
+            Ok(())
+        })();
+        found.finish_build_in(budget, result)
     }
 
     pub(crate) fn function_candidates_in(
@@ -381,30 +738,33 @@ impl World {
         budget: &dyn Budget,
     ) -> Result<UfcsCandidates> {
         budget.work(1)?;
-        let mut out = Candidates::default();
+        let mut out = UfcsCandidates::new_in(budget)?;
         if matches!(receiver, Ty::Error) {
-            return Ok(out.value);
+            return Ok(out);
         }
-        for id in set {
-            budget.work(1)?;
-            let info = self.fn_info(*id);
-            let Some(first) = info.params.first() else {
-                continue;
-            };
-            match self.receiver_viability(
-                module,
-                receiver,
-                &first.ty,
-                &info.bounds,
-                caller_bounds,
-                budget,
-            )? {
-                ReceiverViability::Mismatch => {}
-                ReceiverViability::MissingBound => out.function(budget, *id, true)?,
-                ReceiverViability::Viable => out.function(budget, *id, false)?,
+        let result = (|| {
+            for id in set {
+                budget.work(1)?;
+                let info = self.fn_info(*id);
+                let Some(first) = info.params.first() else {
+                    continue;
+                };
+                match self.receiver_viability(
+                    module,
+                    receiver,
+                    &first.ty,
+                    &info.bounds,
+                    caller_bounds,
+                    budget,
+                )? {
+                    ReceiverViability::Mismatch => {}
+                    ReceiverViability::MissingBound => out.function(budget, id, true)?,
+                    ReceiverViability::Viable => out.function(budget, id, false)?,
+                }
             }
-        }
-        Ok(out.value)
+            Ok(())
+        })();
+        out.finish_build_in(budget, result)
     }
 
     fn receiver_viability(
@@ -416,45 +776,71 @@ impl World {
         caller_bounds: &[TraitSet],
         budget: &dyn Budget,
     ) -> Result<ReceiverViability> {
-        let mut probe = Unifier::default();
-        let storage = UnifierStorage::new(&probe);
-        let args = probe.fresh_many_in(bounds.len(), budget, &storage)?;
-        let mut remapped = HashMap::<u32, Ty>::new();
-        let mut capacity = 0;
-        let receiver = receiver.rewrite_vars_in(budget, |var| {
-            budget.lookup(0)?;
-            if let Some(found) = remapped.get(&var) {
-                return found.copy_in(budget);
-            }
-            let required = remapped
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
+        Unifier::with_temporary_in(budget, |probe, storage| {
+            let args = probe.fresh_many_in(bounds.len(), budget, storage)?;
             budget.nodes(1)?;
-            reserve_map(budget, &mut remapped, &mut capacity, required)?;
-            let fresh = probe.fresh_in(budget, &storage)?;
-            let result = fresh.copy_in(budget)?;
-            remapped.insert(var, fresh);
-            Ok(result)
-        })?;
-        let candidate = candidate.instantiate_in(&args, budget)?;
-        if probe
-            .unify_in(&receiver, &candidate, budget, &storage)?
-            .is_err()
-        {
-            return Ok(ReceiverViability::Mismatch);
-        }
-        for (arg, wanted) in args.iter().zip(bounds) {
-            budget.work(1)?;
-            let arg = probe.known_in(arg, budget)?;
-            for wanted in wanted {
-                budget.work(1)?;
-                if !traits::holds_from_in(budget, self, module, &arg, *wanted, caller_bounds)? {
-                    return Ok(ReceiverViability::MissingBound);
+            let mut remapped = RetirementPermit::new(budget, 1)?
+                .create(HashMap::<u32, Ty>::new)
+                .into_inner();
+            let mut capacity = 0;
+            let receiver = receiver.rewrite_vars_in(budget, |var| {
+                budget.nodes(1)?;
+                let mut key = RetirementPermit::new(budget, 1)?.create(|| var);
+                budget.lookup(0)?;
+                if let Some(found) = remapped.get(&*key.as_mut()) {
+                    return finish_key_with_ty(budget, key, found.copy_prepaid_in(budget));
                 }
-            }
-        }
-        Ok(ReceiverViability::Viable)
+                let required = remapped
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| budget.overflow_error())?;
+                budget.nodes(1)?;
+                reserve_map(budget, &mut remapped, &mut capacity, required)?;
+                let entry = RetirementPermit::new(budget, 1)?;
+                let fresh = probe.fresh_in(budget, storage)?;
+                let result = fresh.copy_prepaid_in(budget)?;
+                let (key, fresh) = entry.create(|| (key.into_inner(), fresh)).into_inner();
+                assert!(
+                    remapped.insert(key, fresh).is_none(),
+                    "a fresh receiver variable"
+                );
+                Ok(result)
+            })?;
+            let candidate = candidate.instantiate_in(&args, budget)?;
+            let result = (|| {
+                if !probe.is_compatible_in(&receiver, &candidate, budget, storage)? {
+                    return Ok(ReceiverViability::Mismatch);
+                }
+                for (arg, wanted) in args.iter().zip(bounds) {
+                    budget.work(1)?;
+                    let arg = probe.known_in(arg, budget)?;
+                    let holds = (|| {
+                        for wanted in wanted {
+                            budget.work(1)?;
+                            if !traits::holds_from_in(
+                                budget,
+                                self,
+                                module,
+                                &arg,
+                                *wanted,
+                                caller_bounds,
+                            )? {
+                                return Ok(false);
+                            }
+                        }
+                        Ok(true)
+                    })();
+                    if !retire::finish(budget, arg, holds)? {
+                        return Ok(ReceiverViability::MissingBound);
+                    }
+                }
+                Ok(ReceiverViability::Viable)
+            })();
+            let result = retire::finish(budget, candidate, result);
+            let result = retire::finish(budget, receiver, result);
+            let result = retire::finish(budget, remapped, result);
+            retire::finish(budget, args, result)
+        })
     }
 
     pub(crate) fn builtin_param_bounds_in(
@@ -466,7 +852,9 @@ impl World {
         let info = self.builtin(id);
         budget.work(1)?;
         budget.nodes(1)?;
-        let mut out = Vec::new();
+        let mut out = RetirementPermit::new(budget, 1)?
+            .create(Vec::new)
+            .into_inner();
         let mut capacity = 0;
         for _ in 0..info.generics {
             budget.work(1)?;
@@ -484,12 +872,14 @@ impl World {
             budget.work(2)?;
             if let Some(slot) = out.get_mut(index as usize) {
                 let closed = traits::close_in(budget, &[wanted])?;
-                for value in &closed {
-                    budget.work(1)?;
-                    slot.insert_in(budget, *value)?;
-                }
-                let retirement = closed.retirement_work_in(budget)?;
-                budget.work(retirement)?;
+                let copied = (|| {
+                    for value in &closed {
+                        budget.work(1)?;
+                        slot.insert_in(budget, *value)?;
+                    }
+                    Ok(())
+                })();
+                retire::finish(budget, closed, copied)?;
             }
         }
         budget.poll()?;

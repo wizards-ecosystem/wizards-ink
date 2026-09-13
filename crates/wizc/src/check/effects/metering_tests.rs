@@ -2,6 +2,8 @@ use super::*;
 use crate::check::types::materialize::Controlled;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerUsage};
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn declare(
     effects: &mut Effects,
@@ -81,25 +83,25 @@ fn dotted_prefix_scanning_preserves_utf8_and_existing_unvalidated_spellings() {
 
 #[test]
 fn construction_and_first_declaration_have_exact_refusal_boundaries() {
-    for (work, storage, succeeds) in [(1, 64, true), (0, 64, false), (1, 63, false)] {
+    for (work, storage, succeeds) in [(4, 64, true), (3, 64, false), (4, 63, false)] {
         let budget = limited(work, storage);
         let result = Effects::new_for(&Controlled(&budget));
         if succeeds {
             assert!(result.unwrap().infos.is_empty());
-            assert_eq!(budget.usage().work, 1);
+            assert_eq!(budget.usage().work, 4);
             assert_eq!(budget.usage().storage, 64);
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
         }
     }
-    for (work, storage, succeeds) in [(27, 428, true), (26, 428, false), (27, 427, false)] {
+    for (work, storage, succeeds) in [(43, 428, true), (42, 428, false), (43, 427, false)] {
         let mut effects = Effects::default();
         let budget = limited(work, storage);
         let result = declare(&mut effects, &budget, "a");
         if succeeds {
             assert_eq!(result.unwrap(), EffectId(0));
             assert_eq!(effects.lookup("a"), Some(EffectId(0)));
-            assert_eq!(budget.usage().work, 27);
+            assert_eq!(budget.usage().work, 43);
             assert_eq!(budget.usage().storage, 428);
         } else {
             let error = result.unwrap_err();
@@ -115,7 +117,7 @@ fn construction_and_first_declaration_have_exact_refusal_boundaries() {
 
 #[test]
 fn ordinary_capacity_metadata_survives_controlled_map_growth() {
-    for (work, storage, succeeds) in [(43, 428, true), (42, 428, false), (43, 427, false)] {
+    for (work, storage, succeeds) in [(59, 428, true), (58, 428, false), (59, 427, false)] {
         let mut effects = Effects::default();
         for path in ["a", "b", "c", "d"] {
             effects.declare(path);
@@ -128,7 +130,7 @@ fn ordinary_capacity_metadata_survives_controlled_map_growth() {
         let result = declare(&mut effects, &budget, "e");
         if succeeds {
             assert_eq!(result.unwrap(), EffectId(4));
-            assert_eq!(budget.usage().work, 43);
+            assert_eq!(budget.usage().work, 59);
             assert_eq!(budget.usage().storage, 428);
             assert_eq!(effects.infos_capacity, 8);
             assert_eq!(effects.paths_capacity, 8);
@@ -229,7 +231,7 @@ fn lookup_and_ancestry_queries_have_small_exact_bills() {
     let root = effects.declare("a");
     let child = effects.declare("a.b");
     let local = effects.declare_in("a", ModuleId(6), false).unwrap();
-    for (module, work) in [(None, 7), (Some(ModuleId(6)), 12)] {
+    for (module, work) in [(None, 8), (Some(ModuleId(6)), 13)] {
         for (work_limit, storage, succeeds) in
             [(work, 68, true), (work - 1, 68, false), (work, 67, false)]
         {
@@ -261,25 +263,45 @@ fn lookup_and_ancestry_queries_have_small_exact_bills() {
         }
     }
     for (id, reader, work, expected) in [
-        (root, ModuleId(7), 4, true),
-        (local, ModuleId(6), 5, true),
-        (local, ModuleId(7), 7, false),
+        (root, ModuleId(7), 6, true),
+        (local, ModuleId(6), 7, true),
+        (local, ModuleId(7), 9, false),
     ] {
-        let budget = limited(work, 96);
-        assert_eq!(
-            effects
-                .visible_for(&Controlled(&budget), id, reader)
-                .unwrap(),
-            expected
-        );
-        assert_eq!(budget.usage().work, work);
-        assert_eq!(budget.usage().storage, 96);
+        for (work_limit, storage, succeeds) in
+            [(work, 96, true), (work - 1, 96, false), (work, 95, false)]
+        {
+            let budget = limited(work_limit, storage);
+            let result = effects.visible_for(&Controlled(&budget), id, reader);
+            if succeeds {
+                assert_eq!(result, Ok(expected));
+                assert_eq!(budget.usage().work, work);
+                assert_eq!(budget.usage().storage, 96);
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            }
+        }
+    }
+    let branch = effects
+        .declare_in("branch.leaf", ModuleId(8), true)
+        .unwrap();
+    let branch_root = effects.lookup_in(ModuleId(8), "branch").unwrap();
+    assert_eq!(effects.parent(branch), Some(branch_root));
+    for (work, storage, succeeds) in [(15, 160, true), (14, 160, false), (15, 159, false)] {
+        let budget = limited(work, storage);
+        let result = effects.visible_for(&Controlled(&budget), branch_root, ModuleId(9));
+        if succeeds {
+            assert_eq!(result, Ok(true));
+            assert_eq!(budget.usage().work, 15);
+            assert_eq!(budget.usage().storage, 160);
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+        }
     }
 }
 
 #[test]
 fn scoped_declarations_hash_all_module_bytes_on_lookup_insert_and_growth() {
-    for (prior, path, work) in [(0, "a", 38), (4, "e", 70)] {
+    for (prior, path, work) in [(0, "a", 54), (4, "e", 86)] {
         for (work_limit, storage, succeeds) in [
             (work, 428, true),
             (work - 1, 428, false),
@@ -314,7 +336,7 @@ struct CancelAtFinalDeclaration {
 impl Budget for CancelAtFinalDeclaration {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         self.control.charge(usage)?;
-        if self.control.usage().work == 27 {
+        if self.control.usage().work == 43 {
             self.control.cancel_handle().cancel();
         }
         Ok(())
@@ -333,7 +355,7 @@ impl Budget for CancelAtFinalDeclaration {
 #[test]
 fn cancellation_before_reading_or_after_preparation_keeps_the_registry_unmodified() {
     let mut effects = Effects::default();
-    let before = limited(27, 428);
+    let before = limited(43, 428);
     assert!(before.cancel_handle().cancel());
     assert_eq!(
         declare(&mut effects, &before, "a"),
@@ -341,7 +363,7 @@ fn cancellation_before_reading_or_after_preparation_keeps_the_registry_unmodifie
     );
     assert_eq!(before.usage(), CompilerUsage::default());
     let late = CancelAtFinalDeclaration {
-        control: limited(27, 428),
+        control: limited(43, 428),
     };
     assert_eq!(
         declare(&mut effects, &late, "a"),
@@ -350,6 +372,231 @@ fn cancellation_before_reading_or_after_preparation_keeps_the_registry_unmodifie
     assert!(effects.infos.is_empty());
     assert!(effects.by_path.is_empty());
     assert_eq!(effects.path_hash_work, 0);
-    assert_eq!(late.control.usage().work, 27);
+    assert_eq!(late.control.usage().work, 43);
     assert_eq!(late.control.usage().storage, 428);
+}
+
+#[derive(Clone, Copy)]
+enum AdmissionStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct StopAtScratchAdmission {
+    control: CompilerControl,
+    at: usize,
+    admissions: Cell<usize>,
+    stop: AdmissionStop,
+}
+
+impl Budget for StopAtScratchAdmission {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        let admissions = self.admissions.get() + 1;
+        self.admissions.set(admissions);
+        if admissions != self.at {
+            return Ok(());
+        }
+        match self.stop {
+            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Panic => panic!("scratch retirement admission {admissions}"),
+        }
+    }
+}
+
+fn assert_scratch_admission<T>(
+    at: usize,
+    work: u64,
+    storage: u64,
+    stop: AdmissionStop,
+    run: impl FnOnce(&StopAtScratchAdmission) -> Result<T, CompilerError>,
+) {
+    let budget = StopAtScratchAdmission {
+        control: CompilerControl::new(CompilerLimits::V1.validate().unwrap()),
+        at,
+        admissions: Cell::new(0),
+        stop,
+    };
+    let outcome = catch_unwind(AssertUnwindSafe(|| run(&budget)));
+    match stop {
+        AdmissionStop::Error => {
+            let Ok(result) = outcome else {
+                panic!("scratch admission error must not unwind")
+            };
+            assert!(matches!(result, Err(CompilerError::Invalidated)));
+        }
+        AdmissionStop::Cancel => {
+            let Ok(result) = outcome else {
+                panic!("scratch admission cancellation must not unwind")
+            };
+            assert!(matches!(result, Err(CompilerError::Cancelled)));
+        }
+        AdmissionStop::Panic => assert!(outcome.is_err()),
+    }
+    assert_eq!(budget.admissions.get(), at);
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work,
+            storage,
+            ..CompilerUsage::default()
+        }
+    );
+}
+
+#[test]
+fn lookup_and_visibility_scratch_stop_at_their_exact_owner_admissions() {
+    let mut effects = Effects::default();
+    let root = effects.declare("a");
+    let leaf = effects
+        .declare_in("branch.leaf", ModuleId(6), true)
+        .unwrap();
+    let branch = effects.lookup_in(ModuleId(6), "branch").unwrap();
+    assert_eq!(effects.parent(leaf), Some(branch));
+
+    for stop in [
+        AdmissionStop::Error,
+        AdmissionStop::Cancel,
+        AdmissionStop::Panic,
+    ] {
+        assert_scratch_admission(1, 1, 0, stop, |budget| {
+            effects.lookup_for(&Controlled(budget), None, "a")
+        });
+        assert_scratch_admission(1, 1, 0, stop, |budget| {
+            effects.visible_for(&Controlled(budget), root, ModuleId(7))
+        });
+        assert_scratch_admission(2, 3, 0, stop, |budget| {
+            effects.visible_for(&Controlled(budget), root, ModuleId(7))
+        });
+        assert_scratch_admission(3, 9, 96, stop, |budget| {
+            effects.visible_for(&Controlled(budget), branch, ModuleId(7))
+        });
+    }
+}
+
+struct StopWithOwnedScratch {
+    control: CompilerControl,
+    work: u64,
+    storage: u64,
+    stop: AdmissionStop,
+}
+
+impl Budget for StopWithOwnedScratch {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        let current = self.control.usage();
+        if current.work != self.work || current.storage != self.storage {
+            return Ok(());
+        }
+        match self.stop {
+            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                self.control.poll()
+            }
+            AdmissionStop::Panic => panic!("owned scratch at {current:?}"),
+        }
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)
+    }
+}
+
+fn assert_owned_scratch_stop<T>(
+    work: u64,
+    storage: u64,
+    stop: AdmissionStop,
+    run: impl FnOnce(&StopWithOwnedScratch) -> Result<T, CompilerError>,
+) {
+    let budget = StopWithOwnedScratch {
+        control: CompilerControl::new(CompilerLimits::V1.validate().unwrap()),
+        work,
+        storage,
+        stop,
+    };
+    let outcome = catch_unwind(AssertUnwindSafe(|| run(&budget)));
+    match stop {
+        AdmissionStop::Error => {
+            let Ok(result) = outcome else {
+                panic!("owned scratch error must not unwind")
+            };
+            assert!(matches!(result, Err(CompilerError::Invalidated)));
+        }
+        AdmissionStop::Cancel => {
+            let Ok(result) = outcome else {
+                panic!("owned scratch cancellation must not unwind")
+            };
+            assert!(matches!(result, Err(CompilerError::Cancelled)));
+        }
+        AdmissionStop::Panic => assert!(outcome.is_err()),
+    }
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work,
+            storage,
+            ..CompilerUsage::default()
+        }
+    );
+}
+
+#[test]
+fn admitted_scratch_needs_no_cleanup_charge_after_it_is_populated() {
+    let mut effects = Effects::default();
+    let root = effects.declare("a");
+    let leaf = effects
+        .declare_in("branch.leaf", ModuleId(6), true)
+        .unwrap();
+    let branch = effects.lookup_in(ModuleId(6), "branch").unwrap();
+    assert_eq!(effects.parent(leaf), Some(branch));
+
+    for stop in [
+        AdmissionStop::Error,
+        AdmissionStop::Cancel,
+        AdmissionStop::Panic,
+    ] {
+        assert_owned_scratch_stop(5, 68, stop, |budget| {
+            effects.lookup_for(&Controlled(budget), None, "a")
+        });
+        assert_owned_scratch_stop(5, 96, stop, |budget| {
+            effects.visible_for(&Controlled(budget), root, ModuleId(7))
+        });
+        assert_owned_scratch_stop(11, 160, stop, |budget| {
+            effects.visible_for(&Controlled(budget), branch, ModuleId(7))
+        });
+    }
 }

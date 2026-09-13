@@ -1,5 +1,6 @@
 # Rust workspace
 /target/
+/fuzz/target/
 **/*.rs.bk
 __pycache__/
 *.py[cod]
@@ -7,6 +8,7 @@ __pycache__/
 # Wizzy build outputs
 /build/
 *.wzb
+!/fuzz/corpus/bytecode_validator/*.wzb
 
 # Editors & IDEs
 .vscode/

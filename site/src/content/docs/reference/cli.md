@@ -42,6 +42,13 @@ simultaneous guest calls per task (default 65,536); reaching it stops the task w
 typed resource-limit outcome described under
 [Declared execution profile](../tooling/#declared-execution-profile).
 
+`check`, `fmt`, `fix`, `serve`, `lsp`, and `mcp` also accept `--compiler-limits JSON`.
+Pass an object such as `'{"work":1000000}'` to select a lower compiler work budget;
+omitted fields keep their defaults. Invalid, unknown, duplicate, or unsupported
+settings fail before the command begins. Servers apply the profile separately to
+each request. The [compiler profile reference](../tooling/#declared-compiler-profile)
+defines all fields, accounting units, and refusal behavior.
+
 ## The commands that gate a change
 
 ```sh

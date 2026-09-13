@@ -20,7 +20,7 @@ use wizc::project;
 fn session(source: &str) -> Session {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     let session = Session::from_modules(modules, 0).unwrap();
-    let found = session.diagnostics();
+    let found = session.diagnostics().unwrap();
     assert!(found.is_empty(), "{found:?}");
     session
 }
@@ -165,6 +165,7 @@ fn codes(source: &str) -> Vec<&'static str> {
     Session::from_modules(modules, 0)
         .unwrap()
         .diagnostics()
+        .unwrap()
         .iter()
         .map(|entry| entry.diagnostic.code)
         .collect()

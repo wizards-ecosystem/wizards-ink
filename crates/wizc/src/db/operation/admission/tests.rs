@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use super::*;
 use crate::compiler_control::{CompilerLimits, CompilerProfile};
-use crate::db::{RootDatabase, SourceFile};
+use crate::db::accounting::{ProgramKey, SourceKey};
+use crate::db::{SalsaDatabase, SourceFile};
 
 fn request(modules: u64, program_targets: u64) -> Request {
     Request::new(
@@ -64,19 +65,196 @@ fn retained_module_keys_share_metadata_without_skipping_stops() {
     assert_eq!(fresh.control.usage().modules, 1);
 }
 
-fn module(db: &RootDatabase, name: &str) -> ModuleFile {
-    let source = SourceFile::new(db, format!("{name}.wzi"), String::new());
-    ModuleFile::new(db, source, name.to_string())
+#[test]
+fn module_admission_stops_with_the_registry_mutex_unlocked() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let request = Request::new(
+        CompilerLimits {
+            work: 0,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let modules = Arc::clone(&request.modules);
+    let observed = Arc::new(AtomicBool::new(false));
+    let callback_observed = Arc::clone(&observed);
+    let _registration = request
+        .control
+        .register_signal(move || {
+            callback_observed.store(modules.try_lock().is_ok(), Ordering::SeqCst);
+        })
+        .unwrap();
+    let source = SourceKey {
+        file: Arc::from("p\0"),
+        text: Arc::from(""),
+    };
+    let mut registry = request.module_registry().unwrap();
+
+    assert!(matches!(
+        registry.admit(request.control(), source, "", "", false),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert!(observed.load(Ordering::SeqCst));
+}
+
+#[test]
+fn target_admission_stops_with_the_registry_mutex_unlocked() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let request = Request::new(
+        CompilerLimits {
+            work: 0,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let targets = Arc::clone(&request.targets);
+    let observed = Arc::new(AtomicBool::new(false));
+    let callback_observed = Arc::clone(&observed);
+    let _registration = request
+        .control
+        .register_signal(move || {
+            callback_observed.store(targets.try_lock().is_ok(), Ordering::SeqCst);
+        })
+        .unwrap();
+    let key = ProgramKey {
+        modules: Arc::from([]),
+        entry: 0,
+        implicit_prelude: None,
+    };
+    let mut registry = request.target_registry().unwrap();
+
+    assert!(matches!(
+        registry.admit(request.control(), key),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert!(observed.load(Ordering::SeqCst));
+}
+
+#[test]
+fn module_and_target_registry_leases_are_independent() {
+    let request = Request::new(CompilerProfile::default());
+    let source = SourceKey {
+        file: Arc::from("p\0"),
+        text: Arc::from(""),
+    };
+    let mut modules = request.module_registry().unwrap();
+    let module = modules
+        .admit(request.control(), source, "main.wzi", "main", false)
+        .unwrap();
+    let mut targets = request.target_registry().unwrap();
+    let target = targets
+        .admit(
+            request.control(),
+            ProgramKey {
+                modules: Arc::from([module.clone()]),
+                entry: 0,
+                implicit_prelude: None,
+            },
+        )
+        .unwrap();
+    drop(modules);
+
+    let guarded = request
+        .module_registry()
+        .unwrap()
+        .guard(
+            request.control(),
+            module.source.clone(),
+            "main.wzi",
+            "main",
+            false,
+        )
+        .unwrap();
+    assert_eq!(guarded, module);
+    assert_eq!(target.modules.as_ref(), [module]);
+}
+
+#[test]
+fn reentrant_admission_registry_leases_invalidate_the_request() {
+    for target in [false, true] {
+        let request = Request::new(CompilerProfile::default());
+        if target {
+            let lease = request.target_registry().unwrap();
+            assert_eq!(
+                request.target_registry().err(),
+                Some(CompilerError::Invalidated)
+            );
+            drop(lease);
+        } else {
+            let lease = request.module_registry().unwrap();
+            assert_eq!(
+                request.module_registry().err(),
+                Some(CompilerError::Invalidated)
+            );
+            drop(lease);
+        }
+        assert_eq!(request.poll(), Err(CompilerError::Invalidated));
+    }
+}
+
+#[test]
+fn concurrent_admission_registry_leases_invalidate_the_request() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    for target in [false, true] {
+        let request = Request::new(CompilerProfile::default());
+        let shared = request.clone();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            if target {
+                let lease = shared.target_registry().unwrap();
+                entered_tx.send(()).unwrap();
+                release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                drop(lease);
+            } else {
+                let lease = shared.module_registry().unwrap();
+                entered_tx.send(()).unwrap();
+                release_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                drop(lease);
+            }
+        });
+        entered_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let error = if target {
+            request.target_registry().err()
+        } else {
+            request.module_registry().err()
+        };
+        assert_eq!(error, Some(CompilerError::Invalidated));
+        release_tx.send(()).unwrap();
+        worker.join().unwrap();
+        assert_eq!(request.poll(), Err(CompilerError::Invalidated));
+    }
+}
+
+fn module(db: &SalsaDatabase, name: &str) -> ModuleFile {
+    let setup = Request::new(CompilerProfile::default());
+    let source = SourceFile::new(&setup, db, format!("{name}.wzi"), String::new()).unwrap();
+    let module = ModuleFile::new(&setup, db, source, name.to_string()).unwrap();
+    setup.try_publish().unwrap();
+    module
+}
+
+fn program(db: &SalsaDatabase, files: Vec<ModuleFile>, entry: usize) -> Program {
+    let setup = Request::new(CompilerProfile::default());
+    let program = Program::new(&setup, db, files, entry).unwrap();
+    setup.try_publish().unwrap();
+    program
 }
 
 #[test]
 fn target_identity_keeps_order_multiplicity_entry_and_fallback() {
     let request = request(2, 6);
-    let db = RootDatabase::default();
+    let db = SalsaDatabase::default();
     let a = module(&db, "a");
     let b = module(&db, "b");
     let admit = |files, entry, fallback| {
-        request.admit_program_inputs(&db, Program::new(&db, files, entry), fallback)
+        request.admit_program_inputs(&db, program(&db, files, entry), fallback)
     };
     let first = admit(vec![a, b], 0, None).unwrap();
     let spare = admit(vec![module(&db, "a"), module(&db, "b")], 0, None).unwrap();
@@ -98,9 +276,9 @@ fn target_identity_keeps_order_multiplicity_entry_and_fallback() {
 
 #[test]
 fn zero_cardinality_limits_refuse_before_analysis() {
-    let db = RootDatabase::default();
+    let db = SalsaDatabase::default();
     let a = module(&db, "a");
-    let program = Program::new(&db, vec![a], 0);
+    let program = program(&db, vec![a], 0);
     let modules = request(0, 1);
     assert!(matches!(
         modules.admit_program_inputs(&db, program, None),
@@ -115,7 +293,7 @@ fn zero_cardinality_limits_refuse_before_analysis() {
     assert_eq!(targets.control.usage().program_targets, 0);
     assert_eq!(
         targets.control.usage().work,
-        70 + if cfg!(windows) { 5 } else { 0 } + 31 + 7 + 9 + 64
+        71 + if cfg!(windows) { 5 } else { 0 } + 31 + 7 + 9 + 64 + 9
     );
     assert_eq!(targets.control.usage().storage, 412 + 550 + 176);
     assert_eq!(db.query_counts(), Default::default());

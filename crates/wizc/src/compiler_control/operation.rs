@@ -11,6 +11,7 @@ pub(crate) struct CompilerControl {
 
 struct Operation {
     profile: CompilerProfile,
+    budget_error: Arc<CompilerError>,
     state: Mutex<State>,
 }
 
@@ -22,7 +23,7 @@ struct State {
 
 enum Progress {
     Running,
-    Stopped(CompilerError),
+    Stopped(Arc<CompilerError>),
     Publishing,
 }
 
@@ -49,9 +50,14 @@ pub(crate) struct StopRegistration {
 
 impl CompilerControl {
     pub(crate) fn new(profile: CompilerProfile) -> Self {
+        let budget_error = Arc::new(CompilerError::BudgetExceeded {
+            accounting_version: ACCOUNTING_VERSION,
+            limits: profile.limits(),
+        });
         Self {
             operation: Arc::new(Operation {
                 profile,
+                budget_error,
                 state: Mutex::new(State {
                     progress: Progress::Running,
                     usage: CompilerUsage::default(),
@@ -71,16 +77,14 @@ impl CompilerControl {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn usage(&self) -> CompilerUsage {
         self.operation.state.lock().unwrap().usage
     }
 
     pub(crate) fn stop_reason(&self) -> Option<CompilerError> {
-        match &self.operation.state.lock().unwrap().progress {
-            Progress::Stopped(error) => Some(error.clone()),
-            Progress::Running | Progress::Publishing => None,
-        }
+        self.operation
+            .stop_reason()
+            .map(|error| error.as_ref().clone())
     }
 
     pub(crate) fn poll(&self) -> Result<(), CompilerError> {
@@ -88,15 +92,18 @@ impl CompilerControl {
     }
 
     pub(crate) fn try_publish(&self) -> Result<(), CompilerError> {
-        let mut state = self.operation.state.lock().unwrap();
-        match &state.progress {
-            Progress::Running => {
-                state.progress = Progress::Publishing;
-                Ok(())
+        let error = {
+            let mut state = self.operation.state.lock().unwrap();
+            match &state.progress {
+                Progress::Running => {
+                    state.progress = Progress::Publishing;
+                    return Ok(());
+                }
+                Progress::Stopped(error) => Arc::clone(error),
+                Progress::Publishing => return Err(CompilerError::Invalidated),
             }
-            Progress::Stopped(error) => Err(error.clone()),
-            Progress::Publishing => Err(CompilerError::Invalidated),
-        }
+        };
+        Err(error.as_ref().clone())
     }
 
     pub(crate) fn stop(&self, error: CompilerError) -> bool {
@@ -104,15 +111,17 @@ impl CompilerControl {
     }
 
     pub(crate) fn budget_error(&self) -> CompilerError {
-        CompilerError::BudgetExceeded {
-            accounting_version: ACCOUNTING_VERSION,
-            limits: self.limits(),
-        }
+        self.operation.budget_error.as_ref().clone()
     }
 
     pub(crate) fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.stop(error.clone());
-        self.stop_reason().unwrap_or(error)
+        let error = Arc::new(error);
+        self.operation.stop_shared(Arc::clone(&error));
+        self.operation
+            .stop_reason()
+            .unwrap_or(error)
+            .as_ref()
+            .clone()
     }
 
     pub(crate) fn reserve_vec<T>(
@@ -139,24 +148,29 @@ impl CompilerControl {
         &self,
         update: impl FnOnce(CompilerUsage) -> Option<CompilerUsage>,
     ) -> Result<(), CompilerError> {
-        let mut state = self.operation.state.lock().unwrap();
-        match &state.progress {
-            Progress::Stopped(error) => return Err(error.clone()),
-            Progress::Publishing => return Err(CompilerError::Invalidated),
-            Progress::Running => {}
-        }
-        if let Some(next) = update(state.usage).filter(|usage| usage.fits(self.limits())) {
-            state.usage = next;
-            return Ok(());
-        }
-        let error = self.budget_error();
-        state.progress = Progress::Stopped(error.clone());
-        let signal = state.signal.upgrade();
-        drop(state);
+        let (error, signal) = {
+            let mut state = self.operation.state.lock().unwrap();
+            match &state.progress {
+                Progress::Stopped(error) => (Arc::clone(error), None),
+                Progress::Publishing => return Err(CompilerError::Invalidated),
+                Progress::Running => {
+                    if let Some(next) =
+                        update(state.usage).filter(|usage| usage.fits(self.limits()))
+                    {
+                        state.usage = next;
+                        return Ok(());
+                    }
+                    let error = Arc::clone(&self.operation.budget_error);
+                    state.progress = Progress::Stopped(Arc::clone(&error));
+                    let signal = state.signal.upgrade();
+                    (error, signal)
+                }
+            }
+        };
         if let Some(signal) = signal {
             signal.fire();
         }
-        Err(error)
+        Err(error.as_ref().clone())
     }
 
     pub(crate) fn check_source_bytes(&self, bytes: u64) -> Result<(), CompilerError> {
@@ -228,15 +242,6 @@ impl CompilerControl {
         &self,
         callback: impl Fn() + Send + Sync + 'static,
     ) -> Result<StopRegistration, CompilerError> {
-        let mut state = self.operation.state.lock().unwrap();
-        match &state.progress {
-            Progress::Stopped(error) => return Err(error.clone()),
-            Progress::Publishing => return Err(CompilerError::Invalidated),
-            Progress::Running => {}
-        }
-        if state.signal.upgrade().is_some() {
-            return Err(CompilerError::Invalidated);
-        }
         let signal = Arc::new(Signal {
             state: Mutex::new(SignalState {
                 callback: Some(Arc::new(callback)),
@@ -244,11 +249,33 @@ impl CompilerControl {
             }),
             quiet: Condvar::new(),
         });
-        state.signal = Arc::downgrade(&signal);
-        Ok(StopRegistration {
-            operation: Arc::downgrade(&self.operation),
-            signal,
-        })
+        let admitted = {
+            let mut state = self.operation.state.lock().unwrap();
+            match &state.progress {
+                Progress::Stopped(error) => Err(Some(Arc::clone(error))),
+                Progress::Publishing => Err(None),
+                Progress::Running if state.signal.upgrade().is_some() => Err(None),
+                Progress::Running => {
+                    state.signal = Arc::downgrade(&signal);
+                    Ok(())
+                }
+            }
+        };
+        match admitted {
+            Ok(()) => Ok(StopRegistration {
+                operation: Arc::downgrade(&self.operation),
+                signal,
+            }),
+            Err(error) => {
+                drop(signal);
+                Err(error.map_or(CompilerError::Invalidated, |error| error.as_ref().clone()))
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn operation_lock_is_available(&self) -> bool {
+        self.operation.state.try_lock().is_ok()
     }
 }
 
@@ -271,9 +298,22 @@ impl super::materialize::Budget for CompilerControl {
 }
 
 impl Operation {
+    fn stop_reason(&self) -> Option<Arc<CompilerError>> {
+        let state = self.state.lock().unwrap();
+        match &state.progress {
+            Progress::Stopped(error) => Some(Arc::clone(error)),
+            Progress::Running | Progress::Publishing => None,
+        }
+    }
+
     fn stop(&self, error: CompilerError) -> bool {
+        self.stop_shared(Arc::new(error))
+    }
+
+    fn stop_shared(&self, error: Arc<CompilerError>) -> bool {
         let mut state = self.state.lock().unwrap();
         if !matches!(state.progress, Progress::Running) {
+            drop(state);
             return false;
         }
         state.progress = Progress::Stopped(error);
@@ -328,25 +368,42 @@ impl Drop for Quiet<'_> {
 
 impl Drop for StopRegistration {
     fn drop(&mut self) {
-        let mut state = self
-            .signal
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.callback = None;
-        while state.firing {
-            state = self
+        let callback = {
+            let mut state = self
                 .signal
-                .quiet
-                .wait(state)
+                .state
+                .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-        }
-        drop(state);
+            let callback = state.callback.take();
+            while state.firing {
+                state = self
+                    .signal
+                    .quiet
+                    .wait(state)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+            }
+            drop(state);
+            callback
+        };
         if let Some(operation) = self.operation.upgrade() {
             let mut state = operation.state.lock().unwrap();
             if state.signal.ptr_eq(&Arc::downgrade(&self.signal)) {
                 state.signal = Weak::new();
             }
         }
+        drop(callback);
+    }
+}
+
+#[cfg(test)]
+impl StopRegistration {
+    pub(super) fn signal_lock_probe(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
+        let signal = Arc::downgrade(&self.signal);
+        Arc::new(move || {
+            let Some(signal) = signal.upgrade() else {
+                return true;
+            };
+            signal.state.try_lock().is_ok()
+        })
     }
 }

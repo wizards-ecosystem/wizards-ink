@@ -1,4 +1,6 @@
 use crate::ast::{self, ExprId};
+use crate::check::transaction::retire::{Transferred, TransferredVec};
+use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{FnId, Ty};
 use crate::check::world::{self, World};
 use crate::check::{CaptureSource, ModuleTables, NameRes};
@@ -36,7 +38,7 @@ pub(super) struct Outcome {
     pub(super) slots: SlotEffects,
     pub(super) slots_grew: bool,
     pub(super) calls: OrderedSet<FnId>,
-    pub(super) diagnostics: Vec<Diagnostic>,
+    pub(super) diagnostics: Transferred<Vec<Diagnostic>>,
     pub(super) erased: bool,
 }
 
@@ -53,8 +55,7 @@ pub(super) struct Walker<'a> {
     pub(super) slots: SlotEffects,
     pub(super) slots_grew: bool,
     pub(super) calls: OrderedSet<FnId>,
-    pub(super) diagnostics: Vec<Diagnostic>,
-    pub(super) diagnostics_capacity: u64,
+    pub(super) diagnostics: TransferredVec<Diagnostic>,
     pub(super) erased: bool,
 }
 
@@ -70,8 +71,10 @@ impl<'a> Walker<'a> {
     ) -> Result<Self, CompilerError> {
         budget.work(1)?;
         budget.nodes(3)?;
+        Controlled(budget).prepay_retirement(3)?;
         let effects = FnEffects::new_in(budget)?;
         let calls = OrderedSet::new_in(budget)?;
+        let diagnostics = TransferredVec::new(budget)?;
         budget.poll()?;
         Ok(Self {
             budget,
@@ -86,8 +89,7 @@ impl<'a> Walker<'a> {
             slots,
             slots_grew: false,
             calls,
-            diagnostics: Vec::new(),
-            diagnostics_capacity: 0,
+            diagnostics,
             erased: false,
         })
     }
@@ -119,6 +121,7 @@ impl<'a> Walker<'a> {
             &mut self.scopes_capacity,
             required,
         )?;
+        Controlled(self.budget).prepay_retirement(1)?;
         self.scopes.push(Scope {
             body,
             captures,
@@ -128,7 +131,10 @@ impl<'a> Walker<'a> {
     }
 
     pub(super) fn pop_scope(&mut self) -> Result<(), CompilerError> {
-        self.budget.work(2)?;
+        self.budget.work(1)?;
+        assert!(!self.scopes.is_empty(), "an effect closure scope");
+        self.budget.work(1)?;
+        self.budget.poll()?;
         self.scopes.pop().expect("an effect closure scope");
         Ok(())
     }
@@ -136,16 +142,28 @@ impl<'a> Walker<'a> {
     pub(super) fn finish(self) -> Result<Outcome, CompilerError> {
         self.budget.work(1)?;
         self.budget.nodes(1)?;
+        Controlled(self.budget).prepay_retirement(1)?;
         self.retire_sequence(self.scopes.len())?;
         self.budget.work(1)?;
         self.budget.poll()?;
+        let Self {
+            effects,
+            slots,
+            slots_grew,
+            calls,
+            diagnostics,
+            erased,
+            scopes,
+            ..
+        } = self;
+        drop(scopes);
         Ok(Outcome {
-            effects: self.effects,
-            slots: self.slots,
-            slots_grew: self.slots_grew,
-            calls: self.calls,
-            diagnostics: self.diagnostics,
-            erased: self.erased,
+            effects,
+            slots,
+            slots_grew,
+            calls,
+            diagnostics: diagnostics.finish(),
+            erased,
         })
     }
 

@@ -148,9 +148,12 @@ pub(crate) fn validate_execution(
             && unit.path == expected.path
             && unit.source == expected.source
             && std::ptr::from_ref(unit.ast) as usize == expected.ast.0
-            && unit
-                .assembly
-                .is_some_and(|assembly| std::sync::Arc::ptr_eq(assembly, &expected.assembly));
+            && unit.assembly.is_some_and(|assembly| {
+                expected
+                    .assembly
+                    .upgrade()
+                    .is_some_and(|expected| std::sync::Arc::ptr_eq(assembly, &expected))
+            });
         if !matches {
             return Err(ExecutionError::UnitMismatch {
                 index,

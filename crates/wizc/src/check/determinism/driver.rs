@@ -1,51 +1,226 @@
 use super::*;
 
-type Continuation = Box<dyn FnOnce(&mut Checker<'_>, &mut Traversal)>;
-
-pub(super) struct Traversal {
-    pending: Vec<Continuation>,
+#[derive(Clone, Copy)]
+pub(super) struct Caller {
     pub(super) module: ModuleId,
     pub(super) owner: Owner,
-    pub(super) env: Env,
+    pub(super) env: EnvId,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct MatchState {
+    pub(super) expr: ExprId,
+    pub(super) arm: usize,
+    pub(super) scrutinee: ValueId,
+    pub(super) original: EnvId,
+    pub(super) merged: EnvId,
+    pub(super) values: ValueListId,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct CallableState {
+    pub(super) call: ExprId,
+    pub(super) targets: Segment,
+    pub(super) index: usize,
+    pub(super) actuals: ValueListId,
+    pub(super) callable_actuals: CallableListId,
+    pub(super) results: ValueListId,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct MapState {
+    pub(super) expr: ExprId,
+    pub(super) index: usize,
+    pub(super) found: ValueId,
+    pub(super) entries: MapListId,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Frame<'a> {
+    Expr(ExprId),
+    SetUnit,
+    FinishExpr(ExprId),
+    RestoreFinished {
+        expr: ExprId,
+        value: ValueId,
+    },
+    ReturnMerge,
+    FieldDone {
+        expr: ExprId,
+        optional: bool,
+    },
+    IndexBaseDone {
+        expr: ExprId,
+        index: ExprId,
+    },
+    IndexDone {
+        expr: ExprId,
+        index: ExprId,
+        base: ValueId,
+    },
+    IfConditionDone {
+        then_branch: ExprId,
+        else_branch: Option<ExprId>,
+    },
+    IfThenDone {
+        else_branch: Option<ExprId>,
+        original: EnvId,
+    },
+    IfElseDone {
+        then_value: ValueId,
+        then_env: EnvId,
+    },
+    MatchNext(MatchState),
+    MatchArmDone(MatchState),
+    ClosureDone {
+        caller: Caller,
+    },
+    TryDone,
+    SpawnDone {
+        caller: Caller,
+    },
+    ScopeSuspend,
+    ScopeDone {
+        caller: Caller,
+        original: WalkState,
+    },
+    ElementNext {
+        expr: ExprId,
+        index: usize,
+        tuple: bool,
+        values: ValueListId,
+    },
+    ElementDone {
+        expr: ExprId,
+        index: usize,
+        tuple: bool,
+        values: ValueListId,
+    },
+    Stmt {
+        block: ExprId,
+        index: usize,
+    },
+    LetDone {
+        target: PatId,
+        value: ExprId,
+    },
+    AssignDone {
+        target: ExprId,
+        value: ExprId,
+    },
+    Cleanup(Span),
+    LoopPop,
+    IterValueDone {
+        pat: PatId,
+        iterable: ExprId,
+        body: ExprId,
+        inout: bool,
+    },
+    IterBodyDone {
+        pat: PatId,
+        iterable: ExprId,
+        inout: bool,
+        iterable_value: ValueId,
+        before: EnvId,
+    },
+    WhileConditionDone {
+        body: ExprId,
+    },
+    WhileBodyDone {
+        before: EnvId,
+    },
+    CallableNext(CallableState),
+    CallableDone(CallableState),
+    ClosureCallDone {
+        caller: Caller,
+    },
+    CallReceiverDone {
+        call: ExprId,
+        receiver: ExprId,
+        optional: bool,
+    },
+    CallNextArg {
+        call: ExprId,
+        index: usize,
+        receiver_value: ValueId,
+        arg_values: ValueListId,
+        optional: bool,
+    },
+    CallArgDone {
+        call: ExprId,
+        next: usize,
+        receiver_value: ValueId,
+        arg_values: ValueListId,
+        optional: bool,
+    },
+    OptionalWrap,
+    ApplyBuiltinMutation {
+        call: ExprId,
+        actuals: ValueListId,
+        kind: world::Builtin,
+    },
+    ApplyNamedMutations {
+        call: ExprId,
+        actuals: ValueListId,
+        function: FnId,
+    },
+    UnknownCallResult {
+        call: ExprId,
+    },
+    NamedDone {
+        function: FnId,
+        actuals: ValueListId,
+        discover: bool,
+        caller: Caller,
+    },
+    BuiltinResult {
+        call: ExprId,
+        builtin: BuiltinId,
+        actuals: ValueListId,
+    },
+    MapNext(MapState),
+    MapKeyDone {
+        state: MapState,
+        key: ExprId,
+        value: ExprId,
+    },
+    MapValueDone {
+        state: MapState,
+        key: IndexKey<'a>,
+        value: ExprId,
+    },
+    MapCleanupNext {
+        entries: MapListId,
+        current: MapListId,
+        at: Site,
+        found: ValueId,
+    },
+}
+
+pub(super) struct Traversal<'a> {
+    pending: Stack<Frame<'a>>,
+    pub(super) module: ModuleId,
+    pub(super) owner: Owner,
+    pub(super) env: EnvId,
     pub(super) state: WalkState,
-    pub(super) value: ChannelValue,
-    pub(super) actuals: Vec<ChannelValue>,
+    pub(super) value: ValueId,
+    pub(super) actuals: ValueListId,
 }
 
-pub(super) struct Caller {
-    module: ModuleId,
-    owner: Owner,
-    env: Env,
-}
-
-impl Traversal {
-    pub(super) fn defer(&mut self, resume: impl FnOnce(&mut Checker<'_>, &mut Self) + 'static) {
-        self.pending.push(Box::new(resume));
+impl<'a> Traversal<'a> {
+    pub(super) fn defer(
+        &mut self,
+        budget: &dyn Budget,
+        frame: Frame<'a>,
+    ) -> Result<(), CompilerError> {
+        self.pending.push(budget, frame)
     }
 
-    pub(super) fn expr(&mut self, expr: ExprId) {
-        self.defer(move |checker, work| checker.enter_expr(expr, work));
+    pub(super) fn expr(&mut self, budget: &dyn Budget, expr: ExprId) -> Result<(), CompilerError> {
+        self.defer(budget, Frame::Expr(expr))
     }
 
-    pub(super) fn finish_expr(&mut self, expr: ExprId) {
-        self.defer(move |checker, work| {
-            let value = std::mem::take(&mut work.value);
-            work.defer(move |checker, work| {
-                if let Some(slot) = checker.tables(work.module).linear_temps.get(&expr) {
-                    work.env.locals.insert(*slot, value.clone());
-                    work.env.born.insert(*slot, work.state.suspensions);
-                }
-                work.value = value;
-            });
-            checker.enter_cleanup(checker.ast(work.module).expr(expr).span, work);
-        });
-    }
-
-    pub(super) fn unit(&mut self) {
-        self.defer(|_, work| work.value = ChannelValue::default());
-    }
-
-    pub(super) fn enter(&mut self, module: ModuleId, owner: Owner, env: Env) -> Caller {
+    pub(super) fn enter(&mut self, module: ModuleId, owner: Owner, env: EnvId) -> Caller {
         Caller {
             module: std::mem::replace(&mut self.module, module),
             owner: std::mem::replace(&mut self.owner, owner),
@@ -60,30 +235,194 @@ impl Traversal {
     }
 }
 
-impl Checker<'_> {
+impl<'a> Checker<'a, '_> {
     pub(super) fn walk_expr(
         &mut self,
         module: ModuleId,
         expr: ExprId,
-        env: &mut Env,
+        env: &mut EnvId,
         owner: Owner,
         state: &mut WalkState,
-    ) -> ChannelValue {
+    ) -> Result<ValueId, CompilerError> {
+        let pending = Stack::new(self.budget)?;
         let mut work = Traversal {
-            pending: Vec::new(),
+            pending,
             module,
             owner,
-            env: std::mem::take(env),
-            state: std::mem::replace(state, WalkState::scan(Vec::new())),
-            value: ChannelValue::default(),
-            actuals: Vec::new(),
+            env: *env,
+            state: *state,
+            value: None,
+            actuals: ValueListId::EMPTY,
         };
-        work.expr(expr);
-        while let Some(resume) = work.pending.pop() {
-            resume(self, &mut work);
+        if let Err(error) = work.expr(self.budget, expr) {
+            return work.pending.finish(self.budget, Err(error));
         }
-        *env = work.env;
-        *state = work.state;
-        work.value
+        let result = (|| {
+            while let Some(frame) = work.pending.pop(self.budget)? {
+                self.resume(frame, &mut work)?;
+            }
+            self.budget.poll()
+        })();
+        let final_state = work.state;
+        let final_env = work.env;
+        let value = work.value;
+        let result = work.pending.finish(
+            self.budget,
+            result.map(|()| (final_env, final_state, value)),
+        )?;
+        *env = result.0;
+        *state = result.1;
+        Ok(result.2)
+    }
+
+    fn resume(&mut self, frame: Frame<'a>, work: &mut Traversal<'a>) -> Result<(), CompilerError> {
+        self.budget.work(1)?;
+        match frame {
+            Frame::Expr(expr) => self.enter_expr(expr, work),
+            Frame::SetUnit => {
+                work.value = None;
+                self.budget.poll()
+            }
+            Frame::FinishExpr(expr) => self.finish_expr(expr, work),
+            Frame::RestoreFinished { expr, value } => self.restore_finished(expr, value, work),
+            Frame::ReturnMerge => self.finish_return(work),
+            Frame::FieldDone { expr, optional } => self.finish_field(expr, optional, work),
+            Frame::IndexBaseDone { expr, index } => self.finish_index_base(expr, index, work),
+            Frame::IndexDone { expr, index, base } => self.finish_index(expr, index, base, work),
+            Frame::IfConditionDone {
+                then_branch,
+                else_branch,
+            } => self.finish_if_condition(then_branch, else_branch, work),
+            Frame::IfThenDone {
+                else_branch,
+                original,
+            } => self.finish_if_then(else_branch, original, work),
+            Frame::IfElseDone {
+                then_value,
+                then_env,
+            } => self.finish_if_else(then_value, then_env, work),
+            Frame::MatchNext(state) => self.next_match_arm(state, work),
+            Frame::MatchArmDone(state) => self.finish_match_arm(state, work),
+            Frame::ClosureDone { caller } => self.finish_closure(caller, work),
+            Frame::TryDone => self.finish_try(work),
+            Frame::SpawnDone { caller } => self.finish_spawn(caller, work),
+            Frame::ScopeSuspend => self.finish_scope_suspend(work),
+            Frame::ScopeDone { caller, original } => self.finish_scope(caller, original, work),
+            Frame::ElementNext {
+                expr,
+                index,
+                tuple,
+                values,
+            } => self.next_element(expr, index, tuple, values, work),
+            Frame::ElementDone {
+                expr,
+                index,
+                tuple,
+                values,
+            } => self.finish_element(expr, index, tuple, values, work),
+            Frame::Stmt { block, index } => self.enter_stmt(block, index, work),
+            Frame::LetDone { target, value } => self.finish_let(target, value, work),
+            Frame::AssignDone { target, value } => self.finish_assign(target, value, work),
+            Frame::Cleanup(span) => self.enter_cleanup(span, work),
+            Frame::LoopPop => self.finish_loop(work),
+            Frame::IterValueDone {
+                pat,
+                iterable,
+                body,
+                inout,
+            } => self.finish_iter_value(pat, iterable, body, inout, work),
+            Frame::IterBodyDone {
+                pat,
+                iterable,
+                inout,
+                iterable_value,
+                before,
+            } => self.finish_iter_body(pat, iterable, inout, iterable_value, before, work),
+            Frame::WhileConditionDone { body } => self.finish_while_condition(body, work),
+            Frame::WhileBodyDone { before } => self.finish_while_body(before, work),
+            Frame::CallableNext(state) => self.next_callable(state, work),
+            Frame::CallableDone(state) => self.finish_callable(state, work),
+            Frame::ClosureCallDone { caller } => self.finish_closure_call(caller, work),
+            Frame::CallReceiverDone {
+                call,
+                receiver,
+                optional,
+            } => self.finish_call_receiver(call, receiver, optional, work),
+            Frame::CallNextArg {
+                call,
+                index,
+                receiver_value,
+                arg_values,
+                optional,
+            } => self.next_call_arg(call, index, receiver_value, arg_values, optional, work),
+            Frame::CallArgDone {
+                call,
+                next,
+                receiver_value,
+                arg_values,
+                optional,
+            } => self.finish_call_arg(call, next, receiver_value, arg_values, optional, work),
+            Frame::OptionalWrap => self.finish_optional_call(work),
+            Frame::ApplyBuiltinMutation {
+                call,
+                actuals,
+                kind,
+            } => self.finish_builtin_mutation(call, actuals, kind, work),
+            Frame::ApplyNamedMutations {
+                call,
+                actuals,
+                function,
+            } => self.finish_named_mutations(call, actuals, function, work),
+            Frame::UnknownCallResult { call } => self.finish_unknown_call(call, work),
+            Frame::NamedDone {
+                function,
+                actuals,
+                discover,
+                caller,
+            } => self.finish_named(function, actuals, discover, caller, work),
+            Frame::BuiltinResult {
+                call,
+                builtin,
+                actuals,
+            } => self.finish_builtin(call, builtin, actuals, work),
+            Frame::MapNext(state) => self.next_map_entry(state, work),
+            Frame::MapKeyDone { state, key, value } => self.finish_map_key(state, key, value, work),
+            Frame::MapValueDone { state, key, value } => {
+                self.finish_map_value(state, key, value, work)
+            }
+            Frame::MapCleanupNext {
+                entries,
+                current,
+                at,
+                found,
+            } => self.next_map_cleanup(entries, current, at, found, work),
+        }
+    }
+
+    fn finish_expr(&mut self, expr: ExprId, work: &mut Traversal<'a>) -> Result<(), CompilerError> {
+        let value = work.value;
+        work.defer(self.budget, Frame::RestoreFinished { expr, value })?;
+        let span = self.ast(work.module).expr(expr).span;
+        work.defer(self.budget, Frame::Cleanup(span))
+    }
+
+    fn restore_finished(
+        &mut self,
+        expr: ExprId,
+        value: ValueId,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        self.budget.lookup(4)?;
+        if let Some(slot) = self.tables(work.module).linear_temps.get(&expr) {
+            work.env = self.workspace.env_bind_local(
+                self.budget,
+                work.env,
+                *slot,
+                value,
+                work.state.suspensions,
+            )?;
+        }
+        work.value = value;
+        self.budget.poll()
     }
 }

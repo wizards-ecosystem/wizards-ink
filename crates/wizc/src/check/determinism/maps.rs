@@ -1,102 +1,167 @@
-use super::driver::Traversal;
+use super::driver::{Frame, MapState, Traversal};
 use super::*;
 
-struct MapState {
-    entries: std::vec::IntoIter<(ExprId, ExprId)>,
-    at: Span,
-    found: ChannelValue,
-    values: Vec<(IndexKey, Option<Ty>, ChannelValue)>,
-    type_args: Vec<Ty>,
-}
-
-impl Checker<'_> {
+impl<'a> Checker<'a, '_> {
     pub(super) fn start_map(
         &mut self,
-        entries: Vec<(ExprId, ExprId)>,
-        at: Span,
-        work: &mut Traversal,
-    ) {
-        let values = Vec::with_capacity(entries.len());
-        self.next_map_entry(
-            MapState {
-                entries: entries.into_iter(),
-                at,
-                found: ChannelValue::default(),
-                values,
-                type_args: work.state.type_args.last().cloned().unwrap_or_default(),
-            },
-            work,
-        );
+        expr: ExprId,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        work.defer(
+            self.budget,
+            Frame::MapNext(MapState {
+                expr,
+                index: 0,
+                found: None,
+                entries: None,
+            }),
+        )
     }
 
-    fn next_map_entry(&mut self, mut state: MapState, work: &mut Traversal) {
-        let Some((key, value)) = state.entries.next() else {
-            let mut later = HashSet::new();
-            let mut later_any = false;
-            let mut has_later = false;
-            let mut cleanups = Vec::new();
-            for (index, ty, stored) in state.values.into_iter().rev() {
-                let displaced = match &index {
-                    IndexKey::Any => has_later,
-                    known => later_any || later.contains(known),
-                };
-                if displaced && let Some(ty) = ty {
-                    cleanups.push((ty, stored));
-                }
-                has_later = true;
-                if matches!(index, IndexKey::Any) {
-                    later_any = true;
-                } else {
-                    later.insert(index);
-                }
-            }
-            work.defer(move |_, work| work.value = state.found);
-            for (ty, stored) in cleanups.into_iter().rev() {
-                work.defer(move |checker, work| {
-                    checker.enter_value_cleanup(
-                        Site::new(work.module, state.at),
-                        ty,
-                        stored,
-                        Vec::new(),
-                        work,
-                    )
-                });
-            }
-            return;
+    pub(super) fn next_map_entry(
+        &mut self,
+        state: MapState,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        let ExprKind::MapLit(items) = &self.ast(work.module).expr(state.expr).kind else {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
         };
-        let index = self.index_key(work.module, key);
-        work.defer(move |_, work| {
-            state.found.merge(
-                &std::mem::take(&mut work.value).prefixed(Projection::MapKey(index.clone())),
-            );
-            work.defer(move |checker, work| {
-                let stored = std::mem::take(&mut work.value);
-                if matches!(index, IndexKey::Any) {
-                    state
-                        .found
-                        .merge(&stored.clone().prefixed(Projection::Element(index.clone())));
-                } else {
-                    state
-                        .found
-                        .replace(&[Projection::Element(index.clone())], stored.clone());
-                }
-                let ty = checker
-                    .tables(work.module)
-                    .expr_tys
-                    .get(&value)
-                    .cloned()
-                    .map(|ty| {
-                        if state.type_args.is_empty() {
-                            ty
-                        } else {
-                            ty.instantiate(&state.type_args)
-                        }
-                    });
-                state.values.push((index, ty, stored));
-                checker.next_map_entry(state, work);
-            });
-            work.expr(value);
-        });
-        work.expr(key);
+        let Some((key, value)) = items.get(state.index).copied() else {
+            work.defer(
+                self.budget,
+                Frame::MapCleanupNext {
+                    entries: state.entries,
+                    current: state.entries,
+                    at: Site::new(work.module, self.ast(work.module).expr(state.expr).span),
+                    found: state.found,
+                },
+            )?;
+            return Ok(());
+        };
+        work.defer(self.budget, Frame::MapKeyDone { state, key, value })?;
+        work.expr(self.budget, key)
+    }
+
+    pub(super) fn finish_map_key(
+        &mut self,
+        state: MapState,
+        key_expr: ExprId,
+        value_expr: ExprId,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        let key = self.index_key(work.module, key_expr);
+        let projected =
+            self.workspace
+                .value_prefixed(self.budget, work.value, Projection::MapKey(key))?;
+        let found = self
+            .workspace
+            .value_merge(self.budget, state.found, projected)?;
+        work.defer(
+            self.budget,
+            Frame::MapValueDone {
+                state: MapState { found, ..state },
+                key,
+                value: value_expr,
+            },
+        )?;
+        work.expr(self.budget, value_expr)
+    }
+
+    pub(super) fn finish_map_value(
+        &mut self,
+        state: MapState,
+        key: IndexKey<'a>,
+        value_expr: ExprId,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        let mut found = state.found;
+        let stored = work.value;
+        if matches!(key, IndexKey::Any) {
+            let projected =
+                self.workspace
+                    .value_prefixed(self.budget, stored, Projection::Element(key))?;
+            found = self.workspace.value_merge(self.budget, found, projected)?;
+        } else {
+            let path = self
+                .workspace
+                .path_prepend(self.budget, Projection::Element(key), None)?;
+            found = self
+                .workspace
+                .value_replace(self.budget, found, path, stored)?;
+        }
+
+        self.budget.lookup(4)?;
+        let ty = match self.tables(work.module).expr_tys.get(&value_expr) {
+            Some(ty) if self.workspace.type_stack_top(work.state.type_args).len == 0 => {
+                Some(TypeRef::Borrowed(ty))
+            }
+            Some(ty) => {
+                let args = self.workspace.type_stack_top(work.state.type_args);
+                let ty = ty.instantiate_in(self.workspace.type_slice(args), self.budget)?;
+                let stored = self.workspace.push_type(self.budget, ty)?;
+                Some(TypeRef::Stored(stored))
+            }
+            None => None,
+        };
+        let entries = self
+            .workspace
+            .map_push(self.budget, state.entries, key, ty, stored)?;
+        let next = state
+            .index
+            .checked_add(1)
+            .ok_or_else(|| self.budget.overflow_error())?;
+        work.defer(
+            self.budget,
+            Frame::MapNext(MapState {
+                index: next,
+                found,
+                entries,
+                ..state
+            }),
+        )
+    }
+
+    pub(super) fn next_map_cleanup(
+        &mut self,
+        entries: MapListId,
+        current: MapListId,
+        at: Site,
+        found: ValueId,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        let Some((key, ty, stored, parent)) = self.workspace.map_entry(current) else {
+            work.value = found;
+            return Ok(());
+        };
+        let mut displaced = false;
+        let mut later = entries;
+        while later != current {
+            self.budget.work(1)?;
+            let Some((later_key, _, _, next)) = self.workspace.map_entry(later) else {
+                return Err(self.budget.stop_error(CompilerError::Invalidated));
+            };
+            if self
+                .workspace
+                .index_keys_overlap(self.budget, key, later_key)?
+            {
+                displaced = true;
+                break;
+            }
+            later = next;
+        }
+        work.defer(
+            self.budget,
+            Frame::MapCleanupNext {
+                entries,
+                current: parent,
+                at,
+                found,
+            },
+        )?;
+        if displaced && let Some(ty) = ty {
+            let ty = self.workspace.type_ref(ty).copy_in(self.budget)?;
+            self.enter_value_cleanup(at, ty, stored, &[], work)?;
+        }
+        Ok(())
     }
 }

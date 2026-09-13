@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use wizc::api::{RenameError, RenameFailure, Session, WorkspaceChange};
+use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
 
 fn scratch(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = std::env::temp_dir().join(format!(
@@ -36,20 +37,148 @@ fn offset(session: &Session, file: &Path, needle: &str) -> u32 {
     session
         .source(&file.display().to_string())
         .expect("open source")
+        .expect("source file")
         .find(needle)
         .unwrap_or_else(|| panic!("missing {needle}")) as u32
 }
 
 fn changed_source(session: &Session, change: &WorkspaceChange, file: &Path) -> String {
     let path = file.display().to_string();
-    let source = session.source(&path).expect("open source");
+    let source = session
+        .source(&path)
+        .expect("open source")
+        .expect("source file");
     let edits = change
         .edits
         .iter()
         .find(|edits| Path::new(&edits.file) == file)
         .map(|edits| edits.edits.as_slice())
         .unwrap_or_default();
-    wizc::diagnostics::apply(source, edits).expect("non-overlapping workspace edits")
+    wizc::diagnostics::apply(source, edits)
+        .expect("edit application succeeds")
+        .expect("non-overlapping workspace edits")
+}
+
+fn assert_sticky_budget_refusal(session: &Session, file: &Path, at: u32, limits: CompilerLimits) {
+    let request = CompilerRequest::new(limits.validate().unwrap());
+    let error = match session
+        .rename_with_request(&request, &file.display().to_string(), at, "user_id")
+        .expect_err("one unit below the exact rename budget is refused")
+    {
+        RenameError::Compiler(error @ CompilerError::BudgetExceeded { .. }) => error,
+        other => panic!("expected a compiler budget refusal, got {other:?}"),
+    };
+    assert_eq!(request.try_publish(), Err(error.clone()));
+    assert!(matches!(
+        session.rename_with_request(&request, &file.display().to_string(), at, "user_id"),
+        Err(RenameError::Compiler(repeated)) if repeated == error
+    ));
+}
+
+#[test]
+fn semantic_rename_has_an_exact_work_boundary_and_sticky_refusal() {
+    let root = semantic_project();
+    let models = root.join("src/models.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &models, "fn make<T>(id: T") + "fn make<T>(".len() as u32;
+    let original = session
+        .source(&models.display().to_string())
+        .unwrap()
+        .unwrap()
+        .to_string();
+
+    let baseline = CompilerRequest::new(CompilerLimits::V1.validate().unwrap());
+    let expected = session
+        .rename_with_request(&baseline, &models.display().to_string(), at, "user_id")
+        .unwrap();
+    let required = baseline.usage().work;
+    assert!(required > 0);
+    baseline.try_publish().unwrap();
+
+    let exact = CompilerRequest::new(
+        CompilerLimits {
+            work: required,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let change = session
+        .rename_with_request(&exact, &models.display().to_string(), at, "user_id")
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(change).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
+    assert_eq!(exact.usage().work, required);
+    exact.try_publish().unwrap();
+
+    assert_sticky_budget_refusal(
+        &session,
+        &models,
+        at,
+        CompilerLimits {
+            work: required - 1,
+            ..CompilerLimits::V1
+        },
+    );
+    assert_eq!(
+        session.source(&models.display().to_string()).unwrap(),
+        Some(original.as_str())
+    );
+}
+
+#[test]
+fn semantic_rename_has_an_exact_storage_boundary_and_sticky_refusal() {
+    let root = semantic_project();
+    let models = root.join("src/models.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    let at = offset(&session, &models, "fn make<T>(id: T") + "fn make<T>(".len() as u32;
+    let original = session
+        .source(&models.display().to_string())
+        .unwrap()
+        .unwrap()
+        .to_string();
+
+    let baseline = CompilerRequest::new(CompilerLimits::V1.validate().unwrap());
+    let expected = session
+        .rename_with_request(&baseline, &models.display().to_string(), at, "user_id")
+        .unwrap();
+    let required = baseline.usage().storage;
+    assert!(required > 0);
+    baseline.try_publish().unwrap();
+
+    let exact = CompilerRequest::new(
+        CompilerLimits {
+            storage: required,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let change = session
+        .rename_with_request(&exact, &models.display().to_string(), at, "user_id")
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(change).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
+    assert_eq!(exact.usage().storage, required);
+    exact.try_publish().unwrap();
+
+    assert_sticky_budget_refusal(
+        &session,
+        &models,
+        at,
+        CompilerLimits {
+            storage: required - 1,
+            ..CompilerLimits::V1
+        },
+    );
+    assert_eq!(
+        session.source(&models.display().to_string()).unwrap(),
+        Some(original.as_str())
+    );
 }
 
 #[test]
@@ -59,9 +188,9 @@ fn parameter_rename_expands_shorthand_and_updates_selected_labels() {
     let main = root.join("src/main.wzi");
     let session = Session::open_project(&root).expect("project opens");
     assert!(
-        session.diagnostics().is_empty(),
+        session.diagnostics().unwrap().is_empty(),
         "{:?}",
-        session.diagnostics()
+        session.diagnostics().unwrap()
     );
 
     let at = offset(&session, &models, "fn make<T>(id: T") + "fn make<T>(".len() as u32;
@@ -121,7 +250,10 @@ fn overload_rename_changes_only_calls_resolved_to_that_member() {
     let models_path = root.join("src/models.wzi");
     let main_path = root.join("src/main.wzi");
     let session = Session::open_project(&root).expect("project opens");
-    let source = session.source(&models_path.display().to_string()).unwrap();
+    let source = session
+        .source(&models_path.display().to_string())
+        .unwrap()
+        .unwrap();
     let first = source.find("fn describe").expect("first overload") as u32 + 3;
     let change = session
         .rename(&models_path.display().to_string(), first, "describe_user")
@@ -216,6 +348,7 @@ fn effect_paths_are_renamed_by_resolved_identity() {
     assert!(
         session
             .diagnostics()
+            .unwrap()
             .iter()
             .any(|entry| entry.diagnostic.code == "unperformable-effect")
     );
@@ -287,6 +420,25 @@ fn import_binding_and_module_renames_are_distinct_transactions() {
     assert!(main.contains("models.make"), "{main}");
     assert_eq!(module_change.renames.len(), 1);
     assert!(module_change.renames[0].new_file.ends_with("entities.wzi"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_is_an_existing_module_rename_destination() {
+    let root = semantic_project();
+    let models_path = root.join("src/models.wzi");
+    let destination = root.join("src/entities.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+    std::os::unix::fs::symlink(root.join("missing.wzi"), &destination)
+        .expect("dangling destination link");
+
+    let RenameError::Rejected(RenameFailure { code, .. }) = session
+        .rename(&models_path.display().to_string(), 0, "entities")
+        .expect_err("dangling destination is rejected")
+    else {
+        panic!("expected semantic rename rejection");
+    };
+    assert_eq!(code, "rename-destination-exists");
 }
 
 #[test]
@@ -468,6 +620,7 @@ fn canonical_migration_uses_the_same_semantic_workspace_transaction() {
     assert!(
         session
             .diagnostics()
+            .unwrap()
             .iter()
             .any(|entry| entry.diagnostic.code == "noncanonical-name")
     );
@@ -483,6 +636,29 @@ fn canonical_migration_uses_the_same_semantic_workspace_transaction() {
     assert!(main.contains("client_api.parse_url"), "{main}");
     assert_eq!(change.renames.len(), 1);
     assert!(change.renames[0].new_file.ends_with("http_client.wzi"));
+}
+
+#[cfg(windows)]
+#[test]
+fn canonical_migration_keeps_a_case_only_file_rename() {
+    let root = scratch(
+        "case-only-canonical",
+        &[(
+            "Main.wzi",
+            include_str!("fixtures/embedded/projects/rename/case_only/Main.wzi"),
+        )],
+    );
+    let old_path = root.join("src/Main.wzi");
+    let new_path = root.join("src/main.wzi");
+    let session = Session::open_project(&root).expect("project opens");
+
+    let change = session
+        .canonical_name_change()
+        .expect("canonical semantic migration");
+
+    assert_eq!(change.renames.len(), 1);
+    assert_eq!(Path::new(&change.renames[0].old_file), old_path);
+    assert_eq!(Path::new(&change.renames[0].new_file), new_path);
 }
 
 #[test]

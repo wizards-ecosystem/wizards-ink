@@ -13,6 +13,7 @@ mod canonical;
 mod registry;
 mod set;
 
+pub(in crate::check) use registry::EffectDeclarations;
 pub use set::EffectSet;
 
 #[cfg(test)]

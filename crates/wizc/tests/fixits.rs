@@ -87,6 +87,7 @@ fn every_certain_fix_leaves_the_file_readable() {
         let edits = certain_edits(source);
         assert!(!edits.is_empty(), "no certain fix for:\n{source}");
         let patched = wizc::diagnostics::apply(source, &edits)
+            .expect("edit application succeeds")
             .unwrap_or_else(|| panic!("fixes overlap or fall off the text:\n{source}"));
         assert_ne!(
             &patched.as_str(),
@@ -115,7 +116,9 @@ fn applying_every_certain_fix_settles() {
             if edits.is_empty() {
                 break;
             }
-            let patched = wizc::diagnostics::apply(&text, &edits).expect("applies");
+            let patched = wizc::diagnostics::apply(&text, &edits)
+                .expect("edit application succeeds")
+                .expect("applies");
             if patched == text {
                 break;
             }
@@ -139,7 +142,11 @@ fn overlapping_edits_are_refused() {
             replacement: "b".to_string(),
         },
     ];
-    assert!(wizc::diagnostics::apply("0123456789", &edits).is_none());
+    assert!(
+        wizc::diagnostics::apply("0123456789", &edits)
+            .unwrap()
+            .is_none()
+    );
 }
 
 /// A span past the end, or inside a character, belongs to a different text.
@@ -149,11 +156,11 @@ fn an_edit_that_does_not_fit_this_text_is_refused() {
         span: wizc::span::Span::new(0, 99),
         replacement: String::new(),
     }];
-    assert!(wizc::diagnostics::apply("short", &past).is_none());
+    assert!(wizc::diagnostics::apply("short", &past).unwrap().is_none());
 
     let mid_char = vec![TextEdit {
         span: wizc::span::Span::new(1, 2),
         replacement: String::new(),
     }];
-    assert!(wizc::diagnostics::apply("😀", &mid_char).is_none());
+    assert!(wizc::diagnostics::apply("😀", &mid_char).unwrap().is_none());
 }

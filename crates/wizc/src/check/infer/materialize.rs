@@ -1,10 +1,12 @@
 use super::*;
 use crate::compiler_control::LOGICAL_SLOT_BYTES;
 use crate::compiler_control::allocation::prepare_box;
-use crate::compiler_control::materialize::{copy_text, reserve_vec};
+use crate::compiler_control::materialize::{Prepaid, RetirementPermit, copy_text, reserve_vec};
 
 mod patterns;
 pub(super) use patterns::{copy_pat_args, copy_pat_kind};
+#[cfg(test)]
+mod tests;
 
 fn record(budget: &dyn Budget) -> CheckResult<()> {
     budget.work(1)?;
@@ -16,14 +18,16 @@ pub(super) fn sequence<T, U>(
     values: &[T],
     mut copy: impl FnMut(&T) -> CheckResult<U>,
 ) -> CheckResult<Vec<U>> {
-    let mut output = Vec::new();
-    reserve_vec(budget, &mut output, &mut 0, values.len())?;
+    budget.nodes(1)?;
+    let mut output = RetirementPermit::new(budget, 1)?.create(Vec::new);
+    reserve_vec(budget, output.as_mut(), &mut 0, values.len())?;
     for value in values {
         budget.work(1)?;
-        output.push(copy(value)?);
+        let value = copy(value)?;
+        output.as_mut().push(value);
     }
     budget.poll()?;
-    Ok(output)
+    Ok(output.into_inner())
 }
 
 pub(super) fn copy_value_def(budget: &dyn Budget, value: &ValueDef) -> CheckResult<ValueDef> {
@@ -120,23 +124,36 @@ pub(super) fn call_targets(
     budget: &dyn Budget,
     found: UfcsCandidates,
 ) -> CheckResult<Vec<CallTarget>> {
-    let count = found
-        .functions
-        .len()
-        .checked_add(found.builtins.len())
-        .ok_or_else(|| budget.overflow_error())?;
-    let mut output = Vec::new();
-    reserve_vec(budget, &mut output, &mut 0, count)?;
-    for target in found
-        .functions
-        .into_iter()
-        .map(CallTarget::Fn)
-        .chain(found.builtins.into_iter().map(CallTarget::Builtin))
-    {
-        budget.work(1)?;
-        output.push(target);
+    let result = (|| {
+        let count = found
+            .functions()
+            .len()
+            .checked_add(found.builtins().len())
+            .ok_or_else(|| budget.overflow_error())?;
+        budget.nodes(1)?;
+        let mut output = RetirementPermit::new(budget, 1)?.create(Vec::new);
+        reserve_vec(budget, output.as_mut(), &mut 0, count)?;
+        for id in found.functions() {
+            budget.work(1)?;
+            budget.nodes(1)?;
+            let target = RetirementPermit::new(budget, 1)?.create(|| CallTarget::Fn(*id));
+            output.as_mut().push(target.into_inner());
+        }
+        for id in found.builtins() {
+            budget.work(1)?;
+            budget.nodes(1)?;
+            let target = RetirementPermit::new(budget, 1)?.create(|| CallTarget::Builtin(*id));
+            output.as_mut().push(target.into_inner());
+        }
+        Ok(output)
+    })();
+    match result {
+        Ok(output) => {
+            found.finish_in(budget, Ok(()))?;
+            Ok(output.into_inner())
+        }
+        Err(error) => Err(retire::reject_owner(budget, found, error)),
     }
-    Ok(output)
 }
 
 pub(super) fn possible_targets(
@@ -411,75 +428,133 @@ pub(super) fn copy_expr_kind(budget: &dyn Budget, value: &ExprKind) -> CheckResu
     })
 }
 
-fn boxed(budget: &dyn Budget, value: Ty) -> CheckResult<Box<Ty>> {
-    budget.storage(LOGICAL_SLOT_BYTES)?;
-    Ok(prepare_box(budget)?.write(value))
+fn type_owner(budget: &dyn Budget) -> CheckResult<RetirementPermit> {
+    record(budget)?;
+    RetirementPermit::new(budget, 1)
 }
 
-pub(super) fn scalar_type(budget: &dyn Budget, value: Ty) -> CheckResult<Ty> {
-    budget.work(1)?;
-    if !matches!(
-        value,
-        Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Never | Ty::Error
-    ) {
-        return Err(budget.stop_error(CompilerError::Invalidated));
-    }
+fn boxed(budget: &dyn Budget, value: Ty) -> CheckResult<Box<Ty>> {
+    budget.storage(LOGICAL_SLOT_BYTES)?;
+    let owner = RetirementPermit::new(budget, 1)?;
+    let reservation = prepare_box(budget)?;
+    Ok(owner.create(|| reservation.write(value)).into_inner())
+}
+
+fn scalar_type(budget: &dyn Budget, make: impl FnOnce() -> Ty) -> CheckResult<Ty> {
+    Ok(type_owner(budget)?.create(make).into_inner())
+}
+
+fn empty_type_arguments(budget: &dyn Budget) -> CheckResult<Prepaid<Vec<Ty>>> {
     budget.nodes(1)?;
-    Ok(value)
+    Ok(RetirementPermit::new(budget, 1)?.create(Vec::new))
+}
+
+pub(super) fn int_type(budget: &dyn Budget) -> CheckResult<Ty> {
+    scalar_type(budget, || Ty::Int)
+}
+
+pub(super) fn float_type(budget: &dyn Budget) -> CheckResult<Ty> {
+    scalar_type(budget, || Ty::Float)
+}
+
+pub(super) fn bool_type(budget: &dyn Budget) -> CheckResult<Ty> {
+    scalar_type(budget, || Ty::Bool)
+}
+
+pub(super) fn str_type(budget: &dyn Budget) -> CheckResult<Ty> {
+    scalar_type(budget, || Ty::Str)
+}
+
+pub(super) fn never_type(budget: &dyn Budget) -> CheckResult<Ty> {
+    scalar_type(budget, || Ty::Never)
+}
+
+pub(super) fn error_type(budget: &dyn Budget) -> CheckResult<Ty> {
+    scalar_type(budget, || Ty::Error)
+}
+
+pub(super) fn unit_type(budget: &dyn Budget) -> CheckResult<Ty> {
+    let owner = type_owner(budget)?;
+    let values = empty_type_arguments(budget)?;
+    Ok(owner.create(|| Ty::Tuple(values.into_inner())).into_inner())
+}
+
+pub(super) fn empty_struct_type(budget: &dyn Budget, id: StructId) -> CheckResult<Ty> {
+    let owner = type_owner(budget)?;
+    let args = empty_type_arguments(budget)?;
+    Ok(owner
+        .create(|| Ty::Struct(id, args.into_inner()))
+        .into_inner())
 }
 
 pub(super) fn list_of(budget: &dyn Budget, value: Ty) -> CheckResult<Ty> {
-    record(budget)?;
-    Ok(Ty::List(boxed(budget, value)?))
+    let owner = type_owner(budget)?;
+    let value = boxed(budget, value)?;
+    Ok(owner.create(|| Ty::List(value)).into_inner())
 }
 
 pub(super) fn map_of(budget: &dyn Budget, key: Ty, value: Ty) -> CheckResult<Ty> {
-    record(budget)?;
-    Ok(Ty::Map(boxed(budget, key)?, boxed(budget, value)?))
+    let owner = type_owner(budget)?;
+    let key = boxed(budget, key)?;
+    let value = boxed(budget, value)?;
+    Ok(owner.create(|| Ty::Map(key, value)).into_inner())
 }
 
 pub(super) fn task_of(budget: &dyn Budget, value: Ty) -> CheckResult<Ty> {
-    record(budget)?;
-    Ok(Ty::Task(boxed(budget, value)?))
+    let owner = type_owner(budget)?;
+    let value = boxed(budget, value)?;
+    Ok(owner.create(|| Ty::Task(value)).into_inner())
 }
 
 pub(super) fn function_type(budget: &dyn Budget, params: Vec<Ty>, ret: Ty) -> CheckResult<Ty> {
-    record(budget)?;
-    Ok(Ty::Fn(params, boxed(budget, ret)?))
+    let owner = type_owner(budget)?;
+    let ret = boxed(budget, ret)?;
+    Ok(owner.create(|| Ty::Fn(params, ret)).into_inner())
 }
 
 pub(super) fn tuple_type(budget: &dyn Budget, values: Vec<Ty>) -> CheckResult<Ty> {
-    record(budget)?;
-    Ok(Ty::Tuple(values))
+    Ok(type_owner(budget)?
+        .create(|| Ty::Tuple(values))
+        .into_inner())
 }
 
 pub(super) fn struct_type(budget: &dyn Budget, id: StructId, args: Vec<Ty>) -> CheckResult<Ty> {
-    record(budget)?;
-    Ok(Ty::Struct(id, args))
+    Ok(type_owner(budget)?
+        .create(|| Ty::Struct(id, args))
+        .into_inner())
 }
 
 pub(super) fn enum_type(budget: &dyn Budget, id: EnumId, args: Vec<Ty>) -> CheckResult<Ty> {
-    record(budget)?;
-    Ok(Ty::Enum(id, args))
+    Ok(type_owner(budget)?
+        .create(|| Ty::Enum(id, args))
+        .into_inner())
 }
 
 pub(super) fn option_of(budget: &dyn Budget, id: EnumId, value: Ty) -> CheckResult<Ty> {
-    record(budget)?;
-    let mut args = Vec::new();
-    reserve_vec(budget, &mut args, &mut 0, 1)?;
+    let owner = type_owner(budget)?;
+    budget.nodes(1)?;
+    let mut args = RetirementPermit::new(budget, 1)?.create(Vec::new);
+    reserve_vec(budget, args.as_mut(), &mut 0, 1)?;
     budget.work(1)?;
-    args.push(value);
-    Ok(Ty::Enum(id, args))
+    args.as_mut().push(value);
+    budget.poll()?;
+    Ok(owner
+        .create(|| Ty::Enum(id, args.into_inner()))
+        .into_inner())
 }
 
 pub(super) fn result_of(budget: &dyn Budget, id: EnumId, ok: Ty, err: Ty) -> CheckResult<Ty> {
-    record(budget)?;
-    let mut args = Vec::new();
-    reserve_vec(budget, &mut args, &mut 0, 2)?;
+    let owner = type_owner(budget)?;
+    budget.nodes(1)?;
+    let mut args = RetirementPermit::new(budget, 1)?.create(Vec::new);
+    reserve_vec(budget, args.as_mut(), &mut 0, 2)?;
     budget.work(2)?;
-    args.push(ok);
-    args.push(err);
-    Ok(Ty::Enum(id, args))
+    args.as_mut().push(ok);
+    args.as_mut().push(err);
+    budget.poll()?;
+    Ok(owner
+        .create(|| Ty::Enum(id, args.into_inner()))
+        .into_inner())
 }
 
 pub(super) fn variant_value_type(
@@ -491,11 +566,12 @@ pub(super) fn variant_value_type(
 ) -> CheckResult<Ty> {
     budget.work(1)?;
     let info = world.enum_info(id);
+    let payload = &info.variants[variant as usize].1;
     let result = enum_type(budget, id, copy_tys(budget, args)?)?;
-    let payload = instantiate_tys(budget, &info.variants[variant as usize].1, args)?;
     if payload.is_empty() {
         Ok(result)
     } else {
+        let payload = instantiate_tys(budget, payload, args)?;
         function_type(budget, payload, result)
     }
 }

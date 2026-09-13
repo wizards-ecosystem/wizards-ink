@@ -17,15 +17,19 @@
 
 use std::io::Write;
 
+use crate::RootDatabase;
 use crate::authority::{Allowance, AllowanceError};
 use crate::check::world::ValueDef;
+use crate::compiler_control::materialize::{
+    OwnedText, finish_owned, retire_owned_text, retire_text, text_eq,
+};
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
-use crate::diagnostics::Severity;
+use crate::db::SourceFile;
+use crate::diagnostics::{Diagnostic, Severity};
 use crate::execution::ExecutionProfile;
 use crate::interp::{ModuleUnit, Panic, render_panic};
 use crate::project::{self, ModuleData};
 use crate::vm::{self, exec::MainState};
-use crate::{RootDatabase, SourceFile};
 
 /// One accumulating program, plus the machine state its statements have built.
 pub struct Repl {
@@ -78,11 +82,21 @@ impl Rejection {
     }
 
     /// A refusal that is the session's own rule rather than a diagnostic.
-    fn bare(text: impl Into<String>) -> Rejection {
+    fn bare(text: String) -> Rejection {
         Rejection {
             code: None,
-            text: text.into(),
+            text,
             taken: None,
+        }
+    }
+
+    fn retire_taken_with_request(
+        &mut self,
+        request: &CompilerRequest,
+    ) -> Result<(), CompilerError> {
+        match self.taken.take() {
+            Some(taken) => retire_owned_text(request.control(), taken),
+            None => request.poll(),
         }
     }
 }
@@ -252,9 +266,12 @@ impl Repl {
             && let Some((first, flush_right)) = first_kind(request, db, entry)?
             && crate::syntax::parser::continues_before(first, flush_right)
         {
-            return Ok(EntryAnswer::Prepared(Answer::Rejected(Rejection::bare(
+            let text = request.prepare_text(
                 "error: this line continues the entry before it, and that one has already run\n  \
                  = help: end the previous line with the operator so the session buffers it",
+            )?;
+            return Ok(EntryAnswer::Prepared(Answer::Rejected(Rejection::bare(
+                text,
             ))));
         }
         if is_item(entry) {
@@ -320,9 +337,11 @@ impl Repl {
         statements: usize,
     ) -> Result<Built, CompileError> {
         match self.compile(request, db) {
-            Err(CompileError::Rejected(report)) => self
-                .take_over(&report, items, statements, request, db)?
-                .ok_or(CompileError::Rejected(report)),
+            Err(CompileError::Rejected(mut report)) => {
+                let replacement = self.take_over(&report, items, statements, request, db);
+                report.retire_taken_with_request(request)?;
+                replacement?.ok_or(CompileError::Rejected(report))
+            }
             result => result,
         }
     }
@@ -352,24 +371,33 @@ impl Repl {
             return Ok(None);
         };
         let fresh = self.fresh_name(taken, request, db)?;
-        let mut renamed_items = self.items.clone();
-        let mut renamed_statements = self.statements.clone();
-        for text in renamed_items[..items]
-            .iter_mut()
-            .chain(renamed_statements[..statements].iter_mut())
-        {
-            *text = rename(text, taken, &fresh, request, db)?;
-        }
-        let mut built = match self.compile_with(&renamed_items, &renamed_statements, request, db) {
-            Ok(built) => built,
-            Err(CompileError::Rejected(_)) => return Ok(None),
-            Err(CompileError::Compiler(error)) => return Err(error),
-        };
-        built.renamed = Some(Renamed {
-            items: renamed_items,
-            statements: renamed_statements,
-        });
-        Ok(Some(built))
+        let result = (|| {
+            let mut renamed_items = self.items.clone();
+            let mut renamed_statements = self.statements.clone();
+            for text in renamed_items[..items]
+                .iter_mut()
+                .chain(renamed_statements[..statements].iter_mut())
+            {
+                *text = rename(text, taken, &fresh, request, db)?;
+            }
+            let mut built =
+                match self.compile_with(&renamed_items, &renamed_statements, request, db) {
+                    Ok(built) => built,
+                    Err(CompileError::Rejected(mut report)) => {
+                        report.retire_taken_with_request(request)?;
+                        return Ok(None);
+                    }
+                    Err(CompileError::Compiler(error)) => return Err(error),
+                };
+            built.renamed = Some(Renamed {
+                items: renamed_items,
+                statements: renamed_statements,
+            });
+            Ok(Some(built))
+        })();
+        finish_owned(request.control(), fresh, result, |meter, fresh| {
+            retire_text(meter, fresh)
+        })
     }
 
     fn commit_rename(&mut self, renamed: Option<Renamed>) {
@@ -386,22 +414,34 @@ impl Repl {
         request: &CompilerRequest,
         db: &RootDatabase,
     ) -> Result<String, CompilerError> {
-        let source = self.render_with(&self.items, &self.statements, "");
-        let lexed = lex(request, db, &source)?;
-        let used: Vec<&str> = lexed
-            .tokens
-            .iter()
-            .filter(|t| t.kind == crate::syntax::token::TokenKind::Ident)
-            .map(|t| t.span.text(&source))
-            .collect();
-        let mut n = 1;
-        loop {
-            let candidate = format!("{name}{n}");
-            if !used.contains(&candidate.as_str()) {
-                return Ok(candidate);
+        let source = self.render_with_request(&self.items, &self.statements, "", request)?;
+        let result = (|| {
+            let lexed = lex(request, db, &source)?;
+            let mut n = 1u64;
+            loop {
+                let candidate = request.format_temporary_text(format_args!("{name}{n}"))?;
+                let mut used = false;
+                for token in &lexed.tokens {
+                    request.work(1)?;
+                    if token.kind == crate::syntax::token::TokenKind::Ident
+                        && text_eq(request.control(), token.span.text(&source), &candidate)?
+                    {
+                        used = true;
+                        break;
+                    }
+                }
+                if !used {
+                    return Ok(candidate);
+                }
+                retire_owned_text(request.control(), candidate)?;
+                n = n
+                    .checked_add(1)
+                    .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
             }
-            n += 1;
-        }
+        })();
+        finish_owned(request.control(), source, result, |meter, source| {
+            retire_text(meter, source)
+        })
     }
 
     fn add(
@@ -445,7 +485,13 @@ impl Repl {
             .map_or((&self.items, &self.statements), |renamed| {
                 (&renamed.items, &renamed.statements)
             });
-        let at = Self::offset_of(items, statements, before, &clause);
+        let at = match Self::offset_of_with_request(items, statements, before, &clause, request) {
+            Ok(at) => at,
+            Err(error) => {
+                self.statements.truncate(before);
+                return Err(error);
+            }
+        };
         let from = spans.iter().position(|span| span.start >= at);
         if let Err(error) = request.try_publish() {
             self.statements.truncate(before);
@@ -526,59 +572,71 @@ impl Repl {
         request: &CompilerRequest,
         db: &RootDatabase,
     ) -> Result<String, CompilerError> {
-        let text = self.render(&self.statements);
-        match crate::fmt::format_with_request(request, db, &text) {
-            Ok(formatted) => Ok(formatted),
-            Err(crate::fmt::FormatError::Diagnostics(_)) => Ok(text),
-            Err(crate::fmt::FormatError::Compiler(error)) => Err(error),
-        }
+        let text =
+            self.render_with_request(&self.items, &self.statements, &self.clause, request)?;
+        let formatted = crate::fmt::format_with_request(request, db, &text);
+        prepare_repl_source_answer(request, text, formatted)
     }
 
     /// The byte offset where statement `index` begins in the rendered source.
-    fn offset_of(items: &[String], statements: &[String], index: usize, clause: &str) -> u32 {
-        let mut text = String::new();
+    fn offset_of_with_request(
+        items: &[String],
+        statements: &[String],
+        index: usize,
+        clause: &str,
+        request: &CompilerRequest,
+    ) -> Result<u32, CompilerError> {
+        let mut text = OwnedText::default();
         for item in items {
-            text.push_str(item);
-            text.push_str("\n\n");
+            text.append(request.control(), item)?;
+            text.append(request.control(), "\n\n")?;
         }
-        text.push_str("fn main()");
+        text.append(request.control(), "fn main()")?;
         if !clause.is_empty() {
-            text.push(' ');
-            text.push_str(clause);
+            text.append(request.control(), " ")?;
+            text.append(request.control(), clause)?;
         }
-        text.push_str(" {\n");
+        text.append(request.control(), " {\n")?;
         for statement in &statements[..index] {
-            text.push_str("    ");
-            text.push_str(statement);
-            text.push('\n');
+            text.append(request.control(), "    ")?;
+            text.append(request.control(), statement)?;
+            text.append(request.control(), "\n")?;
         }
-        text.push_str("    ");
-        text.len() as u32
+        text.append(request.control(), "    ")?;
+        let text = text.into_inner();
+        let offset =
+            u32::try_from(text.len()).map_err(|_| request.fail(CompilerError::Invalidated));
+        finish_owned(request.control(), text, offset, |meter, text| {
+            retire_text(meter, text)
+        })
     }
 
-    fn render(&self, statements: &[String]) -> String {
-        self.render_with(&self.items, statements, &self.clause)
-    }
-
-    fn render_with(&self, items: &[String], statements: &[String], clause: &str) -> String {
-        let mut text = String::new();
+    fn render_with_request(
+        &self,
+        items: &[String],
+        statements: &[String],
+        clause: &str,
+        request: &CompilerRequest,
+    ) -> Result<String, CompilerError> {
+        let mut text = OwnedText::default();
         for item in items {
-            text.push_str(item);
-            text.push_str("\n\n");
+            text.append(request.control(), item)?;
+            text.append(request.control(), "\n\n")?;
         }
-        text.push_str("fn main()");
+        text.append(request.control(), "fn main()")?;
         if !clause.is_empty() {
-            text.push(' ');
-            text.push_str(clause);
+            text.append(request.control(), " ")?;
+            text.append(request.control(), clause)?;
         }
-        text.push_str(" {\n");
+        text.append(request.control(), " {\n")?;
         for statement in statements {
-            text.push_str("    ");
-            text.push_str(statement);
-            text.push('\n');
+            text.append(request.control(), "    ")?;
+            text.append(request.control(), statement)?;
+            text.append(request.control(), "\n")?;
         }
-        text.push_str("}\n");
-        text
+        text.append(request.control(), "}\n")?;
+        request.poll()?;
+        Ok(text.into_inner())
     }
 
     fn compile(&self, request: &CompilerRequest, db: &RootDatabase) -> Result<Built, CompileError> {
@@ -592,79 +650,74 @@ impl Repl {
         request: &CompilerRequest,
         db: &RootDatabase,
     ) -> Result<Built, CompileError> {
-        let source = self.render_with(items, statements, "");
-        let module = project::analyze_source_with_request(request, db, "repl", "repl.wzi", source)?;
-        let modules = project::with_prelude_with_request(request, db, vec![module])?;
-        let syntax = modules[0].syntax_diagnostics();
-        if let Some(first) = syntax.first() {
-            return Err(Rejection::new(
-                first.code,
-                crate::diagnostics::render(first, "repl", &modules[0].source),
-                None,
-            )
-            .into());
-        }
-        // Before anything about types: a `return` in the session's `main`
-        // would end the session, and the session keeps going. A valid session
-        // never holds one, so finding one means this entry wrote it, which
-        // is worth saying whether or not the entry also fails to check.
-        if returns_from_main(&modules[0].lowered.module) {
-            return Err(Rejection::bare(
-                "error: `return` would end the session, which keeps going: bind the value instead",
-            )
-            .into());
-        }
-        let inferred = project::check_modules_with_request(request, db, &modules, 0)?;
-        let inferred_main = inferred
-            .world
-            .module(inferred.entry)
-            .values
-            .get("main")
-            .and_then(ValueDef::sole_fn)
-            .ok_or(CompilerError::Invalidated)?;
-        let main_span = inferred.world.fn_info(inferred_main).span;
-        // The generated `main` is deliberately bare during inference. Its one
-        // provisional missing-effect diagnostic is replaced by the inferred
-        // canonical clause below; effect errors on user-written items remain
-        // ordinary errors.
-        let complaints: Vec<&crate::diagnostics::Diagnostic> = inferred.module_tables[0]
-            .diagnostics
-            .iter()
-            .filter(|d| {
+        let source = self.render_with_request(items, statements, "", request)?;
+        let modules = repl_modules(request, db, source)?;
+        let inferred_result = (|| -> Result<_, CompileError> {
+            if let Some((code, text)) = render_repl_syntax_diagnostics(request, &modules[0])? {
+                return Err(Rejection::new(code, text, None).into());
+            }
+            // Before anything about types: a `return` in the session's `main`
+            // would end the session, and the session keeps going. A valid session
+            // never holds one, so finding one means this entry wrote it, which
+            // is worth saying whether or not the entry also fails to check.
+            if returns_from_main(&modules[0].lowered.module) {
+                let text = request.prepare_text(
+                    "error: `return` would end the session, which keeps going: bind the value instead",
+                )?;
+                return Err(Rejection::bare(text).into());
+            }
+            let inferred = project::check_modules_with_request(request, db, &modules, 0)?;
+            let inferred = inferred.prepare_temporary(request.control())?;
+            let inferred_main = inferred
+                .world
+                .module(inferred.entry)
+                .values
+                .get("main")
+                .and_then(ValueDef::sole_fn)
+                .ok_or(CompilerError::Invalidated)?;
+            let main_span = inferred.world.fn_info(inferred_main).span;
+            // The generated `main` is deliberately bare during inference. Its one
+            // provisional missing-effect diagnostic is replaced by the inferred
+            // canonical clause below; effect errors on user-written items remain
+            // ordinary errors.
+            let mut complaints = inferred.module_tables[0].diagnostics.iter().filter(|d| {
                 d.severity == Severity::Error
                     && !(d.code == "missing-effect" && d.span == main_span)
-            })
-            .collect();
-        if let Some(lead) = complaints.first() {
-            // The first code leads, so deciding what an entry *was* is a test
-            // on the diagnostic rather than on the prose that renders it.
-            let text: Vec<String> = complaints
-                .iter()
-                .map(|d| crate::diagnostics::render(d, "repl", &modules[0].source))
-                .collect();
-            let taken = matches!(lead.code, "duplicate-binding" | "duplicate-name")
-                .then(|| lead.span.text(&modules[0].source).to_string());
-            return Err(Rejection::new(lead.code, text.join("\n\n"), taken).into());
-        }
-        let ground = &inferred.effects.fns[inferred_main.0 as usize].ground;
-        let withheld = self.allowance.missing(&inferred.world, ground);
-        if !withheld.is_empty() {
-            return Err(Rejection::bare(format!(
-                "error: this entry uses {}, which the session was not allowed\n  = help: start \
-                 the session with {} to grant it",
-                withheld.join(", "),
-                withheld
-                    .iter()
-                    .map(|effect| format!("--allow {effect}"))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            ))
-            .into());
-        }
-        let clause = inferred
-            .world
-            .effects
-            .clause(&inferred.world.effects.canonical(ground));
+            });
+            if let Some(lead) = complaints.next() {
+                // The first code leads, so deciding what an entry *was* is a test
+                // on the diagnostic rather than on the prose that renders it.
+                let text = render_repl_diagnostics(
+                    request,
+                    &modules[0],
+                    std::iter::once(lead).chain(complaints),
+                )?;
+                let taken = if matches!(lead.code, "duplicate-binding" | "duplicate-name") {
+                    Some(request.format_temporary_text(format_args!(
+                        "{}",
+                        lead.span.text(&modules[0].source)
+                    ))?)
+                } else {
+                    None
+                };
+                return Err(Rejection::new(lead.code, text, taken).into());
+            }
+            let ground = &inferred.effects.fns[inferred_main.0 as usize].ground;
+            let withheld = self.allowance.missing(&inferred.world, ground);
+            if !withheld.is_empty() {
+                let text = prepare_allowance_rejection(request, &withheld)?;
+                return Err(Rejection::bare(text).into());
+            }
+            let clause = inferred
+                .world
+                .effects
+                .clause(&inferred.world.effects.canonical(ground));
+            Ok((inferred, clause))
+        })();
+        let (inferred, clause) = match inferred_result {
+            Ok(inferred) => inferred,
+            Err(error) => return finish_repl_modules(request, modules, Err(error)),
+        };
 
         // Execution accepts only the exact, error-free checked program. When
         // `main` earned authority, rebuild the same session with that clause
@@ -673,40 +726,58 @@ impl Repl {
         let (modules, checked) = if clause.is_empty() {
             (modules, inferred)
         } else {
-            let source = self.render_with(items, statements, &clause);
-            let module =
-                project::analyze_source_with_request(request, db, "repl", "repl.wzi", source)?;
-            let modules = project::with_prelude_with_request(request, db, vec![module])?;
-            let checked = project::check_modules_with_request(request, db, &modules, 0)?;
-            let complaints: Vec<&crate::diagnostics::Diagnostic> = checked.module_tables[0]
-                .diagnostics
-                .iter()
-                .filter(|diagnostic| diagnostic.severity == Severity::Error)
-                .collect();
-            if let Some(lead) = complaints.first() {
-                let text: Vec<String> = complaints
+            finish_repl_modules(request, modules, Ok(()))?;
+            drop(inferred);
+            let source = self.render_with_request(items, statements, &clause, request)?;
+            let modules = repl_modules(request, db, source)?;
+            let checked_result = (|| -> Result<_, CompileError> {
+                let checked = project::check_modules_with_request(request, db, &modules, 0)?;
+                let checked = checked.prepare_temporary(request.control())?;
+                let mut complaints = checked.module_tables[0]
+                    .diagnostics
                     .iter()
-                    .map(|diagnostic| {
-                        crate::diagnostics::render(diagnostic, "repl", &modules[0].source)
-                    })
-                    .collect();
-                return Err(Rejection::new(lead.code, text.join("\n\n"), None).into());
-            }
+                    .filter(|diagnostic| diagnostic.severity == Severity::Error);
+                if let Some(lead) = complaints.next() {
+                    let text = render_repl_diagnostics(
+                        request,
+                        &modules[0],
+                        std::iter::once(lead).chain(complaints),
+                    )?;
+                    return Err(Rejection::new(lead.code, text, None).into());
+                }
+                Ok(checked)
+            })();
+            let checked = match checked_result {
+                Ok(checked) => checked,
+                Err(error) => return finish_repl_modules(request, modules, Err(error)),
+            };
             (modules, checked)
         };
-        let units: Vec<ModuleUnit> = modules.iter().map(|m| m.unit()).collect();
-        let program = vm::compile(&checked, &units)
-            .map_err(|error| Rejection::bare(format!("error: {error}")))?;
-        let main = checked
-            .world
-            .module(checked.entry)
-            .values
-            .get("main")
-            .and_then(ValueDef::sole_fn)
-            .ok_or(CompilerError::Invalidated)?;
-        let body = program.body(program.fns[main.0 as usize]);
-        let spans = body.spans.clone();
-        drop(units);
+        let compiled = (|| -> Result<_, CompileError> {
+            let units: Vec<ModuleUnit> = modules.iter().map(|m| m.unit()).collect();
+            let program = match vm::compile(&checked, &units) {
+                Ok(program) => program,
+                Err(error) => {
+                    let text = prepare_vm_compile_rejection(request, &error)?;
+                    return Err(Rejection::bare(text).into());
+                }
+            };
+            let main = checked
+                .world
+                .module(checked.entry)
+                .values
+                .get("main")
+                .and_then(ValueDef::sole_fn)
+                .ok_or(CompilerError::Invalidated)?;
+            let body = program.body(program.fns[main.0 as usize]);
+            let spans = body.spans.clone();
+            Ok((program, main, spans))
+        })();
+        let (program, main, spans) = match compiled {
+            Ok(compiled) => compiled,
+            Err(error) => return finish_repl_modules(request, modules, Err(error)),
+        };
+        let modules = PreparedReplModules::new(request, modules)?;
         Ok(Built {
             modules,
             checked,
@@ -719,9 +790,38 @@ impl Repl {
     }
 }
 
+#[must_use = "keep the prepared module collection alive until its last use"]
+struct PreparedReplModules {
+    values: Vec<ModuleData>,
+}
+
+impl PreparedReplModules {
+    fn new(request: &CompilerRequest, values: Vec<ModuleData>) -> Result<Self, CompilerError> {
+        let retirement = request.poll().and_then(|()| {
+            project::charge_module_data_collection_retirement_walk(request, &values)
+        });
+        match retirement {
+            Ok(()) => Ok(Self { values }),
+            Err(error) => {
+                drop(values);
+                Err(error)
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for PreparedReplModules {
+    type Target = [ModuleData];
+
+    fn deref(&self) -> &Self::Target {
+        &self.values
+    }
+}
+
+#[must_use = "publish or drop the prepared REPL build"]
 struct Built {
-    modules: Vec<ModuleData>,
-    checked: crate::check::Checked,
+    modules: PreparedReplModules,
+    checked: crate::check::PreparedTemporaryChecked,
     program: crate::vm::Program,
     main: crate::check::types::FnId,
     /// One span per instruction, so the next entry can find where it begins.
@@ -736,6 +836,135 @@ struct Renamed {
     statements: Vec<String>,
 }
 
+fn repl_modules(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    source: String,
+) -> Result<Vec<ModuleData>, CompileError> {
+    project::admit_module_data_owner(request)?;
+    let module = project::analyze_source_with_request(request, db, "repl", "repl.wzi", source)?;
+    project::admit_module_data_collection_owner(request)?;
+    let mut initial = Vec::new();
+    let mut initial_capacity = 0;
+    request.push_vec(&mut initial, &mut initial_capacity, module)?;
+    Ok(project::with_prelude_with_request(request, db, initial)?)
+}
+
+fn finish_repl_modules<R>(
+    request: &CompilerRequest,
+    modules: Vec<ModuleData>,
+    result: Result<R, CompileError>,
+) -> Result<R, CompileError> {
+    finish_owned(request.control(), modules, result, |_, modules| {
+        project::charge_module_data_collection_retirement_walk(request, modules)
+    })
+}
+
+fn prepare_allowance_rejection(
+    request: &CompilerRequest,
+    withheld: &[String],
+) -> Result<String, CompilerError> {
+    let mut answer = request.answer()?;
+    answer.push_str("error: this entry uses ")?;
+    for (index, effect) in withheld.iter().enumerate() {
+        if index != 0 {
+            answer.push_str(", ")?;
+        }
+        answer.push_str(effect)?;
+    }
+    answer.push_str(", which the session was not allowed\n  = help: start the session with ")?;
+    for (index, effect) in withheld.iter().enumerate() {
+        if index != 0 {
+            answer.push_str(" ")?;
+        }
+        answer.push_str("--allow ")?;
+        answer.push_str(effect)?;
+    }
+    answer.push_str(" to grant it")?;
+    answer.finish()
+}
+
+fn prepare_vm_compile_rejection(
+    request: &CompilerRequest,
+    error: &impl std::fmt::Display,
+) -> Result<String, CompilerError> {
+    let mut answer = request.answer()?;
+    answer.push_str("error: ")?;
+    answer.push_format(format_args!("{error}"))?;
+    answer.finish()
+}
+
+fn render_repl_syntax_diagnostics(
+    request: &CompilerRequest,
+    module: &ModuleData,
+) -> Result<Option<(&'static str, String)>, CompilerError> {
+    let diagnostics = module.syntax_diagnostics_with_budget(request.control())?;
+    let rendered = match diagnostics.first() {
+        Some(first) => render_repl_diagnostics(request, module, diagnostics.iter())
+            .map(|text| Some((first.code, text))),
+        None => Ok(None),
+    };
+    finish_repl_diagnostics(request, diagnostics, rendered)
+}
+
+fn render_repl_diagnostics<'a>(
+    request: &CompilerRequest,
+    module: &ModuleData,
+    diagnostics: impl IntoIterator<Item = &'a Diagnostic>,
+) -> Result<String, CompilerError> {
+    let source = crate::diagnostics::Source::new_with_request(request, "repl", &module.source)?;
+    let rendered = request.run_external_callback(|| {
+        let mut answer = request.answer()?;
+        let mut first = true;
+        for diagnostic in diagnostics {
+            request.work(1)?;
+            if !first {
+                answer.push_str("\n\n")?;
+            }
+            source.render_into_with_request(diagnostic, &mut answer)?;
+            first = false;
+        }
+        answer.finish()
+    });
+    source.retire_with_request().and(rendered)
+}
+
+fn prepare_repl_source_answer(
+    request: &CompilerRequest,
+    fallback: String,
+    formatted: Result<String, crate::fmt::FormatError>,
+) -> Result<String, CompilerError> {
+    let answer = match formatted {
+        Ok(formatted) => {
+            let answer = request.prepare_text(&formatted);
+            finish_owned(request.control(), formatted, answer, |meter, text| {
+                retire_text(meter, text)
+            })
+        }
+        Err(crate::fmt::FormatError::Diagnostics(diagnostics)) => {
+            let answer = request.prepare_text(&fallback);
+            finish_repl_diagnostics(request, diagnostics, answer)
+        }
+        Err(crate::fmt::FormatError::Compiler(error)) => Err(error),
+    };
+    finish_owned(request.control(), fallback, answer, |meter, fallback| {
+        retire_text(meter, fallback)
+    })
+}
+
+fn finish_repl_diagnostics<R, E>(
+    request: &CompilerRequest,
+    diagnostics: Vec<Diagnostic>,
+    result: Result<R, E>,
+) -> Result<R, E>
+where
+    E: From<CompilerError>,
+{
+    finish_owned(request.control(), diagnostics, result, |_, diagnostics| {
+        crate::diagnostics::charge_retirement_walk_with_request(request, diagnostics)
+    })
+}
+
 impl Default for Repl {
     fn default() -> Self {
         Repl::new()
@@ -748,12 +977,15 @@ fn lex(
     source: &str,
 ) -> Result<std::sync::Arc<crate::syntax::lexer::Lexed>, CompilerError> {
     request.admit_source("repl.wzi", source)?;
-    let file = SourceFile::new(
-        db,
-        request.control().copy_text("repl.wzi")?,
-        request.control().copy_text(source)?,
-    );
-    request.lex(db, file)
+    db.with_database(|db| {
+        let file = SourceFile::new(
+            request,
+            db,
+            request.control().copy_text("repl.wzi")?,
+            request.control().copy_text(source)?,
+        )?;
+        request.lex(db, file)
+    })
 }
 
 /// Rewrites every occurrence of `from` in one entry.
@@ -772,18 +1004,20 @@ fn rename(
     db: &RootDatabase,
 ) -> Result<String, CompilerError> {
     use crate::syntax::token::TokenKind as T;
-    let mut out = String::new();
+    let mut out = OwnedText::default();
     let mut at = 0usize;
     for token in &lex(request, db, entry)?.tokens {
-        if token.kind != T::Ident || token.span.text(entry) != from {
+        request.work(1)?;
+        if token.kind != T::Ident || !text_eq(request.control(), token.span.text(entry), from)? {
             continue;
         }
-        out.push_str(&entry[at..token.span.start as usize]);
-        out.push_str(to);
+        out.append(request.control(), &entry[at..token.span.start as usize])?;
+        out.append(request.control(), to)?;
         at = token.span.end as usize;
     }
-    out.push_str(&entry[at..]);
-    Ok(out)
+    out.append(request.control(), &entry[at..])?;
+    request.poll()?;
+    Ok(out.into_inner())
 }
 
 /// The first significant token of an entry, and whether it touches what
@@ -1014,6 +1248,498 @@ fn returns_from_main(module: &crate::ast::Module) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compiler_control::{CompilerLimits, CompilerUsage};
+
+    fn exact_profile(usage: CompilerUsage) -> CompilerProfile {
+        CompilerLimits {
+            source_bytes: CompilerLimits::V1.source_bytes,
+            operation_source_bytes: usage.operation_source_bytes,
+            modules: usage.modules,
+            import_edges: usage.import_edges,
+            program_targets: usage.program_targets,
+            work: usage.work,
+            storage: usage.storage,
+            diagnostics: usage.diagnostics,
+            answer_bytes: usage.answer_bytes,
+        }
+        .validate()
+        .unwrap()
+    }
+
+    fn return_rejection(request: &CompilerRequest) -> Result<Rejection, CompilerError> {
+        let repl = Repl::new();
+        let statements = ["return".to_string()];
+        match repl.compile_with(&[], &statements, request, &RootDatabase::default()) {
+            Err(CompileError::Rejected(report)) => Ok(report),
+            Err(CompileError::Compiler(error)) => Err(error),
+            Ok(_) => panic!("return must be rejected by the session"),
+        }
+    }
+
+    #[test]
+    fn literal_session_rejections_obey_the_answer_boundary() {
+        const LEADING: &str = "error: this line continues the entry before it, and that one has already run\n  = help: end the previous line with the operator so the session buffers it";
+        const RETURN: &str =
+            "error: `return` would end the session, which keeps going: bind the value instead";
+
+        let mut measured_repl = Repl::new();
+        measured_repl.statements.push("let n = 1".to_string());
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let Answer::Rejected(report) = measured_repl
+            .feed_with_request("    && true", &measured, &RootDatabase::default())
+            .unwrap()
+        else {
+            panic!("a leading continuation must be rejected");
+        };
+        assert_eq!(report.text, LEADING);
+        let leading_usage = measured.usage();
+        assert_eq!(leading_usage.answer_bytes, LEADING.len() as u64);
+
+        let mut exact_repl = Repl::new();
+        exact_repl.statements.push("let n = 1".to_string());
+        let exact = CompilerRequest::new(exact_profile(leading_usage));
+        let Answer::Rejected(report) = exact_repl
+            .feed_with_request("    && true", &exact, &RootDatabase::default())
+            .unwrap()
+        else {
+            panic!("a leading continuation must be rejected");
+        };
+        assert_eq!(report.text, LEADING);
+        assert_eq!(exact.usage(), leading_usage);
+
+        let mut one_under_repl = Repl::new();
+        one_under_repl.statements.push("let n = 1".to_string());
+        let one_under = CompilerRequest::new(exact_profile(CompilerUsage {
+            answer_bytes: leading_usage.answer_bytes - 1,
+            ..leading_usage
+        }));
+        let error = one_under_repl
+            .feed_with_request("    && true", &one_under, &RootDatabase::default())
+            .err()
+            .expect("one answer byte below the leading-continuation report");
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under_repl.statements, ["let n = 1"]);
+        assert_eq!(one_under.try_publish(), Err(error));
+
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let report = return_rejection(&measured).unwrap();
+        assert_eq!(report.text, RETURN);
+        let return_usage = measured.usage();
+        assert_eq!(return_usage.answer_bytes, RETURN.len() as u64);
+        measured.try_publish().unwrap();
+
+        let exact = CompilerRequest::new(exact_profile(return_usage));
+        assert_eq!(return_rejection(&exact).unwrap().text, RETURN);
+        assert_eq!(exact.usage(), return_usage);
+        exact.try_publish().unwrap();
+
+        let one_under = CompilerRequest::new(exact_profile(CompilerUsage {
+            answer_bytes: return_usage.answer_bytes - 1,
+            ..return_usage
+        }));
+        let error = return_rejection(&one_under).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.try_publish(), Err(error));
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(
+            return_rejection(&cancelled).unwrap_err(),
+            CompilerError::Cancelled
+        );
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    #[test]
+    fn allowance_rejection_streams_one_bounded_answer() {
+        let withheld = ["fs.read".to_string(), "io".to_string()];
+        let expected = "error: this entry uses fs.read, io, which the session was not allowed\n  = help: start the session with --allow fs.read --allow io to grant it";
+
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        assert_eq!(
+            prepare_allowance_rejection(&measured, &withheld).unwrap(),
+            expected
+        );
+        let usage = measured.usage();
+        assert_eq!(usage.answer_bytes, expected.len() as u64);
+        measured.try_publish().unwrap();
+
+        let exact = CompilerRequest::new(exact_profile(usage));
+        assert_eq!(
+            prepare_allowance_rejection(&exact, &withheld).unwrap(),
+            expected
+        );
+        assert_eq!(exact.usage(), usage);
+        exact.try_publish().unwrap();
+
+        let one_under = CompilerRequest::new(exact_profile(CompilerUsage {
+            answer_bytes: usage.answer_bytes - 1,
+            ..usage
+        }));
+        let error = prepare_allowance_rejection(&one_under, &withheld).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.try_publish(), Err(error));
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(
+            prepare_allowance_rejection(&cancelled, &withheld),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    #[test]
+    fn vm_compile_rejection_is_bounded_and_invalidates_on_display_panic() {
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        assert_eq!(
+            prepare_vm_compile_rejection(&measured, &"invalid bytecode").unwrap(),
+            "error: invalid bytecode"
+        );
+        let usage = measured.usage();
+        assert_eq!(usage.answer_bytes, 23);
+        measured.try_publish().unwrap();
+
+        let exact = CompilerRequest::new(exact_profile(usage));
+        assert_eq!(
+            prepare_vm_compile_rejection(&exact, &"invalid bytecode").unwrap(),
+            "error: invalid bytecode"
+        );
+        assert_eq!(exact.usage(), usage);
+        exact.try_publish().unwrap();
+
+        let one_under = CompilerRequest::new(exact_profile(CompilerUsage {
+            answer_bytes: usage.answer_bytes - 1,
+            ..usage
+        }));
+        let error = prepare_vm_compile_rejection(&one_under, &"invalid bytecode").unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.try_publish(), Err(error));
+
+        struct PanickingDisplay;
+        impl std::fmt::Display for PanickingDisplay {
+            fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                panic!("VM error display panicked")
+            }
+        }
+
+        let panicked = CompilerRequest::new(CompilerProfile::default());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = prepare_vm_compile_rejection(&panicked, &PanickingDisplay);
+        }));
+        assert!(result.is_err());
+        assert_eq!(panicked.try_publish(), Err(CompilerError::Invalidated));
+    }
+
+    #[test]
+    fn source_rendering_has_exact_storage_and_retirement_boundaries() {
+        let repl = Repl::new();
+        let items = ["fn helper() -> Int { 1 }".to_string()];
+        let statements = ["let n = helper()".to_string(), "print(\"{n}\")".to_string()];
+        let expected = "fn helper() -> Int { 1 }\n\nfn main() uses io {\n    let n = helper()\n    print(\"{n}\")\n}\n";
+
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let rendered = repl
+            .render_with_request(&items, &statements, "uses io", &measured)
+            .unwrap();
+        assert_eq!(rendered, expected);
+        let construction = measured.usage();
+        retire_owned_text(measured.control(), rendered).unwrap();
+        let complete = measured.usage();
+        assert_eq!(complete.work, construction.work + 1);
+        measured.try_publish().unwrap();
+
+        let exact = CompilerRequest::new(exact_profile(complete));
+        let actual = repl
+            .render_with_request(&items, &statements, "uses io", &exact)
+            .unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(exact.usage(), construction);
+        retire_owned_text(exact.control(), actual).unwrap();
+        assert_eq!(exact.usage(), complete);
+        exact.try_publish().unwrap();
+
+        let one_under = CompilerRequest::new(exact_profile(CompilerUsage {
+            work: complete.work - 1,
+            ..complete
+        }));
+        let rendered = repl
+            .render_with_request(&items, &statements, "uses io", &one_under)
+            .unwrap();
+        assert_eq!(one_under.usage(), construction);
+        let error = retire_owned_text(one_under.control(), rendered).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.try_publish(), Err(error));
+
+        let no_storage = CompilerRequest::new(exact_profile(CompilerUsage {
+            storage: construction.storage - 1,
+            ..complete
+        }));
+        let error = repl
+            .render_with_request(&items, &statements, "uses io", &no_storage)
+            .unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(no_storage.try_publish(), Err(error));
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(
+            repl.render_with_request(&items, &statements, "uses io", &cancelled),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    fn repl_with_x() -> Repl {
+        let mut repl = Repl::new();
+        assert!(matches!(repl.feed("let x = 1").unwrap(), Answer::Quiet));
+        repl
+    }
+
+    #[test]
+    fn duplicate_name_spelling_retires_at_an_exact_boundary() {
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let taken = measured.format_temporary_text(format_args!("x")).unwrap();
+        let construction = measured.usage();
+        let mut report = Rejection::new("duplicate-binding", String::new(), Some(taken));
+        report.retire_taken_with_request(&measured).unwrap();
+        let complete = measured.usage();
+        assert_eq!(complete.work, construction.work + 1);
+        measured.try_publish().unwrap();
+
+        let exact = CompilerRequest::new(exact_profile(complete));
+        let taken = exact.format_temporary_text(format_args!("x")).unwrap();
+        assert_eq!(exact.usage(), construction);
+        let mut report = Rejection::new("duplicate-binding", String::new(), Some(taken));
+        report.retire_taken_with_request(&exact).unwrap();
+        assert_eq!(exact.usage(), complete);
+        exact.try_publish().unwrap();
+
+        let one_under = CompilerRequest::new(exact_profile(CompilerUsage {
+            work: complete.work - 1,
+            ..complete
+        }));
+        let taken = one_under.format_temporary_text(format_args!("x")).unwrap();
+        assert_eq!(one_under.usage(), construction);
+        let mut report = Rejection::new("duplicate-binding", String::new(), Some(taken));
+        let error = report.retire_taken_with_request(&one_under).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.try_publish(), Err(error));
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        let taken = cancelled.format_temporary_text(format_args!("x")).unwrap();
+        let at_cancel = cancelled.usage();
+        let mut report = Rejection::new("duplicate-binding", String::new(), Some(taken));
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(
+            report.retire_taken_with_request(&cancelled),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(cancelled.usage(), at_cancel);
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    #[test]
+    fn duplicate_name_takeover_has_an_exact_and_rollback_boundary() {
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let mut measured_repl = repl_with_x();
+        assert!(matches!(
+            measured_repl
+                .feed_with_request("let x = 2", &measured, &RootDatabase::default())
+                .unwrap(),
+            Answer::Quiet
+        ));
+        let complete = measured.usage();
+        assert!(complete.answer_bytes > 0);
+
+        let exact = CompilerRequest::new(exact_profile(complete));
+        let mut exact_repl = repl_with_x();
+        assert!(matches!(
+            exact_repl
+                .feed_with_request("let x = 2", &exact, &RootDatabase::default())
+                .unwrap(),
+            Answer::Quiet
+        ));
+        assert_eq!(exact.usage(), complete);
+
+        let one_under = CompilerRequest::new(exact_profile(CompilerUsage {
+            work: complete.work - 1,
+            ..complete
+        }));
+        let mut refused_repl = repl_with_x();
+        let items = refused_repl.items.clone();
+        let statements = refused_repl.statements.clone();
+        let clause = refused_repl.clause.clone();
+        let values = refused_repl.values;
+        let error = refused_repl
+            .feed_with_request("let x = 2", &one_under, &RootDatabase::default())
+            .err()
+            .expect("one work unit below duplicate-name retirement");
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.usage().work, complete.work - 1);
+        assert_eq!(one_under.usage().answer_bytes, complete.answer_bytes);
+        assert_eq!(refused_repl.items, items);
+        assert_eq!(refused_repl.statements, statements);
+        assert_eq!(refused_repl.clause, clause);
+        assert_eq!(refused_repl.values, values);
+        assert_eq!(one_under.try_publish(), Err(error));
+    }
+
+    fn syntax_rejection_module() -> ModuleData {
+        project::analyze_source(
+            "repl",
+            "repl.wzi",
+            "fn main() {\n    let =\n    let =\n}\n".to_string(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn syntax_rejection_report_has_exact_and_one_under_boundaries() {
+        let module = syntax_rejection_module();
+        let expected_diagnostics = module.syntax_diagnostics();
+        assert!(expected_diagnostics.len() > 1);
+
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let expected = render_repl_syntax_diagnostics(&measured, &module)
+            .unwrap()
+            .expect("syntax rejection");
+        let complete = measured.usage();
+        assert_eq!(
+            expected
+                .1
+                .lines()
+                .filter(|line| line.starts_with("error["))
+                .count(),
+            expected_diagnostics.len()
+        );
+        assert_eq!(complete.answer_bytes, expected.1.len() as u64);
+        measured.try_publish().unwrap();
+
+        let exact = CompilerRequest::new(exact_profile(complete));
+        assert_eq!(
+            render_repl_syntax_diagnostics(&exact, &module).unwrap(),
+            Some(expected)
+        );
+        assert_eq!(exact.usage(), complete);
+        exact.try_publish().unwrap();
+
+        let one_under = CompilerRequest::new(exact_profile(CompilerUsage {
+            work: complete.work - 1,
+            ..complete
+        }));
+        let error = render_repl_syntax_diagnostics(&one_under, &module).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.usage().work, complete.work - 1);
+        assert_eq!(one_under.usage().answer_bytes, complete.answer_bytes);
+        assert_eq!(one_under.try_publish(), Err(error));
+    }
+
+    #[test]
+    fn diagnostic_report_invalidates_or_stops_after_source_preparation() {
+        let module = syntax_rejection_module();
+        let diagnostic =
+            Diagnostic::error("repl-test", crate::span::Span::new(0, 2), "test diagnostic");
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        let cancel = cancelled.cancel_handle();
+        let mut pending = Some(&diagnostic);
+        let diagnostics = std::iter::from_fn(|| {
+            let diagnostic = pending.take()?;
+            assert!(cancel.cancel());
+            Some(diagnostic)
+        });
+        assert_eq!(
+            render_repl_diagnostics(&cancelled, &module, diagnostics),
+            Err(CompilerError::Cancelled)
+        );
+        assert!(cancelled.usage().storage > 0);
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+
+        let panicked = CompilerRequest::new(CompilerProfile::default());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let diagnostics = std::iter::once_with(|| -> &'static Diagnostic {
+                panic!("diagnostic iterator panicked")
+            });
+            let _ = render_repl_diagnostics(&panicked, &module, diagnostics);
+        }));
+        assert!(result.is_err());
+        assert!(panicked.usage().storage > 0);
+        assert_eq!(panicked.try_publish(), Err(CompilerError::Invalidated));
+    }
+
+    #[test]
+    fn source_fallback_has_answer_and_retirement_boundaries() {
+        let mut repl = Repl::new();
+        repl.statements.push("let =".to_string());
+        let fallback = "fn main() {\n    let =\n}\n".to_string();
+        assert!(
+            project::analyze_source("repl", "repl.wzi", fallback.clone())
+                .unwrap()
+                .syntax_diagnostics()
+                .len()
+                > 1
+        );
+
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        assert_eq!(
+            repl.source_with_request(&measured, &RootDatabase::default())
+                .unwrap(),
+            fallback
+        );
+        let complete = measured.usage();
+        assert_eq!(complete.answer_bytes, fallback.len() as u64);
+        measured.try_publish().unwrap();
+
+        let exact = CompilerRequest::new(exact_profile(complete));
+        assert_eq!(
+            repl.source_with_request(&exact, &RootDatabase::default())
+                .unwrap(),
+            fallback
+        );
+        assert_eq!(exact.usage(), complete);
+        exact.try_publish().unwrap();
+
+        for limits in [
+            CompilerUsage {
+                work: complete.work - 1,
+                ..complete
+            },
+            CompilerUsage {
+                answer_bytes: complete.answer_bytes - 1,
+                ..complete
+            },
+        ] {
+            let one_under = CompilerRequest::new(exact_profile(limits));
+            let error = repl
+                .source_with_request(&one_under, &RootDatabase::default())
+                .unwrap_err();
+            assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+            assert!(one_under.usage().work <= limits.work);
+            assert!(one_under.usage().answer_bytes <= limits.answer_bytes);
+            assert_eq!(one_under.try_publish(), Err(error));
+        }
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        let db = RootDatabase::default();
+        let prepared = repl
+            .render_with_request(&repl.items, &repl.statements, &repl.clause, &cancelled)
+            .unwrap();
+        assert_eq!(prepared, fallback);
+        let formatted = crate::fmt::format_with_request(&cancelled, &db, &prepared);
+        assert!(matches!(
+            &formatted,
+            Err(crate::fmt::FormatError::Diagnostics(_))
+        ));
+        let at_cancel = cancelled.usage();
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(
+            prepare_repl_source_answer(&cancelled, prepared, formatted),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(cancelled.usage(), at_cancel);
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
 
     #[test]
     fn stopped_compilation_preserves_the_session_for_a_fresh_request() {

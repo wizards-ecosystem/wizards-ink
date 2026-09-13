@@ -1,4 +1,5 @@
 use super::*;
+use crate::check::transaction::retire::{Transferred, finish};
 
 impl Checker<'_> {
     pub(super) fn fresh(&mut self) -> CheckResult<Ty> {
@@ -15,11 +16,19 @@ impl Checker<'_> {
         self.u
             .unify_in(left, right, self.budget, &self.resources.unifier)
     }
+    pub(super) fn unify_compatible(&mut self, left: &Ty, right: &Ty) -> CheckResult<bool> {
+        self.u
+            .is_compatible_in(left, right, self.budget, &self.resources.unifier)
+    }
     pub(super) fn shallow(&self, ty: &Ty) -> CheckResult<Ty> {
         self.u.shallow_in(ty, self.budget)
     }
     pub(super) fn resolve(&self, ty: &Ty) -> CheckResult<Ty> {
         self.u.resolve_in(ty, self.budget)
+    }
+
+    pub(super) fn resolve_prepaid(&self, ty: &Ty) -> CheckResult<PrepaidTy> {
+        self.u.resolve_prepaid_in(ty, self.budget)
     }
     pub(super) fn known(&self, ty: &Ty) -> CheckResult<Ty> {
         self.u.known_in(ty, self.budget)
@@ -60,6 +69,9 @@ impl Checker<'_> {
     pub(super) fn tuple_type(&self, values: Vec<Ty>) -> CheckResult<Ty> {
         materialize::tuple_type(self.budget, values)
     }
+    pub(super) fn unit_type(&self) -> CheckResult<Ty> {
+        materialize::unit_type(self.budget)
+    }
     pub(super) fn option_of(&self, value: Ty) -> CheckResult<Ty> {
         materialize::option_of(self.budget, self.world.option, value)
     }
@@ -67,64 +79,185 @@ impl Checker<'_> {
         materialize::result_of(self.budget, self.world.result, ok, err)
     }
     pub(super) fn push_audit(&mut self, span: Span, ty: Ty) -> CheckResult<usize> {
-        self.audit
-            .push_in(self.budget, &mut self.resources.audit, (span, ty))
+        let prepared = match self
+            .audit
+            .prepare_push_in(self.budget, &mut self.resources.audit)
+        {
+            Ok(prepared) => prepared,
+            Err(error) => return finish(self.budget, ty, Err(error)),
+        };
+        let producer = match prepared.producer() {
+            Ok(producer) => producer,
+            Err(error) => return finish(self.budget, ty, Err(error)),
+        };
+        producer.publish(|| (span, ty))
     }
     pub(super) fn push_expr_ty(&mut self, expr: ExprId, ty: Ty) -> CheckResult<usize> {
-        self.expr_tys
-            .push_in(self.budget, &mut self.resources.expr_tys, (expr, ty))
+        let prepared = match self
+            .expr_tys
+            .prepare_push_in(self.budget, &mut self.resources.expr_tys)
+        {
+            Ok(prepared) => prepared,
+            Err(error) => return finish(self.budget, ty, Err(error)),
+        };
+        let producer = match prepared.producer() {
+            Ok(producer) => producer,
+            Err(error) => return finish(self.budget, ty, Err(error)),
+        };
+        producer.publish(|| (expr, ty))
     }
     pub(super) fn push_hole(&mut self, expr: ExprId, ty: Ty) -> CheckResult<()> {
-        self.holes_found
-            .push_in(self.budget, &mut self.resources.holes_found, (expr, ty))?;
+        let prepared = match self
+            .holes_found
+            .prepare_push_in(self.budget, &mut self.resources.holes_found)
+        {
+            Ok(prepared) => prepared,
+            Err(error) => return finish(self.budget, ty, Err(error)),
+        };
+        let producer = match prepared.producer() {
+            Ok(producer) => producer,
+            Err(error) => return finish(self.budget, ty, Err(error)),
+        };
+        producer.publish(|| (expr, ty))?;
         Ok(())
     }
     pub(super) fn push_pat_ty(&mut self, pat: PatId, ty: Ty) -> CheckResult<usize> {
-        self.pat_tys
-            .push_in(self.budget, &mut self.resources.pat_tys, (pat, ty))
+        let prepared = match self
+            .pat_tys
+            .prepare_push_in(self.budget, &mut self.resources.pat_tys)
+        {
+            Ok(prepared) => prepared,
+            Err(error) => return finish(self.budget, ty, Err(error)),
+        };
+        let producer = match prepared.producer() {
+            Ok(producer) => producer,
+            Err(error) => return finish(self.budget, ty, Err(error)),
+        };
+        producer.publish(|| (pat, ty))
     }
     pub(super) fn push_call_type_args(&mut self, expr: ExprId, args: Vec<Ty>) -> CheckResult<()> {
-        self.call_type_args.push_in(
-            self.budget,
-            &mut self.resources.call_type_args,
-            (expr, args),
-        )?;
+        let prepared = match self
+            .call_type_args
+            .prepare_push_in(self.budget, &mut self.resources.call_type_args)
+        {
+            Ok(prepared) => prepared,
+            Err(error) => return finish(self.budget, args, Err(error)),
+        };
+        let producer = match prepared.producer() {
+            Ok(producer) => producer,
+            Err(error) => return finish(self.budget, args, Err(error)),
+        };
+        producer.publish(|| (expr, args))?;
         Ok(())
     }
+    pub(super) fn push_discarded_obligation(&mut self, ty: Ty, span: Span) -> CheckResult<()> {
+        self.obligations
+            .push_discarded(ty, span, self.budget, &mut self.resources.obligations)
+    }
+    pub(super) fn push_interpolation_obligation(
+        &mut self,
+        ty: Ty,
+        span: Span,
+        format: Option<ast::FormatSpec>,
+    ) -> CheckResult<()> {
+        self.obligations.push_interpolation(
+            ty,
+            span,
+            format,
+            self.budget,
+            &mut self.resources.obligations,
+        )
+    }
+    pub(super) fn push_map_key_obligation(&mut self, ty: Ty, span: Span) -> CheckResult<()> {
+        self.obligations
+            .push_map_key(ty, span, self.budget, &mut self.resources.obligations)
+    }
+    pub(super) fn push_set_element_obligation(&mut self, ty: Ty, span: Span) -> CheckResult<()> {
+        self.obligations
+            .push_set_element(ty, span, self.budget, &mut self.resources.obligations)
+    }
+    pub(super) fn push_bound_obligation(
+        &mut self,
+        ty: Ty,
+        span: Span,
+        wanted: Trait,
+        why: &str,
+    ) -> CheckResult<()> {
+        self.obligations.push_bound(
+            ty,
+            span,
+            wanted,
+            why,
+            self.budget,
+            &mut self.resources.obligations,
+        )
+    }
+
+    #[cfg(test)]
     pub(super) fn push_obligation(
         &mut self,
         ty: Ty,
         span: Span,
         requirement: Requirement,
     ) -> CheckResult<()> {
-        self.obligations.push(
-            ty,
-            span,
-            requirement,
-            self.budget,
-            &mut self.resources.obligations,
-        )
+        match requirement {
+            Requirement::Discarded => self.push_discarded_obligation(ty, span),
+            Requirement::Interpolation(format) => {
+                self.push_interpolation_obligation(ty, span, format)
+            }
+            Requirement::MapKey => self.push_map_key_obligation(ty, span),
+            Requirement::SetElement => self.push_set_element_obligation(ty, span),
+            Requirement::Bound { wanted, why } => {
+                self.push_bound_obligation(ty, span, wanted, &why)
+            }
+        }
     }
-    pub(super) fn push_diagnostic(&mut self, diagnostic: Diagnostic) -> CheckResult<()> {
+    pub(super) fn push_diagnostic(
+        &mut self,
+        diagnostic: Transferred<Diagnostic>,
+    ) -> CheckResult<()> {
         resources::capacity(&self.table_storage.diagnostics, |capacity| {
-            self.tables.push_in(
-                |tables| &mut tables.diagnostics,
-                diagnostic,
-                self.budget,
-                &mut self.resources.tables,
-                capacity,
-            )
+            self.tables
+                .prepare_push_in(
+                    |tables| &mut tables.diagnostics,
+                    self.budget,
+                    &mut self.resources.tables,
+                    capacity,
+                )?
+                .publish_transferred(diagnostic)
         })
     }
-    pub(super) fn extend_diagnostics(&mut self, diagnostics: Vec<Diagnostic>) -> CheckResult<()> {
+    pub(super) fn push_diagnostic_with(
+        &mut self,
+        make: impl FnOnce() -> CheckResult<Transferred<Diagnostic>>,
+    ) -> CheckResult<()> {
         resources::capacity(&self.table_storage.diagnostics, |capacity| {
-            self.tables.extend_in(
-                |tables| &mut tables.diagnostics,
-                diagnostics,
-                self.budget,
-                &mut self.resources.tables,
-                capacity,
-            )
+            self.tables
+                .prepare_push_in(
+                    |tables| &mut tables.diagnostics,
+                    self.budget,
+                    &mut self.resources.tables,
+                    capacity,
+                )?
+                .try_publish_transferred(make)?;
+            Ok(())
+        })
+    }
+    pub(super) fn extend_diagnostics(
+        &mut self,
+        diagnostics: Transferred<Vec<Diagnostic>>,
+    ) -> CheckResult<()> {
+        let count = diagnostics.as_ref().len();
+        resources::capacity(&self.table_storage.diagnostics, |capacity| {
+            self.tables
+                .prepare_extend_in(
+                    |tables| &mut tables.diagnostics,
+                    count,
+                    self.budget,
+                    &mut self.resources.tables,
+                    capacity,
+                )?
+                .publish_transferred(diagnostics)
         })
     }
     pub(super) fn set_loop_depth(&mut self, depth: u32) -> CheckResult<()> {

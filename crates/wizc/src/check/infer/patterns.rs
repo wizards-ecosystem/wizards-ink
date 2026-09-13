@@ -1,5 +1,5 @@
 use super::*;
-use crate::check::types::display_in;
+use crate::check::transaction::retire;
 use crate::compiler_control::materialize::{
     append_text, copy_text, format_text, reserve_set, reserve_vec, text_eq,
 };
@@ -256,7 +256,11 @@ impl<'c, 'a> Patterns<'c, 'a> {
                             && !character(self.checker.budget, &segments[0].text, 0)?
                                 .is_some_and(|c| c.is_ascii_uppercase()) =>
                         {
-                            self.bind_name(pat, &segments[0].text, &Ty::Error, shared, span)?;
+                            let budget = self.checker.budget;
+                            let error = materialize::error_type(budget)?;
+                            let result =
+                                self.bind_name(pat, &segments[0].text, &error, shared, span);
+                            retire::finish(budget, error, result)?;
                         }
                         None => {}
                     }
@@ -339,75 +343,92 @@ impl<'c, 'a> Patterns<'c, 'a> {
             | ast::PatKind::LitBool(_)
             | ast::PatKind::LitStr(_)
             | ast::PatKind::Range { .. } => {
-                self.refutable_binder(span)?;
-                self.checker.budget.nodes(1)?;
-                let (found, what) = match &self.checker.ast.pat(pat).kind {
-                    ast::PatKind::LitInt(_) => (Ty::Int, "this pattern"),
-                    ast::PatKind::LitBool(_) => (Ty::Bool, "this pattern"),
-                    ast::PatKind::LitStr(_) => (Ty::Str, "this pattern"),
-                    ast::PatKind::Range { .. } => (Ty::Int, "a range pattern"),
-                    _ => unreachable!("literal pattern"),
-                };
-                self.checker.unify_at(&found, &expected, span, what)?;
+                let budget = self.checker.budget;
+                let result = (|| {
+                    self.refutable_binder(span)?;
+                    let (found, what) = match &self.checker.ast.pat(pat).kind {
+                        ast::PatKind::LitInt(_) => (materialize::int_type(budget)?, "this pattern"),
+                        ast::PatKind::LitBool(_) => {
+                            (materialize::bool_type(budget)?, "this pattern")
+                        }
+                        ast::PatKind::LitStr(_) => (materialize::str_type(budget)?, "this pattern"),
+                        ast::PatKind::Range { .. } => {
+                            (materialize::int_type(budget)?, "a range pattern")
+                        }
+                        _ => unreachable!("literal pattern"),
+                    };
+                    let result = self.checker.unify_at(&found, &expected, span, what);
+                    retire::finish(budget, found, result)
+                })();
+                return retire::finish(budget, expected, result);
             }
             ast::PatKind::Tuple(elems) => {
-                let shown = display_in(
-                    &self.checker.resolve(&expected)?,
-                    self.checker.world,
-                    self.checker.budget,
-                )?;
-                let types = match &mut self.checker.shallow(&expected)? {
-                    Ty::Tuple(parts) if parts.len() != elems.len() => {
-                        self.checker.budget.work(1)?;
-                        self.checker.error(
-                            "pattern-arity",
-                            span,
-                            format_text(
-                                self.checker.budget,
-                                format_args!(
-                                    "this pattern takes {} apart, but `{shown}` has {}",
-                                    plural_in(self.checker.budget, elems.len(), "piece")?,
-                                    parts.len()
-                                ),
-                            )?,
-                        )?;
-                        for (pat, ty) in elems.into_iter().zip(std::mem::take(parts)).rev() {
+                let budget = self.checker.budget;
+                let result = (|| {
+                    let shown = display_prepaid_in(
+                        &self.checker.resolve(&expected)?,
+                        self.checker.world,
+                        budget,
+                    )?;
+                    shown.retire_in(budget, |shown| {
+                        let types = match &mut self.checker.shallow(&expected)? {
+                            Ty::Tuple(parts) if parts.len() != elems.len() => {
+                                budget.work(1)?;
+                                self.checker.error(
+                                    "pattern-arity",
+                                    span,
+                                    format_text(
+                                        budget,
+                                        format_args!(
+                                            "this pattern takes {} apart, but `{shown}` has {}",
+                                            plural_in(budget, elems.len(), "piece")?,
+                                            parts.len()
+                                        ),
+                                    )?,
+                                )?;
+                                for (pat, ty) in
+                                    elems.into_iter().zip(std::mem::take(parts)).rev()
+                                {
+                                    self.pattern(pat, ty, shared.clone())?;
+                                }
+                                return Ok(());
+                            }
+                            Ty::Var(_) | Ty::Error | Ty::Tuple(_) | Ty::Never => {
+                                let types = self.checker.fresh_many(elems.len())?;
+                                let copied = materialize::copy_tys(budget, &types)?;
+                                let found = materialize::tuple_type(budget, copied)?;
+                                let result = self.checker.unify_at(
+                                    &found,
+                                    &expected,
+                                    span,
+                                    "this tuple pattern",
+                                );
+                                retire::finish(budget, found, result)?;
+                                types
+                            }
+                            _ => {
+                                self.checker.error(
+                                    "pattern-type",
+                                    span,
+                                    format_text(
+                                        budget,
+                                        format_args!(
+                                            "`{shown}` is not a tuple, so it cannot be taken apart here"
+                                        ),
+                                    )?,
+                                )?;
+                                materialize::sequence(budget, &elems, |_| {
+                                    materialize::error_type(budget)
+                                })?
+                            }
+                        };
+                        for (pat, ty) in elems.into_iter().zip(types).rev() {
                             self.pattern(pat, ty, shared.clone())?;
                         }
-                        return Ok(());
-                    }
-                    Ty::Var(_) | Ty::Error | Ty::Tuple(_) | Ty::Never => {
-                        let types = self.checker.fresh_many(elems.len())?;
-                        self.checker.budget.nodes(1)?;
-                        let copied = materialize::copy_tys(self.checker.budget, &types)?;
-                        self.checker.unify_at(
-                            &Ty::Tuple(copied),
-                            &expected,
-                            span,
-                            "this tuple pattern",
-                        )?;
-                        types
-                    }
-                    _ => {
-                        self.checker.error(
-                            "pattern-type",
-                            span,
-                            format_text(
-                                self.checker.budget,
-                                format_args!(
-                                    "`{shown}` is not a tuple, so it cannot be taken apart here"
-                                ),
-                            )?,
-                        )?;
-                        materialize::sequence(self.checker.budget, &elems, |_| {
-                            self.checker.budget.nodes(1)?;
-                            Ok(Ty::Error)
-                        })?
-                    }
-                };
-                for (pat, ty) in elems.into_iter().zip(types).rev() {
-                    self.pattern(pat, ty, shared.clone())?;
-                }
+                        Ok(())
+                    })
+                })();
+                return retire::finish(budget, expected, result);
             }
             ast::PatKind::Or(alts) => {
                 self.refutable_binder(span)?;

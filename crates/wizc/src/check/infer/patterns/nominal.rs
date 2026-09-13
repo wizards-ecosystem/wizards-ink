@@ -255,17 +255,19 @@ impl Patterns<'_, '_> {
             )?,
             (_, None, true) => {
                 let shown = self.checker.show(&scrut)?;
-                self.checker.error(
-                    "pattern-type",
-                    span,
-                    format_text(
-                        self.checker.budget,
-                        format_args!(
-                            "`{}` is a variant pattern, but the value is {shown}",
-                            name.text
-                        ),
-                    )?,
-                )?;
+                shown.retire_in(self.checker.budget, |shown| {
+                    self.checker.error(
+                        "pattern-type",
+                        span,
+                        format_text(
+                            self.checker.budget,
+                            format_args!(
+                                "`{}` is a variant pattern, but the value is {shown}",
+                                name.text
+                            ),
+                        )?,
+                    )
+                })?;
             }
             // With args: the scrutinee struct destructured.
             (Ty::Struct(id, targs), Some(pat_args), _) => {
@@ -291,14 +293,16 @@ impl Patterns<'_, '_> {
             // ([ADR-0029](../../../../../../docs/decisions/0029-marked-core.md)).
             (other, Some(_), _) => {
                 let shown = self.checker.show(other)?;
-                self.checker.error(
-                    "pattern-type",
-                    span,
-                    format_text(
-                        self.checker.budget,
-                        format_args!("this pattern destructures, but the value is {shown}"),
-                    )?,
-                )?;
+                shown.retire_in(self.checker.budget, |shown| {
+                    self.checker.error(
+                        "pattern-type",
+                        span,
+                        format_text(
+                            self.checker.budget,
+                            format_args!("this pattern destructures, but the value is {shown}"),
+                        )?,
+                    )
+                })?;
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             }
         }
@@ -406,8 +410,8 @@ impl Patterns<'_, '_> {
                 )?,
             )?;
             for arg in pat_args.args.iter().rev() {
-                self.checker.budget.nodes(1)?;
-                self.pattern(arg.pat, Ty::Error, shared.clone())?;
+                let error = materialize::error_type(self.checker.budget)?;
+                self.pattern(arg.pat, error, shared.clone())?;
             }
             return Ok(());
         }
@@ -451,8 +455,8 @@ impl Patterns<'_, '_> {
             )?;
         }
         for arg in pat_args.args.iter().skip(payload.len()).rev() {
-            self.checker.budget.nodes(1)?;
-            self.pattern(arg.pat, Ty::Error, shared.clone())?;
+            let error = materialize::error_type(self.checker.budget)?;
+            self.pattern(arg.pat, error, shared.clone())?;
         }
         for (arg, ty) in pat_args.args.iter().zip(&payload).rev() {
             self.pattern(arg.pat, self.checker.copy_ty(ty)?, shared.clone())?;
@@ -483,22 +487,24 @@ impl Patterns<'_, '_> {
             other => {
                 let wanted =
                     copy_text(self.checker.budget, &self.checker.world.enum_info(enm).name)?;
-                let shown = display_in(
+                let shown = display_prepaid_in(
                     &self.checker.resolve(&other)?,
                     self.checker.world,
                     self.checker.budget,
                 )?;
-                self.checker.error(
-                    "pattern-type",
-                    variant.span,
-                    format_text(
-                        self.checker.budget,
-                        format_args!(
-                            "`{wanted}.{}` matches `{wanted}`, but the value is {shown}",
-                            variant.text
-                        ),
-                    )?,
-                )?;
+                shown.retire_in(self.checker.budget, |shown| {
+                    self.checker.error(
+                        "pattern-type",
+                        variant.span,
+                        format_text(
+                            self.checker.budget,
+                            format_args!(
+                                "`{wanted}.{}` matches `{wanted}`, but the value is {shown}",
+                                variant.text
+                            ),
+                        )?,
+                    )
+                })?;
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             }
         }
@@ -536,21 +542,23 @@ impl Patterns<'_, '_> {
                     self.checker.budget,
                     &self.checker.world.struct_info(structure).name,
                 )?;
-                let shown = display_in(
+                let shown = display_prepaid_in(
                     &self.checker.resolve(&other)?,
                     self.checker.world,
                     self.checker.budget,
                 )?;
-                self.checker.error(
-                    "pattern-type",
-                    span,
-                    format_text(
-                        self.checker.budget,
-                        format_args!(
-                            "`{wanted}(...)` matches `{wanted}`, but the value is {shown}"
-                        ),
-                    )?,
-                )?;
+                shown.retire_in(self.checker.budget, |shown| {
+                    self.checker.error(
+                        "pattern-type",
+                        span,
+                        format_text(
+                            self.checker.budget,
+                            format_args!(
+                                "`{wanted}(...)` matches `{wanted}`, but the value is {shown}"
+                            ),
+                        )?,
+                    )
+                })?;
                 self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
             }
         }

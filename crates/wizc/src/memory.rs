@@ -51,8 +51,44 @@ pub struct FnMemory {
     pub decisions: Vec<Decision>,
 }
 
+#[derive(Debug)]
+pub enum ExplainError {
+    Compiler(crate::compiler_control::CompilerError),
+    Execution(crate::interp::ExecutionError),
+}
+
+impl std::fmt::Display for ExplainError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Compiler(error) => error.fmt(formatter),
+            Self::Execution(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for ExplainError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Compiler(error) => Some(error),
+            Self::Execution(error) => Some(error),
+        }
+    }
+}
+
+impl From<crate::compiler_control::CompilerError> for ExplainError {
+    fn from(error: crate::compiler_control::CompilerError) -> Self {
+        Self::Compiler(error)
+    }
+}
+
+impl From<crate::interp::ExecutionError> for ExplainError {
+    fn from(error: crate::interp::ExecutionError) -> Self {
+        Self::Execution(error)
+    }
+}
+
 /// Reads the engine's decisions back out of the compiled program.
-pub fn explain(session: &Session) -> Result<Vec<FnMemory>, crate::interp::ExecutionError> {
+pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
     let units: Vec<ModuleUnit> = session.modules.iter().map(|m| m.unit()).collect();
     let program = crate::vm::compile(&session.checked, &units)?;
 
@@ -66,17 +102,18 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, crate::interp::Execut
             continue;
         };
         let mut decisions = Vec::new();
-        let mut add = |kind, path: u32, span, callee| {
+        let mut add = |kind, path: u32, span, callee| -> Result<(), ExplainError> {
             decisions.push(Decision {
                 kind,
-                place: session.text_of(index, span),
+                place: session.text_of(index, span)?,
                 hops: program.paths[path as usize]
                     .iter()
                     .filter(|proj| !matches!(proj, Proj::Slice(..)))
                     .count(),
                 callee,
-                at: session.location_of(index, span),
+                at: session.location_of(index, span)?,
             });
+            Ok(())
         };
         for (op, span) in body.code.iter().zip(&body.spans) {
             match op {
@@ -87,13 +124,13 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, crate::interp::Execut
                         _ => None,
                     };
                     for writeback in &program.writebacks[*writebacks as usize] {
-                        add("threaded", writeback.path, writeback.span, callee.clone());
+                        add("threaded", writeback.path, writeback.span, callee.clone())?;
                     }
                 }
-                Op::TakePlace(_, _, path) => add("threaded", *path, *span, None),
+                Op::TakePlace(_, _, path) => add("threaded", *path, *span, None)?,
                 Op::WritePath(_, path, _)
                 | Op::TakeWritePath(_, path, _)
-                | Op::TupleWrite(_, path, _, _) => add("written", *path, *span, None),
+                | Op::TupleWrite(_, path, _, _) => add("written", *path, *span, None)?,
                 _ => {}
             }
         }
@@ -102,7 +139,7 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, crate::interp::Execut
         }
         out.push(FnMemory {
             function: body.name.clone(),
-            at: session.location_of(index, body.span),
+            at: session.location_of(index, body.span)?,
             decisions,
         });
     }

@@ -10,5 +10,8 @@ readme = "README.md"
 keywords = ["wizzy", "runtime", "bytecode"]
 categories = ["command-line-utilities"]
 
+[lints]
+workspace = true
+
 [dependencies]
 wizrt.workspace = true

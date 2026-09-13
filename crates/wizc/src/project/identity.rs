@@ -1,7 +1,9 @@
 use std::convert::Infallible;
+use std::path::Path;
+use std::sync::Arc;
 
-use crate::compiler_control::materialize::{Budget, append_text};
-use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::compiler_control::materialize::{Budget, append_owned_text, retire_owned_text, text_eq};
+use crate::compiler_control::{CompilerControl, CompilerError, CompilerRequest};
 
 /// A stable identity key for a file name supplied by a frontend.
 pub fn file_key(file: &str) -> String {
@@ -13,6 +15,85 @@ pub fn file_key_with_request(
     file: &str,
 ) -> Result<String, CompilerError> {
     file_key_with_budget(request.control(), file)
+}
+
+pub(crate) fn file_key_arc_with_request(
+    request: &CompilerRequest,
+    file: &str,
+) -> Result<Arc<str>, CompilerError> {
+    let key = file_key_with_request(request, file)?;
+    let shared = request.copy_shared_text(&key)?;
+    retire_owned_text(request.control(), key)?;
+    Ok(shared)
+}
+
+pub(crate) fn path_text_with_request(
+    request: &CompilerRequest,
+    path: &Path,
+) -> Result<String, CompilerError> {
+    path_text_with_control(request.control(), path)
+}
+
+pub(crate) fn path_text_with_control(
+    control: &CompilerControl,
+    path: &Path,
+) -> Result<String, CompilerError> {
+    path_text_platform(control, path)
+}
+
+#[cfg(unix)]
+fn path_text_platform(control: &CompilerControl, path: &Path) -> Result<String, CompilerError> {
+    use std::os::unix::ffi::OsStrExt;
+
+    path_text_from_bytes(control, path.as_os_str().as_bytes())
+}
+
+#[cfg(all(not(unix), not(windows)))]
+fn path_text_platform(control: &CompilerControl, path: &Path) -> Result<String, CompilerError> {
+    path_text_from_bytes(control, path.as_os_str().as_encoded_bytes())
+}
+
+#[cfg(not(windows))]
+fn path_text_from_bytes(control: &CompilerControl, bytes: &[u8]) -> Result<String, CompilerError> {
+    super::scan_bytes(control, bytes.len())?;
+    let mut output = String::new();
+    let mut capacity = 0;
+    for chunk in bytes.utf8_chunks() {
+        if !chunk.valid().is_empty() {
+            append_owned_text(control, &mut output, &mut capacity, chunk.valid())?;
+        }
+        if !chunk.invalid().is_empty() {
+            append_owned_text(control, &mut output, &mut capacity, "\u{fffd}")?;
+        }
+    }
+    control.poll()?;
+    Ok(output)
+}
+
+#[cfg(windows)]
+fn path_text_platform(control: &CompilerControl, path: &Path) -> Result<String, CompilerError> {
+    use std::os::windows::ffi::OsStrExt;
+
+    super::scan_bytes(control, path.as_os_str().len())?;
+    let mut output = String::new();
+    let mut capacity = 0;
+    if let Some(text) = path.to_str() {
+        append_owned_text(control, &mut output, &mut capacity, text)?;
+        control.poll()?;
+        return Ok(output);
+    }
+    for decoded in char::decode_utf16(path.as_os_str().encode_wide()) {
+        let character = decoded.unwrap_or(char::REPLACEMENT_CHARACTER);
+        let mut encoded = [0; 4];
+        append_owned_text(
+            control,
+            &mut output,
+            &mut capacity,
+            character.encode_utf8(&mut encoded),
+        )?;
+    }
+    control.poll()?;
+    Ok(output)
 }
 
 pub(super) fn file_key_for(file: &str, windows: bool) -> String {
@@ -45,7 +126,7 @@ fn file_key_for_with_budget(
         file,
         windows,
         |work| meter.work(work),
-        |output, capacity, text| append_text(meter, output, capacity, text),
+        |output, capacity, text| append_owned_text(meter, output, capacity, text),
     )?;
     meter.poll()?;
     Ok(key)
@@ -55,10 +136,41 @@ pub fn same_file(left: &str, right: &str) -> bool {
     file_key(left) == file_key(right)
 }
 
+pub fn same_file_with_request(
+    request: &CompilerRequest,
+    left: &str,
+    right: &str,
+) -> Result<bool, CompilerError> {
+    let meter = request.control();
+    let left = file_key_with_budget(meter, left)?;
+    let right = file_key_with_budget(meter, right)?;
+    let same = text_eq(meter, &left, &right)?;
+    retire_owned_text(meter, left)?;
+    retire_owned_text(meter, right)?;
+    Ok(same)
+}
+
 /// Non-file document URIs are document identities, not filesystem paths.
 pub fn is_virtual_uri(text: &str) -> bool {
     let result: Result<_, Infallible> = virtual_uri(text, &mut |_| Ok(()));
     result.unwrap_or_else(|never| match never {})
+}
+
+pub fn is_virtual_uri_with_request(
+    request: &CompilerRequest,
+    text: &str,
+) -> Result<bool, CompilerError> {
+    is_virtual_uri_with_budget(request.control(), text)
+}
+
+pub(crate) fn is_virtual_uri_with_budget(
+    meter: &dyn Budget,
+    text: &str,
+) -> Result<bool, CompilerError> {
+    meter.poll()?;
+    let result = virtual_uri(text, &mut |work| meter.work(work))?;
+    meter.poll()?;
+    Ok(result)
 }
 
 fn virtual_uri<E>(text: &str, work: &mut impl FnMut(u64) -> Result<(), E>) -> Result<bool, E> {

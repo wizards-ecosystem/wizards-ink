@@ -42,13 +42,17 @@ fn a_module_named_prelude_is_an_ordinary_module() {
             ),
         ),
     ]);
-    let found = session.diagnostics();
+    let found = session.diagnostics().unwrap();
     assert!(found.is_empty(), "{found:?}");
     // Its file is a file like any other: listed, and open to every query.
     assert!(
-        session.files().iter().any(|f| f.ends_with("prelude.wzi")),
+        session
+            .files()
+            .unwrap()
+            .iter()
+            .any(|f| f.ends_with("prelude.wzi")),
         "{:?}",
-        session.files()
+        session.files().unwrap()
     );
     assert!(session.format("prelude.wzi").unwrap().is_some());
 }
@@ -79,6 +83,7 @@ fn nothing_a_module_named_prelude_defines_is_published() {
     ]);
     let codes: Vec<&str> = session
         .diagnostics()
+        .unwrap()
         .iter()
         .map(|entry| entry.diagnostic.code)
         .collect();
@@ -93,11 +98,17 @@ fn the_compilers_prelude_is_not_a_file_anyone_can_ask_about() {
             "fixtures/embedded/programs/prelude/the_compilers_prelude_is_not_a_file_anyone_can_ask_about-01.wzi"
         ),
     )]);
-    assert!(!session.files().iter().any(|f| f.contains("prelude")));
+    assert!(
+        !session
+            .files()
+            .unwrap()
+            .iter()
+            .any(|f| f.contains("prelude"))
+    );
     assert!(session.format("<prelude>").unwrap().is_none());
     assert!(session.expected_type("<prelude>", 0).unwrap().is_none());
     assert!(session.fits("<prelude>", 0).unwrap().is_none());
-    assert!(session.diagnostics().is_empty());
+    assert!(session.diagnostics().unwrap().is_empty());
 }
 
 #[test]
@@ -109,8 +120,8 @@ fn a_definition_in_the_prelude_is_not_a_place_to_jump_to() {
     );
     let session = program(&[("main", source)]);
     let at = source.find("xs.map").expect("map") as u32 + 3;
-    assert!(session.definition("main.wzi", at).is_none());
-    let hover = session.hover("main.wzi", at).expect("a hover");
+    assert!(session.definition("main.wzi", at).unwrap().is_none());
+    let hover = session.hover("main.wzi", at).unwrap().expect("a hover");
     assert_eq!(hover.what, "fn map");
     assert!(hover.span.is_none(), "{:?}", hover.span.map(|s| s.file));
 }
@@ -128,17 +139,18 @@ fn a_first_argument_that_fits_nothing_says_so() {
     )]);
     let codes: Vec<&str> = session
         .diagnostics()
+        .unwrap()
         .iter()
         .map(|entry| entry.diagnostic.code)
         .collect();
     assert_eq!(codes, vec!["no-overload"], "{codes:?}");
     assert!(
-        !session.diagnostics()[0]
+        !session.diagnostics().unwrap()[0]
             .diagnostic
             .message
             .contains("{error}"),
         "{}",
-        session.diagnostics()[0].diagnostic.message
+        session.diagnostics().unwrap()[0].diagnostic.message
     );
 }
 
@@ -154,6 +166,7 @@ fn a_name_with_no_builtins_left_is_not_an_overload_set() {
     )]);
     let codes: Vec<&str> = session
         .diagnostics()
+        .unwrap()
         .iter()
         .map(|entry| entry.diagnostic.code)
         .collect();
@@ -188,7 +201,9 @@ fn ordering_keys_are_visible_to_tools() {
         "fixtures/embedded/programs/prelude/the_compilers_prelude_is_not_a_file_anyone_can_ask_about-01.wzi"
     );
     let session = program(&[("main", source)]);
-    let symbols = session.symbols("main.wzi", source.find("print").expect("body") as u32);
+    let symbols = session
+        .symbols("main.wzi", source.find("print").expect("body") as u32)
+        .unwrap();
     assert!(
         symbols.iter().any(|symbol| {
             symbol.name == "Desc"

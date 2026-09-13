@@ -81,16 +81,18 @@ fn leaves_inference_complete(code: &str) -> bool {
 }
 
 /// What stops this program's manifest from being sound, if anything.
-pub fn unsoundness(session: &Session) -> Option<String> {
-    let blocking: Vec<&'static str> = session
-        .diagnostics()
+pub fn unsoundness(
+    session: &Session,
+) -> Result<Option<String>, crate::compiler_control::CompilerError> {
+    let diagnostics = session.diagnostics()?;
+    let blocking: Vec<&'static str> = diagnostics
         .iter()
         .filter(|entry| entry.diagnostic.severity == crate::diagnostics::Severity::Error)
         .map(|entry| entry.diagnostic.code)
         .filter(|code| !leaves_inference_complete(code))
         .collect();
     if let Some(first) = blocking.first() {
-        return Some(format!(
+        return Ok(Some(format!(
             "this program does not check ({}{}), so a call the compiler could not resolve may reach an effect that is not listed here",
             first,
             if blocking.len() > 1 {
@@ -98,9 +100,9 @@ pub fn unsoundness(session: &Session) -> Option<String> {
             } else {
                 String::new()
             }
-        ));
+        )));
     }
-    incomplete_summary(session)
+    Ok(incomplete_summary(session))
 }
 
 /// A hole is a warning, not an error, yet it leaves every summary downstream of
@@ -132,8 +134,8 @@ fn incomplete_summary(session: &Session) -> Option<String> {
 /// Only **ground** effects count. A `retry(f)` middleware forwards whatever its
 /// caller passes and absorbs nothing, so it contributes nothing, which is why
 /// the categories are sound rather than best-effort.
-pub fn manifest(session: &Session) -> Manifest {
-    let unsound = unsoundness(session);
+pub fn manifest(session: &Session) -> Result<Manifest, crate::compiler_control::CompilerError> {
+    let unsound = unsoundness(session)?;
     let world = &session.checked.world;
     let entry = world.module(session.checked.entry);
 
@@ -180,13 +182,13 @@ pub fn manifest(session: &Session) -> Manifest {
         .chain(&package)
         .chain(&tests)
         .any(|requirement| requirement.full_authority);
-    Manifest {
+    Ok(Manifest {
         program,
         package,
         tests,
         full_authority,
         unsound,
-    }
+    })
 }
 
 fn ground(session: &Session, id: FnId) -> EffectSet {

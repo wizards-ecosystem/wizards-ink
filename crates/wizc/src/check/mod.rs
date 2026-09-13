@@ -11,6 +11,10 @@ pub mod inhabited;
 pub mod linear;
 mod module_names;
 mod naming;
+mod output;
+pub(crate) use output::{
+    FilenameDiagnostics, ModuleReferences, PreparedChecked, PreparedTemporaryChecked, ReadyChecked,
+};
 mod standalone;
 pub mod traits;
 mod transaction;
@@ -21,10 +25,10 @@ pub mod world;
 mod binding_tests;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use crate::ast;
-use crate::compiler_control::materialize::{Budget, copy_text, reserve_vec};
+use crate::compiler_control::materialize::{Budget, reserve_vec};
 use crate::compiler_control::{CompilerError, CompilerProfile};
 use crate::diagnostics::{Diagnostic, Severity};
 use const_graph::ConstGraph;
@@ -64,7 +68,7 @@ pub(crate) struct ExecutionModule {
     pub path: String,
     pub source: String,
     pub ast: AstIdentity,
-    pub assembly: Arc<crate::project::AnalysisIdentity>,
+    pub assembly: Weak<crate::project::AnalysisIdentity>,
     pub is_prelude: bool,
     pub has_syntax_errors: bool,
 }
@@ -113,47 +117,6 @@ impl Checked {
         self.module_tables
             .iter()
             .any(|t| t.diagnostics.iter().any(|d| d.severity == Severity::Error))
-    }
-
-    pub(crate) fn bind_execution_modules(
-        &mut self,
-        budget: &dyn Budget,
-        modules: &[crate::project::ModuleData],
-    ) -> Result<(), CompilerError> {
-        budget.work(1)?;
-        if modules.len() != self.module_tables.len() {
-            return Ok(());
-        }
-        let mut bound = Vec::new();
-        reserve_vec(budget, &mut bound, &mut 0, modules.len())?;
-        for module in modules {
-            budget.work(1)?;
-            budget.nodes(1)?;
-            budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
-            let name = copy_text(budget, &module.name)?;
-            let path = copy_text(budget, &module.path)?;
-            let source = copy_text(budget, &module.source)?;
-            let mut has_syntax_errors = false;
-            for diagnostic in module.syntax_diagnostics_with_budget(budget)? {
-                budget.work(1)?;
-                if diagnostic.severity == Severity::Error {
-                    has_syntax_errors = true;
-                    break;
-                }
-            }
-            bound.push(ExecutionModule {
-                name,
-                path,
-                source,
-                ast: AstIdentity(std::ptr::from_ref(&module.lowered.module) as usize),
-                assembly: Arc::clone(module.execution_identity()),
-                is_prelude: module.is_prelude(),
-                has_syntax_errors,
-            });
-        }
-        budget.poll()?;
-        self.execution_modules = Some(bound);
-        Ok(())
     }
 
     pub(crate) fn execution_modules(&self) -> Option<&[ExecutionModule]> {
@@ -324,6 +287,8 @@ pub(crate) fn index_projection_in(
     let Some((ty, through_map)) = index_projection_target(base, kind) else {
         return Ok(None);
     };
+    let retirement = ty.retirement_work_in(budget)?;
+    budget.work(retirement)?;
     budget.nodes(1)?;
     Ok(Some((ty.copy_in(budget)?, through_map)))
 }
@@ -394,23 +359,15 @@ pub(crate) fn check_program_with_prelude(
     modules: &[(String, &ast::Module)],
     entry: usize,
     prelude: &ast::Module,
-) -> Result<Checked, CompilerError> {
-    let mut all = Vec::new();
-    let required = modules
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, &mut all, &mut 0, required)?;
+) -> Result<PreparedChecked, CompilerError> {
+    let mut all = ModuleReferences::new(budget)?;
     for (name, module) in modules {
-        budget.work(1)?;
-        budget.nodes(1)?;
-        all.push((copy_text(budget, name)?, *module));
+        all.push(budget, name, module)?;
     }
-    let prelude_index = all.len();
-    budget.work(1)?;
-    budget.nodes(1)?;
-    all.push((copy_text(budget, crate::project::PRELUDE)?, prelude));
-    check_all(budget, &all, entry, prelude_index)
+    let prelude_index = all.as_slice().len();
+    all.push(budget, crate::project::PRELUDE, prelude)?;
+    let result = check_all(budget, all.as_slice(), entry, prelude_index);
+    all.finish_checked(budget, result)
 }
 
 pub(crate) fn check_loaded_program(
@@ -418,7 +375,7 @@ pub(crate) fn check_loaded_program(
     modules: &[(String, &ast::Module)],
     entry: usize,
     prelude_index: usize,
-) -> Result<Checked, CompilerError> {
+) -> Result<PreparedChecked, CompilerError> {
     check_all(budget, modules, entry, prelude_index)
 }
 
@@ -427,69 +384,123 @@ fn check_all(
     modules: &[(String, &ast::Module)],
     entry: usize,
     prelude_index: usize,
-) -> Result<Checked, CompilerError> {
+) -> Result<PreparedChecked, CompilerError> {
     budget.work(1)?;
     if prelude_index >= modules.len() {
         return Err(budget.stop_error(CompilerError::Invalidated));
     }
+    let checked_producer = output::prepare_checked(budget)?;
     let mut world = World::new_in(budget)?;
-    let mut module_diags = Vec::new();
-    reserve_vec(budget, &mut module_diags, &mut 0, modules.len())?;
-    let mut table_storage = Vec::new();
-    reserve_vec(budget, &mut table_storage, &mut 0, modules.len())?;
-    let mut ids = Vec::new();
-    reserve_vec(budget, &mut ids, &mut 0, modules.len())?;
+    let mut tables = transaction::TransferredVec::new(budget)?;
+    let mut table_storage = transaction::TransferredVec::new(budget)?;
+    let mut ids = transaction::TransferredVec::new(budget)?;
 
     for (name, module) in modules {
         budget.work(1)?;
-        budget.nodes(2)?;
-        let (mut diags, capacity) = naming::check_module(budget, module)?;
-        let storage = infer::TableStorage::with_diagnostics(capacity);
-        ids.push(world.register_module_in(budget, name, module, &mut diags, &storage)?);
-        module_diags.push(diags);
-        table_storage.push(storage);
+        let staged_diags = naming::check_module(budget, module)?;
+        let mut table = output::module_table(budget)?;
+        let storage = output::table_storage(budget)?;
+        let id_producer = output::prepare_module_id(budget)?;
+        let id = world.register_module_after_naming_in(
+            budget,
+            name,
+            module,
+            &mut table.as_mut().diagnostics,
+            storage.as_ref(),
+            staged_diags,
+        )?;
+        let id = output::module_id(id_producer, id)?;
+        tables.push(budget, table)?;
+        table_storage.push(budget, storage)?;
+        ids.push(budget, id)?;
     }
-    let by_name = module_names::index(budget, modules, &ids)?;
-    for ((((_, module), id), diags), storage) in modules
+    let by_name = module_names::index(budget, modules, ids.as_slice())?;
+    for ((((_, module), id), table), storage) in modules
         .iter()
-        .zip(&ids)
-        .zip(&mut module_diags)
-        .zip(&table_storage)
+        .zip(ids.as_slice())
+        .zip(tables.as_mut_slice())
+        .zip(table_storage.as_slice())
     {
-        world.resolve_imports_in(budget, *id, module, &by_name, diags, storage)?;
+        world.resolve_imports_in(
+            budget,
+            *id,
+            module,
+            &by_name,
+            &mut table.diagnostics,
+            storage,
+        )?;
     }
-    let mut signature_checks = Vec::with_capacity(modules.len());
-    for (((_, module), id), diags) in modules.iter().zip(&ids).zip(&mut module_diags) {
-        signature_checks.push(world.lower_signatures(budget, *id, module, diags)?);
+    transaction::retire::finish(budget, by_name, Ok(()))?;
+
+    let mut signature_checks = transaction::retire::admit(budget, 1, Vec::new)?;
+    reserve_vec(budget, &mut signature_checks, &mut 0, modules.len())?;
+    for ((((_, module), id), table), storage) in modules
+        .iter()
+        .zip(ids.as_slice())
+        .zip(tables.as_mut_slice())
+        .zip(table_storage.as_slice())
+    {
+        signature_checks.push(world.lower_signatures(
+            budget,
+            *id,
+            module,
+            &mut table.diagnostics,
+            storage,
+        )?);
     }
     world.refresh_resource_shapes_in(budget)?;
-    for ((checks, module_id), diags) in signature_checks
+    budget.work(1)?;
+    budget.poll()?;
+    for (((checks, module_id), table), storage) in signature_checks
         .into_iter()
-        .zip(&ids)
-        .zip(&mut module_diags)
+        .zip(ids.as_slice())
+        .zip(tables.as_mut_slice())
+        .zip(table_storage.as_slice())
     {
-        world.validate_signature_types(*module_id, checks, diags);
+        world.validate_signature_types_in(
+            budget,
+            *module_id,
+            checks,
+            &mut table.diagnostics,
+            storage,
+        )?;
     }
-    world.validate_opaque_copy_contracts(&mut module_diags);
+    for ((id, table), storage) in ids
+        .as_slice()
+        .iter()
+        .zip(tables.as_mut_slice())
+        .zip(table_storage.as_slice())
+    {
+        world.validate_opaque_copy_contracts_in(budget, *id, &mut table.diagnostics, storage)?;
+    }
     // Whether two functions under one name can be told apart is a question
     // about their first parameters, so it is asked once those exist.
-    for (id, diags) in ids.iter().zip(&mut module_diags) {
-        world.check_overloads(*id, diags);
-        world.check_public_signatures(*id, diags);
+    for ((id, table), storage) in ids
+        .as_slice()
+        .iter()
+        .zip(tables.as_mut_slice())
+        .zip(table_storage.as_slice())
+    {
+        world.check_overloads_in(budget, *id, &mut table.diagnostics, storage)?;
+        world.check_public_signatures_in(budget, *id, &mut table.diagnostics, storage)?;
     }
 
-    world.publish_prelude(ids[prelude_index]);
+    world.publish_prelude_in(budget, ids.as_slice()[prelude_index])?;
 
-    world.resolve_resource_cleanups(&mut module_diags);
-    inhabited::check_in(budget, &world, &mut module_diags, &table_storage)?;
-
-    let mut tables: Vec<ModuleTables> = module_diags
-        .into_iter()
-        .map(|diagnostics| ModuleTables {
-            diagnostics,
-            ..ModuleTables::default()
-        })
-        .collect();
+    for ((id, table), storage) in ids
+        .as_slice()
+        .iter()
+        .zip(tables.as_mut_slice())
+        .zip(table_storage.as_slice())
+    {
+        world.resolve_resource_cleanups_in(budget, *id, &mut table.diagnostics, storage)?;
+    }
+    inhabited::check_tables_in(
+        budget,
+        &world,
+        tables.as_mut_slice(),
+        table_storage.as_slice(),
+    )?;
 
     let module_of = |id: ModuleId| -> &ast::Module {
         modules[id.0 as usize - crate::check::world::STD_MODULES].1
@@ -497,29 +508,37 @@ fn check_all(
     let table_index = |id: ModuleId| id.0 as usize - crate::check::world::STD_MODULES;
 
     // Consts first, in dependency order: their types feed everything else.
-    let const_graph = const_graph::check(budget, &world, modules, &mut tables, &table_storage)?;
-    let mut const_tys = vec![Ty::Error; world.consts.len()];
+    let const_graph = const_graph::check(
+        budget,
+        &world,
+        modules,
+        tables.as_mut_slice(),
+        table_storage.as_slice(),
+    )?;
+    let mut const_tys = output::const_types(budget, world.consts.len())?;
     for id in &const_graph.order {
         let i = id.0 as usize;
         let info = &world.consts[i];
         let (module_id, value) = (info.module, info.value);
         let ast = module_of(module_id);
         let table = table_index(module_id);
-        let (ty, checked_table) = infer::check_const_body_in(
-            budget,
-            &world,
-            module_id,
-            ast,
-            ConstId(i as u32),
-            value,
-            &const_tys,
-            std::mem::take(&mut tables[table]),
-            &mut table_storage[table],
-        )?;
-        tables[table] = checked_table;
-        const_tys[i] = ty;
+        let ty =
+            output::with_module_table(budget, &mut tables.as_mut_slice()[table], |previous| {
+                infer::check_const_body_in(
+                    budget,
+                    &world,
+                    module_id,
+                    ast,
+                    ConstId(i as u32),
+                    value,
+                    const_tys.as_ref(),
+                    previous,
+                    &mut table_storage.as_mut_slice()[table],
+                )
+            })?;
+        output::replace_const_type(budget, &mut const_tys.as_mut()[i], ty)?;
         // A module-level binding lives forever and may be read repeatedly.
-        if world.is_linear_in(budget, module_id, &const_tys[i], &[])? {
+        if world.is_linear_in(budget, module_id, &const_tys.as_ref()[i], &[])? {
             budget.work(1)?;
             let info = &world.consts[i];
             let table = table_index(info.module);
@@ -527,8 +546,8 @@ fn check_all(
                 budget,
                 info.span,
                 &info.name,
-                &mut tables[table],
-                &table_storage[table],
+                &mut tables.as_mut_slice()[table],
+                &table_storage.as_slice()[table],
             )?;
         }
     }
@@ -536,60 +555,75 @@ fn check_all(
         let module_id = world.fns[i].module;
         let ast = module_of(module_id);
         let table = table_index(module_id);
-        tables[table] = infer::check_fn_body_in(
-            budget,
-            &world,
-            module_id,
-            ast,
-            FnId(i as u32),
-            &const_tys,
-            std::mem::take(&mut tables[table]),
-            &mut table_storage[table],
-        )?;
+        output::with_module_table(budget, &mut tables.as_mut_slice()[table], |previous| {
+            infer::check_fn_body_in(
+                budget,
+                &world,
+                module_id,
+                ast,
+                FnId(i as u32),
+                const_tys.as_ref(),
+                previous,
+                &mut table_storage.as_mut_slice()[table],
+            )
+            .map(|checked| ((), checked))
+        })?;
     }
     for i in 0..world.tests.len() {
         let module_id = world.tests[i].module;
         let ast = module_of(module_id);
         let table = table_index(module_id);
-        tables[table] = infer::check_test_body_in(
-            budget,
-            &world,
-            module_id,
-            ast,
-            i,
-            &const_tys,
-            std::mem::take(&mut tables[table]),
-            &mut table_storage[table],
-        )?;
+        output::with_module_table(budget, &mut tables.as_mut_slice()[table], |previous| {
+            infer::check_test_body_in(
+                budget,
+                &world,
+                module_id,
+                ast,
+                i,
+                const_tys.as_ref(),
+                previous,
+                &mut table_storage.as_mut_slice()[table],
+            )
+            .map(|checked| ((), checked))
+        })?;
     }
 
-    let entry_index = if entry < ids.len() { entry } else { 0 };
-    let entry_id = ids[entry_index];
-    let mut main = None;
-    if entry >= ids.len() {
+    let id_count = ids.as_slice().len();
+    let entry_index = if entry < id_count { entry } else { 0 };
+    let entry_producer = output::prepare_module_id(budget)?;
+    let entry_id = output::module_id(entry_producer, ids.as_slice()[entry_index])?;
+    let main = if entry >= id_count {
         entry::invalid(
             budget,
             entry,
-            ids.len(),
-            &mut tables[entry_index],
-            &table_storage[entry_index],
+            id_count,
+            &mut tables.as_mut_slice()[entry_index],
+            &table_storage.as_slice()[entry_index],
         )?;
+        output::no_main(budget)?
     } else {
-        main = entry::validate(
+        entry::validate(
             budget,
             &world,
-            entry_id,
-            &mut tables[entry_index],
-            &table_storage[entry_index],
-        )?;
-    }
+            *entry_id.as_ref(),
+            &mut tables.as_mut_slice()[entry_index],
+            &table_storage.as_slice()[entry_index],
+        )?
+    };
+    ids.finish().retire_in(budget)?;
 
     // Effects read the resolution tables, so they are only meaningful once
     // names and types check out; running them over a broken program would
     // report effects nobody wrote. The gate is on *errors*: a warning must
     // never silently switch effect checking off.
-    if sound(budget, &tables)? {
-        linear::check(&world, modules, &mut tables);
+    if sound(budget, tables.as_slice())? {
+        linear::check(
+            budget,
+            &world,
+            modules,
+            tables.as_mut_slice(),
+            table_storage.as_slice(),
+        )?;
     }
     // Effects are inferred whatever else went wrong. Skipping the analysis on
     // a program that does not check made `wzi effects` and `wzi capabilities`
@@ -601,26 +635,35 @@ fn check_all(
     // What an unresolved call costs is honest and bounded: its effects are
     // unknown, so anything past it is missing. `authority::unsoundness` says
     // so on any program whose errors are not merely about a clause.
-    let report = sound(budget, &tables)?;
-    let effects =
-        effect_check::check(budget, &world, modules, &mut tables, &table_storage, report)?;
+    let report = sound(budget, tables.as_slice())?;
+    let effects = effect_check::check(
+        budget,
+        &world,
+        modules,
+        tables.as_mut_slice(),
+        table_storage.as_slice(),
+        report,
+    )?;
     if report {
-        determinism::check(&world, modules, &mut tables, &effects);
+        determinism::check(
+            budget,
+            &world,
+            modules,
+            tables.as_mut_slice(),
+            table_storage.as_slice(),
+            &effects,
+        )?;
     }
 
-    budget.work(1)?;
-    budget.nodes(2)?;
-    budget.poll()?;
-    Ok(Checked {
+    checked_producer.create(output::CheckedParts {
         world,
-        module_tables: tables,
+        module_tables: tables.finish(),
+        table_storage: table_storage.finish(),
         const_tys,
         effects,
         entry: entry_id,
         main,
         const_graph,
-        execution_modules: None,
-        execution_identity: Arc::new(()),
     })
 }
 
@@ -703,5 +746,85 @@ mod control_tests {
         assert!(stopped.cancel_handle().cancel());
         assert_eq!(sound(&stopped, &[]), Err(CompilerError::Cancelled));
         assert_eq!(stopped.usage(), CompilerUsage::default());
+    }
+
+    struct CancelAtWork {
+        control: CompilerControl,
+        work: u64,
+    }
+
+    impl Budget for CancelAtWork {
+        fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+            self.control.charge(usage)?;
+            if self.control.usage().work == self.work {
+                self.control.cancel_handle().cancel();
+            }
+            Ok(())
+        }
+
+        fn poll(&self) -> Result<(), CompilerError> {
+            self.control.poll()
+        }
+
+        fn stop_error(&self, error: CompilerError) -> CompilerError {
+            self.control.stop_error(error)
+        }
+
+        fn overflow_error(&self) -> CompilerError {
+            self.control.overflow_error()
+        }
+    }
+
+    #[test]
+    fn owned_index_projection_prepays_its_type_before_materialization() {
+        let element = Ty::List(Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])));
+        let base = Ty::List(Box::new(element.clone()));
+        let measured = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
+        assert_eq!(
+            index_projection_in(&measured, &base, Some(IndexKind::ListIndex)),
+            Ok(Some((element.clone(), false)))
+        );
+        let usage = measured.usage();
+
+        let exact = CompilerControl::new(
+            CompilerLimits {
+                work: usage.work,
+                storage: usage.storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        assert_eq!(
+            index_projection_in(&exact, &base, Some(IndexKind::ListIndex)),
+            Ok(Some((element.clone(), false)))
+        );
+        assert_eq!(exact.usage(), usage);
+
+        let retirement_probe = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
+        let retirement = element.retirement_work_in(&retirement_probe).unwrap();
+        retirement_probe.work(retirement).unwrap();
+        let retirement_usage = retirement_probe.usage();
+        let prepayment = 1 + retirement_usage.work;
+        let one_under = control(prepayment - 1);
+        let error = index_projection_in(&one_under, &base, Some(IndexKind::ListIndex)).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.usage().storage, retirement_usage.storage);
+        assert_eq!(one_under.try_publish(), Err(error));
+
+        let cancelled = CancelAtWork {
+            control: CompilerControl::new(CompilerLimits::V1.validate().unwrap()),
+            work: prepayment,
+        };
+        assert_eq!(
+            index_projection_in(&cancelled, &base, Some(IndexKind::ListIndex)),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(cancelled.control.usage().work, prepayment);
+        assert_eq!(cancelled.control.usage().storage, retirement_usage.storage);
+        assert_eq!(
+            cancelled.control.try_publish(),
+            Err(CompilerError::Cancelled)
+        );
     }
 }

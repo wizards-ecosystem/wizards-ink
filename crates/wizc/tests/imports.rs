@@ -222,6 +222,7 @@ fn a_rejected_import_answers_every_query_like_the_fixed_one() {
     ) -> Option<(String, Option<String>, Vec<String>, String)> {
         session
             .hover("main.wzi", offset(source, needle))
+            .unwrap()
             .map(|hover| (hover.what, hover.ty, hover.effects, hover.docs))
     }
     fn definition_text(
@@ -231,10 +232,12 @@ fn a_rejected_import_answers_every_query_like_the_fixed_one() {
     ) -> Option<(String, String)> {
         session
             .definition("main.wzi", offset(source, needle))
+            .unwrap()
             .map(|location| {
                 let text = session
                     .index_of(&location.file)
-                    .map(|index| session.text_of(index, location.span))
+                    .unwrap()
+                    .map(|index| session.text_of(index, location.span).unwrap())
                     .unwrap_or_default();
                 (location.file, text)
             })
@@ -272,7 +275,9 @@ fn a_rejected_import_answers_every_query_like_the_fixed_one() {
         );
     }
 
-    let allowed = written.allowed_effects("main.wzi", offset(WRITTEN, "print("));
+    let allowed = written
+        .allowed_effects("main.wzi", offset(WRITTEN, "print("))
+        .unwrap();
     let inside_main = allowed.clone().expect("the cursor is inside main");
     assert!(
         inside_main.iter().any(|effect| effect == "io"),
@@ -285,21 +290,26 @@ fn a_rejected_import_answers_every_query_like_the_fixed_one() {
     assert_eq!(
         allowed,
         bare.allowed_effects("main.wzi", offset(BARE, "print("))
+            .unwrap()
     );
 
-    let effects = serde_json::to_value(written.effects()).unwrap();
+    let effects = serde_json::to_value(written.effects().unwrap()).unwrap();
     assert!(effects.to_string().contains("fs.read"), "{effects}");
-    assert_eq!(effects, serde_json::to_value(bare.effects()).unwrap());
+    assert_eq!(
+        effects,
+        serde_json::to_value(bare.effects().unwrap()).unwrap()
+    );
 
-    let manifest = serde_json::to_value(wizc::authority::manifest(&written)).unwrap();
+    let manifest = serde_json::to_value(wizc::authority::manifest(&written).unwrap()).unwrap();
     assert!(manifest.to_string().contains("fs.read"), "{manifest}");
     assert_eq!(
         manifest,
-        serde_json::to_value(wizc::authority::manifest(&bare)).unwrap()
+        serde_json::to_value(wizc::authority::manifest(&bare).unwrap()).unwrap()
     );
-    assert!(written.diagnostics().is_empty());
+    assert!(written.diagnostics().unwrap().is_empty());
     assert_eq!(
         bare.diagnostics()
+            .unwrap()
             .iter()
             .map(|found| found.diagnostic.code)
             .collect::<Vec<_>>(),

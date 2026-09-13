@@ -7,42 +7,56 @@
 //! fact of its own: it reads what the checker already knew, which is the rule
 //! that keeps the CLI, the LSP, and the MCP server from drifting apart.
 
+#[cfg(test)]
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use line_index::{LineIndex, TextSize};
 use serde::Serialize;
 
+use crate::RootDatabase;
 use crate::ast::{self, ExprId};
 use crate::check::traits::TraitSet;
-use crate::check::types::{EnumId, FnId, ModuleId, StructId, Ty, display};
+use crate::check::types::{EnumId, FnId, ModuleId, StructId, Ty};
 use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
 use crate::check::{
-    CallTarget, CaptureSource, Checked, IndexKind, NameRes, PatRes, index_projection,
+    CallTarget, CaptureSource, Checked, IndexKind, NameRes, PatRes, index_projection_in,
+};
+#[cfg(test)]
+use crate::compiler_control::CompilerUsage;
+use crate::compiler_control::materialize::{
+    Budget, OwnedText, admit_aggregate_owner, finish_owned, format_owned_text, reserve_vec,
+    retire_aggregate_owner, retire_owned_text, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::{AnalysisPurpose, AnalysisRole};
+use crate::db::{ModuleFile, Program, QueryCounts, SourceFile};
 use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
 use crate::span::Span;
 use crate::syntax::token::TokenKind;
-use crate::{ModuleFile, Program, QueryCounts, RootDatabase, SourceFile};
 
 mod diagnostics;
 mod edit;
+mod fix;
 mod load;
 mod positions;
+mod projection;
 mod rename;
+mod retirement;
+mod sarif;
 mod view;
 
 pub use diagnostics::workspace_diagnostics_with_request;
 use edit::InputSlots;
 pub use edit::PreparedSessionEdit;
+pub use fix::MachineFixSource;
 pub use positions::SourcePositions;
 pub use view::ProgramView;
 
 pub use rename::{FileRename, RenameError, RenameFailure, WorkspaceChange, WorkspaceEdits};
+#[doc(hidden)]
+pub use retirement::RetireWithRequest;
 
 /// One open program: its sources, and everything the checker learned.
 pub struct Session {
@@ -57,8 +71,9 @@ pub struct Session {
     role: AnalysisRole,
 }
 
-/// What a long-lived session still owns, so a retention measurement names the
-/// owner that grew instead of a total.
+/// Application-owned session counts exposed to retention measurements.
+///
+/// Salsa-owned inputs, memos, revisions, and database state are excluded.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[doc(hidden)]
 pub struct RetainedCounts {
@@ -180,7 +195,6 @@ pub struct Fit {
 /// What is written into a program to ask it what belongs at a position.
 const HOLE: &str = "???";
 
-#[derive(Clone)]
 struct MemberAccess {
     receiver_start: u32,
     receiver_end: u32,
@@ -189,9 +203,9 @@ struct MemberAccess {
     qualifier: Option<MemberQualifier>,
 }
 
-#[derive(Clone)]
 struct MemberQualifier {
-    module: Option<(String, u32)>,
+    module: Option<String>,
+    module_at: u32,
     name: String,
     at: u32,
 }
@@ -203,6 +217,7 @@ struct MapPlaceProjection {
 }
 
 /// Every struct a type mentions, outermost first.
+#[cfg(test)]
 fn referenced_types(ty: &Ty) -> Vec<crate::check::types::StructId> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
@@ -297,6 +312,16 @@ pub struct HoleAt {
     pub fits: Vec<Fit>,
 }
 
+impl HoleAt {
+    #[doc(hidden)]
+    pub fn into_fits_with_request(
+        self,
+        request: &CompilerRequest,
+    ) -> Result<Vec<Fit>, CompilerError> {
+        retirement::take_hole_fits(request, self)
+    }
+}
+
 fn publish_default<T>(
     work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
 ) -> Result<T, CompilerError> {
@@ -306,11 +331,99 @@ fn publish_default<T>(
     Ok(value)
 }
 
+fn publish_default_format<T>(
+    request: &CompilerRequest,
+    result: Result<T, crate::fmt::FormatError>,
+) -> Result<T, crate::fmt::FormatError> {
+    match result {
+        Ok(value) => {
+            request.try_publish()?;
+            Ok(value)
+        }
+        Err(error @ crate::fmt::FormatError::Diagnostics(_)) => {
+            request.try_publish()?;
+            Err(error)
+        }
+        Err(error @ crate::fmt::FormatError::Compiler(_)) => Err(error),
+    }
+}
+
+pub(crate) fn publish_unbounded<T>(
+    work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
+) -> Result<T, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::INTERNAL_UNBOUNDED);
+    let value = work(&request)?;
+    request.try_publish()?;
+    Ok(value)
+}
+
+fn materialize_probe_source(
+    meter: &(impl Budget + ?Sized),
+    source: &str,
+    at: usize,
+    inserted: &str,
+) -> Result<String, CompilerError> {
+    let mut probed = OwnedText::default();
+    probed.append(meter, &source[..at])?;
+    probed.append(meter, inserted)?;
+    probed.append(meter, &source[at..])?;
+    Ok(probed.into_inner())
+}
+
+fn copy_temporary_text(
+    meter: &(impl Budget + ?Sized),
+    source: &str,
+) -> Result<String, CompilerError> {
+    let mut copied = OwnedText::default();
+    copied.append(meter, source)?;
+    Ok(copied.into_inner())
+}
+
+fn copy_temporary_source_inputs(
+    meter: &(impl Budget + ?Sized),
+    path: &str,
+    source: &str,
+) -> Result<(String, String), CompilerError> {
+    let path = copy_temporary_text(meter, path)?;
+    let source = copy_temporary_text(meter, source)?;
+    Ok((path, source))
+}
+
+fn collect_probe_modules(
+    request: &CompilerRequest,
+    originals: &[ModuleData],
+    selected: usize,
+    probed: String,
+    mut analyze: impl FnMut(&ModuleData, String) -> Result<ModuleData, CompilerError>,
+) -> Result<Vec<ModuleData>, CompilerError> {
+    project::admit_module_data_collection_owner(request)?;
+    let meter = request.control();
+    let mut modules = Vec::new();
+    let mut capacity = 0;
+    reserve_vec(meter, &mut modules, &mut capacity, originals.len())?;
+    let mut probed = Some(probed);
+    for (index, module) in originals.iter().enumerate() {
+        meter.work(1)?;
+        let source = if index == selected {
+            probed
+                .take()
+                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
+        } else {
+            copy_temporary_text(meter, &module.source)?
+        };
+        project::admit_module_data_owner(request)?;
+        let module = analyze(module, source)?;
+        meter.work(1)?;
+        modules.push(module);
+    }
+    Ok(modules)
+}
+
 impl Session {
     /// Re-checks after an edit through the persistent query database.
     pub fn edit(&mut self, file: &str, source: String) -> Result<bool, CompilerError> {
         let request = CompilerRequest::new(CompilerProfile::default());
-        let Some(prepared) = self.prepare_edit_with_request(&request, file, source)? else {
+        let Some(prepared) = self.prepare_edit_with_request(&request, file, &source)? else {
             request.try_publish()?;
             return Ok(false);
         };
@@ -354,12 +467,28 @@ impl Session {
 
     /// Which module a caller's file names. Never the prelude: it is not a
     /// file anyone has, so it is not one anyone can ask about.
-    pub fn index_of(&self, file: &str) -> Option<usize> {
+    pub fn index_of(&self, file: &str) -> Result<Option<usize>, CompilerError> {
         self.view().index_of(file)
     }
 
-    pub fn source(&self, file: &str) -> Option<&str> {
+    pub fn index_of_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Option<usize>, CompilerError> {
+        self.view().index_of_with_request(request, file)
+    }
+
+    pub fn source(&self, file: &str) -> Result<Option<&str>, CompilerError> {
         self.view().source(file)
+    }
+
+    pub fn source_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Option<&str>, CompilerError> {
+        self.view().source_with_request(request, file)
     }
 
     pub fn local_imports(&self, file: &str) -> Result<Option<Vec<String>>, CompilerError> {
@@ -372,9 +501,10 @@ impl Session {
         file: &str,
     ) -> Result<Option<Vec<String>>, CompilerError> {
         request.poll()?;
-        let Some(index) = self.index_of(file) else {
+        let Some(index) = self.index_of_with_request(request, file)? else {
             return Ok(None);
         };
+        request.work(1)?;
         Ok(Some(project::local_imports(
             request,
             self.modules[index].ast(),
@@ -387,36 +517,59 @@ impl Session {
         file: &str,
         source: String,
     ) -> Result<Option<Vec<String>>, CompilerError> {
-        publish_default(|request| self.local_imports_after_edit_with_request(request, file, source))
+        publish_default(|request| {
+            self.local_imports_after_edit_with_request(request, file, &source)
+        })
     }
 
     pub fn local_imports_after_edit_with_request(
         &self,
         request: &CompilerRequest,
         file: &str,
-        source: String,
+        source: &str,
     ) -> Result<Option<Vec<String>>, CompilerError> {
         request.poll()?;
-        let Some(index) = self.index_of(file) else {
+        let Some(index) = self.index_of_with_request(request, file)? else {
             return Ok(None);
         };
-        if self.modules[index].source == source {
+        let meter = request.control();
+        meter.work(1)?;
+        if text_eq(meter, &self.modules[index].source, source)? {
             return self.local_imports_with_request(request, file);
         }
         let db = RootDatabase::default();
-        let source_file = SourceFile::new(&db, self.modules[index].path.clone(), source);
-        let module_file = ModuleFile::new(&db, source_file, self.modules[index].name.clone());
-        let role = AnalysisRole {
-            root: self.role.root.clone(),
-            purpose: AnalysisPurpose::ImportDiscovery,
-        };
-        let module = request.analyze_in(&db, module_file, &role)?;
-        Ok(Some(project::local_imports(request, module.ast())?))
+        (|| {
+            let (path, source) =
+                copy_temporary_source_inputs(meter, &self.modules[index].path, source)?;
+            let name = copy_temporary_text(meter, &self.modules[index].name)?;
+            let module_file = db.with_database(|database| {
+                let source_file = SourceFile::new(request, database, path, source)?;
+                ModuleFile::new(request, database, source_file, name)
+            })?;
+            meter.nodes(1)?;
+            let role = AnalysisRole {
+                root: request.copy_shared_text(&self.role.root)?,
+                purpose: AnalysisPurpose::ImportDiscovery,
+            };
+            let module =
+                db.with_database(|database| request.analyze_in(database, module_file, &role))?;
+            Ok(Some(project::local_imports(request, module.ast())?))
+        })()
     }
 
     /// The revision of a source in this coherent session snapshot.
-    pub fn revision(&self, file: &str) -> Option<u64> {
-        self.index_of(file).map(|index| self.revisions[index])
+    pub fn revision(&self, file: &str) -> Result<Option<u64>, CompilerError> {
+        Ok(self.index_of(file)?.map(|index| self.revisions[index]))
+    }
+
+    pub fn revision_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Option<u64>, CompilerError> {
+        Ok(self
+            .index_of_with_request(request, file)?
+            .map(|index| self.revisions[index]))
     }
 
     /// Which of this program's modules an id belongs to.
@@ -426,25 +579,64 @@ impl Session {
     }
 
     /// Where a span is, for a caller that already knows the module.
-    pub fn location_of(&self, index: usize, span: Span) -> Location {
-        self.locate(index, span)
+    pub fn location_of(&self, index: usize, span: Span) -> Result<Location, CompilerError> {
+        publish_unbounded(|request| self.location_of_with_request(request, index, span))
+    }
+
+    pub fn location_of_with_request(
+        &self,
+        request: &CompilerRequest,
+        index: usize,
+        span: Span,
+    ) -> Result<Location, CompilerError> {
+        projection::Projection::run(self, request, |projection| projection.locate(index, span))
     }
 
     /// The source a span covers, on one line: a place is best named by the
     /// way it was written.
-    pub fn text_of(&self, index: usize, span: Span) -> String {
-        let source = &self.modules[index].source;
-        let (start, end) = (span.start as usize, span.end as usize);
-        match source.get(start..end) {
-            Some(text) => text.split_whitespace().collect::<Vec<_>>().join(" "),
-            None => String::new(),
+    pub fn text_of(&self, index: usize, span: Span) -> Result<String, CompilerError> {
+        publish_unbounded(|request| self.text_of_with_request(request, index, span))
+    }
+
+    pub fn text_of_with_request(
+        &self,
+        request: &CompilerRequest,
+        index: usize,
+        span: Span,
+    ) -> Result<String, CompilerError> {
+        let meter = request.control();
+        meter.work(1)?;
+        let source = self
+            .modules
+            .get(index)
+            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
+            .source
+            .as_str();
+        let start = usize::try_from(span.start)
+            .map_err(|_| meter.stop_error(CompilerError::Invalidated))?;
+        let end =
+            usize::try_from(span.end).map_err(|_| meter.stop_error(CompilerError::Invalidated))?;
+        let Some(text) = source.get(start..end) else {
+            meter.poll()?;
+            return Ok(String::new());
+        };
+        meter.work(u64_len(meter, text.len())?)?;
+        let mut shown = OwnedText::default();
+        for (index, word) in text.split_whitespace().enumerate() {
+            meter.work(1)?;
+            if index != 0 {
+                shown.append(meter, " ")?;
+            }
+            shown.append(meter, word)?;
         }
+        meter.poll()?;
+        Ok(shown.into_inner())
     }
 
     // ---- diagnostics ----
 
     /// Syntax and semantic diagnostics in module and source order.
-    pub fn diagnostics(&self) -> Vec<FileDiagnostic> {
+    pub fn diagnostics(&self) -> Result<Vec<FileDiagnostic>, CompilerError> {
         self.view().diagnostics()
     }
 
@@ -462,261 +654,64 @@ impl Session {
     ///
     /// Characters, to match what [At] reports; `offset_of_utf16` is the twin
     /// for editors, which count in UTF-16 code units.
-    pub fn offset_of(&self, file: &str, line: u32, column: u32) -> Option<u32> {
-        let source = self.source(file)?;
-        let lines = LineIndex::new(source);
-        let narrow = lines.to_utf8(
-            line_index::WideEncoding::Utf32,
-            line_index::WideLineCol { line, col: column },
-        )?;
-        on_line(source, &lines, line, lines.offset(narrow)?)
+    pub fn offset_of(
+        &self,
+        file: &str,
+        line: u32,
+        column: u32,
+    ) -> Result<Option<u32>, CompilerError> {
+        publish_unbounded(|request| {
+            let Some(positions) = self.view().positions_with_request(request, file)? else {
+                return Ok(None);
+            };
+            let result = positions.scalar_offset(line, column);
+            positions.retire_with_request(request)?;
+            result
+        })
     }
 
     /// An editor's column, in the UTF-16 code units LSP counts, turned into
     /// the byte offset everything here uses.
-    pub fn offset_of_utf16(&self, file: &str, line: u32, column: u32) -> Option<u32> {
-        let source = self.source(file)?;
-        let lines = LineIndex::new(source);
-        let narrow = lines.to_utf8(
-            line_index::WideEncoding::Utf16,
-            line_index::WideLineCol { line, col: column },
-        )?;
-        on_line(source, &lines, line, lines.offset(narrow)?)
+    pub fn offset_of_utf16(
+        &self,
+        file: &str,
+        line: u32,
+        column: u32,
+    ) -> Result<Option<u32>, CompilerError> {
+        publish_unbounded(|request| {
+            let Some(positions) = self.view().positions_with_request(request, file)? else {
+                return Ok(None);
+            };
+            let result = positions.utf16_offset(line, column);
+            positions.retire_with_request(request)?;
+            result
+        })
     }
 
     /// The reverse of [Session::offset_of]: a byte offset as a person would
     /// point at it.
-    pub fn at(&self, file: &str, offset: u32) -> Option<At> {
-        let source = self.source(file)?;
-        inside(source, offset)?;
-        Some(at(&LineIndex::new(source), offset))
+    pub fn at(&self, file: &str, offset: u32) -> Result<Option<At>, CompilerError> {
+        publish_unbounded(|request| {
+            let Some(positions) = self.view().positions_with_request(request, file)? else {
+                return Ok(None);
+            };
+            let result = positions.scalar_at(offset);
+            positions.retire_with_request(request)?;
+            result
+        })
     }
 
     /// The reverse: a byte offset as an editor would point at it.
-    pub fn at_utf16(&self, file: &str, offset: u32) -> Option<At> {
+    pub fn at_utf16(&self, file: &str, offset: u32) -> Result<Option<At>, CompilerError> {
         self.view().at_utf16(file, offset)
-    }
-
-    fn locate(&self, index: usize, span: Span) -> Location {
-        let module = &self.modules[index];
-        let lines = LineIndex::new(&module.source);
-        Location {
-            file: module.path.clone(),
-            span,
-            start: at(&lines, span.start),
-            end: at(&lines, span.end),
-        }
-    }
-
-    /// The smallest expression covering an offset. Ties go to the one written
-    /// last, which is the innermost: a child is always built after its parent
-    /// has been started and before it is finished.
-    fn expr_at(&self, index: usize, offset: u32) -> Option<ExprId> {
-        let module = &self.modules[index].lowered.module;
-        let mut best: Option<(ExprId, u32)> = None;
-        for (i, expr) in module.exprs.iter().enumerate() {
-            let span = expr.span;
-            if span.start > offset || span.end < offset || span.end == span.start {
-                continue;
-            }
-            let width = span.end - span.start;
-            if best.is_none_or(|(_, best_width)| width <= best_width) {
-                best = Some((ast::ExprId(i as u32), width));
-            }
-        }
-        best.map(|(id, _)| id)
-    }
-
-    /// The smallest pattern covering an offset: a `let` name, a match
-    /// binding. Patterns are not expressions, so a cursor on one would
-    /// otherwise answer with the whole block it sits in.
-    fn pat_at(&self, index: usize, offset: u32) -> Option<ast::PatId> {
-        let module = &self.modules[index].lowered.module;
-        let mut best: Option<(ast::PatId, u32)> = None;
-        for (i, pat) in module.pats.iter().enumerate() {
-            let span = pat.span;
-            if span.start > offset || span.end < offset || span.end == span.start {
-                continue;
-            }
-            let width = span.end - span.start;
-            if best.is_none_or(|(_, best_width)| width <= best_width) {
-                best = Some((ast::PatId(i as u32), width));
-            }
-        }
-        best.map(|(id, _)| id)
-    }
-
-    /// What a call at this position resolves to. A direct call's callee is not
-    /// an ordinary name (resolution happens on the call) so hover and
-    /// go-to-definition have to ask the call.
-    fn callee_at(&self, index: usize, offset: u32) -> Option<CallTarget> {
-        let module = &self.modules[index].lowered.module;
-        let tables = &self.checked.module_tables[index];
-        let mut best: Option<(ExprId, u32)> = None;
-        for (i, expr) in module.exprs.iter().enumerate() {
-            let named = match &expr.kind {
-                ast::ExprKind::Call { callee, .. } => module.expr(*callee).span,
-                ast::ExprKind::MethodCall { name, .. } => name.span,
-                _ => continue,
-            };
-            if named.start > offset || named.end < offset {
-                continue;
-            }
-            let width = named.end - named.start;
-            if best.is_none_or(|(_, best_width)| width <= best_width) {
-                best = Some((ast::ExprId(i as u32), width));
-            }
-        }
-        let (call, _) = best?;
-        Some(tables.call_res.get(&call)?.target)
-    }
-
-    fn callable_field_at(&self, index: usize, offset: u32) -> Option<(StructId, u32, Ty)> {
-        let module = &self.modules[index].lowered.module;
-        let tables = &self.checked.module_tables[index];
-        let mut best: Option<(ExprId, ExprId, u32)> = None;
-        for (i, expr) in module.exprs.iter().enumerate() {
-            let ast::ExprKind::MethodCall { base, name, .. } = &expr.kind else {
-                continue;
-            };
-            if name.span.start > offset || name.span.end < offset {
-                continue;
-            }
-            let call = ExprId(i as u32);
-            if !tables
-                .call_res
-                .get(&call)
-                .is_some_and(|res| matches!(res.target, CallTarget::Value))
-            {
-                continue;
-            }
-            let width = name.span.end - name.span.start;
-            if best.is_none_or(|(_, _, best_width)| width <= best_width) {
-                best = Some((call, *base, width));
-            }
-        }
-        let (call, base, _) = best?;
-        let receiver = tables.expr_tys.get(&base)?;
-        let (id, args) = match receiver {
-            Ty::Struct(id, args) => (*id, args.as_slice()),
-            Ty::Enum(id, option_args) if *id == self.checked.world.option => {
-                match option_args.first()? {
-                    Ty::Struct(id, args) => (*id, args.as_slice()),
-                    _ => return None,
-                }
-            }
-            _ => return None,
-        };
-        let field = tables.field_res.get(&call).copied()?;
-        let ty = self.checked.world.struct_info(id).fields[field as usize]
-            .1
-            .instantiate(args);
-        Some((id, field, ty))
-    }
-
-    fn field_location(&self, id: StructId, field: u32) -> Option<Location> {
-        let info = self.checked.world.struct_info(id);
-        let index = self.module_index(info.module)?;
-        let module = &self.modules[index].lowered.module;
-        let def = module.items.iter().find_map(|item| match item {
-            ast::Item::Struct(def) if def.name.text == info.name => Some(def),
-            _ => None,
-        })?;
-        Some(self.locate(index, def.fields.get(field as usize)?.name.span))
-    }
-
-    /// Every expression covering an offset, narrowest first. A direct call's
-    /// callee has no type of its own, so the answer for a position is the
-    /// nearest enclosing expression that does, not silence.
-    fn widening(&self, index: usize, offset: u32) -> impl Iterator<Item = ExprId> + '_ {
-        let module = &self.modules[index].lowered.module;
-        let mut found: Vec<(ExprId, u32)> = module
-            .exprs
-            .iter()
-            .enumerate()
-            .filter(|(_, expr)| {
-                expr.span.start <= offset
-                    && offset <= expr.span.end
-                    && expr.span.end > expr.span.start
-            })
-            .map(|(i, expr)| (ast::ExprId(i as u32), expr.span.end - expr.span.start))
-            .collect();
-        found.sort_by_key(|(_, width)| *width);
-        found.into_iter().map(|(id, _)| id)
-    }
-
-    /// The function whose body covers an offset.
-    fn fn_at(&self, index: usize, offset: u32) -> Option<FnId> {
-        let module_id = module_id(index);
-        let mut best: Option<(FnId, u32)> = None;
-        for (i, info) in self.checked.world.fns.iter().enumerate() {
-            if info.module != module_id {
-                continue;
-            }
-            let span = info.span;
-            if span.start > offset || span.end < offset {
-                continue;
-            }
-            let width = span.end - span.start;
-            if best.is_none_or(|(_, best_width)| width <= best_width) {
-                best = Some((FnId(i as u32), width));
-            }
-        }
-        best.map(|(id, _)| id)
     }
 
     // ---- the queries ----
 
     /// The type of the expression at a position: what a hover shows, and what
     /// an agent asks before writing the next token.
-    pub fn type_at(&self, file: &str, offset: u32) -> Option<String> {
-        let index = self.index_of(file)?;
-        if let Some((_, _, ty)) = self.callable_field_at(index, offset) {
-            return Some(self.show(&ty));
-        }
-        // A direct call's callee is resolved on the call, not as a name, so
-        // ask the call. Otherwise the answer widens past it to the call's own
-        // result type, which is about a different thing.
-        if let Some(target) = self.callee_at(index, offset)
-            && let Some(ty) = self.target_type(target)
-        {
-            return Some(self.show(&ty));
-        }
-        let tables = &self.checked.module_tables[index];
-        let module = &self.modules[index].lowered.module;
-        let from_pat = self.pat_at(index, offset).and_then(|pat| {
-            tables
-                .pat_tys
-                .get(&pat)
-                .map(|ty| (module.pat(pat).span, ty))
-        });
-        // Widen rather than give up: a direct call's callee has no type of its
-        // own, and answering nothing there would be a hole in the API that
-        // `hover` does not have.
-        // Past a marked type, the way `hover` does: `{error}` is the
-        // compiler saying it already complained, and no frontend may answer a
-        // question the others cannot (design/tooling.md rule 2).
-        let from_expr = self.widening(index, offset).find_map(|expr| {
-            tables
-                .expr_tys
-                .get(&expr)
-                .filter(|ty| !matches!(ty, Ty::Error))
-                .map(|ty| (module.expr(expr).span, ty))
-        });
-        // The tighter of the two wins: a name in a `let` is a pattern sitting
-        // inside the block expression that contains it.
-        let ty = match (from_pat, from_expr) {
-            (Some((pat_span, pat_ty)), Some((expr_span, expr_ty))) => {
-                if pat_span.end - pat_span.start <= expr_span.end - expr_span.start {
-                    pat_ty
-                } else {
-                    expr_ty
-                }
-            }
-            (Some((_, ty)), None) | (None, Some((_, ty))) => ty,
-            (None, None) => return None,
-        };
-        Some(self.show_at(index, offset, ty))
+    pub fn type_at(&self, file: &str, offset: u32) -> Result<Option<String>, CompilerError> {
+        publish_unbounded(|request| self.type_at_with_request(request, file, offset))
     }
 
     /// The type this position has to produce.
@@ -737,8 +732,8 @@ impl Session {
         offset: u32,
     ) -> Result<Option<String>, CompilerError> {
         Ok(match self.hole_at_with_request(request, file, offset)? {
-            Some(hole) => Some(hole.expected),
-            None => self.type_at(file, offset),
+            Some(hole) => Some(retirement::take_hole_expected(request, hole)?),
+            None => self.type_at_with_request(request, file, offset)?,
         })
     }
 
@@ -749,21 +744,33 @@ impl Session {
     /// already has. A value of its own goes at an expression's very start, in
     /// the gaps a block leaves between its statements, or outside every
     /// expression, and a half-written statement leaves exactly such a gap.
-    fn value_position(&self, index: usize, offset: u32) -> bool {
+    fn value_position_with_request(
+        &self,
+        projection: &projection::Projection<'_, '_>,
+        index: usize,
+        offset: u32,
+    ) -> Result<bool, CompilerError> {
         let module = &self.modules[index].lowered.module;
-        match self.expr_at(index, offset) {
+        Ok(match projection.expr_at(index, offset)? {
             Some(expr) => {
                 module.expr(expr).span.start == offset
                     || matches!(module.expr(expr).kind, ast::ExprKind::Block(_))
             }
             None => true,
-        }
+        })
     }
 
     /// Every file the program is made of. Not the prelude: it is nobody's to
     /// open, edit, or see listed.
-    pub fn files(&self) -> Vec<String> {
-        self.view().files()
+    pub fn files(&self) -> Result<Vec<String>, CompilerError> {
+        publish_unbounded(|request| self.files_with_request(request))
+    }
+
+    pub fn files_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<Vec<String>, CompilerError> {
+        self.view().files_with_request(request)
     }
 
     /// What a `???` written at this position would be: type, effects, and
@@ -779,9 +786,24 @@ impl Session {
         offset: u32,
     ) -> Result<Option<HoleAt>, CompilerError> {
         let found = self.probe(request, file, offset, |probe, file, at| {
-            probe.written_hole(file, at).map(|(hole, _)| hole)
+            let Some((hole, ty)) = probe.written_hole_with_request(request, file, at)? else {
+                return Ok(None);
+            };
+            projection::retire_ty(request.control(), &ty)?;
+            Ok(Some(hole))
         })?;
-        Ok(found.filter(|found| settled(&found.expected)))
+        if let Some(found) = found {
+            request.control().charge_work(
+                u64::try_from(found.expected.len())
+                    .map_err(|_| request.control().stop_error(CompilerError::Invalidated))?,
+            )?;
+            if settled(&found.expected) {
+                return Ok(Some(found));
+            }
+            found.retire_with_request(request)?;
+        }
+        request.poll()?;
+        Ok(None)
     }
 
     /// Writes `???` at a position and asks the resulting program the question.
@@ -793,17 +815,19 @@ impl Session {
         request: &CompilerRequest,
         file: &str,
         offset: u32,
-        ask: impl Fn(&Session, &str, u32) -> Option<T>,
+        ask: impl Fn(&Session, &str, u32) -> Result<Option<T>, CompilerError>,
     ) -> Result<Option<T>, CompilerError> {
         request.poll()?;
-        let Some(index) = self.index_of(file) else {
-            return Ok(None);
-        };
-        if !self.value_position(index, offset) {
-            return Ok(None);
-        }
-        self.with_inserted(request, file, offset, HOLE, |probe, file, at| {
-            Ok(ask(probe, file, at + 1))
+        projection::Projection::run(self, request, |projection| {
+            let Some(index) = projection.index_of(file)? else {
+                return Ok(None);
+            };
+            if !self.value_position_with_request(projection, index, offset)? {
+                return Ok(None);
+            }
+            self.with_inserted(request, file, offset, HOLE, |probe, file, at| {
+                ask(probe, file, at + 1)
+            })
         })
     }
 
@@ -816,418 +840,254 @@ impl Session {
         ask: impl Fn(&Session, &str, u32) -> Result<Option<T>, CompilerError>,
     ) -> Result<Option<T>, CompilerError> {
         request.poll()?;
-        let Some(index) = self.index_of(file) else {
-            return Ok(None);
-        };
-        let source = &self.modules[index].source;
-        let at = offset as usize;
-        if at > source.len() || !source.is_char_boundary(at) {
-            return Ok(None);
-        }
-        let mut probed = source.clone();
-        probed.insert_str(at, inserted);
-        let db = RootDatabase::default();
-        let role = self.speculation_role(index, offset, inserted);
-        let modules = self
-            .modules
-            .iter()
-            .enumerate()
-            .map(|(module_index, module)| {
-                let source = if module_index == index {
-                    probed.clone()
-                } else {
-                    module.source.clone()
-                };
-                project::reanalyze_source(
+        projection::Projection::run(self, request, |projection| {
+            let Some(index) = projection.index_of(file)? else {
+                return Ok(None);
+            };
+            let source = &self.modules[index].source;
+            let at = offset as usize;
+            if at > source.len() || !source.is_char_boundary(at) {
+                return Ok(None);
+            }
+            let meter = request.control();
+            let probed = materialize_probe_source(meter, source, at, inserted)?;
+            let db = RootDatabase::default();
+            (|| {
+                let role = self.speculation_role_with_request(request, index, offset, inserted)?;
+                let modules = collect_probe_modules(
                     request,
-                    &db,
-                    &role,
-                    module,
-                    &module.name,
-                    &module.path,
-                    source,
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let probe = Session::assemble(request, role, modules, self.entry, false)?;
-        ask(&probe, file, offset)
+                    &self.modules,
+                    index,
+                    probed,
+                    |module, source| {
+                        project::reanalyze_source(
+                            request,
+                            &db,
+                            &role,
+                            module,
+                            &module.name,
+                            &module.path,
+                            source,
+                        )
+                    },
+                )?;
+                let probe = Session::assemble(request, role, modules, self.entry, false)?;
+                let answer = ask(&probe, file, offset)?;
+                let retirement = probe.retirement_work_with_request(request)?;
+                request.work(retirement)?;
+                Ok(answer)
+            })()
+        })
     }
 
-    fn speculation_role(&self, index: usize, offset: u32, inserted: &str) -> AnalysisRole {
-        let file = project::file_key(&self.modules[index].path);
-        AnalysisRole {
-            root: self.role.root.clone(),
+    fn speculation_role_with_request(
+        &self,
+        request: &CompilerRequest,
+        index: usize,
+        offset: u32,
+        inserted: &str,
+    ) -> Result<AnalysisRole, CompilerError> {
+        let meter = request.control();
+        let file = project::file_key_with_budget(meter, &self.modules[index].path)?;
+        let selection = format_owned_text(
+            meter,
+            format_args!(
+                "{}:{file}:{offset}:{}:{inserted}",
+                file.len(),
+                inserted.len()
+            ),
+        )?;
+        retire_owned_text(meter, file)?;
+        meter.work(u64::try_from(selection.len()).map_err(|_| meter.overflow_error())?)?;
+        meter.nodes(1)?;
+        let shared_selection = request.copy_shared_text(&selection)?;
+        retire_owned_text(meter, selection)?;
+        meter.work(1)?;
+        let role = AnalysisRole {
+            root: request.copy_shared_text(&self.role.root)?,
             purpose: AnalysisPurpose::Speculation {
-                selection: format!(
-                    "{}:{file}:{offset}:{}:{inserted}",
-                    file.len(),
-                    inserted.len()
-                )
-                .into(),
+                selection: shared_selection,
             },
-        }
+        };
+        meter.poll()?;
+        Ok(role)
     }
 
     /// What a function written here is allowed to do: the enclosing function's
     /// `uses` clause, which the checker holds it to exactly.
-    pub fn allowed_effects(&self, file: &str, offset: u32) -> Option<Vec<String>> {
-        let index = self.index_of(file)?;
-        if let Some(id) = self.fn_at(index, offset) {
-            return Some(self.render_effects(&self.checked.world.fn_info(id).declared_effects));
-        }
-        // A `test` block has no clause to hold it to, so anything the program
-        // declares is fair game inside one.
-        let module_id = module_id(index);
-        let module = &self.modules[index].lowered.module;
-        let in_test = self.checked.world.tests.iter().any(|info| {
-            info.module == module_id && {
-                let span = module.expr(info.body).span;
-                span.start <= offset && offset <= span.end
-            }
-        });
-        in_test.then(|| {
-            let mut all: Vec<String> = self
-                .checked
-                .world
-                .effects
-                .all()
-                .filter(|id| self.checked.world.effects.is_declared(*id))
-                .map(|id| self.checked.world.effects.path(id).to_string())
-                .collect();
-            all.sort();
-            all
-        })
+    pub fn allowed_effects(
+        &self,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<Vec<String>>, CompilerError> {
+        publish_unbounded(|request| self.allowed_effects_with_request(request, file, offset))
     }
 
     /// Everything nameable at a position: the bindings whose scope covers it,
     /// then what the module and the prelude offer.
-    pub fn symbols(&self, file: &str, offset: u32) -> Vec<Symbol> {
-        let Some(index) = self.index_of(file) else {
-            return Vec::new();
-        };
-        let module_id = module_id(index);
-        let tables = &self.checked.module_tables[index];
-        // Innermost first, so a name that shadows another wins the dedup below
-        // and reports the type the checker would give it here.
-        let mut visible: Vec<&crate::check::Binding> = tables
-            .bindings
-            .iter()
-            .filter(|binding| {
-                binding.name != "_"
-                    && binding.over.start <= offset
-                    && offset <= binding.over.end
-                    && binding.visible_from <= offset
-            })
-            .collect();
-        visible.sort_by_key(|binding| binding.over.end - binding.over.start);
-
-        let mut out = Vec::new();
-        for binding in visible {
-            out.push(Symbol {
-                name: binding.name.clone(),
-                kind: if binding.is_param {
-                    SymbolKind::Parameter
-                } else {
-                    SymbolKind::Binding
-                },
-                ty: Some(self.show(&binding.ty)),
-                assignable: binding.assignable,
-                effects: Vec::new(),
-                declared_at: Some(self.locate(index, binding.decl)),
-            });
-        }
-        let info = self.checked.world.module(module_id);
-        // An item the parser could not name is registered so its body is
-        // checked, under a key nobody can write. Offering it in completion
-        // would offer a name that cannot be typed.
-        for (name, def) in &info.values {
-            if crate::check::world::is_anonymous(name) {
-                continue;
-            }
-            out.push(self.value_symbol(name, def));
-        }
-        let mut variant_names: Vec<String> = info.variants.keys().cloned().collect();
-        variant_names.extend(
-            self.checked
-                .world
-                .prelude_values
-                .iter()
-                .filter(|(_, def)| matches!(def, ValueDef::Variant(_, _)))
-                .map(|(name, _)| name.clone()),
-        );
-        variant_names.sort();
-        variant_names.dedup();
-        for name in variant_names {
-            let candidates = self.checked.world.bare_variants(module_id, &name);
-            let symbol = match candidates.as_slice() {
-                [(enm, variant)] => self.variant_symbol(&name, *enm, *variant),
-                _ => Symbol {
-                    name,
-                    kind: SymbolKind::Variant,
-                    ty: None,
-                    assignable: false,
-                    effects: Vec::new(),
-                    declared_at: None,
-                },
-            };
-            out.push(symbol);
-        }
-        for (name, def) in &self.checked.world.prelude_values {
-            if matches!(def, ValueDef::Variant(_, _)) {
-                continue;
-            }
-            out.push(self.value_symbol(name, def));
-        }
-        // The prelude keeps its builtins and its Wizzy-written functions on
-        // separate shelves, and this read one of them: `map` and `filter` are
-        // written in Wizzy, so nothing that asks what is in scope could see
-        // them, including completion, which is how an agent finds its way.
-        for (name, set) in &self.checked.world.prelude_fns {
-            out.push(self.value_symbol(name, &ValueDef::Fns(set.clone())));
-        }
-        // A type is nameable too: its constructor is how a struct is made, and
-        // completion that cannot offer one is missing the common case.
-        for (name, def) in &info.types {
-            if crate::check::world::is_anonymous(name) {
-                continue;
-            }
-            out.push(self.type_symbol(name, *def));
-        }
-        for name in crate::check::world::RESERVED_TYPE_NAMES {
-            out.push(Symbol {
-                name: (*name).to_string(),
-                kind: if matches!(*name, "Option" | "Result" | "ParseError" | "Desc") {
-                    SymbolKind::Enum
-                } else {
-                    SymbolKind::Struct
-                },
-                ty: None,
-                assignable: false,
-                effects: Vec::new(),
-                declared_at: None,
-            });
-        }
-        for name in info.imports.keys() {
-            out.push(Symbol {
-                name: name.clone(),
-                kind: SymbolKind::Module,
-                ty: None,
-                assignable: false,
-                effects: Vec::new(),
-                declared_at: None,
-            });
-        }
-        // Stable by name, keeping the first of each run, which, for bindings,
-        // is the innermost.
-        let mut seen = std::collections::HashSet::new();
-        out.retain(|symbol| seen.insert((symbol.name.clone(), symbol.kind)));
-        out.sort_by(|a, b| a.name.cmp(&b.name));
-        out
+    pub fn symbols(&self, file: &str, offset: u32) -> Result<Vec<Symbol>, CompilerError> {
+        publish_unbounded(|request| self.symbols_with_request(request, file, offset))
     }
 
-    fn extend_fields(&self, module: ModuleId, receiver: &Ty, out: &mut Vec<Symbol>) {
-        let Ty::Struct(id, args) = receiver else {
-            return;
-        };
-        let info = self.checked.world.struct_info(*id);
-        if info.is_opaque && info.module != module {
-            return;
-        }
-        for (name, field) in &info.fields {
-            out.push(Symbol {
-                name: name.clone(),
-                kind: SymbolKind::Binding,
-                ty: Some(self.show(&field.instantiate(args))),
-                assignable: false,
-                effects: Vec::new(),
-                declared_at: None,
-            });
-        }
-    }
-
-    fn member_enum_qualifier(&self, index: usize, qualifier: &MemberQualifier) -> Option<EnumId> {
+    fn member_enum_qualifier(
+        &self,
+        projection: &projection::Projection<'_, '_>,
+        index: usize,
+        qualifier: &MemberQualifier,
+    ) -> Result<Option<EnumId>, CompilerError> {
+        let meter = projection.meter();
         let current = module_id(index);
         let id = match &qualifier.module {
             None => {
-                if self.visible_binding(index, &qualifier.name, qualifier.at) {
-                    return None;
+                if projection.visible_binding(index, &qualifier.name, qualifier.at)? {
+                    return Ok(None);
                 }
-                match self
-                    .checked
-                    .world
-                    .field_type_qualifier(current, &qualifier.name)
-                {
+                let info = self.checked.world.module(current);
+                meter.lookup(
+                    u64::try_from(qualifier.name.len()).map_err(|_| meter.overflow_error())?,
+                )?;
+                let definition = match info.types.get(&qualifier.name).copied() {
+                    Some(definition) => Some(definition),
+                    None => {
+                        meter.lookup(
+                            u64::try_from(qualifier.name.len())
+                                .map_err(|_| meter.overflow_error())?,
+                        )?;
+                        if info.values.contains_key(&qualifier.name) {
+                            return Ok(None);
+                        }
+                        meter.lookup(
+                            u64::try_from(qualifier.name.len())
+                                .map_err(|_| meter.overflow_error())?,
+                        )?;
+                        if info.imports.contains_key(&qualifier.name) {
+                            return Ok(None);
+                        }
+                        let mut found = None;
+                        for (enum_index, info) in self
+                            .checked
+                            .world
+                            .enums
+                            .iter()
+                            .take(crate::check::world::PRELUDE_ENUMS)
+                            .enumerate()
+                        {
+                            meter.work(1)?;
+                            if info.module == ModuleId(0)
+                                && text_eq(meter, &info.name, &qualifier.name)?
+                            {
+                                let enum_index = u32::try_from(enum_index)
+                                    .map_err(|_| meter.overflow_error())?;
+                                found = Some(TypeDef::Enum(EnumId(enum_index)));
+                                break;
+                            }
+                        }
+                        found
+                    }
+                };
+                match definition {
                     Some(TypeDef::Enum(id)) => id,
-                    Some(TypeDef::Struct(_)) => return None,
-                    None => return None,
+                    Some(TypeDef::Struct(_)) | None => return Ok(None),
                 }
             }
-            Some((alias, at)) => {
+            Some(alias) => {
                 let info = self.checked.world.module(current);
-                if self.visible_binding(index, alias, *at) || info.values.contains_key(alias) {
-                    return None;
+                if projection.visible_binding(index, alias, qualifier.module_at)? {
+                    return Ok(None);
                 }
-                let target = *info.imports.get(alias)?;
-                match self.checked.world.declared_type(target, &qualifier.name) {
-                    Some(TypeDef::Enum(id)) => id,
-                    _ => return None,
+                meter.lookup(u64::try_from(alias.len()).map_err(|_| meter.overflow_error())?)?;
+                if info.values.contains_key(alias) {
+                    return Ok(None);
+                }
+                meter.lookup(u64::try_from(alias.len()).map_err(|_| meter.overflow_error())?)?;
+                let Some(target) = info.imports.get(alias).copied() else {
+                    return Ok(None);
+                };
+                let target_info = self.checked.world.module(target);
+                meter.lookup(
+                    u64::try_from(qualifier.name.len()).map_err(|_| meter.overflow_error())?,
+                )?;
+                match target_info.types.get(&qualifier.name).copied() {
+                    Some(TypeDef::Enum(id))
+                        if self.checked.world.enum_info(id).module == target =>
+                    {
+                        id
+                    }
+                    _ => return Ok(None),
                 }
             }
         };
         let info = self.checked.world.enum_info(id);
-        (info.module == current || info.is_pub && !info.is_opaque).then_some(id)
-    }
-
-    fn visible_binding(&self, index: usize, name: &str, at: u32) -> bool {
-        self.checked.module_tables[index]
-            .bindings
-            .iter()
-            .any(|binding| {
-                binding.name == name
-                    && binding.visible_from <= at
-                    && binding.over.start <= at
-                    && at <= binding.over.end
-            })
+        meter.poll()?;
+        Ok((info.module == current || info.is_pub && !info.is_opaque).then_some(id))
     }
 
     fn member_module_qualifier(
         &self,
+        projection: &projection::Projection<'_, '_>,
         index: usize,
         qualifier: &MemberQualifier,
-    ) -> Option<ModuleId> {
-        if qualifier.module.is_some() || self.visible_binding(index, &qualifier.name, qualifier.at)
+    ) -> Result<Option<ModuleId>, CompilerError> {
+        if qualifier.module.is_some()
+            || projection.visible_binding(index, &qualifier.name, qualifier.at)?
         {
-            return None;
+            return Ok(None);
         }
+        let meter = projection.meter();
         let current = self.checked.world.module(module_id(index));
+        meter.lookup(u64::try_from(qualifier.name.len()).map_err(|_| meter.overflow_error())?)?;
         if current.values.contains_key(&qualifier.name) {
-            return None;
+            return Ok(None);
         }
-        current.imports.get(&qualifier.name).copied()
+        meter.lookup(u64::try_from(qualifier.name.len()).map_err(|_| meter.overflow_error())?)?;
+        let found = current.imports.get(&qualifier.name).copied();
+        meter.poll()?;
+        Ok(found)
     }
 
-    fn member_qualifier_value_types(&self, index: usize, qualifier: &MemberQualifier) -> Vec<Ty> {
-        let world = &self.checked.world;
-        let current = module_id(index);
-        let mut out = Vec::new();
-        match &qualifier.module {
-            None => {
-                if self.visible_binding(index, &qualifier.name, qualifier.at) {
-                    return out;
-                }
-                let variants = world.bare_variants(current, &qualifier.name);
-                if variants.len() > 1 {
-                    return out;
-                }
-                if let Some(TypeDef::Struct(id)) = world.module(current).types.get(&qualifier.name)
-                {
-                    let info = world.struct_info(*id);
-                    if info.module == current || info.is_pub && !info.is_opaque {
-                        let args: Vec<_> = (0..info.generics).map(Ty::Var).collect();
-                        out.push(world.struct_value_type(*id, &args));
-                    }
-                }
-                if let [(id, variant)] = variants.as_slice() {
-                    let info = world.enum_info(*id);
-                    if info.module == current || info.is_pub && !info.is_opaque {
-                        let args: Vec<_> = (0..info.generics).map(Ty::Var).collect();
-                        out.push(world.variant_value_type(*id, *variant, &args));
-                    }
-                }
-            }
-            Some((alias, at)) => {
-                let module = world.module(current);
-                if self.visible_binding(index, alias, *at) || module.values.contains_key(alias) {
-                    return out;
-                }
-                let Some(target) = module.imports.get(alias) else {
-                    return out;
-                };
-                let Some(TypeDef::Struct(id)) = world.declared_type(*target, &qualifier.name)
-                else {
-                    return out;
-                };
-                let info = world.struct_info(id);
-                if info.is_pub && !info.is_opaque {
-                    let args: Vec<_> = (0..info.generics).map(Ty::Var).collect();
-                    out.push(world.struct_value_type(id, &args));
-                }
-            }
-        }
-        out
-    }
-
-    fn type_position(&self, index: usize, at: u32) -> bool {
+    fn type_position(
+        &self,
+        projection: &projection::Projection<'_, '_>,
+        index: usize,
+        at: u32,
+    ) -> Result<bool, CompilerError> {
+        let meter = projection.meter();
         let module = &self.modules[index].lowered.module;
-        module
-            .types
-            .iter()
-            .any(|ty| ty.span.start <= at && at <= ty.span.end)
-            || module
-                .pats
-                .iter()
-                .any(|pat| pat.span.start <= at && at <= pat.span.end)
-    }
-
-    fn module_members(&self, target: ModuleId, types_only: bool) -> Vec<Symbol> {
-        let world = &self.checked.world;
-        let module = world.module(target);
-        let mut out = Vec::new();
-        for (name, definition) in &module.types {
-            if world.declared_type(target, name) != Some(*definition) {
-                continue;
-            }
-            let visible = match definition {
-                TypeDef::Struct(id) => world.struct_info(*id).is_pub,
-                TypeDef::Enum(id) => world.enum_info(*id).is_pub,
-            };
-            if visible && !crate::check::world::is_anonymous(name) {
-                out.push(self.type_symbol(name, *definition));
+        for ty in &module.types {
+            meter.work(1)?;
+            if ty.span.start <= at && at <= ty.span.end {
+                return Ok(true);
             }
         }
-        if !types_only {
-            for (name, definition) in &module.values {
-                if crate::check::world::is_anonymous(name) {
-                    continue;
-                }
-                match definition {
-                    ValueDef::Fns(functions) => {
-                        if let Some(id) = functions.iter().find(|id| world.fn_info(**id).is_pub) {
-                            out.push(self.function_member(*id));
-                        }
-                    }
-                    ValueDef::Const(id) if world.const_info(*id).is_pub => {
-                        out.push(self.value_symbol(name, definition));
-                    }
-                    ValueDef::Variant(id, _)
-                        if {
-                            let info = world.enum_info(*id);
-                            info.is_pub && !info.is_opaque
-                        } =>
-                    {
-                        out.push(self.value_symbol(name, definition))
-                    }
-                    ValueDef::Builtins(_) | ValueDef::Const(_) | ValueDef::Variant(_, _) => {}
-                }
+        for pat in &module.pats {
+            meter.work(1)?;
+            if pat.span.start <= at && at <= pat.span.end {
+                return Ok(true);
             }
         }
-        let mut seen = std::collections::HashSet::new();
-        out.retain(|symbol| seen.insert((symbol.name.clone(), symbol.kind)));
-        out.sort_by(|left, right| left.name.cmp(&right.name));
-        out
+        meter.poll()?;
+        Ok(false)
     }
 
-    fn member_receiver(&self, index: usize, access: &MemberAccess) -> Option<ExprId> {
+    fn member_receiver(
+        &self,
+        projection: &projection::Projection<'_, '_>,
+        index: usize,
+        access: &MemberAccess,
+    ) -> Result<Option<ExprId>, CompilerError> {
+        let meter = projection.meter();
         let module = &self.modules[index].lowered.module;
-        if let Some(base) = module.exprs.iter().find_map(|expr| match &expr.kind {
-            ast::ExprKind::MethodCall {
+        for expr in &module.exprs {
+            meter.work(1)?;
+            if let ast::ExprKind::MethodCall {
                 base,
                 access_span: Some(span),
                 ..
-            } if *span == access.operator => Some(*base),
-            _ => None,
-        }) {
-            return Some(base);
+            } = &expr.kind
+                && *span == access.operator
+            {
+                return Ok(Some(*base));
+            }
         }
 
         let data = &self.modules[index];
@@ -1237,165 +1097,154 @@ impl Session {
         } else {
             TokenKind::Dot
         };
-        let base_span = tree
-            .nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, node)| node.kind == crate::syntax::kind::NodeKind::FieldExpr)
-            .filter_map(|(index, _)| {
-                let id = crate::syntax::tree::NodeId(index as u32);
-                (tree
-                    .token_of(&data.lexed, id, operator_kind)
-                    .map(|token| token.span)
-                    == Some(access.operator))
-                .then_some(id)
-            })
-            .min_by_key(|id| {
-                let span = tree.node(*id).span;
-                span.end.saturating_sub(span.start)
-            })
-            .and_then(|field| {
-                tree.child_nodes(field)
-                    .filter(|child| tree.node(*child).span.end <= access.operator.start)
-                    .max_by_key(|child| tree.node(*child).span.end)
-            })
-            .map(|base| tree.node(base).span);
-        if let Some(base_span) = base_span
-            && let Some(expr) = module
-                .exprs
-                .iter()
-                .enumerate()
-                .filter(|(_, expr)| {
-                    base_span.start <= expr.span.start
-                        && expr.span.end <= base_span.end
-                        && expr.span.end > expr.span.start
-                })
-                .max_by_key(|(_, expr)| expr.span.end - expr.span.start)
-                .map(|(index, _)| ExprId(index as u32))
-        {
-            return Some(expr);
-        }
-
-        module
-            .exprs
-            .iter()
-            .enumerate()
-            .filter(|(_, expr)| {
-                expr.span.end == access.receiver_end
-                    && expr.span.end > expr.span.start
-                    && !matches!(expr.kind, ast::ExprKind::Missing)
-            })
-            .max_by_key(|(_, expr)| expr.span.end - expr.span.start)
-            .map(|(index, _)| ExprId(index as u32))
-            .or_else(|| {
-                self.expr_at(index, access.receiver_start)
-                    .filter(|expr| !matches!(module.expr(*expr).kind, ast::ExprKind::Missing))
-            })
-            .or_else(|| {
-                self.widening(index, access.receiver_start)
-                    .find(|expr| !matches!(module.expr(*expr).kind, ast::ExprKind::Missing))
-            })
-    }
-
-    fn map_place_projection_type(&self, index: usize, expr: ExprId) -> Option<MapPlaceProjection> {
-        let module = &self.modules[index].lowered.module;
-        let tables = &self.checked.module_tables[index];
-        let (ty, derived) = self.place_projection_type(index, expr)?;
-        if !derived {
-            return None;
-        }
-        let mutable = self.mutable_place(index, expr);
-        let direct = match module.expr(expr).kind {
-            ast::ExprKind::Index { base, .. } => self
-                .place_projection_type(index, base)
-                .is_some_and(|(ty, derived)| {
-                    !derived
-                        && matches!(ty, Ty::Map(_, _))
-                        && tables.index_kind.get(&expr) == Some(&IndexKind::MapKey)
-                }),
-            _ => false,
-        };
-        Some(MapPlaceProjection {
-            ty,
-            direct,
-            mutable,
-        })
-    }
-
-    fn place_projection_type(&self, index: usize, mut expr: ExprId) -> Option<(Ty, bool)> {
-        let module = &self.modules[index].lowered.module;
-        let tables = &self.checked.module_tables[index];
-        let mut projections = Vec::new();
-        let mut ty = loop {
-            match &module.expr(expr).kind {
-                ast::ExprKind::Name(name) => {
-                    let at = module.expr(expr).span.start;
-                    break tables.expr_tys.get(&expr).cloned().or_else(|| {
-                        self.binding_at(index, name, at)
-                            .map(|binding| binding.ty.clone())
-                    })?;
-                }
-                ast::ExprKind::Field {
-                    base,
-                    optional: false,
-                    ..
-                }
-                | ast::ExprKind::Index { base, .. } => {
-                    projections.push(expr);
-                    expr = *base;
-                }
-                _ => break tables.expr_tys.get(&expr)?.clone(),
+        let mut field = None;
+        let mut field_width = u32::MAX;
+        for (node_index, node) in tree.nodes.iter().enumerate() {
+            meter.work(1)?;
+            if node.kind != crate::syntax::kind::NodeKind::FieldExpr {
+                continue;
             }
-        };
-        let mut derived = false;
-        for expr in projections.into_iter().rev() {
-            ty = match &module.expr(expr).kind {
-                ast::ExprKind::Field { name, .. } => {
-                    let Ty::Struct(id, args) = &ty else {
-                        return None;
-                    };
-                    self.checked
-                        .world
-                        .struct_info(*id)
-                        .fields
-                        .iter()
-                        .find(|(field, _)| field == &name.text)?
-                        .1
-                        .instantiate(args)
+            let mut matched = false;
+            for child in &node.children {
+                meter.work(1)?;
+                let crate::syntax::tree::Child::Token(token) = child else {
+                    continue;
+                };
+                let Some(token) = data.lexed.tokens.get(*token as usize) else {
+                    return Err(meter.stop_error(CompilerError::Invalidated));
+                };
+                if crate::syntax::tree::is_trivia(token.kind) {
+                    continue;
                 }
-                ast::ExprKind::Index { .. } => {
-                    let kind = tables.index_kind.get(&expr).copied();
-                    let (next, through_map) = index_projection(&ty, kind)?;
-                    derived |= through_map;
-                    next
+                if token.kind == operator_kind {
+                    matched = token.span == access.operator;
+                    break;
                 }
-                _ => unreachable!("only field and index projections are queued"),
-            };
+            }
+            if !matched {
+                continue;
+            }
+            let width = node.span.end.saturating_sub(node.span.start);
+            if width < field_width {
+                let node_index = u32::try_from(node_index).map_err(|_| meter.overflow_error())?;
+                field = Some(crate::syntax::tree::NodeId(node_index));
+                field_width = width;
+            }
         }
-        Some((ty, derived))
+        let mut base = None;
+        let mut base_end = 0;
+        if let Some(field) = field {
+            for child in &tree.node(field).children {
+                meter.work(1)?;
+                let crate::syntax::tree::Child::Node(child) = child else {
+                    continue;
+                };
+                let span = tree.node(*child).span;
+                if span.end <= access.operator.start && (base.is_none() || span.end >= base_end) {
+                    base = Some(*child);
+                    base_end = span.end;
+                }
+            }
+        }
+        let base_span = base.map(|base| tree.node(base).span);
+        if let Some(base_span) = base_span {
+            let mut best = None;
+            let mut best_width = 0;
+            for (expr_index, expr) in module.exprs.iter().enumerate() {
+                meter.work(1)?;
+                if base_span.start <= expr.span.start
+                    && expr.span.end <= base_span.end
+                    && expr.span.end > expr.span.start
+                {
+                    let width = expr.span.end - expr.span.start;
+                    if width >= best_width {
+                        let expr_index =
+                            u32::try_from(expr_index).map_err(|_| meter.overflow_error())?;
+                        best = Some(ExprId(expr_index));
+                        best_width = width;
+                    }
+                }
+            }
+            if best.is_some() {
+                return Ok(best);
+            }
+        }
+
+        let mut exact = None;
+        let mut exact_width = 0;
+        for (expr_index, expr) in module.exprs.iter().enumerate() {
+            meter.work(1)?;
+            if expr.span.end == access.receiver_end
+                && expr.span.end > expr.span.start
+                && !matches!(expr.kind, ast::ExprKind::Missing)
+            {
+                let width = expr.span.end - expr.span.start;
+                if width >= exact_width {
+                    let expr_index =
+                        u32::try_from(expr_index).map_err(|_| meter.overflow_error())?;
+                    exact = Some(ExprId(expr_index));
+                    exact_width = width;
+                }
+            }
+        }
+        if exact.is_some() {
+            return Ok(exact);
+        }
+        if let Some(expr) = projection.expr_at(index, access.receiver_start)? {
+            meter.work(1)?;
+            if !matches!(module.expr(expr).kind, ast::ExprKind::Missing) {
+                return Ok(Some(expr));
+            }
+        }
+        if let Some(expr) = projection.first_non_missing_widening(index, access.receiver_start)? {
+            return Ok(Some(expr));
+        }
+        meter.poll()?;
+        Ok(None)
     }
 
-    fn mutable_place(&self, index: usize, mut expr: ExprId) -> bool {
+    fn mutable_place(
+        &self,
+        projection: &projection::Projection<'_, '_>,
+        index: usize,
+        mut expr: ExprId,
+    ) -> Result<bool, CompilerError> {
+        let meter = projection.meter();
         let module = &self.modules[index].lowered.module;
         let tables = &self.checked.module_tables[index];
         loop {
+            meter.work(1)?;
             match &module.expr(expr).kind {
                 ast::ExprKind::Name(name) => {
                     let at = module.expr(expr).span.start;
-                    return match tables.name_res.get(&expr) {
-                        Some(NameRes::Local(_)) => self.binding_assignable(index, name, at),
-                        Some(NameRes::Capture(capture)) => {
-                            self.mutable_capture(index, name, at, *capture)
+                    meter.lookup(4)?;
+                    let result = match tables.name_res.get(&expr) {
+                        Some(NameRes::Local(_)) => {
+                            self.binding_assignable(projection, index, name, at)?
                         }
-                        None if !tables.closures.keys().any(|closure| {
-                            let span = module.expr(*closure).span;
-                            span.start <= at && at <= span.end
-                        }) =>
-                        {
-                            self.binding_assignable(index, name, at)
+                        Some(NameRes::Capture(capture)) => {
+                            self.mutable_capture(projection, index, name, at, *capture)?
+                        }
+                        None => {
+                            let mut enclosed = false;
+                            for closure in tables.closures.keys() {
+                                meter.work(1)?;
+                                let span = module.expr(*closure).span;
+                                if span.start <= at && at <= span.end {
+                                    enclosed = true;
+                                    break;
+                                }
+                            }
+                            if enclosed {
+                                false
+                            } else {
+                                self.binding_assignable(projection, index, name, at)?
+                            }
                         }
                         _ => false,
                     };
+                    meter.poll()?;
+                    return Ok(result);
                 }
                 ast::ExprKind::Field {
                     base,
@@ -1403,148 +1252,110 @@ impl Session {
                     ..
                 }
                 | ast::ExprKind::Index { base, .. } => expr = *base,
-                _ => return false,
+                _ => return Ok(false),
             }
         }
     }
 
-    fn binding_assignable(&self, index: usize, name: &str, at: u32) -> bool {
-        self.binding_at(index, name, at)
-            .is_some_and(|binding| binding.assignable)
+    fn binding_assignable(
+        &self,
+        projection: &projection::Projection<'_, '_>,
+        index: usize,
+        name: &str,
+        at: u32,
+    ) -> Result<bool, CompilerError> {
+        Ok(self
+            .binding_at(projection, index, name, at)?
+            .is_some_and(|binding| binding.assignable))
     }
 
-    fn binding_at(&self, index: usize, name: &str, at: u32) -> Option<&crate::check::Binding> {
-        self.checked.module_tables[index]
-            .bindings
-            .iter()
-            .filter(|binding| {
-                binding.name == name
-                    && binding.visible_from <= at
-                    && binding.over.start <= at
-                    && at <= binding.over.end
-            })
-            .min_by_key(|binding| binding.over.end - binding.over.start)
+    fn binding_at(
+        &self,
+        projection: &projection::Projection<'_, '_>,
+        index: usize,
+        name: &str,
+        at: u32,
+    ) -> Result<Option<&crate::check::Binding>, CompilerError> {
+        let meter = projection.meter();
+        let mut found = None;
+        let mut width = u32::MAX;
+        for binding in &self.checked.module_tables[index].bindings {
+            meter.work(1)?;
+            if text_eq(meter, &binding.name, name)?
+                && binding.visible_from <= at
+                && binding.over.start <= at
+                && at <= binding.over.end
+            {
+                let candidate = binding.over.end - binding.over.start;
+                if candidate < width {
+                    found = Some(binding);
+                    width = candidate;
+                }
+            }
+        }
+        meter.poll()?;
+        Ok(found)
     }
 
-    fn mutable_capture(&self, index: usize, name: &str, at: u32, capture: u32) -> bool {
+    fn mutable_capture(
+        &self,
+        projection: &projection::Projection<'_, '_>,
+        index: usize,
+        name: &str,
+        at: u32,
+        capture: u32,
+    ) -> Result<bool, CompilerError> {
+        let meter = projection.meter();
         let module = &self.modules[index].lowered.module;
         let tables = &self.checked.module_tables[index];
-        let mut closures: Vec<ExprId> = tables
-            .closures
-            .keys()
-            .copied()
-            .filter(|closure| {
+        let mut closures = Vec::new();
+        let mut closures_capacity = 0;
+        let result = (|| {
+            for closure in tables.closures.keys().copied() {
+                meter.work(1)?;
+                let span = module.expr(closure).span;
+                if span.start <= at && at <= span.end {
+                    projection::push_slot(meter, &mut closures, &mut closures_capacity, closure)?;
+                }
+            }
+            let closure_count =
+                u64::try_from(closures.len()).map_err(|_| meter.overflow_error())?;
+            meter.sort(
+                closure_count,
+                closure_count
+                    .checked_mul(4)
+                    .ok_or_else(|| meter.overflow_error())?,
+            )?;
+            closures.sort_by_key(|closure| {
                 let span = module.expr(*closure).span;
-                span.start <= at && at <= span.end
-            })
-            .collect();
-        closures.sort_by_key(|closure| {
-            let span = module.expr(*closure).span;
-            span.end.saturating_sub(span.start)
-        });
+                span.end.saturating_sub(span.start)
+            });
 
-        let mut source = CaptureSource::Capture(capture);
-        for closure in closures {
-            let CaptureSource::Capture(capture) = source else {
-                break;
-            };
-            let Some(info) = tables.closures.get(&closure) else {
-                return false;
-            };
-            if info.escaping {
-                return false;
+            let mut source = CaptureSource::Capture(capture);
+            for closure in &closures {
+                meter.work(1)?;
+                let CaptureSource::Capture(capture) = source else {
+                    break;
+                };
+                meter.lookup(4)?;
+                let Some(info) = tables.closures.get(closure) else {
+                    return Ok(false);
+                };
+                if info.escaping {
+                    return Ok(false);
+                }
+                meter.work(1)?;
+                let Some(next) = info.captures.get(capture as usize) else {
+                    return Ok(false);
+                };
+                source = *next;
             }
-            let Some(next) = info.captures.get(capture as usize) else {
-                return false;
-            };
-            source = *next;
-        }
-        matches!(source, CaptureSource::Local(_)) && self.binding_assignable(index, name, at)
-    }
-
-    fn value_symbol(&self, name: &str, def: &ValueDef) -> Symbol {
-        let world = &self.checked.world;
-        let (kind, ty, effects) = match def {
-            // An overloaded name is shown by its first candidate; completion
-            // offers the name, and the call site is what picks.
-            ValueDef::Fns(set) if !set.is_empty() => {
-                let id = set[0];
-                let info = world.fn_info(id);
-                let params: Vec<Ty> = info.params.iter().map(|p| p.ty.clone()).collect();
-                (
-                    SymbolKind::Function,
-                    Some(self.show_fn(id, &Ty::Fn(params, Box::new(info.ret.clone())))),
-                    self.render_effects(&info.declared_effects),
-                )
-            }
-            ValueDef::Fns(_) => (SymbolKind::Function, None, Vec::new()),
-            ValueDef::Const(id) => (
-                SymbolKind::Constant,
-                Some(self.show(&self.checked.const_tys[id.0 as usize])),
-                Vec::new(),
-            ),
-            ValueDef::Variant(id, variant) => {
-                return self.variant_symbol(name, *id, *variant);
-            }
-            ValueDef::Builtins(ids) => {
-                let shown = ids.first().map(|id| {
-                    let sig = world.builtin(*id);
-                    self.show(&Ty::Fn(sig.params.clone(), Box::new(sig.ret.clone())))
-                });
-                (SymbolKind::Builtin, shown, Vec::new())
-            }
-        };
-        Symbol {
-            name: name.to_string(),
-            kind,
-            ty,
-            assignable: false,
-            effects,
-            declared_at: None,
-        }
-    }
-
-    fn variant_symbol(&self, name: &str, id: crate::check::types::EnumId, variant: u32) -> Symbol {
-        let info = self.checked.world.enum_info(id);
-        let args: Vec<Ty> = (0..info.generics).map(Ty::Param).collect();
-        let ty = self.checked.world.variant_value_type(id, variant, &args);
-        Symbol {
-            name: name.to_string(),
-            kind: SymbolKind::Variant,
-            ty: Some(self.show(&ty)),
-            assignable: false,
-            effects: Vec::new(),
-            declared_at: self.openable(info.module, info.name_span),
-        }
-    }
-
-    fn type_symbol(&self, name: &str, def: crate::check::world::TypeDef) -> Symbol {
-        use crate::check::world::TypeDef;
-        let world = &self.checked.world;
-        // One dispatch. There were two, and the first also cloned the item's
-        // doc comment to discard it a line later: [Symbol] has nowhere to put
-        // one.
-        let (kind, module, span) = match def {
-            TypeDef::Struct(id) => {
-                let info = world.struct_info(id);
-                (SymbolKind::Struct, info.module, info.span)
-            }
-            TypeDef::Enum(id) => {
-                let info = world.enum_info(id);
-                (SymbolKind::Enum, info.module, info.span)
-            }
-        };
-        let declared_at = self
-            .module_index(module)
-            .map(|module| self.locate(module, span));
-        Symbol {
-            name: name.to_string(),
-            kind,
-            ty: None,
-            assignable: false,
-            effects: Vec::new(),
-            declared_at,
-        }
+            let result = matches!(source, CaptureSource::Local(_))
+                && self.binding_assignable(projection, index, name, at)?;
+            meter.poll()?;
+            Ok(result)
+        })();
+        projection::finish_scalar_buffer(meter, closures, closures_capacity, result)
     }
 
     /// What can follow a member or path access here: public module items,
@@ -1594,199 +1405,207 @@ impl Session {
         allow_probe: bool,
     ) -> Result<Option<Vec<Symbol>>, CompilerError> {
         request.poll()?;
-        let Some(index) = self.index_of(file) else {
-            return Ok(None);
-        };
-        let source = &self.modules[index].source;
-        let Some(head) = source.get(..offset as usize) else {
-            return Ok(None);
-        };
-        let role = self.speculation_role(index, offset, "member-access");
-        let db = RootDatabase::default();
-        let input = SourceFile::new(&db, self.modules[index].path.clone(), head.to_string());
-        let lexed = request.lex_in(&db, input, &role)?;
-        let Some(access) = member_access(head, &lexed) else {
-            return Ok(None);
-        };
-        let tables = &self.checked.module_tables[index];
-        let mut out = Vec::new();
-        let mut enum_qualifier = false;
-        if !access.optional
-            && let Some(qualifier) = &access.qualifier
-            && let Some(target) = self.member_module_qualifier(index, qualifier)
-        {
-            return Ok(Some(self.module_members(
-                target,
-                self.type_position(index, access.operator.start),
-            )));
-        }
-        if !access.optional
-            && let Some(qualifier) = &access.qualifier
-            && let Some(enm) = self.member_enum_qualifier(index, qualifier)
-        {
-            enum_qualifier = true;
-            let info = self.checked.world.enum_info(enm);
-            out.extend(
-                info.variants
-                    .iter()
-                    .enumerate()
-                    .map(|(variant, (name, _))| self.variant_symbol(name, enm, variant as u32)),
-            );
-        }
-        let qualifier_value_tys = access
-            .qualifier
-            .as_ref()
-            .map(|qualifier| self.member_qualifier_value_types(index, qualifier))
-            .unwrap_or_default();
-        if !qualifier_value_tys.is_empty() {
-            let caller_bounds = self
-                .fn_at(index, offset)
-                .map(|id| self.checked.world.fn_info(id).bounds.as_slice())
-                .unwrap_or(&[]);
-            for ty in qualifier_value_tys {
-                for name in self.checked.world.ufcs_names(module_id(index), &ty) {
-                    out.extend(self.dot_candidates(
-                        request,
-                        module_id(index),
-                        &name,
-                        &ty,
-                        ReceiverUse::Read,
-                        caller_bounds,
-                    )?);
-                }
-            }
-            let variant_names: std::collections::HashSet<String> = out
-                .iter()
-                .filter(|symbol| symbol.kind == SymbolKind::Variant)
-                .map(|symbol| symbol.name.clone())
-                .collect();
-            out.retain(|symbol| {
-                symbol.kind == SymbolKind::Variant || !variant_names.contains(&symbol.name)
-            });
-            let mut seen = std::collections::HashSet::new();
-            out.retain(|symbol| seen.insert((symbol.name.clone(), symbol.kind, symbol.ty.clone())));
-            out.sort_by(|left, right| left.name.cmp(&right.name).then(left.ty.cmp(&right.ty)));
-            return Ok(Some(out));
-        }
-        if enum_qualifier {
-            out.sort_by(|a, b| a.name.cmp(&b.name));
-            return Ok(Some(out));
-        }
-        let receiver = self.member_receiver(index, &access);
-        let Some(receiver) = receiver else {
-            if allow_probe && out.is_empty() {
-                return self.probe_member_context(request, file, offset);
-            }
-            out.sort_by(|a, b| a.name.cmp(&b.name));
-            return Ok(Some(out));
-        };
-
-        let map_place = (!access.optional)
-            .then(|| self.map_place_projection_type(index, receiver))
-            .flatten();
-        let mut ty = match tables.expr_tys.get(&receiver).cloned().or_else(|| {
-            self.place_projection_type(index, receiver)
-                .map(|(ty, _)| ty)
-        }) {
-            Some(ty) => ty,
-            None => match &map_place {
-                Some(place) if place.direct => self.checked.world.option_of(place.ty.clone()),
-                Some(place) => place.ty.clone(),
-                None => {
-                    if allow_probe {
-                        return self.probe_member_context(request, file, offset);
-                    }
-                    out.sort_by(|a, b| a.name.cmp(&b.name));
-                    return Ok(Some(out));
-                }
-            },
-        };
-        if access.optional {
-            let Ty::Enum(id, args) = &ty else {
-                return Ok(Some(Vec::new()));
+        projection::Projection::run(self, request, |projection| {
+            let Some(index) = projection.index_of(file)? else {
+                return Ok(None);
             };
-            if *id != self.checked.world.option || args.len() != 1 {
-                return Ok(Some(Vec::new()));
-            }
-            ty = args[0].clone();
-        }
-        let place_only = map_place.as_ref().is_some_and(|place| !place.direct);
-        if map_place
-            .as_ref()
-            .is_some_and(|place| !place.direct && !place.mutable)
-        {
-            return Ok(Some(out));
-        }
-        if place_only {
-            ty = map_place
-                .as_ref()
-                .map(|place| place.ty.clone())
-                .unwrap_or(ty);
-        }
-        self.extend_fields(module_id(index), &ty, &mut out);
-        let receiver_use = if place_only {
-            ReceiverUse::Inout
-        } else if access.optional || map_place.is_some() {
-            ReceiverUse::Read
-        } else if self.mutable_place(index, receiver) {
-            ReceiverUse::Any
-        } else {
-            ReceiverUse::Read
-        };
-        let caller_bounds = self
-            .fn_at(index, offset)
-            .map(|id| self.checked.world.fn_info(id).bounds.as_slice())
-            .unwrap_or(&[]);
-        for name in self.checked.world.ufcs_names(module_id(index), &ty) {
-            out.extend(self.dot_candidates(
-                request,
-                module_id(index),
-                &name,
-                &ty,
-                receiver_use,
-                caller_bounds,
-            )?);
-        }
-        if let Some(place) = map_place.filter(|place| place.direct && place.mutable) {
-            self.extend_fields(module_id(index), &place.ty, &mut out);
-            for name in self.checked.world.ufcs_names(module_id(index), &place.ty) {
-                out.extend(self.dot_candidates(
-                    request,
-                    module_id(index),
-                    &name,
-                    &place.ty,
-                    ReceiverUse::Inout,
-                    caller_bounds,
-                )?);
-            }
-        }
-        let variant_names: std::collections::HashSet<String> = out
-            .iter()
-            .filter(|symbol| symbol.kind == SymbolKind::Variant)
-            .map(|symbol| symbol.name.clone())
-            .collect();
-        out.retain(|symbol| {
-            symbol.kind == SymbolKind::Variant || !variant_names.contains(&symbol.name)
-        });
-        let mut seen = std::collections::HashSet::new();
-        out.retain(|symbol| {
-            let declared_at = symbol.declared_at.as_ref().map(|location| {
-                (
-                    location.file.clone(),
-                    location.span.start,
-                    location.span.end,
-                )
-            });
-            seen.insert((
-                symbol.name.clone(),
-                symbol.kind,
-                symbol.ty.clone(),
-                symbol.effects.clone(),
-                declared_at,
-            ))
-        });
-        out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.ty.cmp(&b.ty)));
-        Ok(Some(out))
+            let source = &self.modules[index].source;
+            let Some(head) = source.get(..offset as usize) else {
+                return Ok(None);
+            };
+            let role =
+                self.speculation_role_with_request(request, index, offset, "member-access")?;
+            let db = RootDatabase::default();
+            (|| {
+                let (path, input_head) = copy_temporary_source_inputs(
+                    request.control(),
+                    &self.modules[index].path,
+                    head,
+                )?;
+                let lexed = db.with_database(|database| {
+                    let input = SourceFile::new(request, database, path, input_head)?;
+                    request.lex_in(database, input, &role)
+                })?;
+                let Some(access) = member_access_with_request(request, head, &lexed)? else {
+                    return Ok(None);
+                };
+                let result = (|| {
+                    let tables = &self.checked.module_tables[index];
+                    let mut out = Vec::new();
+                    let mut out_capacity = 0;
+                    let mut enum_qualifier = false;
+                    if !access.optional
+                        && let Some(qualifier) = &access.qualifier
+                        && let Some(target) =
+                            self.member_module_qualifier(projection, index, qualifier)?
+                    {
+                        return Ok(Some(projection.module_members(
+                            target,
+                            self.type_position(projection, index, access.operator.start)?,
+                        )?));
+                    }
+                    if !access.optional
+                        && let Some(qualifier) = &access.qualifier
+                        && let Some(enm) =
+                            self.member_enum_qualifier(projection, index, qualifier)?
+                    {
+                        enum_qualifier = true;
+                        let info = self.checked.world.enum_info(enm);
+                        for (variant, (name, _)) in info.variants.iter().enumerate() {
+                            request.control().charge_work(1)?;
+                            let variant = u32::try_from(variant).map_err(|_| {
+                                request.control().stop_error(CompilerError::Invalidated)
+                            })?;
+                            let symbol = projection.variant_symbol(name, enm, variant)?;
+                            projection::append_symbol(
+                                request,
+                                &mut out,
+                                &mut out_capacity,
+                                symbol,
+                            )?;
+                        }
+                    }
+                    if let Some(qualifier) = access.qualifier.as_ref()
+                        && projection.append_qualifier_candidates(
+                            index,
+                            qualifier,
+                            offset,
+                            &mut out,
+                            &mut out_capacity,
+                        )?
+                    {
+                        return projection::finish_qualifier_members(request, out).map(Some);
+                    }
+                    if enum_qualifier {
+                        return projection::sort_member_names(request, out).map(Some);
+                    }
+                    let receiver = self.member_receiver(projection, index, &access)?;
+                    let Some(receiver) = receiver else {
+                        if allow_probe && out.is_empty() {
+                            return self.probe_member_context(request, file, offset);
+                        }
+                        return projection::sort_member_names(request, out).map(Some);
+                    };
+                    let map_place = if access.optional {
+                        None
+                    } else {
+                        projection.map_place_projection_type(index, receiver)?
+                    };
+                    let meter = request.control();
+                    meter.lookup(4)?;
+                    let direct_ty = tables
+                        .expr_tys
+                        .get(&receiver)
+                        .map(|ty| projection.copy_ty(ty))
+                        .transpose()?;
+                    let inferred_ty = match direct_ty {
+                        Some(ty) => Some(ty),
+                        None => projection
+                            .place_projection_type(index, receiver)?
+                            .map(|(ty, _)| ty),
+                    };
+                    let mut ty = match inferred_ty {
+                        Some(ty) => ty,
+                        None => match &map_place {
+                            Some(place) if place.direct => projection.option_ty(&place.ty)?,
+                            Some(place) => projection.copy_ty(&place.ty)?,
+                            None => {
+                                if allow_probe {
+                                    return self.probe_member_context(request, file, offset);
+                                }
+                                return projection::sort_member_names(request, out).map(Some);
+                            }
+                        },
+                    };
+                    if access.optional {
+                        let Ty::Enum(id, args) = &ty else {
+                            projection::retire_ty(meter, &ty)?;
+                            return Ok(Some(Vec::new()));
+                        };
+                        if *id != self.checked.world.option || args.len() != 1 {
+                            projection::retire_ty(meter, &ty)?;
+                            return Ok(Some(Vec::new()));
+                        }
+                        let unwrapped = projection.copy_ty(&args[0])?;
+                        projection::retire_ty(meter, &ty)?;
+                        ty = unwrapped;
+                    }
+                    let place_only = map_place.as_ref().is_some_and(|place| !place.direct);
+                    if map_place
+                        .as_ref()
+                        .is_some_and(|place| !place.direct && !place.mutable)
+                    {
+                        projection::retire_ty(meter, &ty)?;
+                        if let Some(place) = map_place {
+                            projection.retire_map_place_projection(place)?;
+                        }
+                        return Ok(Some(out));
+                    }
+                    if place_only {
+                        let place = map_place
+                            .as_ref()
+                            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+                        let replacement = projection.copy_ty(&place.ty)?;
+                        projection::retire_ty(meter, &ty)?;
+                        ty = replacement;
+                    }
+                    projection.append_fields(module_id(index), &ty, &mut out, &mut out_capacity)?;
+                    let receiver_use = if place_only {
+                        ReceiverUse::Inout
+                    } else if access.optional || map_place.is_some() {
+                        ReceiverUse::Read
+                    } else if self.mutable_place(projection, index, receiver)? {
+                        ReceiverUse::Any
+                    } else {
+                        ReceiverUse::Read
+                    };
+                    let caller_bounds = match projection.fn_at(index, offset)? {
+                        Some(id) => {
+                            request.work(1)?;
+                            self.checked.world.fn_info(id).bounds.as_slice()
+                        }
+                        None => &[],
+                    };
+                    projection.append_ufcs_candidates(
+                        module_id(index),
+                        projection::DotReceiver {
+                            ty: &ty,
+                            usage: receiver_use,
+                        },
+                        caller_bounds,
+                        &mut out,
+                        &mut out_capacity,
+                    )?;
+                    if let Some(place) = map_place
+                        .as_ref()
+                        .filter(|place| place.direct && place.mutable)
+                    {
+                        projection.append_fields(
+                            module_id(index),
+                            &place.ty,
+                            &mut out,
+                            &mut out_capacity,
+                        )?;
+                        projection.append_ufcs_candidates(
+                            module_id(index),
+                            projection::DotReceiver {
+                                ty: &place.ty,
+                                usage: ReceiverUse::Inout,
+                            },
+                            caller_bounds,
+                            &mut out,
+                            &mut out_capacity,
+                        )?;
+                    }
+                    projection::retire_ty(meter, &ty)?;
+                    if let Some(place) = map_place {
+                        projection.retire_map_place_projection(place)?;
+                    }
+                    projection::finish_members(request, out).map(Some)
+                })();
+                finish_member_access(request.control(), access, result)
+            })()
+        })
     }
 
     fn probe_member_context(
@@ -1800,289 +1619,18 @@ impl Session {
         })
     }
 
-    fn dot_candidates(
-        &self,
-        request: &CompilerRequest,
-        module: ModuleId,
-        name: &str,
-        receiver: &Ty,
-        receiver_use: ReceiverUse,
-        caller_bounds: &[TraitSet],
-    ) -> Result<Vec<Symbol>, CompilerError> {
-        let world = &self.checked.world;
-        let found = world.ufcs_candidates_for_use_in(
-            module,
-            name,
-            receiver,
-            receiver_use,
-            caller_bounds,
-            request.control(),
-        )?;
-        if !found.functions.is_empty() {
-            return Ok(found
-                .functions
-                .into_iter()
-                .map(|id| self.function_member(id))
-                .collect());
-        }
-        Ok(found
-            .builtins
-            .into_iter()
-            .map(|id| {
-                let sig = world.builtin(id);
-                Symbol {
-                    name: name.to_string(),
-                    kind: SymbolKind::Builtin,
-                    ty: Some(self.show(&Ty::Fn(sig.params.clone(), Box::new(sig.ret.clone())))),
-                    assignable: false,
-                    effects: Vec::new(),
-                    declared_at: None,
-                }
-            })
-            .collect())
-    }
-
-    fn function_member(&self, id: FnId) -> Symbol {
-        let info = self.checked.world.fn_info(id);
-        let params: Vec<Ty> = info.params.iter().map(|param| param.ty.clone()).collect();
-        Symbol {
-            name: info.name.clone(),
-            kind: SymbolKind::Function,
-            ty: Some(self.show_fn(id, &Ty::Fn(params, Box::new(info.ret.clone())))),
-            assignable: false,
-            effects: self.render_effects(&info.declared_effects),
-            declared_at: self.openable(info.module, info.name_span),
-        }
-    }
-
     /// Where the name under a position was written.
-    pub fn definition(&self, file: &str, offset: u32) -> Option<Location> {
-        let index = self.index_of(file)?;
-        if let Some((id, field, _)) = self.callable_field_at(index, offset) {
-            return self.field_location(id, field);
-        }
-        if let Some(target) = self.callee_at(index, offset)
-            && let Some(location) = self.target_location(target)
-        {
-            return Some(location);
-        }
-        let tables = &self.checked.module_tables[index];
-        if let Some(pat) = self.pat_at(index, offset) {
-            let (module, span) = match tables.pat_res.get(&pat) {
-                Some(PatRes::Variant { enm, .. }) => {
-                    let info = self.checked.world.enum_info(*enm);
-                    (info.module, info.name_span)
-                }
-                Some(PatRes::Struct { id, .. }) => {
-                    let info = self.checked.world.struct_info(*id);
-                    (info.module, info.name_span)
-                }
-                _ => return None,
-            };
-            return self
-                .module_index(module)
-                .map(|module| self.locate(module, span));
-        }
-        let expr = self.expr_at(index, offset)?;
-        match tables.name_res.get(&expr)? {
-            NameRes::Local(_) => {
-                let name = match &self.modules[index].lowered.module.expr(expr).kind {
-                    ast::ExprKind::Name(name) => name.clone(),
-                    _ => return None,
-                };
-
-                let span = tables
-                    .bindings
-                    .iter()
-                    .filter(|b| b.name == name && b.decl.start <= offset && b.over.end >= offset)
-                    .map(|b| b.decl)
-                    .next_back()?;
-                Some(self.locate(index, span))
-            }
-            NameRes::Fn(id) => {
-                let info = self.checked.world.fn_info(*id);
-                let module = self.module_index(info.module)?;
-                Some(self.locate(module, info.name_span))
-            }
-            NameRes::Const(id) => {
-                let info = self.checked.world.const_info(*id);
-                let module = self.module_index(info.module)?;
-                Some(self.locate(module, info.name_span))
-            }
-            NameRes::StructCtor(id) => {
-                let info = self.checked.world.struct_info(*id);
-                let module = self.module_index(info.module)?;
-                Some(self.locate(module, info.name_span))
-            }
-            NameRes::Variant(id, _) => {
-                let info = self.checked.world.enum_info(*id);
-                let module = self.module_index(info.module)?;
-                Some(self.locate(module, info.name_span))
-            }
-            NameRes::Capture(_) | NameRes::Builtin(_) => None,
-        }
+    pub fn definition(&self, file: &str, offset: u32) -> Result<Option<Location>, CompilerError> {
+        publish_unbounded(|request| self.definition_with_request(request, file, offset))
     }
 
-    pub fn hover(&self, file: &str, offset: u32) -> Option<Hover> {
-        #[cfg(feature = "stack-profile")]
-        crate::stack_profile::sample("query.hover");
-        let index = self.index_of(file)?;
-        if let Some((id, field, ty)) = self.callable_field_at(index, offset) {
-            let info = self.checked.world.struct_info(id);
-            let name = &info.fields[field as usize].0;
-            return Some(Hover {
-                what: format!("field {}.{name}", info.name),
-                ty: Some(self.show(&ty)),
-                effects: Vec::new(),
-                docs: String::new(),
-                span: self.field_location(id, field),
-            });
-        }
-        match self.callee_at(index, offset) {
-            Some(CallTarget::Fn(id)) => {
-                let info = self.checked.world.fn_info(id);
-                let params: Vec<Ty> = info.params.iter().map(|p| p.ty.clone()).collect();
-                return Some(Hover {
-                    what: format!("fn {}", info.name),
-                    ty: Some(self.show_fn(id, &Ty::Fn(params, Box::new(info.ret.clone())))),
-                    effects: self.render_effects(&info.declared_effects),
-                    docs: info.docs.clone(),
-                    span: self.openable(info.module, info.span),
-                });
-            }
-            Some(CallTarget::StructCtor(id)) => {
-                let info = self.checked.world.struct_info(id);
-                let fields: Vec<Ty> = info.fields.iter().map(|(_, ty)| ty.clone()).collect();
-                let made = Ty::Struct(id, Vec::new());
-                return Some(Hover {
-                    what: format!("struct {}", info.name),
-                    ty: Some(self.show(&Ty::Fn(fields, Box::new(made)))),
-                    effects: Vec::new(),
-                    docs: info.docs.clone(),
-                    span: self.openable(info.module, info.span),
-                });
-            }
-            Some(CallTarget::Variant(id, index)) => {
-                let info = self.checked.world.enum_info(id);
-                let (name, payload) = &info.variants[index as usize];
-                return Some(Hover {
-                    what: format!("{}.{name}", info.name),
-                    ty: Some(
-                        self.show(&Ty::Fn(payload.clone(), Box::new(Ty::Enum(id, Vec::new())))),
-                    ),
-                    effects: Vec::new(),
-                    docs: info.docs.clone(),
-                    span: self.openable(info.module, info.span),
-                });
-            }
-            _ => {}
-        }
-        let tables = &self.checked.module_tables[index];
-        let module = &self.modules[index].lowered.module;
-        // A name in a `let` or a match arm is a *pattern*: hovering one is the
-        // commonest hover there is, and the enclosing block is not an answer.
-        if let Some(pat) = self.pat_at(index, offset)
-            && let Some(ty) = tables.pat_tys.get(&pat)
-            && self
-                .expr_at(index, offset)
-                .is_none_or(|expr| narrower(module.pat(pat).span, module.expr(expr).span))
-        {
-            let (what, docs, span) = match tables.pat_res.get(&pat) {
-                Some(PatRes::Variant { enm, variant }) => {
-                    let info = self.checked.world.enum_info(*enm);
-                    (
-                        format!("{}.{}", info.name, info.variants[*variant as usize].0),
-                        info.docs.clone(),
-                        self.openable(info.module, info.name_span),
-                    )
-                }
-                Some(PatRes::Struct { id, .. }) => {
-                    let info = self.checked.world.struct_info(*id);
-                    (
-                        format!("struct {}", info.name),
-                        info.docs.clone(),
-                        self.openable(info.module, info.name_span),
-                    )
-                }
-                _ => (
-                    "binding".to_string(),
-                    String::new(),
-                    Some(self.locate(index, module.pat(pat).span)),
-                ),
-            };
-            return Some(Hover {
-                what,
-                ty: Some(self.show(ty)),
-                effects: Vec::new(),
-                docs,
-                span,
-            });
-        }
-        let expr = self.expr_at(index, offset)?;
-        // The narrowest expression is not always the one with a type: a
-        // direct call's callee has none of its own, so widen until something
-        // does rather than answering nothing.
-        // A marked type is not an answer: `{error}` says only that the
-        // compiler already complained, which the diagnostic said better, so
-        // widening continues past one. An enclosing expression usually has a
-        // real type, and where nothing does, hover says nothing.
-        let ty = self
-            .widening(index, offset)
-            .filter_map(|expr| tables.expr_tys.get(&expr))
-            .find(|ty| !matches!(ty, Ty::Error))
-            .map(|ty| self.show_at(index, offset, ty));
-        let (what, effects, docs) = match tables.name_res.get(&expr) {
-            Some(NameRes::Fn(id)) => {
-                let info = self.checked.world.fn_info(*id);
-                (
-                    format!("fn {}", info.name),
-                    self.render_effects(&info.declared_effects),
-                    info.docs.clone(),
-                )
-            }
-            Some(NameRes::Local(_)) => ("binding".to_string(), Vec::new(), String::new()),
-            Some(NameRes::Capture(_)) => ("capture".to_string(), Vec::new(), String::new()),
-            Some(NameRes::Const(id)) => {
-                let info = self.checked.world.const_info(*id);
-                (
-                    format!("const {}", info.name),
-                    Vec::new(),
-                    info.docs.clone(),
-                )
-            }
-            Some(NameRes::StructCtor(id)) => {
-                let info = self.checked.world.struct_info(*id);
-                (info.name.clone(), Vec::new(), info.docs.clone())
-            }
-            Some(NameRes::Variant(id, variant)) => {
-                let info = self.checked.world.enum_info(*id);
-                (
-                    format!("{}.{}", info.name, info.variants[*variant as usize].0),
-                    Vec::new(),
-                    info.docs.clone(),
-                )
-            }
-            _ => ("expression".to_string(), Vec::new(), String::new()),
-        };
-        let span = self.modules[index].lowered.module.expr(expr).span;
-        Some(Hover {
-            what,
-            ty,
-            effects,
-            docs,
-            span: Some(self.locate(index, span)),
-        })
+    pub fn hover(&self, file: &str, offset: u32) -> Result<Option<Hover>, CompilerError> {
+        publish_unbounded(|request| self.hover_with_request(request, file, offset))
     }
 
     /// Every `???` in the program, with what belongs there.
-    pub fn holes(&self) -> Vec<HoleAt> {
-        let mut out = Vec::new();
-        for index in 0..self.modules.len() {
-            for hole in self.checked.module_tables[index].holes.clone() {
-                out.push(self.describe_hole(index, &hole));
-            }
-        }
-        out
+    pub fn holes(&self) -> Result<Vec<HoleAt>, CompilerError> {
+        publish_unbounded(|request| self.holes_with_request(request))
     }
 
     /// The hole at a position, if the cursor is on one.
@@ -2098,20 +1646,13 @@ impl Session {
         offset: u32,
     ) -> Result<Option<HoleAt>, CompilerError> {
         request.poll()?;
-        match self.written_hole(file, offset) {
-            Some((hole, _)) => Ok(Some(hole)),
+        match self.written_hole_with_request(request, file, offset)? {
+            Some((hole, ty)) => {
+                projection::retire_ty(request.control(), &ty)?;
+                Ok(Some(hole))
+            }
             None => self.hole_at_with_request(request, file, offset),
         }
-    }
-
-    fn written_hole(&self, file: &str, offset: u32) -> Option<(HoleAt, Ty)> {
-        let index = self.index_of(file)?;
-        let hole = self.checked.module_tables[index]
-            .holes
-            .iter()
-            .find(|hole| hole.span.start <= offset && offset <= hole.span.end)?
-            .clone();
-        Some((self.describe_hole(index, &hole), hole.ty))
     }
 
     /// What a `???` at this position needs to be filled: types, scope, and
@@ -2131,310 +1672,23 @@ impl Session {
         offset: u32,
     ) -> Result<Option<HoleContext>, CompilerError> {
         request.poll()?;
-        match self.written_context(file, offset) {
+        match self.written_context_with_request(request, file, offset)? {
             Some(context) => Ok(Some(context)),
-            None => self.probe(request, file, offset, Session::written_context),
-        }
-    }
-
-    fn written_context(&self, file: &str, offset: u32) -> Option<HoleContext> {
-        let index = self.index_of(file)?;
-        let (hole, ty) = self.written_hole(file, offset)?;
-        let enclosing = self
-            .fn_at(index, offset)
-            .and_then(|id| self.fn_definition(id));
-
-        let mut related: Vec<Definition> = Vec::new();
-        let mut seen_types = BTreeSet::new();
-        // The type that belongs here, and the types its fields are built from:
-        // a reader needs the shape, not the whole graph.
-        for id in referenced_types(&ty) {
-            self.push_type(module_id(index), id, &mut related, &mut seen_types);
-        }
-        // And whatever could fill it: a candidate is no use without its shape.
-        let mut seen: BTreeSet<String> = related.iter().map(|def| def.what.clone()).collect();
-        for fit in &hole.fits {
-            let name = fit.text.split('(').next().unwrap_or(&fit.text).to_string();
-            if let Some(def) = self.named_definition(index, &name)
-                && seen.insert(def.what.clone())
-            {
-                related.push(def);
-            }
-        }
-        Some(HoleContext {
-            hole,
-            enclosing,
-            related,
-        })
-    }
-
-    fn fn_definition(&self, id: crate::check::types::FnId) -> Option<Definition> {
-        let info = self.checked.world.fn_info(id);
-        let params: Vec<Ty> = info.params.iter().map(|p| p.ty.clone()).collect();
-        Some(Definition {
-            what: format!("fn {}", info.name),
-            signature: self.show_fn(id, &Ty::Fn(params, Box::new(info.ret.clone()))),
-            docs: info.docs.clone(),
-            at: self.openable(info.module, info.name_span),
-        })
-    }
-
-    fn push_type(
-        &self,
-        observer: crate::check::types::ModuleId,
-        id: crate::check::types::StructId,
-        out: &mut Vec<Definition>,
-        seen: &mut BTreeSet<u32>,
-    ) {
-        let mut pending = vec![id];
-        while let Some(id) = pending.pop() {
-            if !seen.insert(id.0) {
-                continue;
-            }
-            let info = self.checked.world.struct_info(id);
-            let sealed = info.is_opaque && info.module != observer;
-            let what = format!(
-                "{}{} {}",
-                if info.is_opaque { "opaque " } else { "" },
-                if info.is_resource {
-                    "resource"
-                } else {
-                    "struct"
-                },
-                info.name
-            );
-            let fields: Vec<String> = if sealed {
-                Vec::new()
-            } else {
-                info.fields
-                    .iter()
-                    .map(|(name, ty)| format!("    {name}: {}", self.show(ty)))
-                    .collect()
-            };
-            let nested: Vec<StructId> = if sealed {
-                Vec::new()
-            } else {
-                info.fields
-                    .iter()
-                    .flat_map(|(_, ty)| referenced_types(ty))
-                    .collect()
-            };
-            out.push(Definition {
-                what,
-                signature: if sealed {
-                    String::new()
-                } else {
-                    format!("{{\n{}\n}}", fields.join("\n"))
-                },
-                docs: info.docs.clone(),
-                at: self.openable(info.module, info.name_span),
-            });
-            pending.extend(nested.into_iter().rev());
-        }
-    }
-
-    /// The declaration a name refers to, when it is one this query can show.
-    fn named_definition(&self, index: usize, name: &str) -> Option<Definition> {
-        let module = module_id(index);
-        let world = &self.checked.world;
-        let def = world
-            .module(module)
-            .values
-            .get(name)
-            .or_else(|| world.prelude_values.get(name))?;
-        let id = def.sole_fn().or_else(|| def.fns().first().copied())?;
-        self.fn_definition(id)
-    }
-
-    fn describe_hole(&self, index: usize, hole: &crate::check::Hole) -> HoleAt {
-        let file = self.modules[index].path.clone();
-        let offset = hole.span.start;
-        let allowed = self.allowed_effects(&file, offset).unwrap_or_default();
-        let in_scope = self.symbols(&file, offset);
-        HoleAt {
-            at: self.locate(index, hole.span),
-            expected: self.show(&hole.ty),
-            fits: self.rank_fits(
-                index,
-                &hole.ty,
-                &in_scope,
-                &allowed,
-                self.fn_at(index, offset),
-            ),
-            allowed_effects: allowed,
-            in_scope,
-        }
-    }
-
-    fn rank_fits(
-        &self,
-        index: usize,
-        expected: &Ty,
-        in_scope: &[Symbol],
-        allowed: &[String],
-        enclosing: Option<FnId>,
-    ) -> Vec<Fit> {
-        use crate::check::hole_fits::{Candidate, HoleFits, Kind};
-
-        let itself = enclosing.map(|id| self.checked.world.fn_info(id).name.as_str());
-        let mut fits = HoleFits::new(expected, allowed, itself);
-        for (candidate, symbol) in in_scope.iter().enumerate() {
-            let Some(_) = &symbol.ty else { continue };
-            if !fits.accepts(&symbol.name, &symbol.effects) {
-                continue;
-            }
-            let Some(ty) = self.lookup_ty(index, symbol) else {
-                continue;
-            };
-            fits.consider(Candidate {
-                index: candidate,
-                name: &symbol.name,
-                ty,
-                effects: &symbol.effects,
-            });
-        }
-        fits.finish()
-            .into_iter()
-            .map(|choice| {
-                let symbol = &in_scope[choice.candidate];
-                Fit {
-                    text: choice.text,
-                    kind: match choice.kind {
-                        Kind::Exact => "exact",
-                        Kind::Refine => "refine",
-                    },
-                    ty: symbol.ty.clone().expect("a typed fit candidate"),
-                    effects: symbol.effects.clone(),
-                }
-            })
-            .collect()
-    }
-
-    /// The type behind a symbol, as the checker knows it rather than as it was
-    /// rendered.
-    fn lookup_ty(&self, index: usize, symbol: &Symbol) -> Option<Ty> {
-        let world = &self.checked.world;
-        match symbol.kind {
-            SymbolKind::Binding | SymbolKind::Parameter => {
-                let at = symbol.declared_at.as_ref()?;
-                let index = self.index_of(&at.file)?;
-                self.checked.module_tables[index]
-                    .bindings
-                    .iter()
-                    .find(|b| b.decl == at.span)
-                    .map(|b| b.ty.clone())
-            }
-            SymbolKind::Function => world.fns.iter().find(|f| f.name == symbol.name).map(|f| {
-                Ty::Fn(
-                    f.params.iter().map(|p| p.ty.clone()).collect(),
-                    Box::new(f.ret.clone()),
-                )
+            None => self.probe(request, file, offset, |probe, file, offset| {
+                probe.written_context_with_request(request, file, offset)
             }),
-            SymbolKind::Constant => world
-                .consts
-                .iter()
-                .position(|c| c.name == symbol.name)
-                .map(|index| self.checked.const_tys[index].clone()),
-            SymbolKind::Variant => {
-                let candidates = world.bare_variants(module_id(index), &symbol.name);
-                let [(enm, variant)] = candidates.as_slice() else {
-                    return None;
-                };
-                let info = world.enum_info(*enm);
-                let args: Vec<Ty> = (0..info.generics).map(Ty::Param).collect();
-                let result = Ty::Enum(*enm, args);
-                let payload = &info.variants[*variant as usize].1;
-                Some(if payload.is_empty() {
-                    result
-                } else {
-                    Ty::Fn(payload.clone(), Box::new(result))
-                })
-            }
-            _ => None,
         }
     }
 
     /// What every function in the program can do.
-    pub fn effects(&self) -> Vec<FnEffects> {
-        let world = &self.checked.world;
-        let mut rows: Vec<FnEffects> = world
-            .fns
-            .iter()
-            .enumerate()
-            .filter(|(_, info)| !world.is_prelude(info.module))
-            .map(|(index, info)| {
-                let found = &self.checked.effects.fns[index];
-                let effects = self.render_effects(&world.effects.canonical(&found.ground));
-                let declared = self.render_effects(&info.declared_effects);
-                let mut behavior: Vec<String> = found
-                    .facets
-                    .iter()
-                    .map(|facet| facet.name().to_string())
-                    .collect();
-                behavior.sort();
-                let mut origins: Vec<CaptureOrigin> = found
-                    .origins
-                    .iter()
-                    .map(|origin| CaptureOrigin {
-                        module: world
-                            .effects
-                            .owner(origin.effect)
-                            .map(|owner| world.module(owner).name.clone())
-                            .unwrap_or_else(|| "std".to_string()),
-                        effect: world.effects.path(origin.effect).to_string(),
-                        provenance: origin.provenance.name().to_string(),
-                    })
-                    .collect();
-                origins.sort_by(|a, b| {
-                    (&a.module, &a.effect, &a.provenance).cmp(&(
-                        &b.module,
-                        &b.effect,
-                        &b.provenance,
-                    ))
-                });
-                FnEffects {
-                    module: world.module(info.module).name.clone(),
-                    function: info.name.clone(),
-                    is_pub: info.is_pub,
-                    reserved: declared
-                        .iter()
-                        .filter(|effect| !effects.contains(effect))
-                        .cloned()
-                        .collect(),
-                    declared: info.uses_span.map(|_| declared),
-                    behavior,
-                    unknown: found.unknown,
-                    origins,
-                    effects,
-                    forwards: found
-                        .params
-                        .iter()
-                        .filter_map(|p| info.params.get(*p as usize).and_then(|s| s.label.clone()))
-                        .collect(),
-                    cleanup_forwards: found
-                        .cleanup_params
-                        .iter()
-                        .filter_map(|param| info.generic_names.get(*param as usize).cloned())
-                        .collect(),
-                }
-            })
-            .collect();
-        rows.sort_by(|a, b| {
-            (&a.module, &a.function, a.effects.len()).cmp(&(
-                &b.module,
-                &b.function,
-                b.effects.len(),
-            ))
-        });
-        rows
+    pub fn effects(&self) -> Result<Vec<FnEffects>, CompilerError> {
+        publish_unbounded(|request| self.effects_with_request(request))
     }
 
     /// The canonical formatting of a file, or the diagnostic that stopped it.
     pub fn format(&self, file: &str) -> Result<Option<String>, crate::fmt::FormatError> {
         let request = CompilerRequest::new(CompilerProfile::default());
-        let formatted = self.format_with_request(&request, file)?;
-        request.try_publish()?;
-        Ok(formatted)
+        publish_default_format(&request, self.format_with_request(&request, file))
     }
 
     pub fn format_with_request(
@@ -2443,78 +1697,17 @@ impl Session {
         file: &str,
     ) -> Result<Option<String>, crate::fmt::FormatError> {
         request.poll()?;
-        let Some(index) = self.index_of(file) else {
+        let Some(index) = self.index_of_with_request(request, file)? else {
             return Ok(None);
         };
         let db = RootDatabase::default();
-        Ok(Some(crate::fmt::format_file_with_request(
+        crate::fmt::format_file_with_request(
             request,
             &db,
             &self.modules[index].path,
             &self.modules[index].source,
-        )?))
-    }
-
-    /// What a call target is, as a value.
-    fn target_type(&self, target: CallTarget) -> Option<Ty> {
-        let world = &self.checked.world;
-        match target {
-            CallTarget::Fn(id) => {
-                let info = world.fn_info(id);
-                Some(Ty::Fn(
-                    info.params.iter().map(|p| p.ty.clone()).collect(),
-                    Box::new(info.ret.clone()),
-                ))
-            }
-            CallTarget::StructCtor(id) => {
-                let info = world.struct_info(id);
-                Some(Ty::Fn(
-                    info.fields.iter().map(|(_, ty)| ty.clone()).collect(),
-                    Box::new(Ty::Struct(id, Vec::new())),
-                ))
-            }
-            CallTarget::Variant(id, index) => {
-                let info = world.enum_info(id);
-                Some(Ty::Fn(
-                    info.variants[index as usize].1.clone(),
-                    Box::new(Ty::Enum(id, Vec::new())),
-                ))
-            }
-            CallTarget::Builtin(id) => {
-                let sig = world.builtin(id);
-                Some(Ty::Fn(sig.params.clone(), Box::new(sig.ret.clone())))
-            }
-            CallTarget::Value => None,
-        }
-    }
-
-    fn target_location(&self, target: CallTarget) -> Option<Location> {
-        let world = &self.checked.world;
-        // A jump lands on the name, not on the whole declaration.
-        let (module, span) = match target {
-            CallTarget::Fn(id) => {
-                let info = world.fn_info(id);
-                (info.module, info.name_span)
-            }
-            CallTarget::StructCtor(id) => {
-                let info = world.struct_info(id);
-                (info.module, info.name_span)
-            }
-            CallTarget::Variant(id, _) => {
-                let info = world.enum_info(id);
-                (info.module, info.name_span)
-            }
-            CallTarget::Builtin(_) | CallTarget::Value => return None,
-        };
-        // Nothing in the prelude is at a path an editor could open, and a
-        // location that cannot be opened is worse than no location.
-        self.openable(module, span)
-    }
-
-    /// Where something is, when it is somewhere a reader can open.
-    fn openable(&self, module: crate::check::types::ModuleId, span: Span) -> Option<Location> {
-        let index = self.module_index(module)?;
-        (!self.modules[index].is_prelude()).then(|| self.locate(index, span))
+        )
+        .map(Some)
     }
 
     fn module_index(&self, id: crate::check::types::ModuleId) -> Option<usize> {
@@ -2522,40 +1715,6 @@ impl Session {
         index
             .checked_sub(crate::check::world::STD_MODULES)
             .filter(|i| *i < self.modules.len())
-    }
-
-    fn show(&self, ty: &Ty) -> String {
-        display(ty, &self.checked.world)
-    }
-
-    /// A type rendered with the parameter names in scope where it was written.
-    fn show_at(&self, index: usize, offset: u32, ty: &Ty) -> String {
-        match self.fn_at(index, offset) {
-            Some(id) => self.show_fn(id, ty),
-            None => self.show(ty),
-        }
-    }
-
-    /// A type rendered with the parameter names of the function it belongs to.
-    ///
-    /// A type parameter is an index in the IR and a name in the source; a
-    /// query that hands back the index is handing back what the IR lost.
-    fn show_fn(&self, id: crate::check::types::FnId, ty: &Ty) -> String {
-        display(
-            ty,
-            &crate::check::types::WithParams {
-                names: &self.checked.world,
-                params: &self.checked.world.fn_info(id).generic_names,
-            },
-        )
-    }
-
-    fn render_effects(&self, set: &crate::check::effects::EffectSet) -> Vec<String> {
-        let mut names: BTreeSet<String> = BTreeSet::new();
-        for id in set.iter() {
-            names.insert(self.checked.world.effects.path(id).to_string());
-        }
-        names.into_iter().collect()
     }
 }
 
@@ -2565,11 +1724,17 @@ fn module_id(index: usize) -> crate::check::types::ModuleId {
     crate::check::types::ModuleId((index + crate::check::world::STD_MODULES) as u32)
 }
 
-fn member_access(head: &str, lexed: &crate::syntax::lexer::Lexed) -> Option<MemberAccess> {
+fn member_access_with_request(
+    request: &CompilerRequest,
+    head: &str,
+    lexed: &crate::syntax::lexer::Lexed,
+) -> Result<Option<MemberAccess>, CompilerError> {
+    let meter = request.control();
     let mut index = lexed.tokens.len();
     let mut trailing_trivia = false;
     let mut newline_after = false;
     while index > 0 {
+        meter.work(1)?;
         match lexed.tokens[index - 1].kind {
             TokenKind::Eof => index -= 1,
             TokenKind::Newline => {
@@ -2583,7 +1748,7 @@ fn member_access(head: &str, lexed: &crate::syntax::lexer::Lexed) -> Option<Memb
             }
             TokenKind::Comment | TokenKind::DocComment => {
                 if !newline_after {
-                    return None;
+                    return Ok(None);
                 }
                 trailing_trivia = true;
                 index -= 1;
@@ -2594,58 +1759,113 @@ fn member_access(head: &str, lexed: &crate::syntax::lexer::Lexed) -> Option<Memb
     if !trailing_trivia && index > 0 && lexed.tokens[index - 1].kind == TokenKind::Ident {
         index -= 1;
         while index > 0 && member_trivia(lexed.tokens[index - 1].kind) {
+            meter.work(1)?;
             index -= 1;
         }
     }
-    let operator = lexed.tokens.get(index.checked_sub(1)?)?;
+    let Some(operator_index) = index.checked_sub(1) else {
+        return Ok(None);
+    };
+    meter.work(1)?;
+    let Some(operator) = lexed.tokens.get(operator_index) else {
+        return Ok(None);
+    };
     let optional = match operator.kind {
         TokenKind::Dot => false,
         TokenKind::QuestionDot => true,
-        _ => return None,
+        _ => return Ok(None),
     };
     index -= 1;
     while index > 0 && member_trivia(lexed.tokens[index - 1].kind) {
+        meter.work(1)?;
         index -= 1;
     }
-    let receiver = lexed.tokens.get(index.checked_sub(1)?)?;
+    let Some(receiver_index) = index.checked_sub(1) else {
+        return Ok(None);
+    };
+    meter.work(1)?;
+    let Some(receiver) = lexed.tokens.get(receiver_index) else {
+        return Ok(None);
+    };
     let qualifier = if receiver.kind == TokenKind::Ident {
-        let name = head
-            .get(receiver.span.start as usize..receiver.span.end as usize)?
-            .to_string();
+        let Some(name) = head.get(receiver.span.start as usize..receiver.span.end as usize) else {
+            return Ok(None);
+        };
         let mut before = index - 1;
         while before > 0 && member_trivia(lexed.tokens[before - 1].kind) {
+            meter.work(1)?;
             before -= 1;
         }
         let module = if before > 0 && lexed.tokens[before - 1].kind == TokenKind::Dot {
             before -= 1;
             while before > 0 && member_trivia(lexed.tokens[before - 1].kind) {
+                meter.work(1)?;
                 before -= 1;
             }
-            let alias = lexed.tokens.get(before.checked_sub(1)?)?;
-            (alias.kind == TokenKind::Ident)
-                .then(|| {
-                    head.get(alias.span.start as usize..alias.span.end as usize)
-                        .map(|text| (text.to_string(), alias.span.start))
-                })
-                .flatten()
+            let Some(alias_index) = before.checked_sub(1) else {
+                return Ok(None);
+            };
+            meter.work(1)?;
+            let Some(alias) = lexed.tokens.get(alias_index) else {
+                return Ok(None);
+            };
+            if alias.kind == TokenKind::Ident {
+                let Some(text) = head.get(alias.span.start as usize..alias.span.end as usize)
+                else {
+                    return Ok(None);
+                };
+                Some((text, alias.span.start))
+            } else {
+                None
+            }
         } else {
             None
         };
+        let name = copy_temporary_text(meter, name)?;
+        let module_at = module.map_or(0, |(_, at)| at);
+        let module = module
+            .map(|(text, _)| copy_temporary_text(meter, text))
+            .transpose()?;
+        admit_aggregate_owner(meter)?;
         Some(MemberQualifier {
             module,
+            module_at,
             name,
             at: receiver.span.start,
         })
     } else {
         None
     };
-    Some(MemberAccess {
+    admit_aggregate_owner(meter)?;
+    let access = MemberAccess {
         receiver_start: receiver.span.start,
         receiver_end: receiver.span.end,
         operator: operator.span,
         optional,
         qualifier,
-    })
+    };
+    meter.poll()?;
+    Ok(Some(access))
+}
+
+fn retire_member_access(meter: &dyn Budget, access: &MemberAccess) -> Result<(), CompilerError> {
+    retire_aggregate_owner(meter)?;
+    if let Some(qualifier) = &access.qualifier {
+        retire_aggregate_owner(meter)?;
+        if let Some(module) = &qualifier.module {
+            retire_text(meter, module)?;
+        }
+        retire_text(meter, &qualifier.name)?;
+    }
+    meter.poll()
+}
+
+fn finish_member_access<T>(
+    meter: &dyn Budget,
+    access: MemberAccess,
+    result: Result<T, CompilerError>,
+) -> Result<T, CompilerError> {
+    finish_owned(meter, access, result, retire_member_access)
 }
 
 fn member_trivia(kind: TokenKind) -> bool {
@@ -2656,7 +1876,10 @@ fn member_trivia(kind: TokenKind) -> bool {
 }
 
 /// Syntax and semantic diagnostics from the shared program projection.
-pub fn diagnostics_of(modules: &[ModuleData], checked: &Checked) -> Vec<FileDiagnostic> {
+pub fn diagnostics_of(
+    modules: &[ModuleData],
+    checked: &Checked,
+) -> Result<Vec<FileDiagnostic>, CompilerError> {
     ProgramView::new(modules, checked).diagnostics()
 }
 
@@ -2668,241 +1891,440 @@ pub fn diagnostics_of_with_request(
     ProgramView::new(modules, checked).diagnostics_with_request(request)
 }
 
-/// Diagnostics as SARIF 2.1.0, for code scanning and CI interop.
-///
-/// SARIF is an interchange format, never the internal model: this renders the
-/// same diagnostics every other frontend gets, and nothing is computed here
-/// that a `Diagnostic` did not already carry.
-pub fn sarif(found: &[FileDiagnostic], sources: &[(String, String)]) -> serde_json::Value {
-    sarif_log(
-        sarif_driver(sarif_rules(found)),
-        sarif_results(found, sources),
-        None,
-    )
-}
-
-/// A failure to run at all, as SARIF.
-///
-/// SARIF has a place for this: an invocation that was not successful, with a
-/// notification saying why. A CI consumer that gets prose on stderr instead has
-/// nothing to show and no way to tell this apart from a clean run.
-pub fn sarif_failure(code: &str, message: &str) -> serde_json::Value {
-    let notification = serde_json::json!({
-        "descriptor": { "id": code },
-        "level": "error",
-        "message": { "text": message },
-    });
-    sarif_log(sarif_driver(Vec::new()), Vec::new(), Some(notification))
-}
-
-fn sarif_driver(rules: Vec<serde_json::Value>) -> serde_json::Value {
-    serde_json::json!({
-        "name": "wzi",
-        "version": env!("CARGO_PKG_VERSION"),
-        "informationUri": "https://github.com/wizards-ecosystem/wizards-ink",
-        "rules": rules,
-    })
-}
-
-fn sarif_log(
-    driver: serde_json::Value,
-    results: Vec<serde_json::Value>,
-    failure: Option<serde_json::Value>,
-) -> serde_json::Value {
-    let mut run = serde_json::json!({
-        "tool": { "driver": driver },
-        "results": results,
-    });
-    if let Some(notification) = failure {
-        run["invocations"] = serde_json::json!([{
-            "executionSuccessful": false,
-            "toolExecutionNotifications": [notification],
-        }]);
-    }
-    serde_json::json!({
-        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
-        "version": "2.1.0",
-        "runs": [run],
-    })
-}
-
-fn sarif_rules(found: &[FileDiagnostic]) -> Vec<serde_json::Value> {
-    let mut rules: Vec<serde_json::Value> = Vec::new();
-    let mut seen: BTreeSet<&str> = BTreeSet::new();
-    for entry in found {
-        if seen.insert(entry.diagnostic.code) {
-            // The one-line summary is the first line of the long-form
-            // explanation when there is one, and the code itself when there is
-            // not. Nothing here invents a description or a link.
-            let explanation = crate::explain::explain(entry.diagnostic.code);
-            let summary = explanation
-                .and_then(|text| text.lines().next())
-                .unwrap_or(entry.diagnostic.code);
-            let mut rule = serde_json::json!({
-                "id": entry.diagnostic.code,
-                "name": entry.diagnostic.code,
-                "shortDescription": { "text": summary },
-            });
-            if let Some(text) = explanation {
-                rule["fullDescription"] = serde_json::json!({ "text": text });
-            }
-            rules.push(rule);
-        }
-    }
-    rules
-}
-
-fn sarif_results(found: &[FileDiagnostic], sources: &[(String, String)]) -> Vec<serde_json::Value> {
-    found
-        .iter()
-        .map(|entry| {
-            let lines = LineIndex::new(source_of(sources, &entry.file));
-            // SARIF requires a fix to carry the change it would make. The
-            // edits were already in hand; sending only the description made
-            // every run invalid.
-            let fixes: Vec<serde_json::Value> = entry
-                .diagnostic
-                .fixits
-                .iter()
-                .filter(|fix| !fix.edits.is_empty())
-                .map(|fix| {
-                    let replacements: Vec<serde_json::Value> = fix
-                        .edits
-                        .iter()
-                        .map(|edit| {
-                            let start = at(&lines, edit.span.start);
-                            let end = at(&lines, edit.span.end);
-                            serde_json::json!({
-                                "deletedRegion": {
-                                    "startLine": start.line + 1,
-                                    "startColumn": start.column + 1,
-                                    "endLine": end.line + 1,
-                                    "endColumn": end.column + 1,
-                                },
-                                "insertedContent": { "text": edit.replacement },
-                            })
-                        })
-                        .collect();
-                    serde_json::json!({
-                        "description": { "text": fix.message },
-                        "artifactChanges": [{
-                            "artifactLocation": { "uri": file_uri(&entry.file) },
-                            "replacements": replacements,
-                        }],
-                    })
-                })
-                .collect();
-            serde_json::json!({
-                "ruleId": entry.diagnostic.code,
-                "level": match entry.diagnostic.severity {
-                    crate::diagnostics::Severity::Error => "error",
-                    crate::diagnostics::Severity::Warning => "warning",
-                },
-                "message": { "text": entry.diagnostic.message },
-                "fixes": fixes,
-                "locations": [{
-                    "physicalLocation": {
-                        "artifactLocation": { "uri": file_uri(&entry.file) },
-                        // SARIF counts from one; everything else here counts
-                        // from zero, so the conversion happens once, here.
-                        "region": {
-                            "startLine": entry.start.line + 1,
-                            "startColumn": entry.start.column + 1,
-                            "endLine": entry.end.line + 1,
-                            "endColumn": entry.end.column + 1,
-                        },
-                    },
-                }],
-            })
-        })
-        .collect()
-}
-
-/// SARIF wants a URI, and a Windows path is not one.
-fn file_uri(path: &str) -> String {
-    if path.starts_with("file://") {
-        return path.to_string();
-    }
-    let slashed = path.replace('\\', "/");
-    // Every character outside the URI path's unreserved set, not just the
-    // space. A `#` ends the path and starts a fragment, so a directory named
-    // `#hash` truncated the URI at it and any conformant reader saw a different
-    // file; `?` starts a query, and a literal `%` in a name made `%20` decode
-    // back to a space. RFC 8089 and RFC 3986 §3.3.
-    let encoded: String = slashed
-        .chars()
-        .map(|c| match c {
-            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '.' | '_' | '~' | '/' | ':' => c.to_string(),
-            other => {
-                let mut bytes = [0u8; 4];
-                other
-                    .encode_utf8(&mut bytes)
-                    .bytes()
-                    .map(|b| format!("%{b:02X}"))
-                    .collect()
-            }
-        })
-        .collect();
-    if encoded.starts_with('/') {
-        format!("file://{encoded}")
-    } else if encoded.len() > 1 && encoded.as_bytes()[1] == b':' {
-        format!("file:///{encoded}")
-    } else {
-        encoded
-    }
-}
-
-fn source_of<'a>(sources: &'a [(String, String)], file: &str) -> &'a str {
-    sources
-        .iter()
-        .find(|(path, _)| project::same_file(path, file))
-        .map(|(_, text)| text.as_str())
-        .unwrap_or_default()
-}
+pub use sarif::{
+    OwnedSarifReport, SarifReport, owned_sarif_report_with_request, sarif, sarif_failure,
+    sarif_failure_with_request, sarif_report_with_request,
+};
 
 fn narrower(a: Span, b: Span) -> bool {
     a.end - a.start <= b.end - b.start
 }
 
-/// An offset a position may be asked about: inside the file, and where a
-/// character starts.
-///
-/// `LineIndex` panics on anything else, and an editor asks about the position
-/// after the last character every time the cursor sits at the end of a line.
-/// One of those took the whole language server down with it.
-fn inside(source: &str, offset: u32) -> Option<()> {
-    let at = offset as usize;
-    (at <= source.len() && source.is_char_boundary(at)).then_some(())
-}
-
-/// An offset that is really on the line it was asked about.
-///
-/// `LineIndex::offset` is the start of the line plus the column, with nothing
-/// checking the line is that long, so a column past the end lands on a later
-/// line and every query answers confidently about the wrong thing.
-fn on_line(source: &str, lines: &LineIndex, line: u32, offset: TextSize) -> Option<u32> {
-    let offset = u32::from(offset);
-    inside(source, offset)?;
-    (lines.line_col(TextSize::new(offset)).line == line).then_some(offset)
-}
-
-fn at(lines: &LineIndex, offset: u32) -> At {
-    let pos = lines.line_col(TextSize::new(offset));
-    match lines.to_wide(line_index::WideEncoding::Utf32, pos) {
-        Some(wide) => At {
-            line: wide.line,
-            column: wide.col,
-        },
-        None => At {
-            line: pos.line,
-            column: pos.col,
-        },
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn probe_session() -> Session {
+        let module = project::analyze_source("main", "main.wzi", String::new()).unwrap();
+        Session::from_modules(vec![module], 0).unwrap()
+    }
+
+    fn exact_limits(usage: CompilerUsage) -> crate::compiler_control::CompilerLimits {
+        crate::compiler_control::CompilerLimits {
+            source_bytes: usage.operation_source_bytes,
+            operation_source_bytes: usage.operation_source_bytes,
+            modules: usage.modules,
+            import_edges: usage.import_edges,
+            program_targets: usage.program_targets,
+            work: usage.work,
+            storage: usage.storage,
+            diagnostics: usage.diagnostics,
+            answer_bytes: usage.answer_bytes,
+        }
+    }
+
+    #[test]
+    fn ordinary_format_publishes_diagnostics_and_preserves_compiler_failures() {
+        let module = project::analyze_source("main", "main.wzi", "fn main() {".into()).unwrap();
+        let session = Session::from_modules(vec![module], 0).unwrap();
+
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let formatted = session.format_with_request(&request, "main.wzi");
+        assert!(matches!(
+            &formatted,
+            Err(crate::fmt::FormatError::Diagnostics(diagnostics)) if !diagnostics.is_empty()
+        ));
+        assert!(matches!(
+            publish_default_format(&request, formatted),
+            Err(crate::fmt::FormatError::Diagnostics(diagnostics)) if !diagnostics.is_empty()
+        ));
+        assert_eq!(
+            request.try_publish(),
+            Err(CompilerError::Invalidated),
+            "the recoverable diagnostic result must publish its request"
+        );
+        assert!(matches!(
+            session.format("main.wzi"),
+            Err(crate::fmt::FormatError::Diagnostics(diagnostics)) if !diagnostics.is_empty()
+        ));
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        let formatted = session.format_with_request(&cancelled, "main.wzi");
+        assert!(matches!(
+            &formatted,
+            Err(crate::fmt::FormatError::Diagnostics(diagnostics)) if !diagnostics.is_empty()
+        ));
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(
+            publish_default_format(&cancelled, formatted),
+            Err(crate::fmt::FormatError::Compiler(CompilerError::Cancelled))
+        );
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+
+        let refused = CompilerRequest::new(
+            crate::compiler_control::CompilerLimits {
+                work: 0,
+                ..crate::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let error =
+            publish_default_format(&refused, session.format_with_request(&refused, "main.wzi"))
+                .unwrap_err();
+        let crate::fmt::FormatError::Compiler(error) = error else {
+            panic!("formatting did not preserve the compiler refusal");
+        };
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(refused.try_publish(), Err(error));
+    }
+
+    #[test]
+    fn temporary_source_input_owners_have_exact_and_abnormal_boundaries() {
+        const PATH: &str = "main.wzi";
+        const SOURCE: &str = "value.member";
+
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let (path, source) =
+            copy_temporary_source_inputs(measured.control(), PATH, SOURCE).unwrap();
+        let construction_usage = measured.usage();
+        retire_owned_text(measured.control(), path).unwrap();
+        retire_owned_text(measured.control(), source).unwrap();
+        let total_usage = measured.usage();
+        assert_eq!(total_usage.work, construction_usage.work + 2);
+        measured.try_publish().unwrap();
+
+        let exact = CompilerRequest::new(exact_limits(total_usage).validate().unwrap());
+        let (path, source) = copy_temporary_source_inputs(exact.control(), PATH, SOURCE).unwrap();
+        assert_eq!(exact.usage(), construction_usage);
+        retire_owned_text(exact.control(), path).unwrap();
+        retire_owned_text(exact.control(), source).unwrap();
+        assert_eq!(exact.usage(), total_usage);
+        exact.try_publish().unwrap();
+
+        let cancelled = CompilerRequest::new(exact_limits(construction_usage).validate().unwrap());
+        let inputs = copy_temporary_source_inputs(cancelled.control(), PATH, SOURCE).unwrap();
+        assert!(cancelled.cancel_handle().cancel());
+        drop(inputs);
+        assert_eq!(cancelled.usage(), construction_usage);
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+
+        let one_under = CompilerRequest::new(
+            crate::compiler_control::CompilerLimits {
+                work: construction_usage.work - 1,
+                ..exact_limits(construction_usage)
+            }
+            .validate()
+            .unwrap(),
+        );
+        let error = copy_temporary_source_inputs(one_under.control(), PATH, SOURCE).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(
+            one_under.usage().work,
+            u64::try_from(PATH.len()).unwrap() + 1
+        );
+        assert_eq!(one_under.try_publish(), Err(error));
+
+        let already_cancelled = CompilerRequest::new(CompilerProfile::default());
+        assert!(already_cancelled.cancel_handle().cancel());
+        let error =
+            copy_temporary_source_inputs(already_cancelled.control(), PATH, SOURCE).unwrap_err();
+        assert_eq!(error, CompilerError::Cancelled);
+        assert_eq!(already_cancelled.usage(), CompilerUsage::default());
+        assert_eq!(already_cancelled.try_publish(), Err(error));
+    }
+
+    #[test]
+    fn member_access_owners_have_exact_and_abnormal_boundaries() {
+        const HEAD: &str = "module.item.";
+        let lexed = crate::syntax::lex(HEAD).unwrap();
+
+        let recoverable = CompilerRequest::new(CompilerProfile::default());
+        let access = member_access_with_request(&recoverable, HEAD, &lexed)
+            .unwrap()
+            .unwrap();
+        let qualifier = access.qualifier.as_ref().unwrap();
+        assert_eq!(qualifier.name, "item");
+        assert_eq!(qualifier.module.as_deref(), Some("module"));
+        let construction = recoverable.usage();
+        let result: Result<(), CompilerError> = finish_member_access(
+            recoverable.control(),
+            access,
+            Err(CompilerError::Invalidated),
+        );
+        assert_eq!(result, Err(CompilerError::Invalidated));
+        assert!(recoverable.usage().work > construction.work);
+        recoverable.try_publish().unwrap();
+
+        let cancelled = CompilerRequest::new(exact_limits(construction).validate().unwrap());
+        let access = member_access_with_request(&cancelled, HEAD, &lexed)
+            .unwrap()
+            .unwrap();
+        assert_eq!(cancelled.usage(), construction);
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(
+            finish_member_access(cancelled.control(), access, Ok(())),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(cancelled.usage(), construction);
+
+        let one_under = CompilerRequest::new(
+            crate::compiler_control::CompilerLimits {
+                work: construction.work - 1,
+                ..exact_limits(construction)
+            }
+            .validate()
+            .unwrap(),
+        );
+        let error = member_access_with_request(&one_under, HEAD, &lexed)
+            .err()
+            .expect("one unit below member access construction");
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.try_publish(), Err(error));
+    }
+
+    #[test]
+    fn inserted_probe_owners_have_an_exact_success_bill() {
+        let session = probe_session();
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        assert_eq!(
+            session.with_inserted(&measured, "main.wzi", 0, " ", |_, _, _| Ok(Some(7))),
+            Ok(Some(7))
+        );
+        let usage = measured.usage();
+        measured.try_publish().unwrap();
+
+        let exact = CompilerRequest::new(exact_limits(usage).validate().unwrap());
+        assert_eq!(
+            session.with_inserted(&exact, "main.wzi", 0, " ", |_, _, _| Ok(Some(7))),
+            Ok(Some(7))
+        );
+        assert_eq!(exact.usage(), usage);
+        exact.try_publish().unwrap();
+    }
+
+    #[test]
+    fn inserted_source_retirement_precedes_role_refusal_and_cancellation() {
+        let session = probe_session();
+        let index = session.index_of("main.wzi").unwrap().unwrap();
+
+        let empty = CompilerRequest::new(CompilerProfile::default());
+        assert_eq!(
+            materialize_probe_source(empty.control(), "", 0, ""),
+            Ok(String::new())
+        );
+        assert_eq!(empty.usage(), CompilerUsage::default());
+        empty.try_publish().unwrap();
+
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let probed = materialize_probe_source(measured.control(), "", 0, "x").unwrap();
+        let string_usage = measured.usage();
+        assert_eq!(string_usage.work, 2);
+        assert_eq!(string_usage.storage, 4);
+        let usage = measured.usage();
+        assert_eq!(usage, string_usage);
+        retire_owned_text(measured.control(), probed).unwrap();
+        assert_eq!(
+            measured.usage(),
+            CompilerUsage {
+                work: 3,
+                storage: 4,
+                ..CompilerUsage::default()
+            }
+        );
+        measured.try_publish().unwrap();
+
+        let exact = CompilerRequest::new(
+            crate::compiler_control::CompilerLimits {
+                work: usage.work,
+                storage: usage.storage,
+                ..crate::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let probed = materialize_probe_source(exact.control(), "", 0, "x").unwrap();
+        let error = session
+            .speculation_role_with_request(&exact, index, 0, "x")
+            .unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        drop(probed);
+        assert_eq!(exact.usage(), usage);
+        assert_eq!(exact.try_publish(), Err(error));
+
+        let one_under = CompilerRequest::new(
+            crate::compiler_control::CompilerLimits {
+                work: string_usage.work - 1,
+                storage: string_usage.storage,
+                ..crate::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let error = materialize_probe_source(one_under.control(), "", 0, "x").unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.usage(), CompilerUsage::default());
+        assert_eq!(one_under.try_publish(), Err(error));
+
+        let storage_under = CompilerRequest::new(
+            crate::compiler_control::CompilerLimits {
+                work: string_usage.work,
+                storage: string_usage.storage - 1,
+                ..crate::compiler_control::CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let error = materialize_probe_source(storage_under.control(), "", 0, "x").unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(storage_under.usage(), CompilerUsage::default());
+        assert_eq!(storage_under.try_publish(), Err(error));
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        let probed = materialize_probe_source(cancelled.control(), "", 0, "x").unwrap();
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(
+            session.speculation_role_with_request(&cancelled, index, 0, "x"),
+            Err(CompilerError::Cancelled)
+        );
+        drop(probed);
+        assert_eq!(cancelled.usage(), usage);
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    fn cancel_second_probe_analysis(
+        request: &CompilerRequest,
+        role: &AnalysisRole,
+        originals: &[ModuleData],
+        calls: &std::cell::Cell<usize>,
+        second_entry_work: &std::cell::Cell<u64>,
+    ) -> Result<Vec<ModuleData>, CompilerError> {
+        let db = RootDatabase::default();
+        collect_probe_modules(
+            request,
+            originals,
+            originals.len() - 1,
+            String::new(),
+            |module, source| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 2 {
+                    second_entry_work.set(request.usage().work);
+                    assert!(request.cancel_handle().cancel());
+                    return Err(request.poll().unwrap_err());
+                }
+                project::reanalyze_source(
+                    request,
+                    &db,
+                    role,
+                    module,
+                    &module.name,
+                    &module.path,
+                    source,
+                )
+            },
+        )
+    }
+
+    #[test]
+    fn inserted_module_owners_precede_analyzer_cancellation_and_refusal() {
+        let originals = [
+            project::analyze_source("a", "a.wzi", "fn a() {}\n".into()).unwrap(),
+            project::analyze_source("b", "b.wzi", "fn b() {}\n".into()).unwrap(),
+            project::analyze_source("c", "c.wzi", String::new()).unwrap(),
+        ];
+        let role = AnalysisRole {
+            root: Arc::from("probe"),
+            purpose: AnalysisPurpose::Check,
+        };
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let calls = std::cell::Cell::new(0);
+        let boundary = std::cell::Cell::new(0);
+        assert!(matches!(
+            cancel_second_probe_analysis(&measured, &role, &originals, &calls, &boundary),
+            Err(CompilerError::Cancelled)
+        ));
+        assert_eq!(calls.get(), 2);
+        let boundary = boundary.get();
+        assert_eq!(measured.usage().work, boundary);
+        assert_eq!(measured.try_publish(), Err(CompilerError::Cancelled));
+
+        let exact = CompilerRequest::new(exact_limits(measured.usage()).validate().unwrap());
+        let calls = std::cell::Cell::new(0);
+        let exact_boundary = std::cell::Cell::new(0);
+        assert!(matches!(
+            cancel_second_probe_analysis(&exact, &role, &originals, &calls, &exact_boundary),
+            Err(CompilerError::Cancelled)
+        ));
+        assert_eq!(calls.get(), 2);
+        assert_eq!(exact_boundary.get(), boundary);
+        assert_eq!(exact.usage(), measured.usage());
+        assert_eq!(exact.try_publish(), Err(CompilerError::Cancelled));
+
+        let one_under = CompilerRequest::new(
+            crate::compiler_control::CompilerLimits {
+                work: boundary - 1,
+                ..exact_limits(measured.usage())
+            }
+            .validate()
+            .unwrap(),
+        );
+        let calls = std::cell::Cell::new(0);
+        let refused_boundary = std::cell::Cell::new(0);
+        let error = match cancel_second_probe_analysis(
+            &one_under,
+            &role,
+            &originals,
+            &calls,
+            &refused_boundary,
+        ) {
+            Ok(_) => panic!("second probe module did not require its retirement permit"),
+            Err(error) => error,
+        };
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(calls.get(), 1);
+        assert_eq!(refused_boundary.get(), 0);
+        assert_eq!(
+            one_under.usage().work,
+            boundary - project::MODULE_DATA_RETIREMENT_WORK
+        );
+        assert_eq!(one_under.try_publish(), Err(error));
+    }
+
+    #[test]
+    fn ordinary_queries_do_not_apply_the_v1_profile() {
+        let value = publish_unbounded(|request| {
+            request
+                .control()
+                .charge_work(crate::compiler_control::CompilerLimits::V1.work + 1)?;
+            Ok(7)
+        });
+        assert_eq!(value, Ok(7));
+    }
+
+    #[test]
+    fn ordinary_queries_propagate_work_and_publication_refusal() {
+        assert_eq!(
+            publish_unbounded::<()>(|request| {
+                Err(request.fail(CompilerError::AllocationFailed))
+            }),
+            Err(CompilerError::AllocationFailed)
+        );
+        assert_eq!(
+            publish_unbounded(|request| {
+                assert!(request.cancel_handle().cancel());
+                Ok(7)
+            }),
+            Err(CompilerError::Cancelled)
+        );
+    }
+
+    #[test]
+    fn ordinary_queries_do_not_intercept_panics() {
+        let panic = std::panic::catch_unwind(|| {
+            let _ = publish_unbounded::<()>(|_| panic!("query panic"));
+        });
+        assert!(panic.is_err());
+    }
 
     #[test]
     fn deeply_nested_referenced_types_fit_a_small_host_stack() {

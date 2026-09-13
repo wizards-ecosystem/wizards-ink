@@ -4,6 +4,7 @@ use crate::check::world::World;
 
 use super::formula::Formula;
 use super::{Trait, TraitSet};
+use crate::check::types::materialize::Producer;
 
 pub(super) struct Table {
     pub(super) wanted: Trait,
@@ -25,7 +26,7 @@ struct Walk<'a> {
 }
 
 impl Table {
-    pub(super) fn solve<M: Materializer>(
+    pub(super) fn solve<M: Producer>(
         world: &World,
         wanted: Trait,
         from: ModuleId,
@@ -33,6 +34,7 @@ impl Table {
     ) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
+        meter.prepay_retirement(5)?;
         let mut table = Self {
             wanted,
             from,
@@ -94,7 +96,7 @@ impl Table {
         }
     }
 
-    pub(super) fn holds<M: Materializer>(
+    pub(super) fn holds<M: Producer>(
         &self,
         ty: &Ty,
         bounds: &[TraitSet],
@@ -106,29 +108,33 @@ impl Table {
         Ok(result)
     }
 
-    fn of<M: Materializer>(&self, ty: &Ty, meter: &M) -> Result<Formula, M::Error> {
+    fn of<M: Producer>(&self, ty: &Ty, meter: &M) -> Result<Formula, M::Error> {
         meter.work(1)?;
+        meter.nodes(1)?;
+        meter.prepay_retirement(5)?;
         let mut walk = Walk {
             steps: Vec::new(),
             step_capacity: 0,
             values: Vec::new(),
             value_capacity: 0,
         };
-        walk.step(|| Step::Visit(ty), meter)?;
+        walk.step(Step::Visit(ty), meter)?;
         while !walk.steps.is_empty() {
             meter.work(3)?;
-            match walk.steps.pop().expect("a pending trait step") {
+            let step = walk.steps.pop().expect("a pending trait step");
+            meter.work(step.retirement_work())?;
+            match step {
                 Step::Merge(count) => {
                     meter.work(1)?;
                     let start = walk.values.len() - count;
-                    let tail = meter.split(&mut walk.values, start)?;
                     let mut merged = Formula::new(false, meter)?;
                     meter.work(2)?;
-                    let mut tail = tail.into_iter();
+                    let mut tail = walk.values.drain(start..);
                     while tail.len() != 0 {
                         meter.work(1)?;
                         merged = merged.and(tail.next().expect("a trait formula"), meter)?;
                     }
+                    drop(tail);
                     walk.value(merged, meter)?;
                 }
                 Step::Visit(ty) => {
@@ -147,9 +153,9 @@ impl Table {
                             walk.value(Formula::new(true, meter)?, meter)?;
                         }
                         Ty::Map(key, value) => {
-                            walk.step(|| Step::Merge(2), meter)?;
-                            walk.step(|| Step::Visit(value), meter)?;
-                            walk.step(|| Step::Visit(key), meter)?;
+                            walk.step(Step::Merge(2), meter)?;
+                            walk.step(Step::Visit(value), meter)?;
+                            walk.step(Step::Visit(key), meter)?;
                         }
                         Ty::Set(_) if self.wanted == Trait::Ord => {
                             walk.value(Formula::new(true, meter)?, meter)?;
@@ -158,13 +164,13 @@ impl Table {
                             walk.value(Formula::new(true, meter)?, meter)?;
                         }
                         Ty::Set(inner) | Ty::List(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
-                            walk.step(|| Step::Visit(inner), meter)?;
+                            walk.step(Step::Visit(inner), meter)?;
                         }
                         Ty::Tuple(parts) => {
-                            walk.step(|| Step::Merge(parts.len()), meter)?;
+                            walk.step(Step::Merge(parts.len()), meter)?;
                             for part in parts.iter().rev() {
                                 meter.work(1)?;
-                                walk.step(|| Step::Visit(part), meter)?;
+                                walk.step(Step::Visit(part), meter)?;
                             }
                         }
                         Ty::Struct(id, args) => {
@@ -184,13 +190,18 @@ impl Table {
         }
         meter.work(5)?;
         meter.poll()?;
-        Ok(walk.values.pop().expect("a complete trait formula"))
+        let formula = walk.values.pop().expect("a complete trait formula");
+        walk.prepare_drop(meter)?;
+        Ok(formula)
     }
 
     pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(6)?;
-        for formula in self.structs.iter().chain(&self.enums) {
-            meter.work(1)?;
+        meter.work(4)?;
+        for formula in &self.structs {
+            formula.prepare_drop(meter)?;
+        }
+        meter.work(1)?;
+        for formula in &self.enums {
             formula.prepare_drop(meter)?;
         }
         meter.poll()
@@ -198,21 +209,23 @@ impl Table {
 }
 
 impl<'a> Walk<'a> {
-    fn step<M: Materializer>(
-        &mut self,
-        make: impl FnOnce() -> Step<'a>,
-        meter: &M,
-    ) -> Result<(), M::Error> {
+    fn step<M: Producer>(&mut self, step: Step<'a>, meter: &M) -> Result<(), M::Error> {
         meter.work(1)?;
-        meter.frame(&mut self.steps, &mut self.step_capacity, make)
+        meter.prepay_retirement(step.retirement_work())?;
+        meter.nodes(1)?;
+        meter.grow(&mut self.steps, &mut self.step_capacity, 1)?;
+        self.steps.push(step);
+        Ok(())
     }
 
-    fn value<M: Materializer>(&mut self, value: Formula, meter: &M) -> Result<(), M::Error> {
+    fn value<M: Producer>(&mut self, value: Formula, meter: &M) -> Result<(), M::Error> {
         meter.work(1)?;
-        meter.push(&mut self.values, &mut self.value_capacity, value)
+        meter.grow(&mut self.values, &mut self.value_capacity, 1)?;
+        self.values.push(value);
+        Ok(())
     }
 
-    fn expand<M: Materializer>(
+    fn expand<M: Producer>(
         &mut self,
         formula: &Formula,
         args: &'a [Ty],
@@ -222,31 +235,50 @@ impl<'a> Walk<'a> {
         if formula.never {
             return self.value(Formula::new(true, meter)?, meter);
         }
-        let mut selected = Vec::new();
-        let mut capacity = 0;
+        let mut selected = 0;
         for index in &formula.params.items {
             meter.work(2)?;
-            if let Some(ty) = args.get(*index as usize) {
-                meter.frame(&mut selected, &mut capacity, || ty)?;
+            if args.get(*index as usize).is_some() {
+                selected += 1;
             }
         }
-        self.step(|| Step::Merge(selected.len()), meter)?;
+        self.step(Step::Merge(selected), meter)?;
         meter.work(2)?;
-        let mut selected = selected.into_iter().rev();
-        while selected.len() != 0 {
+        for index in formula.params.items.iter().rev() {
             meter.work(2)?;
-            let ty = selected.next().expect("a selected trait argument");
-            self.step(|| Step::Visit(ty), meter)?;
+            if let Some(ty) = args.get(*index as usize) {
+                self.step(Step::Visit(ty), meter)?;
+            }
         }
         Ok(())
     }
+
+    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(4)?;
+        for step in &self.steps {
+            meter.work(match step {
+                Step::Visit(_) => 1,
+                Step::Merge(_) => 2,
+            })?;
+        }
+        meter.work(1)?;
+        for formula in &self.values {
+            formula.prepare_drop(meter)?;
+        }
+        meter.poll()
+    }
 }
 
-fn replace<M: Materializer>(
-    slot: &mut Formula,
-    next: Formula,
-    meter: &M,
-) -> Result<bool, M::Error> {
+impl Step<'_> {
+    fn retirement_work(&self) -> usize {
+        match self {
+            Self::Visit(_) => 1,
+            Self::Merge(_) => 2,
+        }
+    }
+}
+
+fn replace<M: Producer>(slot: &mut Formula, next: Formula, meter: &M) -> Result<bool, M::Error> {
     let changed = !slot.equal(&next, meter)?;
     slot.prepare_drop(meter)?;
     meter.work(1)?;

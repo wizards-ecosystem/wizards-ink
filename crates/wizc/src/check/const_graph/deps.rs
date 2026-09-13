@@ -5,7 +5,7 @@ use crate::compiler_control::materialize::Budget;
 use super::super::transaction::retire::Retirement;
 use super::super::types::{ConstId, ModuleId};
 use super::super::world::{ValueDef, World};
-use super::push;
+use super::{push, vector};
 
 pub(super) fn collect(
     budget: &dyn Budget,
@@ -16,9 +16,9 @@ pub(super) fn collect(
 ) -> Result<Vec<ConstId>, CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
-    let mut out = Vec::new();
+    let mut out = vector(budget)?;
     let mut output_capacity = 0;
-    let mut pending = Vec::new();
+    let mut pending = vector(budget)?;
     let mut pending_capacity = 0;
     push(budget, &mut pending, &mut pending_capacity, || expr)?;
     while !pending.is_empty() {

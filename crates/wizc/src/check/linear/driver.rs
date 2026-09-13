@@ -1,4 +1,7 @@
+use super::storage::{Result, State};
 use super::*;
+use crate::check::transaction::retire::admit;
+use crate::compiler_control::materialize::reserve_vec;
 
 #[derive(Clone, Copy)]
 pub(super) enum Use {
@@ -7,28 +10,35 @@ pub(super) enum Use {
     Walk,
 }
 
-pub(super) struct ClosureState {
-    pub(super) state: HashMap<u32, Status>,
-    pub(super) blocks: Vec<Vec<u32>>,
-    pub(super) floors: Vec<(usize, usize)>,
-    pub(super) breaks: Vec<Vec<HashMap<u32, Status>>>,
+pub(super) struct ClosureState<'a> {
+    pub(super) state: State<'a>,
+    pub(super) block_starts: Vec<usize>,
+    pub(super) block_start_capacity: u64,
+    pub(super) block_slots: Vec<u32>,
+    pub(super) block_slot_capacity: u64,
+    pub(super) loop_floors: Vec<(usize, usize)>,
+    pub(super) loop_floor_capacity: u64,
+    pub(super) break_states: Vec<loops::BreakGroup<'a>>,
+    pub(super) break_state_capacity: u64,
     pub(super) closing: Option<StructId>,
 }
 
-pub(super) struct MatchState {
-    arms: std::vec::IntoIter<ast::MatchArm>,
-    entry: HashMap<u32, Status>,
-    merged: Option<HashMap<u32, Status>>,
+pub(super) struct MatchState<'a> {
+    arms: &'a [ast::MatchArm],
+    next: usize,
+    entry: State<'a>,
+    merged: Option<State<'a>>,
     flow: Flow,
 }
 
-pub(super) struct BlockState {
+pub(super) struct BlockState<'a> {
     pub(super) span: Span,
-    pub(super) stmts: std::vec::IntoIter<ast::Stmt>,
+    pub(super) stmts: &'a [ast::Stmt],
+    pub(super) next: usize,
     pub(super) tail: Option<ExprId>,
 }
 
-pub(super) enum Frame {
+pub(super) enum Frame<'a> {
     Expr(ExprId, Use),
     AfterExpr(ExprId, bool),
     Flow(Flow),
@@ -37,13 +47,13 @@ pub(super) enum Frame {
     Unwind(Span),
     Drops(Span),
     Maybe(ExprId),
-    Rejoin(HashMap<u32, Status>),
-    Arguments(ExprId, Vec<ast::Arg>),
+    Rejoin(State<'a>),
+    Arguments(ExprId, &'a [ast::Arg]),
     PreCall(ExprId),
     Method {
         expr: ExprId,
         base: ExprId,
-        args: Vec<ast::Arg>,
+        args: &'a [ast::Arg],
         optional: bool,
     },
     IfThen {
@@ -51,25 +61,25 @@ pub(super) enum Frame {
         else_branch: Option<ExprId>,
     },
     IfElse {
-        entry: HashMap<u32, Status>,
+        entry: State<'a>,
         else_branch: Option<ExprId>,
     },
     IfJoin {
-        then_state: HashMap<u32, Status>,
+        then_state: State<'a>,
         then_flow: Flow,
     },
-    Match(Vec<ast::MatchArm>),
-    MatchNext(Box<MatchState>),
-    MatchAfter(Box<MatchState>),
+    Match(&'a [ast::MatchArm]),
+    MatchNext(MatchState<'a>),
+    MatchAfter(MatchState<'a>),
     Guard(bool),
-    BlockNext(Box<BlockState>),
+    BlockNext(BlockState<'a>),
     LeaveBlock(Span),
     Closure {
         body: ExprId,
-        outer: Box<ClosureState>,
+        outer: ClosureState<'a>,
     },
     Spawn(bool),
-    Statement(ast::Stmt),
+    Statement(&'a ast::Stmt),
     Let {
         target: ast::PatId,
         value: ExprId,
@@ -85,85 +95,123 @@ pub(super) enum Frame {
         gives_linear: bool,
     },
     Loop {
-        kind: ast::LoopKind,
+        kind: &'a ast::LoopKind,
         span: Span,
     },
     LoopBody {
-        kind: ast::LoopKind,
+        kind: &'a ast::LoopKind,
         span: Span,
     },
-    LoopFinish(Box<loops::LoopState>),
+    LoopFinish(loops::LoopState<'a>),
 }
 
-pub(super) struct Work {
-    pub(super) steps: Vec<Frame>,
+pub(super) struct Work<'a> {
+    budget: &'a dyn Budget,
+    steps: Vec<Frame<'a>>,
+    capacity: u64,
     pub(super) flow: Flow,
 }
 
-impl Work {
-    pub(super) fn push(&mut self, frame: Frame) {
+impl<'a> Work<'a> {
+    fn new(budget: &'a dyn Budget) -> Result<Self> {
+        budget.nodes(1)?;
+        Ok(Self {
+            budget,
+            steps: admit(budget, 1, Vec::new)?,
+            capacity: 0,
+            flow: Flow::Normal,
+        })
+    }
+
+    pub(super) fn push(&mut self, make: impl FnOnce() -> Frame<'a>) -> Result<()> {
+        self.budget.work(1)?;
+        self.budget.nodes(1)?;
+        let required = self
+            .steps
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.budget.overflow_error())?;
+        reserve_vec(self.budget, &mut self.steps, &mut self.capacity, required)?;
+        let frame = admit(self.budget, 1, make)?;
+        self.budget.poll()?;
         self.steps.push(frame);
+        Ok(())
     }
 
-    pub(super) fn schedule<const N: usize>(&mut self, steps: [Frame; N]) {
-        self.steps.extend(steps.into_iter().rev());
+    fn pop(&mut self) -> Result<Option<Frame<'a>>> {
+        self.budget.work(1)?;
+        if !self.steps.is_empty() {
+            self.budget.work(1)?;
+        }
+        self.budget.poll()?;
+        Ok(self.steps.pop())
     }
 
-    pub(super) fn aggregate(&mut self, values: &[ExprId]) {
-        self.push(Frame::Flow(Flow::Normal));
-        self.steps
-            .extend(values.iter().rev().copied().map(Frame::Consume));
-        self.steps.extend(
-            values
-                .iter()
-                .rev()
-                .copied()
-                .map(|expr| Frame::Expr(expr, Use::Value)),
-        );
+    pub(super) fn aggregate(&mut self, values: &[ExprId]) -> Result<()> {
+        self.push(|| Frame::Flow(Flow::Normal))?;
+        for expr in values.iter().rev() {
+            self.push(|| Frame::Consume(*expr))?;
+        }
+        for expr in values.iter().rev() {
+            self.push(|| Frame::Expr(*expr, Use::Value))?;
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<()> {
+        assert!(self.steps.is_empty(), "settled structural-linearity work");
+        self.budget.work(1)?;
+        self.budget.poll()?;
+        drop(self.steps);
+        Ok(())
     }
 }
 
-impl Walk<'_> {
-    pub(super) fn expr(&mut self, expr: ExprId) -> Flow {
-        let mut work = Work {
-            steps: vec![Frame::Expr(expr, Use::Value)],
-            flow: Flow::Normal,
-        };
-        while let Some(frame) = work.steps.pop() {
+impl<'a> Walk<'a> {
+    pub(super) fn expr(&mut self, expr: ExprId) -> Result<Flow> {
+        let mut work = Work::new(self.budget)?;
+        work.push(|| Frame::Expr(expr, Use::Value))?;
+        while let Some(frame) = work.pop()? {
+            self.budget.work(1)?;
             match frame {
-                Frame::Expr(expr, usage) => self.start_expr(expr, usage, &mut work),
+                Frame::Expr(expr, usage) => self.start_expr(expr, usage, &mut work)?,
                 Frame::AfterExpr(expr, own) => {
-                    self.record_unwind(self.ast.expr(expr).span);
+                    self.record_unwind(self.expr_span(expr)?)?;
                     if own {
-                        self.own_result(expr, work.flow);
+                        self.own_result(expr, work.flow)?;
                     }
                 }
                 Frame::Flow(flow) => work.flow = flow,
-                Frame::Consume(expr) => self.consume_result(expr),
-                Frame::Discard(expr, span) => self.discard_result(expr, span),
-                Frame::Unwind(span) => self.record_unwind(span),
-                Frame::Drops(span) => self.record_drops(span, 0),
-                Frame::Maybe(expr) => work.schedule([
-                    Frame::Expr(expr, Use::Value),
-                    Frame::Rejoin(self.state.clone()),
-                ]),
-                Frame::Rejoin(entry) => self.rejoin(entry),
+                Frame::Consume(expr) => self.consume_result(expr)?,
+                Frame::Discard(expr, span) => self.discard_result(expr, span)?,
+                Frame::Unwind(span) => self.record_unwind(span)?,
+                Frame::Drops(span) => self.record_drops(span, 0)?,
+                Frame::Maybe(expr) => {
+                    let entry = self.state.copy_in(self.budget)?;
+                    work.push(|| Frame::Rejoin(entry))?;
+                    work.push(|| Frame::Expr(expr, Use::Value))?;
+                }
+                Frame::Rejoin(entry) => self.rejoin(entry)?,
                 Frame::PreCall(expr) => {
-                    self.pre_call_drops
-                        .insert(expr, self.live_drops(&HashSet::new()));
+                    let drops = self.live_drops(&[])?;
+                    self.pre_call_drops.set(self.budget, expr, drops)?;
                 }
                 Frame::Arguments(expr, args) => {
                     for arg in args.iter().rev() {
+                        self.budget.work(1)?;
                         if !arg.is_ref {
-                            work.push(Frame::Consume(arg.value));
+                            work.push(|| Frame::Consume(arg.value))?;
                         }
                     }
-                    work.push(Frame::PreCall(expr));
-                    for arg in args.into_iter().rev() {
-                        work.push(Frame::Expr(
-                            arg.value,
-                            if arg.is_ref { Use::Borrow } else { Use::Value },
-                        ));
+                    work.push(|| Frame::PreCall(expr))?;
+                    for arg in args.iter().rev() {
+                        self.budget.work(1)?;
+                        work.push(|| {
+                            Frame::Expr(
+                                arg.value,
+                                if arg.is_ref { Use::Borrow } else { Use::Value },
+                            )
+                        })?;
                     }
                 }
                 Frame::Method {
@@ -172,115 +220,130 @@ impl Walk<'_> {
                     args,
                     optional,
                 } => {
-                    work.push(Frame::Flow(Flow::Normal));
-                    if self.receiver_borrows(expr) {
-                        work.push(Frame::Discard(base, self.ast.expr(expr).span));
+                    work.push(|| Frame::Flow(Flow::Normal))?;
+                    if self.receiver_borrows(expr)? {
+                        let span = self.expr_span(expr)?;
+                        work.push(|| Frame::Discard(base, span))?;
                     } else {
-                        work.push(Frame::Consume(base));
+                        work.push(|| Frame::Consume(base))?;
                     }
                     if optional {
-                        work.push(Frame::Rejoin(self.state.clone()));
+                        let state = self.state.copy_in(self.budget)?;
+                        work.push(|| Frame::Rejoin(state))?;
                     }
-                    work.push(Frame::Arguments(expr, args));
+                    work.push(|| Frame::Arguments(expr, args))?;
                 }
                 Frame::IfThen {
                     then_branch,
                     else_branch,
-                } => work.schedule([
-                    Frame::Expr(then_branch, Use::Value),
-                    Frame::Consume(then_branch),
-                    Frame::IfElse {
-                        entry: self.state.clone(),
-                        else_branch,
-                    },
-                ]),
+                } => {
+                    let entry = self.state.copy_in(self.budget)?;
+                    work.push(|| Frame::IfElse { entry, else_branch })?;
+                    work.push(|| Frame::Consume(then_branch))?;
+                    work.push(|| Frame::Expr(then_branch, Use::Value))?;
+                }
                 Frame::IfElse { entry, else_branch } => {
                     let then_state = std::mem::replace(&mut self.state, entry);
-                    work.push(Frame::IfJoin {
+                    let then_flow = work.flow;
+                    work.push(|| Frame::IfJoin {
                         then_state,
-                        then_flow: work.flow,
-                    });
+                        then_flow,
+                    })?;
                     if let Some(branch) = else_branch {
-                        work.schedule([Frame::Expr(branch, Use::Value), Frame::Consume(branch)]);
+                        work.push(|| Frame::Consume(branch))?;
+                        work.push(|| Frame::Expr(branch, Use::Value))?;
                     } else {
-                        work.push(Frame::Flow(Flow::Normal));
+                        work.push(|| Frame::Flow(Flow::Normal))?;
                     }
                 }
                 Frame::IfJoin {
                     then_state,
                     then_flow,
-                } => work.flow = self.join(then_state, then_flow, work.flow),
-                Frame::Match(arms) => work.push(Frame::MatchNext(Box::new(MatchState {
-                    arms: arms.into_iter(),
-                    entry: self.state.clone(),
-                    merged: None,
-                    flow: Flow::Return,
-                }))),
+                } => work.flow = self.join(then_state, then_flow, work.flow)?,
+                Frame::Match(arms) => {
+                    let entry = self.state.copy_in(self.budget)?;
+                    work.push(|| {
+                        Frame::MatchNext(MatchState {
+                            arms,
+                            next: 0,
+                            entry,
+                            merged: None,
+                            flow: Flow::Return,
+                        })
+                    })?;
+                }
                 Frame::MatchNext(mut state) => {
-                    if let Some(arm) = state.arms.next() {
-                        self.state = state.entry.clone();
-                        self.open_block();
-                        self.bind_pattern(arm.pat);
-                        work.schedule([
-                            Frame::Expr(arm.body, Use::Value),
-                            Frame::Consume(arm.body),
-                            Frame::LeaveBlock(self.ast.expr(arm.body).span),
-                            Frame::MatchAfter(state),
-                        ]);
+                    if let Some(arm) = state.arms.get(state.next) {
+                        state.next += 1;
+                        self.set_state(state.entry.copy_in(self.budget)?)?;
+                        self.open_block()?;
+                        self.bind_pattern(arm.pat)?;
+                        let body_span = self.expr_span(arm.body)?;
+                        work.push(|| Frame::MatchAfter(state))?;
+                        work.push(|| Frame::LeaveBlock(body_span))?;
+                        work.push(|| Frame::Consume(arm.body))?;
+                        work.push(|| Frame::Expr(arm.body, Use::Value))?;
                         if let Some(guard) = arm.guard {
                             let outer = std::mem::replace(&mut self.in_guard, true);
-                            work.schedule([Frame::Expr(guard, Use::Value), Frame::Guard(outer)]);
+                            work.push(|| Frame::Guard(outer))?;
+                            work.push(|| Frame::Expr(guard, Use::Value))?;
                         }
                     } else {
-                        self.state = state.merged.unwrap_or(state.entry);
+                        let chosen = match state.merged.take() {
+                            Some(merged) => {
+                                state.entry.finish(self.budget)?;
+                                merged
+                            }
+                            None => state.entry,
+                        };
+                        self.set_state(chosen)?;
                         work.flow = state.flow;
                     }
                 }
                 Frame::MatchAfter(mut state) => {
                     state.flow = state.flow.join(work.flow);
                     if !work.flow.diverges() {
-                        let taken = self.state.clone();
+                        let taken = self.state.copy_in(self.budget)?;
                         state.merged = Some(match state.merged.take() {
-                            Some(other) => merge(other, taken),
+                            Some(other) => merge(self.budget, other, taken)?,
                             None => taken,
                         });
                     }
-                    work.push(Frame::MatchNext(state));
+                    work.push(|| Frame::MatchNext(state))?;
                 }
                 Frame::Guard(outer) => self.in_guard = outer,
                 Frame::BlockNext(mut state) => {
                     if work.flow.diverges() {
-                        self.leave_block(work.flow, state.span, None);
-                    } else if let Some(stmt) = state.stmts.next() {
-                        work.schedule([Frame::Statement(stmt), Frame::BlockNext(state)]);
+                        self.leave_block(work.flow, state.span, None)?;
+                    } else if let Some(stmt) = state.stmts.get(state.next) {
+                        state.next += 1;
+                        work.push(|| Frame::BlockNext(state))?;
+                        work.push(|| Frame::Statement(stmt))?;
                     } else {
-                        work.push(Frame::LeaveBlock(state.span));
+                        work.push(|| Frame::LeaveBlock(state.span))?;
                         if let Some(tail) = state.tail {
-                            work.schedule([Frame::Expr(tail, Use::Value), Frame::Consume(tail)]);
+                            work.push(|| Frame::Consume(tail))?;
+                            work.push(|| Frame::Expr(tail, Use::Value))?;
                         }
                     }
                 }
-                Frame::LeaveBlock(span) => self.leave_block(work.flow, span, None),
+                Frame::LeaveBlock(span) => self.leave_block(work.flow, span, None)?,
                 Frame::Closure { body, outer } => {
-                    self.consume_result(body);
-                    self.leave_block(work.flow, self.ast.expr(body).span, None);
-                    self.state = outer.state;
-                    self.blocks = outer.blocks;
-                    self.loop_floors = outer.floors;
-                    self.break_states = outer.breaks;
-                    self.closing = outer.closing;
+                    self.consume_result(body)?;
+                    self.leave_block(work.flow, self.expr_span(body)?, None)?;
+                    self.restore_outer(outer)?;
                     work.flow = Flow::Normal;
                 }
                 Frame::Spawn(outer) => self.in_spawn = outer,
-                Frame::Statement(stmt) => self.start_stmt(stmt, &mut work),
+                Frame::Statement(stmt) => self.start_stmt(stmt, &mut work)?,
                 Frame::Let {
                     target,
                     value,
                     span,
                 } => {
-                    self.bind_pattern(target);
-                    self.consume_result(value);
-                    self.discard_pattern(target, span);
+                    self.bind_pattern(target)?;
+                    self.consume_result(value)?;
+                    self.discard_pattern(target, span)?;
                     work.flow = Flow::Normal;
                 }
                 Frame::Assignment {
@@ -288,30 +351,32 @@ impl Walk<'_> {
                     value,
                     span,
                 } => {
-                    let tuple = matches!(self.ast.expr(target).kind, ExprKind::Tuple(_));
+                    let tuple = matches!(self.expr_kind(target)?, ExprKind::Tuple(_));
                     if tuple {
-                        self.record_unwind(span);
-                        self.record_assign_unwinds(target);
+                        self.record_unwind(span)?;
+                        self.record_assign_unwinds(target)?;
                     }
-                    self.consume_result(value);
+                    self.consume_result(value)?;
                     if !tuple {
-                        self.record_unwind(span);
-                        self.record_assign_unwinds(target);
+                        self.record_unwind(span)?;
+                        self.record_assign_unwinds(target)?;
                     }
                     work.flow = Flow::Normal;
                 }
                 Frame::AssignTarget {
                     target,
                     gives_linear,
-                } => self.start_assignment(target, gives_linear, &mut work),
-                Frame::Loop { kind, span } => self.start_loop(kind, span, &mut work),
-                Frame::LoopBody { kind, span } => self.start_loop_body(kind, span, &mut work),
+                } => self.start_assignment(target, gives_linear, &mut work)?,
+                Frame::Loop { kind, span } => self.start_loop(kind, span, &mut work)?,
+                Frame::LoopBody { kind, span } => self.start_loop_body(kind, span, &mut work)?,
                 Frame::LoopFinish(state) => {
-                    self.finish_loop(*state, work.flow);
+                    self.finish_loop(state, work.flow)?;
                     work.flow = Flow::Normal;
                 }
             }
         }
-        work.flow
+        let flow = work.flow;
+        work.finish()?;
+        Ok(flow)
     }
 }

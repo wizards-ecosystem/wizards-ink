@@ -1,4 +1,7 @@
 use super::*;
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::check::types::{EnumId, ModuleId, StructId, Ty};
 use crate::check::world::{EnumInfo, StructInfo};
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
@@ -126,7 +129,7 @@ fn argument_substitution_and_widening_keep_formula_semantics() {
 
 #[test]
 fn formula_ownership_has_exact_creation_copy_and_disposal_bills() {
-    for (kind, work, storage) in [(0, 1, 64), (1, 3, 160), (2, 4, 256)] {
+    for (kind, work, storage) in [(0, 3, 64), (1, 7, 160), (2, 9, 256)] {
         for (work_limit, storage_limit) in
             [(work, storage), (work - 1, storage), (work, storage - 1)]
         {
@@ -171,6 +174,96 @@ fn formula_ownership_has_exact_creation_copy_and_disposal_bills() {
     }
 }
 
+#[derive(Clone, Copy)]
+enum AdmissionStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: Option<(usize, AdmissionStop)>,
+    seen: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+}
+
+impl AdmissionBudget {
+    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            seen: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.work(work)?;
+        self.admitted.borrow_mut().push(work);
+        let next = self.seen.get() + 1;
+        self.seen.set(next);
+        let Some((target, stop)) = self.target else {
+            return Ok(());
+        };
+        if next != target {
+            return Ok(());
+        }
+        match stop {
+            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Panic => panic!("inhabitation admission {target}"),
+        }
+    }
+}
+
+#[test]
+fn formula_owner_admission_stops_cleanly_on_error_cancellation_and_panic() {
+    let success = AdmissionBudget::new(None);
+    let value = Formula::param(&success, 7).unwrap();
+    assert_eq!(success.admitted.borrow().as_slice(), [2, 2, 1]);
+    value.dispose(&success).unwrap();
+
+    for target in 1..=3 {
+        for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            let result = Formula::param(&budget, 7);
+            assert!(matches!(
+                (stop, result),
+                (AdmissionStop::Error, Err(CompilerError::Invalidated))
+                    | (AdmissionStop::Cancel, Err(CompilerError::Cancelled))
+            ));
+            assert_eq!(budget.seen.get(), target);
+        }
+
+        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
+        let result = catch_unwind(AssertUnwindSafe(|| Formula::param(&budget, 7)));
+        assert!(result.is_err());
+        assert_eq!(budget.seen.get(), target);
+    }
+}
+
 #[test]
 fn type_frames_bill_scalar_results_and_empty_tuple_dispatch() {
     let table = Table {
@@ -178,10 +271,10 @@ fn type_frames_bill_scalar_results_and_empty_tuple_dispatch() {
         enums: vec![],
     };
     for (ty, work, storage) in [
-        (Ty::Never, 9, 192),
-        (Ty::Int, 11, 288),
-        (Ty::Param(0), 12, 384),
-        (Ty::Tuple(vec![]), 15, 352),
+        (Ty::Never, 16, 256),
+        (Ty::Int, 20, 352),
+        (Ty::Param(0), 22, 448),
+        (Ty::Tuple(vec![]), 25, 416),
     ] {
         for (work_limit, storage_limit) in
             [(work, storage), (work - 1, storage), (work, storage - 1)]
@@ -224,17 +317,17 @@ fn minimal_dnf_preserves_canonical_order_absorption_and_false_product() {
     assert_eq!(product.clauses[0].params, [0, 1]);
     same(&budget, a().or(&budget, product).unwrap(), a());
     same(&budget, a().or(&budget, a()).unwrap(), a());
-    for (work, storage) in [(18, 256), (17, 256), (18, 255)] {
+    for (work, storage) in [(26, 256), (25, 256), (26, 255)] {
         let control = limited(work, storage);
         let left = Formula::never(&control).unwrap();
         let right = Formula::never(&control).unwrap();
         let result = left.and(&control, right);
-        if work == 18 && storage == 256 {
+        if work == 26 && storage == 256 {
             assert!(result.unwrap().clauses.is_empty());
             assert_eq!(
                 control.usage(),
                 CompilerUsage {
-                    work: 18,
+                    work: 26,
                     storage: 256,
                     ..CompilerUsage::default()
                 }
@@ -360,15 +453,15 @@ impl Budget for CancelAfter {
 #[test]
 fn empty_fixed_points_have_exact_limits_and_cancel_before_returning() {
     let world = empty_world();
-    for (work, storage) in [(17, 128), (18, 129), (16, 128), (17, 127)] {
+    for (work, storage) in [(23, 128), (24, 129), (22, 128), (23, 127)] {
         let budget = limited(work, storage);
         let result = check_in(&budget, &world, &mut [], &[]);
-        if work >= 17 && storage >= 128 {
+        if work >= 23 && storage >= 128 {
             result.unwrap();
             assert_eq!(
                 budget.usage(),
                 CompilerUsage {
-                    work: 17,
+                    work: 23,
                     storage: 128,
                     ..CompilerUsage::default()
                 }
@@ -377,7 +470,7 @@ fn empty_fixed_points_have_exact_limits_and_cancel_before_returning() {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
         }
     }
-    for work in [18, 19] {
+    for work in [26, 27] {
         let request = CompilerRequest::new(
             CompilerLimits {
                 work,
@@ -388,12 +481,12 @@ fn empty_fixed_points_have_exact_limits_and_cancel_before_returning() {
             .unwrap(),
         );
         let result = check(&request, &world);
-        if work == 19 {
+        if work == 27 {
             assert!(result.unwrap().is_empty());
             assert_eq!(
                 request.control().usage(),
                 CompilerUsage {
-                    work: 19,
+                    work: 27,
                     storage: 128,
                     ..CompilerUsage::default()
                 }
@@ -402,7 +495,7 @@ fn empty_fixed_points_have_exact_limits_and_cancel_before_returning() {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
         }
     }
-    let initial = limited(17, 128);
+    let initial = limited(23, 128);
     assert!(initial.cancel_handle().cancel());
     assert_eq!(
         check_in(&initial, &world, &mut [], &[]),
@@ -410,8 +503,8 @@ fn empty_fixed_points_have_exact_limits_and_cancel_before_returning() {
     );
     assert_eq!(initial.usage(), CompilerUsage::default());
     let late = CancelAfter {
-        control: limited(17, 128),
-        work: 17,
+        control: limited(23, 128),
+        work: 23,
     };
     assert_eq!(
         check_in(&late, &world, &mut [], &[]),
@@ -420,7 +513,7 @@ fn empty_fixed_points_have_exact_limits_and_cancel_before_returning() {
     assert_eq!(
         late.control.usage(),
         CompilerUsage {
-            work: 17,
+            work: 23,
             storage: 128,
             ..CompilerUsage::default()
         }
@@ -428,12 +521,38 @@ fn empty_fixed_points_have_exact_limits_and_cancel_before_returning() {
 }
 
 #[test]
+fn fixed_point_table_admission_stops_cleanly_on_every_abnormal_exit() {
+    let world = empty_world();
+    let success = AdmissionBudget::new(None);
+    check_in(&success, &world, &mut [], &[]).unwrap();
+    assert_eq!(success.admitted.borrow().as_slice(), [3, 3]);
+
+    for target in 1..=2 {
+        for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            let result = check_in(&budget, &world, &mut [], &[]);
+            assert!(matches!(
+                (stop, result),
+                (AdmissionStop::Error, Err(CompilerError::Invalidated))
+                    | (AdmissionStop::Cancel, Err(CompilerError::Cancelled))
+            ));
+            assert_eq!(budget.seen.get(), target);
+        }
+
+        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
+        let result = catch_unwind(AssertUnwindSafe(|| check_in(&budget, &world, &mut [], &[])));
+        assert!(result.is_err());
+        assert_eq!(budget.seen.get(), target);
+    }
+}
+
+#[test]
 fn diagnostic_preparation_preserves_prefix_on_refusal_and_capacity_on_reuse() {
     for (work, storage, quota, admitted) in [
-        (9, 168, 1, true),
-        (8, 168, 1, false),
-        (9, 167, 1, false),
-        (9, 168, 0, false),
+        (16, 168, 1, true),
+        (15, 168, 1, false),
+        (16, 167, 1, false),
+        (16, 168, 0, false),
     ] {
         let control = CompilerControl::new(
             CompilerLimits {
@@ -463,7 +582,7 @@ fn diagnostic_preparation_preserves_prefix_on_refusal_and_capacity_on_reuse() {
             assert_eq!(
                 control.usage(),
                 CompilerUsage {
-                    work: 9,
+                    work: 16,
                     storage: 168,
                     diagnostics: 1,
                     ..CompilerUsage::default()
@@ -477,8 +596,8 @@ fn diagnostic_preparation_preserves_prefix_on_refusal_and_capacity_on_reuse() {
     let prefix = Diagnostic::error("prefix", Span::new(0, 1), "earlier");
     let mut output = vec![prefix.clone()];
     let late = CancelAfter {
-        control: limited(9, 168),
-        work: 9,
+        control: limited(16, 168),
+        work: 16,
     };
     let result = emit(
         &late,
@@ -493,7 +612,7 @@ fn diagnostic_preparation_preserves_prefix_on_refusal_and_capacity_on_reuse() {
     assert_eq!(
         late.control.usage(),
         CompilerUsage {
-            work: 9,
+            work: 16,
             storage: 168,
             diagnostics: 1,
             ..CompilerUsage::default()

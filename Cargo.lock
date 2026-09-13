@@ -1131,17 +1131,28 @@ version = "0.0.1"
 dependencies = [
  "cap-std",
  "cranelift",
+ "libc",
  "line-index",
+ "rustix",
  "salsa",
  "serde",
  "serde_json",
  "unicode-width",
+ "windows-sys 0.61.2",
  "wizrt",
 ]
 
 [[package]]
 name = "wizrt"
 version = "0.0.1"
+
+[[package]]
+name = "wizrt-target-witness"
+version = "0.0.1"
+dependencies = [
+ "wizc",
+ "wizrt",
+]
 
 [[package]]
 name = "wizrun"

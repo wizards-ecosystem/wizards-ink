@@ -3,19 +3,21 @@ use crate::db::accounting::{ModuleKey, ProgramKey};
 use crate::db::{Db, ModuleFile, Program};
 use crate::project::ModuleData;
 
-use super::Request;
+use super::{Request, RequestLease};
 
 mod key;
-mod module;
-mod target;
-
-#[derive(Default)]
-pub(super) struct Admissions {
-    modules: module::ModuleRegistry,
-    targets: target::TargetRegistry,
-}
+pub(super) mod module;
+pub(super) mod target;
 
 impl Request {
+    fn module_registry(&self) -> Result<RequestLease<module::ModuleRegistry>, CompilerError> {
+        RequestLease::take(&self.control, &self.modules)
+    }
+
+    fn target_registry(&self) -> Result<RequestLease<target::TargetRegistry>, CompilerError> {
+        RequestLease::take(&self.control, &self.targets)
+    }
+
     pub(in crate::db) fn admit_program_inputs(
         &self,
         db: &dyn Db,
@@ -72,11 +74,7 @@ impl Request {
         implicit_prelude: Option<ModuleKey>,
     ) -> Result<ProgramKey, CompilerError> {
         let key = target::prepare(self.control(), modules, entry, implicit_prelude)?;
-        let mut admissions = self
-            .admissions
-            .lock()
-            .expect("compiler admissions poisoned");
-        admissions.targets.admit(self.control(), key)
+        self.target_registry()?.admit(self.control(), key)
     }
 
     pub(crate) fn admit_module(
@@ -97,12 +95,7 @@ impl Request {
         is_prelude: bool,
     ) -> Result<ModuleKey, CompilerError> {
         let source = self.source_key(path, text)?;
-        let mut admissions = self
-            .admissions
-            .lock()
-            .expect("compiler admissions poisoned");
-        admissions
-            .modules
+        self.module_registry()?
             .admit(self.control(), source, path, name, is_prelude)
     }
 
@@ -114,12 +107,7 @@ impl Request {
         is_prelude: bool,
     ) -> Result<ModuleKey, CompilerError> {
         let source = self.source_key_guard(path, text)?;
-        let admissions = self
-            .admissions
-            .lock()
-            .expect("compiler admissions poisoned");
-        admissions
-            .modules
+        self.module_registry()?
             .guard(self.control(), source, path, name, is_prelude)
     }
 }

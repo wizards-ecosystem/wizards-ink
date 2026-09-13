@@ -1,7 +1,7 @@
 use crate::check::types::Ty;
-use crate::check::types::materialize::{Controlled, Materializer, Ordinary};
+use crate::check::types::materialize::{Controlled, Ordinary, Producer};
 
-pub(super) trait Policy: Materializer {
+pub(super) trait Policy: Producer {
     fn copy_ty(&self, ty: &Ty) -> Result<Ty, Self::Error>;
     fn instantiate_ty(&self, ty: &Ty, args: &[Ty]) -> Result<Ty, Self::Error>;
     fn retire_ty(&self, ty: &Ty) -> Result<(), Self::Error>;

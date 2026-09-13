@@ -1,6 +1,7 @@
 use super::*;
-use crate::check::types::materialize::Controlled;
+use crate::check::types::materialize::{Controlled, PrepaidWorkspace, Producer};
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+use std::cell::{Cell, RefCell};
 
 struct Names;
 
@@ -57,14 +58,899 @@ fn boundary<T>(
     }
 }
 
+#[derive(Clone, Copy)]
+enum AdmissionStop {
+    Cancel,
+    Error,
+    Panic,
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: Option<(usize, AdmissionStop)>,
+    admissions: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+    polls: Cell<usize>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl AdmissionBudget {
+    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            admissions: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+            polls: Cell::new(0),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn assert_unit_admissions(&self, expected: usize) {
+        let admitted = self.admitted.borrow();
+        assert_eq!(admitted.len(), expected);
+        assert!(admitted.iter().all(|work| *work == 1));
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.polls.set(self.polls.get() + 1);
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admitted.borrow_mut().push(work);
+        let admission = self.admissions.get() + 1;
+        self.admissions.set(admission);
+        let Some((target, stop)) = self.target else {
+            return Ok(());
+        };
+        if admission != target {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match stop {
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Error => Err(CompilerError::Invalidated),
+            AdmissionStop::Panic => panic!("retirement admission {target}"),
+        }
+    }
+}
+
+struct StorageStopBudget {
+    control: CompilerControl,
+    storage: u64,
+    stop: AdmissionStop,
+    admissions: Cell<usize>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+struct PollStopBudget {
+    control: CompilerControl,
+    target: usize,
+    stop: AdmissionStop,
+    polls: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl PollStopBudget {
+    fn new(target: usize, stop: AdmissionStop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            stop,
+            polls: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn assert_unit_admissions(&self, expected: usize) {
+        let admitted = self.admitted.borrow();
+        assert_eq!(admitted.len(), expected);
+        assert!(admitted.iter().all(|work| *work == 1));
+    }
+}
+
+impl Budget for PollStopBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if poll != self.target {
+            return self.control.poll();
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match self.stop {
+            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => {
+                assert!(self.control.cancel_handle().cancel());
+                self.control.poll()
+            }
+            AdmissionStop::Panic => panic!("poll {poll}"),
+        }
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admitted.borrow_mut().push(work);
+        Ok(())
+    }
+}
+
+impl StorageStopBudget {
+    fn new(storage: u64, stop: AdmissionStop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            storage,
+            stop,
+            admissions: Cell::new(0),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+}
+
+impl Budget for StorageStopBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if self.control.usage().storage != self.storage {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match self.stop {
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Error => Err(CompilerError::Invalidated),
+            AdmissionStop::Panic => panic!("storage admission {}", self.storage),
+        }
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admissions.set(self.admissions.get() + 1);
+        Ok(())
+    }
+}
+
 #[test]
-fn retirement_metadata_bills_inspection_without_charging_the_future_disposal() {
-    for (ty, inspection, storage, retirement) in [
-        (Ty::Int, 1, 96, 1),
-        (Ty::unit(), 1, 96, 2),
-        (Ty::List(Box::new(Ty::Int)), 3, 160, 3),
-        (Ty::Tuple(vec![Ty::Int, Ty::Bool]), 5, 224, 4),
-        (Ty::Fn(Vec::new(), Box::new(Ty::unit())), 3, 160, 5),
+fn workspace_shell_stops_before_construction_at_storage_and_retirement_admission() {
+    let refused = control(1, 63);
+    assert!(matches!(
+        Ty::Int.retirement_work_in(&refused),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(refused.usage(), CompilerUsage::default());
+    let stopped = refused.stop_reason().expect("storage refusal");
+    assert_eq!(Ty::Int.retirement_work_in(&refused), Err(stopped));
+    assert_eq!(refused.usage(), CompilerUsage::default());
+
+    for stop in [
+        AdmissionStop::Error,
+        AdmissionStop::Cancel,
+        AdmissionStop::Panic,
+    ] {
+        let budget = StorageStopBudget::new(64, stop);
+        let run = || Ty::Int.retirement_work_in(&budget);
+        match stop {
+            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            AdmissionStop::Panic => {
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+            }
+        }
+        assert_eq!(budget.admissions.get(), 0);
+        assert_eq!(
+            budget.usage_at_stop.get(),
+            Some(CompilerUsage {
+                storage: 64,
+                ..CompilerUsage::default()
+            })
+        );
+        assert_eq!(
+            budget.control.usage(),
+            budget.usage_at_stop.get().expect("shell storage stop")
+        );
+    }
+
+    for stop in [
+        AdmissionStop::Error,
+        AdmissionStop::Cancel,
+        AdmissionStop::Panic,
+    ] {
+        let budget = AdmissionBudget::new(Some((1, stop)));
+        let run = || Ty::Int.retirement_work_in(&budget);
+        match stop {
+            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            AdmissionStop::Panic => {
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+            }
+        }
+        budget.assert_unit_admissions(1);
+        assert_eq!(
+            budget.usage_at_stop.get(),
+            Some(CompilerUsage {
+                work: 1,
+                storage: 64,
+                ..CompilerUsage::default()
+            })
+        );
+        assert_eq!(
+            budget.control.usage(),
+            budget.usage_at_stop.get().expect("shell retirement stop")
+        );
+    }
+}
+
+#[test]
+fn workspace_push_with_constructs_after_the_exact_entry_bill() {
+    let budget = AdmissionBudget::new(None);
+    let meter = Controlled(&budget);
+    let mut workspace = PrepaidWorkspace::new_for(&meter).unwrap();
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 1,
+            storage: 64,
+            ..CompilerUsage::default()
+        }
+    );
+    budget.assert_unit_admissions(1);
+    assert_eq!(budget.polls.get(), 1);
+
+    let made = Cell::new(false);
+    workspace
+        .push_with(&meter, || {
+            assert_eq!(
+                budget.control.usage(),
+                CompilerUsage {
+                    work: 2,
+                    storage: 96,
+                    ..CompilerUsage::default()
+                }
+            );
+            budget.assert_unit_admissions(2);
+            assert_eq!(budget.polls.get(), 3);
+            made.set(true);
+            7_u32
+        })
+        .unwrap();
+    assert!(made.get());
+    assert_eq!(workspace.pop(&meter).unwrap(), Some(7));
+    workspace
+        .finish(&meter, Ok::<(), CompilerError>(()))
+        .unwrap();
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 4,
+            storage: 96,
+            ..CompilerUsage::default()
+        }
+    );
+    budget.assert_unit_admissions(2);
+    assert_eq!(budget.polls.get(), 6);
+}
+
+#[test]
+fn workspace_push_with_refuses_one_under_before_running_the_producer() {
+    for (work, storage, expected) in [
+        (
+            1,
+            96,
+            CompilerUsage {
+                work: 1,
+                storage: 96,
+                ..CompilerUsage::default()
+            },
+        ),
+        (
+            2,
+            95,
+            CompilerUsage {
+                work: 1,
+                storage: 64,
+                ..CompilerUsage::default()
+            },
+        ),
+    ] {
+        let budget = control(work, storage);
+        let meter = Controlled(&budget);
+        let mut workspace = PrepaidWorkspace::new_for(&meter).unwrap();
+        let made = Cell::new(false);
+        assert!(matches!(
+            workspace.push_with(&meter, || {
+                made.set(true);
+                7_u32
+            }),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+        assert!(!made.get());
+        assert!(workspace.is_empty());
+        assert_eq!(budget.usage(), expected);
+    }
+}
+
+#[test]
+fn workspace_push_with_keeps_error_cancellation_and_panic_before_the_producer() {
+    for stop in [
+        AdmissionStop::Error,
+        AdmissionStop::Cancel,
+        AdmissionStop::Panic,
+    ] {
+        let budget = AdmissionBudget::new(Some((2, stop)));
+        let meter = Controlled(&budget);
+        let mut workspace = PrepaidWorkspace::new_for(&meter).unwrap();
+        let made = Cell::new(false);
+        let mut run = || {
+            workspace.push_with(&meter, || {
+                made.set(true);
+                7_u32
+            })
+        };
+        match stop {
+            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            AdmissionStop::Panic => {
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+            }
+        }
+        assert!(!made.get());
+        assert!(workspace.is_empty());
+        budget.assert_unit_admissions(2);
+        assert_eq!(
+            budget.usage_at_stop.get(),
+            Some(CompilerUsage {
+                work: 2,
+                storage: 96,
+                ..CompilerUsage::default()
+            })
+        );
+        assert_eq!(
+            budget.control.usage(),
+            budget.usage_at_stop.get().expect("workspace push stop")
+        );
+        assert_eq!(
+            budget.polls.get(),
+            match stop {
+                AdmissionStop::Cancel => 3,
+                AdmissionStop::Error | AdmissionStop::Panic => 2,
+            }
+        );
+    }
+}
+
+#[test]
+fn workspace_push_with_prepays_an_entry_before_a_panicking_producer() {
+    let budget = AdmissionBudget::new(None);
+    let meter = Controlled(&budget);
+    let mut workspace = PrepaidWorkspace::<u32>::new_for(&meter).unwrap();
+    let usage_at_panic = Cell::new(None);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        workspace.push_with(&meter, || {
+            usage_at_panic.set(Some(budget.control.usage()));
+            panic!("entry producer panic")
+        })
+    }));
+    assert!(result.is_err());
+    assert!(workspace.is_empty());
+    budget.assert_unit_admissions(2);
+    assert_eq!(budget.polls.get(), 3);
+    assert_eq!(
+        budget.control.usage(),
+        usage_at_panic.get().expect("producer panic usage")
+    );
+    workspace
+        .finish(&meter, Ok::<(), CompilerError>(()))
+        .unwrap();
+}
+
+#[test]
+fn workspace_pop_leaves_its_entry_on_work_refusal_and_abnormal_poll() {
+    let limited = control(2, 96);
+    let meter = Controlled(&limited);
+    let mut workspace = PrepaidWorkspace::new_for(&meter).unwrap();
+    workspace.push_with(&meter, || 7_u32).unwrap();
+    assert!(matches!(
+        workspace.pop(&meter),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(workspace.len(), 1);
+    let expected = CompilerUsage {
+        work: 2,
+        storage: 96,
+        ..CompilerUsage::default()
+    };
+    assert_eq!(limited.usage(), expected);
+    drop(workspace);
+    assert_eq!(limited.usage(), expected);
+
+    for stop in [
+        AdmissionStop::Error,
+        AdmissionStop::Cancel,
+        AdmissionStop::Panic,
+    ] {
+        let budget = PollStopBudget::new(4, stop);
+        let meter = Controlled(&budget);
+        let mut workspace = PrepaidWorkspace::new_for(&meter).unwrap();
+        workspace.push_with(&meter, || 7_u32).unwrap();
+        let mut run = || workspace.pop(&meter);
+        match stop {
+            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            AdmissionStop::Panic => {
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+            }
+        }
+        assert_eq!(workspace.len(), 1);
+        budget.assert_unit_admissions(2);
+        assert_eq!(budget.polls.get(), 4);
+        let expected = CompilerUsage {
+            work: 3,
+            storage: 96,
+            ..CompilerUsage::default()
+        };
+        assert_eq!(budget.usage_at_stop.get(), Some(expected));
+        assert_eq!(budget.control.usage(), expected);
+        match stop {
+            AdmissionStop::Error => {
+                assert_eq!(
+                    budget.control.stop_reason(),
+                    Some(CompilerError::Invalidated)
+                );
+                assert_eq!(budget.control.poll(), Err(CompilerError::Invalidated));
+            }
+            AdmissionStop::Cancel => {
+                assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled));
+                assert_eq!(budget.control.poll(), Err(CompilerError::Cancelled));
+            }
+            AdmissionStop::Panic => {
+                assert_eq!(budget.control.stop_reason(), None);
+                assert_eq!(budget.control.poll(), Ok(()));
+            }
+        }
+        drop(workspace);
+        assert_eq!(budget.control.usage(), expected);
+    }
+}
+
+#[test]
+fn prepaid_type_drain_leaves_its_range_on_work_refusal_and_abnormal_poll() {
+    let limited = control(3, 160);
+    let meter = Controlled(&limited);
+    let mut workspace = PrepaidWorkspace::new_for(&meter).unwrap();
+    let value = Ty::Int.copy_prepaid_in(&limited).unwrap();
+    workspace.push_prepaid_ty(&meter, value).unwrap();
+    assert!(matches!(
+        workspace.drain_from(&meter, 0),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert_eq!(workspace.len(), 1);
+    let expected = CompilerUsage {
+        work: 3,
+        storage: 160,
+        ..CompilerUsage::default()
+    };
+    assert_eq!(limited.usage(), expected);
+    drop(workspace);
+    assert_eq!(limited.usage(), expected);
+
+    for stop in [
+        AdmissionStop::Error,
+        AdmissionStop::Cancel,
+        AdmissionStop::Panic,
+    ] {
+        let budget = PollStopBudget::new(4, stop);
+        let meter = Controlled(&budget);
+        let mut workspace = PrepaidWorkspace::new_for(&meter).unwrap();
+        let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
+        workspace.push_prepaid_ty(&meter, value).unwrap();
+        let mut run = || workspace.drain_from(&meter, 0).map(drop);
+        match stop {
+            AdmissionStop::Error => {
+                assert!(matches!(run(), Err(CompilerError::Invalidated)))
+            }
+            AdmissionStop::Cancel => {
+                assert!(matches!(run(), Err(CompilerError::Cancelled)))
+            }
+            AdmissionStop::Panic => {
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+            }
+        }
+        assert_eq!(workspace.len(), 1);
+        budget.assert_unit_admissions(2);
+        assert_eq!(budget.polls.get(), 4);
+        let expected = CompilerUsage {
+            work: 4,
+            storage: 160,
+            ..CompilerUsage::default()
+        };
+        assert_eq!(budget.usage_at_stop.get(), Some(expected));
+        assert_eq!(budget.control.usage(), expected);
+        match stop {
+            AdmissionStop::Error => {
+                assert_eq!(
+                    budget.control.stop_reason(),
+                    Some(CompilerError::Invalidated)
+                )
+            }
+            AdmissionStop::Cancel => {
+                assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled))
+            }
+            AdmissionStop::Panic => assert_eq!(budget.control.stop_reason(), None),
+        }
+        drop(workspace);
+        assert_eq!(budget.control.usage(), expected);
+    }
+}
+
+#[test]
+fn prepaid_type_stack_and_box_transfers_keep_their_exact_additive_bills() {
+    let budget = AdmissionBudget::new(None);
+    let meter = Controlled(&budget);
+    let mut completed = PrepaidWorkspace::new_for(&meter).unwrap();
+    let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 3,
+            storage: 128,
+            ..CompilerUsage::default()
+        }
+    );
+    budget.assert_unit_admissions(2);
+    assert_eq!(budget.polls.get(), 2);
+
+    completed.push_prepaid_ty(&meter, value).unwrap();
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 3,
+            storage: 160,
+            ..CompilerUsage::default()
+        }
+    );
+    budget.assert_unit_admissions(2);
+    assert_eq!(budget.polls.get(), 3);
+
+    let value = completed.pop(&meter).unwrap().expect("completed type");
+    let boxed = meter.box_prepaid_ty(value).unwrap();
+    assert_eq!(*boxed, Ty::Int);
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 5,
+            storage: 168,
+            ..CompilerUsage::default()
+        }
+    );
+    budget.assert_unit_admissions(3);
+    assert_eq!(budget.polls.get(), 7);
+
+    completed
+        .finish(&meter, Ok::<(), CompilerError>(()))
+        .unwrap();
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 6,
+            storage: 168,
+            ..CompilerUsage::default()
+        }
+    );
+    assert_eq!(budget.polls.get(), 9);
+
+    let budget = control(3, 159);
+    let meter = Controlled(&budget);
+    let mut completed = PrepaidWorkspace::new_for(&meter).unwrap();
+    let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
+    assert!(matches!(
+        completed.push_prepaid_ty(&meter, value),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    assert!(completed.is_empty());
+    assert_eq!(
+        budget.usage(),
+        CompilerUsage {
+            work: 3,
+            storage: 128,
+            ..CompilerUsage::default()
+        }
+    );
+}
+
+#[test]
+fn prepaid_type_box_transfer_has_exact_success_and_one_under_boundaries() {
+    let budget = AdmissionBudget::new(None);
+    let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
+    let boxed = Controlled(&budget).box_prepaid_ty(value).unwrap();
+    assert_eq!(*boxed, Ty::Int);
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 3,
+            storage: 72,
+            ..CompilerUsage::default()
+        }
+    );
+    budget.assert_unit_admissions(2);
+    assert_eq!(budget.polls.get(), 4);
+
+    for (work, storage, expected) in [
+        (
+            2,
+            72,
+            CompilerUsage {
+                work: 2,
+                storage: 64,
+                ..CompilerUsage::default()
+            },
+        ),
+        (
+            3,
+            71,
+            CompilerUsage {
+                work: 3,
+                storage: 64,
+                ..CompilerUsage::default()
+            },
+        ),
+    ] {
+        let budget = control(work, storage);
+        let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
+        assert!(matches!(
+            Controlled(&budget).box_prepaid_ty(value),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+        assert_eq!(budget.usage(), expected);
+    }
+}
+
+#[test]
+fn prepaid_type_box_transfer_preserves_post_allocation_stops() {
+    for stop in [
+        AdmissionStop::Error,
+        AdmissionStop::Cancel,
+        AdmissionStop::Panic,
+    ] {
+        let budget = PollStopBudget::new(4, stop);
+        let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
+        let run = || Controlled(&budget).box_prepaid_ty(value);
+        match stop {
+            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            AdmissionStop::Panic => {
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+            }
+        }
+        budget.assert_unit_admissions(2);
+        assert_eq!(budget.polls.get(), 4);
+        let expected = CompilerUsage {
+            work: 3,
+            storage: 72,
+            ..CompilerUsage::default()
+        };
+        assert_eq!(budget.usage_at_stop.get(), Some(expected));
+        assert_eq!(budget.control.usage(), expected);
+        match stop {
+            AdmissionStop::Error => {
+                assert_eq!(
+                    budget.control.stop_reason(),
+                    Some(CompilerError::Invalidated)
+                );
+                assert_eq!(budget.control.poll(), Err(CompilerError::Invalidated));
+            }
+            AdmissionStop::Cancel => {
+                assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled));
+                assert_eq!(budget.control.poll(), Err(CompilerError::Cancelled));
+            }
+            AdmissionStop::Panic => {
+                assert_eq!(budget.control.stop_reason(), None);
+                assert_eq!(budget.control.poll(), Ok(()));
+            }
+        }
+        assert_eq!(budget.control.usage(), expected);
+    }
+}
+
+#[test]
+fn prepaid_type_transfers_drop_safely_on_error_cancellation_and_panic() {
+    for stop in [
+        AdmissionStop::Error,
+        AdmissionStop::Cancel,
+        AdmissionStop::Panic,
+    ] {
+        let budget = StorageStopBudget::new(160, stop);
+        let meter = Controlled(&budget);
+        let mut completed = PrepaidWorkspace::new_for(&meter).unwrap();
+        let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
+        let run = || completed.push_prepaid_ty(&meter, value);
+        match stop {
+            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            AdmissionStop::Panic => {
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+            }
+        }
+        assert!(completed.is_empty());
+        assert_eq!(budget.admissions.get(), 2);
+        assert_eq!(
+            budget.usage_at_stop.get(),
+            Some(CompilerUsage {
+                work: 3,
+                storage: 160,
+                ..CompilerUsage::default()
+            })
+        );
+        assert_eq!(
+            budget.control.usage(),
+            budget.usage_at_stop.get().expect("completed push stop")
+        );
+    }
+
+    for stop in [
+        AdmissionStop::Error,
+        AdmissionStop::Cancel,
+        AdmissionStop::Panic,
+    ] {
+        let budget = AdmissionBudget::new(Some((2, stop)));
+        let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
+        let run = || Controlled(&budget).box_prepaid_ty(value);
+        match stop {
+            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            AdmissionStop::Panic => {
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+            }
+        }
+        budget.assert_unit_admissions(2);
+        assert_eq!(
+            budget.usage_at_stop.get(),
+            Some(CompilerUsage {
+                work: 3,
+                storage: 64,
+                ..CompilerUsage::default()
+            })
+        );
+        assert_eq!(
+            budget.control.usage(),
+            budget.usage_at_stop.get().expect("box admission stop")
+        );
+    }
+
+    for stop in [
+        AdmissionStop::Error,
+        AdmissionStop::Cancel,
+        AdmissionStop::Panic,
+    ] {
+        let budget = StorageStopBudget::new(72, stop);
+        let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
+        let run = || Controlled(&budget).box_prepaid_ty(value);
+        match stop {
+            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            AdmissionStop::Panic => {
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+            }
+        }
+        assert_eq!(budget.admissions.get(), 2);
+        assert_eq!(
+            budget.usage_at_stop.get(),
+            Some(CompilerUsage {
+                work: 3,
+                storage: 72,
+                ..CompilerUsage::default()
+            })
+        );
+        assert_eq!(
+            budget.control.usage(),
+            budget.usage_at_stop.get().expect("box storage stop")
+        );
+    }
+}
+
+#[test]
+fn copy_admits_the_exact_owned_type_formula() {
+    for (ty, owners) in [
+        (Ty::Int, 1),
+        (Ty::unit(), 5),
+        (Ty::List(Box::new(Ty::Int)), 7),
+        (Ty::Tuple(vec![Ty::Int, Ty::Bool]), 9),
+        (Ty::Map(Box::new(Ty::Int), Box::new(Ty::Int)), 10),
+        (Ty::Fn(Vec::new(), Box::new(Ty::unit())), 10),
+    ] {
+        let budget = AdmissionBudget::new(None);
+        let copied = ty.copy_in(&budget).unwrap();
+        assert_eq!(copied, ty);
+        budget.assert_unit_admissions(owners);
+        let usage = budget.control.usage();
+        drop(copied);
+        assert_eq!(budget.control.usage(), usage);
+    }
+}
+
+#[test]
+fn every_owned_type_admission_is_safe_on_failure_cancellation_and_panic() {
+    let ty = Ty::Map(Box::new(Ty::Int), Box::new(Ty::Int));
+    const OWNERS: usize = 10;
+    for target in 1..=OWNERS {
+        for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            let result = ty.copy_in(&budget);
+            match stop {
+                AdmissionStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
+                AdmissionStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
+                AdmissionStop::Panic => unreachable!(),
+            }
+            assert_eq!(budget.admissions.get(), target);
+            assert_eq!(
+                budget.control.usage(),
+                budget.usage_at_stop.get().expect("stop usage")
+            );
+        }
+
+        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ty.copy_in(&budget)));
+        assert!(result.is_err());
+        assert_eq!(budget.admissions.get(), target);
+        assert_eq!(
+            budget.control.usage(),
+            budget.usage_at_stop.get().expect("panic usage")
+        );
+    }
+}
+
+#[test]
+fn retirement_metadata_prepays_its_inspection_workspace_not_the_future_type() {
+    for (ty, inspection, storage, retirement, workspace_owners) in [
+        (Ty::Int, 4, 160, 1, 2),
+        (Ty::unit(), 4, 160, 2, 2),
+        (Ty::List(Box::new(Ty::Int)), 7, 224, 3, 3),
+        (Ty::Tuple(vec![Ty::Int, Ty::Bool]), 10, 288, 4, 4),
+        (Ty::Fn(Vec::new(), Box::new(Ty::unit())), 7, 224, 5, 3),
     ] {
         boundary(
             inspection,
@@ -72,6 +958,9 @@ fn retirement_metadata_bills_inspection_without_charging_the_future_disposal() {
             |budget| ty.retirement_work_in(budget),
             |work| assert_eq!(work, retirement),
         );
+        let budget = AdmissionBudget::new(None);
+        assert_eq!(ty.retirement_work_in(&budget).unwrap(), retirement);
+        budget.assert_unit_admissions(workspace_owners);
     }
     let budget = CompilerControl::new(CompilerProfile::default());
     assert!(budget.cancel_handle().cancel());
@@ -86,23 +975,18 @@ fn retirement_metadata_bills_inspection_without_charging_the_future_disposal() {
 fn variable_rewriting_uses_the_shared_walk_and_retains_callback_failures() {
     let input = Ty::Var(2);
     boundary(
-        2,
+        3,
         64,
-        |budget| {
-            input.rewrite_vars_in(budget, |index| {
-                budget.work(1)?;
-                budget.nodes(1)?;
-                Ok(Ty::Param(index))
-            })
-        },
+        |budget| input.rewrite_vars_in(budget, |index| Ty::Param(index).copy_prepaid_in(budget)),
         |output| assert_eq!(output, Ty::Param(2)),
     );
     assert_eq!(input, Ty::Var(2));
     let budget = CompilerControl::new(CompilerProfile::default());
     assert_eq!(
         input.rewrite_vars_in(&budget, |_| {
+            let value = Ty::Error.copy_prepaid_in(&budget)?;
             assert!(budget.cancel_handle().cancel());
-            Ok(Ty::Error)
+            Ok(value)
         }),
         Err(CompilerError::Cancelled)
     );
@@ -112,7 +996,7 @@ fn variable_rewriting_uses_the_shared_walk_and_retains_callback_failures() {
         Ty::Param(4)
             .rewrite_vars_in(&fresh, |_| {
                 calls += 1;
-                Ok(Ty::Error)
+                Ty::Error.copy_prepaid_in(&fresh)
             })
             .unwrap(),
         Ty::Param(4)
@@ -121,56 +1005,206 @@ fn variable_rewriting_uses_the_shared_walk_and_retains_callback_failures() {
 }
 
 #[test]
+fn rebuild_polls_leaf_and_replacement_before_disarming_cleanup() {
+    struct CancelAtWork {
+        control: CompilerControl,
+        work: u64,
+    }
+
+    impl Budget for CancelAtWork {
+        fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+            self.control.charge(usage)?;
+            if self.control.usage().work == self.work {
+                self.control.cancel_handle().cancel();
+            }
+            Ok(())
+        }
+
+        fn poll(&self) -> Result<(), CompilerError> {
+            self.control.poll()
+        }
+
+        fn stop_error(&self, error: CompilerError) -> CompilerError {
+            self.control.stop_error(error)
+        }
+
+        fn overflow_error(&self) -> CompilerError {
+            self.control.overflow_error()
+        }
+    }
+
+    let leaf = CancelAtWork {
+        control: control(2, 64),
+        work: 2,
+    };
+    assert_eq!(Ty::Int.copy_in(&leaf), Err(CompilerError::Cancelled));
+    assert_eq!(
+        leaf.control.usage(),
+        CompilerUsage {
+            work: 2,
+            storage: 64,
+            ..CompilerUsage::default()
+        }
+    );
+
+    let replacement = CancelAtWork {
+        control: control(2, 64),
+        work: 2,
+    };
+    assert_eq!(
+        walk::rebuild_with(&Ty::Var(0), &Controlled(&replacement), |_| {
+            replacement.nodes(1)?;
+            walk::Rewrite::materialized_error(&Controlled(&replacement))
+        }),
+        Err(CompilerError::Cancelled)
+    );
+    assert_eq!(
+        replacement.control.usage(),
+        CompilerUsage {
+            work: 2,
+            storage: 64,
+            ..CompilerUsage::default()
+        }
+    );
+}
+
+#[test]
 fn copy_charges_nodes_frames_vector_slots_and_box_ownership() {
     boundary(
-        1,
+        2,
         64,
         |budget| Ty::Int.copy_in(budget),
         |ty| assert_eq!(ty, Ty::Int),
     );
     let list = Ty::List(Box::new(Ty::Int));
-    // Two nodes, two frames, two four-slot vectors, and one boxed owner.
+    // Construction and every temporary owner fit this exact combined bill.
     boundary(
-        6,
-        328,
+        17,
+        456,
         |budget| list.copy_in(budget),
         |ty| assert_eq!(ty, list),
     );
     let tuple = Ty::Tuple(vec![Ty::Int, Ty::Bool]);
-    // Three nodes/frames, three four-slot vectors; moving the result adds two work.
+    // Moving two completed children into the tuple adds two work.
     boundary(
-        11,
-        480,
+        23,
+        608,
         |budget| tuple.copy_in(budget),
         |ty| assert_eq!(ty, tuple),
     );
     boundary(
-        3,
-        192,
+        11,
+        320,
         |budget| Ty::unit().copy_in(budget),
         |ty| assert!(ty.is_unit()),
     );
 }
 
 #[test]
+fn workspace_growth_and_box_materialization_stop_without_post_hoc_cleanup() {
+    let list = Ty::List(Box::new(Ty::Int));
+    for (storage, work) in [(448, 9), (456, 14)] {
+        let budget = StorageStopBudget::new(storage, AdmissionStop::Cancel);
+        assert_eq!(list.copy_in(&budget), Err(CompilerError::Cancelled));
+        let usage = CompilerUsage {
+            work,
+            storage,
+            ..CompilerUsage::default()
+        };
+        assert_eq!(budget.control.usage(), usage);
+        assert_eq!(budget.usage_at_stop.get(), Some(usage));
+        assert_eq!(budget.poll(), Err(CompilerError::Cancelled));
+        assert_eq!(budget.control.usage(), usage);
+    }
+}
+
+#[test]
+fn rewrite_failure_drops_only_prepaid_workspace_owners() {
+    let input = Ty::Tuple(vec![Ty::Int, Ty::Var(0)]);
+    let budget = AdmissionBudget::new(None);
+    let mut usage_at_failure = None;
+    assert_eq!(
+        input.rewrite_vars_in(&budget, |_| {
+            usage_at_failure = Some(budget.control.usage());
+            Err(CompilerError::Invalidated)
+        }),
+        Err(CompilerError::Invalidated)
+    );
+    assert_eq!(budget.admissions.get(), 6);
+    assert_eq!(
+        budget.control.usage(),
+        usage_at_failure.expect("failure usage")
+    );
+    assert_eq!(budget.control.stop_reason(), None);
+}
+
+#[test]
+fn cancellation_precedes_a_recoverable_rewrite_error_without_a_cleanup_charge() {
+    let input = Ty::Tuple(vec![Ty::Int, Ty::Var(0)]);
+    let budget = AdmissionBudget::new(None);
+    let mut usage_at_cancel = None;
+    assert_eq!(
+        input.rewrite_vars_in(&budget, |_| {
+            usage_at_cancel = Some(budget.control.usage());
+            assert!(budget.control.cancel_handle().cancel());
+            Err(CompilerError::Invalidated)
+        }),
+        Err(CompilerError::Cancelled)
+    );
+    assert_eq!(budget.admissions.get(), 6);
+    assert_eq!(
+        budget.control.usage(),
+        usage_at_cancel.expect("callback usage")
+    );
+}
+
+#[test]
+fn panic_unwind_drops_exactly_prepaid_rebuild_workspaces() {
+    let input = Ty::Tuple(vec![Ty::Int, Ty::Var(0)]);
+    let budget = AdmissionBudget::new(None);
+    let mut usage_at_panic = None;
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        input.rewrite_vars_in(&budget, |_| {
+            usage_at_panic = Some(budget.control.usage());
+            panic!("rewrite panic")
+        })
+    }));
+    assert!(result.is_err());
+    assert_eq!(budget.admissions.get(), 6);
+    assert_eq!(budget.control.usage(), usage_at_panic.expect("panic usage"));
+    assert_eq!(budget.control.stop_reason(), None);
+}
+
+#[test]
+fn successful_copy_retires_workspaces_before_returning_the_prepaid_type() {
+    let list = Ty::List(Box::new(Ty::Int));
+    let budget = control(17, 456);
+    let copied = list.copy_in(&budget).unwrap();
+    let usage = budget.usage();
+    assert_eq!(usage.work, 17);
+    drop(copied);
+    assert_eq!(budget.usage(), usage);
+}
+
+#[test]
 fn equality_bills_both_nodes_and_stops_at_the_first_mismatch() {
     boundary(
-        3,
-        96,
+        6,
+        160,
         |budget| walk::equal(&Ty::Int, &Ty::Int, &Controlled(budget)),
         |same| assert!(same),
     );
     boundary(
-        3,
-        96,
+        6,
+        160,
         |budget| walk::equal(&Ty::Int, &Ty::Bool, &Controlled(budget)),
         |same| assert!(!same),
     );
     let left = Ty::Tuple(vec![Ty::Int, Ty::List(Box::new(Ty::Str))]);
     let right = Ty::Tuple(vec![Ty::Bool, Ty::List(Box::new(Ty::Bool))]);
     boundary(
-        10,
-        224,
+        16,
+        288,
         |budget| walk::equal(&left, &right, &Controlled(budget)),
         |same| assert!(!same),
     );
@@ -181,8 +1215,8 @@ fn instantiation_copies_replacements_without_rewriting_their_parameters() {
     let argument = Ty::List(Box::new(Ty::Param(1)));
     let args = [argument.clone(), Ty::Int];
     boundary(
-        8,
-        328,
+        19,
+        456,
         |budget| Ty::Param(0).instantiate_in(&args, budget),
         |ty| {
             assert_eq!(ty, argument);
@@ -190,7 +1224,7 @@ fn instantiation_copies_replacements_without_rewriting_their_parameters() {
         },
     );
     boundary(
-        2,
+        3,
         64,
         |budget| Ty::Param(1).instantiate_in(&[], budget),
         |ty| assert_eq!(ty, Ty::Error),
@@ -200,24 +1234,139 @@ fn instantiation_copies_replacements_without_rewriting_their_parameters() {
 #[test]
 fn display_charges_text_growth_and_retains_unit_return_elision() {
     boundary(
-        5,
-        100,
-        |budget| display_in(&Ty::Int, &Names, budget),
-        |text| assert_eq!(text, "Int"),
+        10,
+        164,
+        |budget| {
+            with_display_in(&Ty::Int, &Names, budget, |text| {
+                assert_eq!(text, "Int");
+                Ok(())
+            })
+        },
+        |_| {},
     );
     let list = Ty::List(Box::new(Ty::Int));
     boundary(
-        19,
-        234,
-        |budget| display_in(&list, &Names, budget),
-        |text| assert_eq!(text, "List<Int>"),
+        26,
+        298,
+        |budget| {
+            with_display_in(&list, &Names, budget, |text| {
+                assert_eq!(text, "List<Int>");
+                Ok(())
+            })
+        },
+        |_| {},
     );
     let function = Ty::Fn(Vec::new(), Box::new(Ty::unit()));
     boundary(
-        8,
-        164,
-        |budget| display_in(&function, &Names, budget),
-        |text| assert_eq!(text, "fn()"),
+        14,
+        228,
+        |budget| {
+            with_display_in(&function, &Names, budget, |text| {
+                assert_eq!(text, "fn()");
+                Ok(())
+            })
+        },
+        |_| {},
+    );
+    boundary(
+        13,
+        168,
+        |budget| {
+            with_display_in(&Ty::Param(0), &Names, budget, |text| {
+                assert_eq!(text, "T");
+                Ok(())
+            })
+        },
+        |_| {},
+    );
+}
+
+#[test]
+fn display_admits_returned_workspace_and_anonymous_text_owners() {
+    for (ty, expected, owners) in [
+        (Ty::Int, "Int", 3),
+        (Ty::List(Box::new(Ty::Int)), "List<Int>", 5),
+        (Ty::Fn(Vec::new(), Box::new(Ty::unit())), "fn()", 4),
+        (Ty::Param(0), "T", 4),
+        (Ty::Param(2), "Elem", 3),
+        (Ty::Param(7), "T7", 4),
+    ] {
+        let budget = AdmissionBudget::new(None);
+        with_display_in(&ty, &Names, &budget, |output| {
+            assert_eq!(output, expected);
+            Ok(())
+        })
+        .unwrap();
+        budget.assert_unit_admissions(owners);
+    }
+}
+
+#[test]
+fn displayed_text_drops_under_its_permit_on_callback_error_cancellation_and_panic() {
+    for stop in [
+        AdmissionStop::Error,
+        AdmissionStop::Cancel,
+        AdmissionStop::Panic,
+    ] {
+        let budget = AdmissionBudget::new(None);
+        let usage_at_callback = Cell::new(None);
+        let run = || {
+            with_display_in(
+                &Ty::Int,
+                &Names,
+                &budget,
+                |_| -> Result<(), CompilerError> {
+                    usage_at_callback.set(Some(budget.control.usage()));
+                    match stop {
+                        AdmissionStop::Error => Err(CompilerError::Invalidated),
+                        AdmissionStop::Cancel => {
+                            assert!(budget.control.cancel_handle().cancel());
+                            Err(CompilerError::Cancelled)
+                        }
+                        AdmissionStop::Panic => panic!("display callback"),
+                    }
+                },
+            )
+        };
+        match stop {
+            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            AdmissionStop::Panic => {
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+            }
+        }
+        budget.assert_unit_admissions(3);
+        assert_eq!(
+            budget.control.usage(),
+            usage_at_callback.get().expect("display callback usage")
+        );
+    }
+}
+
+#[test]
+fn anonymous_text_append_stops_without_post_hoc_retirement() {
+    for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+        let budget = StorageStopBudget::new(168, stop);
+        let result = with_display_in(&Ty::Param(0), &Names, &budget, |_| Ok(()));
+        match stop {
+            AdmissionStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
+            AdmissionStop::Panic => unreachable!(),
+        }
+        assert_eq!(
+            budget.control.usage(),
+            budget.usage_at_stop.get().expect("append stop usage")
+        );
+    }
+
+    let budget = StorageStopBudget::new(168, AdmissionStop::Panic);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        with_display_in(&Ty::Param(0), &Names, &budget, |_| Ok(()))
+    }));
+    assert!(result.is_err());
+    assert_eq!(
+        budget.control.usage(),
+        budget.usage_at_stop.get().expect("append panic usage")
     );
 }
 
@@ -260,7 +1409,11 @@ fn controlled_and_ordinary_operations_preserve_every_type_shape() {
         let copied = ty.copy_in(&budget).unwrap();
         assert_eq!(copied, ty.clone());
         assert!(walk::equal(&ty, &copied, &Controlled(&budget)).unwrap());
-        assert_eq!(display_in(&ty, &Names, &budget).unwrap(), expected);
+        with_display_in(&ty, &Names, &budget, |shown| {
+            assert_eq!(shown, expected);
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(display(&ty, &Names), expected);
     }
     for (left, right) in [
@@ -297,7 +1450,7 @@ fn cancelled_control_refuses_even_leaf_operations() {
         Err(CompilerError::Cancelled)
     );
     assert_eq!(
-        display_in(&Ty::Int, &Names, &budget),
+        with_display_in(&Ty::Int, &Names, &budget, |_| Ok(())),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(budget.usage(), CompilerUsage::default());

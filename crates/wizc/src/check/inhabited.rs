@@ -24,13 +24,15 @@
 mod formula;
 mod table;
 
-use crate::compiler_control::diagnostics::{new, push_fixit};
+use crate::compiler_control::diagnostics::new_edits;
 use crate::compiler_control::materialize::{Budget, reserve_vec};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
+use super::ModuleTables;
 use super::infer::TableStorage;
+use super::transaction::retire::{admit, prepare_diagnostic, push_diagnostic_fixit};
 use super::world::{STD_MODULES, World};
 use formula::Formula;
 use table::Table;
@@ -45,17 +47,17 @@ pub fn check(
     let budget = request.control();
     budget.work(1)?;
     let count = world.modules.len().saturating_sub(STD_MODULES);
-    let mut diagnostics = Vec::new();
-    let mut storage = Vec::new();
+    let mut diagnostics = admit(budget, 1, Vec::new)?;
+    let mut storage = admit(budget, 1, Vec::new)?;
     reserve_vec(budget, &mut diagnostics, &mut 0, count)?;
     reserve_vec(budget, &mut storage, &mut 0, count)?;
     for _ in 0..count {
         budget.work(1)?;
         budget.nodes(2)?;
-        diagnostics.push(Vec::new());
-        storage.push(TableStorage::default());
+        diagnostics.push(admit(budget, 1, Vec::new)?);
+        storage.push(admit(budget, 1, TableStorage::default)?);
     }
-    check_in(budget, world, &mut diagnostics, &storage)?;
+    check_in(budget, world, diagnostics.as_mut_slice(), &storage)?;
     budget.work(
         u64::try_from(count)
             .map_err(|_| budget.overflow_error())?
@@ -70,6 +72,49 @@ pub(crate) fn check_in(
     budget: &dyn Budget,
     world: &World,
     diagnostics: &mut [Vec<Diagnostic>],
+    storage: &[TableStorage],
+) -> Result<(), CompilerError> {
+    check_slots(budget, world, diagnostics, storage)
+}
+
+pub(crate) fn check_tables_in(
+    budget: &dyn Budget,
+    world: &World,
+    tables: &mut [ModuleTables],
+    storage: &[TableStorage],
+) -> Result<(), CompilerError> {
+    check_slots(budget, world, tables, storage)
+}
+
+trait DiagnosticSlots {
+    fn len(&self) -> usize;
+    fn diagnostics_mut(&mut self, index: usize) -> &mut Vec<Diagnostic>;
+}
+
+impl DiagnosticSlots for [Vec<Diagnostic>] {
+    fn len(&self) -> usize {
+        <[Vec<Diagnostic>]>::len(self)
+    }
+
+    fn diagnostics_mut(&mut self, index: usize) -> &mut Vec<Diagnostic> {
+        &mut self[index]
+    }
+}
+
+impl DiagnosticSlots for [ModuleTables] {
+    fn len(&self) -> usize {
+        <[ModuleTables]>::len(self)
+    }
+
+    fn diagnostics_mut(&mut self, index: usize) -> &mut Vec<Diagnostic> {
+        &mut self[index].diagnostics
+    }
+}
+
+fn check_slots<D: DiagnosticSlots + ?Sized>(
+    budget: &dyn Budget,
+    world: &World,
+    diagnostics: &mut D,
     storage: &[TableStorage],
 ) -> Result<(), CompilerError> {
     budget.work(1)?;
@@ -87,7 +132,7 @@ pub(crate) fn check_in(
         let name = &info.name;
         emit(
             budget,
-            &mut diagnostics[slot],
+            diagnostics.diagnostics_mut(slot),
             &storage[slot],
             info.name_span,
             format_args!("`{name}` contains itself, so no value of it can ever be built"),
@@ -108,7 +153,7 @@ pub(crate) fn check_in(
         let name = &info.name;
         emit(
             budget,
-            &mut diagnostics[slot],
+            diagnostics.diagnostics_mut(slot),
             &storage[slot],
             info.name_span,
             format_args!(
@@ -132,22 +177,21 @@ fn emit(
     message: std::fmt::Arguments<'_>,
     fixit: std::fmt::Arguments<'_>,
 ) -> Result<(), CompilerError> {
-    let mut diagnostic = new(
-        budget,
-        Severity::Error,
-        "unconstructible-type",
-        span,
-        message,
-    )?;
-    push_fixit(
+    let producer = prepare_diagnostic(budget, Severity::Error, "unconstructible-type", span)?;
+    let prepared = storage.prepare_diagnostic(budget, diagnostics)?;
+    let edits = new_edits(budget)?;
+    let mut diagnostic = producer.create(message)?;
+    if let Err(error) = push_diagnostic_fixit(
         budget,
         &mut diagnostic,
         &mut 0,
         fixit,
-        Vec::new(),
+        edits,
         Applicability::MaybeIncorrect,
-    )?;
-    storage.append_diagnostic(budget, diagnostics, diagnostic)
+    ) {
+        return diagnostic.finish_in(budget, Err(error));
+    }
+    prepared.publish(diagnostic)
 }
 
 fn blames_recursion(

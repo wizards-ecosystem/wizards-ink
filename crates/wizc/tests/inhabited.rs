@@ -14,6 +14,7 @@ fn codes(source: &str) -> Vec<&'static str> {
     Session::from_modules(modules, 0)
         .unwrap()
         .diagnostics()
+        .unwrap()
         .iter()
         .map(|entry| entry.diagnostic.code)
         .collect()
@@ -186,7 +187,7 @@ fn the_rejection_points_at_the_name() {
         ),
     ).unwrap()];
     let session = Session::from_modules(modules, 0).unwrap();
-    let found = session.diagnostics();
+    let found = session.diagnostics().unwrap();
     let span = found[0].diagnostic.span;
     assert_eq!(
         &"struct Alpha {"[span.start as usize..span.end as usize],

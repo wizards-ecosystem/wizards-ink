@@ -14,14 +14,16 @@ pub(super) fn check(
     admit(request.control(), modules)?;
     let db = crate::RootDatabase::default();
     let role = crate::db::AnalysisRole {
-        root: crate::project::file_key("<ast-check>").into(),
+        root: crate::project::file_key_arc_with_request(&request, "<ast-check>")?,
         purpose: crate::db::AnalysisPurpose::Check,
     };
-    let prelude = crate::project::prelude_with_request(&request, &db, &role)?;
+    let prelude =
+        db.with_database(|db| crate::project::prelude_with_request(&request, db, &role))?;
     request.poll()?;
-    let checked = check_program_with_prelude(request.control(), modules, entry, prelude.ast())?;
+    let ready = check_program_with_prelude(request.control(), modules, entry, prelude.ast())?
+        .prepare_publish(request.control(), request.control().poll())?;
     request.try_publish()?;
-    Ok(checked)
+    Ok(ready.publish())
 }
 
 fn admit(

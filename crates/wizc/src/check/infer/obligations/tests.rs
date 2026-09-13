@@ -1,7 +1,11 @@
 use super::super::resources::TableStorage;
 use super::super::{Checker, ExprId, ExprKind, ModuleTables, ProbeViability};
 use super::*;
-use crate::compiler_control::{CompilerControl, CompilerProfile};
+use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile, CompilerUsage};
+use crate::diagnostics::Applicability;
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn module() -> ast::Module {
     let mut module = ast::Module::default();
@@ -12,6 +16,222 @@ fn module() -> ast::Module {
     module
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AdmissionStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AdmissionBoundary {
+    Admission(usize),
+    Poll(usize),
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: Cell<Option<(AdmissionBoundary, AdmissionStop)>>,
+    admissions: RefCell<Vec<u64>>,
+    polls: Cell<usize>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl AdmissionBudget {
+    fn new() -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target: Cell::new(None),
+            admissions: RefCell::new(Vec::new()),
+            polls: Cell::new(0),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn arm(&self, boundary: AdmissionBoundary, stop: AdmissionStop) {
+        self.target.set(Some((boundary, stop)));
+    }
+
+    fn stop_at(&self, boundary: AdmissionBoundary) -> Result<(), CompilerError> {
+        let Some((target, stop)) = self.target.get() else {
+            return Ok(());
+        };
+        if target != boundary {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match stop {
+            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => {
+                assert!(self.control.cancel_handle().cancel());
+                self.control.poll()
+            }
+            AdmissionStop::Panic => panic!("obligation stop at {boundary:?}"),
+        }
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        self.stop_at(AdmissionBoundary::Poll(poll))?;
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        Budget::admit_retirement(&self.control, work)?;
+        self.admissions.borrow_mut().push(work);
+        let admission = self.admissions.borrow().len();
+        self.stop_at(AdmissionBoundary::Admission(admission))
+    }
+}
+
+#[test]
+fn bound_obligation_admits_its_record_and_reason_exactly_once() {
+    let budget = AdmissionBudget::new();
+    let ty = super::super::materialize::int_type(&budget).unwrap();
+    let mut obligations = Obligations::default();
+    let mut capacity = 0;
+    obligations
+        .push_bound(
+            ty,
+            Span::new(2, 5),
+            Trait::Copy,
+            "why",
+            &budget,
+            &mut capacity,
+        )
+        .unwrap();
+
+    assert_eq!(budget.admissions.borrow().as_slice(), [1, 2, 1]);
+    assert_eq!(budget.polls.get(), 8);
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 9,
+            storage: 228,
+            ..CompilerUsage::default()
+        }
+    );
+    assert!(matches!(
+        &obligations.0[0],
+        Obligation {
+            ty: Ty::Int,
+            span,
+            requirement: Requirement::Bound {
+                wanted: Trait::Copy,
+                why,
+            },
+        } if *span == Span::new(2, 5) && why == "why"
+    ));
+
+    finish(&budget, obligations.0, Ok(())).unwrap();
+}
+
+#[test]
+fn bound_obligation_admission_stops_leave_the_target_empty_and_usage_frozen() {
+    for (boundary, expected_admissions, expected_usage) in [
+        (
+            AdmissionBoundary::Admission(2),
+            &[1, 2][..],
+            CompilerUsage {
+                work: 5,
+                storage: 224,
+                ..CompilerUsage::default()
+            },
+        ),
+        (
+            AdmissionBoundary::Poll(3),
+            &[1, 2][..],
+            CompilerUsage {
+                work: 5,
+                storage: 224,
+                ..CompilerUsage::default()
+            },
+        ),
+        (
+            AdmissionBoundary::Admission(3),
+            &[1, 2, 1][..],
+            CompilerUsage {
+                work: 6,
+                storage: 224,
+                ..CompilerUsage::default()
+            },
+        ),
+        (
+            AdmissionBoundary::Poll(4),
+            &[1, 2, 1][..],
+            CompilerUsage {
+                work: 6,
+                storage: 224,
+                ..CompilerUsage::default()
+            },
+        ),
+    ] {
+        for stop in [
+            AdmissionStop::Error,
+            AdmissionStop::Cancel,
+            AdmissionStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new();
+            let ty = super::super::materialize::int_type(&budget).unwrap();
+            budget.arm(boundary, stop);
+            let mut obligations = Obligations::default();
+            let mut capacity = 0;
+            let run = || {
+                obligations.push_bound(
+                    ty,
+                    Span::new(2, 5),
+                    Trait::Copy,
+                    "why",
+                    &budget,
+                    &mut capacity,
+                )
+            };
+            match stop {
+                AdmissionStop::Error => {
+                    assert_eq!(run(), Err(CompilerError::Invalidated));
+                }
+                AdmissionStop::Cancel => {
+                    assert_eq!(run(), Err(CompilerError::Cancelled));
+                }
+                AdmissionStop::Panic => {
+                    assert!(catch_unwind(AssertUnwindSafe(run)).is_err());
+                }
+            }
+            assert!(obligations.0.is_empty(), "{boundary:?} {stop:?}");
+            assert_eq!(
+                budget.admissions.borrow().as_slice(),
+                expected_admissions,
+                "{boundary:?} {stop:?}"
+            );
+            assert_eq!(
+                budget.usage_at_stop.get(),
+                Some(expected_usage),
+                "{boundary:?} {stop:?}"
+            );
+            assert_eq!(
+                budget.control.usage(),
+                expected_usage,
+                "{boundary:?} {stop:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn obligation_settlement_retires_only_the_owned_suffix() {
     let setup = CompilerControl::new(CompilerProfile::default());
@@ -19,32 +239,29 @@ fn obligation_settlement_retires_only_the_owned_suffix() {
     let mut value = Obligations::default();
     let mut capacity = 0;
     value
-        .push(
-            Ty::Int,
+        .push_discarded(
+            super::super::materialize::int_type(&setup).unwrap(),
             Span::new(0, 1),
-            Requirement::Discarded,
             &setup,
             &mut capacity,
         )
         .unwrap();
     let saved = Appended::save(&mut value);
     value
-        .push(
-            Ty::Bool,
+        .push_bound(
+            super::super::materialize::bool_type(&setup).unwrap(),
             Span::new(1, 2),
-            Requirement::Bound {
-                wanted: Trait::Copy,
-                why: "ordinary bound".into(),
-            },
+            Trait::Copy,
+            "ordinary bound",
             &setup,
             &mut capacity,
         )
         .unwrap();
     value
-        .push(
-            Ty::Int,
+        .push_interpolation(
+            super::super::materialize::int_type(&setup).unwrap(),
             Span::new(2, 3),
-            Requirement::Interpolation(None),
+            None,
             &setup,
             &mut capacity,
         )
@@ -505,6 +722,17 @@ fn finalization_keeps_phase_order_and_order_within_each_phase() {
         }
     }
     let tables = checker.finish().unwrap();
+    let hole = &tables.diagnostics[0];
+    assert_eq!(hole.code, "hole");
+    assert_eq!(hole.severity, Severity::Warning);
+    assert_eq!(hole.message, "`???` here is Int");
+    assert_eq!(hole.fixits.len(), 1);
+    assert_eq!(
+        hole.fixits[0].message,
+        "`wzi serve` and `wzi mcp` answer `fits` with what would go here"
+    );
+    assert_eq!(hole.fixits[0].applicability, Applicability::MaybeIncorrect);
+    assert!(hole.fixits[0].edits.is_empty());
     assert_eq!(
         tables
             .diagnostics

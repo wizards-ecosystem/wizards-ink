@@ -1,12 +1,14 @@
 //! One operation's declared compiler limits and transient control outcome.
 
 pub(crate) mod allocation;
-pub(crate) mod answer;
+mod answer;
 pub(crate) mod diagnostics;
 pub(crate) mod materialize;
 mod operation;
 
 pub use crate::db::operation::Request as CompilerRequest;
+pub use answer::CompilerAnswer;
+pub(crate) use answer::{prepare as prepare_answer_json, prepare_text as prepare_answer_text};
 pub use operation::CancellationHandle;
 pub(crate) use operation::CompilerControl;
 
@@ -16,7 +18,8 @@ pub const ACCOUNTING_VERSION: u32 = 1;
 pub(crate) const LOGICAL_NODE_BYTES: u64 = 64;
 pub(crate) const LOGICAL_SLOT_BYTES: u64 = 8;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct CompilerLimits {
     pub source_bytes: u64,
     pub operation_source_bytes: u64,
@@ -84,6 +87,20 @@ pub struct CompilerProfile {
 }
 
 impl CompilerProfile {
+    pub(crate) const INTERNAL_UNBOUNDED: Self = Self {
+        limits: CompilerLimits {
+            source_bytes: u64::MAX,
+            operation_source_bytes: u64::MAX,
+            modules: u64::MAX,
+            import_edges: u64::MAX,
+            program_targets: u64::MAX,
+            work: u64::MAX,
+            storage: u64::MAX,
+            diagnostics: u64::MAX,
+            answer_bytes: u64::MAX,
+        },
+    };
+
     pub const fn limits(self) -> CompilerLimits {
         self.limits
     }
@@ -240,7 +257,8 @@ impl serde::Serialize for CompilerError {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct CompilerUsage {
+#[doc(hidden)]
+pub struct CompilerUsage {
     pub operation_source_bytes: u64,
     pub modules: u64,
     pub import_edges: u64,

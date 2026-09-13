@@ -1,19 +1,29 @@
 # Declared compiler limits
 
-Implementation record for [G-024](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface),
-written 2026-09-06 on the Windows GNU host that ran every gate below. It completes the
-change set that the interrupted "Prepare Wizzy for public launch" session left in the
+Implementation record for
+[G-024](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface), written
+2026-09-06 on the Windows GNU host that ran the original gate recorded below. It completes
+the change set that the interrupted "Prepare Wizzy for public launch" session left in the
 `codex/g027-runtime` checkout on top of `03b06b6`, and records what the accounting
 found once it ran over the repository's own stress corpus.
 
 This is evidence, not law. [STATUS.md](../../STATUS.md) says what holds today and the
 [roadmap](../../ROADMAP.md#program-map) owns G-024's acceptance, which this record does
-not declare met.
+not declare met. The 2026-09-06 gate and its "What remained open" section preserve the
+original result; the implementation overview and final sections include the dated
+2026-09-10 and 2026-09-12 extensions.
 
 ## What is implemented
 
-Every compiler operation runs under one `CompilerProfile`, a validated `CompilerLimits`
-value. The accounting version is 1 and the supported ceiling is `CompilerLimits::V1`:
+Every caller-controlled request and frontend-configurable compiler operation runs under
+one supported `CompilerProfile`. A caller-selected profile comes from
+`CompilerLimits::validate`; an omitted or default profile selects `V1`. On the public
+query surface, older ordinary `Result` conveniences use `V1`. Compatibility conveniences
+that migrated from infallible signatures invoke the same request-taking implementations
+with a private internal unbounded profile; it disables declared-limit refusal and exposes
+no cancellation handle to the convenience caller, but allocation failures from covered
+fallible paths remain typed. The accounting version is 1 and the supported caller ceiling
+is `CompilerLimits::V1`:
 
 | Limit | `V1` | Charged by |
 | --- | --- | ---: |
@@ -23,41 +33,60 @@ value. The accounting version is 1 and the supported ceiling is `CompilerLimits:
 | `import_edges` | 65,536 | import admission |
 | `program_targets` | 128 | program target admission |
 | `work` | 2^32 | every metered step, sort, lookup and capacity copy |
-| `storage` | 32 GiB | every logical node (64 bytes) and slot (8 bytes) reserved |
-| `diagnostics` | 1,024 | every diagnostic rendered |
-| `answer_bytes` | 16 MiB | every answer materialized for a caller |
+| `storage` | 32 GiB | every covered application-owned logical node (64 bytes) and slot (8 bytes) reserved |
+| `diagnostics` | 1,024 | every diagnostic created or admitted |
+| `answer_bytes` | 16 MiB | cumulative prepared answer bytes |
 
 A request above the ceiling is refused before any work with
 `compiler-unsupported-limits`. A running operation stops with a typed
 `CompilerError`: `compiler-budget-exceeded` names the accounting version and the
 limits in force, `compiler-cancelled` answers a `CancellationHandle`,
-`compiler-allocation-failed` reports a host allocation the compiler could not obtain,
-and `compiler-invalidated` reports an operation whose inputs stopped being coherent.
+`compiler-allocation-failed` reports a covered fallible host allocation the compiler could
+not obtain, and `compiler-invalidated` reports an operation that can no longer produce a
+coherent answer.
 A stop is sticky: once an operation has stopped, every later charge returns the same
 reason, and `try_publish` refuses to publish its partial answer.
 
 Storage is logical and cumulative. A reservation charges the growth of a geometric
 capacity, and a capacity growth also charges the copy it implies as work. Nothing is
 credited back when a value is dropped; retirement charges work only. A `storage` limit
-therefore bounds the total allocation an operation ever performs, which is a stronger
-bound than peak residency and the reason the numbers below are larger than the peak
-memory of the same operation.
+therefore bounds total accounted logical allocation on the covered application-owned
+paths. It is not a bound on total process allocation or residency while Salsa-owned
+storage remains outside the lifecycle interface. Within the covered paths, the cumulative
+bound is stronger than peak residency and is why the numbers below exceed the same
+operation's peak memory.
 
-The metered surface is the whole query spine: lexing, parsing, lowering, module
-analysis, the world, signatures, constants, bodies, effects, exhaustiveness, the
-formatter, the editor `Session` preparation and every `*_with_request` API. Memoized
-phases replay their recorded exclusive bill and their dependencies' bills through the
-per-operation ledger, so a warm operation is charged what its answer cost, not what
-the database happened to recompute. Inside the checker the same code serves both
-policies through `Materializer`: `Controlled` charges a budget and `Ordinary` charges
-nothing, so the ordinary public API and the metered API cannot diverge in behavior.
+Request accounting covers the application-owned execution path through lexing, parsing,
+lowering, module analysis, the world, signatures, constants, bodies, effects,
+exhaustiveness, the formatter, editor `Session` preparation and every `*_with_request`
+API. Memoized phases replay their recorded exclusive bill and their dependencies' bills
+through the per-operation ledger, so a warm operation is charged what its answer cost,
+not what the database happened to recompute. This accounts for query execution, but not
+allocation or destruction of Salsa-owned inputs, memos and revisions. Inside the checker,
+the same construction logic serves both policies through `Materializer`: `Controlled`
+charges a budget and accepts cancellation, while `Ordinary` disables those two refusal
+paths.
+The formerly infallible convenience methods migrated on the audited query surface run
+those shared implementations under an internal unbounded profile and return
+`CompilerError`; the migrated surface includes program views, source and position lookup,
+diagnostics, type and symbol projections, effects, SARIF construction, diagnostic
+rendering and editing, and the explanation catalogue. Errors from their covered fallible
+allocation paths remain typed even though declared limits are disabled and the convenience
+caller receives no cancellation handle.
+Older ordinary `Result` conveniences retain `V1`. Embedders that require caller-selected
+resource refusal use the corresponding `*_with_request` forms; the six configurable
+frontend paths do so.
 
-Every frontend constructs `CompilerRequest::new(CompilerProfile::default())`. No CLI
-flag, LSP option or MCP parameter selects another profile. The language server reads
-its frames on a thread of its own, so a `$/cancelRequest` reaches the request being
-answered through its `CancellationHandle`, or marks a request the loop has not reached
-yet, and a cancelled answer carries the protocol code `-32800`. The CLI and MCP run
-every request to completion; those are the open frontend items.
+Each operation in `check`, `fmt`, `fix`, `serve`, `lsp`, and `mcp` constructs a
+`CompilerRequest` from the validated `--compiler-limits` profile; an omitted flag selects
+`V1`. Other commands expose no profile control, and their request-aware stages use `V1`.
+Older ordinary `Result` conveniences also use `V1`; the migrated formerly infallible
+convenience surface uses the internal unbounded profile while preserving typed errors
+from covered fallible allocation paths. The language server reads its frames on a thread
+of its own, so a `$/cancelRequest` reaches the request being answered through its
+`CancellationHandle`, or marks a request the loop has not reached yet, and a cancelled
+answer carries the protocol code `-32800`. The CLI and MCP have no request-withdrawal
+channel and run every accepted request to completion.
 
 ## Completing the interrupted change set
 
@@ -156,7 +185,7 @@ so a pathological input now runs longer before refusal than it did, which is the
 of admitting the sizes the gate names; a ceiling proportional to the admitted source
 would be the principled successor and is not designed here.
 
-## Gate
+## 2026-09-06 gate
 
 Recorded on the Windows GNU host from the completed checkout:
 
@@ -169,7 +198,11 @@ was introduced for a Clippy finding after that run, and Clippy and the trait uni
 were rerun clean on the final bytes. The main checkout at `c9865e1` passed the same
 gate before this work was merged, with 1,595 tests passing and three ignored.
 
-## What remains open for G-024
+## What remained open on 2026-09-06
+
+This section preserves the state at the original gate. The 2026-09-10 qualification
+below supersedes its frontend-control and fuzz-matrix statements without changing what
+the earlier run established.
 
 - Frontend controls: no CLI, LSP or MCP surface selects a profile or reports usage,
   and only the language server cancels through the `CancellationHandle`.
@@ -191,3 +224,232 @@ gate before this work was merged, with 1,595 tests passing and three ignored.
 - Retention: the interrupted tree was completed in place. Its state is the difference
   between `03b06b6` and the implementation commit that follows this record; no
   separate archive of the pre-completion bytes was kept.
+
+## Frontend controls and local qualification, 2026-09-10
+
+The earlier frontend limitation is superseded by `--compiler-limits` on `check`,
+`fmt`, `fix`, `serve`, `lsp`, and `mcp`. The
+[tooling design](../design/tooling.md#declared-compiler-profile) owns its schema and
+operation boundaries. Other commands expose no profile control, and their request-aware
+stages use `V1`. Older ordinary `Result` conveniences also use `V1`; the migrated formerly
+infallible convenience surface uses the internal unbounded profile and preserves typed
+errors from covered fallible allocation paths.
+
+Each configurable frontend operation forwards its validated profile into its compiler
+requests.
+Exercising the answer limit exposed a publication gap: CLI `fmt` and `fix` prepared edits
+before admitting their final reports. Both now prepare stdout and stderr before committing
+edits. `check` uses one request through diagnostic projection and report preparation.
+Text and JSON preparation share the same cumulative answer budget.
+
+The formatter also used an unbounded `read_to_string` before source admission. It now
+shares the project loader's chunked, budgeted UTF-8 reader. An integration fixture places
+invalid UTF-8 beyond a one-byte source allowance: the bounded reader reports the source
+limit before reaching those bytes; the default allowance reports the encoding error. Both
+leave the file unchanged.
+
+Project discovery no longer creates an unmetered `OsString` through
+`DirEntry::file_name`. Ambient and confined discovery open retained `cap_std` directory
+handles, then visit names from fallibly grown caller-owned buffers. Linux validates and
+admits each `getdents64` record before scanning its bytes. Windows parses native UTF-16
+records, preserves valid astral names, and retains every ill-formed `.wzi` candidate in
+metered storage before choosing one canonically. Both paths scan the complete directory,
+so host entry order and native batch packing cannot change a successful result or its
+total bill. The macOS `getattrlistbulk` branch has the same caller-owned-buffer and
+per-record boundary; other Unix targets return a typed unsupported I/O result.
+
+Linux and Windows exercise the native boundary at runtime, including exact and one-under
+limits, malformed names or records, callback failure, cancellation, and retained-root
+confinement. The macOS branch is compile-checked with denied-warning Clippy; it has not
+been run on a macOS host.
+
+`crates/wzi/tests/compiler_limits.rs` drives the real commands through ordinary success,
+malformed configuration, budget refusal, repeated requests, a refused editor update
+followed by a successful update, and unchanged files after report refusal. Unit tests
+cover every field's supported boundaries, duplicate and non-object rejection, cumulative
+UTF-8 answer bytes, and sticky cancellation. This delivers G-024's frontend profile
+control.
+
+The Linux memory runner executes three generated cases twice: a wide import and call
+graph, bounded inferred-type growth, and a declared work-budget refusal. Each process has
+an address-space ceiling, a wall-clock deadline, bounded streamed logs, no core dump, and
+owned process-group cleanup. It requires the expected typed result, deterministic output,
+stable workloads, an unchanged compiler binary, and an unchanged source manifest. The
+frozen-source 2026-09-12 invocation and result are:
+
+```text
+python3 scripts/compiler_memory_gate.py --output target/compiler-memory-checkpoint --address-space-mib 1024 --timeout-seconds 60 --build-timeout-seconds 900
+exit 0
+```
+
+| Field | Result |
+| --- | --- |
+| Report status / provenance status | `pass` / `stable` |
+| Report SHA-256 | `4b15ea79f91f1503b89869cd770adb2872b4b8020659afeca704ffeca58caf81` |
+| Harness SHA-256 | `dd496d247d2e0d58783ac030da5a537e2a0c974ecc7d47bbd8169aaa71b9c37b` |
+| Compiler SHA-256 | `2f17b17bb4b41640814bd6cd5c478e206bdb98126be21892b4e2ebfe289c2feb` |
+| Logical source digest | `3b896316285937dc7ad15713ad3a0db3d779b7849e0ceff9198d49e175da622c` in the before-build, after-build, and after-run manifests |
+| Source-manifest file SHA-256 | `88a48dedd89d00abb3bae80ff39d4b609991a15c7c9e55e9c7bcde91f8d13ac0` for all three manifest files |
+| Address-space ceiling | 1,073,741,824 bytes through Linux `RLIMIT_AS` |
+| Per-case status and peak RSS | Wide import and call graph: `pass`, 68,924/69,232 KiB; bounded inferred-type growth: `pass`, 42,608/42,496 KiB; declared work-budget refusal: `pass`, 17,508/17,508 KiB |
+
+The [permanent fuzzing matrix](fuzzing-matrix-2026-09-10.md) supplies the G-024
+compiler-budget fuzz target. It observes lex, parse, lower, analysis, check and formatter
+results through their canonical normal-retirement boundaries, retains one metered answer
+through publication, and compares the complete deterministic usage. On the frozen
+2026-09-12 bytes, its three retirement tests and four fuzz-workspace tests passed, strict
+all-target fuzz Clippy passed, and all six tracked seeds completed two deterministic direct
+replays. Its final seven-target local AFL qualification and real corpus minimization have
+not run.
+
+These are local, source-bound measurements on one Linux host. G-024 remains open because
+the CI-equivalent hosted memory and fuzz jobs have not run at the pinned revision, and no
+milestone is declared held.
+
+## Lifecycle qualification, 2026-09-12
+
+The 2026-09-10 extension established typed request boundaries and measured the named
+process workloads. It did not establish bounded cleanup for every object those requests
+create. Later owner-by-owner reviews found gaps in type marking, the application-owned
+`Checked` lifecycle, formatted output, active query-error text and Salsa-owned query
+storage. Follow-up implementation repaired and tested the first four; the Salsa-owned gap
+keeps G-024 open before hosted evidence is considered.
+
+Unifier type marking now stages its encounter-ordered unique free-variable writes in
+prepaid scratch storage. Before publication it batch-reserves an open transaction's trail
+capacity, admits every scratch, `Ty::Error`, and trail owner, and charges both scratch
+retirement and the final write pass. No compiler-control call or allocation occurs after
+the final poll: publication writes the bindings and trail, then drops the prepaid plan.
+Exact and one-under work and storage tests cover transaction and non-transaction paths;
+ordinary failure, cancellation, and panic are injected at every owner-admission and
+polling boundary. This repairs the type-mark producer. The complete `Checked`-graph
+producer is covered below; Salsa lifecycle coverage remains open.
+
+The whole-program `check_memo` query materializes a module vector and `Arc`-owned checked
+result. Producer-side permits now cover the `PartialChecked`, `CheckedProgram`, and
+returned `Arc` shells before construction; nested owners transfer into those shells,
+recoverable rejection retires partial graphs, and table storage settles before
+`ReadyChecked` publication. Focused tests pin exact and one-under work and storage
+boundaries and inject ordinary failure, cancellation, and panic at publication and
+rejection boundaries. The same field order and formulas back `Checked::prepare_temporary`:
+it returns `PreparedTemporaryChecked` only after the complete field-by-field drop walk is
+prepaid. A consumer can retain that wrapper through its last use; immediate retirement uses
+the same preparation and then drops it. Request-scoped inventory, rename, REPL and
+differential consumers use that boundary, while ordinary public results transfer to the
+application. REPL compilation also keeps its `ModuleData` collection behind
+`PreparedReplModules`, whose complete collection-retirement walk is prepaid before the
+last use. Focused cleanup tests pin world and module preparation, every owned field's
+formula, combined exact and one-under work and storage boundaries, and error, cancellation
+and panic at every poll. This is implemented and tested evidence for the application-owned
+whole-checker producer and temporary-retirement boundary.
+
+REPL source rendering, offset calculation, rename and fresh-name work build text through
+fallible owned producers. Prepared compiler rejections and source answers either retire or
+transfer; temporary diagnostics, rendered source, formatter output or fallback, and a
+taken name retire on their request boundary. Exact and one-under normal paths plus
+cancellation, panic and rollback tests cover those owners. Runtime `Printed` and `Panicked`
+answers and VM-initialization output remain governed by the accepted `ExecutionProfile`.
+
+The formatter now prepays retirement for a nonempty returned `String` before rendering.
+Whitespace copies use the shared text producer, so empty output remains a zero-owner case.
+An unstable-output diagnostic collection admits its vector shell, slot, `Diagnostic` and
+message before construction. Public convenience formatting transfers its returned text to
+the application. A request-scoped `QueryAnswer`, including formatted text, instead retires
+each owned field after the response callback and before `try_publish`.
+
+Production `QueryError::Request` messages can only be built by the controlled
+`request_error` formatter. The service, both MCP eras and LSP borrow an active message to
+prepare the response, retire it, and only then seal publication. A callback panic
+invalidates the request. While the request remains active, a recoverable
+`QueryError::Compiler(CompilerError::Load)` normally retires its admitted aggregate, path and
+message on this boundary. A semantic rename rejection normally retires its admitted aggregate
+and message while `rename_query_error` converts it to controlled request text. A stop on
+either path uses prepaid abnormal destruction. Other `QueryError::Compiler` variants preserve
+their sticky stopped reason rather than running a normal retirement walk.
+Focused formatter and query tests pin exact and one-under ownership, empty and nonempty
+text, partial cancellation, response-preparation failure and panic on these audited paths.
+
+The LSP notification-failure boundary borrows the active `QueryError` while preparing one
+`window/showMessage`, then uses `prepare_query_error` to retire request text or a
+recoverable load failure before calling `try_publish` exactly once. Sticky compiler stops
+win; the fallback streams their display form without allocating a second formatted
+`String`. Initialization, document-lifecycle and diagnostic-publication failures use the
+same controlled preparation and publication rule.
+
+Temporary LSP replies explicitly own `Hover`, `Location`, `WorkspaceChange`, formatting
+output, and completion `Symbol` and `Fit` collections. They prepare the wire reply while
+borrowing those values, retire every owner that was not transferred, and then publish.
+Code actions borrow or controlled-copy their output fields and recursively retire the real
+diagnostics. Hole-fit conversion transfers the fit list while retiring every discarded
+field, and `Fit` has the same canonical retirement when a completion discards it. Every
+diagnostic and per-file vector retires after preparation, and staged document-map shells
+are prepaid temporaries. Focused tests cover exact and one-under limits, cancellation,
+panic, UTF-16 payload preservation, rename-file changes and unchanged document state.
+
+The CLI request owners used by session opening, analysis, `check`, `fix`, and `fmt` route
+pre-publication failures through one borrowed human, JSON, or SARIF preparer. That boundary
+normally retires a controlled message or an active `CompilerError::Load` aggregate, path,
+and message before sealing the request once. A stopped compiler error remains sticky.
+Missing-path discovery therefore leaves its load failure active until the CLI has prepared
+the selected output. Focused tests measure the exact boundary, refuse work, storage, and
+answer bytes one unit short, and cover cancellation without changing the stopped request's
+usage.
+
+Salsa owns input, memo, revision and output storage whose allocation and final database
+destruction do not pass through a complete compiler retirement interface. Flat proxy
+charges for creating or dropping a `RootDatabase` were removed because they did not
+measure the state Salsa actually owned. The retained Linux `RLIMIT_AS` result remains a
+valid measurement of its three workloads, but it is not evidence of an owner-by-owner
+cleanup bound or of the retained-state plateau required by G-024.
+
+Application-owned source, module, target, checker-output and answer paths continue to use
+their declared request limits. This qualification narrows the earlier phrase "the whole
+query spine": query execution enters the profile, while Salsa-lifecycle coverage remains
+implementation work.
+The [compiler-owned query-spine proposal](compiler-owned-query-spine-2026-09-12.md) records
+the proposed replacement boundary. No G-024 or G-025 milestone is declared held.
+
+## Determinism-pass phase accounting, 2026-09-12
+
+The implemented shared text and collection producers admit destruction work before
+construction. `compiler_control::materialize::OwnedText` is the canonical append-only text
+owner; the `CompilerRequest` facade's temporary-copy and formatting methods delegate to
+that implementation. The collection driver charges an admitted shell once, each visited
+slot once, and any child callback work, then performs one final poll. An owning finish performs
+one leading poll before invoking the driver and adds no other poll. A stop at that leading
+poll drops the prepaid owner without starting the retirement walk; abnormal destruction
+after a sticky stop relies on the permit. The shared append-only text owner combines its
+first nonempty retirement permit with the atomic charge that admits the first materialized
+bytes. Empty copies, empty formatting chunks, and empty retirement own no work; later
+appends reuse the first permit. These are helper contracts and do not close a compiler-wide
+ownership milestone.
+
+The determinism pass has a hard-pinned, success-only composition test over the
+[aliased-channel acceptance case](../../crates/wizc/tests/fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi).
+Each top-level stage runs under a separate control, and the test requires every named bill
+and their checked sum to match the integrated pass:
+
+| Stage | Work | Logical storage | Diagnostics |
+| --- | ---: | ---: | ---: |
+| Output construction | 15 | 224 | 0 |
+| Workspace construction | 70 | 2,240 | 0 |
+| Channel-shape solve | 534 | 7,480 | 0 |
+| Deterministic reachability | 599 | 7,232 | 0 |
+| Checker scan | 55,932 | 657,748 | 1 |
+| Workspace retirement | 10,713 | 7,872 | 0 |
+| Output publication | 19 | 32 | 0 |
+| **Integrated pass** | **67,882** | **682,828** | **1** |
+
+The earlier [adversarial audit](artifacts/adversarial-audit-2026-09-12/01-gate-failures.md)
+recorded a transient executable at 15,949 work and 144,180 storage against an in-progress
+assertion of 16,053 work and 145,204 storage. It did not retain that executable's exact
+source or a phase and owner breakdown. The later persistent workspace, trie, environment,
+return-frame, value-list and callable-list rewrite changed representation and phase
+ownership. Neither transient total is a comparable baseline for the final source, and
+this record does not assign their difference to a named owner.
+
+The composition test is backed by focused exact and one-under boundaries and abnormal
+failure, cancellation and panic injection for environment merge, the traversal's
+`Stack<Frame>`, return-frame push and discard, and both typed persistent lists. This is
+evidence for those determinism-pass owners. It does not close the Salsa lifecycle gap
+above and makes no G-024 or G-025 milestone claim.

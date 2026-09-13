@@ -161,7 +161,7 @@ fn the_prelude_holds_itself_to_the_corpus_standard() {
     let syntax = module.syntax_diagnostics();
     assert!(syntax.is_empty(), "{syntax:?}");
     let session = wizc::api::Session::from_modules(vec![module], 0).unwrap();
-    let found = session.diagnostics();
+    let found = session.diagnostics().unwrap();
     assert!(found.is_empty(), "{:?}", found);
     assert_eq!(
         wizc::fmt::format(&source).as_deref(),

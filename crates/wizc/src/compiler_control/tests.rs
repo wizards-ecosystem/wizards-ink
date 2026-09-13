@@ -2,6 +2,28 @@ use std::sync::{Arc, Barrier, Mutex};
 
 use super::*;
 
+type LockProbe = Arc<dyn Fn() -> bool + Send + Sync>;
+
+struct CallbackDropProbe {
+    control: CompilerControl,
+    signal: Arc<Mutex<Option<LockProbe>>>,
+    observed: Arc<Mutex<Vec<(bool, bool)>>>,
+}
+
+impl Drop for CallbackDropProbe {
+    fn drop(&mut self) {
+        let operation_available = self.control.operation_lock_is_available();
+        let signal_available = match self.signal.lock().unwrap().as_ref() {
+            Some(probe) => probe(),
+            None => true,
+        };
+        self.observed
+            .lock()
+            .unwrap()
+            .push((operation_available, signal_available));
+    }
+}
+
 fn control(limits: CompilerLimits) -> CompilerControl {
     CompilerControl::new(limits.validate().unwrap())
 }
@@ -353,6 +375,31 @@ fn stop_and_publication_have_one_winner() {
 }
 
 #[test]
+fn a_load_stop_keeps_owned_public_errors_independent() {
+    let control = control(CompilerLimits::default());
+    let expected = CompilerError::Load(crate::project::LoadError {
+        code: "cannot-read",
+        path: "spellbook/main.wzi".repeat(32),
+        message: "the spellbook could not be read".repeat(32),
+    });
+
+    assert!(control.stop(expected.clone()));
+    let mut changed = control.stop_reason().unwrap();
+    let CompilerError::Load(changed) = &mut changed else {
+        panic!("the load error kind changed");
+    };
+    changed.path.push_str("/changed");
+
+    assert_eq!(control.stop_reason(), Some(expected.clone()));
+    assert_eq!(control.poll(), Err(expected.clone()));
+    assert_eq!(control.try_publish(), Err(expected.clone()));
+    match control.register_signal(|| {}) {
+        Err(error) => assert_eq!(error, expected),
+        Ok(_) => panic!("a stopped operation accepted a signal"),
+    }
+}
+
+#[test]
 fn signal_observes_sticky_reason_and_a_dropped_lease_cannot_wake_a_new_operation() {
     let observed = Arc::new(Mutex::new(Vec::new()));
     let first = control(CompilerLimits::default());
@@ -495,6 +542,44 @@ fn cancellation_callback_may_observe_stop_reason_without_deadlock() {
     drop(registration);
 
     assert_eq!(*observed.lock().unwrap(), [Some(CompilerError::Cancelled)]);
+}
+
+#[test]
+fn rejected_and_registered_callbacks_are_destroyed_without_control_locks() {
+    let rejected = control(CompilerLimits::default());
+    assert!(rejected.cancel_handle().cancel());
+    let rejected_observed = Arc::new(Mutex::new(Vec::new()));
+    let rejected_probe = CallbackDropProbe {
+        control: rejected.clone(),
+        signal: Arc::new(Mutex::new(None)),
+        observed: Arc::clone(&rejected_observed),
+    };
+    assert!(matches!(
+        rejected.register_signal(move || {
+            let _ = &rejected_probe;
+        }),
+        Err(CompilerError::Cancelled)
+    ));
+    assert_eq!(*rejected_observed.lock().unwrap(), [(true, true)]);
+
+    let running = control(CompilerLimits::default());
+    let signal_probe = Arc::new(Mutex::new(None));
+    let registered_observed = Arc::new(Mutex::new(Vec::new()));
+    let registered_probe = CallbackDropProbe {
+        control: running.clone(),
+        signal: Arc::clone(&signal_probe),
+        observed: Arc::clone(&registered_observed),
+    };
+    let registration = running
+        .register_signal(move || {
+            let _ = &registered_probe;
+        })
+        .unwrap();
+    *signal_probe.lock().unwrap() = Some(registration.signal_lock_probe());
+    drop(registration);
+
+    assert_eq!(*registered_observed.lock().unwrap(), [(true, true)]);
+    let _next = running.register_signal(|| {}).unwrap();
 }
 
 /// The interleaving `a_retired_signal_cannot_reach_the_next_operation` races

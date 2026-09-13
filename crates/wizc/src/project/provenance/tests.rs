@@ -75,8 +75,10 @@ fn altered_metadata_is_refused_before_any_supplied_module_is_admitted() {
         assert_eq!(usage.program_targets, 0);
 
         let fresh = CompilerRequest::new(Default::default());
-        project::check_modules_with_request(&fresh, &db, &[first.clone(), original.clone()], 0)
-            .unwrap();
+        let checked =
+            project::check_modules_with_request(&fresh, &db, &[first.clone(), original.clone()], 0)
+                .unwrap();
+        checked.retire_with_request(&fresh).unwrap();
         fresh.try_publish().unwrap();
     }
 }
@@ -141,12 +143,33 @@ fn coherent_clones_bind_the_original_analysis_and_separate_analyses_stay_distinc
         assert_eq!(bound.path, module.path);
         assert_eq!(bound.source, module.source);
         assert_eq!(bound.ast.0, std::ptr::from_ref(module.ast()) as usize);
-        assert!(Arc::ptr_eq(&bound.assembly, module.execution_identity()));
+        assert!(Arc::ptr_eq(
+            &bound.assembly.upgrade().expect("live module assembly"),
+            module.execution_identity()
+        ));
     }
     assert!(Arc::ptr_eq(
-        &binding[0].assembly,
+        &binding[0].assembly.upgrade().expect("live module assembly"),
         original.execution_identity()
     ));
+}
+
+#[test]
+fn checked_bindings_do_not_keep_module_analyses_alive() {
+    let module = module();
+    let identity = Arc::downgrade(module.execution_identity());
+    let modules = project::with_prelude(vec![module]).unwrap();
+    let prelude_identity = Arc::downgrade(modules[1].execution_identity());
+    let checked = project::check_modules(&modules, 0).unwrap();
+    let binding = checked.execution_modules().unwrap();
+
+    assert!(binding[0].assembly.upgrade().is_some());
+    assert!(binding[1].assembly.upgrade().is_some());
+    drop(modules);
+    assert!(identity.upgrade().is_none());
+    assert!(prelude_identity.upgrade().is_none());
+    assert!(binding[0].assembly.upgrade().is_none());
+    assert!(binding[1].assembly.upgrade().is_none());
 }
 
 #[test]
@@ -169,7 +192,10 @@ fn session_reconstruction_explicitly_reanalyzes_supplied_ordinary_metadata() {
         .validate_analysis(&CompilerControl::new(Default::default()))
         .unwrap();
     assert!(Arc::ptr_eq(
-        &session.checked.execution_modules().unwrap()[0].assembly,
+        &session.checked.execution_modules().unwrap()[0]
+            .assembly
+            .upgrade()
+            .expect("live module assembly"),
         analyzed.execution_identity()
     ));
 }

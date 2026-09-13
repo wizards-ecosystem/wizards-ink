@@ -114,7 +114,7 @@ impl Checker<'_> {
             ValueDef::Const(id) => {
                 let ty = match self.const_tys.get(id.0 as usize) {
                     Some(ty) => self.copy_ty(ty)?,
-                    None => materialize::scalar_type(self.budget, Ty::Error)?,
+                    None => materialize::error_type(self.budget)?,
                 };
                 Resolved::Value(NameRes::Const(id), ty)
             }

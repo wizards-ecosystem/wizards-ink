@@ -1,6 +1,13 @@
+use std::fmt;
+use std::io;
+
+use serde::Serialize;
 use serde_json::Value;
 
-use super::{CompilerControl, CompilerError, CompilerUsage, LOGICAL_NODE_BYTES, materialize};
+use super::{
+    CompilerControl, CompilerError, CompilerUsage, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES,
+    logical_capacity_growth, materialize,
+};
 
 #[cfg(test)]
 mod tests;
@@ -11,26 +18,30 @@ enum Step<'a> {
     Object(serde_json::map::Iter<'a>, bool),
 }
 
-struct Answer<'a, 'c> {
+/// One metered compiler answer assembled without intermediate output buffers.
+pub struct CompilerAnswer<'c> {
     control: &'c CompilerControl,
-    output: String,
+    output: Vec<u8>,
     output_capacity: u64,
+    refusal: Option<CompilerError>,
+}
+
+struct CompactAnswer<'a, 'c> {
+    control: &'c CompilerControl,
+    output: CompilerAnswer<'c>,
     pending: Vec<Step<'a>>,
     pending_capacity: u64,
 }
 
 pub(crate) fn prepare(control: &CompilerControl, value: &Value) -> Result<String, CompilerError> {
-    control.poll()?;
-    let mut answer = Answer {
+    let mut answer = CompactAnswer {
         control,
-        output: String::new(),
-        output_capacity: 0,
+        output: CompilerAnswer::new(control)?,
         pending: Vec::new(),
         pending_capacity: 0,
     };
     answer.push(Step::Value(value))?;
     while !answer.pending.is_empty() {
-        control.charge_work(1)?;
         match answer.pending.pop().expect("a pending JSON step") {
             Step::Value(value) => {
                 control.charge_work(1)?;
@@ -81,36 +92,194 @@ pub(crate) fn prepare(control: &CompilerControl, value: &Value) -> Result<String
         }
     }
     control.poll()?;
-    Ok(answer.output)
+    answer.output.finish()
 }
 
-impl<'a> Answer<'a, '_> {
+pub(crate) fn prepare_text(control: &CompilerControl, text: &str) -> Result<String, CompilerError> {
+    let mut answer = CompilerAnswer::new(control)?;
+    answer.push_str(text)?;
+    answer.finish()
+}
+
+impl<'c> CompilerAnswer<'c> {
+    pub(crate) fn new(control: &'c CompilerControl) -> Result<Self, CompilerError> {
+        control.charge(CompilerUsage::default())?;
+        Ok(CompilerAnswer {
+            control,
+            output: Vec::new(),
+            output_capacity: 0,
+            refusal: None,
+        })
+    }
+
+    pub fn push_str(&mut self, text: &str) -> Result<(), CompilerError> {
+        self.push_bytes(text.as_bytes())
+    }
+
+    fn push_bytes(&mut self, bytes: &[u8]) -> Result<(), CompilerError> {
+        let answer_bytes = u64::try_from(bytes.len())
+            .map_err(|_| self.control.stop_error(self.control.budget_error()))?;
+        let first_output_allocation = self.output_capacity == 0 && !bytes.is_empty();
+        materialize::append_bytes_with_charge(
+            self.control,
+            &mut self.output,
+            &mut self.output_capacity,
+            bytes,
+            CompilerUsage {
+                work: u64::from(first_output_allocation),
+                answer_bytes,
+                ..CompilerUsage::default()
+            },
+        )
+    }
+
+    pub fn push_format(&mut self, arguments: fmt::Arguments<'_>) -> Result<(), CompilerError> {
+        self.push_with(|writer| fmt::write(writer, arguments))
+    }
+
+    pub fn push_with(
+        &mut self,
+        render: impl FnOnce(&mut Self) -> fmt::Result,
+    ) -> Result<(), CompilerError> {
+        self.control.poll()?;
+        let control = self.control.clone();
+        let result = materialize::run_external_callback(&control, || render(self));
+        materialize::finish_format(self.control, result, self.refusal.as_ref())
+    }
+
+    pub fn push_json_pretty<T: Serialize + ?Sized>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), CompilerError> {
+        self.push_json_with(value, serde_json::ser::PrettyFormatter::new())
+    }
+
+    pub fn push_json<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), CompilerError> {
+        self.push_json_with(value, serde_json::ser::CompactFormatter)
+    }
+
+    fn push_json_with<T: Serialize + ?Sized>(
+        &mut self,
+        value: &T,
+        formatter: impl serde_json::ser::Formatter,
+    ) -> Result<(), CompilerError> {
+        self.control.poll()?;
+        let control = self.control.clone();
+        let mut writer = JsonWriter {
+            answer: self,
+            refusal: None,
+        };
+        let result = materialize::run_external_callback(&control, || {
+            let mut serializer = serde_json::Serializer::with_formatter(&mut writer, formatter);
+            value.serialize(&mut serializer)
+        });
+        if let Some(error) = writer.refusal {
+            return Err(error);
+        }
+        match result {
+            Ok(()) => self.control.poll(),
+            Err(_) => Err(self.control.stop_error(CompilerError::Invalidated)),
+        }
+    }
+
+    pub fn finish(self) -> Result<String, CompilerError> {
+        self.control.charge(CompilerUsage::default())?;
+        Ok(String::from_utf8(self.output).expect("compiler answer was not UTF-8"))
+    }
+}
+
+impl fmt::Write for CompilerAnswer<'_> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        if self.refusal.is_some() {
+            return Err(fmt::Error);
+        }
+        match self.push_str(text) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.refusal.get_or_insert(error);
+                Err(fmt::Error)
+            }
+        }
+    }
+}
+
+struct JsonWriter<'a, 'c> {
+    answer: &'a mut CompilerAnswer<'c>,
+    refusal: Option<CompilerError>,
+}
+
+impl JsonWriter<'_, '_> {
+    fn refused(&mut self, error: CompilerError) -> io::Error {
+        self.refusal.get_or_insert(error);
+        io::Error::other("compiler answer refused")
+    }
+}
+
+impl io::Write for JsonWriter<'_, '_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.refusal.is_some() {
+            return Err(io::Error::other("compiler answer refused"));
+        }
+        match self.answer.push_bytes(bytes) {
+            Ok(()) => Ok(bytes.len()),
+            Err(error) => Err(self.refused(error)),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if let Some(error) = self.answer.control.stop_reason() {
+            return Err(self.refused(error));
+        }
+        Ok(())
+    }
+}
+
+impl<'a> CompactAnswer<'a, '_> {
     fn push(&mut self, step: Step<'a>) -> Result<(), CompilerError> {
-        self.control.charge_storage(LOGICAL_NODE_BYTES)?;
         let required = self
             .pending
             .len()
             .checked_add(1)
             .ok_or_else(|| self.control.stop_error(self.control.budget_error()))?;
-        self.control
-            .reserve_vec(&mut self.pending, &mut self.pending_capacity, required)?;
+        let required = u64::try_from(required)
+            .map_err(|_| self.control.stop_error(self.control.budget_error()))?;
+        let next = logical_capacity_growth(self.pending_capacity, required)
+            .ok_or_else(|| self.control.stop_error(self.control.budget_error()))?;
+        let storage = (next - self.pending_capacity)
+            .checked_mul(LOGICAL_SLOT_BYTES)
+            .and_then(|slots| slots.checked_add(LOGICAL_NODE_BYTES))
+            .ok_or_else(|| self.control.stop_error(self.control.budget_error()))?;
+        let copied = if next > self.pending_capacity {
+            u64::try_from(self.pending.len())
+                .map_err(|_| self.control.stop_error(self.control.budget_error()))?
+        } else {
+            0
+        };
+        let work = copied
+            .checked_add(1)
+            .and_then(|work| work.checked_add(u64::from(self.pending_capacity == 0)))
+            .ok_or_else(|| self.control.stop_error(self.control.budget_error()))?;
+        let capacity = usize::try_from(next)
+            .map_err(|_| self.control.stop_error(self.control.budget_error()))?;
+        let additional = capacity
+            .checked_sub(self.pending.len())
+            .ok_or_else(|| self.control.stop_error(CompilerError::Invalidated))?;
+        self.control.charge(CompilerUsage {
+            work,
+            storage,
+            ..CompilerUsage::default()
+        })?;
+        self.pending
+            .try_reserve_exact(additional)
+            .map_err(|_| self.control.stop_error(CompilerError::AllocationFailed))?;
+        self.pending_capacity = next;
+        self.control.poll()?;
         self.pending.push(step);
         Ok(())
     }
 
     fn append(&mut self, text: &str) -> Result<(), CompilerError> {
-        let bytes = u64::try_from(text.len())
-            .map_err(|_| self.control.stop_error(self.control.budget_error()))?;
-        self.control.charge(CompilerUsage {
-            answer_bytes: bytes,
-            ..CompilerUsage::default()
-        })?;
-        materialize::append_text(
-            self.control,
-            &mut self.output,
-            &mut self.output_capacity,
-            text,
-        )
+        self.output.push_str(text)
     }
 
     fn string(&mut self, text: &str) -> Result<(), CompilerError> {

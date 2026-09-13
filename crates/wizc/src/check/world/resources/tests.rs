@@ -1,4 +1,7 @@
 use super::*;
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::check::types::materialize::Ordinary;
 use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::{EnumInfo, StructInfo};
@@ -22,6 +25,7 @@ fn empty_world() -> World {
     world.structs.clear();
     world.enums.clear();
     world.resource_shapes = ResourceShapes::default();
+    world.trait_tables = traits::TableCache::default();
     world
 }
 
@@ -51,10 +55,156 @@ fn structure(name: &str, fields: Vec<(String, Ty)>, resource: bool) -> StructInf
     }
 }
 
+#[derive(Clone, Copy)]
+enum AdmissionStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: Option<(usize, AdmissionStop)>,
+    seen: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl AdmissionBudget {
+    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            seen: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn assert_stopped_without_cleanup_charge(&self, expected: &[u64]) {
+        assert_eq!(self.seen.get(), expected.len());
+        assert_eq!(self.admitted.borrow().as_slice(), expected);
+        assert_eq!(
+            self.control.usage(),
+            self.usage_at_stop.get().expect("admission stop usage")
+        );
+    }
+}
+
+struct PollBudget {
+    control: CompilerControl,
+    target: Option<(usize, AdmissionStop)>,
+    seen: Cell<usize>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl PollBudget {
+    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            seen: Cell::new(0),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn assert_stopped_without_cleanup_charge(&self, expected_polls: usize) {
+        assert_eq!(self.seen.get(), expected_polls);
+        assert_eq!(
+            self.control.usage(),
+            self.usage_at_stop.get().expect("poll stop usage")
+        );
+    }
+}
+
+impl Budget for PollBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let seen = self.seen.get() + 1;
+        self.seen.set(seen);
+        if let Some((target, stop)) = self.target
+            && seen == target
+        {
+            self.usage_at_stop.set(Some(self.control.usage()));
+            match stop {
+                AdmissionStop::Error => return Err(CompilerError::Invalidated),
+                AdmissionStop::Cancel => {
+                    self.control.cancel_handle().cancel();
+                }
+                AdmissionStop::Panic => panic!("resource publication poll {target}"),
+            }
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admitted.borrow_mut().push(work);
+        let seen = self.seen.get() + 1;
+        self.seen.set(seen);
+        let Some((target, stop)) = self.target else {
+            return Ok(());
+        };
+        if seen != target {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match stop {
+            AdmissionStop::Error => Err(CompilerError::Invalidated),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Panic => panic!("resource retirement admission {target}"),
+        }
+    }
+}
+
+fn assert_result<T>(result: Result<T, CompilerError>, stop: AdmissionStop) {
+    match stop {
+        AdmissionStop::Error => assert!(matches!(result, Err(CompilerError::Invalidated))),
+        AdmissionStop::Cancel => assert!(matches!(result, Err(CompilerError::Cancelled))),
+        AdmissionStop::Panic => unreachable!(),
+    }
+}
+
 #[test]
 fn empty_fixpoint_has_exact_work_and_storage_refusal_boundaries() {
-    for (work, storage, succeeds) in [(6, 64, true), (7, 65, true), (5, 64, false), (6, 63, false)]
-    {
+    for (work, storage, succeeds) in [
+        (20, 304, true),
+        (21, 305, true),
+        (19, 304, false),
+        (20, 303, false),
+    ] {
         let mut world = empty_world();
         let budget = limited(work, storage);
         let result = world.refresh_resource_shapes_in(&budget);
@@ -63,8 +213,8 @@ fn empty_fixpoint_has_exact_work_and_storage_refusal_boundaries() {
             assert_eq!(
                 budget.usage(),
                 CompilerUsage {
-                    work: 6,
-                    storage: 64,
+                    work: 20,
+                    storage: 304,
                     ..CompilerUsage::default()
                 }
             );
@@ -77,12 +227,58 @@ fn empty_fixpoint_has_exact_work_and_storage_refusal_boundaries() {
 }
 
 #[test]
+fn every_empty_fixpoint_owner_is_admitted_before_abnormal_exit() {
+    const ADMISSIONS: [u64; 4] = [3, 2, 2, 2];
+    let mut world = empty_world();
+    let budget = AdmissionBudget::new(None);
+    world.refresh_resource_shapes_in(&budget).unwrap();
+    assert_eq!(budget.admitted.borrow().as_slice(), ADMISSIONS);
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 20,
+            storage: 304,
+            ..CompilerUsage::default()
+        }
+    );
+
+    for target in 1..=ADMISSIONS.len() {
+        for stop in [
+            AdmissionStop::Error,
+            AdmissionStop::Cancel,
+            AdmissionStop::Panic,
+        ] {
+            let mut world = empty_world();
+            let settled = world.trait_tables.is_settled();
+            let entries = world.trait_tables.entries();
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            match stop {
+                AdmissionStop::Error | AdmissionStop::Cancel => {
+                    assert_result(world.refresh_resource_shapes_in(&budget), stop);
+                }
+                AdmissionStop::Panic => {
+                    let result = catch_unwind(AssertUnwindSafe(|| {
+                        world.refresh_resource_shapes_in(&budget)
+                    }));
+                    assert!(result.is_err());
+                }
+            }
+            budget.assert_stopped_without_cleanup_charge(&ADMISSIONS[..target]);
+            assert!(world.resource_shapes.structs.is_empty());
+            assert!(world.resource_shapes.enums.is_empty());
+            assert_eq!(world.trait_tables.is_settled(), settled);
+            assert_eq!(world.trait_tables.entries(), entries);
+        }
+    }
+}
+
+#[test]
 fn scalar_formulas_bill_result_transfer_and_selected_disposal() {
     let world = empty_world();
     for (ty, work, storage, params) in [
-        (Ty::Int, 10, 192, vec![]),
-        (Ty::Param(0), 11, 288, vec![0]),
-        (Ty::List(Box::new(Ty::Param(0))), 14, 352, vec![0]),
+        (Ty::Int, 21, 256, vec![]),
+        (Ty::Param(0), 23, 352, vec![0]),
+        (Ty::List(Box::new(Ty::Param(0))), 28, 416, vec![0]),
     ] {
         for (work_limit, storage_limit) in
             [(work, storage), (work - 1, storage), (work, storage - 1)]
@@ -105,28 +301,28 @@ fn scalar_formulas_bill_result_transfer_and_selected_disposal() {
         }
     }
     for (ty, bounds, work, storage, expected) in [
-        (Ty::Int, vec![], 12, 192, false),
-        (Ty::Param(0), vec![], 16, 288, true),
-        (Ty::Param(0), vec![TraitSet::new()], 17, 288, true),
+        (Ty::Int, vec![], 22, 256, false),
+        (Ty::Param(0), vec![], 27, 352, true),
+        (Ty::Param(0), vec![TraitSet::new()], 28, 352, true),
         (
             Ty::Param(0),
             vec![TraitSet::from([Trait::Eq, Trait::Ord])],
-            17,
-            288,
+            28,
+            352,
             true,
         ),
         (
             Ty::Param(0),
             vec![TraitSet::from([Trait::Eq, Trait::Hash, Trait::Copy])],
-            17,
-            288,
+            28,
+            352,
             false,
         ),
         (
             Ty::Param(0),
             vec![TraitSet::from([Trait::Copy])],
-            17,
-            288,
+            28,
+            352,
             false,
         ),
     ] {
@@ -151,14 +347,55 @@ fn scalar_formulas_bill_result_transfer_and_selected_disposal() {
     }
 }
 
+fn assert_cleanup_query_admissions(ty: &Ty, params: &[u32], admissions: &[u64]) {
+    let world = empty_world();
+    let budget = AdmissionBudget::new(None);
+    assert_eq!(
+        world.cleanup_params_in(&budget, ty).unwrap().as_slice(),
+        params
+    );
+    assert_eq!(budget.admitted.borrow().as_slice(), admissions);
+
+    for target in 1..=admissions.len() {
+        for stop in [
+            AdmissionStop::Error,
+            AdmissionStop::Cancel,
+            AdmissionStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            match stop {
+                AdmissionStop::Error | AdmissionStop::Cancel => {
+                    assert_result(world.cleanup_params_in(&budget, ty), stop);
+                }
+                AdmissionStop::Panic => {
+                    let result =
+                        catch_unwind(AssertUnwindSafe(|| world.cleanup_params_in(&budget, ty)));
+                    assert!(result.is_err());
+                }
+            }
+            budget.assert_stopped_without_cleanup_charge(&admissions[..target]);
+            assert!(world.resource_shapes.structs.is_empty());
+            assert!(world.resource_shapes.enums.is_empty());
+        }
+    }
+}
+
+#[test]
+fn every_formula_query_owner_is_admitted_before_abnormal_exit() {
+    assert_cleanup_query_admissions(&Ty::Int, &[], &[3, 1, 2]);
+    assert_cleanup_query_admissions(&Ty::Param(0), &[0], &[3, 1, 2, 1]);
+    assert_cleanup_query_admissions(&Ty::List(Box::new(Ty::Param(0))), &[0], &[3, 1, 1, 2, 1]);
+    assert_cleanup_query_admissions(&Ty::Tuple(Vec::new()), &[], &[3, 1, 1, 2]);
+}
+
 #[test]
 fn sorted_union_prepares_entry_growth_and_preserves_duplicates() {
-    for storage in [383, 384] {
-        let budget = limited(13, storage);
+    for (work, storage, succeeds) in [(23, 384, true), (22, 384, false), (23, 383, false)] {
+        let budget = limited(work, storage);
         let mut left = Formula::param(2, &Controlled(&budget)).unwrap();
         let right = Formula::param(0, &Controlled(&budget)).unwrap();
         let result = left.union(right, &Controlled(&budget));
-        if storage == 383 {
+        if !succeeds {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
             assert_eq!(left.params, [2]);
         } else {
@@ -167,14 +404,14 @@ fn sorted_union_prepares_entry_growth_and_preserves_duplicates() {
             assert_eq!(
                 budget.usage(),
                 CompilerUsage {
-                    work: 13,
+                    work: 23,
                     storage: 384,
                     ..CompilerUsage::default()
                 }
             );
         }
     }
-    let budget = limited(13, 480);
+    let budget = limited(25, 480);
     let mut left = Formula::param(2, &Controlled(&budget)).unwrap();
     let right = Formula::param(2, &Controlled(&budget)).unwrap();
     left.union(right, &Controlled(&budget)).unwrap();
@@ -182,7 +419,7 @@ fn sorted_union_prepares_entry_growth_and_preserves_duplicates() {
     assert_eq!(
         budget.usage(),
         CompilerUsage {
-            work: 11,
+            work: 20,
             storage: 320,
             ..CompilerUsage::default()
         }
@@ -197,6 +434,89 @@ fn sorted_union_prepares_entry_growth_and_preserves_duplicates() {
     );
     assert_eq!(left.params, [2]);
     assert_eq!(budget.usage(), before);
+}
+
+fn two_member_union() -> (Formula, Formula) {
+    let left = ordinary(Formula::param(2, &Ordinary));
+    let mut right = ordinary(Formula::param(0, &Ordinary));
+    ordinary(right.union(ordinary(Formula::param(1, &Ordinary)), &Ordinary));
+    (left, right)
+}
+
+#[test]
+fn union_admits_all_entries_before_atomic_publication() {
+    const ADMISSIONS: [u64; 2] = [1, 1];
+    let (mut left, right) = two_member_union();
+    let budget = AdmissionBudget::new(None);
+    left.union(right, &Controlled(&budget)).unwrap();
+    assert_eq!(left.params, [0, 1, 2]);
+    assert_eq!(budget.admitted.borrow().as_slice(), ADMISSIONS);
+    assert_eq!(
+        budget.control.usage(),
+        CompilerUsage {
+            work: 23,
+            storage: 128,
+            ..CompilerUsage::default()
+        }
+    );
+
+    for target in 1..=ADMISSIONS.len() {
+        for stop in [
+            AdmissionStop::Error,
+            AdmissionStop::Cancel,
+            AdmissionStop::Panic,
+        ] {
+            let (mut left, right) = two_member_union();
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            match stop {
+                AdmissionStop::Error | AdmissionStop::Cancel => {
+                    assert_result(left.union(right, &Controlled(&budget)), stop);
+                }
+                AdmissionStop::Panic => {
+                    let result =
+                        catch_unwind(AssertUnwindSafe(|| left.union(right, &Controlled(&budget))));
+                    assert!(result.is_err());
+                }
+            }
+            budget.assert_stopped_without_cleanup_charge(&ADMISSIONS[..target]);
+            assert_eq!(left.params, [2]);
+            assert!(!left.always);
+        }
+    }
+}
+
+#[test]
+fn union_commit_is_linear_and_its_final_poll_preserves_the_left_side() {
+    let (mut left, right) = two_member_union();
+    let count = PollBudget::new(None);
+    left.union(right, &Controlled(&count)).unwrap();
+    let final_poll = count.seen.get();
+    assert_eq!(left.params, [0, 1, 2]);
+
+    for stop in [
+        AdmissionStop::Error,
+        AdmissionStop::Cancel,
+        AdmissionStop::Panic,
+    ] {
+        let (mut left, right) = two_member_union();
+        let budget = PollBudget::new(Some((final_poll, stop)));
+        match stop {
+            AdmissionStop::Error | AdmissionStop::Cancel => {
+                assert_result(left.union(right, &Controlled(&budget)), stop);
+            }
+            AdmissionStop::Panic => {
+                assert!(
+                    catch_unwind(AssertUnwindSafe(|| {
+                        left.union(right, &Controlled(&budget))
+                    }))
+                    .is_err()
+                );
+            }
+        }
+        budget.assert_stopped_without_cleanup_charge(final_poll);
+        assert_eq!(left.params, [2]);
+        assert!(!left.always);
+    }
 }
 
 #[test]
@@ -360,4 +680,54 @@ fn cancellation_after_preparation_preserves_the_published_shape_owner() {
             ..CompilerUsage::default()
         }
     );
+}
+
+#[test]
+fn every_final_world_publication_stop_preserves_resource_and_trait_state() {
+    fn prepared_world() -> World {
+        let mut world = empty_world();
+        world.structs.push(structure("T", Vec::new(), false));
+        world.refresh_resource_shapes_with(&Ordinary).unwrap();
+        world
+    }
+
+    let mut successful = prepared_world();
+    let count = PollBudget::new(None);
+    successful
+        .refresh_resource_shapes_with(&Controlled(&count))
+        .unwrap();
+    let final_poll = count.seen.get();
+    assert_ne!(final_poll, 0);
+
+    for stop in [
+        AdmissionStop::Error,
+        AdmissionStop::Cancel,
+        AdmissionStop::Panic,
+    ] {
+        let mut world = prepared_world();
+        let shapes = world.resource_shapes.structs.as_ptr();
+        let settled = world.trait_tables.is_settled();
+        let entries = world.trait_tables.entries();
+        let budget = PollBudget::new(Some((final_poll, stop)));
+        match stop {
+            AdmissionStop::Error | AdmissionStop::Cancel => {
+                assert_result(
+                    world.refresh_resource_shapes_with(&Controlled(&budget)),
+                    stop,
+                );
+            }
+            AdmissionStop::Panic => {
+                assert!(
+                    catch_unwind(AssertUnwindSafe(|| {
+                        world.refresh_resource_shapes_with(&Controlled(&budget))
+                    }))
+                    .is_err()
+                );
+            }
+        }
+        budget.assert_stopped_without_cleanup_charge(final_poll);
+        assert_eq!(world.resource_shapes.structs.as_ptr(), shapes);
+        assert_eq!(world.trait_tables.is_settled(), settled);
+        assert_eq!(world.trait_tables.entries(), entries);
+    }
 }

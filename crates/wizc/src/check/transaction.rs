@@ -1,4 +1,4 @@
-use std::ops::Deref;
+use std::ops::{Deref, DerefMut};
 
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
@@ -7,15 +7,18 @@ pub(super) mod copy;
 mod edits;
 mod materialize;
 mod restore_slots;
-pub(super) use restore_slots::MapStorage;
+pub(super) use restore_slots::{MapStorage, PreparedMapCapacity};
 pub(super) mod retire;
+pub(super) use retire::TransferredVec;
 mod undo;
 
 #[cfg(test)]
 mod metering_tests;
 
 use copy::BeforeImage;
-use retire::{Retirement, add};
+use retire::{
+    Publication, Retirement, TransferProducer, Transferred, add, poll_transfer, prepare_transfer,
+};
 
 pub(super) trait ControlledSnapshot<T>: Snapshot<T> {
     fn prepare_in(value: &T, budget: &dyn Budget) -> Result<Self::Prepared, CompilerError>;
@@ -100,6 +103,12 @@ impl<T> Deref for Append<T> {
     }
 }
 
+impl<T> DerefMut for Append<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 impl<T> IntoIterator for Append<T> {
     type Item = T;
     type IntoIter = std::vec::IntoIter<T>;
@@ -110,30 +119,149 @@ impl<T> IntoIterator for Append<T> {
 }
 
 impl<T> Append<T> {
+    pub(super) fn into_inner(self) -> Vec<T> {
+        self.0
+    }
+
     #[cfg(test)]
     pub(super) fn push(&mut self, value: T) {
         self.0.push(value);
     }
 
-    pub(super) fn push_in(
-        &mut self,
-        budget: &dyn Budget,
-        capacity: &mut u64,
-        value: T,
-    ) -> Result<usize, CompilerError> {
+    pub(super) fn prepare_push_in<'a>(
+        &'a mut self,
+        budget: &'a dyn Budget,
+        capacity: &'a mut u64,
+    ) -> Result<PreparedAppend<'a, T>, CompilerError> {
         budget.work(1)?;
         budget.nodes(1)?;
         let index = self.0.len();
+        let required = index
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        let initial_capacity = *capacity;
+        let mut next_capacity = initial_capacity;
         crate::compiler_control::materialize::reserve_vec(
             budget,
             &mut self.0,
-            capacity,
-            index
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?,
+            &mut next_capacity,
+            required,
         )?;
-        self.0.push(value);
+        Ok(PreparedAppend {
+            target: &mut self.0,
+            budget,
+            capacity,
+            initial_capacity,
+            next_capacity,
+            index,
+        })
+    }
+}
+
+impl<T: Retirement> Retirement for Append<T> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        self.0.retirement_work_in(budget)
+    }
+}
+
+pub(super) struct PreparedAppend<'a, T> {
+    target: &'a mut Vec<T>,
+    budget: &'a dyn Budget,
+    capacity: &'a mut u64,
+    initial_capacity: u64,
+    next_capacity: u64,
+    index: usize,
+}
+
+pub(super) struct PreparedAppendProducer<'a, T> {
+    prepared: PreparedAppend<'a, T>,
+    producer: TransferProducer<'a, T>,
+}
+
+impl<'a, T> PreparedAppend<'a, T> {
+    pub(super) fn producer(self) -> Result<PreparedAppendProducer<'a, T>, CompilerError>
+    where
+        T: Publication,
+    {
+        Ok(PreparedAppendProducer {
+            producer: prepare_transfer::<T>(self.budget)?,
+            prepared: self,
+        })
+    }
+
+    pub(super) fn publish_transferred(self, value: Transferred<T>) -> Result<usize, CompilerError>
+    where
+        T: Retirement,
+    {
+        self.try_publish_transferred(|| Ok(value))
+    }
+
+    pub(super) fn try_publish_transferred(
+        self,
+        make: impl FnOnce() -> Result<Transferred<T>, CompilerError>,
+    ) -> Result<usize, CompilerError>
+    where
+        T: Retirement,
+    {
+        let Self {
+            target,
+            budget,
+            capacity,
+            initial_capacity,
+            next_capacity,
+            index,
+        } = self;
+        let value = match make() {
+            Ok(value) => value,
+            Err(error) => {
+                budget.poll()?;
+                return Err(error);
+            }
+        };
+        let value = poll_transfer(budget, value)?;
+        Self::commit_one(
+            target,
+            capacity,
+            initial_capacity,
+            next_capacity,
+            index,
+            value.into_inner(),
+        );
         Ok(index)
+    }
+
+    fn commit_one(
+        target: &mut Vec<T>,
+        capacity: &mut u64,
+        initial_capacity: u64,
+        next_capacity: u64,
+        index: usize,
+        value: T,
+    ) {
+        assert_eq!(target.len(), index, "changed prepared append target");
+        assert_eq!(
+            *capacity, initial_capacity,
+            "changed prepared append capacity"
+        );
+        debug_assert!(target.len() < target.capacity());
+        target.push(value);
+        *capacity = next_capacity;
+    }
+}
+
+impl<T: Publication> PreparedAppendProducer<'_, T> {
+    pub(super) fn publish(self, make: impl FnOnce() -> T) -> Result<usize, CompilerError> {
+        let value = self.producer.create(make)?;
+        self.prepared.publish_transferred(value)
+    }
+
+    #[cfg(test)]
+    pub(super) fn try_publish(
+        self,
+        make: impl FnOnce() -> Result<T, CompilerError>,
+    ) -> Result<usize, CompilerError> {
+        let value = self.producer.try_create(make)?;
+        self.prepared.publish_transferred(value)
     }
 }
 

@@ -1,7 +1,7 @@
 use std::convert::Infallible;
 
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, append_text};
+use crate::compiler_control::materialize::{Budget, RetirementPermit, append_text};
 use crate::syntax::token;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -28,11 +28,20 @@ pub(crate) fn is_canonical_in(
 }
 
 pub fn canonicalize(name: &str, class: NameClass) -> Option<String> {
-    let result: Result<_, Infallible> =
-        render(name, class, &mut |_| Ok(()), &mut |output, _, text| {
+    let result: Result<_, Infallible> = render(
+        name,
+        class,
+        &mut |_| Ok(()),
+        &mut |output, _, text| {
             output.push_str(text);
             Ok(())
-        });
+        },
+        &mut || Ok(String::new()),
+        &mut |output| {
+            drop(output);
+            Ok(())
+        },
+    );
     result.unwrap_or_else(|never| match never {})
 }
 
@@ -47,6 +56,18 @@ pub(crate) fn canonicalize_in(
         class,
         &mut |work| budget.work(work),
         &mut |output, capacity, text| append_text(budget, output, capacity, text),
+        &mut || {
+            Ok(RetirementPermit::new(budget, 1)?
+                .create(String::new)
+                .into_inner())
+        },
+        &mut |output| {
+            budget.poll()?;
+            budget.work(1)?;
+            budget.poll()?;
+            drop(output);
+            Ok(())
+        },
     )?;
     budget.poll()?;
     Ok(result)
@@ -112,6 +133,8 @@ fn render<E>(
     class: NameClass,
     work: &mut impl FnMut(u64) -> Result<(), E>,
     append: &mut impl FnMut(&mut String, &mut u64, &str) -> Result<(), E>,
+    make_output: &mut impl FnMut() -> Result<String, E>,
+    discard_output: &mut impl FnMut(String) -> Result<(), E>,
 ) -> Result<Option<String>, E> {
     work(1)?;
     let leading_underscore = class == NameClass::Binder && {
@@ -126,7 +149,7 @@ fn render<E>(
             return Ok(None);
         }
     }
-    let mut rendered = String::new();
+    let mut rendered = make_output()?;
     let mut capacity = 0;
     if leading_underscore {
         append(&mut rendered, &mut capacity, "_")?;
@@ -154,6 +177,7 @@ fn render<E>(
         if digits {
             if !has_word {
                 work(1)?;
+                discard_output(rendered)?;
                 return Ok(None);
             }
             append(&mut rendered, &mut capacity, piece)?;
@@ -201,11 +225,13 @@ fn render<E>(
     }
     if !has_word || !canonical(&rendered, class, work)? {
         work(1)?;
+        discard_output(rendered)?;
         return Ok(None);
     }
     work(rendered.len() as u64 + 1)?;
     if token::keyword(&rendered).is_some() {
         work(1)?;
+        discard_output(rendered)?;
         return Ok(None);
     }
     Ok(Some(rendered))

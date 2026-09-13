@@ -1,75 +1,41 @@
-use super::driver::Traversal;
+use super::driver::{Frame, Traversal};
 use super::*;
 
-impl Checker<'_> {
-    pub(super) fn enter_stmt(&mut self, stmt: ast::Stmt, work: &mut Traversal) {
+impl<'a> Checker<'a, '_> {
+    pub(super) fn enter_stmt(
+        &mut self,
+        block: ExprId,
+        index: usize,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
         let module = work.module;
-        work.defer(move |checker, work| checker.enter_cleanup(stmt.span, work));
-        match stmt.kind {
+        let ExprKind::Block(body) = &self.ast(module).expr(block).kind else {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        };
+        let Some(stmt) = body.stmts.get(index) else {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        };
+        let span = stmt.span;
+        work.defer(self.budget, Frame::Cleanup(span))?;
+        match &stmt.kind {
             StmtKind::Let { target, value, .. } => {
-                work.defer(move |checker, work| {
-                    let callable = checker.callable_value(module, value, &work.env);
-                    let value = std::mem::take(&mut work.value);
-                    checker.bind_pattern(
-                        module,
-                        target,
-                        value,
-                        &mut work.env,
-                        work.state.suspensions,
-                    );
-                    checker.bind_callable_pattern(module, target, callable, &mut work.env);
-                });
-                work.expr(value);
+                let (target, value) = (*target, *value);
+                work.defer(self.budget, Frame::LetDone { target, value })?;
+                work.expr(self.budget, value)?;
             }
             StmtKind::Assign { target, value, .. } => {
-                work.defer(move |checker, work| {
-                    let callable = checker.callable_value(module, value, &work.env);
-                    let value = std::mem::take(&mut work.value);
-                    match checker.tables(module).name_res.get(&target) {
-                        Some(NameRes::Local(slot)) => {
-                            work.env.locals.insert(*slot, value);
-                            if checker.expr_is_callable(module, target) {
-                                work.env.callables.insert(*slot, callable);
-                            }
-                        }
-                        Some(NameRes::Capture(index)) => {
-                            if let Some(capture) = work.env.captures.get_mut(*index as usize) {
-                                *capture = value;
-                            }
-                            if checker.expr_is_callable(module, target)
-                                && let Some(capture) =
-                                    work.env.capture_callables.get_mut(*index as usize)
-                            {
-                                *capture = callable;
-                            }
-                        }
-                        _ => {
-                            if checker.assign_place(module, target, value, &mut work.env) {
-                                let mut place = target;
-                                loop {
-                                    match checker.ast(module).expr(place).kind {
-                                        ExprKind::Field { base, .. } => place = base,
-                                        ExprKind::Index { base, index } => {
-                                            work.expr(index);
-                                            place = base;
-                                        }
-                                        _ => break,
-                                    }
-                                }
-                            } else {
-                                work.expr(target);
-                            }
-                        }
-                    }
-                });
-                work.expr(value);
+                let (target, value) = (*target, *value);
+                work.defer(self.budget, Frame::AssignDone { target, value })?;
+                work.expr(self.budget, value)?;
             }
-            StmtKind::Expr(expr) => work.expr(expr),
+            StmtKind::Expr(expr) => work.expr(self.budget, *expr)?,
             StmtKind::Loop(kind) => {
-                work.state.loops.push(Site::new(module, stmt.span));
-                work.defer(|_, work| {
-                    work.state.loops.pop();
-                });
+                work.state.loops = self.workspace.site_stack_push(
+                    self.budget,
+                    work.state.loops,
+                    Site::new(module, span),
+                )?;
+                work.defer(self.budget, Frame::LoopPop)?;
                 match kind {
                     ast::LoopKind::Iter {
                         inout,
@@ -77,44 +43,192 @@ impl Checker<'_> {
                         iterable,
                         body,
                     } => {
-                        work.defer(move |checker, work| {
-                            let iterable_value = std::mem::take(&mut work.value);
-                            let before = work.env.clone();
-                            checker.bind_pattern(module, pat, iterable_value.projected(&Projection::Element(IndexKey::Any)), &mut work.env, work.state.suspensions);
-                            work.defer(move |checker, work| {
-                                if inout {
-                                    let Some(PatRes::Binding(binder)) = checker.tables(module).pat_res.get(&pat) else {
-                                        unreachable!("a mutating iteration binder survived checking without one slot");
-                                    };
-                                    let value = work.env.locals.get(binder).cloned().unwrap_or_default();
-                                    let mut updated = iterable_value;
-                                    updated.replace(&[Projection::Element(IndexKey::Any)], value);
-                                    let assigned = checker.assign_place(module, iterable, updated, &mut work.env);
-                                    debug_assert!(assigned, "mutating iteration has a checked place");
-                                }
-                                work.env.merge(&before);
-                            });
-                            work.expr(body);
-                        });
-                        work.expr(iterable);
+                        let (inout, pat, iterable, body) = (*inout, *pat, *iterable, *body);
+                        work.defer(
+                            self.budget,
+                            Frame::IterValueDone {
+                                pat,
+                                iterable,
+                                body,
+                                inout,
+                            },
+                        )?;
+                        work.expr(self.budget, iterable)?;
                     }
                     ast::LoopKind::While { condition, body } => {
-                        work.defer(move |_, work| {
-                            let before = work.env.clone();
-                            work.defer(move |_, work| work.env.merge(&before));
-                            work.expr(body);
-                        });
-                        work.expr(condition);
+                        let (condition, body) = (*condition, *body);
+                        work.defer(self.budget, Frame::WhileConditionDone { body })?;
+                        work.expr(self.budget, condition)?;
                     }
-                    ast::LoopKind::Infinite { body } => work.expr(body),
+                    ast::LoopKind::Infinite { body } => {
+                        work.expr(self.budget, *body)?;
+                    }
                 }
             }
             StmtKind::Assert { cond, message } => {
                 if let Some(message) = message {
-                    work.expr(message);
+                    work.expr(self.budget, *message)?;
                 }
-                work.expr(cond);
+                work.expr(self.budget, *cond)?;
             }
         }
+        Ok(())
+    }
+
+    pub(super) fn finish_let(
+        &mut self,
+        target: PatId,
+        value: ExprId,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        let callable = self.callable_value(work.module, value, work.env)?;
+        work.env = self.bind_pattern(
+            work.module,
+            target,
+            work.value,
+            work.env,
+            work.state.suspensions,
+        )?;
+        work.env = self.bind_callable_pattern(work.module, target, callable, work.env)?;
+        Ok(())
+    }
+
+    pub(super) fn finish_assign(
+        &mut self,
+        target: ExprId,
+        value: ExprId,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        let module = work.module;
+        let callable = self.callable_value(module, value, work.env)?;
+        let callable = self.expr_is_callable(module, target)?.then_some(callable);
+        self.budget.lookup(4)?;
+        match self.tables(module).name_res.get(&target) {
+            Some(NameRes::Local(slot)) => {
+                work.env = self.workspace.env_set_local_value_and_callable(
+                    self.budget,
+                    work.env,
+                    *slot,
+                    work.value,
+                    callable,
+                )?;
+            }
+            Some(NameRes::Capture(index)) => {
+                work.env = self.workspace.env_set_capture_value_and_callable(
+                    self.budget,
+                    work.env,
+                    *index,
+                    work.value,
+                    callable,
+                )?;
+            }
+            _ => {
+                if self.assign_place(module, target, work.value, &mut work.env)? {
+                    let mut place = target;
+                    loop {
+                        self.budget.work(1)?;
+                        match self.ast(module).expr(place).kind {
+                            ExprKind::Field { base, .. } => place = base,
+                            ExprKind::Index { base, index } => {
+                                work.expr(self.budget, index)?;
+                                place = base;
+                            }
+                            _ => break,
+                        }
+                    }
+                } else {
+                    work.expr(self.budget, target)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_loop(&mut self, work: &mut Traversal<'a>) -> Result<(), CompilerError> {
+        work.state.loops = self.workspace.site_stack_pop(work.state.loops);
+        self.budget.poll()
+    }
+
+    pub(super) fn finish_iter_value(
+        &mut self,
+        pat: PatId,
+        iterable: ExprId,
+        body: ExprId,
+        inout: bool,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        let iterable_value = work.value;
+        let before = work.env;
+        let element = self.workspace.value_projected(
+            self.budget,
+            iterable_value,
+            Projection::Element(IndexKey::Any),
+        )?;
+        work.env =
+            self.bind_pattern(work.module, pat, element, work.env, work.state.suspensions)?;
+        work.defer(
+            self.budget,
+            Frame::IterBodyDone {
+                pat,
+                iterable,
+                inout,
+                iterable_value,
+                before,
+            },
+        )?;
+        work.expr(self.budget, body)
+    }
+
+    pub(super) fn finish_iter_body(
+        &mut self,
+        pat: PatId,
+        iterable: ExprId,
+        inout: bool,
+        iterable_value: ValueId,
+        before: EnvId,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        if inout {
+            self.budget.lookup(4)?;
+            let Some(PatRes::Binding(binder)) = self.tables(work.module).pat_res.get(&pat) else {
+                return Err(self.budget.stop_error(CompilerError::Invalidated));
+            };
+            let value = self
+                .workspace
+                .env_local(self.budget, work.env, *binder)?
+                .flatten();
+            let path = self.workspace.path_prepend(
+                self.budget,
+                Projection::Element(IndexKey::Any),
+                None,
+            )?;
+            let updated = self
+                .workspace
+                .value_replace(self.budget, iterable_value, path, value)?;
+            if !self.assign_place(work.module, iterable, updated, &mut work.env)? {
+                return Err(self.budget.stop_error(CompilerError::Invalidated));
+            }
+        }
+        work.env = self.workspace.env_merge(self.budget, work.env, before)?;
+        Ok(())
+    }
+
+    pub(super) fn finish_while_condition(
+        &mut self,
+        body: ExprId,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        let before = work.env;
+        work.defer(self.budget, Frame::WhileBodyDone { before })?;
+        work.expr(self.budget, body)
+    }
+
+    pub(super) fn finish_while_body(
+        &mut self,
+        before: EnvId,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        work.env = self.workspace.env_merge(self.budget, work.env, before)?;
+        Ok(())
     }
 }

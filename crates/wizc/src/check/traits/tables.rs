@@ -1,9 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use super::{Table, Trait};
+use super::{ALL, Table, Trait};
 use crate::check::types::ModuleId;
 use crate::check::types::materialize::Materializer;
+use crate::check::types::materialize::Producer;
 use crate::check::world::World;
 
 /// Solved conformance tables, shared across every question asked of a world
@@ -17,16 +18,19 @@ use crate::check::world::World;
 ///
 /// A table depends on the asking module only through the opaque nominals that
 /// module owns, so every module owning none shares one table per trait.
-#[derive(Default)]
 pub(in crate::check) struct TableCache {
     settled: bool,
-    opaque_owners: HashSet<ModuleId>,
+    opaque_owners: OpaqueOwners,
     memo: Mutex<Memo>,
 }
 
-#[derive(Default)]
 struct Memo {
     tables: HashMap<(Trait, Option<ModuleId>), Arc<Table>>,
+    capacity: u64,
+}
+
+pub(in crate::check) struct OpaqueOwners {
+    values: HashSet<ModuleId>,
     capacity: u64,
 }
 
@@ -36,31 +40,64 @@ pub(super) enum Solved {
 }
 
 impl TableCache {
-    pub(in crate::check) fn settle(&mut self, opaque_owners: HashSet<ModuleId>) {
-        self.settled = true;
-        self.opaque_owners = opaque_owners;
-        self.memo
-            .get_mut()
-            .expect("trait table memo")
-            .tables
-            .clear();
+    pub(in crate::check) fn is_settled(&self) -> bool {
+        self.settled
     }
 
-    pub(in crate::check) fn unsettle(&mut self) {
-        self.settled = false;
-        self.opaque_owners.clear();
+    pub(in crate::check) fn unsettled<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+        let opaque_owners = OpaqueOwners::new(meter)?;
+        let memo = Memo::new(0, meter)?;
+        meter.nodes(1)?;
+        meter.prepay_retirement(2)?;
+        let cache = Self {
+            settled: false,
+            opaque_owners,
+            memo: Mutex::new(memo),
+        };
+        meter.poll()?;
+        Ok(cache)
+    }
+
+    pub(in crate::check) fn settled<M: Producer>(
+        opaque_owners: OpaqueOwners,
+        meter: &M,
+    ) -> Result<Self, M::Error> {
+        let domains = meter.add(opaque_owners.len(), 1)?;
+        let mut entries = 0;
+        for _ in ALL {
+            entries = meter.add(entries, domains)?;
+        }
+        let memo = Memo::new(entries, meter)?;
+        meter.nodes(1)?;
+        meter.prepay_retirement(2)?;
+        let cache = Self {
+            settled: true,
+            opaque_owners,
+            memo: Mutex::new(memo),
+        };
+        meter.poll()?;
+        Ok(cache)
+    }
+
+    pub(in crate::check) fn prepare_drop<M: Materializer>(
+        &mut self,
+        meter: &M,
+    ) -> Result<(), M::Error> {
+        meter.work(1)?;
+        self.opaque_owners.prepare_drop(meter)?;
+        meter.work(1)?;
         self.memo
             .get_mut()
             .expect("trait table memo")
-            .tables
-            .clear();
+            .prepare_drop(meter)?;
+        meter.poll()
     }
 
     pub(in crate::check) fn entries(&self) -> usize {
         self.memo.lock().expect("trait table memo").tables.len()
     }
 
-    pub(super) fn solve<M: Materializer>(
+    pub(super) fn solve<M: Producer>(
         &self,
         world: &World,
         wanted: Trait,
@@ -69,43 +106,227 @@ impl TableCache {
     ) -> Result<Solved, M::Error> {
         meter.work(1)?;
         if !self.settled {
-            return Table::solve(world, wanted, from, meter).map(Solved::Fresh);
+            let table = Table::solve(world, wanted, from, meter)?;
+            return Solved::fresh(table, meter);
         }
-        let key = (wanted, self.opaque_owners.contains(&from).then_some(from));
-        meter.work(1)?;
-        if let Some(table) = self.published(&key) {
-            meter.poll()?;
-            return Ok(Solved::Shared(table));
-        }
-        let table = Table::solve(world, wanted, from, meter)?;
-        meter.nodes(1)?;
-        let mut memo = self.memo.lock().expect("trait table memo");
-        let Memo { tables, capacity } = &mut *memo;
-        if let Some(published) = tables.get(&key).map(Arc::clone) {
-            drop(memo);
-            table.prepare_drop(meter)?;
-            meter.poll()?;
-            return Ok(Solved::Shared(published));
-        }
-        let table = Arc::new(table);
-        meter.grow_map(tables, capacity, 1)?;
-        tables.insert(key, Arc::clone(&table));
-        drop(memo);
+        let opaque = self.opaque_owners.contains(&from, meter)?;
+        meter.prepay_retirement(Memo::key_retirement_work(opaque))?;
+        let key = (wanted, opaque.then_some(from));
         meter.poll()?;
-        Ok(Solved::Shared(table))
-    }
-
-    fn published(&self, key: &(Trait, Option<ModuleId>)) -> Option<Arc<Table>> {
-        self.memo
+        meter.work(1)?;
+        meter.work(Memo::key_lookup_work(&key))?;
+        let present = self
+            .memo
             .lock()
             .expect("trait table memo")
             .tables
-            .get(key)
-            .map(Arc::clone)
+            .contains_key(&key);
+        if present {
+            meter.prepay_retirement(1)?;
+            meter.work(Memo::key_lookup_work(&key))?;
+            meter.poll()?;
+            let memo = self.memo.lock().expect("trait table memo");
+            let table = Arc::clone(
+                memo.tables
+                    .get(&key)
+                    .expect("settled trait tables are not removed through a shared borrow"),
+            );
+            drop(memo);
+            meter.poll()?;
+            meter.work(Memo::key_retirement_work(key.1.is_some()))?;
+            meter.poll()?;
+            let _ = key;
+            return Solved::shared(table, meter);
+        }
+        meter.poll()?;
+        let table = Table::solve(world, wanted, from, meter)?;
+        let table = self.publish(key, table, meter)?;
+        Solved::shared(table, meter)
+    }
+
+    fn publish<M: Producer>(
+        &self,
+        key: (Trait, Option<ModuleId>),
+        table: Table,
+        meter: &M,
+    ) -> Result<Arc<Table>, M::Error> {
+        meter.nodes(2)?;
+        meter.prepay_retirement(2)?;
+        let table = Arc::new(table);
+        meter.poll()?;
+        meter.prepay_retirement(1)?;
+        meter.prepay_retirement(1)?;
+        let entry = MemoEntry { key, table };
+        meter.prepay_retirement(1)?;
+        let lookup_work = Memo::key_lookup_work(&entry.key);
+        meter.work(meter.add(lookup_work, lookup_work)?)?;
+        meter.poll()?;
+        let mut memo = self.memo.lock().expect("trait table memo");
+        let has_space = memo.tables.len() < memo.capacity as usize;
+        let result = if memo.tables.contains_key(&entry.key) {
+            Publish::Lost {
+                published: Arc::clone(
+                    memo.tables
+                        .get(&entry.key)
+                        .expect("a published trait table"),
+                ),
+                discarded: entry,
+            }
+        } else {
+            assert!(has_space, "a settled trait memo has reserved capacity");
+            let published = Arc::clone(&entry.table);
+            let MemoEntry { key, table } = entry;
+            assert!(
+                memo.tables.insert(key, table).is_none(),
+                "a new trait table"
+            );
+            Publish::Won(published)
+        };
+        drop(memo);
+        meter.work(1)?;
+        meter.poll()?;
+        let table = match result {
+            Publish::Won(table) => table,
+            Publish::Lost {
+                published,
+                discarded,
+            } => {
+                meter.work(Memo::entry_retirement_work(&discarded.key))?;
+                meter.work(2)?;
+                meter.poll()?;
+                let MemoEntry { key, table } = discarded;
+                let _ = key;
+                Arc::into_inner(table)
+                    .expect("an unpublished trait table")
+                    .prepare_drop(meter)?;
+                published
+            }
+        };
+        meter.poll()?;
+        Ok(table)
+    }
+}
+
+struct MemoEntry {
+    key: (Trait, Option<ModuleId>),
+    table: Arc<Table>,
+}
+
+enum Publish {
+    Won(Arc<Table>),
+    Lost {
+        published: Arc<Table>,
+        discarded: MemoEntry,
+    },
+}
+
+impl Default for TableCache {
+    fn default() -> Self {
+        use crate::check::types::materialize::{Ordinary, ordinary};
+
+        ordinary(Self::unsettled(&Ordinary))
+    }
+}
+
+impl OpaqueOwners {
+    pub(in crate::check) fn new<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+        meter.nodes(1)?;
+        meter.prepay_retirement(2)?;
+        let owners = Self {
+            values: HashSet::new(),
+            capacity: 0,
+        };
+        meter.poll()?;
+        Ok(owners)
+    }
+
+    pub(in crate::check) fn insert<M: Producer>(
+        &mut self,
+        module: ModuleId,
+        meter: &M,
+    ) -> Result<(), M::Error> {
+        meter.work(5)?;
+        if self.values.contains(&module) {
+            meter.poll()?;
+            return Ok(());
+        }
+        meter.nodes(1)?;
+        meter.grow_set(&mut self.values, &mut self.capacity, 1)?;
+        meter.prepay_retirement(1)?;
+        meter.poll()?;
+        assert!(self.values.insert(module), "a new opaque owner");
+        Ok(())
+    }
+
+    fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    fn contains<M: Materializer>(&self, module: &ModuleId, meter: &M) -> Result<bool, M::Error> {
+        meter.work(5)?;
+        let contains = self.values.contains(module);
+        meter.poll()?;
+        Ok(contains)
+    }
+
+    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(2)?;
+        meter.work(self.values.len())?;
+        meter.poll()
+    }
+}
+
+impl Memo {
+    fn new<M: Producer>(entries: usize, meter: &M) -> Result<Self, M::Error> {
+        meter.nodes(1)?;
+        meter.prepay_retirement(2)?;
+        let mut memo = Self {
+            tables: HashMap::new(),
+            capacity: 0,
+        };
+        meter.grow_map(&mut memo.tables, &mut memo.capacity, entries)?;
+        meter.poll()?;
+        Ok(memo)
+    }
+
+    fn key_retirement_work(opaque: bool) -> usize {
+        3 + usize::from(opaque)
+    }
+
+    fn key_lookup_work(key: &(Trait, Option<ModuleId>)) -> usize {
+        3 + 4 * usize::from(key.1.is_some())
+    }
+
+    fn entry_retirement_work(key: &(Trait, Option<ModuleId>)) -> usize {
+        1 + Self::key_retirement_work(key.1.is_some())
+    }
+
+    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(2)?;
+        for (key, table) in &self.tables {
+            meter.work(Self::entry_retirement_work(key))?;
+            meter.work(2)?;
+            table.prepare_drop(meter)?;
+        }
+        meter.poll()
     }
 }
 
 impl Solved {
+    fn fresh<M: Producer>(table: Table, meter: &M) -> Result<Self, M::Error> {
+        meter.prepay_retirement(1)?;
+        let solved = Self::Fresh(table);
+        meter.poll()?;
+        Ok(solved)
+    }
+
+    fn shared<M: Producer>(table: Arc<Table>, meter: &M) -> Result<Self, M::Error> {
+        meter.prepay_retirement(1)?;
+        let solved = Self::Shared(table);
+        meter.poll()?;
+        Ok(solved)
+    }
+
     pub(super) fn table(&self) -> &Table {
         match self {
             Self::Fresh(table) => table,
@@ -114,15 +335,24 @@ impl Solved {
     }
 
     pub(super) fn release<M: Materializer>(self, meter: &M) -> Result<(), M::Error> {
+        meter.work(1)?;
+        meter.poll()?;
         match self {
             Self::Fresh(table) => table.prepare_drop(meter),
-            Self::Shared(_) => meter.work(1),
+            Self::Shared(table) => {
+                meter.work(1)?;
+                meter.poll()?;
+                drop(table);
+                Ok(())
+            }
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Barrier, Condvar, PoisonError, mpsc};
     use std::thread::Scope;
@@ -130,9 +360,195 @@ mod tests {
 
     use super::*;
     use crate::check::types::ModuleId;
-    use crate::check::types::materialize::Controlled;
+    use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
     use crate::compiler_control::materialize::Budget;
-    use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
+    use crate::compiler_control::{
+        CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
+    };
+
+    fn limited(work: u64, storage: u64) -> CompilerControl {
+        CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        )
+    }
+
+    fn assert_exact(
+        work: u64,
+        storage: u64,
+        run: impl Fn(&CompilerControl) -> Result<(), CompilerError>,
+    ) {
+        let mut cases = vec![(work, storage, true), (work - 1, storage, false)];
+        if storage != 0 {
+            cases.push((work, storage - 1, false));
+        }
+        for (work_limit, storage_limit, succeeds) in cases {
+            let control = limited(work_limit, storage_limit);
+            let result = run(&control);
+            if succeeds {
+                result.unwrap();
+                assert_eq!(
+                    control.usage(),
+                    CompilerUsage {
+                        work,
+                        storage,
+                        ..CompilerUsage::default()
+                    }
+                );
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            }
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Stop {
+        Error,
+        Cancel,
+        Panic,
+    }
+
+    const STOPS: [Stop; 3] = [Stop::Error, Stop::Cancel, Stop::Panic];
+
+    struct AdmissionBudget {
+        control: CompilerControl,
+        target: Option<(usize, Stop)>,
+        seen: Cell<usize>,
+        admitted: RefCell<Vec<u64>>,
+        usage_at_stop: Cell<Option<CompilerUsage>>,
+    }
+
+    impl AdmissionBudget {
+        fn new(target: Option<(usize, Stop)>) -> Self {
+            Self {
+                control: CompilerControl::new(CompilerProfile::default()),
+                target,
+                seen: Cell::new(0),
+                admitted: RefCell::new(Vec::new()),
+                usage_at_stop: Cell::new(None),
+            }
+        }
+
+        fn assert_stopped(&self, expected: &[u64]) {
+            assert_eq!(self.seen.get(), expected.len());
+            assert_eq!(self.admitted.borrow().as_slice(), expected);
+            assert_eq!(
+                self.control.usage(),
+                self.usage_at_stop.get().expect("admission stop usage")
+            );
+        }
+    }
+
+    impl Budget for AdmissionBudget {
+        fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+            self.control.charge(usage)
+        }
+
+        fn poll(&self) -> Result<(), CompilerError> {
+            self.control.poll()
+        }
+
+        fn stop_error(&self, error: CompilerError) -> CompilerError {
+            self.control.stop_error(error)
+        }
+
+        fn overflow_error(&self) -> CompilerError {
+            self.control.overflow_error()
+        }
+
+        fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+            self.control.admit_retirement(work)?;
+            self.admitted.borrow_mut().push(work);
+            let seen = self.seen.get() + 1;
+            self.seen.set(seen);
+            let Some((target, stop)) = self.target else {
+                return Ok(());
+            };
+            if seen != target {
+                return Ok(());
+            }
+            self.usage_at_stop.set(Some(self.control.usage()));
+            match stop {
+                Stop::Error => Err(CompilerError::Invalidated),
+                Stop::Cancel => {
+                    self.control.cancel_handle().cancel();
+                    Ok(())
+                }
+                Stop::Panic => panic!("trait table admission {target}"),
+            }
+        }
+    }
+
+    struct PollBudget {
+        control: CompilerControl,
+        target: usize,
+        stop: Stop,
+        seen: Cell<usize>,
+        usage_at_stop: Cell<Option<CompilerUsage>>,
+    }
+
+    impl PollBudget {
+        fn new(target: usize, stop: Stop) -> Self {
+            Self {
+                control: CompilerControl::new(CompilerProfile::default()),
+                target,
+                stop,
+                seen: Cell::new(0),
+                usage_at_stop: Cell::new(None),
+            }
+        }
+
+        fn assert_stopped(&self) {
+            assert_eq!(self.seen.get(), self.target);
+            assert_eq!(
+                self.control.usage(),
+                self.usage_at_stop.get().expect("poll stop usage")
+            );
+        }
+    }
+
+    impl Budget for PollBudget {
+        fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+            self.control.charge(usage)
+        }
+
+        fn poll(&self) -> Result<(), CompilerError> {
+            let seen = self.seen.get() + 1;
+            self.seen.set(seen);
+            if seen == self.target {
+                self.usage_at_stop.set(Some(self.control.usage()));
+                match self.stop {
+                    Stop::Error => return Err(CompilerError::Invalidated),
+                    Stop::Cancel => {
+                        self.control.cancel_handle().cancel();
+                    }
+                    Stop::Panic => panic!("trait table poll {seen}"),
+                }
+            }
+            self.control.poll()
+        }
+
+        fn stop_error(&self, error: CompilerError) -> CompilerError {
+            self.control.stop_error(error)
+        }
+
+        fn overflow_error(&self) -> CompilerError {
+            self.control.overflow_error()
+        }
+    }
+
+    fn assert_stop<T>(stop: Stop, run: impl FnOnce() -> Result<T, CompilerError>) {
+        match stop {
+            Stop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+            Stop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+            Stop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+        }
+    }
 
     /// How long one side of a rendezvous waits for the other before the wait
     /// itself is the failure.
@@ -281,9 +697,487 @@ mod tests {
     }
 
     fn settled() -> TableCache {
-        let mut cache = TableCache::default();
-        cache.settle(HashSet::new());
+        settled_for(None)
+    }
+
+    fn settled_for(owner: Option<ModuleId>) -> TableCache {
+        let mut owners = ordinary(OpaqueOwners::new(&Ordinary));
+        if let Some(owner) = owner {
+            ordinary(owners.insert(owner, &Ordinary));
+        }
+        ordinary(TableCache::settled(owners, &Ordinary))
+    }
+
+    fn empty_world() -> World {
+        let mut world = World::new();
+        world.structs.clear();
+        world.enums.clear();
+        world
+    }
+
+    fn empty_table(wanted: Trait, from: ModuleId) -> Table {
+        let world = empty_world();
+        ordinary(Table::solve(&world, wanted, from, &Ordinary))
+    }
+
+    fn retire_arc<M: Materializer>(table: Arc<Table>, meter: &M) -> Result<(), M::Error> {
+        meter.work(1)?;
+        meter.poll()?;
+        drop(table);
+        Ok(())
+    }
+
+    fn published(cache: &TableCache, key: &(Trait, Option<ModuleId>)) -> Option<Arc<Table>> {
         cache
+            .memo
+            .lock()
+            .expect("trait table memo")
+            .tables
+            .get(key)
+            .map(Arc::clone)
+    }
+
+    #[test]
+    fn root_and_collection_owners_have_exact_lifecycle_costs() {
+        assert_exact(4, 64, |control| {
+            let meter = Controlled(control);
+            let owners = OpaqueOwners::new(&meter)?;
+            owners.prepare_drop(&meter)
+        });
+        assert_exact(4, 64, |control| {
+            let meter = Controlled(control);
+            let memo = Memo::new(0, &meter)?;
+            memo.prepare_drop(&meter)
+        });
+        assert_exact(12, 192, |control| {
+            let meter = Controlled(control);
+            let mut cache = TableCache::unsettled(&meter)?;
+            cache.prepare_drop(&meter)
+        });
+        assert_exact(12, 240, |control| {
+            let meter = Controlled(control);
+            let owners = OpaqueOwners::new(&meter)?;
+            let mut cache = TableCache::settled(owners, &meter)?;
+            cache.prepare_drop(&meter)
+        });
+    }
+
+    #[test]
+    fn opaque_insertion_and_duplicate_lookup_have_exact_costs() {
+        assert_exact(9, 96, |control| {
+            let meter = Controlled(control);
+            let mut owners = ordinary(OpaqueOwners::new(&Ordinary));
+            owners.insert(ModuleId(7), &meter)?;
+            assert!(owners.values.contains(&ModuleId(7)));
+            owners.prepare_drop(&meter)
+        });
+        assert_exact(5, 0, |control| {
+            let meter = Controlled(control);
+            let mut owners = ordinary(OpaqueOwners::new(&Ordinary));
+            ordinary(owners.insert(ModuleId(7), &Ordinary));
+            let before = (owners.values.len(), owners.capacity);
+            owners.insert(ModuleId(7), &meter)?;
+            assert_eq!((owners.values.len(), owners.capacity), before);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn settled_miss_and_hit_have_exact_key_and_publication_costs() {
+        for (owner, miss_work, hit_work) in [(None, 35, 23), (Some(ModuleId(7)), 48, 33)] {
+            let from = owner.unwrap_or(ModuleId(u32::MAX));
+            assert_exact(miss_work, 192, |control| {
+                let meter = Controlled(control);
+                let world = empty_world();
+                let cache = settled_for(owner);
+                let solved = cache.solve(&world, Trait::Show, from, &meter)?;
+                solved.release(&meter)?;
+                assert_eq!(cache.entries(), 1);
+                Ok(())
+            });
+            assert_exact(hit_work, 0, |control| {
+                let meter = Controlled(control);
+                let world = empty_world();
+                let cache = settled_for(owner);
+                let warm = ordinary(cache.solve(&world, Trait::Show, from, &Ordinary));
+                ordinary(warm.release(&Ordinary));
+                let solved = cache.solve(&world, Trait::Show, from, &meter)?;
+                solved.release(&meter)?;
+                assert_eq!(cache.entries(), 1);
+                Ok(())
+            });
+        }
+    }
+
+    #[test]
+    fn won_and_lost_publication_bill_the_typed_entry_reservation_exactly() {
+        for (owner, won_work, lost_work) in [(None, 13, 24), (Some(ModuleId(7)), 21, 33)] {
+            let from = owner.unwrap_or(ModuleId(u32::MAX));
+            let key = (Trait::Show, owner);
+            assert_exact(won_work, 128, |control| {
+                let meter = Controlled(control);
+                let cache = settled_for(owner);
+                let table = cache.publish(key, empty_table(Trait::Show, from), &meter)?;
+                assert_eq!(cache.entries(), 1);
+                retire_arc(table, &meter)
+            });
+            assert_exact(lost_work, 128, |control| {
+                let meter = Controlled(control);
+                let cache = settled_for(owner);
+                let canonical =
+                    ordinary(cache.publish(key, empty_table(Trait::Show, from), &Ordinary));
+                let table = cache.publish(key, empty_table(Trait::Show, from), &meter)?;
+                assert!(Arc::ptr_eq(&canonical, &table));
+                assert_eq!(cache.entries(), 1);
+                retire_arc(table, &meter)
+            });
+        }
+    }
+
+    #[test]
+    fn constructors_admit_every_root_before_it_exists() {
+        let opaque = AdmissionBudget::new(None);
+        OpaqueOwners::new(&Controlled(&opaque)).unwrap();
+        assert_eq!(opaque.admitted.borrow().as_slice(), [2]);
+        let memo = AdmissionBudget::new(None);
+        Memo::new(0, &Controlled(&memo)).unwrap();
+        assert_eq!(memo.admitted.borrow().as_slice(), [2]);
+        let cache = AdmissionBudget::new(None);
+        TableCache::unsettled(&Controlled(&cache)).unwrap();
+        const CACHE: [u64; 3] = [2, 2, 2];
+        assert_eq!(cache.admitted.borrow().as_slice(), CACHE);
+        let cache = AdmissionBudget::new(None);
+        let owners = OpaqueOwners::new(&Controlled(&cache)).unwrap();
+        TableCache::settled(owners, &Controlled(&cache)).unwrap();
+        assert_eq!(cache.admitted.borrow().as_slice(), CACHE);
+
+        for stop in STOPS {
+            let budget = AdmissionBudget::new(Some((1, stop)));
+            assert_stop(stop, || OpaqueOwners::new(&Controlled(&budget)));
+            budget.assert_stopped(&[2]);
+
+            let budget = AdmissionBudget::new(Some((1, stop)));
+            assert_stop(stop, || Memo::new(0, &Controlled(&budget)));
+            budget.assert_stopped(&[2]);
+        }
+        for target in 1..=CACHE.len() {
+            for stop in STOPS {
+                let budget = AdmissionBudget::new(Some((target, stop)));
+                assert_stop(stop, || TableCache::unsettled(&Controlled(&budget)));
+                budget.assert_stopped(&CACHE[..target]);
+
+                let budget = AdmissionBudget::new(Some((target, stop)));
+                assert_stop(stop, || {
+                    let owners = OpaqueOwners::new(&Controlled(&budget))?;
+                    TableCache::settled(owners, &Controlled(&budget))
+                });
+                budget.assert_stopped(&CACHE[..target]);
+            }
+        }
+    }
+
+    #[test]
+    fn opaque_insert_admission_refusal_preserves_members_and_capacity() {
+        let success = AdmissionBudget::new(None);
+        let mut owners = ordinary(OpaqueOwners::new(&Ordinary));
+        owners.insert(ModuleId(8), &Controlled(&success)).unwrap();
+        assert_eq!(success.admitted.borrow().as_slice(), [1]);
+        assert_eq!(owners.values, HashSet::from([ModuleId(8)]));
+
+        for stop in STOPS {
+            let mut owners = ordinary(OpaqueOwners::new(&Ordinary));
+            ordinary(owners.insert(ModuleId(7), &Ordinary));
+            owners.values.clear();
+            let capacity = owners.capacity;
+            let budget = AdmissionBudget::new(Some((1, stop)));
+            assert_stop(stop, || owners.insert(ModuleId(8), &Controlled(&budget)));
+            budget.assert_stopped(&[1]);
+            assert!(owners.values.is_empty());
+            assert_eq!(owners.capacity, capacity);
+        }
+    }
+
+    #[test]
+    fn hit_and_miss_admissions_leave_only_complete_memo_entries() {
+        let world = empty_world();
+        for owner in [None, Some(ModuleId(7))] {
+            let from = owner.unwrap_or(ModuleId(u32::MAX));
+            let key_work = 3 + u64::from(owner.is_some());
+            let hit = [key_work, 1, 1];
+            let miss = [key_work, 5, 2, 1, 1, 1, 1];
+
+            let cache = settled_for(owner);
+            let warm = ordinary(cache.solve(&world, Trait::Show, from, &Ordinary));
+            ordinary(warm.release(&Ordinary));
+            let success = AdmissionBudget::new(None);
+            let solved = cache
+                .solve(&world, Trait::Show, from, &Controlled(&success))
+                .unwrap();
+            solved.release(&Controlled(&success)).unwrap();
+            assert_eq!(success.admitted.borrow().as_slice(), hit);
+
+            let cache = settled_for(owner);
+            let success = AdmissionBudget::new(None);
+            let solved = cache
+                .solve(&world, Trait::Show, from, &Controlled(&success))
+                .unwrap();
+            solved.release(&Controlled(&success)).unwrap();
+            assert_eq!(success.admitted.borrow().as_slice(), miss);
+
+            for target in 1..=hit.len() {
+                for stop in STOPS {
+                    let cache = settled_for(owner);
+                    let warm = ordinary(cache.solve(&world, Trait::Show, from, &Ordinary));
+                    ordinary(warm.release(&Ordinary));
+                    let budget = AdmissionBudget::new(Some((target, stop)));
+                    assert_stop(stop, || {
+                        cache.solve(&world, Trait::Show, from, &Controlled(&budget))
+                    });
+                    budget.assert_stopped(&hit[..target]);
+                    assert_eq!(cache.entries(), 1);
+                }
+            }
+
+            for target in 1..=miss.len() {
+                for stop in STOPS {
+                    let cache = settled_for(owner);
+                    let budget = AdmissionBudget::new(Some((target, stop)));
+                    assert_stop(stop, || {
+                        cache.solve(&world, Trait::Show, from, &Controlled(&budget))
+                    });
+                    budget.assert_stopped(&miss[..target]);
+                    assert_eq!(cache.entries(), usize::from(target == miss.len()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn won_and_lost_publication_admit_the_same_real_wrappers() {
+        const ADMISSIONS: [u64; 4] = [2, 1, 1, 1];
+        let key = (Trait::Show, None);
+        for lost in [false, true] {
+            let cache = settled();
+            let canonical = lost.then(|| {
+                ordinary(cache.publish(
+                    key,
+                    empty_table(Trait::Show, ModuleId(u32::MAX)),
+                    &Ordinary,
+                ))
+            });
+            let success = AdmissionBudget::new(None);
+            let returned = cache
+                .publish(
+                    key,
+                    empty_table(Trait::Show, ModuleId(u32::MAX)),
+                    &Controlled(&success),
+                )
+                .unwrap();
+            assert_eq!(success.admitted.borrow().as_slice(), ADMISSIONS);
+            if let Some(canonical) = canonical {
+                assert!(Arc::ptr_eq(&canonical, &returned));
+            }
+            assert_eq!(cache.entries(), 1);
+
+            for target in 1..=ADMISSIONS.len() {
+                for stop in STOPS {
+                    let cache = settled();
+                    let canonical = lost.then(|| {
+                        ordinary(cache.publish(
+                            key,
+                            empty_table(Trait::Show, ModuleId(u32::MAX)),
+                            &Ordinary,
+                        ))
+                    });
+                    let budget = AdmissionBudget::new(Some((target, stop)));
+                    assert_stop(stop, || {
+                        cache.publish(
+                            key,
+                            empty_table(Trait::Show, ModuleId(u32::MAX)),
+                            &Controlled(&budget),
+                        )
+                    });
+                    budget.assert_stopped(&ADMISSIONS[..target]);
+                    assert_eq!(cache.entries(), usize::from(lost));
+                    if let Some(canonical) = canonical {
+                        assert!(Arc::ptr_eq(
+                            &canonical,
+                            &published(&cache, &key).expect("the canonical entry")
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn constructors_and_solved_wrappers_poll_after_construction() {
+        for stop in STOPS {
+            let budget = PollBudget::new(2, stop);
+            assert_stop(stop, || OpaqueOwners::new(&Controlled(&budget)));
+            budget.assert_stopped();
+
+            let budget = PollBudget::new(3, stop);
+            assert_stop(stop, || Memo::new(0, &Controlled(&budget)));
+            budget.assert_stopped();
+
+            let budget = PollBudget::new(7, stop);
+            assert_stop(stop, || TableCache::unsettled(&Controlled(&budget)));
+            budget.assert_stopped();
+
+            let budget = PollBudget::new(7, stop);
+            assert_stop(stop, || {
+                let owners = OpaqueOwners::new(&Controlled(&budget))?;
+                TableCache::settled(owners, &Controlled(&budget))
+            });
+            budget.assert_stopped();
+
+            let budget = PollBudget::new(2, stop);
+            assert_stop(stop, || {
+                Solved::fresh(
+                    empty_table(Trait::Show, ModuleId(u32::MAX)),
+                    &Controlled(&budget),
+                )
+            });
+            budget.assert_stopped();
+
+            let budget = PollBudget::new(2, stop);
+            assert_stop(stop, || {
+                Solved::shared(
+                    Arc::new(empty_table(Trait::Show, ModuleId(u32::MAX))),
+                    &Controlled(&budget),
+                )
+            });
+            budget.assert_stopped();
+        }
+    }
+
+    #[test]
+    fn duplicate_and_owner_lookup_poll_before_returning() {
+        for stop in STOPS {
+            let mut owners = ordinary(OpaqueOwners::new(&Ordinary));
+            ordinary(owners.insert(ModuleId(7), &Ordinary));
+            let before = (owners.values.clone(), owners.capacity);
+            let budget = PollBudget::new(1, stop);
+            assert_stop(stop, || owners.insert(ModuleId(7), &Controlled(&budget)));
+            budget.assert_stopped();
+            assert_eq!((owners.values, owners.capacity), before);
+
+            for module in [ModuleId(7), ModuleId(8)] {
+                let owners = {
+                    let mut owners = ordinary(OpaqueOwners::new(&Ordinary));
+                    ordinary(owners.insert(ModuleId(7), &Ordinary));
+                    owners
+                };
+                let budget = PollBudget::new(1, stop);
+                assert_stop(stop, || owners.contains(&module, &Controlled(&budget)));
+                budget.assert_stopped();
+            }
+        }
+    }
+
+    #[test]
+    fn solved_release_polls_before_each_destructive_step() {
+        for stop in STOPS {
+            let budget = PollBudget::new(1, stop);
+            let solved = ordinary(Solved::fresh(
+                empty_table(Trait::Show, ModuleId(u32::MAX)),
+                &Ordinary,
+            ));
+            assert_stop(stop, || solved.release(&Controlled(&budget)));
+            budget.assert_stopped();
+
+            for target in 1..=2 {
+                let budget = PollBudget::new(target, stop);
+                let solved = ordinary(Solved::shared(
+                    Arc::new(empty_table(Trait::Show, ModuleId(u32::MAX))),
+                    &Ordinary,
+                ));
+                assert_stop(stop, || solved.release(&Controlled(&budget)));
+                budget.assert_stopped();
+            }
+        }
+    }
+
+    #[test]
+    fn won_and_lost_publication_poll_before_lock_commit_and_disposal() {
+        let key = (Trait::Show, None);
+        for stop in STOPS {
+            for target in [2, 6, 7, 8] {
+                let cache = settled();
+                let budget = PollBudget::new(target, stop);
+                assert_stop(stop, || {
+                    cache.publish(
+                        key,
+                        empty_table(Trait::Show, ModuleId(u32::MAX)),
+                        &Controlled(&budget),
+                    )
+                });
+                budget.assert_stopped();
+                assert_eq!(cache.entries(), usize::from(target >= 7));
+            }
+
+            for target in [2, 6, 7, 8, 9, 10] {
+                let cache = settled();
+                let canonical = ordinary(cache.publish(
+                    key,
+                    empty_table(Trait::Show, ModuleId(u32::MAX)),
+                    &Ordinary,
+                ));
+                let budget = PollBudget::new(target, stop);
+                assert_stop(stop, || {
+                    cache.publish(
+                        key,
+                        empty_table(Trait::Show, ModuleId(u32::MAX)),
+                        &Controlled(&budget),
+                    )
+                });
+                budget.assert_stopped();
+                assert_eq!(cache.entries(), 1);
+                assert!(Arc::ptr_eq(
+                    &canonical,
+                    &published(&cache, &key).expect("the canonical entry")
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn hit_and_miss_have_a_final_poll_after_the_solved_wrapper_exists() {
+        for hit in [false, true] {
+            let world = empty_world();
+            let count = PollBudget::new(usize::MAX, Stop::Error);
+            let cache = settled();
+            if hit {
+                let warm =
+                    ordinary(cache.solve(&world, Trait::Show, ModuleId(u32::MAX), &Ordinary));
+                ordinary(warm.release(&Ordinary));
+            }
+            cache
+                .solve(&world, Trait::Show, ModuleId(u32::MAX), &Controlled(&count))
+                .unwrap();
+            let final_poll = count.seen.get();
+
+            for stop in STOPS {
+                let cache = settled();
+                if hit {
+                    let warm =
+                        ordinary(cache.solve(&world, Trait::Show, ModuleId(u32::MAX), &Ordinary));
+                    ordinary(warm.release(&Ordinary));
+                }
+                let budget = PollBudget::new(final_poll, stop);
+                assert_stop(stop, || {
+                    cache.solve(
+                        &world,
+                        Trait::Show,
+                        ModuleId(u32::MAX),
+                        &Controlled(&budget),
+                    )
+                });
+                budget.assert_stopped();
+                assert_eq!(cache.entries(), 1);
+            }
+        }
     }
 
     fn solve(cache: &TableCache, world: &World, wanted: Trait) -> Arc<Table> {
@@ -494,13 +1388,13 @@ mod tests {
             .err()
             .expect("a cancelled operation refuses");
         assert_eq!(refused, CompilerError::Cancelled);
-        assert!(cache.published(&(Trait::Show, None)).is_none());
+        assert!(published(&cache, &(Trait::Show, None)).is_none());
 
         let table = solve(&cache, &world, Trait::Show);
         assert_eq!(table.wanted, Trait::Show);
         assert!(Arc::ptr_eq(
             &table,
-            &cache.published(&(Trait::Show, None)).expect("published")
+            &published(&cache, &(Trait::Show, None)).expect("published")
         ));
     }
 

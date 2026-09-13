@@ -7,19 +7,39 @@
 
 use std::io::{BufRead, Write};
 
+use serde::Serialize;
 use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 
-use crate::queries::{ParamRule, ParamType, QUERIES, QueryError, Service};
+use crate::queries::{ParamRule, ParamType, QUERIES, QueryError, Service, prepare_query_error};
 use crate::wire::{Line, MAX_MESSAGE_BYTES};
 
+#[cfg(test)]
 pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
-    #[cfg(feature = "stack-profile")]
-    wizc::stack_profile::sample("service.serve");
-    run_with_limit(input, out, MAX_MESSAGE_BYTES)
+    run_with_profile(CompilerProfile::default(), input, out)
 }
 
+pub fn run_with_profile(
+    profile: CompilerProfile,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> std::io::Result<()> {
+    #[cfg(feature = "stack-profile")]
+    wizc::stack_profile::sample("service.serve");
+    run_with_limits(profile, input, out, MAX_MESSAGE_BYTES)
+}
+
+#[cfg(test)]
 fn run_with_limit(
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    message_limit: usize,
+) -> std::io::Result<()> {
+    run_with_limits(CompilerProfile::default(), input, out, message_limit)
+}
+
+fn run_with_limits(
+    profile: CompilerProfile,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
     message_limit: usize,
@@ -64,13 +84,10 @@ fn run_with_limit(
             Line::Bytes(line) => line,
             Line::Eof => return Ok(()),
             Line::TooLong => {
-                respond(
+                respond_error(
                     out,
                     &Value::Null,
-                    Err(
-                        format!("bad request: message exceeds the {message_limit}-byte limit")
-                            .into(),
-                    ),
+                    &format!("bad request: message exceeds the {message_limit}-byte limit"),
                 )?;
                 continue;
             }
@@ -81,22 +98,18 @@ fn run_with_limit(
         let request: Value = match serde_json::from_slice(&line) {
             Ok(value) => value,
             Err(error) => {
-                respond(
-                    out,
-                    &Value::Null,
-                    Err(format!("bad request: {error}").into()),
-                )?;
+                respond_error(out, &Value::Null, &format!("bad request: {error}"))?;
                 continue;
             }
         };
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         let method = request.get("method").and_then(Value::as_str).unwrap_or("");
         if method == "shutdown" {
-            respond(out, &id, Ok(json!({ "ok": true })))?;
+            respond_success(out, &id, json!({ "ok": true }))?;
             return Ok(());
         }
         let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
-        let operation = CompilerRequest::new(CompilerProfile::default());
+        let operation = CompilerRequest::new(profile);
         let result =
             service.call_prepared_with_request(&operation, method, &params, &[], |result| {
                 prepare_response(&operation, &id, result)
@@ -106,36 +119,101 @@ fn run_with_limit(
                 writeln!(out, "{payload}")?;
                 out.flush()?;
             }
-            Err(error) => respond(out, &id, Err(error))?,
+            Err(error) => respond_with_request(out, &operation, &id, error)?,
         }
     }
 }
 
-fn prepare_response(
+fn prepare_response<T: Serialize + ?Sized>(
     request: &CompilerRequest,
     id: &Value,
-    result: Value,
+    result: &T,
 ) -> Result<String, QueryError> {
-    Ok(request.prepare_json(&json!({ "id": id, "ok": true, "result": result }))?)
+    Ok(prepare_json(
+        request,
+        &SuccessResponse {
+            id,
+            ok: true,
+            result,
+        },
+    )?)
 }
 
-fn respond(
+#[derive(Serialize)]
+struct SuccessResponse<'a, T: ?Sized> {
+    id: &'a Value,
+    ok: bool,
+    result: &'a T,
+}
+
+#[derive(Serialize)]
+struct ErrorResponse<'a> {
+    id: &'a Value,
+    ok: bool,
+    error: &'a QueryError,
+}
+
+fn prepare_json<T: Serialize + ?Sized>(
+    request: &CompilerRequest,
+    value: &T,
+) -> Result<String, wizc::compiler_control::CompilerError> {
+    let mut answer = request.answer()?;
+    answer.push_json(value)?;
+    answer.finish()
+}
+
+fn respond_with_request(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    id: &Value,
+    error: QueryError,
+) -> std::io::Result<()> {
+    let prepared = prepare_query_error(request, error, |error| {
+        let payload = prepare_json(
+            request,
+            &ErrorResponse {
+                id,
+                ok: false,
+                error,
+            },
+        )?;
+        Ok(payload)
+    })
+    .and_then(|payload| {
+        request.try_publish()?;
+        Ok(payload)
+    });
+    match prepared {
+        Ok(payload) => {
+            writeln!(out, "{payload}")?;
+            out.flush()
+        }
+        Err(refusal) => respond_error(out, id, &refusal),
+    }
+}
+
+fn respond_success(out: &mut dyn Write, id: &Value, result: Value) -> std::io::Result<()> {
+    let payload = json!({ "id": id, "ok": true, "result": result });
+    writeln!(out, "{payload}")?;
+    out.flush()
+}
+
+fn respond_error<E: Serialize + ?Sized>(
     out: &mut dyn Write,
     id: &Value,
-    result: Result<Value, QueryError>,
+    error: &E,
 ) -> std::io::Result<()> {
-    let payload = match result {
-        Ok(result) => json!({ "id": id, "ok": true, "result": result }),
-        Err(error) => json!({ "id": id, "ok": false, "error": error }),
-    };
+    let payload = json!({ "id": id, "ok": false, "error": error });
     writeln!(out, "{payload}")?;
     out.flush()
 }
 
 #[cfg(test)]
 pub mod tests {
+    use std::cell::Cell;
     use std::io::Cursor;
 
+    use serde::Serialize;
     use serde_json::{Value, json};
 
     #[test]
@@ -150,7 +228,7 @@ pub mod tests {
         for bytes in [RESPONSE.len(), RESPONSE.len() - 1] {
             let mut service = Service::new();
             service.open_buffer(FILE, BEFORE.into()).unwrap();
-            let previous_revision = service.session_of(FILE).unwrap().revision(FILE);
+            let previous_revision = service.session_of(FILE).unwrap().revision(FILE).unwrap();
             let limits = CompilerLimits {
                 answer_bytes: bytes as u64,
                 ..CompilerLimits::default()
@@ -161,11 +239,14 @@ pub mod tests {
                 "edit",
                 &json!({"file": FILE, "source": AFTER}),
                 &[],
-                |result| super::prepare_response(&request, &json!(7), result),
+                |result| super::prepare_response(&request, &json!(7), &result),
             );
             if bytes == RESPONSE.len() {
                 assert_eq!(result.unwrap(), RESPONSE);
-                assert_eq!(service.session_of(FILE).unwrap().source(FILE), Some(AFTER));
+                assert_eq!(
+                    service.session_of(FILE).unwrap().source(FILE).unwrap(),
+                    Some(AFTER)
+                );
                 assert!(!request.cancel_handle().cancel());
             } else {
                 let error = CompilerError::BudgetExceeded {
@@ -174,13 +255,87 @@ pub mod tests {
                 };
                 assert_eq!(result, Err(QueryError::Compiler(error.clone())));
                 assert_eq!(request.try_publish(), Err(error));
-                assert_eq!(service.session_of(FILE).unwrap().source(FILE), Some(BEFORE));
                 assert_eq!(
-                    service.session_of(FILE).unwrap().revision(FILE),
+                    service.session_of(FILE).unwrap().source(FILE).unwrap(),
+                    Some(BEFORE)
+                );
+                assert_eq!(
+                    service.session_of(FILE).unwrap().revision(FILE).unwrap(),
                     previous_revision
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_zero_answer_limit_refuses_before_visiting_the_result() {
+        use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
+
+        struct Counted<'a>(&'a Cell<u32>);
+
+        impl Serialize for Counted<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                self.0.set(self.0.get() + 1);
+                serializer.serialize_str("unadmitted")
+            }
+        }
+
+        let limits = CompilerLimits {
+            answer_bytes: 0,
+            ..CompilerLimits::default()
+        };
+        let request = CompilerRequest::new(limits.validate().unwrap());
+        let visited = Cell::new(0);
+        let id = json!(7);
+        let result = Counted(&visited);
+        let refused = super::prepare_json(
+            &request,
+            &super::SuccessResponse {
+                id: &id,
+                ok: true,
+                result: &result,
+            },
+        );
+        let error = refused.expect_err("a zero-byte answer limit must refuse the response");
+        assert_eq!(
+            error,
+            CompilerError::BudgetExceeded {
+                accounting_version: 1,
+                limits,
+            }
+        );
+        assert_eq!(visited.get(), 0);
+        assert_eq!(request.try_publish(), Err(error));
+    }
+
+    #[test]
+    fn a_zero_answer_limit_refuses_a_borrowed_sarif_response() {
+        use crate::queries::{QueryAnswer, QueryError, Service};
+        use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
+
+        const FILE: &str = "untitled:sarif-budget.wzi";
+        let mut service = Service::new();
+        service
+            .open_buffer(FILE, "fn main() { missing }\n".into())
+            .unwrap();
+        let limits = CompilerLimits {
+            answer_bytes: 0,
+            ..CompilerLimits::default()
+        };
+        let request = CompilerRequest::new(limits.validate().unwrap());
+        let received_sarif = Cell::new(false);
+        let result =
+            service.call_prepared_with_request(&request, "sarif", &json!({}), &[], |answer| {
+                received_sarif.set(matches!(answer, QueryAnswer::Sarif(_)));
+                super::prepare_response(&request, &json!(7), answer)
+            });
+        let error = CompilerError::BudgetExceeded {
+            accounting_version: 1,
+            limits,
+        };
+        assert!(received_sarif.get(), "SARIF stayed a serializable report");
+        assert_eq!(result, Err(QueryError::Compiler(error.clone())));
+        assert_eq!(request.try_publish(), Err(error));
     }
 
     /// Writes a program to a scratch file and returns its path, so the

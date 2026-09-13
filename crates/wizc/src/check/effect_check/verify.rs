@@ -3,7 +3,10 @@ use super::{EffectAnalysis, tables_of};
 use crate::check::ModuleTables;
 use crate::check::effects::EffectSet;
 use crate::check::infer::TableStorage;
-use crate::check::types::materialize::Controlled;
+use crate::check::transaction::retire::{
+    Transferred, prepare_diagnostic, prepare_optional_diagnostic,
+};
+use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::world::{self, World};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::diagnostics;
@@ -81,21 +84,30 @@ pub(super) fn clauses(
             &carriable,
             effects_erased,
         )?;
-        actual.prepare_drop(&Controlled(budget))?;
-        drop(actual);
-        declared_set.prepare_drop(&Controlled(budget))?;
-        drop(declared_set);
-        if let Some(diagnostic) = diagnostic {
-            budget.work(1)?;
-            let table = info.module.0 as usize - world::STD_MODULES;
-            storage[table].append_diagnostic(budget, &mut tables[table].diagnostics, diagnostic)?;
-        }
+        let diagnostic = diagnostic.try_continue(budget, |_| {
+            actual.prepare_drop(&Controlled(budget))?;
+            budget.poll()?;
+            drop(actual);
+            declared_set.prepare_drop(&Controlled(budget))?;
+            budget.poll()?;
+            drop(declared_set);
+            Ok(())
+        })?;
+        let table = info.module.0 as usize - world::STD_MODULES;
+        storage[table].publish_optional_diagnostic(
+            budget,
+            &mut tables[table].diagnostics,
+            diagnostic,
+        )?;
     }
     retire_names(budget, carriable)?;
     budget.poll()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "keeps each borrowed effect fact explicit at the diagnostic boundary"
+)]
 fn verify_function(
     budget: &dyn Budget,
     world: &World,
@@ -105,27 +117,31 @@ fn verify_function(
     declared_set: &EffectSet,
     carriable: &[&str],
     effects_erased: bool,
-) -> Result<Option<Diagnostic>, CompilerError> {
-    budget.work(1)?;
+) -> Result<Transferred<Option<Diagnostic>>, CompilerError> {
+    let producer = prepare_optional_diagnostic(budget)?;
     let declared = &info.declared_effects;
-    if info.is_pub {
-        if !declared.equal_in(budget, declared_set)? {
-            return public_canonical(budget, world, info, declared_set).map(Some);
-        }
-        return public_missing(budget, world, info, ground);
-    }
-    if actual.equal_in(budget, declared)? {
-        return Ok(None);
-    }
-    private_clause(
-        budget,
-        world,
-        info,
-        actual,
-        declared_set,
-        carriable,
-        effects_erased,
-    )
+    producer.try_create(|| {
+        let diagnostic = if info.is_pub {
+            if !declared.equal_in(budget, declared_set)? {
+                Some(public_canonical(budget, world, info, declared_set)?)
+            } else {
+                public_missing(budget, world, info, ground)?
+            }
+        } else if actual.equal_in(budget, declared)? {
+            None
+        } else {
+            private_clause(
+                budget,
+                world,
+                info,
+                actual,
+                declared_set,
+                carriable,
+                effects_erased,
+            )?
+        };
+        Ok(diagnostic)
+    })
 }
 
 fn edit_span(info: &world::FnInfo) -> Span {
@@ -145,15 +161,26 @@ fn add_fixit(
 ) -> Result<(), CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
-    let mut edits = Vec::new();
-    reserve_vec(budget, &mut edits, &mut 0, 1)?;
+    let mut edits = diagnostics::new_edits(budget)?;
+    let mut edit_capacity = 0;
     budget.work(1)?;
-    let edit = if wanted.is_empty() {
-        diagnostics::text_edit(budget, edit_span(info), format_args!(""))?
+    if wanted.is_empty() {
+        diagnostics::push_edit(
+            budget,
+            &mut edits,
+            &mut edit_capacity,
+            edit_span(info),
+            format_args!(""),
+        )?;
     } else {
-        diagnostics::text_edit(budget, edit_span(info), format_args!(" {wanted}"))?
-    };
-    edits.push(edit);
+        diagnostics::push_edit(
+            budget,
+            &mut edits,
+            &mut edit_capacity,
+            edit_span(info),
+            format_args!(" {wanted}"),
+        )?;
+    }
     diagnostics::push_fixit(budget, diagnostic, &mut 0, help, edits, applicability)
 }
 
@@ -162,37 +189,42 @@ fn public_canonical(
     world: &World,
     info: &world::FnInfo,
     declared: &EffectSet,
-) -> Result<Diagnostic, CompilerError> {
+) -> Result<Transferred<Diagnostic>, CompilerError> {
+    budget.nodes(1)?;
+    Controlled(budget).prepay_retirement(1)?;
     let mut wanted = None;
-    let mut diagnostic = diagnostics::new_with(
+    let diagnostic = prepare_diagnostic(
         budget,
         Severity::Error,
         "uncanonical-effects",
         info.uses_span.unwrap_or(info.span),
-        || {
-            let clause = world.effects.clause_in(budget, declared)?;
-            let message = format_text(
-                budget,
-                format_args!(
-                    "`{}` spells its public authority ceiling the long way: write `{clause}`",
-                    info.name
-                ),
-            )?;
-            wanted = Some(clause);
-            Ok(message)
-        },
-    )?;
+    )?
+    .try_create(|| {
+        let clause = world.effects.clause_in(budget, declared)?;
+        let message = format_text(
+            budget,
+            format_args!(
+                "`{}` spells its public authority ceiling the long way: write `{clause}`",
+                info.name
+            ),
+        )?;
+        wanted = Some(clause);
+        Ok(message)
+    })?;
     let wanted = wanted.expect("a prepared clause");
-    add_fixit(
-        budget,
-        &mut diagnostic,
-        info,
-        &wanted,
-        format_args!("write the one canonical ceiling, `{wanted}`"),
-        Applicability::MachineApplicable,
-    )?;
-    retire_text(budget, wanted)?;
-    Ok(diagnostic)
+    diagnostic.try_continue(budget, |diagnostic| {
+        budget.work(1)?;
+        budget.poll()?;
+        add_fixit(
+            budget,
+            diagnostic,
+            info,
+            &wanted,
+            format_args!("write the one canonical ceiling, `{wanted}`"),
+            Applicability::MachineApplicable,
+        )?;
+        retire_text(budget, wanted)
+    })
 }
 
 fn public_missing(
@@ -200,7 +232,7 @@ fn public_missing(
     world: &World,
     info: &world::FnInfo,
     ground: &EffectSet,
-) -> Result<Option<Diagnostic>, CompilerError> {
+) -> Result<Option<Transferred<Diagnostic>>, CompilerError> {
     let mut missing = EffectSet::new_in(budget)?;
     let mut actuals = ground.iter();
     loop {
@@ -225,46 +257,56 @@ fn public_missing(
     budget.work(1)?;
     if missing.is_empty() {
         missing.prepare_drop(&Controlled(budget))?;
+        budget.poll()?;
+        drop(missing);
         return Ok(None);
     }
     let canonical_missing = world.effects.canonical_in(budget, &missing)?;
     missing.prepare_drop(&Controlled(budget))?;
+    budget.poll()?;
     drop(missing);
     let mut widened = info.declared_effects.copy_in(budget)?;
     widened.extend_in(budget, ground)?;
     let canonical_widened = world.effects.canonical_in(budget, &widened)?;
     widened.prepare_drop(&Controlled(budget))?;
+    budget.poll()?;
     drop(widened);
-    let mut diagnostic = diagnostics::new_with(
+    let diagnostic = prepare_diagnostic(
         budget,
         Severity::Error,
         "missing-effect",
         info.uses_span.unwrap_or(info.span),
-        || {
-            let names = world.effects.render_in(budget, &canonical_missing)?;
-            let message = format_text(
-                budget,
-                format_args!(
-                    "`{}` uses {names} outside its declared public authority ceiling",
-                    info.name
-                ),
-            )?;
-            retire_text(budget, names)?;
-            Ok(message)
-        },
-    )?;
-    let wanted = world.effects.clause_in(budget, &canonical_widened)?;
-    add_fixit(
-        budget,
-        &mut diagnostic,
-        info,
-        &wanted,
-        format_args!("widen the ceiling without discarding its reserved headroom: `{wanted}`"),
-        Applicability::MachineApplicable,
-    )?;
-    retire_text(budget, wanted)?;
-    canonical_missing.prepare_drop(&Controlled(budget))?;
-    canonical_widened.prepare_drop(&Controlled(budget))?;
+    )?
+    .try_create(|| {
+        let names = world.effects.render_in(budget, &canonical_missing)?;
+        let message = format_text(
+            budget,
+            format_args!(
+                "`{}` uses {names} outside its declared public authority ceiling",
+                info.name
+            ),
+        )?;
+        retire_text(budget, names)?;
+        Ok(message)
+    })?;
+    let diagnostic = diagnostic.try_continue(budget, |diagnostic| {
+        let wanted = world.effects.clause_in(budget, &canonical_widened)?;
+        add_fixit(
+            budget,
+            diagnostic,
+            info,
+            &wanted,
+            format_args!("widen the ceiling without discarding its reserved headroom: `{wanted}`"),
+            Applicability::MachineApplicable,
+        )?;
+        retire_text(budget, wanted)?;
+        canonical_missing.prepare_drop(&Controlled(budget))?;
+        canonical_widened.prepare_drop(&Controlled(budget))?;
+        budget.poll()?;
+        drop(canonical_missing);
+        drop(canonical_widened);
+        Ok(())
+    })?;
     Ok(Some(diagnostic))
 }
 
@@ -276,6 +318,7 @@ fn difference<'a>(
 ) -> Result<Vec<&'a str>, CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
+    Controlled(budget).prepay_retirement(1)?;
     let mut names = Vec::new();
     let mut capacity = 0;
     let mut ids = left.iter();
@@ -289,6 +332,7 @@ fn difference<'a>(
                 .checked_add(1)
                 .ok_or_else(|| budget.overflow_error())?;
             reserve_vec(budget, &mut names, &mut capacity, required)?;
+            Controlled(budget).prepay_retirement(1)?;
             names.push(world.effects.path(id));
         }
     }
@@ -312,6 +356,7 @@ fn dead_kind(
 ) -> Result<Mismatch, CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
+    Controlled(budget).prepay_retirement(1)?;
     let mut unreachable = Vec::new();
     let mut capacity = 0;
     for path in dead {
@@ -331,6 +376,7 @@ fn dead_kind(
                 .checked_add(1)
                 .ok_or_else(|| budget.overflow_error())?;
             reserve_vec(budget, &mut unreachable, &mut capacity, required)?;
+            Controlled(budget).prepay_retirement(1)?;
             unreachable.push(*path);
         }
     }
@@ -340,6 +386,7 @@ fn dead_kind(
     } else {
         Mismatch::Dead
     };
+    budget.poll()?;
     retire_names(budget, unreachable)?;
     Ok(result)
 }
@@ -352,7 +399,7 @@ fn private_clause(
     declared: &EffectSet,
     carriable: &[&str],
     erased: bool,
-) -> Result<Option<Diagnostic>, CompilerError> {
+) -> Result<Option<Transferred<Diagnostic>>, CompilerError> {
     let missing = difference(budget, world, actual, declared)?;
     let dead = difference(budget, world, declared, actual)?;
     budget.work(1)?;
@@ -372,16 +419,22 @@ fn private_clause(
         }
     };
     budget.work(1)?;
-    let diagnostic = if kind == Mismatch::Dead && erased {
-        None
-    } else {
-        Some(private_diagnostic(
-            budget, world, info, actual, &missing, &dead, kind,
-        )?)
-    };
-    retire_names(budget, missing)?;
-    retire_names(budget, dead)?;
-    Ok(diagnostic)
+    if kind == Mismatch::Dead && erased {
+        budget.poll()?;
+        retire_names(budget, missing)?;
+        retire_names(budget, dead)?;
+        budget.poll()?;
+        return Ok(None);
+    }
+    let diagnostic = private_diagnostic(budget, world, info, actual, &missing, &dead, kind)?;
+    diagnostic
+        .try_continue(budget, |_| {
+            budget.poll()?;
+            retire_names(budget, missing)?;
+            retire_names(budget, dead)?;
+            budget.poll()
+        })
+        .map(Some)
 }
 
 fn private_diagnostic(
@@ -392,7 +445,7 @@ fn private_diagnostic(
     missing: &[&str],
     dead: &[&str],
     kind: Mismatch,
-) -> Result<Diagnostic, CompilerError> {
+) -> Result<Transferred<Diagnostic>, CompilerError> {
     budget.work(1)?;
     let code = match kind {
         Mismatch::Canonical => "uncanonical-effects",
@@ -401,12 +454,13 @@ fn private_diagnostic(
         Mismatch::Unperformable => "unperformable-effect",
         Mismatch::Wrong => "wrong-effects",
     };
-    let mut diagnostic = diagnostics::new_with(
+    let diagnostic = prepare_diagnostic(
         budget,
         Severity::Error,
         code,
         info.uses_span.unwrap_or(info.span),
-        || {
+    )?
+    .try_create(|| {
             budget.work(1)?;
             match kind {
                 Mismatch::Canonical => {
@@ -466,43 +520,45 @@ fn private_diagnostic(
                     Ok(message)
                 }
             }
-        },
-    )?;
-    let wanted = world.effects.clause_in(budget, actual)?;
-    budget.work(1)?;
-    if kind == Mismatch::Unperformable {
-        add_fixit(
-            budget,
-            &mut diagnostic,
-            info,
-            &wanted,
-            format_args!(
-                "an effect reaches a function through a primitive, and every primitive is a builtin today: a declared effect waits on capability values (v0.3)"
-            ),
-            Applicability::MaybeIncorrect,
-        )?;
-    } else {
+        })?;
+    diagnostic.try_continue(budget, |diagnostic| {
+        let wanted = world.effects.clause_in(budget, actual)?;
         budget.work(1)?;
-        if wanted.is_empty() {
+        if kind == Mismatch::Unperformable {
             add_fixit(
                 budget,
-                &mut diagnostic,
+                diagnostic,
                 info,
                 &wanted,
-                format_args!("drop the clause: a bare signature is a proof of authority freedom"),
-                Applicability::MachineApplicable,
+                format_args!(
+                    "an effect reaches a function through a primitive, and every primitive is a builtin today: a declared effect waits on capability values (v0.3)"
+                ),
+                Applicability::MaybeIncorrect,
             )?;
         } else {
-            add_fixit(
-                budget,
-                &mut diagnostic,
-                info,
-                &wanted,
-                format_args!("write `{wanted}`: `wzi fix` does this for you"),
-                Applicability::MachineApplicable,
-            )?;
+            budget.work(1)?;
+            if wanted.is_empty() {
+                add_fixit(
+                    budget,
+                    diagnostic,
+                    info,
+                    &wanted,
+                    format_args!(
+                        "drop the clause: a bare signature is a proof of authority freedom"
+                    ),
+                    Applicability::MachineApplicable,
+                )?;
+            } else {
+                add_fixit(
+                    budget,
+                    diagnostic,
+                    info,
+                    &wanted,
+                    format_args!("write `{wanted}`: `wzi fix` does this for you"),
+                    Applicability::MachineApplicable,
+                )?;
+            }
         }
-    }
-    retire_text(budget, wanted)?;
-    Ok(diagnostic)
+        retire_text(budget, wanted)
+    })
 }

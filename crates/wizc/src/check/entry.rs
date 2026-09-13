@@ -1,10 +1,13 @@
 use super::infer::TableStorage;
+use super::output;
 use super::traits::{self, Trait};
+use super::transaction::retire::Transferred;
 use super::types::{ModuleId, Ty};
 use super::world::{FnInfo, World};
 use super::{MainAbi, MainEntry, ModuleTables};
+use crate::check::transaction::retire::{prepare_diagnostic, push_diagnostic_fixit};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::diagnostics::{new, new_with, push_fixit};
+use crate::compiler_control::diagnostics::new_edits;
 use crate::compiler_control::materialize::{Budget, format_text};
 use crate::diagnostics::{Applicability, Severity};
 use crate::span::Span;
@@ -15,7 +18,7 @@ pub(super) fn validate(
     entry: ModuleId,
     tables: &mut ModuleTables,
     storage: &TableStorage,
-) -> Result<Option<MainEntry>, CompilerError> {
+) -> Result<Transferred<Option<MainEntry>>, CompilerError> {
     budget.work(1)?;
     budget.lookup(4)?;
     let set = world
@@ -35,11 +38,11 @@ pub(super) fn validate(
             info.span,
             "`main` is the entry point, so a program has exactly one",
         )?;
-        return Ok(None);
+        return output::no_main(budget);
     }
     budget.work(1)?;
     let Some(&id) = set.first() else {
-        return Ok(None);
+        return output::no_main(budget);
     };
     budget.work(1)?;
     let info = world.fn_info(id);
@@ -69,15 +72,11 @@ pub(super) fn validate(
             "`main` takes no parameters or one by-value `Caps`, and returns `()` or \
              `Result<(), E>` where `E: Show`",
         )?;
-        return Ok(None);
+        return output::no_main(budget);
     }
     budget.work(1)?;
     budget.nodes(1)?;
-    budget.poll()?;
-    Ok(Some(MainEntry {
-        function: id,
-        abi: abi.expect("a validated main ABI"),
-    }))
+    output::main_entry(budget, id, abi.expect("a validated main ABI"))
 }
 
 fn signature_error(
@@ -87,14 +86,9 @@ fn signature_error(
     span: Span,
     message: &str,
 ) -> Result<(), CompilerError> {
-    let diagnostic = new(
-        budget,
-        Severity::Error,
-        "main-signature",
-        span,
-        format_args!("{message}"),
-    )?;
-    storage.append_diagnostic(budget, &mut tables.diagnostics, diagnostic)?;
+    let producer = prepare_diagnostic(budget, Severity::Error, "main-signature", span)?;
+    let prepared = storage.prepare_diagnostic(budget, &mut tables.diagnostics)?;
+    prepared.try_publish(producer, || format_text(budget, format_args!("{message}")))?;
     budget.poll()
 }
 
@@ -128,23 +122,23 @@ pub(super) fn invalid(
     tables: &mut ModuleTables,
     storage: &TableStorage,
 ) -> Result<(), CompilerError> {
-    let diagnostic = new_with(
+    let producer = prepare_diagnostic(
         budget,
         Severity::Error,
         "invalid-entry-module",
         Span::new(0, 0),
-        || {
-            budget.work(2)?;
-            format_text(
-                budget,
-                format_args!(
-                    "entry module index {entry} is out of range for {count} loaded module{}",
-                    if count == 1 { "" } else { "s" }
-                ),
-            )
-        },
     )?;
-    storage.append_diagnostic(budget, &mut tables.diagnostics, diagnostic)?;
+    let prepared = storage.prepare_diagnostic(budget, &mut tables.diagnostics)?;
+    prepared.try_publish(producer, || {
+        budget.work(2)?;
+        format_text(
+            budget,
+            format_args!(
+                "entry module index {entry} is out of range for {count} loaded module{}",
+                if count == 1 { "" } else { "s" }
+            ),
+        )
+    })?;
     budget.poll()
 }
 
@@ -155,22 +149,23 @@ pub(super) fn linear_constant(
     tables: &mut ModuleTables,
     storage: &TableStorage,
 ) -> Result<(), CompilerError> {
-    let mut diagnostic = new(
-        budget,
-        Severity::Error,
-        "linear-constant",
-        span,
-        format_args!("`{name}` is a module-level binding, so its value must have `Copy`"),
-    )?;
-    push_fixit(
+    let producer = prepare_diagnostic(budget, Severity::Error, "linear-constant", span)?;
+    let prepared = storage.prepare_diagnostic(budget, &mut tables.diagnostics)?;
+    let edits = new_edits(budget)?;
+    let mut diagnostic = producer.create(format_args!(
+        "`{name}` is a module-level binding, so its value must have `Copy`"
+    ))?;
+    if let Err(error) = push_diagnostic_fixit(
         budget,
         &mut diagnostic,
         &mut 0,
         format_args!("make it inside the function that consumes it"),
-        Vec::new(),
+        edits,
         Applicability::MaybeIncorrect,
-    )?;
-    storage.append_diagnostic(budget, &mut tables.diagnostics, diagnostic)?;
+    ) {
+        return diagnostic.finish_in(budget, Err(error));
+    }
+    prepared.publish(diagnostic)?;
     budget.poll()
 }
 

@@ -1,204 +1,381 @@
 use super::*;
 
-impl ChannelShapes {
-    pub(super) fn of(&self, ty: &Ty) -> ChannelFormula {
-        let mut found = ChannelFormula::default();
-        let mut pending = vec![ty];
-        while let Some(ty) = pending.pop() {
-            match ty {
-                Ty::Chan(_) | Ty::Var(_) | Ty::Error => found.always = true,
-                Ty::Param(index) => {
-                    found.params.insert(*index);
-                }
-                Ty::List(inner)
-                | Ty::Set(inner)
-                | Ty::Deque(inner)
-                | Ty::Heap(inner)
-                | Ty::Task(inner) => pending.push(inner),
-                Ty::Map(key, value) => pending.extend([key.as_ref(), value.as_ref()]),
-                Ty::Tuple(parts) => pending.extend(parts),
-                Ty::Struct(_, args) | Ty::Enum(_, args) => {
-                    let formula = match ty {
-                        Ty::Struct(id, _) => &self.structs[id.0 as usize],
-                        Ty::Enum(id, _) => &self.enums[id.0 as usize],
-                        _ => unreachable!(),
-                    };
-                    found.always |= formula.always;
-                    for index in &formula.params {
-                        match args.get(*index as usize) {
-                            Some(ty) => pending.push(ty),
-                            None => found.always = true,
-                        }
-                    }
-                }
-                Ty::Fn(..) | Ty::Never | Ty::Int | Ty::Float | Ty::Bool | Ty::Str => {}
-            }
-        }
-        found
-    }
+#[derive(Clone, Copy)]
+struct PatternStep {
+    pat: PatId,
+    value: ValueId,
 }
 
-impl Checker<'_> {
+#[derive(Clone, Copy)]
+pub(super) enum BoundType<'a> {
+    Missing,
+    Exact(&'a Ty),
+    Conflict,
+}
+
+impl<'a> Checker<'a, '_> {
     pub(super) fn place(
-        &self,
+        &mut self,
         module: ModuleId,
         mut expr: ExprId,
-    ) -> Option<(EnvPlace, Vec<Projection>)> {
-        let mut path = Vec::new();
+    ) -> Result<Option<(EnvPlace, PathId)>, CompilerError> {
+        let mut path = None;
         loop {
+            self.budget.work(1)?;
             match self.ast(module).expr(expr).kind {
                 ExprKind::Name(_) => {
+                    self.budget.lookup(4)?;
                     let root = match self.tables(module).name_res.get(&expr) {
                         Some(NameRes::Local(slot)) => EnvPlace::Local(*slot),
                         Some(NameRes::Capture(index)) => EnvPlace::Capture(*index),
-                        _ => return None,
+                        _ => return Ok(None),
                     };
-                    path.reverse();
-                    return Some((root, path));
+                    self.budget.poll()?;
+                    return Ok(Some((root, path)));
                 }
                 ExprKind::Field {
                     base,
                     optional: false,
                     ..
                 } => {
-                    path.push(Projection::Field(
-                        *self.tables(module).field_res.get(&expr)?,
-                    ));
+                    self.budget.lookup(4)?;
+                    let Some(field) = self.tables(module).field_res.get(&expr).copied() else {
+                        return Ok(None);
+                    };
+                    path =
+                        self.workspace
+                            .path_prepend(self.budget, Projection::Field(field), path)?;
                     expr = base;
                 }
                 ExprKind::Index { base, index } => {
+                    self.budget.lookup(4)?;
                     match self.tables(module).index_kind.get(&expr) {
                         Some(IndexKind::ListIndex | IndexKind::MapKey) => {
-                            path.push(Projection::Element(self.index_key(module, index)))
+                            let key = self.index_key(module, index);
+                            path = self.workspace.path_prepend(
+                                self.budget,
+                                Projection::Element(key),
+                                path,
+                            )?;
                         }
-                        Some(IndexKind::ListSlice) | None => return None,
+                        Some(IndexKind::ListSlice) | None => return Ok(None),
                     }
                     expr = base;
                 }
-                _ => return None,
+                _ => return Ok(None),
             }
         }
     }
 
     pub(super) fn bind_pattern(
-        &self,
+        &mut self,
         module: ModuleId,
         pat: PatId,
-        value: ChannelValue,
-        env: &mut Env,
+        value: ValueId,
+        env: EnvId,
         tick: u64,
-    ) {
-        let tables = self.tables(module);
-        let ast = self.ast(module);
-        let mut pending = vec![(pat, value)];
-        while let Some((pat, value)) = pending.pop() {
-            if let Some(PatRes::Binding(slot)) = tables.pat_res.get(&pat) {
-                env.locals.insert(*slot, value);
-                env.born.insert(*slot, tick);
-                continue;
+    ) -> Result<EnvId, CompilerError> {
+        let mut pending = Stack::new(self.budget)?;
+        if let Err(error) = pending.push(self.budget, PatternStep { pat, value }) {
+            return pending.finish(self.budget, Err(error));
+        }
+        let mut updates = match LocalUpdates::new(self.budget) {
+            Ok(updates) => updates,
+            Err(error) => return pending.finish(self.budget, Err(error)),
+        };
+        let result = (|| {
+            while let Some(PatternStep { pat, value }) = pending.pop(self.budget)? {
+                self.budget.work(1)?;
+                self.budget.lookup(4)?;
+                if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat) {
+                    updates.push(self.budget, *slot, value, tick)?;
+                    continue;
+                }
+                match &self.ast(module).pat(pat).kind {
+                    ast::PatKind::Tuple(parts) => {
+                        for (index, part) in parts.iter().enumerate().rev() {
+                            self.budget.work(1)?;
+                            let field =
+                                u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+                            let value = self.workspace.value_projected(
+                                self.budget,
+                                value,
+                                Projection::Field(field),
+                            )?;
+                            pending.push(self.budget, PatternStep { pat: *part, value })?;
+                        }
+                    }
+                    ast::PatKind::Or(parts) => {
+                        for part in parts.iter().rev() {
+                            self.budget.work(1)?;
+                            pending.push(self.budget, PatternStep { pat: *part, value })?;
+                        }
+                    }
+                    ast::PatKind::Wildcard(parts) => {
+                        for part in parts.iter().rev() {
+                            self.budget.work(1)?;
+                            let value = self.workspace.value_unknown(self.budget)?;
+                            pending.push(self.budget, PatternStep { pat: *part, value })?;
+                        }
+                    }
+                    ast::PatKind::Path {
+                        args: Some(args), ..
+                    } => {
+                        self.budget.lookup(4)?;
+                        match self.tables(module).pat_res.get(&pat) {
+                            Some(PatRes::Struct { fields, .. }) => {
+                                for (field, part) in fields.iter().rev() {
+                                    self.budget.work(1)?;
+                                    let projected = self.workspace.value_projected(
+                                        self.budget,
+                                        value,
+                                        Projection::Field(*field),
+                                    )?;
+                                    pending.push(
+                                        self.budget,
+                                        PatternStep {
+                                            pat: *part,
+                                            value: projected,
+                                        },
+                                    )?;
+                                }
+                            }
+                            Some(PatRes::Variant { variant, .. }) => {
+                                let variant = self.workspace.value_projected(
+                                    self.budget,
+                                    value,
+                                    Projection::Variant(*variant),
+                                )?;
+                                for (index, arg) in args.args.iter().enumerate().rev() {
+                                    self.budget.work(1)?;
+                                    let field = u32::try_from(index)
+                                        .map_err(|_| self.budget.overflow_error())?;
+                                    let projected = self.workspace.value_projected(
+                                        self.budget,
+                                        variant,
+                                        Projection::Field(field),
+                                    )?;
+                                    pending.push(
+                                        self.budget,
+                                        PatternStep {
+                                            pat: arg.pat,
+                                            value: projected,
+                                        },
+                                    )?;
+                                }
+                            }
+                            _ => {
+                                for arg in args.args.iter().rev() {
+                                    self.budget.work(1)?;
+                                    let value = self.workspace.value_unknown(self.budget)?;
+                                    pending.push(
+                                        self.budget,
+                                        PatternStep {
+                                            pat: arg.pat,
+                                            value,
+                                        },
+                                    )?;
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
             }
-            match &ast.pat(pat).kind {
-                ast::PatKind::Tuple(parts) => {
-                    pending.extend(parts.iter().enumerate().rev().map(|(index, part)| {
-                        (*part, value.projected(&Projection::Field(index as u32)))
-                    }))
-                }
-                ast::PatKind::Or(parts) => {
-                    pending.extend(parts.iter().rev().map(|part| (*part, value.clone())))
-                }
-                ast::PatKind::Wildcard(parts) => pending.extend(
-                    parts
-                        .iter()
-                        .rev()
-                        .map(|part| (*part, ChannelValue::unknown())),
-                ),
-                ast::PatKind::Path {
-                    args: Some(args), ..
-                } => match tables.pat_res.get(&pat) {
-                    Some(PatRes::Struct { fields, .. }) => {
-                        pending.extend(fields.iter().rev().map(|(field, part)| {
-                            (*part, value.projected(&Projection::Field(*field)))
-                        }))
+            self.budget.poll()?;
+            Ok(())
+        })();
+        let result = pending.finish(self.budget, result);
+        match result {
+            Ok(()) => self
+                .workspace
+                .env_bind_local_updates(self.budget, env, updates),
+            Err(error) => updates.finish(self.budget, Err(error)),
+        }
+    }
+}
+
+pub(super) fn ty_mentions_any_param(
+    budget: &dyn Budget,
+    ty: &Ty,
+    params: &[u32],
+) -> Result<bool, CompilerError> {
+    let mut pending = Stack::new(budget)?;
+    if let Err(error) = pending.push(budget, ty) {
+        return pending.finish(budget, Err(error));
+    }
+    let result = (|| {
+        while let Some(ty) = pending.pop(budget)? {
+            budget.work(1)?;
+            match ty {
+                Ty::Param(index) => {
+                    for param in params {
+                        budget.work(1)?;
+                        if param == index {
+                            return Ok(true);
+                        }
                     }
-                    Some(PatRes::Variant { variant, .. }) => {
-                        let value = value.projected(&Projection::Variant(*variant));
-                        pending.extend(args.args.iter().enumerate().rev().map(|(index, arg)| {
-                            (arg.pat, value.projected(&Projection::Field(index as u32)))
-                        }));
+                }
+                Ty::Tuple(parts) | Ty::Struct(_, parts) | Ty::Enum(_, parts) => {
+                    for part in parts.iter().rev() {
+                        budget.work(1)?;
+                        pending.push(budget, part)?;
                     }
-                    _ => pending.extend(
-                        args.args
-                            .iter()
-                            .rev()
-                            .map(|arg| (arg.pat, ChannelValue::unknown())),
-                    ),
-                },
+                }
+                Ty::List(inner)
+                | Ty::Set(inner)
+                | Ty::Deque(inner)
+                | Ty::Heap(inner)
+                | Ty::Task(inner)
+                | Ty::Chan(inner) => pending.push(budget, inner)?,
+                Ty::Map(key, value) => {
+                    pending.push(budget, value)?;
+                    pending.push(budget, key)?;
+                }
+                Ty::Fn(arguments, result) => {
+                    pending.push(budget, result)?;
+                    for argument in arguments.iter().rev() {
+                        budget.work(1)?;
+                        pending.push(budget, argument)?;
+                    }
+                }
                 _ => {}
             }
         }
-    }
+        Ok(false)
+    })();
+    pending.finish(budget, result)
 }
 
-pub(super) fn ty_mentions_any_param(ty: &Ty, params: &[u32]) -> bool {
-    let mut pending = vec![ty];
-    while let Some(ty) = pending.pop() {
-        match ty {
-            Ty::Param(index) if params.contains(index) => return true,
-            Ty::Tuple(parts) | Ty::Struct(_, parts) | Ty::Enum(_, parts) => pending.extend(parts),
-            Ty::List(inner)
-            | Ty::Set(inner)
-            | Ty::Deque(inner)
-            | Ty::Heap(inner)
-            | Ty::Task(inner)
-            | Ty::Chan(inner) => pending.push(inner),
-            Ty::Map(key, value) => pending.extend([key.as_ref(), value.as_ref()]),
-            Ty::Fn(arguments, result) => {
-                pending.extend(arguments);
-                pending.push(result);
-            }
-            _ => {}
-        }
+pub(super) fn bind_type_arg<'a>(
+    budget: &dyn Budget,
+    template: &'a Ty,
+    actual: &'a Ty,
+    parameter: u32,
+) -> Result<BoundType<'a>, CompilerError> {
+    let mut pending = Stack::new(budget)?;
+    if let Err(error) = pending.push(budget, (template, actual)) {
+        return pending.finish(budget, Err(error));
     }
-    false
-}
-
-pub(super) fn bind_type_args(template: &Ty, actual: &Ty, found: &mut [Option<Ty>]) {
-    let mut pending = vec![(template, actual)];
-    while let Some((template, actual)) = pending.pop() {
-        match (template, actual) {
-            (Ty::Param(index), actual) => {
-                let Some(slot) = found.get_mut(*index as usize) else {
-                    continue;
-                };
-                match slot {
-                    Some(previous) if previous != actual => *slot = Some(Ty::Error),
+    let mut found = None;
+    let result = (|| {
+        while let Some((template, actual)) = pending.pop(budget)? {
+            budget.work(1)?;
+            match (template, actual) {
+                (Ty::Param(index), actual) if *index == parameter => match found {
+                    None => found = Some(actual),
+                    Some(previous) if !ty_equal(budget, previous, actual)? => {
+                        return Ok(BoundType::Conflict);
+                    }
                     Some(_) => {}
-                    None => *slot = Some(actual.clone()),
+                },
+                (Ty::Tuple(left), Ty::Tuple(right)) => {
+                    for pair in left.iter().zip(right).rev() {
+                        budget.work(1)?;
+                        pending.push(budget, pair)?;
+                    }
                 }
-            }
-            (Ty::Tuple(left), Ty::Tuple(right)) | (Ty::Fn(left, _), Ty::Fn(right, _)) => {
-                if let (Ty::Fn(_, left), Ty::Fn(_, right)) = (template, actual) {
-                    pending.push((left, right));
+                (Ty::Fn(left, left_result), Ty::Fn(right, right_result)) => {
+                    pending.push(budget, (left_result, right_result))?;
+                    for pair in left.iter().zip(right).rev() {
+                        budget.work(1)?;
+                        pending.push(budget, pair)?;
+                    }
                 }
-                pending.extend(left.iter().zip(right).rev());
+                (Ty::List(left), Ty::List(right))
+                | (Ty::Set(left), Ty::Set(right))
+                | (Ty::Deque(left), Ty::Deque(right))
+                | (Ty::Heap(left), Ty::Heap(right))
+                | (Ty::Task(left), Ty::Task(right))
+                | (Ty::Chan(left), Ty::Chan(right)) => {
+                    pending.push(budget, (left, right))?;
+                }
+                (Ty::Map(left_key, left_value), Ty::Map(right_key, right_value)) => {
+                    pending.push(budget, (left_value, right_value))?;
+                    pending.push(budget, (left_key, right_key))?;
+                }
+                (Ty::Struct(left, left_args), Ty::Struct(right, right_args)) if left == right => {
+                    for pair in left_args.iter().zip(right_args).rev() {
+                        budget.work(1)?;
+                        pending.push(budget, pair)?;
+                    }
+                }
+                (Ty::Enum(left, left_args), Ty::Enum(right, right_args)) if left == right => {
+                    for pair in left_args.iter().zip(right_args).rev() {
+                        budget.work(1)?;
+                        pending.push(budget, pair)?;
+                    }
+                }
+                _ => {}
             }
-            (Ty::List(left), Ty::List(right))
-            | (Ty::Set(left), Ty::Set(right))
-            | (Ty::Deque(left), Ty::Deque(right))
-            | (Ty::Heap(left), Ty::Heap(right))
-            | (Ty::Task(left), Ty::Task(right))
-            | (Ty::Chan(left), Ty::Chan(right)) => pending.push((left, right)),
-            (Ty::Map(left_key, left_value), Ty::Map(right_key, right_value)) => {
-                pending.push((left_value, right_value));
-                pending.push((left_key, right_key));
-            }
-            (Ty::Struct(left, left_args), Ty::Struct(right, right_args)) if left == right => {
-                pending.extend(left_args.iter().zip(right_args).rev())
-            }
-            (Ty::Enum(left, left_args), Ty::Enum(right, right_args)) if left == right => {
-                pending.extend(left_args.iter().zip(right_args).rev())
-            }
-            _ => {}
         }
+        Ok(found.map_or(BoundType::Missing, BoundType::Exact))
+    })();
+    pending.finish(budget, result)
+}
+
+fn ty_equal(budget: &dyn Budget, left: &Ty, right: &Ty) -> Result<bool, CompilerError> {
+    let mut pending = Stack::new(budget)?;
+    if let Err(error) = pending.push(budget, (left, right)) {
+        return pending.finish(budget, Err(error));
     }
+    let result = (|| {
+        while let Some((left, right)) = pending.pop(budget)? {
+            budget.work(1)?;
+            match (left, right) {
+                (Ty::Int, Ty::Int)
+                | (Ty::Float, Ty::Float)
+                | (Ty::Bool, Ty::Bool)
+                | (Ty::Str, Ty::Str)
+                | (Ty::Never, Ty::Never)
+                | (Ty::Error, Ty::Error) => {}
+                (Ty::Param(left), Ty::Param(right)) | (Ty::Var(left), Ty::Var(right))
+                    if left == right => {}
+                (Ty::Tuple(left), Ty::Tuple(right)) if left.len() == right.len() => {
+                    for pair in left.iter().zip(right).rev() {
+                        budget.work(1)?;
+                        pending.push(budget, pair)?;
+                    }
+                }
+                (Ty::Fn(left, left_result), Ty::Fn(right, right_result))
+                    if left.len() == right.len() =>
+                {
+                    pending.push(budget, (left_result, right_result))?;
+                    for pair in left.iter().zip(right).rev() {
+                        budget.work(1)?;
+                        pending.push(budget, pair)?;
+                    }
+                }
+                (Ty::List(left), Ty::List(right))
+                | (Ty::Set(left), Ty::Set(right))
+                | (Ty::Deque(left), Ty::Deque(right))
+                | (Ty::Heap(left), Ty::Heap(right))
+                | (Ty::Task(left), Ty::Task(right))
+                | (Ty::Chan(left), Ty::Chan(right)) => pending.push(budget, (left, right))?,
+                (Ty::Map(left_key, left_value), Ty::Map(right_key, right_value)) => {
+                    pending.push(budget, (left_value, right_value))?;
+                    pending.push(budget, (left_key, right_key))?;
+                }
+                (Ty::Struct(left, left_args), Ty::Struct(right, right_args))
+                    if left == right && left_args.len() == right_args.len() =>
+                {
+                    for pair in left_args.iter().zip(right_args).rev() {
+                        budget.work(1)?;
+                        pending.push(budget, pair)?;
+                    }
+                }
+                (Ty::Enum(left, left_args), Ty::Enum(right, right_args))
+                    if left == right && left_args.len() == right_args.len() =>
+                {
+                    for pair in left_args.iter().zip(right_args).rev() {
+                        budget.work(1)?;
+                        pending.push(budget, pair)?;
+                    }
+                }
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    })();
+    pending.finish(budget, result)
 }

@@ -1,0 +1,431 @@
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use serde_json::{Value, json};
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "wzi-compiler-limits-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("main.wzi"), "fn main() {}\n").unwrap();
+        Self(path)
+    }
+
+    fn run(&self, args: &[&str], input: &[u8]) -> Output {
+        let script = self.0.join("input");
+        std::fs::write(&script, input).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_wzi"))
+            .current_dir(&self.0)
+            .args(args)
+            .stdin(Stdio::from(std::fs::File::open(script).unwrap()))
+            .output()
+            .unwrap()
+    }
+
+    fn source(&self) -> String {
+        std::fs::read_to_string(self.0.join("main.wzi")).unwrap()
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn text(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn lines(messages: &[Value]) -> Vec<u8> {
+    messages
+        .iter()
+        .map(|message| format!("{message}\n"))
+        .collect::<String>()
+        .into_bytes()
+}
+
+fn frames(messages: &[Value]) -> Vec<u8> {
+    let mut output = Vec::new();
+    for message in messages {
+        let body = serde_json::to_vec(message).unwrap();
+        write!(output, "Content-Length: {}\r\n\r\n", body.len()).unwrap();
+        output.extend(body);
+    }
+    output
+}
+
+fn replies(output: &Output) -> Vec<Value> {
+    assert!(output.status.success(), "{}", text(output));
+    assert!(output.stderr.is_empty(), "{}", text(output));
+    String::from_utf8(output.stdout.clone())
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn cli_profiles_reject_unknown_duplicate_and_unsupported_fields_before_loading() {
+    let project = Project::new();
+    for profile in [
+        r#"{"work":-1}"#,
+        r#"{"work":1,"work":2}"#,
+        r#"{"typo":1}"#,
+        r#"{"work":4294967297}"#,
+    ] {
+        let output = project.run(&["check", "absent.wzi", "--compiler-limits", profile], &[]);
+        assert_eq!(output.status.code(), Some(2), "{}", text(&output));
+        assert!(output.stdout.is_empty(), "{}", text(&output));
+        assert!(text(&output).contains("invalid value"), "{}", text(&output));
+    }
+}
+
+#[test]
+fn checking_consumes_declared_limits_and_keeps_its_output_format() {
+    let project = Project::new();
+    for format in ["human", "json", "sarif"] {
+        let default = project.run(&["check", "main.wzi", "--format", format], &[]);
+        let explicit = project.run(
+            &[
+                "check",
+                "main.wzi",
+                "--format",
+                format,
+                "--compiler-limits",
+                "{}",
+            ],
+            &[],
+        );
+        assert!(default.status.success(), "{}", text(&default));
+        assert_eq!(default.stdout, explicit.stdout);
+        assert_eq!(default.stderr, explicit.stderr);
+        for field in [
+            "source_bytes",
+            "operation_source_bytes",
+            "modules",
+            "program_targets",
+            "work",
+            "storage",
+            "answer_bytes",
+        ] {
+            let profile = json!({ field: 0 }).to_string();
+            let stopped = project.run(
+                &[
+                    "check",
+                    "main.wzi",
+                    "--format",
+                    format,
+                    "--compiler-limits",
+                    &profile,
+                ],
+                &[],
+            );
+            assert!(
+                !stopped.status.success(),
+                "accepted {profile}: {}",
+                text(&stopped)
+            );
+            assert!(
+                text(&stopped).contains("compiler operation exceeded its declared resource limits"),
+                "{}",
+                text(&stopped)
+            );
+            if format != "human" {
+                serde_json::from_slice::<Value>(&stopped.stdout).expect("machine-readable refusal");
+            }
+        }
+    }
+    std::fs::write(project.0.join("main.wzi"), "fn main() { missing() }\n").unwrap();
+    let stopped = project.run(
+        &[
+            "check",
+            "main.wzi",
+            "--json",
+            "--compiler-limits",
+            r#"{"diagnostics":0}"#,
+        ],
+        &[],
+    );
+    assert!(
+        text(&stopped).contains("compiler-budget-exceeded"),
+        "{}",
+        text(&stopped)
+    );
+    std::fs::write(
+        project.0.join("main.wzi"),
+        "import helper as helper\nfn main() { let _ = helper.value() }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.0.join("helper.wzi"),
+        "pub fn value() -> Int { 1 }\n",
+    )
+    .unwrap();
+    let accepted = project.run(&["check", "main.wzi"], &[]);
+    assert!(accepted.status.success(), "{}", text(&accepted));
+    let stopped = project.run(
+        &[
+            "check",
+            "main.wzi",
+            "--json",
+            "--compiler-limits",
+            r#"{"import_edges":0}"#,
+        ],
+        &[],
+    );
+    assert!(
+        text(&stopped).contains("compiler-budget-exceeded"),
+        "{}",
+        text(&stopped)
+    );
+}
+
+#[test]
+fn formatting_refuses_source_size_before_reading_invalid_bytes_beyond_the_limit() {
+    let project = Project::new();
+    let source = [b'/', b'/', b' ', 0xff];
+    std::fs::write(project.0.join("main.wzi"), source).unwrap();
+    let refused = project.run(
+        &[
+            "fmt",
+            "main.wzi",
+            "--json",
+            "--compiler-limits",
+            r#"{"source_bytes":1}"#,
+        ],
+        &[],
+    );
+    let answer: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(
+        answer["error"]["code"],
+        "compiler-budget-exceeded",
+        "{}",
+        text(&refused)
+    );
+    assert_eq!(std::fs::read(project.0.join("main.wzi")).unwrap(), source);
+    let invalid = project.run(&["fmt", "main.wzi", "--json"], &[]);
+    let answer: Value = serde_json::from_slice(&invalid.stdout).unwrap();
+    assert_eq!(
+        answer["problems"][0]["code"],
+        "cannot-read",
+        "{}",
+        text(&invalid)
+    );
+    std::fs::write(project.0.join("main.wzi"), "fn main(){ }\n").unwrap();
+    let accepted = project.run(
+        &[
+            "fmt",
+            "main.wzi",
+            "--compiler-limits",
+            r#"{"source_bytes":13}"#,
+        ],
+        &[],
+    );
+    assert!(accepted.status.success(), "{}", text(&accepted));
+    assert_eq!(project.source(), "fn main() {}\n");
+}
+
+#[test]
+fn formatting_keeps_load_errors_local_to_each_file() {
+    let project = Project::new();
+    let invalid = project.0.join("a.wzi");
+    let valid = project.0.join("b.wzi");
+    std::fs::write(&invalid, [0xff]).unwrap();
+    std::fs::write(&valid, "fn value(){ }\n").unwrap();
+
+    let output = project.run(&["fmt", "a.wzi", "b.wzi", "--check", "--json"], &[]);
+    assert!(!output.status.success(), "{}", text(&output));
+    assert!(output.stderr.is_empty(), "{}", text(&output));
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(answer["checked"], 2, "{}", text(&output));
+    assert_eq!(answer["changed"], json!(["b.wzi"]));
+    assert_eq!(answer["problems"][0]["file"], "a.wzi");
+    assert_eq!(answer["problems"][0]["code"], "cannot-read");
+    assert_eq!(std::fs::read(&invalid).unwrap(), [0xff]);
+    assert_eq!(std::fs::read_to_string(&valid).unwrap(), "fn value(){ }\n");
+}
+
+#[test]
+fn an_output_refusal_cannot_publish_a_format_or_fix() {
+    let project = Project::new();
+    for command in ["fmt", "fix"] {
+        for json in [false, true] {
+            let before = if command == "fmt" {
+                "fn main(){ }\n"
+            } else {
+                "fn main() { print(\"hello\") }\n"
+            };
+            std::fs::write(project.0.join("main.wzi"), before).unwrap();
+            let mut args = vec![
+                command,
+                "main.wzi",
+                "--compiler-limits",
+                r#"{"answer_bytes":0}"#,
+            ];
+            if json {
+                args.push("--json");
+            }
+            let refused = project.run(&args, &[]);
+            assert!(!refused.status.success(), "{}", text(&refused));
+            assert!(
+                text(&refused).contains("compiler operation exceeded its declared resource limits"),
+                "{}",
+                text(&refused)
+            );
+            assert_eq!(project.source(), before);
+            assert!(std::fs::read_dir(&project.0).unwrap().all(|entry| {
+                !entry
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".wzi-")
+            }));
+            args[3] = "{}";
+            let accepted = project.run(&args, &[]);
+            assert!(accepted.status.success(), "{}", text(&accepted));
+            assert_ne!(project.source(), before);
+        }
+    }
+}
+
+#[test]
+fn service_profiles_apply_to_each_request_and_keep_the_session_alive() {
+    let project = Project::new();
+    let script = lines(&[
+        json!({"id":1,"method":"open","params":{"file":"main.wzi"}}),
+        json!({"id":2,"method":"open","params":{"file":"main.wzi"}}),
+        json!({"id":3,"method":"shutdown"}),
+    ]);
+    for profile in ["{}", r#"{"work":0}"#] {
+        let output = project.run(&["serve", "--compiler-limits", profile], &script);
+        let values = replies(&output);
+        for value in &values[1..3] {
+            assert_eq!(value["ok"], profile == "{}", "{value}");
+            if profile != "{}" {
+                assert_eq!(value["error"]["code"], "compiler-budget-exceeded");
+            }
+        }
+        assert_eq!(values[3]["ok"], true);
+    }
+}
+
+#[test]
+fn a_service_edit_refusal_preserves_the_published_program() {
+    let project = Project::new();
+    let file = project
+        .0
+        .join("main.wzi")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let script = lines(&[
+        json!({"id":1,"method":"open","params":{"file":file}}),
+        json!({"id":2,"method":"edit","params":{"file":file,"source":"fn main() { missing() }\n"}}),
+        json!({"id":3,"method":"diagnostics","params":{}}),
+        json!({"id":4,"method":"edit","params":{"file":file,"source":"fn main() { }\n"}}),
+        json!({"id":5,"method":"diagnostics","params":{}}),
+    ]);
+    let output = project.run(
+        &["serve", "--compiler-limits", r#"{"diagnostics":0}"#],
+        &script,
+    );
+    let values = replies(&output);
+    assert_eq!(values[1]["ok"], true, "{}", text(&output));
+    assert_eq!(
+        values[2]["error"]["code"],
+        "compiler-budget-exceeded",
+        "{}",
+        text(&output)
+    );
+    assert_eq!(values[3]["result"], json!([]), "{}", text(&output));
+    assert_eq!(values[4]["ok"], true, "{}", text(&output));
+    assert_eq!(values[5]["result"], json!([]), "{}", text(&output));
+    assert_eq!(project.source(), "fn main() {}\n");
+}
+
+#[test]
+fn both_mcp_eras_consume_the_selected_profile() {
+    let project = Project::new();
+    for modern in [false, true] {
+        let meta = json!({
+            "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities":{},
+        });
+        let mut script = if modern {
+            vec![]
+        } else {
+            vec![
+                json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"limits","version":"1"}}}),
+                json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+            ]
+        };
+        for id in [2, 3] {
+            let mut params = json!({"name":"open","arguments":{"file":"main.wzi"}});
+            if modern {
+                params["_meta"] = meta.clone();
+            }
+            script.push(json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":params}));
+        }
+        for profile in ["{}", r#"{"work":0}"#] {
+            let output = project.run(&["mcp", "--compiler-limits", profile], &lines(&script));
+            let values = replies(&output);
+            for value in values
+                .iter()
+                .filter(|value| value["id"] == 2 || value["id"] == 3)
+            {
+                assert_eq!(value["result"]["isError"], profile != "{}", "{value}");
+                if profile != "{}" {
+                    assert!(
+                        value.to_string().contains("compiler-budget-exceeded"),
+                        "{value}"
+                    );
+                }
+            }
+            assert_eq!(
+                values
+                    .iter()
+                    .filter(|value| value["id"] == 2 || value["id"] == 3)
+                    .count(),
+                2
+            );
+        }
+    }
+}
+
+#[test]
+fn lsp_initialization_consumes_the_selected_profile() {
+    let project = Project::new();
+    let script = frames(&[
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}),
+        json!({"jsonrpc":"2.0","method":"exit"}),
+    ]);
+    let accepted = project.run(&["lsp", "--compiler-limits", "{}"], &script);
+    assert!(
+        text(&accepted).contains("serverInfo"),
+        "{}",
+        text(&accepted)
+    );
+    let refused = project.run(
+        &["lsp", "--compiler-limits", r#"{"answer_bytes":0}"#],
+        &script,
+    );
+    assert!(
+        text(&refused).contains("compiler-budget-exceeded"),
+        "{}",
+        text(&refused)
+    );
+    assert!(!text(&refused).contains("serverInfo"), "{}", text(&refused));
+}

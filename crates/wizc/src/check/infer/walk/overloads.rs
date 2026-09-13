@@ -34,7 +34,7 @@ impl<'a> Walk<'a> {
                     Ok(found) => found.map(|found| args.iter().position(|arg| std::ptr::eq(arg, found)).expect("the selected argument")),
                     Err(()) => {
                         checker.error("ambiguous-call", span, format_args!("`{name}` is several functions, and these labels name more than one of them first"))?;
-                        walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?; walk.ignored_arguments(args)?; return Ok(());
+                        walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; return Ok(());
                     }
                 },
             };
@@ -51,7 +51,7 @@ impl<'a> Walk<'a> {
                 if is_ref { walk.place(expr, true)?; } else { walk.argument(expr, None, false)?; }
             } else {
                 checker.error("ambiguous-name", span, format_args!("`{}` is several functions, and which one this is depends on its first argument", state.name))?;
-                walk.commit(checker, scope)?; walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                walk.commit(checker, scope)?; walk.result(materialize::error_type(walk.budget)?)?;
             }
 
 Ok(())
@@ -69,6 +69,20 @@ Ok(())
             }
             let unresolved = !checker.is_resolved(&first_ty)?;
             let known = checker.known(&first_ty)?;
+            checker.budget.work(2)?;
+            checker.budget.nodes(2)?;
+            let probe = CandidateInput {
+                call: state.call.copy_in(checker.budget)?,
+                receiver: ProbeReceiver::Direct(
+                    state
+                        .receiver
+                        .as_ref()
+                        .map(|(expr, ty)| Ok::<_, CompilerError>((*expr, checker.copy_ty(ty)?)))
+                        .transpose()?,
+                ),
+            };
+            let name =
+                crate::compiler_control::materialize::copy_text(checker.budget, &state.name)?;
             let found = if state.receiver.is_some() {
                 checker.world.ufcs_candidates_in(
                     checker.module_id,
@@ -87,29 +101,21 @@ Ok(())
                 )?
             }
             .for_checking();
-            checker.budget.work(2)?;
-            checker.budget.nodes(2)?;
-            let probe = CandidateInput {
-                call: state.call.copy_in(checker.budget)?,
-                receiver: ProbeReceiver::Direct(
-                    state
-                        .receiver
-                        .as_ref()
-                        .map(|(expr, ty)| Ok::<_, CompilerError>((*expr, checker.copy_ty(ty)?)))
-                        .transpose()?,
-                ),
-            };
-            walk.direct_fallback(
-                probe,
-                crate::compiler_control::materialize::copy_text(checker.budget, &state.name)?,
-                known,
-                found,
-                move |checker, walk, found| {
-                    walk.overload_selected(checker, state, first_ty, unresolved, found)?;
+            let budget = checker.budget;
+            found.use_in(budget, |found| {
+                walk.direct_fallback(
+                    checker,
+                    probe,
+                    name,
+                    known,
+                    found,
+                    move |checker, walk, selected| {
+                        walk.overload_selected(checker, state, first_ty, unresolved, selected)?;
 
-                    Ok(())
-                },
-            )?;
+                        Ok(())
+                    },
+                )
+            })?;
 
             Ok(())
         })?;
@@ -139,7 +145,7 @@ Ok(())
         }
         self.next(move |checker, walk| {
             walk.commit(checker, state.scope)?;
-            walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+            walk.result(materialize::error_type(walk.budget)?)?;
 
             Ok(())
         })?;
@@ -154,107 +160,110 @@ Ok(())
         state: Overload,
         first_ty: Ty,
         unresolved: bool,
-        found: UfcsCandidates,
+        selected: UfcsSelection,
     ) -> CheckResult<()> {
         let expr = state.call.expr;
         let span = state.call.span;
-        if let [id] = found.functions.as_slice() {
-            self.rollback(checker, state.scope)?;
-            self.function_call(
-                expr,
-                CallTarget::Fn(*id),
-                materialize::copy_args(checker.budget, &state.call.args)?,
-                state
-                    .receiver
-                    .map(|(expr, ty)| CallReceiver::Known(expr, ty)),
-                span,
-            )?;
-            return Ok(());
-        }
-        if found.functions.len() > 1 {
-            let shown = checker.show(&first_ty)?;
-            if unresolved {
-                checker.error(
-                    "cannot-infer",
+        (|| {
+            if let UfcsSelection::Function(id) = selected {
+                self.rollback(checker, state.scope)?;
+                self.function_call(
+                    expr,
+                    CallTarget::Fn(id),
+                    materialize::copy_args(checker.budget, &state.call.args)?,
+                    state
+                        .receiver
+                        .map(|(expr, ty)| CallReceiver::Known(expr, ty)),
                     span,
-                    format_args!(
-                        "the type here isn't known yet, so `{}` can't be resolved: annotate it",
-                        state.name
-                    ),
                 )?;
-            } else {
-                checker.error(
-                    "ambiguous-call",
-                    span,
-                    format_args!(
-                        "`{}` is several functions here, and more than one takes {} first",
-                        state.name, shown
-                    ),
-                )?;
+                return Ok(());
             }
-            checker.budget.work(1)?;
-            drop(shown);
-            self.commit(checker, state.scope)?;
-            self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
-            return Ok(());
-        }
-        match found.builtins.as_slice() {
-            [] => {
+            if selected == UfcsSelection::MultipleFunctions {
                 let shown = checker.show(&first_ty)?;
-                checker.error(
-                    "no-overload",
-                    span,
-                    format_args!("`{}` does not accept {shown}", state.name),
-                )?;
-                checker.budget.work(1)?;
-                drop(shown);
-                self.overload_error_arguments(state)?;
-            }
-            [id] => {
-                let id = *id;
-                let scope = state.scope;
-                self.next(move |checker, walk| {
-                    walk.commit(checker, scope)?;
-                    Ok(())
+                shown.retire_in(checker.budget, |shown| {
+                    if unresolved {
+                        checker.error(
+                            "cannot-infer",
+                            span,
+                            format_args!(
+                                "the type here isn't known yet, so `{}` can't be resolved: annotate it",
+                                state.name
+                            ),
+                        )
+                    } else {
+                        checker.error(
+                            "ambiguous-call",
+                            span,
+                            format_args!(
+                                "`{}` is several functions here, and more than one takes {} first",
+                                state.name, shown
+                            ),
+                        )
+                    }
                 })?;
-                if let Some((expr, ty)) = state.receiver {
-                    self.function_call(
-                        state.call.expr,
-                        CallTarget::Builtin(id),
-                        materialize::copy_args(checker.budget, &state.call.args)?,
-                        Some(CallReceiver::Known(expr, ty)),
-                        span,
-                    )?;
-                } else {
-                    self.builtin_after_first(checker, state.call, state.name, id, first_ty)?;
-                }
-            }
-            _ => {
-                if unresolved {
-                    checker.error(
-                        "cannot-infer",
-                        span,
-                        format_args!(
-                            "the type here isn't known yet, so `{}` can't be resolved: annotate it",
-                            state.name
-                        ),
-                    )?;
-                } else {
-                    checker.error(
-                        "ambiguous-call",
-                        span,
-                        format_args!(
-                            "`{}` is ambiguous here: qualify or annotate the argument",
-                            state.name
-                        ),
-                    )?;
-                }
                 self.commit(checker, state.scope)?;
-                self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+                self.result(materialize::error_type(self.budget)?)?;
+                return Ok(());
             }
-        }
-
-        Ok(())
+            match selected {
+                UfcsSelection::None => {
+                    let shown = checker.show(&first_ty)?;
+                    shown.retire_in(checker.budget, |shown| {
+                        checker.error(
+                            "no-overload",
+                            span,
+                            format_args!("`{}` does not accept {shown}", state.name),
+                        )
+                    })?;
+                    self.overload_error_arguments(state)?;
+                }
+                UfcsSelection::Builtin(id) => {
+                    let scope = state.scope;
+                    self.next(move |checker, walk| {
+                        walk.commit(checker, scope)?;
+                        Ok(())
+                    })?;
+                    if let Some((expr, ty)) = state.receiver {
+                        self.function_call(
+                            state.call.expr,
+                            CallTarget::Builtin(id),
+                            materialize::copy_args(checker.budget, &state.call.args)?,
+                            Some(CallReceiver::Known(expr, ty)),
+                            span,
+                        )?;
+                    } else {
+                        self.builtin_after_first(checker, state.call, state.name, id, first_ty)?;
+                    }
+                }
+                UfcsSelection::MultipleBuiltins => {
+                    if unresolved {
+                        checker.error(
+                            "cannot-infer",
+                            span,
+                            format_args!(
+                                "the type here isn't known yet, so `{}` can't be resolved: annotate it",
+                                state.name
+                            ),
+                        )?;
+                    } else {
+                        checker.error(
+                            "ambiguous-call",
+                            span,
+                            format_args!(
+                                "`{}` is ambiguous here: qualify or annotate the argument",
+                                state.name
+                            ),
+                        )?;
+                    }
+                    self.commit(checker, state.scope)?;
+                    self.result(materialize::error_type(self.budget)?)?;
+                }
+                UfcsSelection::Function(_) | UfcsSelection::MultipleFunctions => {
+                    unreachable!("function candidates return before builtin selection")
+                }
+            }
+            Ok(())
+        })()
     }
 
     fn builtin_after_first(
@@ -372,7 +381,7 @@ Ok(())
             };
             let Some(first) = first else {
                 checker.error("ambiguous-call", span, format_args!("`{name}` is several functions here, and they are told apart by their first argument"))?;
-                walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?; walk.ignored_arguments(args)?; return Ok(());
+                walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; return Ok(());
             };
             let value = args[first].value;
             let is_ref = args[first].is_ref;
@@ -399,7 +408,7 @@ Ok(())
                 first,
             } = state;
             if matches!(checker.shallow(&first_ty)?, Ty::Error) {
-                walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                walk.result(materialize::error_type(walk.budget)?)?;
                 walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
             }
@@ -411,7 +420,7 @@ Ok(())
                         "the type here isn't known yet, so `{name}` can't be resolved: annotate it"
                     ),
                 )?;
-                walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                walk.result(materialize::error_type(walk.budget)?)?;
                 walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
             }
@@ -453,7 +462,7 @@ Ok(())
                     label_fits.push(id);
                 }
             }
-            let fits = checker
+            let found = checker
                 .world
                 .function_candidates_in(
                     checker.module_id,
@@ -462,31 +471,38 @@ Ok(())
                     &checker.param_bounds,
                     checker.budget,
                 )?
-                .for_checking()
-                .functions;
-            match fits.as_slice() {
-                [id] => walk.function_call(expr, CallTarget::Fn(*id), args, None, span)?,
-                [] => {
-                    let shown = checker.show(&first_ty)?;
-                    checker.error(
-                        "no-overload",
-                        span,
-                        format_args!("no `{name}` in that module takes {shown} first"),
-                    )?;
-                    checker.budget.work(1)?;
-                    drop(shown);
-                    walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
-                    walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
+                .for_checking();
+            let result = (|| {
+                match found.functions() {
+                    [id] => walk.function_call(expr, CallTarget::Fn(*id), args, None, span)?,
+                    [] => {
+                        let shown = checker.show(&first_ty)?;
+                        shown.retire_in(checker.budget, |shown| {
+                            checker.error(
+                                "no-overload",
+                                span,
+                                format_args!("no `{name}` in that module takes {shown} first"),
+                            )
+                        })?;
+                        walk.result(materialize::error_type(walk.budget)?)?;
+                        walk.ignored_arguments(materialize::without_arg(
+                            checker.budget,
+                            args,
+                            first,
+                        )?)?;
+                    }
+                    _ => {
+                        checker.error(
+                            "ambiguous-call",
+                            span,
+                            format_args!("`{name}` matches more than one function in that module"),
+                        )?;
+                        walk.result(materialize::error_type(walk.budget)?)?;
+                    }
                 }
-                _ => {
-                    checker.error(
-                        "ambiguous-call",
-                        span,
-                        format_args!("`{name}` matches more than one function in that module"),
-                    )?;
-                    walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
-                }
-            }
+                Ok(())
+            })();
+            found.finish_in(checker.budget, result)?;
 
             Ok(())
         })?;

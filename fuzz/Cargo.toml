@@ -1,0 +1,63 @@
+[package]
+name = "wizards-ink-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+wizc = { path = "../crates/wizc" }
+wizrt = { path = "../crates/wizrt" }
+
+[workspace]
+members = ["."]
+resolver = "3"
+
+[[bin]]
+name = "lexer"
+path = "fuzz_targets/lexer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "parser"
+path = "fuzz_targets/parser.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "formatter_idempotence"
+path = "fuzz_targets/formatter_idempotence.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "checker_rollback"
+path = "fuzz_targets/checker_rollback.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bytecode_validator"
+path = "fuzz_targets/bytecode_validator.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "backend_differential"
+path = "fuzz_targets/backend_differential.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "compiler_budgets"
+path = "fuzz_targets/compiler_budgets.rs"
+test = false
+doc = false
+bench = false

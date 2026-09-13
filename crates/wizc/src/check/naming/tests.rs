@@ -1,6 +1,31 @@
 use super::*;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+fn finish_batch(
+    batch: TransferredVec<Diagnostic>,
+) -> (
+    crate::check::transaction::retire::Transferred<Vec<Diagnostic>>,
+    u64,
+) {
+    let capacity = batch.logical_capacity();
+    (batch.finish(), capacity)
+}
+
+fn assert_error(
+    result: Result<TransferredVec<Diagnostic>, CompilerError>,
+    expected: CompilerError,
+) {
+    match result {
+        Err(error) => assert_eq!(error, expected),
+        Ok(batch) => {
+            drop(batch);
+            panic!("expected {expected:?}")
+        }
+    }
+}
 
 fn name(text: &str, start: u32) -> ast::Name {
     ast::Name {
@@ -56,11 +81,11 @@ fn canonical_item_and_pattern_scans_have_exact_work_boundaries() {
     let mut variant_module = ast::Module::default();
     variant_module.pats.push(path("A", 0));
     for (module, work) in [
-        (ast::Module::default(), 1),
-        (constant_module, 5),
-        (struct_module, 13),
-        (binder_module, 7),
-        (variant_module, 3),
+        (ast::Module::default(), 2),
+        (constant_module, 6),
+        (struct_module, 14),
+        (binder_module, 8),
+        (variant_module, 4),
     ] {
         for limit in [work - 1, work, work + 1] {
             let budget = CompilerControl::new(
@@ -77,7 +102,9 @@ fn canonical_item_and_pattern_scans_have_exact_work_boundaries() {
             if limit < work {
                 assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
             } else {
-                assert_eq!(result.unwrap(), (Vec::new(), 0));
+                let (diagnostics, capacity) = finish_batch(result.unwrap());
+                assert!(diagnostics.as_ref().is_empty());
+                assert_eq!(capacity, 0);
                 assert_eq!(
                     budget.usage(),
                     CompilerUsage {
@@ -85,6 +112,7 @@ fn canonical_item_and_pattern_scans_have_exact_work_boundaries() {
                         ..CompilerUsage::default()
                     }
                 );
+                let _ = diagnostics.finish_in(&budget, Ok(()));
             }
         }
     }
@@ -103,27 +131,30 @@ fn diagnostic_quota_refusal_does_not_publish_a_partial_name_result() {
         );
         let mut names = Names {
             budget: &budget,
-            diagnostics: Vec::new(),
-            capacity: 0,
+            diagnostics: TransferredVec::new(&budget).unwrap(),
         };
         let result = names.check(&name("A", 0), NameClass::Snake, "function");
         if diagnostics == 0 {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
-            assert!(names.diagnostics.is_empty());
-            assert_eq!(names.capacity, 0);
+            let (diagnostics, capacity) = finish_batch(names.diagnostics);
+            assert!(diagnostics.as_ref().is_empty());
+            assert_eq!(capacity, 0);
             assert_eq!(budget.usage().diagnostics, 0);
+            let _ = diagnostics.finish_in(&budget, Ok(()));
         } else {
             result.unwrap();
+            let (actual, capacity) = finish_batch(names.diagnostics);
             assert_eq!(
-                names.diagnostics,
+                actual.as_ref().as_slice(),
                 [Diagnostic::error(
                     "noncanonical-name",
                     Span::new(0, 1),
                     "`A` is not a canonical function name; use `a` (snake_case)",
                 )]
             );
-            assert_eq!(names.capacity, 4);
+            assert_eq!(capacity, 4);
             assert_eq!(budget.usage().diagnostics, 1);
+            let _ = actual.finish_in(&budget, Ok(()));
         }
     }
 }
@@ -131,10 +162,10 @@ fn diagnostic_quota_refusal_does_not_publish_a_partial_name_result() {
 #[test]
 fn canonicalized_diagnostics_own_text_slots_and_suggestion_disposal() {
     for (work, storage, succeeds) in [
-        (147, 192, true),
-        (148, 193, true),
-        (146, 192, false),
-        (147, 191, false),
+        (153, 256, true),
+        (154, 257, true),
+        (152, 256, false),
+        (153, 255, false),
     ] {
         let budget = CompilerControl::new(
             CompilerLimits {
@@ -148,8 +179,7 @@ fn canonicalized_diagnostics_own_text_slots_and_suggestion_disposal() {
         );
         let mut names = Names {
             budget: &budget,
-            diagnostics: Vec::new(),
-            capacity: 0,
+            diagnostics: TransferredVec::new(&budget).unwrap(),
         };
         let result = names.check(&name("A", 0), NameClass::Snake, "function");
         if succeeds {
@@ -157,18 +187,22 @@ fn canonicalized_diagnostics_own_text_slots_and_suggestion_disposal() {
             assert_eq!(
                 budget.usage(),
                 CompilerUsage {
-                    work: 147,
-                    storage: 192,
+                    work: 153,
+                    storage: 256,
                     diagnostics: 1,
                     ..CompilerUsage::default()
                 }
             );
-            assert_eq!(names.diagnostics.len(), 1);
-            assert_eq!(names.capacity, 4);
+            let (diagnostics, capacity) = finish_batch(names.diagnostics);
+            assert_eq!(diagnostics.as_ref().len(), 1);
+            assert_eq!(capacity, 4);
+            let _ = diagnostics.finish_in(&budget, Ok(()));
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
-            assert!(names.diagnostics.is_empty());
-            assert_eq!(names.capacity, 0);
+            let (diagnostics, capacity) = finish_batch(names.diagnostics);
+            assert!(diagnostics.as_ref().is_empty());
+            assert_eq!(capacity, 0);
+            let _ = diagnostics.finish_in(&budget, Ok(()));
         }
     }
 }
@@ -239,7 +273,7 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
         path("\u{00c9}clair", 16),
     ]);
     let budget = CompilerControl::new(CompilerProfile::default());
-    let (diagnostics, capacity) = check_module(&budget, &module).unwrap();
+    let (diagnostics, capacity) = finish_batch(check_module(&budget, &module).unwrap());
     let expected = [
         (
             0,
@@ -294,8 +328,8 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
             "`\u{00c9}clair` is not a canonical binding name (snake_case with at most one leading underscore)",
         ),
     ];
-    assert_eq!(diagnostics.len(), expected.len());
-    for (diagnostic, (start, message)) in diagnostics.iter().zip(expected) {
+    assert_eq!(diagnostics.as_ref().len(), expected.len());
+    for (diagnostic, (start, message)) in diagnostics.as_ref().iter().zip(expected) {
         assert_eq!(
             *diagnostic,
             Diagnostic::error("noncanonical-name", Span::new(start, start + 1), message)
@@ -303,6 +337,7 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
     }
     assert_eq!(budget.usage().diagnostics, 13);
     assert_eq!(capacity, 16);
+    diagnostics.finish_in(&budget, Ok(())).unwrap();
 }
 
 struct CancelOnDiagnostic(CompilerControl);
@@ -330,23 +365,227 @@ impl Budget for CancelOnDiagnostic {
 fn cancellation_is_typed_at_entry_and_during_diagnostic_preparation() {
     let budget = CompilerControl::new(CompilerProfile::default());
     assert!(budget.cancel_handle().cancel());
-    assert_eq!(
+    assert_error(
         check_module(&budget, &ast::Module::default()),
-        Err(CompilerError::Cancelled)
+        CompilerError::Cancelled,
     );
     assert_eq!(budget.usage(), CompilerUsage::default());
 
     let budget = CancelOnDiagnostic(CompilerControl::new(CompilerProfile::default()));
     let mut names = Names {
         budget: &budget,
-        diagnostics: Vec::new(),
-        capacity: 0,
+        diagnostics: TransferredVec::new(&budget).unwrap(),
     };
     assert_eq!(
         names.check(&name("A", 0), NameClass::Snake, "function"),
         Err(CompilerError::Cancelled)
     );
-    assert!(names.diagnostics.is_empty());
-    assert_eq!(names.capacity, 0);
+    let (diagnostics, capacity) = finish_batch(names.diagnostics);
+    assert!(diagnostics.as_ref().is_empty());
+    assert_eq!(capacity, 0);
     assert_eq!(budget.0.usage().diagnostics, 1);
+    let _ = diagnostics.finish_in(&budget, Ok(()));
+}
+
+#[derive(Clone, Copy)]
+enum AdmissionStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: Option<(usize, AdmissionStop)>,
+    seen: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl AdmissionBudget {
+    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            seen: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn assert_no_cleanup_charge(&self, target: usize) {
+        assert_eq!(self.seen.get(), target);
+        assert_eq!(
+            self.control.usage(),
+            self.usage_at_stop.get().expect("admission stop usage")
+        );
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admitted.borrow_mut().push(work);
+        let seen = self.seen.get() + 1;
+        self.seen.set(seen);
+        let Some((target, stop)) = self.target else {
+            return Ok(());
+        };
+        if seen != target {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match stop {
+            AdmissionStop::Error => Err(CompilerError::Invalidated),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Panic => panic!("name-check admission {target}"),
+        }
+    }
+}
+
+#[test]
+fn module_name_outputs_admit_each_owner_before_every_abnormal_exit() {
+    const ADMISSIONS: [u64; 3] = [1, 1, 4];
+    let mut module = ast::Module::default();
+    module.items.push(constant("A", 0));
+    let success = AdmissionBudget::new(None);
+    let (diagnostics, capacity) = finish_batch(check_module(&success, &module).unwrap());
+    assert_eq!(diagnostics.as_ref().len(), 1);
+    assert_eq!(capacity, 4);
+    assert_eq!(success.admitted.borrow().as_slice(), ADMISSIONS);
+    diagnostics.finish_in(&success, Ok(())).unwrap();
+
+    for target in 1..=ADMISSIONS.len() {
+        for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            let result = check_module(&budget, &module);
+            match stop {
+                AdmissionStop::Error => assert_error(result, CompilerError::Invalidated),
+                AdmissionStop::Cancel => assert_error(result, CompilerError::Cancelled),
+                AdmissionStop::Panic => unreachable!(),
+            }
+            budget.assert_no_cleanup_charge(target);
+            assert_eq!(module.items.len(), 1);
+        }
+
+        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
+        let result = catch_unwind(AssertUnwindSafe(|| check_module(&budget, &module)));
+        assert!(result.is_err());
+        budget.assert_no_cleanup_charge(target);
+        assert_eq!(module.items.len(), 1);
+    }
+}
+
+struct DiagnosticAppendStop {
+    control: CompilerControl,
+    stop: AdmissionStop,
+    diagnostic_admitted: Cell<bool>,
+    stopped: Cell<bool>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl DiagnosticAppendStop {
+    fn new(stop: AdmissionStop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            stop,
+            diagnostic_admitted: Cell::new(false),
+            stopped: Cell::new(false),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn assert_no_cleanup_charge(&self) {
+        assert!(self.diagnostic_admitted.get());
+        assert!(self.stopped.get());
+        assert_eq!(
+            self.control.usage(),
+            self.usage_at_stop
+                .get()
+                .expect("diagnostic append stop usage")
+        );
+    }
+}
+
+impl Budget for DiagnosticAppendStop {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if !self.diagnostic_admitted.get()
+            || self.stopped.get()
+            || usage.work != 0
+            || usage.storage != 4 * crate::compiler_control::LOGICAL_SLOT_BYTES
+        {
+            return Ok(());
+        }
+        self.stopped.set(true);
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match self.stop {
+            AdmissionStop::Error => Err(CompilerError::Invalidated),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Panic => panic!("diagnostic append reservation"),
+        }
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        if work == 4 {
+            self.diagnostic_admitted.set(true);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn populated_diagnostic_append_stops_need_no_post_hoc_cleanup_work() {
+    let mut module = ast::Module::default();
+    module.items.push(constant("A", 0));
+    for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+        let budget = DiagnosticAppendStop::new(stop);
+        let result = check_module(&budget, &module);
+        match stop {
+            AdmissionStop::Error => assert_error(result, CompilerError::Invalidated),
+            AdmissionStop::Cancel => assert_error(result, CompilerError::Cancelled),
+            AdmissionStop::Panic => unreachable!(),
+        }
+        budget.assert_no_cleanup_charge();
+    }
+
+    let budget = DiagnosticAppendStop::new(AdmissionStop::Panic);
+    let result = catch_unwind(AssertUnwindSafe(|| check_module(&budget, &module)));
+    assert!(result.is_err());
+    budget.assert_no_cleanup_charge();
 }

@@ -42,7 +42,7 @@ fn exercise_case(label: &str, source: String) {
     let module = project::analyze_source("main", "main.wzi", source.clone()).unwrap();
     let mut session = Session::from_modules(vec![module], 0).unwrap();
     assert!(
-        session.diagnostics().is_empty(),
+        session.diagnostics().unwrap().is_empty(),
         "{label}: checked diagnostics"
     );
     let at = source
@@ -51,6 +51,7 @@ fn exercise_case(label: &str, source: String) {
         .expect("query name") as u32;
     let hover = session
         .hover("main.wzi", at)
+        .expect("hover query")
         .expect("binding or parameter hover");
     assert!(hover.ty.is_some(), "{label}: hover type");
     let expected_lists = match label {
@@ -63,9 +64,9 @@ fn exercise_case(label: &str, source: String) {
         hover.ty.as_deref().expect("type").matches("List<").count(),
         expected_lists
     );
-    assert!(session.type_at("main.wzi", at).is_some());
-    assert!(!session.symbols("main.wzi", at).is_empty());
-    assert!(session.holes().is_empty());
+    assert!(session.type_at("main.wzi", at).unwrap().is_some());
+    assert!(!session.symbols("main.wzi", at).unwrap().is_empty());
+    assert!(session.holes().unwrap().is_empty());
     assert_eq!(
         session
             .format("main.wzi")
@@ -77,7 +78,7 @@ fn exercise_case(label: &str, source: String) {
     assert!(docgen::render(&session, true).contains("main"));
     assert!(session.edit("main.wzi", formatted).unwrap());
     assert!(
-        session.diagnostics().is_empty(),
+        session.diagnostics().unwrap().is_empty(),
         "{label}: edited diagnostics"
     );
     let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();

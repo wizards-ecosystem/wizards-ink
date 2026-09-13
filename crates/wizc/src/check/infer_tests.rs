@@ -1,6 +1,8 @@
 use super::resources::TableStorage;
 use super::*;
-use crate::compiler_control::{CompilerControl, CompilerProfile};
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 pub(super) fn append_expr(ast: &mut ast::Module, kind: ExprKind) -> ExprId {
     let expr = ExprId(ast.exprs.len() as u32);
@@ -252,28 +254,27 @@ pub(super) fn mutate(checker: &mut Checker<'_>, step: usize) {
                 .error("injected", span, "speculative diagnostic")
                 .unwrap();
             resources::capacity(&checker.table_storage.holes, |capacity| {
-                checker.tables.push_in(
-                    |tables| &mut tables.holes,
-                    crate::check::Hole {
-                        expr: ExprId(0),
-                        span,
-                        ty: Ty::Int,
-                    },
-                    checker.budget,
-                    &mut checker.resources.tables,
-                    capacity,
-                )
+                let budget = checker.budget;
+                checker
+                    .tables
+                    .prepare_push_in(
+                        |tables| &mut tables.holes,
+                        budget,
+                        &mut checker.resources.tables,
+                        capacity,
+                    )?
+                    .producer()?
+                    .try_publish(|| {
+                        Ok(crate::check::Hole {
+                            expr: ExprId(0),
+                            span,
+                            ty: materialize::int_type(budget)?,
+                        })
+                    })
             })
             .unwrap();
             checker
-                .push_obligation(
-                    Ty::Bool,
-                    span,
-                    Requirement::Bound {
-                        wanted: Trait::Hash,
-                        why: "candidate".to_owned(),
-                    },
-                )
+                .push_bound_obligation(Ty::Bool, span, Trait::Hash, "candidate")
                 .unwrap();
             checker.push_audit(span, Ty::Bool).unwrap();
             checker.push_expr_ty(ExprId(0), Ty::Bool).unwrap();
@@ -489,4 +490,361 @@ fn nested_transactions_retain_the_enclosing_candidate_history_without_copying() 
             .unwrap();
         checker.assert_same(untouched);
     });
+}
+
+#[derive(Clone, Copy)]
+enum MemberFit {
+    Struct,
+    Variant,
+}
+
+#[derive(Clone, Copy)]
+enum MemberStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MemberStopAt {
+    Admission(usize),
+    Poll(usize),
+}
+
+struct MemberStopBudget {
+    control: CompilerControl,
+    target: Cell<Option<(MemberStopAt, MemberStop)>>,
+    admissions: Cell<usize>,
+    polls: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl MemberStopBudget {
+    fn new() -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target: Cell::new(None),
+            admissions: Cell::new(0),
+            polls: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn arm(&self, target: Option<(MemberStopAt, MemberStop)>) {
+        self.target.set(target);
+        self.admissions.set(0);
+        self.polls.set(0);
+        self.admitted.borrow_mut().clear();
+        self.usage_at_stop.set(None);
+    }
+
+    fn stop(&self, at: MemberStopAt) -> Result<(), CompilerError> {
+        let Some((target, stop)) = self.target.get() else {
+            return Ok(());
+        };
+        if target != at {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match stop {
+            MemberStop::Error => Err(CompilerError::Invalidated),
+            MemberStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                self.control.poll()
+            }
+            MemberStop::Panic => panic!("injected member fit stop"),
+        }
+    }
+}
+
+impl Budget for MemberStopBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        self.stop(MemberStopAt::Poll(poll))?;
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admitted.borrow_mut().push(work);
+        let admission = self.admissions.get() + 1;
+        self.admissions.set(admission);
+        self.stop(MemberStopAt::Admission(admission))
+    }
+}
+
+fn run_member_fit(
+    world: &World,
+    ast: &ast::Module,
+    storage: &TableStorage,
+    budget: &MemberStopBudget,
+    target: Option<(MemberStopAt, MemberStop)>,
+    fit: MemberFit,
+    compatible: bool,
+) -> CheckResult<bool> {
+    let checker = Checker::new(
+        budget,
+        world,
+        ModuleId(0),
+        ast,
+        &[],
+        ModuleTables::default(),
+        storage,
+        vec![],
+        vec![],
+    )?;
+    budget.arm(target);
+    match fit {
+        MemberFit::Struct => {
+            let expected = if compatible {
+                world.struct_value_type(world.range, &[])
+            } else {
+                Ty::Bool
+            };
+            checker.struct_constructor_fits(world.range, &expected)
+        }
+        MemberFit::Variant => {
+            let expected = if compatible {
+                world.variant_value_type(world.option, 0, &[Ty::Int])
+            } else {
+                Ty::Bool
+            };
+            checker.variant_value_fits((world.option, 0), &expected)
+        }
+    }
+}
+
+fn member_targets(admissions: usize, polls: usize) -> Vec<MemberStopAt> {
+    (1..=admissions)
+        .map(MemberStopAt::Admission)
+        .chain((1..=polls).map(MemberStopAt::Poll))
+        .collect()
+}
+
+fn body_checker<'a>(
+    budget: &'a dyn Budget,
+    world: &'a World,
+    ast: &'a ast::Module,
+    storage: &'a TableStorage,
+) -> Checker<'a> {
+    Checker::new(
+        budget,
+        world,
+        ModuleId(0),
+        ast,
+        &[],
+        ModuleTables::default(),
+        storage,
+        vec![],
+        vec![],
+    )
+    .unwrap()
+}
+
+#[test]
+fn body_publication_has_exact_resources_and_one_under_refusals() {
+    let world = World::new();
+    let mut ast = ast::Module::default();
+    let body = append_expr(&mut ast, ExprKind::Missing);
+    for (work, storage, succeeds) in [
+        (19, 672, true),
+        (20, 673, true),
+        (18, 672, false),
+        (19, 671, false),
+    ] {
+        let budget = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let table_storage = TableStorage::default();
+        let mut checker = body_checker(&budget, &world, &ast, &table_storage);
+        let ret = materialize::int_type(&budget).unwrap();
+        let result = checker.push_body(body, ret, false);
+        if succeeds {
+            result.unwrap();
+            assert_eq!(checker.bodies.len(), 1);
+            assert_eq!(checker.body().scopes.len(), 1);
+            assert_eq!(checker.scope_spans, [ast.expr(body).span]);
+            assert_eq!(
+                budget.usage(),
+                CompilerUsage {
+                    work: 19,
+                    storage: 672,
+                    ..CompilerUsage::default()
+                }
+            );
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            assert!(checker.bodies.is_empty());
+            assert!(checker.scope_spans.is_empty());
+        }
+        checker.assert_settled();
+    }
+}
+
+#[test]
+fn body_publication_is_atomic_at_every_admission_and_poll() {
+    let world = World::new();
+    let mut ast = ast::Module::default();
+    let body = append_expr(&mut ast, ExprKind::Missing);
+    let table_storage = TableStorage::default();
+    let trace = MemberStopBudget::new();
+    let mut checker = body_checker(&trace, &world, &ast, &table_storage);
+    let ret = materialize::int_type(&trace).unwrap();
+    let before = trace.control.usage();
+    trace.arm(None);
+    checker.push_body(body, ret, false).unwrap();
+    let after = trace.control.usage();
+    assert_eq!(trace.admitted.borrow().as_slice(), &[1, 5, 2]);
+    assert_eq!(trace.polls.get(), 11);
+    assert_eq!(after.work - before.work, 12);
+    assert_eq!(after.storage - before.storage, 480);
+    assert_eq!(checker.bodies.len(), 1);
+    assert_eq!(checker.scope_spans, [ast.expr(body).span]);
+    checker.assert_settled();
+    let targets = member_targets(trace.admissions.get(), trace.polls.get());
+
+    for target in targets {
+        for stop in [MemberStop::Error, MemberStop::Cancel, MemberStop::Panic] {
+            let budget = MemberStopBudget::new();
+            let table_storage = TableStorage::default();
+            let mut checker = body_checker(&budget, &world, &ast, &table_storage);
+            let ret = materialize::int_type(&budget).unwrap();
+            budget.arm(Some((target, stop)));
+            let result = catch_unwind(AssertUnwindSafe(|| checker.push_body(body, ret, false)));
+            match (stop, result) {
+                (MemberStop::Error, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::Invalidated)
+                }
+                (MemberStop::Cancel, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::Cancelled)
+                }
+                (MemberStop::Panic, Err(_)) => {}
+                _ => panic!("unexpected body publication outcome"),
+            }
+            assert_eq!(
+                budget.control.usage(),
+                budget.usage_at_stop.get().expect("injected stop usage")
+            );
+            assert!(checker.bodies.is_empty());
+            assert!(checker.scope_spans.is_empty());
+            checker.assert_settled();
+        }
+    }
+}
+
+fn assert_member_stopped(
+    budget: &MemberStopBudget,
+    stop: MemberStop,
+    run: impl FnOnce() -> CheckResult<bool>,
+) {
+    match stop {
+        MemberStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+        MemberStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+        MemberStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+    }
+    assert_eq!(
+        budget.control.usage(),
+        budget.usage_at_stop.get().expect("injected stop usage")
+    );
+}
+
+fn run_call_targets(
+    budget: &MemberStopBudget,
+    target: Option<(MemberStopAt, MemberStop)>,
+) -> CheckResult<Vec<CallTarget>> {
+    let found = UfcsCandidates::one_function_in(budget, FnId(7))?;
+    budget.arm(target);
+    materialize::call_targets(budget, found)
+}
+
+fn assert_call_targets_stopped(
+    budget: &MemberStopBudget,
+    stop: MemberStop,
+    run: impl FnOnce() -> CheckResult<Vec<CallTarget>>,
+) {
+    match stop {
+        MemberStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+        MemberStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+        MemberStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+    }
+    assert_eq!(
+        budget.control.usage(),
+        budget.usage_at_stop.get().expect("injected stop usage")
+    );
+}
+
+#[test]
+fn call_targets_keeps_its_exact_prepaid_output_through_candidate_cleanup() {
+    let trace = MemberStopBudget::new();
+    assert_eq!(
+        run_call_targets(&trace, None),
+        Ok(vec![CallTarget::Fn(FnId(7))])
+    );
+    assert_eq!(trace.admitted.borrow().as_slice(), &[1, 1]);
+    let targets = member_targets(trace.admissions.get(), trace.polls.get());
+
+    for target in targets {
+        for stop in [MemberStop::Error, MemberStop::Cancel, MemberStop::Panic] {
+            let budget = MemberStopBudget::new();
+            assert_call_targets_stopped(&budget, stop, || {
+                run_call_targets(&budget, Some((target, stop)))
+            });
+        }
+    }
+}
+
+#[test]
+fn member_fit_candidates_finish_match_and_mismatch_on_every_abnormal_exit() {
+    let world = World::new();
+    let ast = ast::Module::default();
+    let storage = TableStorage::default();
+    for fit in [MemberFit::Struct, MemberFit::Variant] {
+        for compatible in [true, false] {
+            let trace = MemberStopBudget::new();
+            assert_eq!(
+                run_member_fit(&world, &ast, &storage, &trace, None, fit, compatible,),
+                Ok(compatible)
+            );
+            assert_eq!(trace.admitted.borrow().first(), Some(&3));
+            let targets = member_targets(trace.admissions.get(), trace.polls.get());
+
+            for target in targets {
+                for stop in [MemberStop::Error, MemberStop::Cancel, MemberStop::Panic] {
+                    let budget = MemberStopBudget::new();
+                    assert_member_stopped(&budget, stop, || {
+                        run_member_fit(
+                            &world,
+                            &ast,
+                            &storage,
+                            &budget,
+                            Some((target, stop)),
+                            fit,
+                            compatible,
+                        )
+                    });
+                }
+            }
+        }
+    }
 }

@@ -1,16 +1,18 @@
 //! The incremental database behind batch compilation and persistent tooling.
 
 mod accounting;
+mod check_output;
 mod frontend;
 mod input;
 pub(crate) mod operation;
 pub(crate) mod phase;
 mod queries;
+#[cfg(test)]
+mod salsa_tests;
 
 pub(crate) use accounting::{AnalysisPurpose, AnalysisRole};
-pub use input::ModuleFile;
-pub(crate) use queries::single_source;
-pub use queries::{analyze, check_program, lex, lower_source, parse};
+pub(crate) use input::ModuleFile;
+pub(crate) use queries::{single_source, single_source_with_request};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -46,24 +48,48 @@ impl QueryCounters {
     }
 }
 
-#[salsa::input]
-pub struct SourceFile {
+#[salsa::input(constructor = new_salsa)]
+pub(crate) struct SourceFile {
     #[returns(ref)]
     pub path: String,
     #[returns(ref)]
     pub text: String,
 }
 
-#[salsa::input]
-pub struct Program {
+impl SourceFile {
+    pub(crate) fn new(
+        request: &operation::Request,
+        db: &dyn Db,
+        path: String,
+        text: String,
+    ) -> Result<Self, crate::compiler_control::CompilerError> {
+        request.poll()?;
+        Ok(Self::new_salsa(db, path, text))
+    }
+}
+
+#[salsa::input(constructor = new_salsa)]
+pub(crate) struct Program {
     #[returns(ref)]
     pub files: Vec<ModuleFile>,
     #[returns(copy)]
     pub entry: usize,
 }
 
+impl Program {
+    pub(crate) fn new(
+        request: &operation::Request,
+        db: &dyn Db,
+        files: Vec<ModuleFile>,
+        entry: usize,
+    ) -> Result<Self, crate::compiler_control::CompilerError> {
+        request.poll()?;
+        Ok(Self::new_salsa(db, files, entry))
+    }
+}
+
 #[salsa::db]
-pub trait Db: salsa::Database {
+pub(crate) trait Db: salsa::Database {
     fn query_counters(&self) -> &QueryCounters;
     fn operation_context(&self) -> &operation::OperationContext;
     fn implicit_prelude(&self) -> &input::ImplicitPrelude;
@@ -71,35 +97,51 @@ pub trait Db: salsa::Database {
 
 #[salsa::db]
 #[derive(Default)]
-pub struct RootDatabase {
+pub(crate) struct SalsaDatabase {
     storage: salsa::Storage<Self>,
     counters: Arc<QueryCounters>,
     operation: operation::OperationContext,
     prelude: Arc<input::ImplicitPrelude>,
 }
 
-impl Clone for RootDatabase {
-    fn clone(&self) -> Self {
-        Self {
-            storage: self.storage.clone(),
-            counters: self.counters.clone(),
-            operation: operation::OperationContext::default(),
-            prelude: self.prelude.clone(),
-        }
-    }
-}
-
-impl RootDatabase {
-    pub fn query_counts(&self) -> QueryCounts {
+#[cfg(test)]
+impl SalsaDatabase {
+    pub(crate) fn query_counts(&self) -> QueryCounts {
         self.counters.snapshot()
     }
 }
 
-#[salsa::db]
-impl salsa::Database for RootDatabase {}
+/// The exclusive owner of one incremental compiler database.
+#[derive(Default)]
+pub struct RootDatabase {
+    database: SalsaDatabase,
+}
+
+impl RootDatabase {
+    pub fn query_counts(&self) -> QueryCounts {
+        self.database.counters.snapshot()
+    }
+
+    pub(crate) fn with_database<'db, T>(
+        &'db self,
+        work: impl FnOnce(&'db SalsaDatabase) -> T,
+    ) -> T {
+        work(&self.database)
+    }
+
+    pub(crate) fn with_database_mut<'db, T>(
+        &'db mut self,
+        work: impl FnOnce(&'db mut SalsaDatabase) -> T,
+    ) -> T {
+        work(&mut self.database)
+    }
+}
 
 #[salsa::db]
-impl Db for RootDatabase {
+impl salsa::Database for SalsaDatabase {}
+
+#[salsa::db]
+impl Db for SalsaDatabase {
     fn query_counters(&self) -> &QueryCounters {
         &self.counters
     }

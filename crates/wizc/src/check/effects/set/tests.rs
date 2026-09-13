@@ -54,23 +54,23 @@ fn ordinary_and_controlled_sets_preserve_sorted_membership_and_debug() {
 
 #[test]
 fn construction_copy_and_lookup_have_exact_refusal_boundaries() {
-    for (work, storage, succeeds) in [(1, 64, true), (0, 64, false), (1, 63, false)] {
+    for (work, storage, succeeds) in [(4, 64, true), (3, 64, false), (4, 63, false)] {
         let budget = limited(work, storage);
         let result = EffectSet::new_in(&budget);
         if succeeds {
             assert!(result.unwrap().is_empty());
-            assert_eq!(budget.usage().work, 1);
+            assert_eq!(budget.usage().work, 4);
             assert_eq!(budget.usage().storage, 64);
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
         }
     }
-    for (work, storage, succeeds) in [(4, 160, true), (3, 160, false), (4, 159, false)] {
+    for (work, storage, succeeds) in [(8, 160, true), (7, 160, false), (8, 159, false)] {
         let budget = limited(work, storage);
         let result = EffectSet::of_for(&Controlled(&budget), [EffectId(2)]);
         if succeeds {
             assert_eq!(result.unwrap(), EffectSet::of([EffectId(2)]));
-            assert_eq!(budget.usage().work, 4);
+            assert_eq!(budget.usage().work, 8);
             assert_eq!(budget.usage().storage, 160);
         } else {
             let error = result.unwrap_err();
@@ -79,12 +79,12 @@ fn construction_copy_and_lookup_have_exact_refusal_boundaries() {
         }
     }
     let set = EffectSet::of([EffectId(0), EffectId(1)]);
-    for (work, storage, succeeds) in [(3, 224, true), (2, 224, false), (3, 223, false)] {
+    for (work, storage, succeeds) in [(8, 224, true), (7, 224, false), (8, 223, false)] {
         let budget = limited(work, storage);
         let result = set.copy_in(&budget);
         if succeeds {
             assert_eq!(result.unwrap(), set);
-            assert_eq!(budget.usage().work, 3);
+            assert_eq!(budget.usage().work, 8);
             assert_eq!(budget.usage().storage, 224);
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
@@ -114,7 +114,7 @@ fn construction_copy_and_lookup_have_exact_refusal_boundaries() {
 
 #[test]
 fn retained_capacity_precharges_insert_relocation_before_membership_changes() {
-    for (work, storage, succeeds) in [(11, 96, true), (10, 96, false), (11, 95, false)] {
+    for (work, storage, succeeds) in [(12, 96, true), (11, 96, false), (12, 95, false)] {
         let mut set = EffectSet::of([EffectId(0), EffectId(2), EffectId(4), EffectId(6)]);
         let before = set.clone();
         assert_eq!(set.capacity, 4);
@@ -133,19 +133,19 @@ fn retained_capacity_precharges_insert_relocation_before_membership_changes() {
                     EffectId(6)
                 ]
             );
-            assert_eq!(budget.usage().work, 11);
+            assert_eq!(budget.usage().work, 12);
             assert_eq!(budget.usage().storage, 96);
         } else {
             let error = result.unwrap_err();
             assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
             assert_eq!(budget.poll(), Err(error));
             assert_eq!(set, before);
-            if work == 10 {
+            if work == 11 {
                 assert_eq!(set.capacity, 8);
                 assert_eq!(set.clone().capacity, 4);
-                let fresh = limited(7, 64);
+                let fresh = limited(8, 64);
                 assert_eq!(set.insert_in(&fresh, EffectId(3)), Ok(true));
-                assert_eq!(fresh.usage().work, 7);
+                assert_eq!(fresh.usage().work, 8);
                 assert_eq!(fresh.usage().storage, 64);
             }
         }
@@ -159,7 +159,7 @@ fn retained_capacity_precharges_insert_relocation_before_membership_changes() {
 
 #[test]
 fn union_prepares_the_selected_replacement_before_mutation() {
-    for (work, storage, succeeds) in [(19, 224, true), (18, 224, false), (19, 223, false)] {
+    for (work, storage, succeeds) in [(24, 224, true), (23, 224, false), (24, 223, false)] {
         let mut set = EffectSet::of([EffectId(0)]);
         let other = EffectSet::of([EffectId(1)]);
         let before = set.clone();
@@ -168,7 +168,7 @@ fn union_prepares_the_selected_replacement_before_mutation() {
         if succeeds {
             assert_eq!(result, Ok(true));
             assert_eq!(set, EffectSet::of([EffectId(0), EffectId(1)]));
-            assert_eq!(budget.usage().work, 19);
+            assert_eq!(budget.usage().work, 24);
             assert_eq!(budget.usage().storage, 224);
         } else {
             let error = result.unwrap_err();
@@ -198,6 +198,60 @@ struct CancelAt {
     work: u64,
 }
 
+struct CancelAtStorage {
+    control: CompilerControl,
+    storage: u64,
+}
+
+impl Budget for CancelAtStorage {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if self.control.usage().storage == self.storage {
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+#[test]
+fn construction_and_first_growth_prepay_cancelled_retirement() {
+    let construction = CancelAtStorage {
+        control: limited(2, 64),
+        storage: 64,
+    };
+    assert!(matches!(
+        EffectSet::new_in(&construction),
+        Err(CompilerError::Cancelled)
+    ));
+    assert_eq!(
+        construction.control.usage(),
+        CompilerUsage {
+            work: 2,
+            storage: 64,
+            ..CompilerUsage::default()
+        }
+    );
+
+    let growth = CancelAtStorage {
+        control: limited(6, 160),
+        storage: 160,
+    };
+    assert!(matches!(
+        EffectSet::of_for(&Controlled(&growth), [EffectId(0)]),
+        Err(CompilerError::Cancelled)
+    ));
+    assert_eq!(growth.control.usage().storage, 160);
+}
+
 impl Budget for CancelAt {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         self.control.charge(usage)?;
@@ -222,7 +276,7 @@ fn cancellation_before_access_or_at_final_union_admission_preserves_the_set() {
     let mut set = EffectSet::of([EffectId(0)]);
     let other = EffectSet::of([EffectId(1)]);
     let before = set.clone();
-    let stopped = limited(19, 224);
+    let stopped = limited(24, 224);
     assert!(stopped.cancel_handle().cancel());
     assert_eq!(
         set.extend_in(&stopped, &other),
@@ -230,12 +284,12 @@ fn cancellation_before_access_or_at_final_union_admission_preserves_the_set() {
     );
     assert_eq!(stopped.usage(), CompilerUsage::default());
     let late = CancelAt {
-        control: limited(19, 224),
-        work: 19,
+        control: limited(24, 224),
+        work: 24,
     };
     assert_eq!(set.extend_in(&late, &other), Err(CompilerError::Cancelled));
     assert_eq!(set, before);
-    assert_eq!(late.control.usage().work, 19);
+    assert_eq!(late.control.usage().work, 24);
     assert_eq!(late.control.usage().storage, 224);
-    assert_eq!(set.extend_in(&limited(19, 224), &other), Ok(true));
+    assert_eq!(set.extend_in(&limited(24, 224), &other), Ok(true));
 }

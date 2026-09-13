@@ -57,7 +57,7 @@ fn main() -> Result<(), String> {
             .map_err(|error| error.to_string())?,
     ];
     let session = Session::from_modules(modules, 0).map_err(|error| error.to_string())?;
-    let diagnostics = session.diagnostics();
+    let diagnostics = session.diagnostics().map_err(|error| error.to_string())?;
     if !diagnostics.is_empty() {
         return Err(format!("benchmark does not check: {diagnostics:?}"));
     }

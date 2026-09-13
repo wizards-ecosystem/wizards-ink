@@ -1,0 +1,10 @@
+enum A {
+    P Q
+}
+
+fn later() -> Int {
+    "s"
+}
+
+fn main() {
+}

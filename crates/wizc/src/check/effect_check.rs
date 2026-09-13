@@ -28,14 +28,29 @@ pub use summary::{BehaviorFacet, CaptureOrigin, CaptureProvenance, FnEffects};
 
 use crate::ast;
 use crate::check::ModuleTables;
+use crate::check::transaction::retire::{Retirement, record};
 use crate::check::types::ModuleId;
 use crate::check::world;
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
 
 /// Every function's inferred effects, plus the effects of each test block.
 #[derive(Default, Debug)]
 pub struct EffectAnalysis {
     pub fns: Vec<FnEffects>,
     pub tests: Vec<FnEffects>,
+}
+
+impl Retirement for EffectAnalysis {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        record(budget, [&self.fns, &self.tests])
+    }
+}
+
+impl Retirement for FnEffects {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        FnEffects::retirement_work_in(self, budget)
+    }
 }
 
 fn module_ast<'a>(modules: &'a [(String, &'a ast::Module)], module: ModuleId) -> &'a ast::Module {

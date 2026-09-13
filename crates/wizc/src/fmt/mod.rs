@@ -27,7 +27,9 @@ mod types;
 mod verify;
 mod walk;
 
-use crate::compiler_control::materialize::{Budget, append_text, copy_text, text_eq};
+use crate::compiler_control::materialize::{
+    Budget, RetirementPermit, append_text, copy_owned_text, copy_text, text_eq,
+};
 use crate::db::phase::scan;
 use buffer::Buffer;
 use doc::{Arena, DocId};
@@ -36,14 +38,15 @@ use verify::{find_node, option_path_inner, semantic_optional_inner, verify};
 
 type FResult<T> = Result<T, CompilerError>;
 
+use crate::RootDatabase;
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use crate::db::SourceFile;
 use crate::diagnostics::Diagnostic;
 use crate::syntax::kind::NodeKind as K;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 use crate::syntax::token::TokenKind as T;
 use crate::syntax::tree::{Child, NodeId, SyntaxTree, is_trivia};
-use crate::{RootDatabase, SourceFile};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FormatError {
@@ -115,21 +118,32 @@ pub fn format_file_with_request(
     path: &str,
     source: &str,
 ) -> Result<String, FormatError> {
+    db.with_database(|db| format_file_in(request, db, path, source))
+}
+
+fn format_file_in(
+    request: &CompilerRequest,
+    db: &dyn crate::db::Db,
+    path: &str,
+    source: &str,
+) -> Result<String, FormatError> {
     #[cfg(feature = "stack-profile")]
     crate::stack_profile::sample("fmt.build");
     request.admit_source(path, source)?;
-    request.control().nodes(1)?;
     request.control().work(1)?;
+    request.control().work(2)?;
     let input = SourceFile::new(
+        request,
         db,
         request.control().copy_text(path)?,
         request.control().copy_text(source)?,
-    );
+    )?;
     let lexed = request.lex(db, input)?;
     let parsed = request.parse(db, input)?;
     let meter = request.control();
     if scan::trim(meter, source)?.is_empty() {
-        return Ok(request.control().copy_text(source)?);
+        meter.work(u64::from(!source.is_empty()))?;
+        return Ok(copy_owned_text(meter, source)?);
     }
     let diagnostics = crate::syntax::diagnostics_with_budget(meter, &lexed, &parsed)?;
     if !diagnostics.is_empty() {
@@ -148,15 +162,18 @@ pub fn format_file_with_request(
         completed: Buffer::new(),
     };
     let root = builder.module()?;
-    let output = builder.arena.render(root, MAX_WIDTH)?;
+    let output = RetirementPermit::new(meter, 1)?
+        .try_create(|| builder.arena.render(root, MAX_WIDTH))?
+        .into_inner();
     request.admit_source(path, &output)?;
-    meter.nodes(1)?;
     meter.work(1)?;
+    meter.work(2)?;
     let formatted = SourceFile::new(
+        request,
         db,
         request.control().copy_text(path)?,
         request.control().copy_text(&output)?,
-    );
+    )?;
     let output_lexed = request.lex(db, formatted)?;
     let output_parsed = request.parse(db, formatted)?;
     verify(

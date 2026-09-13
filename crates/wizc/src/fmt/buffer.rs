@@ -93,9 +93,6 @@ impl<T> Buffer<T> {
     pub(super) fn pop(&mut self) -> Option<T> {
         self.values.pop()
     }
-    pub(super) fn into_vec(self) -> Vec<T> {
-        self.values
-    }
 
     pub(super) fn truncate(&mut self, length: usize) {
         self.values.truncate(length);

@@ -152,20 +152,23 @@ impl<'a> Walk<'a> {
                                 checker.budget,
                             )?
                             .for_checking();
-                        let selected = match target {
-                            CallTarget::Fn(id) => found.functions.contains(&id),
-                            CallTarget::Builtin(id) => found.builtins.contains(&id),
-                            _ => false,
-                        };
-                        if !selected {
-                            checker.error(
-                                "unknown-method",
-                                checker.ast.expr(base).span,
-                                "receiver mismatch",
-                            )?;
-                        }
+                        let result = (|| {
+                            let selected = match target {
+                                CallTarget::Fn(id) => found.functions().contains(&id),
+                                CallTarget::Builtin(id) => found.builtins().contains(&id),
+                                _ => false,
+                            };
+                            if !selected {
+                                checker.error(
+                                    "unknown-method",
+                                    checker.ast.expr(base).span,
+                                    "receiver mismatch",
+                                )?;
+                            }
 
-                        Ok(())
+                            Ok(())
+                        })();
+                        found.finish_in(checker.budget, result)
                     })?;
                     if inout {
                         walk.next(move |checker, walk| {
@@ -239,6 +242,7 @@ impl<'a> Walk<'a> {
                 )?
                 .for_checking();
             if hidden.is_empty() {
+                hidden.retire_in(checker.budget)?;
                 finish(checker, walk, None)?;
                 return Ok(());
             }

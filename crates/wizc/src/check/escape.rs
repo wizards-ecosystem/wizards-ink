@@ -26,9 +26,12 @@
 //! body where a mention might not be the parameter, and the analysis answers
 //! for the whole name rather than reasoning about which binding won.
 
-use super::transaction::retire::Retirement;
+use super::transaction::TransferredVec;
+use super::transaction::retire::{
+    FixedRetirement, Publication, Retirement, Transferred, prepare_transfer,
+};
 use crate::ast::{self, Block, ExprId, ExprKind, PatId, PatKind, StmtKind};
-use crate::compiler_control::materialize::{Budget, reserve_vec, text_eq};
+use crate::compiler_control::materialize::{Budget, text_eq};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 /// Which of `params` no closure can outlive, by index.
@@ -40,38 +43,38 @@ pub fn nonescaping_params(
     module: &ast::Module,
     def: &ast::FnDef,
 ) -> Result<Vec<bool>, CompilerError> {
-    nonescaping_params_in(request.control(), module, def)
+    Ok(nonescaping_params_in(request.control(), module, def)?.into_inner())
 }
 
-pub(crate) fn nonescaping_params_in(
+pub(in crate::check) fn nonescaping_params_in(
     budget: &dyn Budget,
     module: &ast::Module,
     def: &ast::FnDef,
-) -> Result<Vec<bool>, CompilerError> {
+) -> Result<Transferred<Vec<bool>>, CompilerError> {
     budget.work(1)?;
-    let mut found = Vec::new();
-    reserve_vec(budget, &mut found, &mut 0, def.params.len())?;
+    let mut found = TransferredVec::new(budget)?;
     for param in &def.params {
         budget.work(1)?;
-        let value = match plain_binder_name(budget, module, param.pattern)? {
-            None => false,
-            Some(name) => {
-                let mut walk = Walk {
-                    budget,
-                    module,
-                    name,
-                    escapes: false,
-                };
-                walk.expr(def.body)?;
-                !walk.escapes
-            }
-        };
-        budget.work(1)?;
-        budget.nodes(1)?;
-        found.push(value);
+        found.try_push_with(budget, || {
+            let producer = prepare_transfer::<bool>(budget)?;
+            let value = match plain_binder_name(budget, module, param.pattern)? {
+                None => false,
+                Some(name) => {
+                    let mut walk = Walk {
+                        budget,
+                        module,
+                        name,
+                        escapes: false,
+                    };
+                    walk.expr(def.body)?;
+                    !walk.escapes
+                }
+            };
+            producer.create(|| value)
+        })?;
     }
     budget.poll()?;
-    Ok(found)
+    Ok(found.finish())
 }
 
 struct Walk<'a> {
@@ -88,7 +91,7 @@ enum Step {
 
 impl Walk<'_> {
     fn pat_binds(&self, pat: PatId) -> Result<bool, CompilerError> {
-        let mut pending = Pending::new(self.budget);
+        let mut pending = Pending::new(self.budget)?;
         pending.push(|| pat)?;
         while let Some(pat) = pending.pop()? {
             self.budget.work(1)?;
@@ -172,7 +175,7 @@ impl Walk<'_> {
     }
 
     fn expr(&mut self, expr: ExprId) -> Result<(), CompilerError> {
-        let mut pending = Pending::new(self.budget);
+        let mut pending = Pending::new(self.budget)?;
         pending.push(|| Step::Expr(expr, false))?;
         while let Some(step) = pending.pop()? {
             if self.escapes {
@@ -306,30 +309,21 @@ fn plain_binder_name<'a>(
 
 struct Pending<'a, T> {
     budget: &'a dyn Budget,
-    values: Vec<T>,
-    capacity: u64,
+    values: TransferredVec<T>,
 }
 
-impl<'a, T: Retirement> Pending<'a, T> {
-    fn new(budget: &'a dyn Budget) -> Self {
-        Self {
+impl<'a, T: Publication> Pending<'a, T> {
+    fn new(budget: &'a dyn Budget) -> Result<Self, CompilerError> {
+        Ok(Self {
             budget,
-            values: Vec::new(),
-            capacity: 0,
-        }
+            values: TransferredVec::new(budget)?,
+        })
     }
 
     fn push(&mut self, make: impl FnOnce() -> T) -> Result<(), CompilerError> {
-        self.budget.work(1)?;
-        self.budget.nodes(1)?;
-        let required = self
-            .values
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| self.budget.overflow_error())?;
-        reserve_vec(self.budget, &mut self.values, &mut self.capacity, required)?;
-        self.values.push(make());
-        Ok(())
+        self.values.try_push_with(self.budget, || {
+            prepare_transfer::<T>(self.budget)?.create(make)
+        })
     }
 
     fn extend(
@@ -346,19 +340,16 @@ impl<'a, T: Retirement> Pending<'a, T> {
     }
 
     fn pop(&mut self) -> Result<Option<T>, CompilerError> {
-        self.budget.work(1)?;
-        if let Some(value) = self.values.last() {
-            let work = value.retirement_work_in(self.budget)?;
-            self.budget.work(work)?;
-        }
-        Ok(self.values.pop())
+        Ok(self.values.pop_retired_scratch(self.budget)?.into_inner())
     }
 
     fn finish(self) -> Result<(), CompilerError> {
-        let work = self.values.retirement_work_in(self.budget)?;
-        self.budget.work(work)?;
-        self.budget.poll()
+        self.values.finish().retire_in(self.budget)
     }
+}
+
+impl FixedRetirement for Step {
+    const RETIREMENT_WORK: u64 = 1;
 }
 
 impl Retirement for Step {

@@ -1,0 +1,18 @@
+[package]
+name = "wizrt-target-witness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A minimal alloc-only target adapter used to qualify the Wizzy runtime seam"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+wizrt.workspace = true
+
+[dev-dependencies]
+wizc.workspace = true

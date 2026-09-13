@@ -65,13 +65,13 @@ fn checked_blame(world: &World, from: ModuleId, ty: &Ty, wanted: Trait) -> Optio
 #[test]
 fn scalar_solver_and_public_request_have_exact_admission_and_sticky_stops() {
     let world = empty_world();
-    let request = CompilerRequest::new(profile(23 + 21, 352 + 192));
+    let request = CompilerRequest::new(profile(71 + 59, 448 + 256));
     assert!(holds_from(&request, &world, ModuleId(0), &Ty::Int, Trait::Hash, &[]).unwrap());
     assert_eq!(
         request.control().usage(),
         CompilerUsage {
-            work: 23,
-            storage: 352,
+            work: 71,
+            storage: 448,
             ..CompilerUsage::default()
         }
     );
@@ -80,12 +80,12 @@ fn scalar_solver_and_public_request_have_exact_admission_and_sticky_stops() {
     assert_eq!(
         request.control().usage(),
         CompilerUsage {
-            work: 23 + 21,
-            storage: 352 + 192,
+            work: 71 + 59,
+            storage: 448 + 256,
             ..CompilerUsage::default()
         }
     );
-    for (work, storage) in [(22, 352), (23, 351)] {
+    for (work, storage) in [(70, 448), (71, 447)] {
         let world = empty_world();
         let request = CompilerRequest::new(profile(work, storage));
         let error =
@@ -93,20 +93,20 @@ fn scalar_solver_and_public_request_have_exact_admission_and_sticky_stops() {
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
         assert_eq!(request.try_publish(), Err(error));
     }
-    let cancelled = CompilerRequest::new(profile(23, 352));
+    let cancelled = CompilerRequest::new(profile(71, 448));
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(
         holds_from(&cancelled, &world, ModuleId(0), &Ty::Int, Trait::Hash, &[]),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(cancelled.control().usage(), CompilerUsage::default());
-    let retry = CompilerRequest::new(profile(21, 192));
+    let retry = CompilerRequest::new(profile(59, 256));
     assert!(holds_from(&retry, &world, ModuleId(0), &Ty::Int, Trait::Hash, &[]).unwrap());
     assert_eq!(
         retry.control().usage(),
         CompilerUsage {
-            work: 21,
-            storage: 192,
+            work: 59,
+            storage: 256,
             ..CompilerUsage::default()
         }
     );
@@ -115,7 +115,7 @@ fn scalar_solver_and_public_request_have_exact_admission_and_sticky_stops() {
 #[test]
 fn scalar_blame_and_parameter_formulas_have_independent_exact_bills() {
     let world = empty_world();
-    let request = CompilerRequest::new(profile(31, 480));
+    let request = CompilerRequest::new(profile(89, 640));
     assert_eq!(
         blame_from(&request, &world, ModuleId(0), &Ty::Float, Trait::Hash, &[]).unwrap(),
         Some(Ty::Float)
@@ -123,12 +123,12 @@ fn scalar_blame_and_parameter_formulas_have_independent_exact_bills() {
     assert_eq!(
         request.control().usage(),
         CompilerUsage {
-            work: 31,
-            storage: 480,
+            work: 89,
+            storage: 640,
             ..CompilerUsage::default()
         }
     );
-    for (work, storage) in [(30, 480), (31, 479)] {
+    for (work, storage) in [(88, 640), (89, 639)] {
         let world = empty_world();
         let request = CompilerRequest::new(profile(work, storage));
         assert!(matches!(
@@ -136,7 +136,7 @@ fn scalar_blame_and_parameter_formulas_have_independent_exact_bills() {
             Err(CompilerError::BudgetExceeded { .. })
         ));
     }
-    let budget = CompilerControl::new(profile(27, 288));
+    let budget = CompilerControl::new(profile(65, 352));
     assert!(
         holds_from_in(
             &budget,
@@ -151,8 +151,8 @@ fn scalar_blame_and_parameter_formulas_have_independent_exact_bills() {
     assert_eq!(
         budget.usage(),
         CompilerUsage {
-            work: 27,
-            storage: 288,
+            work: 65,
+            storage: 352,
             ..CompilerUsage::default()
         }
     );
@@ -160,7 +160,7 @@ fn scalar_blame_and_parameter_formulas_have_independent_exact_bills() {
 
 #[test]
 fn ordered_formula_members_preserve_duplicates_and_selected_disposal_cost() {
-    let budget = CompilerControl::new(profile(16, 224));
+    let budget = CompilerControl::new(profile(22, 224));
     let meter = Controlled(&budget);
     let mut formula = formula::Formula::param(2, &meter).unwrap();
     assert!(formula.params.insert(0, &meter).unwrap());
@@ -170,7 +170,7 @@ fn ordered_formula_members_preserve_duplicates_and_selected_disposal_cost() {
     assert_eq!(
         budget.usage(),
         CompilerUsage {
-            work: 16,
+            work: 22,
             storage: 224,
             ..CompilerUsage::default()
         }

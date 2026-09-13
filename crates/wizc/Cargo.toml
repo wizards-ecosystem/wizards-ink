@@ -10,6 +10,9 @@ readme = "README.md"
 keywords = ["wizzy", "compiler", "language", "effects", "type-checker"]
 categories = ["compilers", "development-tools"]
 
+[lints]
+workspace = true
+
 [features]
 stack-profile = []
 
@@ -37,3 +40,10 @@ unicode-width.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 cap-std.workspace = true
 cranelift.workspace = true
+
+[target.'cfg(all(not(target_family = "wasm"), unix))'.dependencies]
+libc.workspace = true
+rustix.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

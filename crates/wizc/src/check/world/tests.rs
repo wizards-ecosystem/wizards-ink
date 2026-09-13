@@ -1,5 +1,198 @@
 use super::*;
-use crate::check::types::materialize::Ordinary;
+use crate::check::types::materialize::{Controlled, Ordinary, Producer};
+use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::{
+    CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
+};
+
+#[derive(Clone, Copy)]
+enum PreludeSortStop {
+    Cancel,
+    Error,
+}
+
+struct StopAtPreludeSort {
+    control: CompilerControl,
+    stop: PreludeSortStop,
+}
+
+impl Budget for StopAtPreludeSort {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn sort(&self, items: u64, key_bytes: u64) -> Result<(), CompilerError> {
+        self.control.charge_sort(items, key_bytes)?;
+        match self.stop {
+            PreludeSortStop::Cancel => {
+                assert!(self.control.cancel_handle().cancel());
+                Ok(())
+            }
+            PreludeSortStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+        }
+    }
+}
+
+fn published_functions<M: Producer>(
+    meter: &M,
+    names: &[&str],
+) -> Result<Vec<(String, FunctionSet)>, M::Error> {
+    let mut published = bootstrap::materialize::vector(meter)?;
+    let mut capacity = 0;
+    for name in names {
+        meter.grow(&mut published, &mut capacity, 1)?;
+        published.push(bootstrap::materialize::record(meter, || {
+            let mut set = FunctionSet::new_for(meter)?;
+            set.push_for(meter, || FnId(0))?;
+            Ok((bootstrap::materialize::text(meter, name)?, set))
+        })?);
+    }
+    Ok(published)
+}
+
+fn publication_staging_usage(names: &[&str]) -> CompilerUsage {
+    let control = CompilerControl::new(CompilerProfile::default());
+    let published = published_functions(&Controlled(&control), names).unwrap();
+    let usage = control.usage();
+    control.try_publish().unwrap();
+    drop(published);
+    usage
+}
+
+fn publication_usage(
+    profile: CompilerProfile,
+    names: &[&str],
+) -> Result<CompilerUsage, CompilerError> {
+    let control = CompilerControl::new(profile);
+    let mut world = World::new();
+    let published = published_functions(&Controlled(&control), names)?;
+    world.publish_prelude_entries_with(&Controlled(&control), published)?;
+    assert_eq!(world.prelude_fns.len(), names.len());
+    assert!(
+        names
+            .iter()
+            .all(|name| world.prelude_fns.contains_key(*name))
+    );
+    let usage = control.usage();
+    control.try_publish()?;
+    Ok(usage)
+}
+
+#[test]
+fn prelude_publication_has_one_canonical_growth_bill() {
+    let names = ["filled", "filter", "map", "slice", "sort_by_key"];
+    let measured = publication_usage(CompilerProfile::default(), &names).unwrap();
+    let exact = CompilerLimits {
+        work: measured.work,
+        storage: measured.storage,
+        ..CompilerLimits::V1
+    }
+    .validate()
+    .unwrap();
+    let alternate = ["sort_by_key", "filter", "filled", "slice", "map"];
+    assert_eq!(publication_usage(exact, &alternate), Ok(measured));
+}
+
+#[test]
+fn prelude_publication_refuses_sort_before_mutation() {
+    let names = ["slice", "map", "filter", "sort_by_key", "filled"];
+    let staging = publication_staging_usage(&names);
+    let control = CompilerControl::new(
+        CompilerLimits {
+            work: staging.work + 5,
+            storage: staging.storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let mut world = World::new();
+    let published = published_functions(&Controlled(&control), &names).unwrap();
+    let error = world
+        .publish_prelude_entries_with(&Controlled(&control), published)
+        .unwrap_err();
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert!(world.prelude_fns.is_empty());
+    assert_eq!(world.storage.prelude_fns.capacity, 0);
+    assert_eq!(world.prelude_module, None);
+    assert_eq!(
+        control.usage(),
+        CompilerUsage {
+            work: staging.work + 5,
+            storage: staging.storage,
+            ..staging
+        }
+    );
+    assert_eq!(control.try_publish(), Err(error));
+}
+
+#[test]
+fn prelude_publication_observes_cancellation_before_mutation() {
+    let names = ["slice", "map", "filter", "sort_by_key", "filled"];
+    let staging = publication_staging_usage(&names);
+    let meter = StopAtPreludeSort {
+        control: CompilerControl::new(CompilerProfile::default()),
+        stop: PreludeSortStop::Cancel,
+    };
+    let mut world = World::new();
+    let published = published_functions(&Controlled(&meter), &names).unwrap();
+    let error = world
+        .publish_prelude_entries_with(&Controlled(&meter), published)
+        .unwrap_err();
+    assert_eq!(error, CompilerError::Cancelled);
+    assert!(world.prelude_fns.is_empty());
+    assert_eq!(world.storage.prelude_fns.capacity, 0);
+    assert_eq!(world.prelude_module, None);
+    assert_eq!(
+        meter.control.usage(),
+        CompilerUsage {
+            work: staging.work + 221,
+            storage: staging.storage,
+            ..staging
+        }
+    );
+    assert_eq!(meter.control.try_publish(), Err(error));
+}
+
+#[test]
+fn prelude_publication_propagates_sort_failure_before_mutation() {
+    let names = ["slice", "map", "filter", "sort_by_key", "filled"];
+    let staging = publication_staging_usage(&names);
+    let meter = StopAtPreludeSort {
+        control: CompilerControl::new(CompilerProfile::default()),
+        stop: PreludeSortStop::Error,
+    };
+    let mut world = World::new();
+    let published = published_functions(&Controlled(&meter), &names).unwrap();
+    let error = world
+        .publish_prelude_entries_with(&Controlled(&meter), published)
+        .unwrap_err();
+    assert_eq!(error, CompilerError::Invalidated);
+    assert!(world.prelude_fns.is_empty());
+    assert_eq!(world.storage.prelude_fns.capacity, 0);
+    assert_eq!(world.prelude_module, None);
+    assert_eq!(
+        meter.control.usage(),
+        CompilerUsage {
+            work: staging.work + 221,
+            storage: staging.storage,
+            ..staging
+        }
+    );
+    assert_eq!(meter.control.try_publish(), Err(error));
+}
 
 #[test]
 fn resource_shapes_use_copy_bounds_without_erasing_fixed_resources() {
@@ -157,6 +350,176 @@ fn overload_parameters_require_finite_consistent_bindings() {
     assert!(!overlaps(&Ty::Tuple(left), &Ty::Tuple(right)));
 }
 
+fn missing_type_module() -> ast::Module {
+    let span = Span::new(3, 7);
+    let mut module = ast::Module::default();
+    module.types.push(ast::TypeRef {
+        kind: ast::TypeRefKind::Path {
+            segments: vec![ast::Name {
+                text: "Missing".into(),
+                span,
+            }],
+            args: Vec::new(),
+        },
+        span,
+    });
+    module
+}
+
+fn lower_missing_type(profile: CompilerProfile) -> Result<CompilerUsage, CompilerError> {
+    let budget = CompilerControl::new(profile);
+    let module = missing_type_module();
+    let (ty, diagnostics) =
+        World::new().lower_type(&budget, ModuleId(0), &module, &[], &[], ast::TypeId(0))?;
+    assert_eq!(ty, Ty::Error);
+    assert_eq!(diagnostics.as_ref().len(), 1);
+    assert_eq!(diagnostics.as_ref()[0].code, "unknown-type");
+    assert_eq!(
+        diagnostics.as_ref()[0].message,
+        "cannot find type `Missing`"
+    );
+    retire::finish(&budget, ty, Ok(()))?;
+    diagnostics.retire_in(&budget)?;
+    let usage = budget.usage();
+    budget.try_publish()?;
+    Ok(usage)
+}
+
+#[test]
+fn controlled_type_lowering_has_exact_diagnostic_accounting() {
+    let measured = lower_missing_type(CompilerProfile::default()).unwrap();
+    assert_eq!(measured.diagnostics, 1);
+
+    let exact = CompilerLimits {
+        work: measured.work,
+        storage: measured.storage,
+        diagnostics: measured.diagnostics,
+        ..CompilerLimits::V1
+    }
+    .validate()
+    .unwrap();
+    assert_eq!(lower_missing_type(exact), Ok(measured));
+
+    for limits in [
+        CompilerLimits {
+            work: measured.work - 1,
+            storage: measured.storage,
+            diagnostics: measured.diagnostics,
+            ..CompilerLimits::V1
+        },
+        CompilerLimits {
+            work: measured.work,
+            storage: measured.storage - 1,
+            diagnostics: measured.diagnostics,
+            ..CompilerLimits::V1
+        },
+        CompilerLimits {
+            work: measured.work,
+            storage: measured.storage,
+            diagnostics: measured.diagnostics - 1,
+            ..CompilerLimits::V1
+        },
+    ] {
+        assert!(matches!(
+            lower_missing_type(limits.validate().unwrap()),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum LoweringPublicationStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct StopAtDiagnosticAppend {
+    control: CompilerControl,
+    stop: LoweringPublicationStop,
+    diagnostic_seen: std::cell::Cell<bool>,
+    stopped_at: std::cell::Cell<Option<CompilerUsage>>,
+}
+
+impl StopAtDiagnosticAppend {
+    fn new(stop: LoweringPublicationStop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            stop,
+            diagnostic_seen: std::cell::Cell::new(false),
+            stopped_at: std::cell::Cell::new(None),
+        }
+    }
+}
+
+impl Budget for StopAtDiagnosticAppend {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if usage.diagnostics > 0 {
+            self.diagnostic_seen.set(true);
+            return Ok(());
+        }
+        let append_node = usage
+            == (CompilerUsage {
+                storage: crate::compiler_control::LOGICAL_NODE_BYTES,
+                ..CompilerUsage::default()
+            });
+        if !self.diagnostic_seen.get() || !append_node || self.stopped_at.get().is_some() {
+            return Ok(());
+        }
+        self.stopped_at.set(Some(self.control.usage()));
+        match self.stop {
+            LoweringPublicationStop::Error => {
+                Err(self.control.stop_error(CompilerError::Invalidated))
+            }
+            LoweringPublicationStop::Cancel => {
+                assert!(self.control.cancel_handle().cancel());
+                Ok(())
+            }
+            LoweringPublicationStop::Panic => panic!("diagnostic append node"),
+        }
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+#[test]
+fn controlled_type_lowering_retires_diagnostics_on_abnormal_append_exit() {
+    for stop in [
+        LoweringPublicationStop::Error,
+        LoweringPublicationStop::Cancel,
+        LoweringPublicationStop::Panic,
+    ] {
+        let budget = StopAtDiagnosticAppend::new(stop);
+        let module = missing_type_module();
+        let run =
+            || World::new().lower_type(&budget, ModuleId(0), &module, &[], &[], ast::TypeId(0));
+        match stop {
+            LoweringPublicationStop::Error => {
+                assert!(matches!(run(), Err(CompilerError::Invalidated)));
+            }
+            LoweringPublicationStop::Cancel => {
+                assert!(matches!(run(), Err(CompilerError::Cancelled)));
+            }
+            LoweringPublicationStop::Panic => {
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
+            }
+        }
+        let stopped_at = budget.stopped_at.get().expect("injected publication stop");
+        assert_eq!(budget.control.usage(), stopped_at, "{stop:?}");
+    }
+}
+
 #[test]
 fn signature_walks_fit_an_ordinary_stack() {
     std::thread::spawn(|| {
@@ -172,16 +535,11 @@ fn signature_walks_fit_an_ordinary_stack() {
                 span: Span::new(0, 0),
             });
         }
-        let mut diagnostics = Vec::new();
-        let lowered = world.lower_type(
-            ModuleId(0),
-            &module,
-            &[],
-            &[],
-            ast::TypeId(20_000),
-            &mut diagnostics,
-        );
-        assert!(diagnostics.is_empty());
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let (lowered, diagnostics) = world
+            .lower_type(&budget, ModuleId(0), &module, &[], &[], ast::TypeId(20_000))
+            .unwrap();
+        assert!(diagnostics.as_ref().is_empty());
         let mut count = 0;
         let mut here = &lowered;
         while let Ty::Enum(id, args) = here {
@@ -191,6 +549,8 @@ fn signature_walks_fit_an_ordinary_stack() {
         }
         assert_eq!(count, 20_000);
         assert!(here.is_unit());
+        retire::finish(&budget, lowered, Ok(())).unwrap();
+        diagnostics.retire_in(&budget).unwrap();
 
         let mut first = Ty::Struct(world.range, Vec::new());
         let mut second = Ty::Int;
@@ -242,15 +602,10 @@ fn type_lowering_keeps_parent_and_child_diagnostic_order() {
             span,
         });
     }
-    let mut diagnostics = Vec::new();
-    let ty = World::new().lower_type(
-        ModuleId(0),
-        &module,
-        &[],
-        &[],
-        ast::TypeId(4),
-        &mut diagnostics,
-    );
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let (ty, diagnostics) = World::new()
+        .lower_type(&budget, ModuleId(0), &module, &[], &[], ast::TypeId(4))
+        .unwrap();
     assert_eq!(
         ty,
         Ty::Fn(
@@ -258,7 +613,11 @@ fn type_lowering_keeps_parent_and_child_diagnostic_order() {
             Box::new(Ty::Error)
         )
     );
-    let found: Vec<_> = diagnostics.iter().map(|d| (d.code, d.span.start)).collect();
+    let found: Vec<_> = diagnostics
+        .as_ref()
+        .iter()
+        .map(|d| (d.code, d.span.start))
+        .collect();
     assert_eq!(
         found,
         [
@@ -269,6 +628,424 @@ fn type_lowering_keeps_parent_and_child_diagnostic_order() {
             ("unknown-type", 2),
         ]
     );
+    retire::finish(&budget, ty, Ok(())).unwrap();
+    diagnostics.retire_in(&budget).unwrap();
+}
+
+#[derive(Clone, Copy, Debug)]
+enum LateBoundary {
+    LowerSignatures,
+    OpaqueCopy,
+    Overloads,
+    PublicSignatures,
+    ResourceCleanups,
+}
+
+fn late_name(text: &str, start: u32) -> ast::Name {
+    ast::Name {
+        text: text.into(),
+        span: Span::new(start, start + 1),
+    }
+}
+
+fn late_struct(name: &str, start: u32, resource: bool, opaque: bool, public: bool) -> ast::Item {
+    ast::Item::Struct(ast::StructDef {
+        docs: String::new(),
+        is_resource: resource,
+        is_opaque: opaque,
+        name: late_name(name, start),
+        generics: Vec::new(),
+        fields: Vec::new(),
+        is_pub: public,
+        span: Span::new(start, start + 1),
+    })
+}
+
+struct LateFixture {
+    kind: LateBoundary,
+    world: World,
+    module: ast::Module,
+    module_id: ModuleId,
+    primary: StructId,
+    diagnostics: Vec<Diagnostic>,
+    storage: TableStorage,
+}
+
+impl LateFixture {
+    fn new(kind: LateBoundary) -> Self {
+        let mut module = ast::Module::default();
+        module.exprs.push(ast::Expr {
+            kind: ast::ExprKind::Tuple(Vec::new()),
+            span: Span::new(0, 1),
+        });
+        match kind {
+            LateBoundary::LowerSignatures => {
+                module.types.push(ast::TypeRef {
+                    kind: ast::TypeRefKind::Path {
+                        segments: vec![late_name("Int", 2)],
+                        args: Vec::new(),
+                    },
+                    span: Span::new(2, 3),
+                });
+                let mut item = match late_struct("Record", 3, false, false, false) {
+                    ast::Item::Struct(item) => item,
+                    _ => unreachable!(),
+                };
+                item.fields.extend([
+                    ast::Field {
+                        name: late_name("value", 4),
+                        ty: ast::TypeId(0),
+                    },
+                    ast::Field {
+                        name: late_name("value", 5),
+                        ty: ast::TypeId(0),
+                    },
+                ]);
+                module.items.push(ast::Item::Struct(item));
+            }
+            LateBoundary::OpaqueCopy => {
+                module.items.extend([
+                    late_struct("Linear", 2, true, false, false),
+                    late_struct("Hidden", 3, false, true, true),
+                ]);
+            }
+            LateBoundary::Overloads => {
+                for index in 0..2 {
+                    module.items.push(ast::Item::Fn(ast::FnDef {
+                        site: ast::ItemId::Item(index),
+                        docs: String::new(),
+                        name: late_name("f", 2 + index),
+                        generics: Vec::new(),
+                        params: Vec::new(),
+                        ret: None,
+                        uses: None,
+                        sig_end: 0,
+                        body: ast::ExprId(0),
+                        is_pub: false,
+                        span: Span::new(2 + index, 3 + index),
+                    }));
+                }
+            }
+            LateBoundary::PublicSignatures => {
+                module.items.extend([
+                    late_struct("Hidden", 2, false, false, false),
+                    late_struct("Visible", 3, false, false, true),
+                ]);
+            }
+            LateBoundary::ResourceCleanups => {
+                module
+                    .items
+                    .push(late_struct("Handle", 2, true, false, false));
+            }
+        }
+        let mut world = World::new();
+        let mut registration = Vec::new();
+        let module_id = world.register_module("late", &module, &mut registration);
+        assert!(registration.is_empty());
+        let primary_name = match kind {
+            LateBoundary::LowerSignatures => "Record",
+            LateBoundary::OpaqueCopy | LateBoundary::PublicSignatures => "Hidden",
+            LateBoundary::Overloads => "Range",
+            LateBoundary::ResourceCleanups => "Handle",
+        };
+        let primary = if matches!(kind, LateBoundary::Overloads) {
+            world.range
+        } else {
+            match world.module(module_id).types[primary_name] {
+                TypeDef::Struct(id) => id,
+                TypeDef::Enum(_) => unreachable!(),
+            }
+        };
+        match kind {
+            LateBoundary::OpaqueCopy => {
+                let linear = match world.module(module_id).types["Linear"] {
+                    TypeDef::Struct(id) => id,
+                    TypeDef::Enum(_) => unreachable!(),
+                };
+                let hidden = match world.module(module_id).types["Hidden"] {
+                    TypeDef::Struct(id) => id,
+                    TypeDef::Enum(_) => unreachable!(),
+                };
+                world.structs[hidden.0 as usize]
+                    .fields
+                    .push(("value".into(), Ty::Struct(linear, Vec::new())));
+            }
+            LateBoundary::PublicSignatures => {
+                let visible = match world.module(module_id).types["Visible"] {
+                    TypeDef::Struct(id) => id,
+                    TypeDef::Enum(_) => unreachable!(),
+                };
+                world.structs[visible.0 as usize]
+                    .fields
+                    .push(("value".into(), Ty::Struct(primary, Vec::new())));
+            }
+            LateBoundary::ResourceCleanups => {
+                world.structs[primary.0 as usize].close = Some(FnId(u32::MAX));
+            }
+            _ => {}
+        }
+        Self {
+            kind,
+            world,
+            module,
+            module_id,
+            primary,
+            diagnostics: vec![Diagnostic::error("prefix", Span::new(0, 1), "earlier")],
+            storage: TableStorage::default(),
+        }
+    }
+
+    fn run(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        match self.kind {
+            LateBoundary::LowerSignatures => self
+                .world
+                .lower_signatures(
+                    budget,
+                    self.module_id,
+                    &self.module,
+                    &mut self.diagnostics,
+                    &self.storage,
+                )
+                .map(drop),
+            LateBoundary::OpaqueCopy => self.world.validate_opaque_copy_contracts_in(
+                budget,
+                self.module_id,
+                &mut self.diagnostics,
+                &self.storage,
+            ),
+            LateBoundary::Overloads => self.world.check_overloads_in(
+                budget,
+                self.module_id,
+                &mut self.diagnostics,
+                &self.storage,
+            ),
+            LateBoundary::PublicSignatures => self.world.check_public_signatures_in(
+                budget,
+                self.module_id,
+                &mut self.diagnostics,
+                &self.storage,
+            ),
+            LateBoundary::ResourceCleanups => self.world.resolve_resource_cleanups_in(
+                budget,
+                self.module_id,
+                &mut self.diagnostics,
+                &self.storage,
+            ),
+        }
+    }
+
+    fn assert_unchanged(&self) {
+        assert_eq!(
+            self.diagnostics
+                .iter()
+                .map(|value| value.code)
+                .collect::<Vec<_>>(),
+            ["prefix"],
+            "{:?}",
+            self.kind
+        );
+        match self.kind {
+            LateBoundary::LowerSignatures => {
+                assert!(self.world.struct_info(self.primary).fields.is_empty());
+            }
+            LateBoundary::ResourceCleanups => {
+                assert_eq!(
+                    self.world.struct_info(self.primary).close,
+                    Some(FnId(u32::MAX))
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn assert_committed(&self) {
+        let expected = match self.kind {
+            LateBoundary::LowerSignatures => "duplicate-field",
+            LateBoundary::OpaqueCopy => "opaque-copy-contract",
+            LateBoundary::Overloads => "duplicate-name",
+            LateBoundary::PublicSignatures => "private-in-public",
+            LateBoundary::ResourceCleanups => "resource-without-close",
+        };
+        assert_eq!(
+            self.diagnostics
+                .iter()
+                .map(|value| value.code)
+                .collect::<Vec<_>>(),
+            ["prefix", expected],
+            "{:?}",
+            self.kind
+        );
+        match self.kind {
+            LateBoundary::LowerSignatures => {
+                assert_eq!(self.world.struct_info(self.primary).fields.len(), 1);
+            }
+            LateBoundary::ResourceCleanups => {
+                assert_eq!(self.world.struct_info(self.primary).close, None);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn late_boundary_usage(
+    kind: LateBoundary,
+    profile: CompilerProfile,
+) -> Result<CompilerUsage, CompilerError> {
+    let budget = CompilerControl::new(profile);
+    let mut fixture = LateFixture::new(kind);
+    fixture.run(&budget)?;
+    fixture.assert_committed();
+    let usage = budget.usage();
+    budget.try_publish()?;
+    Ok(usage)
+}
+
+#[test]
+fn late_world_boundaries_have_exact_and_one_under_bills() {
+    for kind in [
+        LateBoundary::LowerSignatures,
+        LateBoundary::OpaqueCopy,
+        LateBoundary::Overloads,
+        LateBoundary::PublicSignatures,
+        LateBoundary::ResourceCleanups,
+    ] {
+        let measured = late_boundary_usage(kind, CompilerProfile::default()).unwrap();
+        assert_eq!(measured.diagnostics, 1, "{kind:?}");
+        let exact = CompilerLimits {
+            work: measured.work,
+            storage: measured.storage,
+            diagnostics: measured.diagnostics,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap();
+        assert_eq!(late_boundary_usage(kind, exact), Ok(measured), "{kind:?}");
+        for limits in [
+            CompilerLimits {
+                work: measured.work - 1,
+                storage: measured.storage,
+                diagnostics: measured.diagnostics,
+                ..CompilerLimits::V1
+            },
+            CompilerLimits {
+                work: measured.work,
+                storage: measured.storage - 1,
+                diagnostics: measured.diagnostics,
+                ..CompilerLimits::V1
+            },
+            CompilerLimits {
+                work: measured.work,
+                storage: measured.storage,
+                diagnostics: measured.diagnostics - 1,
+                ..CompilerLimits::V1
+            },
+        ] {
+            let budget = CompilerControl::new(limits.validate().unwrap());
+            let mut fixture = LateFixture::new(kind);
+            assert!(matches!(
+                fixture.run(&budget),
+                Err(CompilerError::BudgetExceeded { .. })
+            ));
+            fixture.assert_unchanged();
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FinalPollStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct StopAtPoll {
+    control: CompilerControl,
+    target: usize,
+    polls: std::cell::Cell<usize>,
+    stop: Option<FinalPollStop>,
+}
+
+impl StopAtPoll {
+    fn counting() -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target: usize::MAX,
+            polls: std::cell::Cell::new(0),
+            stop: None,
+        }
+    }
+
+    fn stopping(target: usize, stop: FinalPollStop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            polls: std::cell::Cell::new(0),
+            stop: Some(stop),
+        }
+    }
+}
+
+impl Budget for StopAtPoll {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if poll == self.target {
+            match self.stop.expect("a configured final-poll stop") {
+                FinalPollStop::Error => {
+                    return Err(self.control.stop_error(CompilerError::Invalidated));
+                }
+                FinalPollStop::Cancel => {
+                    assert!(self.control.cancel_handle().cancel());
+                }
+                FinalPollStop::Panic => panic!("late world final poll"),
+            }
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+#[test]
+fn late_world_boundaries_publish_only_after_the_final_poll() {
+    for kind in [
+        LateBoundary::LowerSignatures,
+        LateBoundary::OpaqueCopy,
+        LateBoundary::Overloads,
+        LateBoundary::PublicSignatures,
+        LateBoundary::ResourceCleanups,
+    ] {
+        let counting = StopAtPoll::counting();
+        LateFixture::new(kind).run(&counting).unwrap();
+        let final_poll = counting.polls.get();
+        for stop in [
+            FinalPollStop::Error,
+            FinalPollStop::Cancel,
+            FinalPollStop::Panic,
+        ] {
+            let budget = StopAtPoll::stopping(final_poll, stop);
+            let mut fixture = LateFixture::new(kind);
+            let mut run = || fixture.run(&budget);
+            match stop {
+                FinalPollStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+                FinalPollStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+                FinalPollStop::Panic => {
+                    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
+                }
+            }
+            fixture.assert_unchanged();
+        }
+    }
 }
 
 #[test]

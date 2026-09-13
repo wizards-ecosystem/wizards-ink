@@ -1,7 +1,7 @@
 use std::fmt;
 use std::iter::FusedIterator;
 
-use crate::check::types::materialize::{Controlled, Materializer, Ordinary, ordinary};
+use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
@@ -15,7 +15,7 @@ const ALL: [BehaviorFacet; 5] = [
     BehaviorFacet::Nonportable,
 ];
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub struct FacetSet {
     bits: u8,
 }
@@ -55,11 +55,11 @@ impl FacetSet {
         self.contains_for(&Controlled(budget), value)
     }
 
-    pub(super) fn new_for<M: Materializer>(meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
-        meter.poll()?;
-        Ok(Self::new())
+        meter.prepay_retirement(1)?;
+        Ok(Self { bits: 0 })
     }
     pub(super) fn contains_for<M: Materializer>(
         &self,
@@ -71,7 +71,7 @@ impl FacetSet {
         meter.poll()?;
         Ok(contains)
     }
-    pub(super) fn insert_for<M: Materializer>(
+    pub(super) fn insert_for<M: Producer>(
         &mut self,
         meter: &M,
         value: BehaviorFacet,
@@ -83,36 +83,46 @@ impl FacetSet {
             return Ok(false);
         }
         meter.nodes(1)?;
-        meter.poll()?;
+        meter.prepay_retirement(1)?;
         self.bits |= bit;
         Ok(true)
     }
-    pub(super) fn copy_for<M: Materializer>(&self, meter: &M) -> Result<Self, M::Error> {
-        meter.work(1)?;
-        meter.nodes(1)?;
-        for _ in self.iter() {
+    pub(super) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
+        let mut copied = Self::new_for(meter)?;
+        for value in self.iter() {
             meter.work(2)?;
             meter.nodes(1)?;
+            meter.prepay_retirement(1)?;
+            copied.bits |= bit(*value);
         }
         meter.poll()?;
-        Ok(Self { bits: self.bits })
+        Ok(copied)
     }
-    pub(super) fn extend_for<M: Materializer>(
+    pub(super) fn extend_for<M: Producer>(
         &mut self,
         meter: &M,
         other: &Self,
     ) -> Result<bool, M::Error> {
         meter.work(1)?;
         let mut bits = other.bits;
-        let mut changed = false;
+        let mut added = 0;
         while bits != 0 {
             meter.work(1)?;
             let index = bits.trailing_zeros() as usize;
-            changed |= self.insert_for(meter, ALL[index])?;
+            meter.work(1)?;
+            let candidate = bit(ALL[index]);
+            if self.bits & candidate == 0 {
+                meter.nodes(1)?;
+                meter.prepay_retirement(1)?;
+                added |= candidate;
+            } else {
+                meter.poll()?;
+            }
             bits &= bits - 1;
         }
         meter.poll()?;
-        Ok(changed)
+        self.bits |= added;
+        Ok(added != 0)
     }
     pub(super) fn equal_for<M: Materializer>(
         &self,
@@ -133,6 +143,12 @@ impl FacetSet {
         meter.work(count)?;
         meter.poll()?;
         meter.add(1, count)
+    }
+}
+
+impl Default for FacetSet {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

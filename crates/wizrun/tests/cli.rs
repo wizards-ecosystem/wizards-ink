@@ -47,8 +47,8 @@ fn the_runner_executes_an_artifact_without_the_compiler() {
 }
 
 #[test]
-fn the_runner_rejects_corrupt_bytes_before_execution() {
-    let (path, mut bytes) = artifact("corrupt");
+fn the_runner_reports_the_exact_unsupported_version_contract() {
+    let (path, mut bytes) = artifact("unsupported-version");
     bytes[8] = 2;
     std::fs::write(&path, bytes).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_wizrun"))
@@ -57,7 +57,7 @@ fn the_runner_rejects_corrupt_bytes_before_execution() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("version is unsupported"));
+    assert_eq!(output.stderr, b"error: artifact version is unsupported\n");
     std::fs::remove_file(path).unwrap();
 }
 

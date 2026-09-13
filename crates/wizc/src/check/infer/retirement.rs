@@ -1,20 +1,11 @@
-use super::resources::ScopeBindings;
+use super::resources::{ScopeBindings, TableStorage};
 use super::{BodyCtx, CaptureInfo, CheckResult, LocalInfo};
-use crate::check::transaction::retire::{Retirement, add};
+use crate::check::transaction::retire::{Publication, Retirement, add, record};
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, Hole, IndexKind,
-    ModuleTables, NameRes, PatRes, StorageRoot, linear,
+    ModuleTables, NameRes, PatRes, StorageRoot, Ty, linear,
 };
 use crate::compiler_control::materialize::Budget;
-
-fn record<const N: usize>(budget: &dyn Budget, owned: [&dyn Retirement; N]) -> CheckResult<u64> {
-    budget.work(1)?;
-    let mut work = 1;
-    for value in owned {
-        work = add(budget, work, value.retirement_work_in(budget)?)?;
-    }
-    Ok(work)
-}
 
 macro_rules! fixed {
     ($($ty:ty),* $(,)?) => {$(
@@ -34,6 +25,17 @@ fixed!(
     IndexKind,
     CaptureSource
 );
+
+impl Retirement for TableStorage {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        budget.work(1)?;
+        let mut work = 1;
+        for storage in self.map_storages() {
+            work = add(budget, work, storage.retirement_work_in(budget)?)?;
+        }
+        Ok(work)
+    }
+}
 
 impl Retirement for LocalInfo {
     fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
@@ -170,6 +172,46 @@ impl Retirement for ModuleTables {
             ],
         )
     }
+}
+
+impl Publication for (crate::span::Span, Ty) {
+    const ADMISSION_WORK: u64 = 2;
+}
+
+impl Publication for (crate::ast::ExprId, Ty) {
+    const ADMISSION_WORK: u64 = 2;
+}
+
+impl Publication for (crate::ast::PatId, Ty) {
+    const ADMISSION_WORK: u64 = 2;
+}
+
+impl Publication for (crate::ast::ExprId, Vec<Ty>) {
+    const ADMISSION_WORK: u64 = 2;
+}
+
+impl Publication for LocalInfo {
+    const ADMISSION_WORK: u64 = 1;
+}
+
+impl Publication for ScopeBindings {
+    const ADMISSION_WORK: u64 = 2;
+}
+
+impl Publication for CaptureInfo {
+    const ADMISSION_WORK: u64 = 2;
+}
+
+impl Publication for BodyCtx {
+    const ADMISSION_WORK: u64 = 5;
+}
+
+impl Publication for Binding {
+    const ADMISSION_WORK: u64 = 2;
+}
+
+impl Publication for Hole {
+    const ADMISSION_WORK: u64 = 1;
 }
 
 #[cfg(test)]

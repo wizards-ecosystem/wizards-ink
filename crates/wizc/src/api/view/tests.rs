@@ -61,7 +61,7 @@ fn controlled_program_diagnostics_preserve_module_order_scalar_positions_and_pay
     let (modules, checked) = program();
     assert_eq!(checked.module_tables.len(), modules.len() + 1);
     let view = ProgramView::new(&modules, &checked);
-    let expected = serde_json::to_value(view.diagnostics()).unwrap();
+    let expected = serde_json::to_value(view.diagnostics().unwrap()).unwrap();
     let request = CompilerRequest::new(
         CompilerLimits {
             diagnostics: 0,
@@ -100,7 +100,9 @@ fn controlled_program_diagnostics_preserve_module_order_scalar_positions_and_pay
     assert_eq!(request.control().usage().diagnostics, 0);
     assert_eq!(
         diagnostics_of_with_request(&request, &modules[..1], &checked).unwrap(),
-        ProgramView::new(&modules[..1], &checked).diagnostics()
+        ProgramView::new(&modules[..1], &checked)
+            .diagnostics()
+            .unwrap()
     );
     request.try_publish().unwrap();
     assert!(matches!(
@@ -182,7 +184,7 @@ fn session_diagnostic_projection_obeys_shared_control_without_requerying() {
     assert!(!found.is_empty());
     assert_eq!(
         serde_json::to_value(found).unwrap(),
-        serde_json::to_value(session.diagnostics()).unwrap()
+        serde_json::to_value(session.diagnostics().unwrap()).unwrap()
     );
     assert_eq!(session.query_counts(), before);
     request.try_publish().unwrap();
@@ -193,7 +195,10 @@ fn controlled_file_lookup_and_utf16_positions_preserve_view_semantics() {
     let (modules, checked) = program();
     let view = ProgramView::new(&modules, &checked);
     let request = CompilerRequest::new(CompilerProfile::default());
-    assert_eq!(view.files_with_request(&request).unwrap(), view.files());
+    assert_eq!(
+        view.files_with_request(&request).unwrap(),
+        view.files().unwrap()
+    );
     for file in ["z.wzi", "./z.wzi", "z"] {
         let positions = view
             .positions_with_request(&request, file)
@@ -205,7 +210,7 @@ fn controlled_file_lookup_and_utf16_positions_preserve_view_semantics() {
             .map(|(offset, _)| offset as u32)
             .chain(std::iter::once(modules[0].source.len() as u32))
         {
-            let expected = view.at_utf16(file, offset).unwrap();
+            let expected = view.at_utf16(file, offset).unwrap().unwrap();
             assert_eq!(
                 positions.utf16_span(Span::new(offset, offset)).unwrap(),
                 (expected, expected)
@@ -215,6 +220,7 @@ fn controlled_file_lookup_and_utf16_positions_preserve_view_semantics() {
             positions.utf16_span(Span::new(3, 9)).unwrap(),
             (At { line: 0, column: 3 }, At { line: 0, column: 6 })
         );
+        positions.retire_with_request(&request).unwrap();
     }
     assert!(
         view.positions_with_request(&request, "absent.wzi")
@@ -232,10 +238,14 @@ fn controlled_file_lookup_and_utf16_positions_preserve_view_semantics() {
             .unwrap();
         assert_eq!(
             positions.utf16_span(Span::new(0, 9)).unwrap().1,
-            aliases.at_utf16(file, 9).unwrap()
+            aliases.at_utf16(file, 9).unwrap().unwrap()
         );
+        positions.retire_with_request(&request).unwrap();
     }
-    assert_ne!(aliases.at_utf16("a.wzi", 9), aliases.at_utf16("./a.wzi", 9));
+    assert_ne!(
+        aliases.at_utf16("a.wzi", 9).unwrap(),
+        aliases.at_utf16("./a.wzi", 9).unwrap()
+    );
 
     let session = Session::from_modules(
         vec![project::analyze_source("main", "main.wzi", "fn main() {}".to_string()).unwrap()],
@@ -270,6 +280,10 @@ fn controlled_positions_reject_malformed_spans_and_share_sticky_control() {
             positions.utf16_span(Span::new(3, 9)),
             Err(CompilerError::Invalidated)
         );
+        assert_eq!(
+            positions.retire_with_request(&request),
+            Err(CompilerError::Invalidated)
+        );
         assert_eq!(request.try_publish(), Err(CompilerError::Invalidated));
     }
 
@@ -288,6 +302,10 @@ fn controlled_positions_reject_malformed_spans_and_share_sticky_control() {
         view.files_with_request(&request),
         Err(CompilerError::Cancelled)
     ));
+    assert_eq!(
+        positions.retire_with_request(&request),
+        Err(CompilerError::Cancelled)
+    );
     assert_eq!(request.control().usage(), before);
     assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
 

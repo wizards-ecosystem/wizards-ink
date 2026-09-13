@@ -23,6 +23,7 @@ fn session(source: &str) -> Session {
 fn codes(source: &str) -> Vec<&'static str> {
     session(source)
         .diagnostics()
+        .unwrap()
         .iter()
         .map(|entry| entry.diagnostic.code)
         .collect()
@@ -42,7 +43,8 @@ fn the_two_halves_arrive_in_source_order() {
     let found = session(include_str!(
         "fixtures/embedded/syntax-errors/resilience/the_two_halves_arrive_in_source_order-01.wzi"
     ))
-    .diagnostics();
+    .diagnostics()
+    .unwrap();
     let spans: Vec<u32> = found.iter().map(|e| e.diagnostic.span.start).collect();
     let mut sorted = spans.clone();
     sorted.sort();
@@ -599,7 +601,7 @@ fn an_unnamed_item_is_not_offered_as_a_name() {
     )
     .unwrap();
     let offset = source.find("???").expect("the hole") as u32;
-    for symbol in session.symbols("main.wzi", offset) {
+    for symbol in session.symbols("main.wzi", offset).unwrap() {
         assert!(
             !symbol.name.is_empty() && !symbol.name.starts_with('\0'),
             "offered {:?}",

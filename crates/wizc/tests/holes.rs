@@ -13,7 +13,7 @@ const PROGRAM: &str = include_str!("fixtures/embedded/programs/holes/session-01.
 #[test]
 fn a_hole_is_a_warning_not_an_error() {
     let session = session(PROGRAM);
-    let found = session.diagnostics();
+    let found = session.diagnostics().unwrap();
     assert_eq!(found.len(), 2, "{found:?}");
     for entry in &found {
         assert_eq!(entry.diagnostic.code, "hole");
@@ -30,7 +30,7 @@ fn a_hole_is_a_warning_not_an_error() {
 
 #[test]
 fn a_hole_takes_the_type_that_belongs_there() {
-    let holes = session(PROGRAM).holes();
+    let holes = session(PROGRAM).holes().unwrap();
     assert_eq!(holes.len(), 2);
     assert_eq!(holes[0].expected, "User");
     assert_eq!(holes[1].expected, "User");
@@ -38,14 +38,14 @@ fn a_hole_takes_the_type_that_belongs_there() {
 
 #[test]
 fn a_hole_knows_what_a_function_here_may_do() {
-    let holes = session(PROGRAM).holes();
+    let holes = session(PROGRAM).holes().unwrap();
     assert!(holes[0].allowed_effects.is_empty(), "the pure one");
     assert_eq!(holes[1].allowed_effects, vec!["io".to_string()]);
 }
 
 #[test]
 fn a_hole_knows_what_is_in_scope() {
-    let holes = session(PROGRAM).holes();
+    let holes = session(PROGRAM).holes().unwrap();
     let names: Vec<&str> = holes[0].in_scope.iter().map(|s| s.name.as_str()).collect();
     assert!(names.contains(&"id"), "{names:?}");
     assert!(names.contains(&"fallback"), "{names:?}");
@@ -54,7 +54,7 @@ fn a_hole_knows_what_is_in_scope() {
 
 #[test]
 fn what_already_has_the_type_is_offered_first() {
-    let holes = session(PROGRAM).holes();
+    let holes = session(PROGRAM).holes().unwrap();
     let fits = &holes[0].fits;
     assert_eq!(fits[0].text, "fallback");
     assert_eq!(fits[0].kind, "exact");
@@ -68,7 +68,7 @@ fn what_already_has_the_type_is_offered_first() {
 #[test]
 fn bare_variants_are_ranked_as_values_and_constructors() {
     let source = include_str!("fixtures/embedded/programs/holes/bare_variants_are_ranked-01.wzi");
-    let holes = session(source).holes();
+    let holes = session(source).holes().unwrap();
     let fits: Vec<(&str, &str)> = holes[0]
         .fits
         .iter()
@@ -89,7 +89,7 @@ fn fits_cap_the_ranked_values_after_sorting_the_visible_scope() {
         .replace("{parameters}", &parameters);
     let session = session(&source);
     assert!(!session.checked.has_errors());
-    let holes = session.holes();
+    let holes = session.holes().unwrap();
     assert_eq!(
         holes[0]
             .fits
@@ -144,7 +144,7 @@ fn written_and_cursor_holes_share_the_complete_refinement_policy() {
 
 #[test]
 fn a_fit_the_clause_does_not_allow_is_not_a_fit() {
-    let holes = session(PROGRAM).holes();
+    let holes = session(PROGRAM).holes().unwrap();
     let pure: Vec<&str> = holes[0].fits.iter().map(|f| f.text.as_str()).collect();
     assert!(
         !pure.contains(&"ask(_)"),
@@ -161,7 +161,7 @@ fn a_fit_the_clause_does_not_allow_is_not_a_fit() {
 
 #[test]
 fn a_hole_never_suggests_the_function_it_is_in() {
-    let holes = session(PROGRAM).holes();
+    let holes = session(PROGRAM).holes().unwrap();
     assert!(
         !holes[0]
             .fits
@@ -202,7 +202,8 @@ fn one_hole_does_not_cascade() {
     let found = session(include_str!(
         "fixtures/embedded/programs/holes/one_hole_does_not_cascade-01.wzi"
     ))
-    .diagnostics();
+    .diagnostics()
+    .unwrap();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].diagnostic.message, "`???` here is Int");
 }
@@ -214,7 +215,7 @@ fn a_hole_never_cascades() {
     // hole's, so it is the hole that gets reported, once, as a warning.
     let source = include_str!("fixtures/embedded/programs/holes/a_hole_never_cascades-01.wzi");
     let session = session(source);
-    let found = session.diagnostics();
+    let found = session.diagnostics().unwrap();
     assert!(
         found.iter().all(|e| e.diagnostic.code == "hole"),
         "{found:?}"
@@ -228,7 +229,7 @@ fn a_hole_nothing_pins_down_says_so() {
     let unpinned = session(include_str!(
         "fixtures/embedded/programs/holes/a_hole_nothing_pins_down_says_so-01.wzi"
     ));
-    let found = unpinned.diagnostics();
+    let found = unpinned.diagnostics().unwrap();
     assert!(
         found[0].diagnostic.message.starts_with("nothing here says"),
         "{:?}",
@@ -239,7 +240,7 @@ fn a_hole_nothing_pins_down_says_so() {
         "fixtures/embedded/programs/holes/a_hole_nothing_pins_down_says_so-02.wzi"
     ));
     assert_eq!(
-        partial.diagnostics()[0].diagnostic.message,
+        partial.diagnostics().unwrap()[0].diagnostic.message,
         "`???` here is fn(Int) -> _"
     );
 }
@@ -390,7 +391,8 @@ fn an_unpinned_hole_is_the_only_thing_reported() {
     let found = session(include_str!(
         "fixtures/embedded/programs/holes/an_unpinned_hole_is_the_only_thing_reported-01.wzi"
     ))
-    .diagnostics();
+    .diagnostics()
+    .unwrap();
     assert_eq!(
         found.iter().map(|e| e.diagnostic.code).collect::<Vec<_>>(),
         vec!["hole"]
@@ -404,7 +406,8 @@ fn a_partly_known_hole_still_shows_what_is_known() {
     let found = session(include_str!(
         "fixtures/embedded/programs/holes/a_partly_known_hole_still_shows_what_is_known-01.wzi"
     ))
-    .diagnostics();
+    .diagnostics()
+    .unwrap();
     assert_eq!(
         found.iter().map(|e| e.diagnostic.code).collect::<Vec<_>>(),
         vec!["hole"]

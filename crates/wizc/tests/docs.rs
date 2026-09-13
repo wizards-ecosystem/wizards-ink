@@ -10,7 +10,7 @@ use wizc::project;
 fn session(source: &str) -> Session {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     let session = Session::from_modules(modules, 0).unwrap();
-    let found = session.diagnostics();
+    let found = session.diagnostics().unwrap();
     assert!(found.is_empty(), "{:?}", found[0].diagnostic);
     session
 }
@@ -53,7 +53,10 @@ fn hover_reads_the_same_text() {
     let session = session(PROGRAM);
     // the `greet` being called in `main`
     let offset = PROGRAM.find("greet(\"a\")").expect("the call") as u32;
-    let hover = session.hover("main.wzi", offset + 1).expect("a hover");
+    let hover = session
+        .hover("main.wzi", offset + 1)
+        .unwrap()
+        .expect("a hover");
     assert_eq!(hover.what, "fn greet");
     assert_eq!(hover.docs, "Greets everyone, loudly.");
     assert_eq!(hover.effects, vec!["io".to_string()]);

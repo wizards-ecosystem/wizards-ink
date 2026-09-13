@@ -19,11 +19,12 @@ pub(crate) fn prepare_box<T>(meter: &dyn Budget) -> Result<BoxReservation<T>, Co
     let pointer = if layout.size() == 0 {
         NonNull::<MaybeUninit<T>>::dangling()
     } else {
-        // Layout is nonzero here; null is a recoverable allocation failure.
+        // SAFETY: `Layout::new` is valid and this branch excludes zero size.
         let pointer = unsafe { alloc(layout) }.cast::<MaybeUninit<T>>();
         NonNull::new(pointer).ok_or_else(|| meter.stop_error(CompilerError::AllocationFailed))?
     };
-    // Aligned global storage is valid for MaybeUninit<T>; Box owns its release.
+    // SAFETY: the pointer is uniquely owned, aligned, and either allocated with
+    // this layout or the canonical dangling pointer for a zero-sized value.
     let reservation = BoxReservation(unsafe { Box::from_raw(pointer.as_ptr()) });
     meter.poll()?;
     Ok(reservation)

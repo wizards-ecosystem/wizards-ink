@@ -5,7 +5,7 @@ use crate::compiler_control::materialize::{Budget, reserve_map, reserve_vec, tex
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
 use crate::db::accounting::SourceKey;
 
-use super::Request;
+use super::{Request, RequestLease};
 
 #[derive(Default)]
 pub(super) struct SourceRegistry {
@@ -24,6 +24,10 @@ struct Versions {
 }
 
 impl Request {
+    fn source_registry(&self) -> Result<RequestLease<SourceRegistry>, CompilerError> {
+        RequestLease::take(&self.control, &self.sources)
+    }
+
     pub(in crate::db) fn source_key(
         &self,
         path: &str,
@@ -32,10 +36,7 @@ impl Request {
         self.poll()?;
         self.control
             .check_source_bytes(bytes(&self.control, text)?)?;
-        let mut sources = self
-            .sources
-            .lock()
-            .expect("compiler source registry poisoned");
+        let mut sources = self.source_registry()?;
         sources.admit(&self.control, path, text)
     }
 
@@ -45,33 +46,40 @@ impl Request {
         text: &str,
     ) -> Result<SourceKey, CompilerError> {
         self.poll()?;
-        let sources = self
-            .sources
-            .lock()
-            .expect("compiler source registry poisoned");
-        let file = sources
+        let sources = self.source_registry()?;
+        sources.guard(&self.control, path, text)
+    }
+}
+
+impl SourceRegistry {
+    fn guard(
+        &self,
+        budget: &dyn Budget,
+        path: &str,
+        text: &str,
+    ) -> Result<SourceKey, CompilerError> {
+        budget.lookup(bytes(budget, path)?)?;
+        let file = self
             .aliases
             .get(path)
-            .ok_or_else(|| self.stop(CompilerError::Invalidated))?;
-        let versions = sources
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        budget.lookup(bytes(budget, file)?)?;
+        let versions = self
             .files
             .get(file)
-            .ok_or_else(|| self.stop(CompilerError::Invalidated))?;
-        // Memo identity validation does not repeat frontdoor admission charges.
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         for previous in &versions.values {
-            self.poll()?;
-            if previous.as_ref() == text {
+            budget.work(1)?;
+            if text_eq(budget, previous, text)? {
                 return Ok(SourceKey {
                     file: file.clone(),
                     text: previous.clone(),
                 });
             }
         }
-        Err(self.stop(CompilerError::Invalidated))
+        Err(budget.stop_error(CompilerError::Invalidated))
     }
-}
 
-impl SourceRegistry {
     fn admit(
         &mut self,
         budget: &CompilerControl,

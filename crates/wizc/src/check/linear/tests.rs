@@ -1,4 +1,9 @@
 use super::*;
+use crate::compiler_control::{
+    CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
+};
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn push(ast: &mut ast::Module, kind: ExprKind) -> ExprId {
     let id = ExprId(ast.exprs.len() as u32);
@@ -9,20 +14,1044 @@ fn push(ast: &mut ast::Module, kind: ExprKind) -> ExprId {
     id
 }
 
+#[test]
+fn closure_body_publication_is_total_and_rejects_partial_metadata() {
+    let expr = ExprId(7);
+
+    let structural = CompilerControl::new(CompilerProfile::default());
+    assert_eq!(
+        published_closure_body(&structural, &ModuleTables::default(), expr),
+        Ok(false)
+    );
+    structural.try_publish().unwrap();
+
+    let mut published = ModuleTables::default();
+    published
+        .bodies
+        .insert(expr, crate::check::BodyInfo::default());
+    published.closures.insert(
+        expr,
+        crate::check::ClosureInfo {
+            escaping: false,
+            captures: Vec::new(),
+            capture_cells: HashSet::new(),
+        },
+    );
+    let valid = CompilerControl::new(CompilerProfile::default());
+    assert_eq!(published_closure_body(&valid, &published, expr), Ok(true));
+    valid.try_publish().unwrap();
+
+    for tables in [
+        ModuleTables {
+            bodies: HashMap::from([(expr, crate::check::BodyInfo::default())]),
+            ..ModuleTables::default()
+        },
+        ModuleTables {
+            closures: HashMap::from([(
+                expr,
+                crate::check::ClosureInfo {
+                    escaping: false,
+                    captures: Vec::new(),
+                    capture_cells: HashSet::new(),
+                },
+            )]),
+            ..ModuleTables::default()
+        },
+    ] {
+        let invalid = CompilerControl::new(CompilerProfile::default());
+        assert_eq!(
+            published_closure_body(&invalid, &tables, expr),
+            Err(CompilerError::Invalidated)
+        );
+        assert_eq!(invalid.poll(), Err(CompilerError::Invalidated));
+        assert_eq!(invalid.try_publish(), Err(CompilerError::Invalidated));
+    }
+}
+
+fn mixed_shape(depth: usize) -> (ast::Module, ExprId) {
+    let mut ast = ast::Module::default();
+    let condition = push(&mut ast, ExprKind::Bool(false));
+    let mut body = push(&mut ast, ExprKind::Tuple(Vec::new()));
+    let pattern = ast::PatId(0);
+    ast.pats.push(ast::Pat {
+        kind: ast::PatKind::Wildcard(Vec::new()),
+        span: Span::new(0, 1),
+    });
+    for level in 0..depth {
+        body = match level % 5 {
+            0 => push(
+                &mut ast,
+                ExprKind::If {
+                    cond: condition,
+                    then_branch: body,
+                    else_branch: None,
+                },
+            ),
+            1 => push(
+                &mut ast,
+                ExprKind::Match {
+                    scrutinee: condition,
+                    arms: vec![ast::MatchArm {
+                        pat: pattern,
+                        guard: Some(condition),
+                        body,
+                    }],
+                },
+            ),
+            2 => push(
+                &mut ast,
+                ExprKind::Block(ast::Block {
+                    stmts: vec![ast::Stmt {
+                        kind: StmtKind::Loop(ast::LoopKind::While { condition, body }),
+                        span: Span::new(0, 1),
+                    }],
+                    tail: None,
+                }),
+            ),
+            3 => {
+                let callee = push(
+                    &mut ast,
+                    ExprKind::Closure {
+                        params: Vec::new(),
+                        ret: None,
+                        body,
+                    },
+                );
+                push(
+                    &mut ast,
+                    ExprKind::Call {
+                        callee,
+                        type_args: Vec::new(),
+                        args: Vec::new(),
+                    },
+                )
+            }
+            _ => push(
+                &mut ast,
+                ExprKind::Scope {
+                    body,
+                    deterministic: false,
+                },
+            ),
+        };
+    }
+    (ast, body)
+}
+
 fn function_plans(
     world: &World,
     ast: &ast::Module,
     tables: &ModuleTables,
     function: FnId,
 ) -> (Drops, Drops) {
+    let budget = CompilerControl::new(CompilerProfile::default());
     let body = world.fn_info(function).body;
-    let mut walk = Walk::new(world, ast, tables);
-    walk.enter_fn(function);
-    let flow = walk.expr(body);
-    walk.leave_block(flow, ast.expr(body).span, Some(body));
-    let (diagnostics, plans) = walk.finish();
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    (plans.0, plans.1)
+    let mut output = ModuleOutput::new(&budget).unwrap();
+    {
+        let mut walk = Walk::new(&budget, world, ast, tables, &mut output).unwrap();
+        walk.enter_fn(function).unwrap();
+        let flow = walk.expr(body).unwrap();
+        walk.leave_block(flow, ast.expr(body).span, Some(body))
+            .unwrap();
+        walk.finish().unwrap();
+    }
+    assert!(
+        output.diagnostics.as_slice().is_empty(),
+        "{:?}",
+        output.diagnostics.as_slice()
+    );
+    let mut published = publish_single_output(&budget, output);
+    (
+        std::mem::take(&mut published.drops),
+        std::mem::take(&mut published.unwind_drops),
+    )
+}
+
+fn publish_single_output(budget: &dyn Budget, output: ModuleOutput) -> ModuleTables {
+    let mut outputs = owned_vec(budget).unwrap();
+    let mut capacity = 0;
+    reserve_vec(budget, &mut outputs, &mut capacity, 1).unwrap();
+    budget.work(1).unwrap();
+    budget.nodes(1).unwrap();
+    outputs.push(output);
+    let mut tables = [ModuleTables::default()];
+    let storage = [TableStorage::default()];
+    publish(budget, &mut tables, &storage, outputs).unwrap();
+    tables.into_iter().next().unwrap()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct LinearSnapshot {
+    diagnostics: Vec<Diagnostic>,
+    linear_temps: HashMap<ExprId, u32>,
+    drops: Drops,
+    unwind_drops: Drops,
+    pre_call_drops: CallDrops,
+    bodies: HashMap<ExprId, crate::check::BodyInfo>,
+}
+
+impl LinearSnapshot {
+    fn of(tables: &ModuleTables) -> Self {
+        Self {
+            diagnostics: tables.diagnostics.clone(),
+            linear_temps: tables.linear_temps.clone(),
+            drops: tables.drops.clone(),
+            unwind_drops: tables.unwind_drops.clone(),
+            pre_call_drops: tables.pre_call_drops.clone(),
+            bodies: tables.bodies.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum InjectedStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+fn limited(work: u64, storage: u64, diagnostics: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            diagnostics,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn body_key(module: usize) -> ExprId {
+    ExprId(100 + module as u32)
+}
+
+fn temp_key(module: usize) -> ExprId {
+    ExprId(200 + module as u32)
+}
+
+fn drop_key(module: usize) -> Span {
+    Span::new(300 + module as u32 * 2, 301 + module as u32 * 2)
+}
+
+fn unwind_key(module: usize) -> Span {
+    Span::new(400 + module as u32 * 2, 401 + module as u32 * 2)
+}
+
+fn pre_call_key(module: usize) -> ExprId {
+    ExprId(500 + module as u32)
+}
+
+fn nested_body_key(module: usize, body: usize) -> ExprId {
+    ExprId(1_000 + module as u32 * 10 + body as u32)
+}
+
+fn nested_temp_key(module: usize, body: usize, slot: usize) -> ExprId {
+    ExprId(2_000 + module as u32 * 100 + body as u32 * 10 + slot as u32)
+}
+
+fn nested_span(base: u32, module: usize, entry: usize) -> Span {
+    let start = base + module as u32 * 100 + entry as u32 * 2;
+    Span::new(start, start + 1)
+}
+
+fn fixture_tables(count: usize) -> Vec<ModuleTables> {
+    (0..count)
+        .map(|module| {
+            let mut tables = ModuleTables::default();
+            tables.diagnostics.push(Diagnostic::error(
+                "existing",
+                Span::new(module as u32, module as u32 + 1),
+                "existing",
+            ));
+            tables.linear_temps.insert(ExprId(10_000), 77);
+            tables.drops.insert(Span::new(10_001, 10_002), Vec::new());
+            tables
+                .unwind_drops
+                .insert(Span::new(10_003, 10_004), Vec::new());
+            tables.pre_call_drops.insert(ExprId(10_005), Vec::new());
+            tables.bodies.insert(
+                body_key(module),
+                crate::check::BodyInfo {
+                    slots: 1,
+                    slot_tys: vec![Ty::Bool],
+                    ..crate::check::BodyInfo::default()
+                },
+            );
+            tables
+        })
+        .collect()
+}
+
+fn fixture_storage(count: usize) -> Vec<TableStorage> {
+    (0..count).map(|_| TableStorage::default()).collect()
+}
+
+fn staged_drop_list(budget: &dyn Budget, slot: u32) -> Result<storage::DropList> {
+    let mut drops = empty_drop_list(budget)?;
+    let moved = empty_path_list(budget)?;
+    let ty = Ty::Int.copy_in(budget)?;
+    let drop = admit(budget, 1, || Drop { slot, moved, ty })?;
+    push_drop(budget, &mut drops, drop)?;
+    Ok(drops)
+}
+
+fn staged_module(budget: &dyn Budget, module: usize) -> Result<ModuleOutput> {
+    let mut output = ModuleOutput::new(budget)?;
+    let body = output.temps.start_body(budget, body_key(module))?;
+    output
+        .temps
+        .insert(budget, body, temp_key(module), 1, Ty::Int.copy_in(budget)?)?;
+    output
+        .drops
+        .set(budget, drop_key(module), staged_drop_list(budget, 10)?)?;
+    output
+        .unwind_drops
+        .set(budget, unwind_key(module), staged_drop_list(budget, 11)?)?;
+    output
+        .pre_call_drops
+        .set(budget, pre_call_key(module), staged_drop_list(budget, 12)?)?;
+    let diagnostic = retire::prepare_diagnostic(
+        budget,
+        Severity::Error,
+        "linear-fixture",
+        Span::new(600 + module as u32, 601 + module as u32),
+    )?
+    .create(format_args!("linear fixture {module}"))?;
+    output.diagnostics.push(budget, diagnostic)?;
+    Ok(output)
+}
+
+fn staged_outputs(budget: &dyn Budget, count: usize) -> Result<Vec<ModuleOutput>> {
+    let mut output = owned_vec(budget)?;
+    let mut capacity = 0;
+    reserve_vec(budget, &mut output, &mut capacity, count)?;
+    for module in 0..count {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        output.push(staged_module(budget, module)?);
+    }
+    Ok(output)
+}
+
+fn add_nested_body_targets(tables: &mut [ModuleTables]) {
+    for (module, tables) in tables.iter_mut().enumerate() {
+        for body in 0..3 {
+            tables.bodies.insert(
+                nested_body_key(module, body),
+                crate::check::BodyInfo {
+                    slots: 1,
+                    slot_tys: vec![Ty::Bool],
+                    ..crate::check::BodyInfo::default()
+                },
+            );
+        }
+    }
+}
+
+fn staged_nested_module(budget: &dyn Budget, module: usize) -> Result<ModuleOutput> {
+    let mut output = ModuleOutput::new(budget)?;
+    for body in 0..3 {
+        let patch = output
+            .temps
+            .start_body(budget, nested_body_key(module, body))?;
+        for slot in 0..4 {
+            output.temps.insert(
+                budget,
+                patch,
+                nested_temp_key(module, body, slot),
+                1 + body as u32 * 4 + slot as u32,
+                Ty::Int.copy_in(budget)?,
+            )?;
+        }
+    }
+    for entry in 0..3 {
+        output.drops.set(
+            budget,
+            nested_span(3_000, module, entry),
+            staged_drop_list(budget, 20 + entry as u32)?,
+        )?;
+        output.unwind_drops.set(
+            budget,
+            nested_span(4_000, module, entry),
+            staged_drop_list(budget, 30 + entry as u32)?,
+        )?;
+        output.pre_call_drops.set(
+            budget,
+            ExprId(5_000 + module as u32 * 10 + entry as u32),
+            staged_drop_list(budget, 40 + entry as u32)?,
+        )?;
+    }
+    let diagnostic = retire::prepare_diagnostic(
+        budget,
+        Severity::Error,
+        "nested-linear-fixture",
+        nested_span(6_000, module, 0),
+    )?
+    .create(format_args!("nested linear fixture {module}"))?;
+    output.diagnostics.push(budget, diagnostic)?;
+    Ok(output)
+}
+
+fn run_nested_fixture(
+    budget: &dyn Budget,
+    tables: &mut [ModuleTables],
+    storage: &[TableStorage],
+) -> Result<()> {
+    let mut output = owned_vec(budget)?;
+    let mut capacity = 0;
+    reserve_vec(budget, &mut output, &mut capacity, tables.len())?;
+    for module in 0..tables.len() {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        output.push(staged_nested_module(budget, module)?);
+    }
+    publish(budget, tables, storage, output)
+}
+
+fn assert_nested_published(tables: &[ModuleTables]) {
+    for (module, tables) in tables.iter().enumerate() {
+        assert_eq!(tables.diagnostics.len(), 2);
+        for body in 0..3 {
+            let body_info = &tables.bodies[&nested_body_key(module, body)];
+            assert_eq!(body_info.slots, 5);
+            assert_eq!(body_info.slot_tys.len(), 5);
+            assert!(matches!(body_info.slot_tys.first(), Some(Ty::Bool)));
+            assert!(body_info.slot_tys[1..].iter().all(|ty| *ty == Ty::Int));
+            for slot in 0..4 {
+                assert_eq!(
+                    tables.linear_temps[&nested_temp_key(module, body, slot)],
+                    1 + body as u32 * 4 + slot as u32
+                );
+            }
+        }
+        for entry in 0..3 {
+            assert_eq!(
+                tables.drops[&nested_span(3_000, module, entry)][0].slot,
+                20 + entry as u32
+            );
+            assert_eq!(
+                tables.unwind_drops[&nested_span(4_000, module, entry)][0].slot,
+                30 + entry as u32
+            );
+            assert_eq!(
+                tables.pre_call_drops[&ExprId(5_000 + module as u32 * 10 + entry as u32)][0].slot,
+                40 + entry as u32
+            );
+        }
+    }
+}
+
+const NESTED_FIXTURE_WORK: u64 = 1_821;
+const NESTED_FIXTURE_STORAGE: u64 = 15_272;
+const NESTED_FIXTURE_DIAGNOSTICS: u64 = 2;
+
+fn run_fixture(
+    budget: &dyn Budget,
+    tables: &mut [ModuleTables],
+    storage: &[TableStorage],
+) -> Result<()> {
+    let output = staged_outputs(budget, tables.len())?;
+    publish(budget, tables, storage, output)
+}
+
+fn run_walker_and_merge_fixture(
+    budget: &dyn Budget,
+    ast: &ast::Module,
+    body: ExprId,
+    tables: &mut [ModuleTables],
+    storage: &[TableStorage],
+) -> Result<()> {
+    let ty = Ty::Int;
+    let (left, right) = merge_states(budget, &ty, 8)?;
+    merge(budget, left, right)?.finish(budget)?;
+
+    let world = World::new();
+    let mut module = ModuleOutput::new(budget)?;
+    {
+        let mut walk = Walk::new(budget, &world, ast, &tables[0], &mut module)?;
+        walk.open_block()?;
+        let flow = walk.expr(body)?;
+        walk.leave_block(flow, ast.expr(body).span, None)?;
+        walk.finish()?;
+    }
+    let mut output = owned_vec(budget)?;
+    let mut capacity = 0;
+    reserve_vec(budget, &mut output, &mut capacity, 1)?;
+    budget.work(1)?;
+    budget.nodes(1)?;
+    output.push(module);
+    publish(budget, tables, storage, output)
+}
+
+fn snapshots(tables: &[ModuleTables]) -> Vec<LinearSnapshot> {
+    tables.iter().map(LinearSnapshot::of).collect()
+}
+
+fn assert_storage_settled(storage: &[TableStorage], diagnostic_capacity: u64) {
+    for storage in storage {
+        assert!(storage.settled());
+        assert_eq!(storage.diagnostic_capacity(), diagnostic_capacity);
+    }
+}
+
+fn assert_published(tables: &[ModuleTables]) {
+    for (module, tables) in tables.iter().enumerate() {
+        assert_eq!(tables.diagnostics.len(), 2);
+        assert_eq!(tables.linear_temps[&temp_key(module)], 1);
+        assert_eq!(tables.drops[&drop_key(module)][0].slot, 10);
+        assert_eq!(tables.unwind_drops[&unwind_key(module)][0].slot, 11);
+        assert_eq!(tables.pre_call_drops[&pre_call_key(module)][0].slot, 12);
+        let body = &tables.bodies[&body_key(module)];
+        assert_eq!(body.slots, 2);
+        assert!(matches!(body.slot_tys.as_slice(), [Ty::Bool, Ty::Int]));
+    }
+}
+
+fn assert_injected_stop(stop: InjectedStop, run: impl FnOnce() -> Result<()>) {
+    match stop {
+        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+    }
+}
+
+struct PollBudget {
+    control: CompilerControl,
+    target: Cell<Option<(usize, InjectedStop)>>,
+    polls: Cell<usize>,
+}
+
+impl PollBudget {
+    fn new() -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target: Cell::new(None),
+            polls: Cell::new(0),
+        }
+    }
+
+    fn reset(&self) {
+        self.target.set(None);
+        self.polls.set(0);
+    }
+
+    fn stop_at(&self, target: usize, stop: InjectedStop) {
+        self.polls.set(0);
+        self.target.set(Some((target, stop)));
+    }
+}
+
+impl Budget for PollBudget {
+    fn charge(&self, usage: CompilerUsage) -> std::result::Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> std::result::Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        let Some((target, stop)) = self.target.get() else {
+            return self.control.poll();
+        };
+        if poll != target {
+            return self.control.poll();
+        }
+        match stop {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                self.control.poll()
+            }
+            InjectedStop::Panic => panic!("injected linear poll {target}"),
+        }
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: Option<(usize, InjectedStop)>,
+    seen: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+}
+
+impl AdmissionBudget {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            seen: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> std::result::Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> std::result::Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> std::result::Result<(), CompilerError> {
+        self.control.work(work)?;
+        self.admitted.borrow_mut().push(work);
+        let seen = self.seen.get() + 1;
+        self.seen.set(seen);
+        let Some((target, stop)) = self.target else {
+            return Ok(());
+        };
+        if seen != target {
+            return Ok(());
+        }
+        match stop {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            InjectedStop::Panic => panic!("injected linear admission {target}"),
+        }
+    }
+}
+
+#[test]
+fn controlled_entry_has_exact_work_and_storage_boundaries() {
+    fn run(
+        budget: &dyn Budget,
+        tables: &mut [ModuleTables],
+        storage: &[TableStorage],
+    ) -> Result<()> {
+        let world = World::new();
+        let ast = ast::Module::default();
+        let modules = [(String::from("empty"), &ast)];
+        check(budget, &world, &modules, tables, storage)
+    }
+
+    let measured = CompilerControl::new(CompilerProfile::default());
+    let mut tables = [ModuleTables::default()];
+    let storage = [TableStorage::default()];
+    run(&measured, &mut tables, &storage).unwrap();
+    let usage = measured.usage();
+    assert!(usage.work > 0);
+    assert!(usage.storage > 0);
+    assert_eq!(usage.diagnostics, 0);
+
+    let exact = limited(usage.work, usage.storage, 0);
+    let mut tables = [ModuleTables::default()];
+    let storage = [TableStorage::default()];
+    run(&exact, &mut tables, &storage).unwrap();
+    assert_eq!(exact.usage(), usage);
+
+    for budget in [
+        limited(usage.work - 1, usage.storage, 0),
+        limited(usage.work, usage.storage - 1, 0),
+    ] {
+        let mut tables = [ModuleTables::default()];
+        let before = LinearSnapshot::of(&tables[0]);
+        let storage = [TableStorage::default()];
+        assert!(matches!(
+            run(&budget, &mut tables, &storage),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+        assert_eq!(LinearSnapshot::of(&tables[0]), before);
+        assert_storage_settled(&storage, 0);
+    }
+}
+
+#[test]
+fn plan_maps_charge_each_hash_at_the_full_key_width() {
+    fn usage<K: storage::PlanKey>(key: K) -> CompilerUsage {
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let mut map = PlanMap::new(&budget).unwrap();
+        map.set(&budget, key, empty_drop_list(&budget).unwrap())
+            .unwrap();
+        retire::finish(&budget, map, Ok(())).unwrap();
+        budget.usage()
+    }
+
+    let expr = usage(ExprId(1));
+    let span = usage(Span::new(1, 2));
+    assert_eq!(span.work, expr.work + 8);
+    assert_eq!(span.storage, expr.storage);
+    assert_eq!(span.diagnostics, expr.diagnostics);
+}
+
+#[test]
+fn staged_analysis_has_exact_and_one_under_resource_boundaries() {
+    let measured = CompilerControl::new(CompilerProfile::default());
+    let mut tables = fixture_tables(2);
+    let storage = fixture_storage(2);
+    run_fixture(&measured, &mut tables, &storage).unwrap();
+    let usage = measured.usage();
+    assert!(usage.work > 0);
+    assert!(usage.storage > 0);
+    assert_eq!(usage.diagnostics, 2);
+    assert_published(&tables);
+
+    let exact = limited(usage.work, usage.storage, usage.diagnostics);
+    let mut tables = fixture_tables(2);
+    let storage = fixture_storage(2);
+    run_fixture(&exact, &mut tables, &storage).unwrap();
+    assert_eq!(exact.usage(), usage);
+    assert_published(&tables);
+
+    let refusals = [
+        limited(usage.work - 1, usage.storage, usage.diagnostics),
+        limited(usage.work, usage.storage - 1, usage.diagnostics),
+        limited(usage.work, usage.storage, usage.diagnostics - 1),
+    ];
+    for budget in refusals {
+        let mut tables = fixture_tables(2);
+        let before = snapshots(&tables);
+        let storage = fixture_storage(2);
+        assert!(matches!(
+            run_fixture(&budget, &mut tables, &storage),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+        assert_eq!(snapshots(&tables), before);
+        assert_storage_settled(&storage, 0);
+    }
+}
+
+#[test]
+fn nested_body_and_map_publication_has_exact_atomic_boundaries() {
+    let measured = CompilerControl::new(CompilerProfile::default());
+    let mut tables = fixture_tables(2);
+    add_nested_body_targets(&mut tables);
+    let storage = fixture_storage(2);
+    run_nested_fixture(&measured, &mut tables, &storage).unwrap();
+    let usage = measured.usage();
+    assert_eq!(
+        usage,
+        CompilerUsage {
+            work: NESTED_FIXTURE_WORK,
+            storage: NESTED_FIXTURE_STORAGE,
+            diagnostics: NESTED_FIXTURE_DIAGNOSTICS,
+            ..CompilerUsage::default()
+        }
+    );
+    assert_nested_published(&tables);
+
+    let exact = limited(
+        NESTED_FIXTURE_WORK,
+        NESTED_FIXTURE_STORAGE,
+        NESTED_FIXTURE_DIAGNOSTICS,
+    );
+    let mut tables = fixture_tables(2);
+    add_nested_body_targets(&mut tables);
+    let storage = fixture_storage(2);
+    run_nested_fixture(&exact, &mut tables, &storage).unwrap();
+    assert_eq!(exact.usage(), usage);
+    assert_nested_published(&tables);
+
+    for budget in [
+        limited(
+            NESTED_FIXTURE_WORK - 1,
+            NESTED_FIXTURE_STORAGE,
+            NESTED_FIXTURE_DIAGNOSTICS,
+        ),
+        limited(
+            NESTED_FIXTURE_WORK,
+            NESTED_FIXTURE_STORAGE - 1,
+            NESTED_FIXTURE_DIAGNOSTICS,
+        ),
+        limited(
+            NESTED_FIXTURE_WORK,
+            NESTED_FIXTURE_STORAGE,
+            NESTED_FIXTURE_DIAGNOSTICS - 1,
+        ),
+    ] {
+        let mut tables = fixture_tables(2);
+        add_nested_body_targets(&mut tables);
+        let before = snapshots(&tables);
+        let storage = fixture_storage(2);
+        assert!(matches!(
+            run_nested_fixture(&budget, &mut tables, &storage),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+        assert_eq!(snapshots(&tables), before);
+        assert_storage_settled(&storage, 0);
+    }
+}
+
+#[test]
+fn initially_cancelled_analysis_does_not_publish_or_claim_storage() {
+    let budget = CompilerControl::new(CompilerProfile::default());
+    assert!(budget.cancel_handle().cancel());
+    let mut tables = fixture_tables(2);
+    let before = snapshots(&tables);
+    let storage = fixture_storage(2);
+    assert!(matches!(
+        run_fixture(&budget, &mut tables, &storage),
+        Err(CompilerError::Cancelled)
+    ));
+    assert_eq!(budget.usage(), CompilerUsage::default());
+    assert_eq!(snapshots(&tables), before);
+    assert_storage_settled(&storage, 0);
+}
+
+#[test]
+fn every_staged_owner_is_admitted_before_error_cancellation_or_panic() {
+    let success = AdmissionBudget::new(None);
+    let mut tables = fixture_tables(2);
+    let storage = fixture_storage(2);
+    run_fixture(&success, &mut tables, &storage).unwrap();
+    let admissions = success.admitted.borrow().clone();
+    assert!(admissions.len() > 20);
+    assert!(admissions.iter().all(|work| *work > 0));
+    assert_published(&tables);
+
+    for target in 1..=admissions.len() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            let mut tables = fixture_tables(2);
+            let before = snapshots(&tables);
+            let storage = fixture_storage(2);
+            assert_injected_stop(stop, || run_fixture(&budget, &mut tables, &storage));
+            assert_eq!(budget.seen.get(), target);
+            assert_eq!(snapshots(&tables), before);
+            assert_storage_settled(&storage, 0);
+        }
+    }
+}
+
+#[test]
+fn every_walker_and_merge_owner_is_admitted_before_abnormal_exit() {
+    let (ast, body) = mixed_shape(10);
+    let success = AdmissionBudget::new(None);
+    let mut tables = fixture_tables(1);
+    let storage = fixture_storage(1);
+    run_walker_and_merge_fixture(&success, &ast, body, &mut tables, &storage).unwrap();
+    let admissions = success.admitted.borrow().clone();
+    assert!(admissions.len() > 100);
+    assert!(admissions.iter().all(|work| *work > 0));
+
+    for target in 1..=admissions.len() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            let mut tables = fixture_tables(1);
+            let before = snapshots(&tables);
+            let storage = fixture_storage(1);
+            assert_injected_stop(stop, || {
+                run_walker_and_merge_fixture(&budget, &ast, body, &mut tables, &storage)
+            });
+            assert_eq!(budget.seen.get(), target);
+            assert_eq!(snapshots(&tables), before);
+            assert_storage_settled(&storage, 0);
+        }
+    }
+}
+
+#[test]
+fn terminal_publication_stop_is_atomic_across_all_modules() {
+    let measured = PollBudget::new();
+    let mut tables = fixture_tables(2);
+    let storage = fixture_storage(2);
+    let output = staged_outputs(&measured, 2).unwrap();
+    measured.reset();
+    publish(&measured, &mut tables, &storage, output).unwrap();
+    let terminal_poll = measured.polls.get();
+    assert!(terminal_poll > 1);
+    assert_published(&tables);
+
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
+        let budget = PollBudget::new();
+        let mut tables = fixture_tables(2);
+        let before = snapshots(&tables);
+        let storage = fixture_storage(2);
+        let output = staged_outputs(&budget, 2).unwrap();
+        budget.stop_at(terminal_poll, stop);
+        assert_injected_stop(stop, || publish(&budget, &mut tables, &storage, output));
+        assert_eq!(budget.polls.get(), terminal_poll);
+        assert_eq!(snapshots(&tables), before);
+        assert_storage_settled(&storage, 0);
+
+        let retry = CompilerControl::new(CompilerProfile::default());
+        run_fixture(&retry, &mut tables, &storage).unwrap();
+        assert_published(&tables);
+        assert_storage_settled(&storage, 4);
+    }
+}
+
+#[test]
+fn malformed_publication_lengths_leave_every_table_unchanged() {
+    for (table_count, storage_count, output_count) in [(2, 2, 1), (2, 1, 2)] {
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let mut tables = fixture_tables(table_count);
+        let before = snapshots(&tables);
+        let storage = fixture_storage(storage_count);
+        let output = staged_outputs(&budget, output_count).unwrap();
+        assert!(matches!(
+            publish(&budget, &mut tables, &storage, output),
+            Err(CompilerError::Invalidated)
+        ));
+        assert_eq!(snapshots(&tables), before);
+        assert_storage_settled(&storage, 0);
+    }
+}
+
+#[test]
+fn duplicate_body_patch_is_rejected_before_any_publication() {
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut tables = fixture_tables(1);
+    let before = snapshots(&tables);
+    let storage = fixture_storage(1);
+    let mut output = staged_outputs(&budget, 1).unwrap();
+    output[0].temps.start_body(&budget, body_key(0)).unwrap();
+    assert!(matches!(
+        publish(&budget, &mut tables, &storage, output),
+        Err(CompilerError::Invalidated)
+    ));
+    assert_eq!(snapshots(&tables), before);
+    assert_storage_settled(&storage, 0);
+}
+
+#[test]
+fn late_module_conflict_keeps_prepared_earlier_modules_unpublished() {
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut tables = fixture_tables(2);
+    tables[1].linear_temps.insert(temp_key(1), 999);
+    let before = snapshots(&tables);
+    let storage = fixture_storage(2);
+    let output = staged_outputs(&budget, 2).unwrap();
+    assert!(matches!(
+        publish(&budget, &mut tables, &storage, output),
+        Err(CompilerError::Invalidated)
+    ));
+    assert_eq!(snapshots(&tables), before);
+    assert_storage_settled(&storage, 0);
+}
+
+fn merge_states<'a>(budget: &dyn Budget, ty: &'a Ty, count: u32) -> Result<(State<'a>, State<'a>)> {
+    let mut left = State::new(budget)?;
+    let mut right = State::new(budget)?;
+    for slot in 0..count {
+        budget.work(1)?;
+        let name = Span::new(slot * 2, slot * 2 + 1);
+        let left_status = Status::new(budget, name, ty, Ownership::live(budget)?)?;
+        left.insert(budget, slot, left_status)?;
+        let ownership = if slot + 1 == count {
+            Ownership::moved(budget, name)?
+        } else {
+            Ownership::live(budget)?
+        };
+        let right_status = Status::new(budget, name, ty, ownership)?;
+        right.insert(budget, slot, right_status)?;
+    }
+    Ok((left, right))
+}
+
+#[test]
+fn late_merge_cancellation_keeps_all_module_tables_unpublished() {
+    let ty = Ty::Int;
+    let measured = PollBudget::new();
+    let (left, right) = merge_states(&measured, &ty, 64).unwrap();
+    measured.reset();
+    let merged = merge(&measured, left, right).unwrap();
+    let terminal_merge_poll = measured.polls.get();
+    assert!(terminal_merge_poll > 1);
+    merged.finish(&measured).unwrap();
+
+    let budget = PollBudget::new();
+    let mut tables = fixture_tables(2);
+    let before = snapshots(&tables);
+    let storage = fixture_storage(2);
+    let output = staged_outputs(&budget, 2).unwrap();
+    let (left, right) = merge_states(&budget, &ty, 64).unwrap();
+    budget.stop_at(terminal_merge_poll, InjectedStop::Cancel);
+    let result = (|| {
+        let merged = merge(&budget, left, right)?;
+        merged.finish(&budget)?;
+        publish(&budget, &mut tables, &storage, output)
+    })();
+    assert!(matches!(result, Err(CompilerError::Cancelled)));
+    assert_eq!(budget.polls.get(), terminal_merge_poll);
+    assert_eq!(snapshots(&tables), before);
+    assert_storage_settled(&storage, 0);
+}
+
+#[test]
+fn large_state_merge_is_iterative_and_preserves_every_slot() {
+    std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(|| {
+            let budget = CompilerControl::new(CompilerProfile::default());
+            let ty = Ty::Int;
+            let (left, right) = merge_states(&budget, &ty, 4_096).unwrap();
+            let merged = merge(&budget, left, right).unwrap();
+            assert_eq!(merged.len(), 4_096);
+            for index in 0..merged.len() {
+                assert!(merged.status_at(index).is_some());
+            }
+            assert!(matches!(
+                merged.status_at(4_095).map(|status| &status.ownership),
+                Some(Ownership::Maybe { .. })
+            ));
+            merged.finish(&budget).unwrap();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn large_partial_move_comparison_is_linear_and_iterative() {
+    std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(|| {
+            let budget = CompilerControl::new(CompilerProfile::default());
+            let mut before = storage::MovedPaths::new(&budget).unwrap();
+            let mut after = storage::MovedPaths::new(&budget).unwrap();
+            for field in 0..4_096 {
+                let at = Span::new(field, field + 1);
+                let mut before_path = Path::new(&budget).unwrap();
+                before_path.push(&budget, field).unwrap();
+                before.insert(&budget, before_path, at).unwrap();
+                let mut after_path = Path::new(&budget).unwrap();
+                after_path.push(&budget, field).unwrap();
+                after.insert(&budget, after_path, at).unwrap();
+            }
+            assert_eq!(
+                after.change_from(&budget, &before, Span::new(0, 0)),
+                Ok(None)
+            );
+            retire::finish(&budget, before, Ok(())).unwrap();
+            retire::finish(&budget, after, Ok(())).unwrap();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 #[test]
@@ -49,7 +1078,7 @@ fn deep_value_contexts_preserve_live_sibling_cleanup_on_default_stack() {
             .unwrap() as u32,
     );
     let world = checked.world;
-    let mut tables = checked.module_tables.remove(0);
+    let tables = checked.module_tables.remove(0);
     let mut ast = modules[0].ast().clone();
     std::thread::spawn(move || {
         let before = function_plans(&world, &ast, &tables, function);
@@ -73,9 +1102,6 @@ fn deep_value_contexts_preserve_live_sibling_cleanup_on_default_stack() {
             unreachable!();
         };
         block.tail = Some(tail);
-        let slots = tables.bodies[&body].slots;
-        collect::allocate_body_temps(&ast, &mut tables, body, body);
-        assert_eq!(tables.bodies[&body].slots, slots);
         let after = function_plans(&world, &ast, &tables, function);
         assert_eq!(after.0, before.0);
         for (span, drops) in &before.1 {
@@ -96,85 +1122,26 @@ fn deep_value_contexts_preserve_live_sibling_cleanup_on_default_stack() {
 fn deep_branch_loop_and_closure_contexts_use_the_default_stack() {
     std::thread::spawn(|| {
         let world = World::new();
-        let mut ast = ast::Module::default();
+        let (ast, body) = mixed_shape(1_024);
         let tables = ModuleTables::default();
-        let condition = push(&mut ast, ExprKind::Bool(false));
-        let mut body = push(&mut ast, ExprKind::Tuple(Vec::new()));
-        let pattern = ast::PatId(0);
-        ast.pats.push(ast::Pat {
-            kind: ast::PatKind::Wildcard(Vec::new()),
-            span: Span::new(0, 1),
-        });
-        for depth in 0..1_024 {
-            body = match depth % 5 {
-                0 => push(
-                    &mut ast,
-                    ExprKind::If {
-                        cond: condition,
-                        then_branch: body,
-                        else_branch: None,
-                    },
-                ),
-                1 => push(
-                    &mut ast,
-                    ExprKind::Match {
-                        scrutinee: condition,
-                        arms: vec![ast::MatchArm {
-                            pat: pattern,
-                            guard: Some(condition),
-                            body,
-                        }],
-                    },
-                ),
-                2 => push(
-                    &mut ast,
-                    ExprKind::Block(ast::Block {
-                        stmts: vec![ast::Stmt {
-                            kind: StmtKind::Loop(ast::LoopKind::While { condition, body }),
-                            span: Span::new(0, 1),
-                        }],
-                        tail: None,
-                    }),
-                ),
-                3 => {
-                    let callee = push(
-                        &mut ast,
-                        ExprKind::Closure {
-                            params: Vec::new(),
-                            ret: None,
-                            body,
-                        },
-                    );
-                    push(
-                        &mut ast,
-                        ExprKind::Call {
-                            callee,
-                            type_args: Vec::new(),
-                            args: Vec::new(),
-                        },
-                    )
-                }
-                _ => push(
-                    &mut ast,
-                    ExprKind::Scope {
-                        body,
-                        deterministic: false,
-                    },
-                ),
-            };
-        }
-        let mut walk = Walk::new(&world, &ast, &tables);
-        walk.open_block();
-        let flow = walk.expr(body);
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let mut output = ModuleOutput::new(&budget).unwrap();
+        let mut walk = Walk::new(&budget, &world, &ast, &tables, &mut output).unwrap();
+        walk.open_block().unwrap();
+        let flow = walk.expr(body).unwrap();
         assert!(flow == Flow::Normal);
-        walk.leave_block(flow, ast.expr(body).span, None);
-        assert!(walk.blocks.is_empty());
+        walk.leave_block(flow, ast.expr(body).span, None).unwrap();
+        assert!(walk.block_starts.is_empty());
         assert!(walk.loop_floors.is_empty());
         assert!(walk.break_states.is_empty());
-        let (diagnostics, (drops, unwind, _)) = walk.finish();
-        assert!(diagnostics.is_empty());
-        assert!(drops.is_empty());
-        assert!(unwind.is_empty());
+        walk.finish().unwrap();
+        assert!(output.diagnostics.as_slice().is_empty());
+        assert!(output.drops.values.is_empty());
+        assert!(output.unwind_drops.values.is_empty());
+        let published = publish_single_output(&budget, output);
+        assert!(published.diagnostics.is_empty());
+        assert!(published.drops.is_empty());
+        assert!(published.unwind_drops.is_empty());
     })
     .join()
     .unwrap();

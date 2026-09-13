@@ -306,12 +306,10 @@ impl NativeIntMapData {
             (start..=self.entries.capacity()).contains(&len),
             "native map length stays within its initialized append window"
         );
-        // SAFETY: the emitted append sequence writes a whole entry into the
-        // spare slot and only then advances the view's length, so every slot
-        // in `start..len` was initialized by the JIT before it reported
-        // `len`; the assert above keeps `len` inside the capacity the view was
-        // handed. Nothing on the host touches `entries` while the region runs.
         if len > start {
+            // SAFETY: the JIT initializes every whole entry in `start..len`
+            // before publishing `len`; the assertion bounds that append window
+            // by this unique Vec's capacity.
             unsafe { self.entries.set_len(len) };
         }
         for at in start..len {
@@ -568,11 +566,10 @@ impl PackedAggregate {
             (nodes.len()..=nodes.capacity()).contains(&len),
             "packed aggregate length stays within its initialized append window"
         );
-        // SAFETY: as for `sync_len` on a native map. The JIT writes each
-        // packed node into spare capacity before advancing the view's length,
-        // so `nodes.len()..len` is initialized, and the assert above bounds
-        // `len` by the capacity the view described.
         if len > nodes.len() {
+            // SAFETY: the JIT initializes every node below `len` before
+            // publishing it; the assertion bounds that append window by this
+            // unique Vec's capacity.
             unsafe { nodes.set_len(len) };
         }
         assert!(root < len, "a packed aggregate root is an initialized node");
@@ -1479,11 +1476,10 @@ impl NativeObject {
                     (values.len()..=values.capacity()).contains(&len),
                     "native list length stays within its initialized append window"
                 );
-                // SAFETY: the JIT writes each spare slot before advancing
-                // `view.len`, so `values.len()..len` is initialized `i64`s,
-                // and the assert above bounds `len` by the capacity the view
-                // described. `values_mut` proved the storage unique.
                 if len > values.len() {
+                    // SAFETY: the JIT initializes every slot below `len`
+                    // before publishing it; the assertion bounds that append
+                    // window by this unique Vec's capacity.
                     unsafe { values.set_len(len) };
                 }
             }
@@ -1756,22 +1752,6 @@ impl NativeState {
         state
     }
 
-    fn register_window_len(&self, registers: *const i64, count: u32) -> Option<usize> {
-        if registers.is_null() || !registers.is_aligned() {
-            return None;
-        }
-        let len = usize::try_from(count).ok()?.checked_mul(2)?;
-        let bytes = len.checked_mul(size_of::<i64>())?;
-        let start = registers.addr();
-        let end = start.checked_add(bytes)?;
-        let contained = |storage: &[i64]| {
-            let base = storage.as_ptr().addr();
-            base.checked_add(std::mem::size_of_val(storage))
-                .is_some_and(|limit| start >= base && end <= limit)
-        };
-        contained(&self.registers).then_some(len)
-    }
-
     pub(crate) fn pc(&self) -> u32 {
         self.call_frames
             .first()
@@ -1968,7 +1948,9 @@ impl NativeState {
                 | SLOT_SHARED_PACKED_BORROWED
         ) {
             let view = self.registers[at] as usize as *const NativeView;
-            // Specialized list slots carry a stable boxed view pointer.
+            // SAFETY: specialized tags are installed only beside pointers to
+            // boxed entries in `self.views`, whose addresses remain stable for
+            // the lifetime of this state.
             let view = unsafe { view.as_ref() }?;
             usize::try_from(view.handle).ok()
         } else {
@@ -2353,20 +2335,16 @@ impl NativeState {
     }
 }
 
-fn take_materialized_slot(
-    state: &mut NativeState,
-    registers: &mut [i64],
-    reg: Reg,
-) -> Option<GuestValue> {
+fn take_materialized_slot(state: &mut NativeState, reg: Reg) -> Option<GuestValue> {
     let at = reg as usize * 2;
-    let value = registers[at];
-    let tag = registers[at + 1];
+    let value = state.registers[at];
+    let tag = state.registers[at + 1];
     if let Some(kind) = ScalarKind::from_tag(tag) {
-        registers[at + 1] = SLOT_UNINIT;
+        state.registers[at + 1] = SLOT_UNINIT;
         return Some(native_value(kind.decode(value)));
     }
     if tag == SLOT_TREE_OBJECT {
-        registers[at + 1] = SLOT_UNINIT;
+        state.registers[at + 1] = SLOT_UNINIT;
         state.sync_tree_storage();
         return Some(
             TreeAggregate {
@@ -2382,7 +2360,7 @@ fn take_materialized_slot(
     let object = state.objects.get_mut(handle)?.take()?;
     let view = std::mem::take(state.views[handle].as_mut());
     state.free_objects.push(handle);
-    registers[at + 1] = SLOT_UNINIT;
+    state.registers[at + 1] = SLOT_UNINIT;
     Some(object.into_value_with_view(view))
 }
 
@@ -2425,37 +2403,37 @@ fn materialized_borrowed_tag(tag: i64) -> bool {
     )
 }
 
-fn can_take_materialized_slot(state: &NativeState, registers: &[i64], reg: Reg) -> bool {
+fn can_take_materialized_slot(state: &NativeState, reg: Reg) -> bool {
     let at = reg as usize * 2;
-    let value = registers[at];
-    let tag = registers[at + 1];
+    let value = state.registers[at];
+    let tag = state.registers[at + 1];
     ScalarKind::from_tag(tag).is_some()
         || tag == SLOT_TREE_OBJECT
         || materialized_slot_handle(state, value, tag).is_some()
 }
 
-fn can_discard_materialized_slot(state: &NativeState, registers: &[i64], reg: Reg) -> bool {
+fn can_discard_materialized_slot(state: &NativeState, reg: Reg) -> bool {
     let at = reg as usize * 2;
-    let value = registers[at];
-    let tag = registers[at + 1];
+    let value = state.registers[at];
+    let tag = state.registers[at + 1];
     ScalarKind::from_tag(tag).is_some()
         || matches!(tag, SLOT_UNINIT | SLOT_OPAQUE | SLOT_TREE_OBJECT)
         || materialized_borrowed_tag(tag)
         || materialized_slot_handle(state, value, tag).is_some()
 }
 
-fn discard_materialized_slot(state: &mut NativeState, registers: &mut [i64], reg: Reg) -> bool {
+fn discard_materialized_slot(state: &mut NativeState, reg: Reg) -> bool {
     let at = reg as usize * 2;
-    let value = registers[at];
-    let tag = registers[at + 1];
+    let value = state.registers[at];
+    let tag = state.registers[at + 1];
     if materialized_slot_handle(state, value, tag).is_some() {
-        return take_materialized_slot(state, registers, reg).is_some();
+        return take_materialized_slot(state, reg).is_some();
     }
     if ScalarKind::from_tag(tag).is_some()
         || matches!(tag, SLOT_UNINIT | SLOT_OPAQUE | SLOT_TREE_OBJECT)
         || materialized_borrowed_tag(tag)
     {
-        registers[at + 1] = SLOT_UNINIT;
+        state.registers[at + 1] = SLOT_UNINIT;
         return true;
     }
     false
@@ -2463,7 +2441,6 @@ fn discard_materialized_slot(state: &mut NativeState, registers: &mut [i64], reg
 
 fn materialize_tree_construction(
     state: &mut NativeState,
-    registers: &mut [i64],
     dst: Reg,
     start: Reg,
     count: u32,
@@ -2490,8 +2467,8 @@ fn materialize_tree_construction(
     let Some(end) = start.checked_add(count) else {
         return false;
     };
-    if !(start..end).all(|reg| can_take_materialized_slot(state, registers, reg))
-        || !can_discard_materialized_slot(state, registers, dst)
+    if !(start..end).all(|reg| can_take_materialized_slot(state, reg))
+        || !can_discard_materialized_slot(state, dst)
     {
         return false;
     }
@@ -2499,15 +2476,17 @@ fn materialize_tree_construction(
         .then(|| {
             materialized_slot_handle(
                 state,
-                registers[dst as usize * 2],
-                registers[dst as usize * 2 + 1],
+                state.registers[dst as usize * 2],
+                state.registers[dst as usize * 2 + 1],
             )
         })
         .flatten();
     let mut handles = HashSet::new();
     for reg in start..end {
         let at = reg as usize * 2;
-        let Some(handle) = materialized_slot_handle(state, registers[at], registers[at + 1]) else {
+        let Some(handle) =
+            materialized_slot_handle(state, state.registers[at], state.registers[at + 1])
+        else {
             continue;
         };
         if !handles.insert(handle) || destination_handle == Some(handle) {
@@ -2515,7 +2494,7 @@ fn materialize_tree_construction(
         }
     }
     let Some(fields) = (start..end)
-        .map(|reg| take_materialized_slot(state, registers, reg))
+        .map(|reg| take_materialized_slot(state, reg))
         .collect::<Option<Vec<_>>>()
     else {
         return false;
@@ -2537,12 +2516,12 @@ fn materialize_tree_construction(
     }
     let dst_at = dst as usize * 2;
     assert!(
-        discard_materialized_slot(state, registers, dst),
+        discard_materialized_slot(state, dst),
         "prevalidated materialized destination stays discardable"
     );
     let (value, tag) = state.insert_native_object(NativeObject::from_value(value));
-    registers[dst_at] = value;
-    registers[dst_at + 1] = tag;
+    state.registers[dst_at] = value;
+    state.registers[dst_at + 1] = tag;
     true
 }
 
@@ -2555,7 +2534,9 @@ unsafe extern "C" fn construct_tree_at(
     count: u32,
     schema: u32,
 ) -> i32 {
-    let (Some(state), false) = (unsafe { state.as_mut() }, registers.is_null()) else {
+    // SAFETY: the native entry ABI passes an exclusive pointer to its live state
+    // and suspends that borrow for the complete helper call.
+    let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
     let Some(end) = start.checked_add(count) else {
@@ -2564,10 +2545,15 @@ unsafe extern "C" fn construct_tree_at(
     if dst >= register_count || end > register_count {
         return HELPER_FALLBACK;
     }
-    let Some(register_len) = state.register_window_len(registers, register_count) else {
+    let Some(register_len) = usize::try_from(register_count)
+        .ok()
+        .and_then(|count| count.checked_mul(2))
+    else {
         return HELPER_FALLBACK;
     };
-    let registers = unsafe { std::slice::from_raw_parts_mut(registers, register_len) };
+    if registers != state.registers.as_mut_ptr() || register_len != state.registers.len() {
+        return HELPER_FALLBACK;
+    }
     let Some(storage_schema) = TreeAggregate::storage_schema(&state.tree_schemas, schema) else {
         return HELPER_FALLBACK;
     };
@@ -2581,7 +2567,7 @@ unsafe extern "C" fn construct_tree_at(
         return HELPER_FALLBACK;
     }
     if (start..end).zip(expected_tags).any(|(reg, expected)| {
-        let actual = registers[reg as usize * 2 + 1];
+        let actual = state.registers[reg as usize * 2 + 1];
         if state.materialize_elided_allocations && *expected == SLOT_TREE_OBJECT as u8 {
             !matches!(
                 actual,
@@ -2594,7 +2580,7 @@ unsafe extern "C" fn construct_tree_at(
         return HELPER_FALLBACK;
     }
     if state.materialize_elided_allocations {
-        return if materialize_tree_construction(state, registers, dst, start, count, schema) {
+        return if materialize_tree_construction(state, dst, start, count, schema) {
             HELPER_SUCCESS
         } else {
             HELPER_FALLBACK
@@ -2611,17 +2597,17 @@ unsafe extern "C" fn construct_tree_at(
         };
         for reg in start..end {
             let at = reg as usize * 2;
-            tree.fields.push(registers[at]);
+            tree.fields.push(state.registers[at]);
         }
         if count == 0 { u32::MAX } else { field_start }
     };
     for reg in start..end {
-        registers[reg as usize * 2 + 1] = SLOT_UNINIT;
+        state.registers[reg as usize * 2 + 1] = SLOT_UNINIT;
     }
     state.refresh_tree_view();
     let at = dst as usize * 2;
-    registers[at] = TreeAggregate::encode_handle(root, schema);
-    registers[at + 1] = SLOT_TREE_OBJECT;
+    state.registers[at] = TreeAggregate::encode_handle(root, schema);
+    state.registers[at + 1] = SLOT_TREE_OBJECT;
     HELPER_SUCCESS
 }
 
@@ -2632,6 +2618,8 @@ unsafe extern "C" fn construct_struct(
     count: u32,
     id: u32,
 ) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -2708,6 +2696,8 @@ unsafe extern "C" fn construct_enum(
     id: u32,
     variant: u32,
 ) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -2810,6 +2800,8 @@ unsafe extern "C" fn construct_aggregate_pair(
     second_id: u32,
     second_variant: u32,
 ) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -2882,6 +2874,8 @@ unsafe extern "C" fn construct_project_struct(
     id: u32,
     field: u32,
 ) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -2933,6 +2927,8 @@ unsafe extern "C" fn take_project_object(
     src: u32,
     field: u32,
 ) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -2997,6 +2993,8 @@ unsafe extern "C" fn list_push(
     value: u32,
     writeback: u32,
 ) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -3095,6 +3093,8 @@ unsafe extern "C" fn list_push(
 }
 
 unsafe extern "C" fn clone_object(state: *mut NativeState, dst: u32, src: u32) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -3109,6 +3109,8 @@ unsafe extern "C" fn clone_object(state: *mut NativeState, dst: u32, src: u32) -
 }
 
 unsafe extern "C" fn list_read(state: *mut NativeState, dst: u32, src: u32, index: u32) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -3167,6 +3169,8 @@ unsafe extern "C" fn list_read(state: *mut NativeState, dst: u32, src: u32, inde
 }
 
 unsafe extern "C" fn list_write(state: *mut NativeState, root: u32, index: u32, value: u32) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -3208,6 +3212,8 @@ unsafe extern "C" fn list_write(state: *mut NativeState, root: u32, index: u32, 
 }
 
 unsafe extern "C" fn list_new(state: *mut NativeState, dst: u32) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -3219,6 +3225,8 @@ unsafe extern "C" fn list_new(state: *mut NativeState, dst: u32) -> i32 {
 }
 
 unsafe extern "C" fn map_new(state: *mut NativeState, dst: u32) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -3236,6 +3244,8 @@ unsafe extern "C" fn map_write(
     value: u32,
     capacity: u32,
 ) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -3276,6 +3286,8 @@ unsafe extern "C" fn map_read(
     key: u32,
     option: u32,
 ) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -3326,6 +3338,8 @@ unsafe extern "C" fn is_variant(
     id: u32,
     variant: u32,
 ) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -3366,6 +3380,8 @@ unsafe extern "C" fn is_variant(
 }
 
 unsafe extern "C" fn release_object(state: *mut NativeState, reg: u32) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -3384,6 +3400,8 @@ unsafe extern "C" fn construct_closure(
     body: u32,
     captures: u32,
 ) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -3421,6 +3439,8 @@ unsafe extern "C" fn construct_closure(
 }
 
 unsafe extern "C" fn iter_len(state: *mut NativeState, dst: u32, src: u32) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -3453,6 +3473,8 @@ unsafe extern "C" fn iter_len(state: *mut NativeState, dst: u32, src: u32) -> i3
 }
 
 unsafe extern "C" fn iter_elem(state: *mut NativeState, dst: u32, src: u32, index: u32) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -3502,6 +3524,8 @@ unsafe extern "C" fn iter_elem(state: *mut NativeState, dst: u32, src: u32, inde
 }
 
 unsafe extern "C" fn task_join(state: *mut NativeState, dst: u32, src: u32) -> i32 {
+    // SAFETY: callers pass either null or an aligned, live NativeState to which
+    // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
@@ -4164,6 +4188,10 @@ impl NativeProgram {
                             Vec::new()
                         };
                         CompiledBody {
+                            // SAFETY: `compile_body` declared and emitted this
+                            // finalized code with the exact `NativeFn` calling
+                            // convention and signature. The module owns the
+                            // executable allocation for the program's lifetime.
                             entry: unsafe {
                                 mem::transmute::<*const u8, NativeFn>(
                                     module.get_finalized_function(
@@ -9390,6 +9418,8 @@ mod tests {
         state.write_native_object(0, NativeObject::ScalarTask(task));
         let state_ptr = std::ptr::from_mut(&mut state);
 
+        // SAFETY: `state_ptr` comes from the live state borrowed exclusively
+        // for this helper call.
         assert_eq!(unsafe { task_join(state_ptr, 1, 0) }, HELPER_SUCCESS);
         assert_eq!(state.registers[1], SLOT_UNINIT);
         assert_eq!(state.read(1), Some(NativeValue::Int(42)));
@@ -9401,17 +9431,10 @@ mod tests {
     #[test]
     fn materialized_tree_construction_replaces_an_opaque_destination() {
         let mut state = materialized_tree_state();
-        let mut registers = vec![7, SLOT_INT, 0, SLOT_OPAQUE];
-        assert!(materialize_tree_construction(
-            &mut state,
-            &mut registers,
-            1,
-            0,
-            1,
-            0,
-        ));
-        assert_eq!(registers[1], SLOT_UNINIT);
-        let value = take_materialized_slot(&mut state, &mut registers, 1).expect("constructed");
+        state.registers = vec![7, SLOT_INT, 0, SLOT_OPAQUE];
+        assert!(materialize_tree_construction(&mut state, 1, 0, 1, 0,));
+        assert_eq!(state.registers[1], SLOT_UNINIT);
+        let value = take_materialized_slot(&mut state, 1).expect("constructed");
         let GuestValue::Struct { id, fields } = value else {
             panic!("materialized construction returned the wrong value")
         };
@@ -9422,18 +9445,35 @@ mod tests {
     #[test]
     fn materialized_tree_fallback_does_not_consume_a_source() {
         let mut state = materialized_tree_state();
-        let mut registers = vec![123, SLOT_OBJECT, 0, SLOT_UNINIT];
-        let before = registers.clone();
-        assert!(!materialize_tree_construction(
-            &mut state,
-            &mut registers,
-            1,
-            0,
-            1,
-            0,
-        ));
-        assert_eq!(registers, before);
+        state.registers = vec![123, SLOT_OBJECT, 0, SLOT_UNINIT];
+        let before = state.registers.clone();
+        assert!(!materialize_tree_construction(&mut state, 1, 0, 1, 0,));
+        assert_eq!(state.registers, before);
         assert!(state.objects.is_empty());
+    }
+
+    fn call_tree_helper(
+        state: &mut NativeState,
+        registers: *mut i64,
+        register_count: u32,
+        dst: u32,
+        start: u32,
+        count: u32,
+        schema: u32,
+    ) -> i32 {
+        // SAFETY: the state reference supplies the live exclusive state required
+        // by the helper; it validates the opaque register pointer before use.
+        unsafe {
+            construct_tree_at(
+                std::ptr::from_mut(state),
+                registers,
+                register_count,
+                dst,
+                start,
+                count,
+                schema,
+            )
+        }
     }
 
     #[test]
@@ -9453,9 +9493,8 @@ mod tests {
         state.materialize_elided_allocations = false;
         state.write(0, NativeValue::Int(7));
         let registers = state.registers.as_mut_ptr();
-        let state_ptr = std::ptr::from_mut(&mut state);
         assert_eq!(
-            unsafe { construct_tree_at(state_ptr, registers, 2, 1, 0, 1, 0) },
+            call_tree_helper(&mut state, registers, 2, 1, 0, 1, 0),
             HELPER_SUCCESS
         );
         assert_eq!(state.read(0), None);
@@ -9470,9 +9509,8 @@ mod tests {
         state.write(0, NativeValue::Int(8));
         state.registers[3] = SLOT_OPAQUE;
         let registers = state.registers.as_mut_ptr();
-        let state_ptr = std::ptr::from_mut(&mut state);
         assert_eq!(
-            unsafe { construct_tree_at(state_ptr, registers, 2, 1, 0, 1, 0) },
+            call_tree_helper(&mut state, registers, 2, 1, 0, 1, 0),
             HELPER_SUCCESS
         );
         assert_eq!(state.read(0), None);
@@ -9484,17 +9522,17 @@ mod tests {
         assert!(matches!(fields.as_slice(), [GuestValue::Int(8)]));
 
         let mut alien = [0_i64; 4];
-        let state_ptr = std::ptr::from_mut(&mut state);
         assert_eq!(
-            unsafe { construct_tree_at(state_ptr, alien.as_mut_ptr(), 2, 1, 0, 1, 0) },
+            call_tree_helper(&mut state, alien.as_mut_ptr(), 2, 1, 0, 1, 0),
             HELPER_FALLBACK
         );
-        let interior = unsafe { state.registers.as_mut_ptr().add(2) };
-        let state_ptr = std::ptr::from_mut(&mut state);
+        let interior = state.registers.as_mut_ptr().wrapping_add(2);
+        let before = state.registers.clone();
         assert_eq!(
-            unsafe { construct_tree_at(state_ptr, interior, 2, 1, 0, 1, 0) },
+            call_tree_helper(&mut state, interior, 1, 0, 0, 1, 0),
             HELPER_FALLBACK
         );
+        assert_eq!(state.registers, before);
     }
 
     #[test]
@@ -9505,18 +9543,16 @@ mod tests {
 
         state.tree_schema_tags = Vec::<Vec<u8>>::new().into();
         let registers = state.registers.as_mut_ptr();
-        let state_ptr = std::ptr::from_mut(&mut state);
         assert_eq!(
-            unsafe { construct_tree_at(state_ptr, registers, 2, 1, 0, 1, 0) },
+            call_tree_helper(&mut state, registers, 2, 1, 0, 1, 0),
             HELPER_FALLBACK
         );
         assert_eq!(state.read(0), Some(NativeValue::Int(7)));
 
         state.tree_schema_tags = vec![Vec::new()].into();
         let registers = state.registers.as_mut_ptr();
-        let state_ptr = std::ptr::from_mut(&mut state);
         assert_eq!(
-            unsafe { construct_tree_at(state_ptr, registers, 2, 1, 0, 1, 0) },
+            call_tree_helper(&mut state, registers, 2, 1, 0, 1, 0),
             HELPER_FALLBACK
         );
         assert_eq!(state.read(0), Some(NativeValue::Int(7)));

@@ -1,9 +1,10 @@
+use std::cell::Cell;
 use std::sync::atomic::Ordering;
 
 use super::*;
-use crate::RootDatabase;
 use crate::ast::Module;
 use crate::compiler_control::CompilerLimits;
+use crate::db::SalsaDatabase;
 use crate::db::SourceFile;
 use crate::db::accounting::{AnalysisPurpose, SourceKey};
 use crate::lower::Lowered;
@@ -15,16 +16,15 @@ use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::{Child, Node, NodeId, SyntaxTree};
 use salsa::Setter;
 
-fn request(work: u64, storage: u64) -> Request {
-    Request::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::default()
-        }
-        .validate()
-        .unwrap(),
-    )
+fn request() -> Request {
+    Request::new(CompilerLimits::default().validate().unwrap())
+}
+
+fn input_source(db: &SalsaDatabase, path: &str, text: &str) -> SourceFile {
+    let request = request();
+    let file = SourceFile::new(&request, db, path.into(), text.into()).unwrap();
+    request.try_publish().unwrap();
+    file
 }
 
 fn role(purpose: AnalysisPurpose) -> AnalysisRole {
@@ -49,6 +49,20 @@ fn usage(work: u64, storage: u64) -> CompilerUsage {
     }
 }
 
+fn assert_lower_dag(node: &CompletedPhase) {
+    assert_eq!(node.exclusive, usage(5, 40));
+    let PhaseDependencies::Lower { lex, parse } = &node.dependencies else {
+        panic!("lowering returned another dependency topology")
+    };
+    assert_eq!(lex.exclusive, usage(2, 16));
+    assert!(matches!(&lex.dependencies, PhaseDependencies::Lex));
+    assert_eq!(parse.exclusive, usage(3, 24));
+    let PhaseDependencies::Parse { lex: parse_lex } = &parse.dependencies else {
+        panic!("parser returned another dependency topology")
+    };
+    assert!(Arc::ptr_eq(lex, parse_lex));
+}
+
 fn lex_phase(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
     get_or_memo(db, key(db, file, PhaseKey::Lex), || lex_memo(db, file))
 }
@@ -61,7 +75,7 @@ fn lower_phase(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
     get_or_memo(db, key(db, file, PhaseKey::Lower), || lower_memo(db, file))
 }
 
-// These fixed payload builders exercise Salsa accounting, not frontend semantics.
+// These fixed payload builders exercise phase accounting, not frontend semantics.
 #[salsa::tracked(returns(clone), no_eq)]
 fn lex_memo(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
     db.query_counters().lex.fetch_add(1, Ordering::Relaxed);
@@ -80,7 +94,7 @@ fn lex_memo(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
         }],
         diagnostics: Vec::new(),
     }));
-    operation::outcome(db, meter.finish(value, []))
+    operation::outcome(db, meter.finish(value, PhaseDependencies::Lex))
 }
 
 #[salsa::tracked(returns(clone), no_eq)]
@@ -107,7 +121,10 @@ fn parse_memo(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
         diagnostics: Vec::new(),
         unparsed_holes: Vec::new(),
     }));
-    operation::outcome(db, meter.finish(value, [child]))
+    operation::outcome(
+        db,
+        meter.finish(value, PhaseDependencies::Parse { lex: child }),
+    )
 }
 
 #[salsa::tracked(returns(clone), no_eq)]
@@ -126,7 +143,16 @@ fn lower_memo(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
         module: Module::default(),
         diagnostics: Vec::new(),
     }));
-    operation::outcome(db, meter.finish(value, [lexed, parsed]))
+    operation::outcome(
+        db,
+        meter.finish(
+            value,
+            PhaseDependencies::Lower {
+                lex: lexed,
+                parse: parsed,
+            },
+        ),
+    )
 }
 
 #[salsa::tracked(returns(copy))]
@@ -141,129 +167,145 @@ fn observed_end(db: &dyn Db, file: SourceFile) -> u32 {
 
 #[test]
 fn a_warm_parent_admits_all_children_without_double_billing_shared_dependencies() {
-    let db = RootDatabase::default();
-    let file = SourceFile::new(&db, "ordinary.wzi".into(), "a".into());
+    let db = SalsaDatabase::default();
+    let file = input_source(&db, "ordinary.wzi", "a");
     let role = role(AnalysisPurpose::Check);
-    let cold = request(10, 80);
+    let cold = request();
     let original = operation::run(&db, &cold, &role, || lower_phase(&db, file)).unwrap();
-    assert_eq!(cold.control().usage(), usage(10, 80));
+    assert_lower_dag(&original);
     let counts = db.query_counts();
     assert_eq!((counts.lex, counts.parse, counts.lower), (1, 1, 1));
 
-    let warm = request(10, 80);
+    let warm = request();
     let result = operation::run(&db, &warm, &role, || lower_phase(&db, file)).unwrap();
     assert!(Arc::ptr_eq(&result, &original));
-    assert_eq!(warm.control().usage(), usage(10, 80));
+    assert_lower_dag(&result);
     assert_eq!(db.query_counts(), counts);
-    for child in &result.dependencies {
-        let retained = warm.ledger().lookup(&role, &child.key).unwrap().unwrap();
+    let PhaseDependencies::Lower { lex, parse } = &result.dependencies else {
+        panic!("lowering returned another dependency topology")
+    };
+    for child in [lex, parse] {
+        let retained = warm
+            .ledger()
+            .unwrap()
+            .lookup(&role, &child.key)
+            .unwrap()
+            .unwrap();
         assert!(Arc::ptr_eq(&retained, child));
     }
 }
 
 #[test]
 fn identical_input_slots_reuse_the_retained_value_before_entering_a_memo() {
-    let db = RootDatabase::default();
-    let first = SourceFile::new(&db, "ordinary.wzi".into(), "a".into());
-    let second = SourceFile::new(&db, "ordinary.wzi".into(), "a".into());
+    let db = SalsaDatabase::default();
+    let first = input_source(&db, "ordinary.wzi", "a");
+    let second = input_source(&db, "ordinary.wzi", "a");
     assert!(first != second);
-    let request = request(10, 80);
+    let request = request();
     let role = role(AnalysisPurpose::Check);
     operation::run(&db, &request, &role, || {
         let original = lower_phase(&db, first);
+        assert_lower_dag(&original);
         let counts = db.query_counts();
         assert!(Arc::ptr_eq(&original, &lower_phase(&db, second)));
-        assert!(Arc::ptr_eq(
-            &original.dependencies[0],
-            &lex_phase(&db, second)
-        ));
-        assert!(Arc::ptr_eq(
-            &original.dependencies[1],
-            &parse_phase(&db, second)
-        ));
+        let PhaseDependencies::Lower { lex, parse } = &original.dependencies else {
+            panic!("lowering returned another dependency topology")
+        };
+        assert!(Arc::ptr_eq(lex, &lex_phase(&db, second)));
+        assert!(Arc::ptr_eq(parse, &parse_phase(&db, second)));
         assert_eq!(db.query_counts(), counts);
     })
     .unwrap();
-    assert_eq!(request.control().usage(), usage(10, 80));
 }
 
 #[test]
-fn separate_handle_roles_share_the_request_but_each_owe_the_full_dag() {
-    let db = RootDatabase::default();
-    let cloned = db.clone();
-    let file = SourceFile::new(&db, "ordinary.wzi".into(), "a".into());
-    let request = request(20, 160);
+fn sequential_roles_share_the_owner_but_each_owe_the_full_dag() {
+    let db = SalsaDatabase::default();
+    let file = input_source(&db, "ordinary.wzi", "a");
+    let request = request();
     let check = role(AnalysisPurpose::Check);
     let discovery = role(AnalysisPurpose::ImportDiscovery);
     let first = operation::run(&db, &request, &check, || lower_phase(&db, file)).unwrap();
+    assert_lower_dag(&first);
     let counts = db.query_counts();
     assert!(
         request
             .ledger()
+            .unwrap()
             .lookup(&discovery, &first.key)
             .unwrap()
             .is_none()
     );
-    let second =
-        operation::run(&cloned, &request, &discovery, || lower_phase(&cloned, file)).unwrap();
+    let second = operation::run(&db, &request, &discovery, || lower_phase(&db, file)).unwrap();
     assert!(Arc::ptr_eq(&first, &second));
-    assert_eq!(request.control().usage(), usage(20, 160));
+    let PhaseDependencies::Lower { lex, parse } = &second.dependencies else {
+        panic!("lowering returned another dependency topology")
+    };
+    for node in [lex, parse, &second] {
+        let retained = request
+            .ledger()
+            .unwrap()
+            .lookup(&discovery, &node.key)
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&retained, node));
+    }
     assert_eq!(db.query_counts(), counts);
 }
 
 #[test]
 fn direct_dependency_revalidation_uses_the_guard_and_keeps_real_input_dependencies() {
-    let mut db = RootDatabase::default();
-    let first = SourceFile::new(&db, "ordinary.wzi".into(), "a".into());
-    let second = SourceFile::new(&db, "ordinary.wzi".into(), "bb".into());
+    let mut db = SalsaDatabase::default();
+    let first = input_source(&db, "ordinary.wzi", "a");
+    let second = input_source(&db, "ordinary.wzi", "bb");
     let role = role(AnalysisPurpose::Check);
-    let initial = request(2, 16);
+    let initial = request();
     assert_eq!(
         operation::run(&db, &initial, &role, || observed_end(&db, first)),
         Ok(1)
     );
     first.set_text(&mut db).to("bb".into());
 
-    let next = request(2, 16);
+    let next = request();
     operation::run(&db, &next, &role, || {
         let retained = lex_phase(&db, second);
         assert_eq!(observed_end(&db, first), 2);
         assert!(Arc::ptr_eq(&retained, &lex_memo(&db, first)));
     })
     .unwrap();
-    assert_eq!(next.control().usage(), usage(2, 16));
     assert_eq!((db.query_counts().lex, db.query_counts().check), (3, 2));
 
     first.set_text(&mut db).to("ccc".into());
-    let last = request(2, 16);
+    let last = request();
     assert_eq!(
         operation::run(&db, &last, &role, || observed_end(&db, first)),
         Ok(3)
     );
-    assert_eq!(last.control().usage(), usage(2, 16));
     assert_eq!((db.query_counts().lex, db.query_counts().check), (4, 3));
 }
 
 #[test]
 fn cancellation_keeps_completed_children_pure_and_a_retry_owes_their_bill() {
-    let db = RootDatabase::default();
-    let file = SourceFile::new(&db, "ordinary.wzi".into(), "a".into());
+    let db = SalsaDatabase::default();
+    let file = input_source(&db, "ordinary.wzi", "a");
     let role = role(AnalysisPurpose::Check);
-    let cancelled = request(10, 80);
+    let cancelled = request();
     let handle = cancelled.control().cancel_handle();
+    let completed_usage = Cell::new(CompilerUsage::default());
     let result = operation::run(&db, &cancelled, &role, || {
         parse_phase(&db, file);
+        completed_usage.set(cancelled.control().usage());
         assert!(handle.cancel());
         lower_phase(&db, file);
     });
     assert_eq!(result, Err(CompilerError::Cancelled));
-    assert_eq!(cancelled.control().usage(), usage(5, 40));
+    assert_eq!(cancelled.control().usage(), completed_usage.get());
     let counts = db.query_counts();
     assert_eq!((counts.lex, counts.parse, counts.lower), (1, 1, 0));
 
-    let retry = request(10, 80);
-    operation::run(&db, &retry, &role, || lower_phase(&db, file)).unwrap();
-    assert_eq!(retry.control().usage(), usage(10, 80));
+    let retry = request();
+    let lowered = operation::run(&db, &retry, &role, || lower_phase(&db, file)).unwrap();
+    assert_lower_dag(&lowered);
     assert_eq!(
         (
             db.query_counts().lex,

@@ -1,192 +1,339 @@
+use crate::ast::PatKind;
+
 use super::*;
 
-pub(super) enum DPat {
-    Wild,
-    Ctor(DCtor, Vec<DPat>),
-    Or(Vec<DPat>),
-}
-
-impl Clone for DPat {
-    fn clone(&self) -> Self {
-        match self {
-            Self::Wild => return Self::Wild,
-            Self::Ctor(ctor, fields) if fields.is_empty() => {
-                return Self::Ctor(ctor.clone(), Vec::new());
-            }
-            Self::Or(alts) if alts.is_empty() => return Self::Or(Vec::new()),
-            _ => {}
-        }
-        enum Step<'a> {
-            Enter(&'a DPat),
-            Ctor(&'a DCtor, usize),
-            Or(usize),
-        }
-        let mut pending = vec![Step::Enter(self)];
-        let mut values = Vec::new();
-        while let Some(step) = pending.pop() {
-            match step {
-                Step::Enter(Self::Wild) => values.push(Self::Wild),
-                Step::Enter(Self::Ctor(ctor, fields)) => {
-                    pending.push(Step::Ctor(ctor, values.len()));
-                    pending.extend(fields.iter().rev().map(Step::Enter));
-                }
-                Step::Enter(Self::Or(alts)) => {
-                    pending.push(Step::Or(values.len()));
-                    pending.extend(alts.iter().rev().map(Step::Enter));
-                }
-                Step::Ctor(ctor, start) => {
-                    let fields = values.split_off(start);
-                    values.push(Self::Ctor(ctor.clone(), fields));
-                }
-                Step::Or(start) => {
-                    let alts = values.split_off(start);
-                    values.push(Self::Or(alts));
-                }
-            }
-        }
-        values.pop().expect("a copied pattern")
-    }
-}
-
-impl Drop for DPat {
-    fn drop(&mut self) {
-        let mut pending = match self {
-            Self::Ctor(_, fields) | Self::Or(fields) => std::mem::take(fields),
-            Self::Wild => return,
-        };
-        while let Some(mut pat) = pending.pop() {
-            if let Self::Ctor(_, fields) | Self::Or(fields) = &mut pat {
-                pending.append(fields);
-            }
-        }
-    }
-}
-
-enum Normalize {
+#[derive(Clone, Copy)]
+pub(super) enum Normalize<'a> {
     Enter(PatId),
     Ctor {
-        ctor: DCtor,
+        ctor: DCtor<'a>,
         arity: usize,
-        fields: Vec<(u32, PatId)>,
-        start: usize,
+        fields: Segment,
+        values_start: usize,
     },
-    Or(usize),
+    Or {
+        values_start: usize,
+    },
 }
 
-impl Cx<'_> {
-    pub(super) fn normalize(&self, pat: PatId) -> DPat {
-        let mut pending = vec![Normalize::Enter(pat)];
-        let mut values = Vec::new();
-        while let Some(step) = pending.pop() {
-            match step {
-                Normalize::Enter(pat) => {
-                    let (ctor, arity, fields) = match &self.ast.pat(pat).kind {
-                        PatKind::Missing | PatKind::Wildcard(_) => {
-                            values.push(DPat::Wild);
-                            continue;
-                        }
-                        PatKind::LitInt(n) => (DCtor::Range(*n as i128, *n as i128), 0, Vec::new()),
-                        PatKind::LitBool(b) => (DCtor::Bool(*b), 0, Vec::new()),
-                        PatKind::LitStr(s) => (DCtor::Str(s.clone()), 0, Vec::new()),
-                        PatKind::Range { lo, hi, inclusive } => (
-                            DCtor::Range(*lo as i128, *hi as i128 - i128::from(!inclusive)),
-                            0,
-                            Vec::new(),
-                        ),
-                        PatKind::Tuple(elems) => (
-                            DCtor::Product,
-                            elems.len(),
-                            elems
-                                .iter()
-                                .enumerate()
-                                .map(|(index, pat)| (index as u32, *pat))
-                                .collect(),
-                        ),
-                        PatKind::Or(alts) => {
-                            pending.push(Normalize::Or(values.len()));
-                            pending.extend(alts.iter().rev().copied().map(Normalize::Enter));
-                            continue;
-                        }
-                        PatKind::Path { args, .. } => match self.pat_res.get(&pat) {
-                            Some(PatRes::Binding(_)) | None => {
-                                values.push(DPat::Wild);
-                                continue;
-                            }
-                            Some(PatRes::Variant { enm, variant }) => {
-                                let arity = self.world.enum_info(*enm).variants[*variant as usize]
-                                    .1
-                                    .len();
-                                let fields = args
-                                    .iter()
-                                    .flat_map(|args| &args.args)
-                                    .take(arity)
-                                    .enumerate()
-                                    .map(|(index, arg)| (index as u32, arg.pat))
-                                    .collect();
-                                (DCtor::Variant(*variant), arity, fields)
-                            }
-                            Some(PatRes::Struct { id, fields }) => (
-                                DCtor::Product,
-                                self.world.struct_info(*id).fields.len(),
-                                fields.clone(),
-                            ),
-                        },
-                    };
-                    let children: Vec<PatId> = fields.iter().map(|(_, pat)| *pat).collect();
-                    pending.push(Normalize::Ctor {
-                        ctor,
-                        arity,
-                        fields,
-                        start: values.len(),
-                    });
-                    pending.extend(children.into_iter().rev().map(Normalize::Enter));
-                }
-                Normalize::Ctor {
-                    ctor,
-                    arity,
-                    fields,
-                    start,
-                } => {
-                    let mut normalized = vec![DPat::Wild; arity];
-                    for ((index, _), value) in fields.into_iter().zip(values.drain(start..)) {
-                        normalized[index as usize] = value;
-                    }
-                    values.push(DPat::Ctor(ctor, normalized));
-                }
-                Normalize::Or(start) => {
-                    let alts = values.split_off(start);
-                    values.push(DPat::Or(alts));
-                }
-            }
-        }
-        values.pop().expect("a normalized pattern")
+impl retire::Retirement for Normalize<'_> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        Ok(1)
     }
 }
 
-pub(super) fn marked(ast: &ast::Module, pat: PatId) -> bool {
-    let mut pending = vec![pat];
-    while let Some(pat) = pending.pop() {
-        match &ast.pat(pat).kind {
-            PatKind::Missing => return true,
-            PatKind::Tuple(elems) | PatKind::Or(elems) => {
-                pending.extend(elems.iter().rev().copied());
+impl<'a> Cx<'a> {
+    pub(super) fn marked(
+        &self,
+        workspace: &mut Workspace<'a>,
+        pat: PatId,
+        budget: &dyn Budget,
+    ) -> Result<bool, CompilerError> {
+        debug_assert!(workspace.mark_pending.values.is_empty());
+        workspace.mark_pending.push_shallow(budget, || pat)?;
+        while let Some(pat) = workspace.mark_pending.pop_transferred(budget)? {
+            budget.work(1)?;
+            budget.poll()?;
+            let mut found = false;
+            let result = match &self.ast.pat(*pat.as_ref()).kind {
+                PatKind::Missing => {
+                    found = true;
+                    Ok(())
+                }
+                PatKind::Tuple(elements) | PatKind::Or(elements) => {
+                    for &child in elements.iter().rev() {
+                        workspace.mark_pending.push_shallow(budget, || child)?;
+                    }
+                    Ok(())
+                }
+                PatKind::Path { args, .. } => {
+                    if let Some(args) = args {
+                        for argument in args.args.iter().rev() {
+                            let child = argument.pat;
+                            workspace.mark_pending.push_shallow(budget, || child)?;
+                        }
+                    }
+                    Ok(())
+                }
+                _ => Ok(()),
+            };
+            pat.finish_in(budget, result)?;
+            if found {
+                workspace.mark_pending.clear_shallow(budget)?;
+                return Ok(true);
+            }
+        }
+        budget.poll()?;
+        Ok(false)
+    }
+
+    pub(super) fn normalize(
+        &self,
+        workspace: &mut Workspace<'a>,
+        pat: PatId,
+        budget: &dyn Budget,
+    ) -> Result<PatternId, CompilerError> {
+        debug_assert!(workspace.normalize_pending.values.is_empty());
+        debug_assert!(workspace.normalize_values.values.is_empty());
+        debug_assert!(workspace.normalize_fields.values.is_empty());
+        workspace
+            .normalize_pending
+            .push_shallow(budget, || Normalize::Enter(pat))?;
+        while let Some(step) = workspace.normalize_pending.pop_transferred(budget)? {
+            budget.work(1)?;
+            budget.poll()?;
+            let result = self.normalize_step(workspace, step.as_ref(), budget);
+            step.finish_in(budget, result)?;
+        }
+        if workspace.normalize_values.values.len() != 1 {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+        let normalized = workspace.normalize_values.values[0];
+        workspace.normalize_values.clear_shallow(budget)?;
+        debug_assert!(workspace.normalize_fields.values.is_empty());
+        budget.poll()?;
+        Ok(normalized)
+    }
+
+    fn normalize_step(
+        &self,
+        workspace: &mut Workspace<'a>,
+        step: &Normalize<'a>,
+        budget: &dyn Budget,
+    ) -> Result<(), CompilerError> {
+        match step {
+            Normalize::Enter(pat) => self.normalize_enter(workspace, *pat, budget),
+            Normalize::Ctor {
+                ctor,
+                arity,
+                fields,
+                values_start,
+            } => {
+                let edges_start = workspace.pattern_edges.values.len();
+                let wild = workspace.wild(budget)?;
+                for _ in 0..*arity {
+                    workspace.pattern_edges.push_shallow(budget, || wild)?;
+                }
+                for offset in 0..fields.len {
+                    budget.work(1)?;
+                    let (index, _) = workspace.normalize_fields.values[fields.start + offset];
+                    let value = workspace.normalize_values.values[values_start + offset];
+                    let target = edges_start
+                        .checked_add(index as usize)
+                        .ok_or_else(|| budget.overflow_error())?;
+                    if target >= workspace.pattern_edges.values.len() {
+                        return Err(budget.stop_error(CompilerError::Invalidated));
+                    }
+                    budget.work(1)?;
+                    budget.poll()?;
+                    workspace.pattern_edges.values[target] = value;
+                }
+                let args = Segment {
+                    start: edges_start,
+                    len: *arity,
+                };
+                workspace
+                    .normalize_values
+                    .truncate_shallow(budget, *values_start)?;
+                workspace
+                    .normalize_fields
+                    .truncate_shallow(budget, fields.start)?;
+                let pattern = workspace
+                    .patterns
+                    .push_shallow(budget, || DPat::Ctor(*ctor, args))?;
+                workspace
+                    .normalize_values
+                    .push_shallow(budget, || pattern)?;
+                Ok(())
+            }
+            Normalize::Or { values_start } => {
+                let edges_start = workspace.pattern_edges.values.len();
+                let count = workspace
+                    .normalize_values
+                    .values
+                    .len()
+                    .checked_sub(*values_start)
+                    .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+                for offset in 0..count {
+                    budget.work(1)?;
+                    let value = workspace.normalize_values.values[values_start + offset];
+                    workspace.pattern_edges.push_shallow(budget, || value)?;
+                }
+                workspace
+                    .normalize_values
+                    .truncate_shallow(budget, *values_start)?;
+                let alternatives = Segment {
+                    start: edges_start,
+                    len: count,
+                };
+                let pattern = workspace
+                    .patterns
+                    .push_shallow(budget, || DPat::Or(alternatives))?;
+                workspace
+                    .normalize_values
+                    .push_shallow(budget, || pattern)?;
+                Ok(())
+            }
+        }
+    }
+
+    fn normalize_enter(
+        &self,
+        workspace: &mut Workspace<'a>,
+        pat: PatId,
+        budget: &dyn Budget,
+    ) -> Result<(), CompilerError> {
+        match &self.ast.pat(pat).kind {
+            PatKind::Missing | PatKind::Wildcard(_) => {
+                let pattern = workspace.wild(budget)?;
+                workspace
+                    .normalize_values
+                    .push_shallow(budget, || pattern)?;
+                Ok(())
+            }
+            PatKind::LitInt(value) => self.push_leaf(
+                workspace,
+                DCtor::Range(*value as i128, *value as i128),
+                budget,
+            ),
+            PatKind::LitBool(value) => self.push_leaf(workspace, DCtor::Bool(*value), budget),
+            PatKind::LitStr(value) => self.push_leaf(workspace, DCtor::Str(value.as_str()), budget),
+            PatKind::Range { lo, hi, inclusive } => self.push_leaf(
+                workspace,
+                DCtor::Range(*lo as i128, *hi as i128 - i128::from(!inclusive)),
+                budget,
+            ),
+            PatKind::Tuple(elements) => {
+                let start = workspace.normalize_fields.values.len();
+                for (index, &child) in elements.iter().enumerate() {
+                    let index = u32::try_from(index).map_err(|_| budget.overflow_error())?;
+                    workspace
+                        .normalize_fields
+                        .push_shallow(budget, || (index, child))?;
+                }
+                let fields = workspace.normalize_fields.segment_from(budget, start)?;
+                self.schedule_ctor(workspace, DCtor::Product, elements.len(), fields, budget)
+            }
+            PatKind::Or(alternatives) => {
+                let values_start = workspace.normalize_values.values.len();
+                workspace
+                    .normalize_pending
+                    .push_shallow(budget, || Normalize::Or { values_start })?;
+                for &alternative in alternatives.iter().rev() {
+                    workspace
+                        .normalize_pending
+                        .push_shallow(budget, || Normalize::Enter(alternative))?;
+                }
+                Ok(())
             }
             PatKind::Path { args, .. } => {
-                pending.extend(
-                    args.iter()
-                        .flat_map(|args| args.args.iter().rev().map(|arg| arg.pat)),
-                );
+                budget.lookup(4)?;
+                budget.poll()?;
+                match self.pat_res.get(&pat) {
+                    Some(PatRes::Binding(_)) | None => {
+                        let pattern = workspace.wild(budget)?;
+                        workspace
+                            .normalize_values
+                            .push_shallow(budget, || pattern)?;
+                        Ok(())
+                    }
+                    Some(PatRes::Variant { enm, variant }) => {
+                        let arity = self.world.enum_info(*enm).variants[*variant as usize]
+                            .1
+                            .len();
+                        let start = workspace.normalize_fields.values.len();
+                        if let Some(args) = args {
+                            for (index, argument) in args.args.iter().take(arity).enumerate() {
+                                let index =
+                                    u32::try_from(index).map_err(|_| budget.overflow_error())?;
+                                let child = argument.pat;
+                                workspace
+                                    .normalize_fields
+                                    .push_shallow(budget, || (index, child))?;
+                            }
+                        }
+                        let fields = workspace.normalize_fields.segment_from(budget, start)?;
+                        self.schedule_ctor(
+                            workspace,
+                            DCtor::Variant(*variant),
+                            arity,
+                            fields,
+                            budget,
+                        )
+                    }
+                    Some(PatRes::Struct { id, fields }) => {
+                        let start = workspace.normalize_fields.values.len();
+                        for &(index, child) in fields {
+                            workspace
+                                .normalize_fields
+                                .push_shallow(budget, || (index, child))?;
+                        }
+                        let fields = workspace.normalize_fields.segment_from(budget, start)?;
+                        self.schedule_ctor(
+                            workspace,
+                            DCtor::Product,
+                            self.world.struct_info(*id).fields.len(),
+                            fields,
+                            budget,
+                        )
+                    }
+                }
             }
-            _ => {}
         }
     }
-    false
+
+    fn push_leaf(
+        &self,
+        workspace: &mut Workspace<'a>,
+        ctor: DCtor<'a>,
+        budget: &dyn Budget,
+    ) -> Result<(), CompilerError> {
+        let fields = Segment {
+            start: workspace.pattern_edges.values.len(),
+            len: 0,
+        };
+        let pattern = workspace
+            .patterns
+            .push_shallow(budget, || DPat::Ctor(ctor, fields))?;
+        workspace
+            .normalize_values
+            .push_shallow(budget, || pattern)?;
+        Ok(())
+    }
+
+    fn schedule_ctor(
+        &self,
+        workspace: &mut Workspace<'a>,
+        ctor: DCtor<'a>,
+        arity: usize,
+        fields: Segment,
+        budget: &dyn Budget,
+    ) -> Result<(), CompilerError> {
+        let values_start = workspace.normalize_values.values.len();
+        workspace
+            .normalize_pending
+            .push_shallow(budget, || Normalize::Ctor {
+                ctor,
+                arity,
+                fields,
+                values_start,
+            })?;
+        for offset in (0..fields.len).rev() {
+            let child = workspace.normalize_fields.values[fields.start + offset].1;
+            workspace
+                .normalize_pending
+                .push_shallow(budget, || Normalize::Enter(child))?;
+        }
+        budget.poll()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::check::world::STD_MODULES;
+    use crate::compiler_control::{CompilerControl, CompilerProfile};
 
     fn push(module: &mut ast::Module, kind: PatKind) -> PatId {
         let id = PatId(module.pats.len() as u32);
@@ -198,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_patterns_normalize_clone_and_drop_on_an_ordinary_stack() {
+    fn nested_patterns_normalize_and_retire_on_an_ordinary_stack() {
         std::thread::spawn(|| {
             let world = World::new();
             let mut ast = ast::Module::default();
@@ -228,32 +375,45 @@ mod tests {
                     );
                 }
             }
-            assert!(!marked(&ast, pat));
+            let budget = CompilerControl::new(CompilerProfile::default());
+            let mut workspace = Workspace::new(&budget).unwrap();
+            let normalized = {
+                let cx = Cx {
+                    world: &world,
+                    module: ModuleId(STD_MODULES as u32),
+                    ast: &ast,
+                    pat_res: &pat_res,
+                };
+                assert!(!cx.marked(&mut workspace, pat, &budget).unwrap());
+                cx.normalize(&mut workspace, pat, &budget).unwrap()
+            };
+            let mut cursor = normalized;
+            for index in (0..20_000).rev() {
+                cursor = match (index % 3, *workspace.pattern(cursor)) {
+                    (0, DPat::Ctor(DCtor::Product, fields))
+                    | (2, DPat::Ctor(DCtor::Variant(0), fields))
+                    | (1, DPat::Or(fields)) => {
+                        assert_eq!(fields.len, 1);
+                        workspace.pattern_edge(fields, 0)
+                    }
+                    _ => panic!("normalization changed a pattern constructor"),
+                };
+            }
+            assert!(matches!(
+                workspace.pattern(cursor),
+                DPat::Ctor(DCtor::Bool(true), fields) if fields.len == 0
+            ));
+            retire::finish(&budget, workspace, Ok(())).unwrap();
+            ast.pats[leaf.0 as usize].kind = PatKind::Missing;
             let cx = Cx {
                 world: &world,
                 module: ModuleId(STD_MODULES as u32),
                 ast: &ast,
                 pat_res: &pat_res,
             };
-            let normalized = cx.normalize(pat);
-            let copied = normalized.clone();
-            let mut cursor = &copied;
-            for index in (0..20_000).rev() {
-                cursor = match (index % 3, cursor) {
-                    (0, DPat::Ctor(DCtor::Product, fields))
-                    | (2, DPat::Ctor(DCtor::Variant(0), fields))
-                    | (1, DPat::Or(fields)) => {
-                        assert_eq!(fields.len(), 1);
-                        &fields[0]
-                    }
-                    _ => panic!("normalization changed a pattern constructor"),
-                };
-            }
-            assert!(matches!(cursor, DPat::Ctor(DCtor::Bool(true), fields) if fields.is_empty()));
-            ast.pats[leaf.0 as usize].kind = PatKind::Missing;
-            assert!(marked(&ast, pat));
-            let wildcard = push(&mut ast, PatKind::Wildcard(vec![leaf]));
-            assert!(!marked(&ast, wildcard));
+            let mut workspace = Workspace::new(&budget).unwrap();
+            assert!(cx.marked(&mut workspace, pat, &budget).unwrap());
+            retire::finish(&budget, workspace, Ok(())).unwrap();
         })
         .join()
         .expect("pattern construction and lifecycle fit the ordinary stack");
@@ -290,25 +450,30 @@ mod tests {
             );
             patterns.push(pat);
         }
+        let budget = CompilerControl::new(CompilerProfile::default());
         let cx = Cx {
             world: &world,
             module: ModuleId(STD_MODULES as u32),
             ast: &ast,
             pat_res: &pat_res,
         };
+        let mut workspace = Workspace::new(&budget).unwrap();
         for (index, pat) in patterns.into_iter().enumerate() {
-            let normalized = cx.normalize(pat);
-            let DPat::Ctor(DCtor::Variant(0), fields) = &normalized else {
+            let normalized = cx.normalize(&mut workspace, pat, &budget).unwrap();
+            let DPat::Ctor(DCtor::Variant(0), fields) = *workspace.pattern(normalized) else {
                 panic!("the Some constructor is retained");
             };
-            assert_eq!(fields.len(), 1);
+            assert_eq!(fields.len, 1);
+            let field = workspace.pattern_edge(fields, 0);
             if index == 0 {
-                assert!(matches!(fields[0], DPat::Wild));
+                assert!(matches!(workspace.pattern(field), DPat::Wild));
             } else {
-                assert!(
-                    matches!(&fields[0], DPat::Ctor(DCtor::Bool(true), fields) if fields.is_empty())
-                );
+                assert!(matches!(
+                    workspace.pattern(field),
+                    DPat::Ctor(DCtor::Bool(true), fields) if fields.len == 0
+                ));
             }
         }
+        retire::finish(&budget, workspace, Ok(())).unwrap();
     }
 }

@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::{BuildHasher, Hash};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[cfg(test)]
 mod tests;
@@ -9,6 +10,11 @@ use super::{
     CompilerError, CompilerUsage, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES, canonical_sort_work,
     logical_capacity_growth,
 };
+
+pub(crate) const AGGREGATE_RETIREMENT_WORK: u64 = 1;
+pub(crate) const COLLECTION_ELEMENT_RETIREMENT_WORK: u64 = 1;
+pub(crate) const COLLECTION_SHELL_RETIREMENT_WORK: u64 = 1;
+pub(crate) const TEXT_RETIREMENT_WORK: u64 = 1;
 
 pub(crate) trait Budget {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError>;
@@ -21,6 +27,11 @@ pub(crate) trait Budget {
             work,
             ..CompilerUsage::default()
         })
+    }
+
+    /// Prepays bounded retirement before its owner exists.
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.work(work)
     }
 
     fn storage(&self, storage: u64) -> Result<(), CompilerError> {
@@ -51,6 +62,81 @@ pub(crate) trait Budget {
     }
 }
 
+#[must_use]
+pub(crate) struct RetirementPermit(());
+
+impl RetirementPermit {
+    pub(crate) fn new(budget: &(impl Budget + ?Sized), work: u64) -> Result<Self, CompilerError> {
+        budget.admit_retirement(work)?;
+        budget.poll()?;
+        Ok(Self(()))
+    }
+
+    pub(crate) fn create<T>(self, make: impl FnOnce() -> T) -> Prepaid<T> {
+        Prepaid(make())
+    }
+
+    pub(crate) fn try_create<T, E>(
+        self,
+        make: impl FnOnce() -> Result<T, E>,
+    ) -> Result<Prepaid<T>, E> {
+        make().map(Prepaid)
+    }
+}
+
+#[must_use]
+pub(crate) struct Prepaid<T>(T);
+
+impl<T> Prepaid<T> {
+    pub(crate) fn as_ref(&self) -> &T {
+        &self.0
+    }
+
+    pub(crate) fn as_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+
+    pub(crate) fn into_inner(self) -> T {
+        self.0
+    }
+}
+
+pub(super) struct InvalidateOnDrop<'a, M: Budget + ?Sized> {
+    meter: &'a M,
+    armed: bool,
+}
+
+impl<'a, M: Budget + ?Sized> InvalidateOnDrop<'a, M> {
+    pub(super) fn new(meter: &'a M) -> Self {
+        Self { meter, armed: true }
+    }
+
+    pub(super) fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+impl<M: Budget + ?Sized> Drop for InvalidateOnDrop<'_, M> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            self.meter.stop_error(CompilerError::Invalidated);
+        }));
+    }
+}
+
+pub(crate) fn run_external_callback<M: Budget + ?Sized, R>(
+    meter: &M,
+    callback: impl FnOnce() -> R,
+) -> R {
+    let guard = InvalidateOnDrop::new(meter);
+    let result = callback();
+    guard.disarm();
+    result
+}
+
 pub(crate) fn reserve_vec<T>(
     meter: &(impl Budget + ?Sized),
     values: &mut Vec<T>,
@@ -62,6 +148,62 @@ pub(crate) fn reserve_vec<T>(
         .try_reserve_exact(additional)
         .map_err(|_| meter.stop_error(CompilerError::AllocationFailed))?;
     *logical_capacity = next;
+    meter.poll()
+}
+
+pub(crate) fn u64_len(meter: &(impl Budget + ?Sized), length: usize) -> Result<u64, CompilerError> {
+    u64::try_from(length).map_err(|_| meter.overflow_error())
+}
+
+pub(crate) fn next_len(
+    meter: &(impl Budget + ?Sized),
+    length: usize,
+) -> Result<usize, CompilerError> {
+    length.checked_add(1).ok_or_else(|| meter.overflow_error())
+}
+
+pub(crate) fn admit_collection_growth(
+    meter: &(impl Budget + ?Sized),
+    capacity: u64,
+    required: usize,
+) -> Result<(), CompilerError> {
+    if capacity == 0 && required != 0 {
+        meter.work(COLLECTION_SHELL_RETIREMENT_WORK)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn push_prepaid<T>(
+    meter: &(impl Budget + ?Sized),
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> Result<(), CompilerError> {
+    let required = next_len(meter, values.len())?;
+    admit_collection_growth(meter, *capacity, required)?;
+    push_prepared_at(meter, values, capacity, required, value)
+}
+
+pub(crate) fn push_prepared<T>(
+    meter: &(impl Budget + ?Sized),
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> Result<(), CompilerError> {
+    let required = next_len(meter, values.len())?;
+    push_prepared_at(meter, values, capacity, required, value)
+}
+
+fn push_prepared_at<T>(
+    meter: &(impl Budget + ?Sized),
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    required: usize,
+    value: T,
+) -> Result<(), CompilerError> {
+    meter.work(1)?;
+    reserve_vec(meter, values, capacity, required)?;
+    values.push(value);
     meter.poll()
 }
 
@@ -127,36 +269,101 @@ pub(crate) fn append_text(
     logical_capacity: &mut u64,
     text: &str,
 ) -> Result<(), CompilerError> {
-    let required = output
-        .len()
-        .checked_add(text.len())
-        .ok_or_else(|| meter.overflow_error())?;
-    let required = u64::try_from(required).map_err(|_| meter.overflow_error())?;
-    let next = logical_capacity_growth(*logical_capacity, required)
-        .ok_or_else(|| meter.overflow_error())?;
-    let capacity = usize::try_from(next).map_err(|_| meter.overflow_error())?;
-    let additional = capacity
-        .checked_sub(output.len())
-        .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-    let copied = if next > *logical_capacity {
-        output
-            .len()
-            .checked_add(text.len())
-            .ok_or_else(|| meter.overflow_error())?
-    } else {
-        text.len()
-    };
-    meter.charge(CompilerUsage {
-        work: u64::try_from(copied).map_err(|_| meter.overflow_error())?,
-        storage: next - *logical_capacity,
+    append_text_with_charge(
+        meter,
+        output,
+        logical_capacity,
+        text,
+        CompilerUsage::default(),
+    )
+}
+
+pub(crate) fn append_owned_text(
+    meter: &(impl Budget + ?Sized),
+    output: &mut String,
+    capacity: &mut u64,
+    text: &str,
+) -> Result<(), CompilerError> {
+    let retirement = CompilerUsage {
+        work: if *capacity == 0 && !text.is_empty() {
+            TEXT_RETIREMENT_WORK
+        } else {
+            0
+        },
         ..CompilerUsage::default()
-    })?;
+    };
+    append_text_with_charge(meter, output, capacity, text, retirement)
+}
+
+pub(crate) fn append_text_with_charge(
+    meter: &(impl Budget + ?Sized),
+    output: &mut String,
+    logical_capacity: &mut u64,
+    text: &str,
+    charge: CompilerUsage,
+) -> Result<(), CompilerError> {
+    let (next, additional) =
+        admit_append(meter, output.len(), *logical_capacity, text.len(), charge)?;
     output
         .try_reserve_exact(additional)
         .map_err(|_| meter.stop_error(CompilerError::AllocationFailed))?;
     *logical_capacity = next;
     output.push_str(text);
     meter.poll()
+}
+
+pub(crate) fn append_bytes_with_charge(
+    meter: &(impl Budget + ?Sized),
+    output: &mut Vec<u8>,
+    logical_capacity: &mut u64,
+    bytes: &[u8],
+    charge: CompilerUsage,
+) -> Result<(), CompilerError> {
+    let (next, additional) =
+        admit_append(meter, output.len(), *logical_capacity, bytes.len(), charge)?;
+    output
+        .try_reserve_exact(additional)
+        .map_err(|_| meter.stop_error(CompilerError::AllocationFailed))?;
+    *logical_capacity = next;
+    output.extend_from_slice(bytes);
+    meter.poll()
+}
+
+fn admit_append(
+    meter: &(impl Budget + ?Sized),
+    length: usize,
+    logical_capacity: u64,
+    appended: usize,
+    charge: CompilerUsage,
+) -> Result<(u64, usize), CompilerError> {
+    let required = length
+        .checked_add(appended)
+        .ok_or_else(|| meter.overflow_error())?;
+    let required = u64::try_from(required).map_err(|_| meter.overflow_error())?;
+    let next = logical_capacity_growth(logical_capacity, required)
+        .ok_or_else(|| meter.overflow_error())?;
+    let capacity = usize::try_from(next).map_err(|_| meter.overflow_error())?;
+    let additional = capacity
+        .checked_sub(length)
+        .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+    let copied = if next > logical_capacity {
+        length
+            .checked_add(appended)
+            .ok_or_else(|| meter.overflow_error())?
+    } else {
+        appended
+    };
+    let materialization = CompilerUsage {
+        work: u64::try_from(copied).map_err(|_| meter.overflow_error())?,
+        storage: next - logical_capacity,
+        ..CompilerUsage::default()
+    };
+    meter.charge(
+        charge
+            .checked_add(materialization)
+            .ok_or_else(|| meter.overflow_error())?,
+    )?;
+    Ok((next, additional))
 }
 
 pub(crate) fn copy_text(
@@ -167,6 +374,193 @@ pub(crate) fn copy_text(
     let mut capacity = 0;
     append_text(meter, &mut output, &mut capacity, text)?;
     Ok(output)
+}
+
+#[derive(Default)]
+pub(crate) struct OwnedText {
+    value: String,
+    logical_capacity: u64,
+}
+
+impl OwnedText {
+    pub(crate) fn append(
+        &mut self,
+        meter: &(impl Budget + ?Sized),
+        text: &str,
+    ) -> Result<(), CompilerError> {
+        append_owned_text(meter, &mut self.value, &mut self.logical_capacity, text)
+    }
+
+    pub(crate) fn append_format(
+        &mut self,
+        meter: &(impl Budget + ?Sized),
+        arguments: fmt::Arguments<'_>,
+    ) -> Result<(), CompilerError> {
+        meter.poll()?;
+        let mut output = OwnedTextWriter {
+            meter,
+            output: self,
+            error: None,
+        };
+        let result = run_external_callback(meter, || fmt::write(&mut output, arguments));
+        finish_format(meter, result, output.error.as_ref())
+    }
+
+    pub(crate) fn into_inner(self) -> String {
+        self.value
+    }
+}
+
+struct OwnedTextWriter<'meter, M: ?Sized> {
+    meter: &'meter M,
+    output: &'meter mut OwnedText,
+    error: Option<CompilerError>,
+}
+
+impl<M: Budget + ?Sized> fmt::Write for OwnedTextWriter<'_, M> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        if self.error.is_some() {
+            return Err(fmt::Error);
+        }
+        match self.output.append(self.meter, text) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                self.error = Some(error);
+                Err(fmt::Error)
+            }
+        }
+    }
+}
+
+pub(crate) fn copy_owned_text(
+    meter: &(impl Budget + ?Sized),
+    text: &str,
+) -> Result<String, CompilerError> {
+    let mut output = OwnedText::default();
+    output.append(meter, text)?;
+    Ok(output.into_inner())
+}
+
+pub(crate) fn format_owned_text(
+    meter: &(impl Budget + ?Sized),
+    arguments: fmt::Arguments<'_>,
+) -> Result<String, CompilerError> {
+    let mut output = OwnedText::default();
+    output.append_format(meter, arguments)?;
+    Ok(output.into_inner())
+}
+
+pub(crate) fn retire_text(meter: &(impl Budget + ?Sized), text: &str) -> Result<(), CompilerError> {
+    if !text.is_empty() {
+        meter.work(TEXT_RETIREMENT_WORK)?;
+    }
+    meter.poll()
+}
+
+pub(crate) fn retire_owned_text(
+    meter: &(impl Budget + ?Sized),
+    text: String,
+) -> Result<(), CompilerError> {
+    let retirement = retire_text(meter, &text);
+    drop(text);
+    retirement
+}
+
+pub(crate) fn admit_aggregate_owner(meter: &(impl Budget + ?Sized)) -> Result<(), CompilerError> {
+    meter.work(AGGREGATE_RETIREMENT_WORK)?;
+    meter.nodes(1)
+}
+
+pub(crate) fn retire_aggregate_owner(meter: &(impl Budget + ?Sized)) -> Result<(), CompilerError> {
+    meter.work(AGGREGATE_RETIREMENT_WORK)?;
+    meter.poll()
+}
+
+#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
+pub(crate) fn retire_collection_shell_owner(
+    meter: &(impl Budget + ?Sized),
+) -> Result<(), CompilerError> {
+    meter.work(COLLECTION_SHELL_RETIREMENT_WORK)?;
+    meter.poll()
+}
+
+#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
+pub(crate) fn retire_collection_element_owner(
+    meter: &(impl Budget + ?Sized),
+) -> Result<(), CompilerError> {
+    meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+    meter.poll()
+}
+
+pub(crate) fn admit_collection_shell(meter: &(impl Budget + ?Sized)) -> Result<(), CompilerError> {
+    meter.work(COLLECTION_SHELL_RETIREMENT_WORK)
+}
+
+pub(crate) fn retire_admitted_collection<I, E>(
+    values: I,
+    mut charge: impl FnMut(u64) -> Result<(), E>,
+    mut retire: impl FnMut(I::Item) -> Result<(), E>,
+    mut poll: impl FnMut() -> Result<(), E>,
+) -> Result<(), E>
+where
+    I: ExactSizeIterator,
+{
+    charge(COLLECTION_SHELL_RETIREMENT_WORK)?;
+    for value in values {
+        charge(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+        retire(value)?;
+    }
+    poll()
+}
+
+pub(crate) fn retire_collection<I>(
+    meter: &dyn Budget,
+    values: I,
+    has_shell: bool,
+    mut retire: impl FnMut(&dyn Budget, I::Item) -> Result<(), CompilerError>,
+) -> Result<(), CompilerError>
+where
+    I: ExactSizeIterator,
+{
+    if !has_shell && values.len() != 0 {
+        return Err(meter.stop_error(CompilerError::Invalidated));
+    }
+    if !has_shell {
+        return meter.poll();
+    }
+    retire_admitted_collection(
+        values,
+        |work| meter.work(work),
+        |value| retire(meter, value),
+        || meter.poll(),
+    )
+}
+
+pub(crate) fn finish_owned<R, T, E>(
+    meter: &dyn Budget,
+    value: T,
+    result: Result<R, E>,
+    retire: impl FnOnce(&dyn Budget, &T) -> Result<(), CompilerError>,
+) -> Result<R, E>
+where
+    E: From<CompilerError>,
+{
+    let retirement = meter.poll().and_then(|()| retire(meter, &value));
+    drop(value);
+    retirement.map_err(E::from)?;
+    result
+}
+
+pub(crate) fn finish_collection<R, T>(
+    meter: &dyn Budget,
+    values: Vec<T>,
+    has_shell: bool,
+    result: Result<R, CompilerError>,
+    retire: impl FnMut(&dyn Budget, &T) -> Result<(), CompilerError>,
+) -> Result<R, CompilerError> {
+    finish_owned(meter, values, result, |meter, values| {
+        retire_collection(meter, values.iter(), has_shell, retire)
+    })
 }
 
 pub(crate) fn text_eq(
@@ -228,12 +622,22 @@ pub(crate) fn append_format(
         capacity,
         error: None,
     };
-    let result = fmt::write(&mut output, arguments);
-    if let Some(error) = output.error {
-        return Err(error);
+    let result = run_external_callback(meter, || fmt::write(&mut output, arguments));
+    finish_format(meter, result, output.error.as_ref())
+}
+
+pub(super) fn finish_format(
+    meter: &(impl Budget + ?Sized),
+    result: fmt::Result,
+    writer_error: Option<&CompilerError>,
+) -> Result<(), CompilerError> {
+    if let Some(error) = writer_error {
+        return Err(error.clone());
     }
-    result.expect("compiler formatting failed without a control stop");
-    meter.poll()
+    match result {
+        Ok(()) => meter.poll(),
+        Err(_) => Err(meter.stop_error(CompilerError::Invalidated)),
+    }
 }
 
 pub(crate) fn format_text(

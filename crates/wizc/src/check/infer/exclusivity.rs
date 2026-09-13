@@ -1,6 +1,7 @@
 use crate::ast::{self, ExprId, ExprKind};
+use crate::check::transaction::TransferredVec;
+use crate::check::transaction::retire::{self, Transferred};
 use crate::check::{ModuleTables, StorageRoot};
-use crate::compiler_control::diagnostics;
 use crate::compiler_control::materialize::{Budget, copy_text, reserve_vec, text_eq};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
@@ -120,7 +121,7 @@ impl<'a> Exclusivity<'a> {
         args: &[ast::Arg],
         receiver: Option<ExprId>,
         span: Span,
-    ) -> CheckResult<Vec<Diagnostic>> {
+    ) -> CheckResult<Transferred<Vec<Diagnostic>>> {
         let mut taken = Vec::new();
         let mut taken_capacity = 0;
         if let Some(receiver) = receiver {
@@ -138,15 +139,14 @@ impl<'a> Exclusivity<'a> {
             self.budget.work(1)?;
             held.push(path);
         }
-        let mut output = Vec::new();
-        let mut capacity = 0;
+        let mut output = TransferredVec::new(self.budget)?;
         for (i, left) in held.iter().enumerate() {
             self.budget.work(1)?;
             for right in &held[i + 1..] {
                 self.budget.work(1)?;
                 if left.storage == right.storage && !disjoint(self.budget, &left.segs, &right.segs)?
                 {
-                    let diagnostic = diagnostics::new(
+                    let diagnostic = retire::diagnostic(
                         self.budget,
                         Severity::Error,
                         "exclusivity",
@@ -156,36 +156,34 @@ impl<'a> Exclusivity<'a> {
                             left.name
                         ),
                     )?;
-                    self.push(&mut output, &mut capacity, diagnostic)?;
+                    output.push(self.budget, diagnostic)?;
                 }
             }
         }
         if held.is_empty() {
-            return Ok(output);
+            return Ok(output.finish());
         }
         for arg in args {
             self.budget.work(1)?;
             if !arg.is_ref {
-                for diagnostic in self.reads(arg.value, &held, None, span, Context::Call)? {
-                    self.push(&mut output, &mut capacity, diagnostic)?;
-                }
+                let diagnostics = self.reads(arg.value, &held, None, span, Context::Call)?;
+                output.extend(self.budget, diagnostics)?;
             }
         }
         for (place, own) in &taken {
             self.budget.work(1)?;
-            for diagnostic in self.reads(*place, &held, Some(own), span, Context::Call)? {
-                self.push(&mut output, &mut capacity, diagnostic)?;
-            }
+            let diagnostics = self.reads(*place, &held, Some(own), span, Context::Call)?;
+            output.extend(self.budget, diagnostics)?;
         }
         self.budget.poll()?;
-        Ok(output)
+        Ok(output.finish())
     }
 
     pub(super) fn iteration(
         &self,
         body: ExprId,
         held: &AccessPath,
-    ) -> CheckResult<Vec<Diagnostic>> {
+    ) -> CheckResult<Transferred<Vec<Diagnostic>>> {
         self.budget.work(1)?;
         self.reads(body, &[held], None, self.ast.expr(body).span, Context::Loop)
     }
@@ -197,7 +195,7 @@ impl<'a> Exclusivity<'a> {
         own: Option<&AccessPath>,
         span: Span,
         context: Context,
-    ) -> CheckResult<Vec<Diagnostic>> {
+    ) -> CheckResult<Transferred<Vec<Diagnostic>>> {
         let mut hits: Vec<(StorageRoot, String)> = Vec::new();
         let mut capacity = 0;
         self.accesses(expr, &mut |root, _name, segs| {
@@ -228,12 +226,11 @@ impl<'a> Exclusivity<'a> {
             }
             Ok(())
         })?;
-        let mut output = Vec::new();
-        reserve_vec(self.budget, &mut output, &mut 0, hits.len())?;
+        let mut output = TransferredVec::new(self.budget)?;
         for (_, name) in hits {
             self.budget.work(1)?;
             let diagnostic = match context {
-                Context::Call => diagnostics::new(
+                Context::Call => retire::diagnostic(
                     self.budget,
                     Severity::Error,
                     "exclusivity",
@@ -242,7 +239,7 @@ impl<'a> Exclusivity<'a> {
                         "`{name}` is passed inout in this call, so it cannot also be read here"
                     ),
                 )?,
-                Context::Loop => diagnostics::new(
+                Context::Loop => retire::diagnostic(
                     self.budget,
                     Severity::Error,
                     "exclusivity",
@@ -252,10 +249,10 @@ impl<'a> Exclusivity<'a> {
                     ),
                 )?,
             };
-            output.push(diagnostic);
+            output.push(self.budget, diagnostic)?;
         }
         self.budget.poll()?;
-        Ok(output)
+        Ok(output.finish())
     }
 
     fn step(&self, pending: &mut Vec<Access>, capacity: &mut u64, step: Access) -> CheckResult<()> {

@@ -1,0 +1,626 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use super::rename::retire_workspace_change;
+use super::{
+    CaptureOrigin, Definition, FileDiagnostic, Fit, FnEffects, HoleAt, HoleContext, Hover,
+    Location, RenameFailure, Symbol, WorkspaceChange,
+};
+use crate::compiler_control::materialize::{
+    Budget, retire_aggregate_owner, retire_collection, retire_text,
+};
+use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::diagnostics::{Diagnostic, retire_diagnostic};
+use crate::project::{FormatSource, FormatSourceFile, LoadError, charge_path_retirement_walk};
+
+/// Controlled retirement for compiler-owned query values before publication.
+#[doc(hidden)]
+pub trait RetireWithRequest {
+    /// Consumes a temporary query value through the request that created it.
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError>;
+}
+
+impl RetireWithRequest for String {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let retirement = retire_text(request.control(), &self);
+        drop(self);
+        retirement
+    }
+}
+
+impl RetireWithRequest for PathBuf {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let retirement = charge_path_retirement_walk(request);
+        drop(self);
+        retirement
+    }
+}
+
+impl RetireWithRequest for LoadError {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let meter = request.control();
+        let retirement = (|| {
+            retire_aggregate_owner(meter)?;
+            retire_text(meter, &self.path)?;
+            retire_text(meter, &self.message)
+        })();
+        drop(self);
+        retirement
+    }
+}
+
+impl RetireWithRequest for FormatSource {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let (display, file) = self.into_parts_with_request(request)?;
+        display.retire_with_request(request)?;
+        match file {
+            Ok(file) => file.retire_with_request(request),
+            Err(error) => error.retire_with_request(request),
+        }
+    }
+}
+
+impl RetireWithRequest for FormatSourceFile {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let (target, text) = self.into_parts_with_request(request)?;
+        target.retire_with_request(request)?;
+        text.retire_with_request(request)
+    }
+}
+
+impl RetireWithRequest for RenameFailure {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let (_, message) = self.into_parts_with_request(request)?;
+        let retirement = retire_text(request.control(), &message);
+        drop(message);
+        retirement
+    }
+}
+
+impl RetireWithRequest for &'static str {
+    fn retire_with_request(self, _request: &CompilerRequest) -> Result<(), CompilerError> {
+        Ok(())
+    }
+}
+
+impl<T> RetireWithRequest for Arc<T> {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let retirement = request.poll();
+        drop(self);
+        retirement?;
+        request.poll()
+    }
+}
+
+impl<T: RetireWithRequest> RetireWithRequest for Option<T> {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        match self {
+            Some(value) => value.retire_with_request(request),
+            None => request.poll(),
+        }
+    }
+}
+
+impl<T: RetireWithRequest> RetireWithRequest for Vec<T> {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let has_shell = !self.is_empty();
+        retire_collection(
+            request.control(),
+            self.into_iter(),
+            has_shell,
+            |_, value| value.retire_with_request(request),
+        )
+    }
+}
+
+impl RetireWithRequest for Diagnostic {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let retirement = retire_diagnostic(request.control(), &self);
+        drop(self);
+        retirement
+    }
+}
+
+impl RetireWithRequest for FileDiagnostic {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let retirement = retire_file_diagnostic(request.control(), &self);
+        drop(self);
+        retirement
+    }
+}
+
+impl RetireWithRequest for Location {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let retirement = retire_location(request.control(), &self);
+        drop(self);
+        retirement
+    }
+}
+
+impl RetireWithRequest for Definition {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let retirement = retire_definition(request.control(), &self);
+        drop(self);
+        retirement
+    }
+}
+
+impl RetireWithRequest for Symbol {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let retirement = retire_symbol(request.control(), &self);
+        drop(self);
+        retirement
+    }
+}
+
+impl RetireWithRequest for Fit {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let retirement = retire_fit(request.control(), &self);
+        drop(self);
+        retirement
+    }
+}
+
+impl RetireWithRequest for Hover {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let retirement = retire_hover(request.control(), &self);
+        drop(self);
+        retirement
+    }
+}
+
+impl RetireWithRequest for FnEffects {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let retirement = retire_fn_effects(request.control(), &self);
+        drop(self);
+        retirement
+    }
+}
+
+impl RetireWithRequest for HoleAt {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let retirement = retire_hole(request.control(), &self);
+        drop(self);
+        retirement
+    }
+}
+
+impl RetireWithRequest for HoleContext {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let retirement = retire_hole_context(request.control(), &self);
+        drop(self);
+        retirement
+    }
+}
+
+impl RetireWithRequest for WorkspaceChange {
+    fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        let retirement = retire_workspace_change(request.control(), &self);
+        drop(self);
+        retirement
+    }
+}
+
+pub(super) fn retire_file_diagnostic(
+    meter: &dyn Budget,
+    diagnostic: &FileDiagnostic,
+) -> Result<(), CompilerError> {
+    retire_aggregate_owner(meter)?;
+    retire_text(meter, &diagnostic.file)?;
+    retire_diagnostic(meter, &diagnostic.diagnostic)
+}
+
+pub(super) fn retire_location(
+    meter: &dyn Budget,
+    location: &Location,
+) -> Result<(), CompilerError> {
+    retire_aggregate_owner(meter)?;
+    retire_text(meter, &location.file)
+}
+
+pub(super) fn retire_definition(
+    meter: &dyn Budget,
+    definition: &Definition,
+) -> Result<(), CompilerError> {
+    retire_aggregate_owner(meter)?;
+    retire_text(meter, &definition.what)?;
+    retire_text(meter, &definition.signature)?;
+    retire_text(meter, &definition.docs)?;
+    if let Some(location) = &definition.at {
+        retire_location(meter, location)?;
+    }
+    meter.poll()
+}
+
+pub(super) fn retire_symbol(meter: &dyn Budget, symbol: &Symbol) -> Result<(), CompilerError> {
+    retire_aggregate_owner(meter)?;
+    retire_text(meter, &symbol.name)?;
+    if let Some(ty) = &symbol.ty {
+        retire_text(meter, ty)?;
+    }
+    retire_text_collection(meter, &symbol.effects)?;
+    if let Some(location) = &symbol.declared_at {
+        retire_location(meter, location)?;
+    }
+    meter.poll()
+}
+
+fn retire_hover(meter: &dyn Budget, hover: &Hover) -> Result<(), CompilerError> {
+    retire_aggregate_owner(meter)?;
+    retire_text(meter, &hover.what)?;
+    if let Some(ty) = &hover.ty {
+        retire_text(meter, ty)?;
+    }
+    retire_text_collection(meter, &hover.effects)?;
+    retire_text(meter, &hover.docs)?;
+    if let Some(location) = &hover.span {
+        retire_location(meter, location)?;
+    }
+    meter.poll()
+}
+
+fn retire_fn_effects(meter: &dyn Budget, effects: &FnEffects) -> Result<(), CompilerError> {
+    retire_aggregate_owner(meter)?;
+    retire_text(meter, &effects.module)?;
+    retire_text(meter, &effects.function)?;
+    retire_text_collection(meter, &effects.effects)?;
+    if let Some(declared) = &effects.declared {
+        retire_text_collection(meter, declared)?;
+    }
+    retire_text_collection(meter, &effects.behavior)?;
+    retire_collection(
+        meter,
+        effects.origins.iter(),
+        !effects.origins.is_empty(),
+        |meter, origin| retire_capture_origin(meter, origin),
+    )?;
+    retire_text_collection(meter, &effects.reserved)?;
+    retire_text_collection(meter, &effects.forwards)?;
+    retire_text_collection(meter, &effects.cleanup_forwards)?;
+    meter.poll()
+}
+
+fn retire_capture_origin(meter: &dyn Budget, origin: &CaptureOrigin) -> Result<(), CompilerError> {
+    retire_aggregate_owner(meter)?;
+    retire_text(meter, &origin.module)?;
+    retire_text(meter, &origin.effect)?;
+    retire_text(meter, &origin.provenance)
+}
+
+fn retire_fit(meter: &dyn Budget, fit: &Fit) -> Result<(), CompilerError> {
+    retire_aggregate_owner(meter)?;
+    retire_text(meter, &fit.text)?;
+    retire_text(meter, &fit.ty)?;
+    retire_text_collection(meter, &fit.effects)
+}
+
+pub(super) fn retire_hole(meter: &dyn Budget, hole: &HoleAt) -> Result<(), CompilerError> {
+    retire_aggregate_owner(meter)?;
+    retire_location(meter, &hole.at)?;
+    retire_text(meter, &hole.expected)?;
+    retire_text_collection(meter, &hole.allowed_effects)?;
+    retire_collection(
+        meter,
+        hole.in_scope.iter(),
+        !hole.in_scope.is_empty(),
+        |meter, symbol| retire_symbol(meter, symbol),
+    )?;
+    retire_collection(
+        meter,
+        hole.fits.iter(),
+        !hole.fits.is_empty(),
+        |meter, fit| retire_fit(meter, fit),
+    )?;
+    meter.poll()
+}
+
+pub(super) fn take_hole_expected(
+    request: &CompilerRequest,
+    mut hole: HoleAt,
+) -> Result<String, CompilerError> {
+    let meter = request.control();
+    retire_aggregate_owner(meter)?;
+    retire_location(meter, &hole.at)?;
+    retire_text_collection(meter, &hole.allowed_effects)?;
+    retire_collection(
+        meter,
+        hole.in_scope.iter(),
+        !hole.in_scope.is_empty(),
+        |meter, symbol| retire_symbol(meter, symbol),
+    )?;
+    retire_collection(
+        meter,
+        hole.fits.iter(),
+        !hole.fits.is_empty(),
+        |meter, fit| retire_fit(meter, fit),
+    )?;
+    meter.poll()?;
+    let expected = std::mem::take(&mut hole.expected);
+    drop(hole);
+    Ok(expected)
+}
+
+pub(super) fn take_hole_fits(
+    request: &CompilerRequest,
+    mut hole: HoleAt,
+) -> Result<Vec<Fit>, CompilerError> {
+    let meter = request.control();
+    retire_aggregate_owner(meter)?;
+    retire_location(meter, &hole.at)?;
+    retire_text(meter, &hole.expected)?;
+    retire_text_collection(meter, &hole.allowed_effects)?;
+    retire_collection(
+        meter,
+        hole.in_scope.iter(),
+        !hole.in_scope.is_empty(),
+        |meter, symbol| retire_symbol(meter, symbol),
+    )?;
+    meter.poll()?;
+    let fits = std::mem::take(&mut hole.fits);
+    drop(hole);
+    Ok(fits)
+}
+
+fn retire_hole_context(meter: &dyn Budget, context: &HoleContext) -> Result<(), CompilerError> {
+    retire_aggregate_owner(meter)?;
+    retire_hole(meter, &context.hole)?;
+    if let Some(enclosing) = &context.enclosing {
+        retire_definition(meter, enclosing)?;
+    }
+    retire_collection(
+        meter,
+        context.related.iter(),
+        !context.related.is_empty(),
+        |meter, definition| retire_definition(meter, definition),
+    )?;
+    meter.poll()
+}
+
+fn retire_text_collection(meter: &dyn Budget, values: &[String]) -> Result<(), CompilerError> {
+    retire_collection(meter, values.iter(), !values.is_empty(), |meter, value| {
+        retire_text(meter, value)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{At, FileRename, WorkspaceEdits};
+    use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage};
+    use crate::diagnostics::TextEdit;
+    use crate::span::Span;
+
+    fn location() -> Location {
+        Location {
+            file: "main.wzi".to_string(),
+            span: Span::new(0, 1),
+            start: At { line: 0, column: 0 },
+            end: At { line: 0, column: 1 },
+        }
+    }
+
+    fn context() -> HoleContext {
+        let definition = || Definition {
+            what: "fn answer".to_string(),
+            signature: "fn answer() -> Int".to_string(),
+            docs: "Answers.".to_string(),
+            at: Some(location()),
+        };
+        HoleContext {
+            hole: HoleAt {
+                at: location(),
+                expected: "Int".to_string(),
+                allowed_effects: vec!["io".to_string()],
+                in_scope: vec![Symbol {
+                    name: "answer".to_string(),
+                    kind: super::super::SymbolKind::Function,
+                    ty: Some("fn() -> Int".to_string()),
+                    assignable: false,
+                    effects: vec!["io".to_string()],
+                    declared_at: Some(location()),
+                }],
+                fits: vec![Fit {
+                    text: "answer()".to_string(),
+                    kind: "refine",
+                    ty: "Int".to_string(),
+                    effects: vec!["io".to_string()],
+                }],
+            },
+            enclosing: Some(definition()),
+            related: vec![definition()],
+        }
+    }
+
+    fn retire_representative_outputs(request: &CompilerRequest) -> Result<(), CompilerError> {
+        context().retire_with_request(request)?;
+        Hover {
+            what: "answer".to_string(),
+            ty: Some("Int".to_string()),
+            effects: vec!["io".to_string()],
+            docs: "Answers.".to_string(),
+            span: Some(location()),
+        }
+        .retire_with_request(request)?;
+        FnEffects {
+            module: "main".to_string(),
+            function: "answer".to_string(),
+            is_pub: true,
+            effects: vec!["io".to_string()],
+            declared: Some(vec!["io".to_string()]),
+            behavior: vec!["suspends".to_string()],
+            unknown: false,
+            origins: vec![CaptureOrigin {
+                module: "main".to_string(),
+                effect: "io".to_string(),
+                provenance: "declared".to_string(),
+            }],
+            reserved: vec!["time".to_string()],
+            forwards: vec!["callback".to_string()],
+            cleanup_forwards: vec!["T".to_string()],
+        }
+        .retire_with_request(request)?;
+        FileDiagnostic {
+            file: "main.wzi".to_string(),
+            start: At { line: 0, column: 0 },
+            end: At { line: 0, column: 1 },
+            diagnostic: Diagnostic::error("test", Span::new(0, 1), "message"),
+        }
+        .retire_with_request(request)?;
+        WorkspaceChange {
+            edits: vec![WorkspaceEdits {
+                file: "main.wzi".to_string(),
+                revision: 1,
+                edits: vec![TextEdit {
+                    span: Span::new(0, 1),
+                    replacement: "value".to_string(),
+                }],
+            }],
+            renames: vec![FileRename {
+                old_file: "old.wzi".to_string(),
+                new_file: "new.wzi".to_string(),
+                revision: 1,
+            }],
+        }
+        .retire_with_request(request)
+    }
+
+    #[test]
+    fn prepaid_arc_query_handles_retire_without_new_usage_and_keep_refusal_sticky() {
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let lexed = crate::syntax::lex_with_request(&measured, "let answer = 42\n").unwrap();
+        let usage = measured.usage();
+        lexed.retire_with_request(&measured).unwrap();
+        assert_eq!(measured.usage(), usage);
+        measured.try_publish().unwrap();
+
+        let exact = CompilerRequest::new(
+            CompilerLimits {
+                work: usage.work,
+                storage: usage.storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let lexed = crate::syntax::lex_with_request(&exact, "let answer = 42\n").unwrap();
+        lexed.retire_with_request(&exact).unwrap();
+        assert_eq!(exact.usage(), usage);
+        exact.try_publish().unwrap();
+
+        let one_under = CompilerRequest::new(
+            CompilerLimits {
+                work: usage.work - 1,
+                storage: usage.storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let error = crate::syntax::lex_with_request(&one_under, "let answer = 42\n").unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.try_publish(), Err(error));
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        let lexed = crate::syntax::lex_with_request(&cancelled, "let answer = 42\n").unwrap();
+        let usage = cancelled.usage();
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(
+            lexed.retire_with_request(&cancelled),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(cancelled.usage(), usage);
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    #[test]
+    fn public_query_graphs_follow_the_exact_nested_owner_formula() {
+        const RETIREMENT_WORK: u64 = 91;
+        let exact = CompilerRequest::new(
+            CompilerLimits {
+                work: RETIREMENT_WORK,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        retire_representative_outputs(&exact).unwrap();
+        assert_eq!(
+            exact.usage(),
+            CompilerUsage {
+                work: RETIREMENT_WORK,
+                ..CompilerUsage::default()
+            }
+        );
+        exact.try_publish().unwrap();
+
+        let one_under = CompilerRequest::new(
+            CompilerLimits {
+                work: RETIREMENT_WORK - 1,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let error = retire_representative_outputs(&one_under).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.usage().work, RETIREMENT_WORK - 1);
+        assert_eq!(one_under.try_publish(), Err(error));
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(
+            retire_representative_outputs(&cancelled),
+            Err(CompilerError::Cancelled)
+        );
+        assert_eq!(cancelled.usage(), CompilerUsage::default());
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    #[test]
+    fn hole_fit_transfer_retires_every_discarded_owner_at_an_exact_boundary() {
+        let run = |request: &CompilerRequest| context().hole.into_fits_with_request(request);
+
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let fits = run(&measured).unwrap();
+        assert_eq!(fits.len(), 1);
+        let usage = measured.usage();
+        assert!(usage.work > 0);
+        measured.try_publish().unwrap();
+        drop(fits);
+
+        let exact = CompilerRequest::new(
+            CompilerLimits {
+                work: usage.work,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let fits = run(&exact).unwrap();
+        assert_eq!(fits.len(), 1);
+        assert_eq!(exact.usage(), usage);
+        exact.try_publish().unwrap();
+        drop(fits);
+
+        let one_under = CompilerRequest::new(
+            CompilerLimits {
+                work: usage.work - 1,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let error = match run(&one_under) {
+            Ok(_) => panic!("a one-under transfer must be refused"),
+            Err(error) => error,
+        };
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(one_under.try_publish(), Err(error));
+
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        assert!(cancelled.cancel_handle().cancel());
+        assert!(matches!(run(&cancelled), Err(CompilerError::Cancelled)));
+        assert_eq!(cancelled.usage(), CompilerUsage::default());
+        assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    }
+}

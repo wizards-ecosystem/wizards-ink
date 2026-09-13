@@ -1,4 +1,4 @@
-use crate::check::types::materialize::{Controlled, Materializer, Ordinary, ordinary};
+use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
@@ -18,16 +18,18 @@ impl Effects {
         self.canonical_for(&Controlled(budget), set)
     }
 
-    pub(in crate::check) fn canonical_for<M: Materializer>(
+    pub(in crate::check) fn canonical_for<M: Producer>(
         &self,
         meter: &M,
         set: &EffectSet,
     ) -> Result<EffectSet, M::Error> {
+        admit_sequence_owner(meter)?;
         let mut covered = Vec::new();
         meter.grow(&mut covered, &mut 0, self.infos.len())?;
         for _ in 0..self.infos.len() {
             meter.work(1)?;
             meter.nodes(1)?;
+            meter.prepay_retirement(1)?;
             covered.push(false);
         }
         for index in 0..set.items.len() {
@@ -103,13 +105,14 @@ impl Effects {
         self.clause_for(&Controlled(budget), set)
     }
 
-    pub(in crate::check) fn clause_for<M: Materializer>(
+    pub(in crate::check) fn clause_for<M: Producer>(
         &self,
         meter: &M,
         set: &EffectSet,
     ) -> Result<String, M::Error> {
         meter.work(1)?;
         if set.is_empty() {
+            meter.prepay_retirement(1)?;
             meter.poll()?;
             Ok(String::new())
         } else {
@@ -117,13 +120,14 @@ impl Effects {
         }
     }
 
-    pub(in crate::check) fn render_for<M: Materializer>(
+    pub(in crate::check) fn render_for<M: Producer>(
         &self,
         meter: &M,
         set: &EffectSet,
         clause: bool,
     ) -> Result<String, M::Error> {
         let canonical = self.canonical_for(meter, set)?;
+        admit_sequence_owner(meter)?;
         let mut paths = Vec::new();
         let mut key_bytes = 0;
         meter.grow(&mut paths, &mut 0, canonical.items.len())?;
@@ -131,12 +135,14 @@ impl Effects {
             meter.work(2)?;
             let path = self.path(canonical.items[index]);
             key_bytes = meter.add(key_bytes, path.len())?;
+            meter.prepay_retirement(1)?;
             paths.push(path);
         }
         canonical.prepare_drop(meter)?;
         drop(canonical);
         meter.sort(paths.len(), key_bytes)?;
         paths.sort_unstable();
+        meter.prepay_retirement(1)?;
         let mut output = String::new();
         let mut capacity = 0;
         if clause {
@@ -153,6 +159,10 @@ impl Effects {
         meter.poll()?;
         Ok(output)
     }
+}
+
+fn admit_sequence_owner<M: Producer>(meter: &M) -> Result<(), M::Error> {
+    meter.prepay_retirement(1)
 }
 
 fn retire_sequence<M: Materializer>(meter: &M, count: usize) -> Result<(), M::Error> {

@@ -1,6 +1,8 @@
 use std::convert::Infallible;
 
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::materialize::{
+    Budget, RetirementPermit, admit_collection_growth, reserve_vec,
+};
 use crate::compiler_control::{CompilerError, diagnostics as materialize};
 use crate::diagnostics::Diagnostic;
 
@@ -37,8 +39,11 @@ pub(crate) fn diagnostics_with_budget(
                 .len()
                 .checked_add(1)
                 .ok_or_else(|| meter.overflow_error())?;
+            admit_collection_growth(meter, capacity, required)?;
             reserve_vec(meter, out, &mut capacity, required)?;
-            out.push(materialize::copy(meter, diagnostic)?);
+            let slot = RetirementPermit::new(meter, 1)?;
+            let diagnostic = materialize::copy(meter, diagnostic)?;
+            out.push(slot.create(|| diagnostic).into_inner());
             Ok(())
         },
         |out| {
@@ -52,6 +57,41 @@ pub(crate) fn diagnostics_with_budget(
     )?;
     meter.poll()?;
     Ok(out)
+}
+
+pub(crate) fn visit_with_budget<'a>(
+    meter: &dyn Budget,
+    lexed: &'a Lexed,
+    parsed: &'a Parsed,
+    mut visit: impl FnMut(&'a Diagnostic) -> Result<(), CompilerError>,
+) -> Result<usize, CompilerError> {
+    meter.poll()?;
+    let mut count = 0usize;
+    for diagnostic in &lexed.diagnostics {
+        meter.work(1)?;
+        let mut retracted = false;
+        for hole in &parsed.unparsed_holes {
+            meter.work(2)?;
+            if diagnostic.span.start >= hole.start {
+                meter.work(1)?;
+                if diagnostic.span.end <= hole.end {
+                    retracted = true;
+                    break;
+                }
+            }
+        }
+        if !retracted {
+            visit(diagnostic)?;
+            count = count.checked_add(1).ok_or_else(|| meter.overflow_error())?;
+        }
+    }
+    for diagnostic in &parsed.diagnostics {
+        meter.work(1)?;
+        visit(diagnostic)?;
+        count = count.checked_add(1).ok_or_else(|| meter.overflow_error())?;
+    }
+    meter.poll()?;
+    Ok(count)
 }
 
 fn collect<E>(

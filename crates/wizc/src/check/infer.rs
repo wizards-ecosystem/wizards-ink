@@ -10,9 +10,11 @@ mod operations;
 mod primitives;
 mod resources;
 mod retirement;
+mod suggestions;
 use finalize::*;
-pub(crate) use resources::TableStorage;
 use resources::{InferenceResources, ScopeBindings};
+pub(crate) use resources::{PreparedDiagnosticCapacity, TableStorage};
+use suggestions::*;
 mod exclusivity;
 mod obligations;
 mod patterns;
@@ -25,12 +27,15 @@ use transactions::InferenceTxn;
 
 pub use exclusivity::Seg;
 use exclusivity::{AccessPath, Exclusivity};
-use obligations::{Obligations, Phase, Requirement};
+#[cfg(test)]
+use obligations::Requirement;
+use obligations::{Obligations, Phase};
 #[cfg(test)]
 use probes::ProbeViability;
 use probes::{ProbeContext, ProbeOutcome, Probed, Probes};
 use recovery::collect_recovery_marks;
 
+use super::transaction::retire;
 use super::transaction::{
     Append, Appended, Cloned, ControlledSnapshot, Journal, Journaled, Snapshot,
 };
@@ -40,7 +45,9 @@ use crate::check::exhaust;
 use crate::check::types::*;
 
 use crate::check::traits::{Trait, TraitSet};
-use crate::check::world::{Builtin, ReceiverUse, TypeDef, UfcsCandidates, ValueDef, World};
+use crate::check::world::{
+    Builtin, ReceiverUse, TypeDef, UfcsCandidates, UfcsSelection, ValueDef, World,
+};
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind,
     ModuleTables, NameRes, PatRes, StorageRoot,
@@ -181,11 +188,15 @@ pub(crate) fn check_test_body_in(
         Vec::new(),
         Vec::new(),
     )?;
-    let unit = checker.tuple_type(Vec::new())?;
-    checker.push_body(body, checker.copy_ty(&unit)?, false)?;
-    let body_ty = checker.infer_expr(body, None)?;
-    checker.check_body_result(body, &body_ty, &unit)?;
-    checker.pop_body()?;
+    let unit = checker.unit_type()?;
+    let result = (|| {
+        checker.push_body(body, checker.copy_ty(&unit)?, false)?;
+        let body_ty = checker.infer_expr(body, None)?;
+        let result = checker.check_body_result(body, &body_ty, &unit);
+        retire::finish(budget, body_ty, result)?;
+        checker.pop_body()
+    })();
+    retire::finish(budget, unit, result)?;
     checker.finish()
 }
 
@@ -200,7 +211,7 @@ pub fn check_const_body(
     const_tys: &[Ty],
     tables: ModuleTables,
 ) -> CheckResult<(Ty, ModuleTables)> {
-    check_const_body_in(
+    let (ty, tables) = check_const_body_in(
         request.control(),
         world,
         module_id,
@@ -210,11 +221,12 @@ pub fn check_const_body(
         const_tys,
         tables,
         &mut TableStorage::default(),
-    )
+    )?;
+    Ok((ty.transfer(), tables))
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn check_const_body_in(
+pub(in crate::check) fn check_const_body_in(
     budget: &dyn Budget,
     world: &World,
     module_id: ModuleId,
@@ -224,7 +236,7 @@ pub(crate) fn check_const_body_in(
     const_tys: &[Ty],
     tables: ModuleTables,
     table_storage: &mut TableStorage,
-) -> CheckResult<(Ty, ModuleTables)> {
+) -> CheckResult<(PrepaidTy, ModuleTables)> {
     let annotation =
         materialize::copy_optional_ty(budget, world.const_info(const_id).annotation.as_ref())?;
     let mut checker = Checker::new(
@@ -238,11 +250,11 @@ pub(crate) fn check_const_body_in(
         Vec::new(),
         Vec::new(),
     )?;
-    checker.push_body(value, checker.tuple_type(Vec::new())?, false)?;
+    checker.push_body(value, checker.unit_type()?, false)?;
     checker.const_mode = true;
     let ty = checker.infer_expr(value, annotation.as_ref())?;
     checker.const_mode = false;
-    let resolved = checker.resolve(&ty)?;
+    let resolved = checker.resolve_prepaid(&ty)?;
     checker.pop_body()?;
     Ok((resolved, checker.finish()?))
 }
@@ -548,7 +560,7 @@ impl<'a> Checker<'a> {
         let bindings_start = tables.bindings.len();
         let tables = Journal::new(tables);
         let bodies = Journal::default();
-        let u = Unifier::default();
+        let u = Unifier::new_in(budget)?;
         let probes = Probes::default();
         let resources = InferenceResources::new(&u, &tables, &bodies, &probes);
         Ok(Checker {

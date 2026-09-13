@@ -7,7 +7,7 @@ use wizc::project;
 
 fn session(source: &str) -> Session {
     let session = any_session(source);
-    let found = session.diagnostics();
+    let found = session.diagnostics().unwrap();
     assert!(found.is_empty(), "{found:?}");
     session
 }
@@ -34,7 +34,7 @@ fn ground(session: &Session, name: &str) -> EffectSet {
 #[test]
 fn a_manifest_is_derived_from_what_the_compiler_proved() {
     let session = session(PROGRAM);
-    let found = manifest(&session);
+    let found = manifest(&session).unwrap();
     let program: Vec<&str> = found.program.iter().map(|r| r.effect.as_str()).collect();
     assert_eq!(program, vec!["io"], "running it only prints");
     let package: Vec<&str> = found.package.iter().map(|r| r.effect.as_str()).collect();
@@ -44,7 +44,7 @@ fn a_manifest_is_derived_from_what_the_compiler_proved() {
 
 #[test]
 fn a_manifest_says_where_an_effect_comes_from() {
-    let found = manifest(&session(PROGRAM));
+    let found = manifest(&session(PROGRAM)).unwrap();
     let fs_read = found
         .package
         .iter()
@@ -57,7 +57,7 @@ fn a_manifest_says_where_an_effect_comes_from() {
 fn a_forwarding_parameter_is_not_a_requirement() {
     // `twice` has whatever its caller passes and absorbs nothing, so a
     // middleware never inflates the manifest of the package that ships it.
-    let found = manifest(&session(PROGRAM));
+    let found = manifest(&session(PROGRAM)).unwrap();
     for requirement in found.package.iter().chain(&found.program) {
         assert!(
             !requirement
@@ -126,7 +126,7 @@ fn a_wrong_clause_does_not_stop_the_manifest() {
         "fixtures/embedded/programs/authority/a_wrong_clause_does_not_stop_the_manifest-01.wzi"
     ));
     assert!(session.checked.has_errors(), "the clause really is wrong");
-    let manifest = wizc::authority::manifest(&session);
+    let manifest = wizc::authority::manifest(&session).unwrap();
     assert!(manifest.unsound.is_none(), "{:?}", manifest.unsound);
     let effects: Vec<&str> = manifest.program.iter().map(|r| r.effect.as_str()).collect();
     assert_eq!(effects, vec!["io"]);
@@ -140,7 +140,7 @@ fn an_unresolved_call_says_the_manifest_may_understate() {
     let session = any_session(include_str!(
         "fixtures/embedded/programs/authority/an_unresolved_call_says_the_manifest_may_understate-01.wzi"
     ));
-    let manifest = wizc::authority::manifest(&session);
+    let manifest = wizc::authority::manifest(&session).unwrap();
     let why = manifest.unsound.expect("a reason");
     assert!(why.contains("unknown-name"), "{why}");
     assert!(why.contains("may reach an effect"), "{why}");
@@ -165,7 +165,10 @@ fn only_a_clause_being_wrong_is_not_unsoundness() {
         let session = any_session(source);
         assert!(session.checked.has_errors(), "{source}");
         assert!(
-            wizc::authority::manifest(&session).unsound.is_none(),
+            wizc::authority::manifest(&session)
+                .unwrap()
+                .unsound
+                .is_none(),
             "a clause disagreeing with inference does not weaken the manifest:\n{source}"
         );
     }
@@ -180,7 +183,7 @@ fn a_hole_says_the_manifest_may_understate() {
         "fixtures/embedded/programs/authority/a_hole_says_the_manifest_may_understate-01.wzi"
     ));
     assert!(!session.checked.has_errors(), "a hole is not an error");
-    let manifest = wizc::authority::manifest(&session);
+    let manifest = wizc::authority::manifest(&session).unwrap();
     let why = manifest.unsound.expect("a reason");
     assert!(why.contains("incomplete"), "{why}");
     let effects: Vec<&str> = manifest.program.iter().map(|r| r.effect.as_str()).collect();
@@ -194,7 +197,7 @@ fn an_unknown_public_summary_makes_the_package_incomplete() {
     let session = any_session(include_str!(
         "fixtures/embedded/programs/authority/an_unknown_public_summary_makes_the_package_incomplete-01.wzi"
     ));
-    let manifest = wizc::authority::manifest(&session);
+    let manifest = wizc::authority::manifest(&session).unwrap();
     let why = manifest.unsound.expect("a reason");
     assert!(why.contains("incomplete"), "{why}");
     let program: Vec<&str> = manifest.program.iter().map(|r| r.effect.as_str()).collect();
@@ -216,7 +219,7 @@ fn an_unknown_test_summary_makes_the_test_manifest_incomplete() {
     let session = any_session(include_str!(
         "fixtures/embedded/programs/authority/an_unknown_test_summary_makes_the_test_manifest_incomplete-01.wzi"
     ));
-    let manifest = wizc::authority::manifest(&session);
+    let manifest = wizc::authority::manifest(&session).unwrap();
     let why = manifest.unsound.expect("a reason");
     assert!(why.contains("incomplete"), "{why}");
     let program: Vec<&str> = manifest.program.iter().map(|r| r.effect.as_str()).collect();
@@ -233,11 +236,12 @@ fn an_unreachable_unknown_function_does_not_make_the_manifest_incomplete() {
     assert!(
         session
             .effects()
+            .unwrap()
             .iter()
             .any(|row| row.function == "lonely" && row.unknown),
         "the hole is still recorded on the function that has it"
     );
-    let manifest = wizc::authority::manifest(&session);
+    let manifest = wizc::authority::manifest(&session).unwrap();
     assert!(manifest.unsound.is_none(), "{:?}", manifest.unsound);
     let program: Vec<&str> = manifest.program.iter().map(|r| r.effect.as_str()).collect();
     assert_eq!(program, vec!["io"]);

@@ -4,7 +4,8 @@ use super::{EffectAnalysis, FnEffects, SlotEffects, module_ast, tables_mut, tabl
 use crate::ast;
 use crate::check::ModuleTables;
 use crate::check::infer::TableStorage;
-use crate::check::transaction::retire::{Retirement, add};
+use crate::check::transaction::retire::{Retirement, Transferred, add};
+use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{FnId, ModuleId};
 use crate::check::world::{self, World};
 use crate::compiler_control::CompilerError;
@@ -25,8 +26,11 @@ pub(crate) fn check(
     validate(budget, world, modules, tables, storage)?;
     let mut analysis = new_analysis(budget, world.fns.len(), world.tests.len())?;
     let mut pending = Worklist::new(budget, world.fns.len())?;
-    while let Some(index) = pending.pop(budget)? {
+    loop {
+        let next = pending.pop(budget)?;
         budget.work(1)?;
+        budget.poll()?;
+        let Some(index) = next else { break };
         let info = &world.fns[index];
         let mut walker = Walker::new(
             budget,
@@ -49,22 +53,23 @@ pub(crate) fn check(
             diagnostics,
             erased: _,
         } = outcome;
-        for callee in calls.iter() {
-            budget.work(1)?;
-            let callers = pending
-                .callers
-                .get_mut(callee.0 as usize)
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-            callers.insert_in(budget, index)?;
-        }
-        budget.work(1)?;
-        pending.slots[index] = Some(slots);
-        let grew = analysis.fns[index].absorb_in(budget, &effects)?;
-        retire_effects(budget, effects)?;
-        budget.work(calls.retirement_work_in(budget)?)?;
-        drop(calls);
-        budget.work(diagnostics.retirement_work_in(budget)?)?;
-        drop(diagnostics);
+        let processed = (|| {
+            for callee in calls.iter() {
+                budget.work(1)?;
+                let callers = pending
+                    .callers
+                    .get_mut(callee.0 as usize)
+                    .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+                callers.insert_in(budget, index)?;
+            }
+            pending.put_slots(budget, index, slots)?;
+            let grew = analysis.fns[index].absorb_in(budget, &effects)?;
+            retire_effects(budget, effects)?;
+            budget.work(calls.retirement_work_in(budget)?)?;
+            drop(calls);
+            Ok(grew)
+        })();
+        let grew = diagnostics.finish_in(budget, processed)?;
         if slots_grew {
             pending.wake(budget, index)?;
         }
@@ -134,15 +139,17 @@ pub(crate) fn check(
                 diagnostics,
                 erased,
             } = outcome;
-            effects_erased |= erased;
-            budget.work(analysis.tests[index].retirement_work_in(budget)?)?;
-            budget.work(1)?;
+            let processed = (|| {
+                effects_erased |= erased;
+                budget.work(analysis.tests[index].retirement_work_in(budget)?)?;
+                budget.work(1)?;
+                budget.work(calls.retirement_work_in(budget)?)?;
+                Ok(())
+            })();
+            diagnostics.finish_in(budget, processed)?;
             analysis.tests[index] = effects;
             carried = slots;
-            budget.work(calls.retirement_work_in(budget)?)?;
             drop(calls);
-            budget.work(diagnostics.retirement_work_in(budget)?)?;
-            drop(diagnostics);
             if !slots_grew {
                 break;
             }
@@ -209,6 +216,7 @@ fn new_analysis(
 ) -> Result<EffectAnalysis, CompilerError> {
     budget.work(1)?;
     budget.nodes(3)?;
+    Controlled(budget).prepay_retirement(3)?;
     let mut analysis = EffectAnalysis {
         fns: Vec::new(),
         tests: Vec::new(),
@@ -239,6 +247,7 @@ impl Worklist {
     fn new(budget: &dyn Budget, count: usize) -> Result<Self, CompilerError> {
         budget.work(1)?;
         budget.nodes(5)?;
+        Controlled(budget).prepay_retirement(5)?;
         let mut result = Self {
             slots: Vec::new(),
             callers: Vec::new(),
@@ -252,10 +261,17 @@ impl Worklist {
         reserve_vec(budget, &mut result.queued, &mut 0, count)?;
         for index in 0..count {
             budget.work(1)?;
-            result.slots.push(Some(SlotEffects::new_in(budget)?));
-            result.callers.push(OrderedSet::new_in(budget)?);
+            budget.nodes(1)?;
+            Controlled(budget).prepay_retirement(1)?;
+            let slots = SlotEffects::new_in(budget)?;
+            let callers = OrderedSet::new_in(budget)?;
             budget.work(2)?;
             budget.nodes(2)?;
+            Controlled(budget).prepay_retirement(1)?;
+            Controlled(budget).prepay_retirement(1)?;
+            budget.poll()?;
+            result.slots.push(Some(slots));
+            result.callers.push(callers);
             result.queue.push(index);
             result.queued.push(true);
         }
@@ -265,11 +281,18 @@ impl Worklist {
 
     fn pop(&mut self, budget: &dyn Budget) -> Result<Option<usize>, CompilerError> {
         budget.work(1)?;
+        budget.nodes(1)?;
+        Controlled(budget).prepay_retirement(1)?;
         let Some(&index) = self.queue.last() else {
+            budget.poll()?;
             return Ok(None);
         };
         budget.work(3)?;
-        self.queue.pop();
+        if self.queued.get(index) != Some(&true) {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+        budget.poll()?;
+        let index = self.queue.pop().expect("a queued effect function");
         self.queued[index] = false;
         Ok(Some(index))
     }
@@ -280,9 +303,26 @@ impl Worklist {
         index: usize,
     ) -> Result<SlotEffects, CompilerError> {
         budget.work(1)?;
-        self.slots[index]
-            .take()
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
+        if !matches!(self.slots.get(index), Some(Some(_))) {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+        budget.poll()?;
+        Ok(self.slots[index].take().expect("owned effect slots"))
+    }
+
+    fn put_slots(
+        &mut self,
+        budget: &dyn Budget,
+        index: usize,
+        slots: SlotEffects,
+    ) -> Result<(), CompilerError> {
+        budget.work(1)?;
+        if !matches!(self.slots.get(index), Some(None)) {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+        budget.poll()?;
+        self.slots[index] = Some(slots);
+        Ok(())
     }
 
     fn wake(&mut self, budget: &dyn Budget, index: usize) -> Result<(), CompilerError> {
@@ -295,11 +335,12 @@ impl Worklist {
         )
     }
 
-    fn finish(self, budget: &dyn Budget) -> Result<(), CompilerError> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         budget.work(3)?;
         let mut work = 3;
         for slots in &self.slots {
             budget.work(1)?;
+            work = add(budget, work, 1)?;
             if let Some(slots) = slots {
                 work = add(budget, work, slots.retirement_work_in(budget)?)?;
             }
@@ -309,9 +350,16 @@ impl Worklist {
         }
         work = add(budget, work, self.queue.retirement_work_in(budget)?)?;
         work = add(budget, work, self.queued.retirement_work_in(budget)?)?;
+        budget.poll()?;
+        Ok(work)
+    }
+
+    fn finish(self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        let work = self.retirement_work_in(budget)?;
         budget.work(work)?;
+        budget.poll()?;
         drop(self);
-        budget.poll()
+        Ok(())
     }
 }
 
@@ -323,7 +371,10 @@ fn wake(
     queued: &mut [bool],
 ) -> Result<(), CompilerError> {
     budget.work(1)?;
-    if !queued[index] {
+    let Some(&is_queued) = queued.get(index) else {
+        return Err(budget.stop_error(CompilerError::Invalidated));
+    };
+    if !is_queued {
         let required = queue
             .len()
             .checked_add(1)
@@ -331,8 +382,12 @@ fn wake(
         reserve_vec(budget, queue, capacity, required)?;
         budget.work(2)?;
         budget.nodes(1)?;
+        Controlled(budget).prepay_retirement(1)?;
+        budget.poll()?;
         queue.push(index);
         queued[index] = true;
+    } else {
+        budget.poll()?;
     }
     Ok(())
 }
@@ -358,30 +413,37 @@ fn report_outcome(
         diagnostics,
         erased,
     } = outcome;
-    retire_effects(budget, effects)?;
-    budget.work(slots.retirement_work_in(budget)?)?;
-    drop(slots);
-    budget.work(calls.retirement_work_in(budget)?)?;
-    drop(calls);
+    let processed = (|| {
+        retire_effects(budget, effects)?;
+        budget.work(slots.retirement_work_in(budget)?)?;
+        drop(slots);
+        budget.work(calls.retirement_work_in(budget)?)?;
+        drop(calls);
+        Ok(())
+    })();
+    if let Err(error) = processed {
+        return diagnostics.finish_in(budget, Err(error));
+    }
     append_diagnostics(budget, diagnostics, module, tables, storage)?;
     Ok(erased)
 }
 
 fn append_diagnostics(
     budget: &dyn Budget,
-    diagnostics: Vec<Diagnostic>,
+    diagnostics: Transferred<Vec<Diagnostic>>,
     module: ModuleId,
     tables: &mut [ModuleTables],
     storage: &[TableStorage],
 ) -> Result<(), CompilerError> {
-    budget.work(2)?;
-    for diagnostic in diagnostics {
-        budget.work(1)?;
-        storage[module.0 as usize - world::STD_MODULES].append_diagnostic(
+    if let Err(error) = budget.work(2) {
+        return diagnostics.finish_in(budget, Err(error));
+    }
+    storage[module.0 as usize - world::STD_MODULES]
+        .prepare_diagnostic_batch(
             budget,
             &mut tables_mut(tables, module).diagnostics,
-            diagnostic,
-        )?;
-    }
-    budget.poll()
+            diagnostics,
+        )?
+        .commit()?;
+    Ok(())
 }

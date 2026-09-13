@@ -30,6 +30,9 @@ impl NativeProgram {
                 };
                 let registers = state.registers.as_mut_ptr();
                 let state_ptr = std::ptr::from_mut(&mut *state);
+                // SAFETY: `entry` has the `NativeFn` ABI and stays executable
+                // through `self._module`; all three pointers name live,
+                // exclusively accessed storage for this call.
                 unsafe { (compiled.entry)(state_ptr, registers, &mut exit) };
                 exit
             };

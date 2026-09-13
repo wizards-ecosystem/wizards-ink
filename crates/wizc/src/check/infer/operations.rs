@@ -5,30 +5,31 @@ impl Checker<'_> {
     pub(super) fn binary_result(&mut self, op: BinOp, lhs_ty: &Ty, span: Span) -> CheckResult<Ty> {
         use BinOp::*;
         self.budget.work(1)?;
-        let result = match op {
+        let constructor: fn(&dyn Budget) -> CheckResult<Ty> = match op {
             Add | Sub | Mul | Div | Rem => {
                 match self.shallow(lhs_ty)? {
-                    Ty::Int => Ty::Int,
-                    Ty::Float => Ty::Float,
+                    Ty::Int => materialize::int_type,
+                    Ty::Float => materialize::float_type,
                     Ty::Str if op == Add => {
                         self.error(
                             "no-string-plus",
                             span,
                             "`+` is numeric: combine strings with interpolation: \"{a}{b}\"",
                         )?;
-                        Ty::Error
+                        materialize::error_type
                     }
-                    Ty::Error | Ty::Never => Ty::Error,
+                    Ty::Error | Ty::Never => materialize::error_type,
                     Ty::Var(_) => {
                         self.error(
                             "cannot-infer",
                             span,
                             "the operand types aren't known yet: add an annotation",
                         )?;
-                        Ty::Error
+                        materialize::error_type
                     }
                     other => {
-                        let shown = display_in(&self.resolve(&other)?, self.world, self.budget)?;
+                        let shown =
+                            display_prepaid_in(&self.resolve(&other)?, self.world, self.budget)?;
                         // The mixing clause is only about mixing. On a `Result`
                         // it sent a reader looking for a numeric conversion,
                         // which is not the problem they have.
@@ -37,23 +38,25 @@ impl Checker<'_> {
                         } else {
                             ""
                         };
-                        self.error(
-                            "numeric-op",
-                            span,
-                            format_text(
-                                self.budget,
-                                format_args!(
-                                    "arithmetic works on Int or Float, not {shown}{aside}"
-                                ),
-                            )?,
-                        )?;
-                        Ty::Error
+                        shown.retire_in(self.budget, |shown| {
+                            self.error(
+                                "numeric-op",
+                                span,
+                                format_text(
+                                    self.budget,
+                                    format_args!(
+                                        "arithmetic works on Int or Float, not {shown}{aside}"
+                                    ),
+                                )?,
+                            )
+                        })?;
+                        materialize::error_type
                     }
                 }
             }
             Eq | Ne => {
                 self.require(lhs_ty, Trait::Eq, span, "`==` is structural equality")?;
-                Ty::Bool
+                materialize::bool_type
             }
             Lt | Le | Gt | Ge => {
                 let written = match op {
@@ -68,11 +71,11 @@ impl Checker<'_> {
                     span,
                     format_text(self.budget, format_args!("`{written}` needs a total order"))?,
                 )?;
-                Ty::Bool
+                materialize::bool_type
             }
             And | Or | OrElse => unreachable!("short circuit operator continuation"),
         };
-        materialize::scalar_type(self.budget, result)
+        constructor(self.budget)
     }
 
     /// A name is where an inferred type can double ([ADR-0121]); the refusal is
@@ -86,7 +89,7 @@ impl Checker<'_> {
             return Ok(ty);
         }
         if self.reported_type_size {
-            return materialize::scalar_type(self.budget, Ty::Error);
+            return materialize::error_type(self.budget);
         }
         self.reported_type_size = true;
         self.error(
@@ -96,7 +99,7 @@ impl Checker<'_> {
                 "{what} is larger than Wizzy will infer: name the shape with a `struct` or an `enum`"
             ))?,
         )?;
-        materialize::scalar_type(self.budget, Ty::Error)
+        materialize::error_type(self.budget)
     }
 
     pub(super) fn begin_iteration(
@@ -111,18 +114,22 @@ impl Checker<'_> {
         let span = self.ast.expr(iterable).span;
         let elem_ty = match (inout, &mut self.shallow(&ty)?) {
             (true, Ty::List(elem)) => elem.take(),
-            (true, Ty::Error | Ty::Never) => materialize::scalar_type(self.budget, Ty::Error)?,
+            (true, Ty::Error | Ty::Never) => materialize::error_type(self.budget)?,
             (true, other) => {
-                let shown = display_in(&self.resolve(other)?, self.world, self.budget)?;
-                self.error(
-                    "inout-for-list",
-                    span,
-                    format_text(
-                        self.budget,
-                        format_args!("mutating iteration needs a mutable List place, not {shown}"),
-                    )?,
-                )?;
-                materialize::scalar_type(self.budget, Ty::Error)?
+                let shown = display_prepaid_in(&self.resolve(other)?, self.world, self.budget)?;
+                shown.retire_in(self.budget, |shown| {
+                    self.error(
+                        "inout-for-list",
+                        span,
+                        format_text(
+                            self.budget,
+                            format_args!(
+                                "mutating iteration needs a mutable List place, not {shown}"
+                            ),
+                        )?,
+                    )
+                })?;
+                materialize::error_type(self.budget)?
             }
             (false, Ty::List(elem)) => elem.take(),
             (false, Ty::Map(k, v)) => {
@@ -135,22 +142,24 @@ impl Checker<'_> {
             }
             (false, Ty::Set(elem) | Ty::Deque(elem)) => elem.take(),
             (false, Ty::Struct(id, _)) if *id == self.world.range => {
-                materialize::scalar_type(self.budget, Ty::Int)?
+                materialize::int_type(self.budget)?
             }
-            (false, Ty::Error | Ty::Never) => materialize::scalar_type(self.budget, Ty::Error)?,
+            (false, Ty::Error | Ty::Never) => materialize::error_type(self.budget)?,
             (false, other) => {
-                let shown = display_in(&self.resolve(other)?, self.world, self.budget)?;
-                self.error(
-                    "not-iterable",
-                    span,
-                    format_text(
-                        self.budget,
-                        format_args!(
-                            "`for` iterates a List, Map, Set, Deque, or Range, not {shown}"
-                        ),
-                    )?,
-                )?;
-                materialize::scalar_type(self.budget, Ty::Error)?
+                let shown = display_prepaid_in(&self.resolve(other)?, self.world, self.budget)?;
+                shown.retire_in(self.budget, |shown| {
+                    self.error(
+                        "not-iterable",
+                        span,
+                        format_text(
+                            self.budget,
+                            format_args!(
+                                "`for` iterates a List, Map, Set, Deque, or Range, not {shown}"
+                            ),
+                        )?,
+                    )
+                })?;
+                materialize::error_type(self.budget)?
             }
         };
         let plain_name = if inout {
@@ -286,12 +295,12 @@ impl Checker<'_> {
                 if let Some(help) = absent_value_in(self.budget, name)? {
                     append_text(self.budget, &mut message, &mut capacity, help)?;
                 } else if let Some(suggestion) = self.suggest(name)? {
-                    let help =
-                        format_text(self.budget, format_args!(". Did you mean `{suggestion}`?"))?;
-                    append_text(self.budget, &mut message, &mut capacity, &help)?;
+                    append_text(self.budget, &mut message, &mut capacity, ". Did you mean `")?;
+                    append_text(self.budget, &mut message, &mut capacity, suggestion)?;
+                    append_text(self.budget, &mut message, &mut capacity, "`?")?;
                 }
                 self.error("unknown-name", span, message)?;
-                materialize::scalar_type(self.budget, Ty::Error)
+                materialize::error_type(self.budget)
             }
         }
     }
@@ -325,19 +334,21 @@ impl Checker<'_> {
                                 format_args!("`{struct_name}` has no field `{}`", name.text),
                             )?,
                         )?;
-                        materialize::scalar_type(self.budget, Ty::Error)?
+                        materialize::error_type(self.budget)?
                     }
                 }
             }
-            Ty::Error | Ty::Never => materialize::scalar_type(self.budget, Ty::Error)?,
+            Ty::Error | Ty::Never => materialize::error_type(self.budget)?,
             other => {
-                let shown = display_in(&self.resolve(&other)?, self.world, self.budget)?;
-                self.error(
-                    "unknown-field",
-                    name.span,
-                    format_text(self.budget, format_args!("{shown} has no fields"))?,
-                )?;
-                materialize::scalar_type(self.budget, Ty::Error)?
+                let shown = display_prepaid_in(&self.resolve(&other)?, self.world, self.budget)?;
+                shown.retire_in(self.budget, |shown| {
+                    self.error(
+                        "unknown-field",
+                        name.span,
+                        format_text(self.budget, format_args!("{shown} has no fields"))?,
+                    )
+                })?;
+                materialize::error_type(self.budget)?
             }
         };
         self.push_audit(span, self.copy_ty(&field_ty)?)?;
@@ -377,7 +388,7 @@ impl Checker<'_> {
                 ExprKind::Name(name) => {
                     break match self.resolve_name(name)? {
                         Resolved::Value(_, ty) => ty,
-                        _ => materialize::scalar_type(self.budget, Ty::Error)?,
+                        _ => materialize::error_type(self.budget)?,
                     };
                 }
                 ExprKind::Field {
@@ -395,7 +406,7 @@ impl Checker<'_> {
                     pending.push(expr);
                     expr = *base;
                 }
-                _ => break materialize::scalar_type(self.budget, Ty::Error)?,
+                _ => break materialize::error_type(self.budget)?,
             }
         };
         while !pending.is_empty() {
@@ -407,9 +418,9 @@ impl Checker<'_> {
                         Some(index) => {
                             self.instantiate_ty(&self.world.struct_info(id).fields[index].1, args)?
                         }
-                        None => materialize::scalar_type(self.budget, Ty::Error)?,
+                        None => materialize::error_type(self.budget)?,
                     },
-                    _ => materialize::scalar_type(self.budget, Ty::Error)?,
+                    _ => materialize::error_type(self.budget)?,
                 },
                 ExprKind::Index { .. } => {
                     let base = self.shallow(&ty)?;
@@ -420,7 +431,7 @@ impl Checker<'_> {
                         self.tables.index_kind.get(&expr).copied(),
                     )? {
                         Some((ty, _)) => ty,
-                        None => materialize::scalar_type(self.budget, Ty::Error)?,
+                        None => materialize::error_type(self.budget)?,
                     }
                 }
                 _ => unreachable!("place projection"),

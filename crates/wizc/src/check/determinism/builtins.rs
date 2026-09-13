@@ -1,171 +1,268 @@
-use super::driver::Traversal;
+use super::driver::{Frame, Traversal};
 use super::*;
 
-impl Checker<'_> {
+impl<'a> Checker<'a, '_> {
     pub(super) fn enter_builtin(
         &mut self,
         expr: ExprId,
         id: BuiltinId,
-        actuals: Vec<ChannelValue>,
-        actual_keys: Vec<Option<IndexKey>>,
-        type_args: Vec<Ty>,
-        work: &mut Traversal,
-    ) {
+        actuals: ValueListId,
+        type_args: Segment,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
         let module = work.module;
         let owner = work.owner;
         let kind = self.world.builtin(id).kind;
         let behavior = world::builtin_behavior(kind);
         if behavior.suspend || behavior.terminate {
-            work.state.suspensions += 1;
+            work.state.suspensions = work
+                .state
+                .suspensions
+                .checked_add(1)
+                .ok_or_else(|| self.budget.overflow_error())?;
         }
         let operation = Site::new(module, self.ast(module).expr(expr).span);
-        if let Some(facts) = work.state.facts.as_mut() {
+        if let Some(mut facts) = work.state.facts {
             if world::builtin_crosses_driver(kind) {
-                facts.driver(owner, operation);
+                self.workspace
+                    .fact_driver(self.budget, &mut facts, owner, operation)?;
             }
             match world::builtin_determinism(kind) {
-                world::DeterminismRequirement::OneChannelSender => facts.channel(
-                    actuals.first().unwrap_or(&ChannelValue::unknown()),
-                    owner,
-                    operation,
-                    true,
-                ),
-                world::DeterminismRequirement::OneChannelReceiver => facts.channel(
-                    actuals.first().unwrap_or(&ChannelValue::unknown()),
-                    owner,
-                    operation,
-                    false,
-                ),
+                world::DeterminismRequirement::OneChannelSender => {
+                    let value = match self.workspace.value_list_get(self.budget, actuals, 0)? {
+                        Some(value) => value,
+                        None => self.workspace.value_unknown(self.budget)?,
+                    };
+                    self.workspace.fact_channel(
+                        self.budget,
+                        &mut facts,
+                        value,
+                        owner,
+                        operation,
+                        true,
+                    )?;
+                }
+                world::DeterminismRequirement::OneChannelReceiver => {
+                    let value = match self.workspace.value_list_get(self.budget, actuals, 0)? {
+                        Some(value) => value,
+                        None => self.workspace.value_unknown(self.budget)?,
+                    };
+                    self.workspace.fact_channel(
+                        self.budget,
+                        &mut facts,
+                        value,
+                        owner,
+                        operation,
+                        false,
+                    )?;
+                }
                 _ => {}
             }
+            work.state.facts = Some(facts);
         }
+
+        work.defer(
+            self.budget,
+            Frame::BuiltinResult {
+                call: expr,
+                builtin: id,
+                actuals,
+            },
+        )?;
+
         let cleanup_params = world::builtin_normal_cleanup_params(kind);
-        let values = if cleanup_params.is_empty() {
-            Vec::new()
-        } else {
-            self.world
-                .builtin(id)
-                .params
-                .iter()
-                .zip(&actuals)
-                .filter(|(template, _)| ty_mentions_any_param(template, cleanup_params))
-                .map(|(template, value)| (template.instantiate(&type_args), value.clone()))
-                .collect::<Vec<_>>()
-        };
-        work.defer(move |checker, work| {
-            work.value =
-                checker.builtin_value(module, expr, id, &actuals, &actual_keys, &work.state);
-        });
-        for (ty, value) in values {
-            work.defer(move |checker, work| {
-                checker.enter_value_cleanup(operation, ty, value, Vec::new(), work)
-            });
+        if !cleanup_params.is_empty() {
+            let parameter_count = self.world.builtin(id).params.len();
+            for index in 0..parameter_count {
+                self.budget.work(1)?;
+                let template = &self.world.builtin(id).params[index];
+                if !ty_mentions_any_param(self.budget, template, cleanup_params)? {
+                    continue;
+                }
+                let ty =
+                    template.instantiate_in(self.workspace.type_slice(type_args), self.budget)?;
+                let value = self
+                    .workspace
+                    .value_list_get(self.budget, actuals, index)?
+                    .flatten();
+                self.enter_value_cleanup(operation, ty, value, &[], work)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_builtin(
+        &mut self,
+        expr: ExprId,
+        id: BuiltinId,
+        actuals: ValueListId,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        work.value = self.builtin_value(work.module, expr, id, actuals, &work.state)?;
+        Ok(())
+    }
+
+    fn actual_key(
+        &self,
+        module: ModuleId,
+        call: ExprId,
+        index: usize,
+    ) -> Result<IndexKey<'a>, CompilerError> {
+        let receiver = self.call_ends(module, call).1;
+        Ok(self
+            .resolved_arg_expr(module, call, index, receiver)?
+            .map(|expr| self.index_key(module, expr))
+            .unwrap_or(IndexKey::Any))
+    }
+
+    fn actual_value(
+        &mut self,
+        actuals: ValueListId,
+        index: usize,
+    ) -> Result<ValueId, CompilerError> {
+        match self.workspace.value_list_get(self.budget, actuals, index)? {
+            Some(value) => Ok(value),
+            None => self.workspace.value_unknown(self.budget),
         }
     }
 
     fn builtin_value(
-        &self,
+        &mut self,
         module: ModuleId,
         expr: ExprId,
         id: BuiltinId,
-        actuals: &[ChannelValue],
-        actual_keys: &[Option<IndexKey>],
+        actuals: ValueListId,
         state: &WalkState,
-    ) -> ChannelValue {
+    ) -> Result<ValueId, CompilerError> {
         use world::Builtin as B;
         let kind = self.world.builtin(id).kind;
         let operation = Site::new(module, self.ast(module).expr(expr).span);
         match kind {
-            B::ChanNew => ChannelValue::created(operation, &state.call_context),
-            B::TaskJoin => actuals
-                .first()
-                .cloned()
-                .unwrap_or_else(ChannelValue::unknown)
-                .projected(&Projection::TaskResult),
-            B::ListGet => self.wrap_option(
-                actuals
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(ChannelValue::unknown)
-                    .projected(&Projection::Element(
-                        actual_keys
-                            .get(1)
-                            .cloned()
-                            .flatten()
-                            .unwrap_or(IndexKey::Any),
-                    )),
-            ),
-            B::ListPop | B::DequePopFront | B::DequePopBack | B::DequeFront | B::DequeBack => self
-                .wrap_option(
-                    actuals
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(ChannelValue::unknown)
-                        .projected(&Projection::Element(IndexKey::Any)),
-                ),
-            B::MapRemove => self.wrap_option(
-                actuals
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(ChannelValue::unknown)
-                    .projected(&Projection::Element(
-                        actual_keys
-                            .get(1)
-                            .cloned()
-                            .flatten()
-                            .unwrap_or(IndexKey::Any),
-                    )),
-            ),
-            B::MapKeys => actuals
-                .first()
-                .cloned()
-                .unwrap_or_else(ChannelValue::unknown)
-                .projected(&Projection::MapKey(IndexKey::Any))
-                .prefixed(Projection::Element(IndexKey::Any)),
-            B::MapValues => actuals
-                .first()
-                .cloned()
-                .unwrap_or_else(ChannelValue::unknown)
-                .projected(&Projection::Element(IndexKey::Any))
-                .prefixed(Projection::Element(IndexKey::Any)),
-            B::SetUnion | B::SetIntersect | B::SetDifference => {
-                let mut value = actuals.first().cloned().unwrap_or_default();
-                if kind != B::SetDifference {
-                    value.merge(&actuals.get(1).cloned().unwrap_or_default());
-                }
-                value
+            B::ChanNew => self
+                .workspace
+                .value_created(self.budget, operation, state.call_context),
+            B::TaskJoin => {
+                let value = self.actual_value(actuals, 0)?;
+                self.workspace
+                    .value_projected(self.budget, value, Projection::TaskResult)
             }
-            B::OptUnwrap => actuals
-                .first()
-                .cloned()
-                .unwrap_or_else(ChannelValue::unknown)
-                .projected(&self.option_variant("Some"))
-                .projected(&Projection::Field(0)),
-            B::ResUnwrap => actuals
-                .first()
-                .cloned()
-                .unwrap_or_else(ChannelValue::unknown)
-                .projected(&self.result_variant("Ok"))
-                .projected(&Projection::Field(0)),
+            B::ListGet => {
+                let value = self.actual_value(actuals, 0)?;
+                let key = self.actual_key(module, expr, 1)?;
+                let value =
+                    self.workspace
+                        .value_projected(self.budget, value, Projection::Element(key))?;
+                self.wrap_option(value)
+            }
+            B::ListPop | B::DequePopFront | B::DequePopBack | B::DequeFront | B::DequeBack => {
+                let value = self.actual_value(actuals, 0)?;
+                let value = self.workspace.value_projected(
+                    self.budget,
+                    value,
+                    Projection::Element(IndexKey::Any),
+                )?;
+                self.wrap_option(value)
+            }
+            B::MapRemove => {
+                let value = self.actual_value(actuals, 0)?;
+                let key = self.actual_key(module, expr, 1)?;
+                let value =
+                    self.workspace
+                        .value_projected(self.budget, value, Projection::Element(key))?;
+                self.wrap_option(value)
+            }
+            B::MapKeys => {
+                let value = self.actual_value(actuals, 0)?;
+                let value = self.workspace.value_projected(
+                    self.budget,
+                    value,
+                    Projection::MapKey(IndexKey::Any),
+                )?;
+                self.workspace.value_prefixed(
+                    self.budget,
+                    value,
+                    Projection::Element(IndexKey::Any),
+                )
+            }
+            B::MapValues => {
+                let value = self.actual_value(actuals, 0)?;
+                let value = self.workspace.value_projected(
+                    self.budget,
+                    value,
+                    Projection::Element(IndexKey::Any),
+                )?;
+                self.workspace.value_prefixed(
+                    self.budget,
+                    value,
+                    Projection::Element(IndexKey::Any),
+                )
+            }
+            B::SetUnion | B::SetIntersect | B::SetDifference => {
+                let left = self
+                    .workspace
+                    .value_list_get(self.budget, actuals, 0)?
+                    .flatten();
+                if kind == B::SetDifference {
+                    Ok(left)
+                } else {
+                    let right = self
+                        .workspace
+                        .value_list_get(self.budget, actuals, 1)?
+                        .flatten();
+                    self.workspace.value_merge(self.budget, left, right)
+                }
+            }
+            B::OptUnwrap => {
+                let value = self.actual_value(actuals, 0)?;
+                let value = self.workspace.value_projected(
+                    self.budget,
+                    value,
+                    self.option_variant("Some")?,
+                )?;
+                self.workspace
+                    .value_projected(self.budget, value, Projection::Field(0))
+            }
+            B::ResUnwrap => {
+                let value = self.actual_value(actuals, 0)?;
+                let value = self.workspace.value_projected(
+                    self.budget,
+                    value,
+                    self.result_variant("Ok")?,
+                )?;
+                self.workspace
+                    .value_projected(self.budget, value, Projection::Field(0))
+            }
             B::OptUnwrapOr => {
-                let mut value = actuals
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(ChannelValue::unknown)
-                    .projected(&self.option_variant("Some"))
-                    .projected(&Projection::Field(0));
-                value.merge(&actuals.get(1).cloned().unwrap_or_default());
-                value
+                let value = self.actual_value(actuals, 0)?;
+                let value = self.workspace.value_projected(
+                    self.budget,
+                    value,
+                    self.option_variant("Some")?,
+                )?;
+                let value =
+                    self.workspace
+                        .value_projected(self.budget, value, Projection::Field(0))?;
+                let fallback = self
+                    .workspace
+                    .value_list_get(self.budget, actuals, 1)?
+                    .flatten();
+                self.workspace.value_merge(self.budget, value, fallback)
             }
             B::ResUnwrapOr => {
-                let mut value = actuals
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(ChannelValue::unknown)
-                    .projected(&self.result_variant("Ok"))
-                    .projected(&Projection::Field(0));
-                value.merge(&actuals.get(1).cloned().unwrap_or_default());
-                value
+                let value = self.actual_value(actuals, 0)?;
+                let value = self.workspace.value_projected(
+                    self.budget,
+                    value,
+                    self.result_variant("Ok")?,
+                )?;
+                let value =
+                    self.workspace
+                        .value_projected(self.budget, value, Projection::Field(0))?;
+                let fallback = self
+                    .workspace
+                    .value_list_get(self.budget, actuals, 1)?
+                    .flatten();
+                self.workspace.value_merge(self.budget, value, fallback)
             }
             _ => self.channel_result_or_default(module, expr),
         }

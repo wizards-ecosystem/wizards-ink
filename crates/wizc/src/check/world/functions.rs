@@ -1,7 +1,7 @@
 use std::fmt;
 use std::ops::Deref;
 
-use super::super::types::materialize::{Controlled, Materializer, Ordinary, ordinary};
+use super::super::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use super::FnId;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
@@ -19,17 +19,17 @@ impl FunctionSet {
         ordinary(Self::new_for(&Ordinary))
     }
 
-    pub(in crate::check) fn new_for<M: Materializer>(meter: &M) -> Result<Self, M::Error> {
+    pub(in crate::check) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
-        meter.poll()?;
+        meter.prepay_retirement(2)?;
         Ok(Self {
             ids: Vec::new(),
             capacity: 0,
         })
     }
 
-    pub(in crate::check) fn push_for<M: Materializer>(
+    pub(in crate::check) fn push_for<M: Producer>(
         &mut self,
         meter: &M,
         make: impl FnOnce() -> FnId,
@@ -37,6 +37,7 @@ impl FunctionSet {
         meter.work(1)?;
         meter.nodes(1)?;
         meter.grow(&mut self.ids, &mut self.capacity, 1)?;
+        meter.prepay_retirement(1)?;
         let id = make();
         meter.poll()?;
         self.ids.push(id);
@@ -51,7 +52,7 @@ impl FunctionSet {
         self.copy_for(&Controlled(budget))
     }
 
-    pub(in crate::check) fn copy_for<M: Materializer>(&self, meter: &M) -> Result<Self, M::Error> {
+    pub(in crate::check) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
         let mut result = Self::new_for(meter)?;
         for id in &self.ids {
             meter.work(1)?;
@@ -59,6 +60,15 @@ impl FunctionSet {
         }
         meter.poll()?;
         Ok(result)
+    }
+
+    pub(in crate::check) fn prepare_drop<M: Materializer>(
+        &self,
+        meter: &M,
+    ) -> Result<(), M::Error> {
+        meter.work(2)?;
+        meter.work(self.ids.len())?;
+        meter.poll()
     }
 }
 

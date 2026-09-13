@@ -26,7 +26,7 @@ fn usage(control: &CompilerControl, work: u64, storage: u64) {
 
 #[test]
 fn overload_capacity_grows_with_the_owned_sequence() {
-    for (count, work, storage) in [(0, 1, 64), (1, 2, 160), (5, 10, 448)] {
+    for (count, work, storage) in [(0, 3, 64), (1, 5, 160), (5, 17, 448)] {
         for (limit_work, limit_storage, success) in [
             (work, storage, true),
             (work + 1, storage + 1, true),
@@ -67,7 +67,7 @@ fn overload_capacity_grows_with_the_owned_sequence() {
 #[test]
 fn copying_pays_for_source_visits_and_fresh_owned_capacity() {
     let source: FunctionSet = (0..5).map(FnId).collect();
-    for (work, storage, success) in [(15, 448, true), (14, 448, false), (15, 447, false)] {
+    for (work, storage, success) in [(22, 448, true), (21, 448, false), (22, 447, false)] {
         let control = control(work, storage);
         let result = source.copy_in(&control);
         if success {
@@ -75,7 +75,7 @@ fn copying_pays_for_source_visits_and_fresh_owned_capacity() {
             assert_eq!(result, source);
             assert_eq!(result.capacity, 8);
             assert_eq!(format!("{result:?}"), format!("{:?}", source.ids));
-            usage(&control, 15, 448);
+            usage(&control, 22, 448);
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
         }
@@ -90,7 +90,7 @@ fn cancellation_preserves_values_and_does_not_refund_prepared_growth() {
     for id in 0..8 {
         source.push_for(&meter, || FnId(id)).unwrap();
     }
-    usage(&control, 13, 640);
+    usage(&control, 23, 640);
     let result = source.push_for(&meter, || {
         control.cancel_handle().cancel();
         FnId(8)
@@ -98,13 +98,13 @@ fn cancellation_preserves_values_and_does_not_refund_prepared_growth() {
     assert_eq!(result, Err(CompilerError::Cancelled));
     assert_eq!(source.len(), 8);
     assert_eq!(source.capacity, 16);
-    usage(&control, 22, 768);
+    usage(&control, 33, 768);
 
     let copy_control = CompilerControl::new(CompilerProfile::default());
     let copied = source.copy_in(&copy_control).unwrap();
     assert_eq!(copied, source);
     assert_eq!(copied.capacity, 8);
-    usage(&copy_control, 21, 640);
+    usage(&copy_control, 31, 640);
 
     let cancelled = CompilerControl::new(CompilerProfile::default());
     cancelled.cancel_handle().cancel();

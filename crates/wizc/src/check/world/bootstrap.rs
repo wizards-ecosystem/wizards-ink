@@ -1,4 +1,4 @@
-use super::super::types::materialize::{Controlled, Materializer, Ordinary, ordinary};
+use super::super::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use super::storage::{ModuleStorage, WorldStorage};
 use super::*;
 
@@ -50,7 +50,7 @@ impl World {
     }
 }
 
-fn build<M: Materializer>(meter: &M) -> Result<World, M::Error> {
+fn build<M: BootstrapProducer>(meter: &M) -> Result<World, M::Error> {
     meter.work(1)?;
     meter.nodes(1)?;
     let mut storage = record(meter, || Ok(WorldStorage::default()))?;
@@ -67,6 +67,7 @@ fn build<M: Materializer>(meter: &M) -> Result<World, M::Error> {
             .declare_for(meter, path, None)?
             .expect("a standard effect");
     }
+    meter.prepay_retirement(1)?;
     let mut world = World {
         effects,
         modules,
@@ -87,8 +88,8 @@ fn build<M: Materializer>(meter: &M) -> Result<World, M::Error> {
         parse_error: EnumId(2),
         fs_error: EnumId(3),
         desc: EnumId(4),
-        resource_shapes: record(meter, || Ok(ResourceShapes::default()))?,
-        trait_tables: record(meter, || Ok(traits::TableCache::default()))?,
+        resource_shapes: ResourceShapes::empty(meter)?,
+        trait_tables: traits::TableCache::unsettled(meter)?,
         storage,
     };
     world.refresh_resource_shapes_with(meter)?;
@@ -96,7 +97,7 @@ fn build<M: Materializer>(meter: &M) -> Result<World, M::Error> {
     Ok(world)
 }
 
-fn modules<M: Materializer>(
+fn modules<M: Producer>(
     meter: &M,
     builtins: &[BuiltinSig],
     capacity: &mut u64,
@@ -118,7 +119,7 @@ fn modules<M: Materializer>(
     ])
 }
 
-pub(super) fn module<M: Materializer>(
+pub(super) fn module<M: Producer>(
     meter: &M,
     builtins: &[BuiltinSig],
     name: &str,
@@ -175,7 +176,7 @@ fn id_of<M: Materializer>(
     unreachable!("a registered builtin")
 }
 
-fn ids_of<M: Materializer>(
+fn ids_of<M: Producer>(
     meter: &M,
     builtins: &[BuiltinSig],
     name: &str,
@@ -190,6 +191,7 @@ fn ids_of<M: Materializer>(
                 meter.work(1)?;
                 meter.nodes(1)?;
                 meter.grow(&mut ids, &mut capacity, 1)?;
+                meter.prepay_retirement(1)?;
                 ids.push(BuiltinId(meter.index(index)?));
             }
         }
@@ -198,7 +200,7 @@ fn ids_of<M: Materializer>(
     Ok(ids)
 }
 
-fn prelude_values<M: Materializer>(
+fn prelude_values<M: Producer>(
     meter: &M,
     builtins: &[BuiltinSig],
     storage: &mut WorldStorage,

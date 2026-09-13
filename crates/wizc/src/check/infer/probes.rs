@@ -512,7 +512,9 @@ impl Probes {
         storage: &mut ProbeStorage,
     ) -> Result<(), CompilerError> {
         self.observed_uses
-            .push_in(budget, &mut storage.observed, (body, local))?;
+            .prepare_push_in(budget, &mut storage.observed)?
+            .producer()?
+            .publish(|| (body, local))?;
         Ok(())
     }
 

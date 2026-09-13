@@ -12,6 +12,23 @@ Reaching the baseline permits serious development; it does not require the produ
 compiler to be written in Wizzy immediately. Eventual public launch still requires the
 fixed point and [Gate 2](launch/readiness.md#gate-2-public-preview).
 
+## Scalar compiler handoff
+
+The [scalar handoff record](research/wizards-os-scalar-handoff-2026-09-10.md) defines the
+Ink-owned qualification for Wizard's OS WZ-001 through WZ-004. At one reachable pinned Ink
+revision, it requires two clean source fetches using the same acquired toolchain and locked
+dependencies, the standalone source-to-artifact command, version identification and
+rejection, the detached runtime, the allocation-only target witness, and byte-identical
+scalar artifacts. The implementation supplies those local boundaries; the exact remote
+clean-fetch and two-build comparison remain pending in that record. The three
+language-owned contract identities are `wizzy.bytecode-v1`, `wizzy.runtime-v1`, and
+`wizzy.effects-v1`.
+
+This handoff gives the OS owner concrete inputs for its separate compiler-gate decision
+and for disposable boundary experiments. It does not open that gate, provide a Wizard's
+OS adapter, establish target ABI compatibility, or deliver G-082. Durable userland work
+still starts only after Foundation Gate 1 under the sequence above.
+
 ## Foundation work for the OS
 
 | Boundary | Accepted home | Acceptance focus |

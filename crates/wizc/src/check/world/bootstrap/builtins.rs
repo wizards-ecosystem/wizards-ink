@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn append<M: Materializer>(
+pub(super) fn append<M: BootstrapProducer>(
     meter: &M,
     output: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
@@ -31,7 +31,7 @@ signature(meter, "shr", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter
     Ok(())
 }
 
-pub(super) fn builtins<M: Materializer>(
+pub(super) fn builtins<M: BootstrapProducer>(
     meter: &M,
     capacity: &mut u64,
 ) -> Result<Vec<BuiltinSig>, M::Error> {

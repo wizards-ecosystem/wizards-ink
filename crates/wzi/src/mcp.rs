@@ -8,12 +8,17 @@
 //! release.
 
 use std::io::{BufRead, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::Arc;
 
+use serde::Serialize;
 use serde_json::{Value, json};
-use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 
-use crate::queries::{ParamRule, ParamType, QUERIES, Query, QueryError, Service};
+use crate::queries::{
+    ParamRule, ParamType, QUERIES, Query, QueryAnswer, QueryError, Service, prepare_query_error,
+    request_error,
+};
 use crate::wire::{Line, MAX_MESSAGE_BYTES};
 
 const MODERN_PROTOCOL: &str = "2026-07-28";
@@ -50,10 +55,32 @@ struct Workspace {
     service: Service,
 }
 
+fn add_work(request: &CompilerRequest, left: u64, right: u64) -> Result<u64, CompilerError> {
+    left.checked_add(right)
+        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
+}
+
+fn workspace_retirement_work(
+    request: &CompilerRequest,
+    workspace: &Workspace,
+) -> Result<u64, CompilerError> {
+    request.work(2)?;
+    add_work(
+        request,
+        2,
+        workspace.service.retirement_work_with_request(request)?,
+    )
+}
+
+fn handle_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    Ok(1)
+}
+
 struct Workspaces {
     open: Vec<Workspace>,
     /// Where every service made here is confined to.
-    root: PathBuf,
+    root: Arc<wizc::project::ConfinedSourceRoot>,
 }
 
 enum ModernMetadataError {
@@ -62,19 +89,52 @@ enum ModernMetadataError {
 }
 
 /// Serves an agent, answering only about files under `root`.
+#[cfg(test)]
 pub fn run(root: &Path, input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
-    #[cfg(feature = "stack-profile")]
-    wizc::stack_profile::sample("service.mcp");
-    run_with_limit(Workspaces::confined(root), input, out, MAX_MESSAGE_BYTES)
+    run_with_profile(CompilerProfile::default(), root, input, out)
 }
 
+pub fn run_with_profile(
+    profile: CompilerProfile,
+    root: &Path,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> std::io::Result<()> {
+    #[cfg(feature = "stack-profile")]
+    wizc::stack_profile::sample("service.mcp");
+    run_with_limits(
+        profile,
+        Workspaces::confined(root)?,
+        input,
+        out,
+        MAX_MESSAGE_BYTES,
+    )
+}
+
+#[cfg(test)]
 fn run_with_limit(
+    workspaces: Workspaces,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+    message_limit: usize,
+) -> std::io::Result<()> {
+    run_with_limits(
+        CompilerProfile::default(),
+        workspaces,
+        input,
+        out,
+        message_limit,
+    )
+}
+
+fn run_with_limits(
+    profile: CompilerProfile,
     mut workspaces: Workspaces,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
     message_limit: usize,
 ) -> std::io::Result<()> {
-    let mut legacy_service = workspaces.service()?;
+    let mut legacy_service = workspaces.service();
     let mut phase = Phase::AwaitingInitialize;
     let mut era = WireEra::Undecided;
     loop {
@@ -142,7 +202,7 @@ fn run_with_limit(
             match validate_modern_metadata(incoming.params) {
                 Ok(()) => {
                     era = WireEra::Modern;
-                    dispatch_modern(out, incoming, &mut workspaces)?;
+                    dispatch_modern(profile, out, incoming, &mut workspaces)?;
                 }
                 Err(ModernMetadataError::Invalid(message)) => {
                     if has_modern_protocol_field(&incoming) {
@@ -165,7 +225,7 @@ fn run_with_limit(
                 }
             }
         } else {
-            dispatch_legacy(out, incoming, phase, &mut legacy_service)?;
+            dispatch_legacy(profile, out, incoming, phase, &mut legacy_service)?;
         }
     }
 }
@@ -227,6 +287,7 @@ fn initialized_legacy(
 }
 
 fn dispatch_legacy(
+    profile: CompilerProfile,
     out: &mut dyn Write,
     incoming: Incoming<'_>,
     phase: Phase,
@@ -256,7 +317,7 @@ fn dispatch_legacy(
                 reply_legacy(out, incoming.id, json!({ "tools": tools(false) }))
             }
         }
-        "tools/call" => dispatch_legacy_tool_call(out, incoming, service),
+        "tools/call" => dispatch_legacy_tool_call(profile, out, incoming, service),
         _ => match incoming.id {
             Some(id) => write_error(out, id, -32601, format!("no method `{}`", incoming.method)),
             None => Ok(()),
@@ -265,6 +326,7 @@ fn dispatch_legacy(
 }
 
 fn dispatch_legacy_tool_call(
+    profile: CompilerProfile,
     out: &mut dyn Write,
     incoming: Incoming<'_>,
     service: &mut Service,
@@ -291,7 +353,7 @@ fn dispatch_legacy_tool_call(
         return write_error(out, id, -32602, format!("unknown tool `{name}`"));
     }
     let empty_arguments = json!({});
-    let request = CompilerRequest::new(CompilerProfile::default());
+    let request = CompilerRequest::new(profile);
     let outcome = service.call_prepared_with_request(
         &request,
         name,
@@ -301,11 +363,12 @@ fn dispatch_legacy_tool_call(
     );
     match outcome {
         Ok(payload) => write_line(out, &payload),
-        Err(error) => reply_legacy(out, Some(id), tool_result(Err(error))),
+        Err(error) => publish_legacy_tool_error(out, &request, &id, error),
     }
 }
 
 fn dispatch_modern(
+    profile: CompilerProfile,
     out: &mut dyn Write,
     incoming: Incoming<'_>,
     workspaces: &mut Workspaces,
@@ -346,12 +409,13 @@ fn dispatch_modern(
                 )
             }
         }
-        "tools/call" => dispatch_modern_tool_call(out, id, incoming.params, workspaces),
+        "tools/call" => dispatch_modern_tool_call(profile, out, id, incoming.params, workspaces),
         _ => write_error(out, id, -32601, format!("no method `{}`", incoming.method)),
     }
 }
 
 fn dispatch_modern_tool_call(
+    profile: CompilerProfile,
     out: &mut dyn Write,
     id: Value,
     params: Option<&serde_json::Map<String, Value>>,
@@ -379,7 +443,7 @@ fn dispatch_modern_tool_call(
         return write_error(out, id, -32602, format!("unknown tool `{name}`"));
     }
     let empty_arguments = json!({});
-    let request = CompilerRequest::new(CompilerProfile::default());
+    let request = CompilerRequest::new(profile);
     let outcome = workspaces.call_prepared_with_request(
         &request,
         name,
@@ -388,7 +452,7 @@ fn dispatch_modern_tool_call(
     );
     match outcome {
         Ok(payload) => write_line(out, &payload),
-        Err(error) => reply_modern(out, Some(id), tool_result(Err(error))),
+        Err(error) => publish_modern_tool_error(out, &request, &id, error),
     }
 }
 
@@ -625,31 +689,36 @@ fn valid_meta_name(name: &str) -> bool {
 }
 
 impl Workspaces {
-    fn confined(root: &Path) -> Workspaces {
-        Workspaces {
+    fn confined(root: &Path) -> std::io::Result<Workspaces> {
+        let root = wizc::project::ConfinedSourceRoot::open(root).map_err(|error| {
+            std::io::Error::other(format!("cannot confine to `{}`: {error}", root.display()))
+        })?;
+        Ok(Workspaces {
             open: Vec::new(),
-            root: root.to_path_buf(),
-        }
+            root: Arc::new(root),
+        })
     }
 
     /// One compiler service, confined the way this server is. A root that has
     /// stopped existing is a refusal here, not a silent widening.
-    fn service(&self) -> std::io::Result<Service> {
-        Service::confined(&self.root).map_err(std::io::Error::other)
+    fn service(&self) -> Service {
+        Service::within(Arc::clone(&self.root))
     }
 
     #[cfg(test)]
     fn call(&mut self, name: &str, arguments: &Value) -> Result<Value, QueryError> {
         let request = CompilerRequest::new(CompilerProfile::default());
-        self.call_prepared_with_request(&request, name, arguments, Ok)
+        let answer = self
+            .call_prepared_with_request(&request, name, arguments, |answer| Ok(answer.to_value()));
+        crate::queries::publish_prepared_query(&request, answer)
     }
 
-    fn call_prepared_with_request<R>(
+    fn call_prepared_with_request<'request, R>(
         &mut self,
-        request: &CompilerRequest,
+        request: &'request CompilerRequest,
         name: &str,
         arguments: &Value,
-        prepare: impl FnOnce(Value) -> Result<R, QueryError>,
+        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
     ) -> Result<R, QueryError> {
         request.poll()?;
         match name {
@@ -662,81 +731,207 @@ impl Workspaces {
         }
     }
 
-    fn open<R>(
+    #[cfg(test)]
+    fn call_prepared_with_handle_source<'request, R>(
         &mut self,
-        request: &CompilerRequest,
+        request: &'request CompilerRequest,
+        name: &str,
         arguments: &Value,
-        prepare: impl FnOnce(Value) -> Result<R, QueryError>,
+        fill_handle: impl FnMut(&mut [u8; 16]) -> Result<(), QueryError>,
+        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
     ) -> Result<R, QueryError> {
-        if self.open.len() >= MAX_WORKSPACES {
-            return Err(format!(
-                "at most {MAX_WORKSPACES} workspaces may be open; call `{CLOSE_WORKSPACE}`"
-            )
-            .into());
+        request.poll()?;
+        if name == "open" {
+            self.open_with_handle_source(request, arguments, fill_handle, prepare)
+        } else {
+            self.call_prepared_with_request(request, name, arguments, prepare)
         }
-        let mut service = self.service().map_err(|error| error.to_string())?;
-        let handle = self.fresh_handle()?;
+    }
+
+    fn open<'request, R>(
+        &mut self,
+        request: &'request CompilerRequest,
+        arguments: &Value,
+        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        self.open_with_handle_source(
+            request,
+            arguments,
+            |bytes| {
+                getrandom::fill(bytes).map_err(|error| {
+                    request_error(
+                        request,
+                        format_args!("cannot create a workspace handle: {error}"),
+                    )
+                })
+            },
+            prepare,
+        )
+    }
+
+    fn open_with_handle_source<'request, R>(
+        &mut self,
+        request: &'request CompilerRequest,
+        arguments: &Value,
+        mut fill_handle: impl FnMut(&mut [u8; 16]) -> Result<(), QueryError>,
+        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        request.work(1)?;
+        if self.open.len() >= MAX_WORKSPACES {
+            return Err(request_error(
+                request,
+                format_args!(
+                    "at most {MAX_WORKSPACES} workspaces may be open; call `{CLOSE_WORKSPACE}`"
+                ),
+            ));
+        }
+        request.work(1)?;
+        let mut service = Service::within_with_request(request, &self.root)?;
+        service.retirement_work_with_request(request)?;
+        let handle = self.fresh_handle(request, &mut fill_handle)?;
+        let moved_work = u64::try_from(self.open.len())
+            .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+        request.work(add_work(request, moved_work, 2)?)?;
+        let mut next_open = Vec::new();
         let mut capacity = 0;
-        let required = self.open.len() + 1;
-        request.reserve_vec(&mut self.open, &mut capacity, required)?;
-        let response =
-            service.call_prepared_with_request(request, "open", arguments, &[], |mut result| {
-                let object = result
-                    .as_object_mut()
-                    .ok_or("the compiler returned a non-object open result")?;
-                object.insert("workspace".to_string(), json!(handle));
-                prepare(result)
+        let required =
+            self.open.len().checked_add(1).ok_or_else(|| {
+                request.fail(wizc::compiler_control::CompilerError::AllocationFailed)
             })?;
-        self.open.push(Workspace { handle, service });
+        request.reserve_vec(&mut next_open, &mut capacity, required)?;
+        request.work(1)?;
+        let response =
+            service.call_prepared_with_request(request, "open", arguments, &[], |result| {
+                let QueryAnswer::Files {
+                    files,
+                    workspace: None,
+                } = result
+                else {
+                    return Err(request_error(
+                        request,
+                        format_args!("the compiler returned an invalid open result"),
+                    ));
+                };
+                let mut copied = Vec::new();
+                let mut copied_capacity = 0;
+                for file in files {
+                    if copied.is_empty() {
+                        crate::compiler::admit_scalar_collection_owner(request)?;
+                    }
+                    crate::compiler::admit_scalar_owner(request)?;
+                    let file = request.copy_temporary_text(file)?;
+                    request.push_vec(&mut copied, &mut copied_capacity, file)?;
+                }
+                crate::queries::prepare_query_answer(
+                    request,
+                    QueryAnswer::Files {
+                        files: copied,
+                        workspace: Some(request.copy_temporary_text(&handle)?),
+                    },
+                    prepare,
+                )
+            })?;
+        next_open.append(&mut self.open);
+        next_open.push(Workspace { handle, service });
+        self.open = next_open;
         Ok(response)
     }
 
-    fn close<R>(
+    fn close<'request, R>(
         &mut self,
-        request: &CompilerRequest,
+        request: &'request CompilerRequest,
         arguments: &Value,
-        prepare: impl FnOnce(Value) -> Result<R, QueryError>,
+        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
     ) -> Result<R, QueryError> {
-        let arguments = arguments
-            .as_object()
-            .ok_or("`closeWorkspace` parameters must be an object")?;
+        request.work(1)?;
+        let arguments = arguments.as_object().ok_or_else(|| {
+            request_error(
+                request,
+                format_args!("`closeWorkspace` parameters must be an object"),
+            )
+        })?;
         if arguments.len() != 1 {
-            return Err("`closeWorkspace` accepts only `workspace`".into());
+            return Err(request_error(
+                request,
+                format_args!("`closeWorkspace` accepts only `workspace`"),
+            ));
         }
+        request.lookup(9)?;
         let handle = arguments
             .get("workspace")
             .and_then(Value::as_str)
-            .ok_or("`closeWorkspace` needs a string `workspace`")?;
-        let index = self
-            .open
-            .iter()
-            .position(|workspace| workspace.handle == handle)
-            .ok_or_else(|| format!("unknown or closed workspace `{handle}`"))?;
-        let response = prepare(json!({ "closed": true }))?;
+            .ok_or_else(|| {
+                request_error(
+                    request,
+                    format_args!("`closeWorkspace` needs a string `workspace`"),
+                )
+            })?;
+        let handle_len = u64::try_from(handle.len())
+            .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+        let mut found = None;
+        for (index, workspace) in self.open.iter().enumerate() {
+            request.work(1)?;
+            request.lookup(handle_len)?;
+            if workspace.handle == handle {
+                found = Some(index);
+                break;
+            }
+        }
+        let index = found.ok_or_else(|| {
+            request_error(
+                request,
+                format_args!("unknown or closed workspace `{handle}`"),
+            )
+        })?;
+        let shifted = u64::try_from(self.open.len() - index)
+            .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+        let retirement = workspace_retirement_work(request, &self.open[index])?;
+        request.work(add_work(request, shifted, retirement)?)?;
+        let response = crate::queries::prepare_query_answer(request, QueryAnswer::Closed, prepare)?;
         request.try_publish()?;
         self.open.remove(index);
         Ok(response)
     }
 
-    fn in_workspace<R>(
+    fn in_workspace<'request, R>(
         &mut self,
-        request: &CompilerRequest,
+        request: &'request CompilerRequest,
         name: &str,
         arguments: &Value,
-        prepare: impl FnOnce(Value) -> Result<R, QueryError>,
+        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
     ) -> Result<R, QueryError> {
-        let object = arguments
-            .as_object()
-            .ok_or_else(|| format!("`{name}` parameters must be an object"))?;
+        request.work(1)?;
+        let object = arguments.as_object().ok_or_else(|| {
+            request_error(
+                request,
+                format_args!("`{name}` parameters must be an object"),
+            )
+        })?;
+        request.lookup(9)?;
         let handle = object
             .get("workspace")
             .and_then(Value::as_str)
-            .ok_or_else(|| format!("`{name}` needs a string `workspace`"))?;
-        let workspace = self
-            .open
-            .iter_mut()
-            .find(|workspace| workspace.handle == handle)
-            .ok_or_else(|| format!("unknown or closed workspace `{handle}`"))?;
+            .ok_or_else(|| {
+                request_error(request, format_args!("`{name}` needs a string `workspace`"))
+            })?;
+        let handle_len = u64::try_from(handle.len())
+            .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+        let mut found = None;
+        for (index, workspace) in self.open.iter().enumerate() {
+            request.work(1)?;
+            request.lookup(handle_len)?;
+            if workspace.handle == handle {
+                found = Some(index);
+                break;
+            }
+        }
+        let index = found.ok_or_else(|| {
+            request_error(
+                request,
+                format_args!("unknown or closed workspace `{handle}`"),
+            )
+        })?;
+        let workspace = &mut self.open[index];
         workspace.service.call_prepared_with_request(
             request,
             name,
@@ -746,24 +941,53 @@ impl Workspaces {
         )
     }
 
-    fn fresh_handle(&self) -> Result<String, String> {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
+    fn fresh_handle(
+        &self,
+        request: &CompilerRequest,
+        mut fill: impl FnMut(&mut [u8; 16]) -> Result<(), QueryError>,
+    ) -> Result<String, QueryError> {
         for _ in 0..4 {
+            let candidate_retirement = handle_retirement_work(request)?;
+            request.work(candidate_retirement)?;
+            request.work(1)?;
             let mut bytes = [0_u8; 16];
-            getrandom::fill(&mut bytes)
-                .map_err(|error| format!("cannot create a workspace handle: {error}"))?;
-            let mut handle = String::with_capacity(35);
-            handle.push_str("ws_");
-            for byte in bytes {
-                handle.push(char::from(HEX[usize::from(byte >> 4)]));
-                handle.push(char::from(HEX[usize::from(byte & 0x0f)]));
+            fill(&mut bytes)?;
+            let handle = encode_handle(request, bytes)?;
+            let mut unique = true;
+            for workspace in &self.open {
+                request.work(1)?;
+                request.lookup(35)?;
+                if workspace.handle == handle {
+                    unique = false;
+                    break;
+                }
             }
-            if self.open.iter().all(|workspace| workspace.handle != handle) {
+            if unique {
                 return Ok(handle);
             }
         }
-        Err("cannot create a unique workspace handle".to_string())
+        Err(request_error(
+            request,
+            format_args!("cannot create a unique workspace handle"),
+        ))
     }
+}
+
+fn encode_handle(request: &CompilerRequest, bytes: [u8; 16]) -> Result<String, CompilerError> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+
+    request.work(3)?;
+    let mut encoded = [b'0'; 35];
+    encoded[..3].copy_from_slice(b"ws_");
+    for (index, byte) in bytes.into_iter().enumerate() {
+        request.work(1)?;
+        encoded[3 + index * 2] = HEX[usize::from(byte >> 4)];
+        encoded[4 + index * 2] = HEX[usize::from(byte & 0x0f)];
+    }
+    request.work(35)?;
+    let encoded =
+        std::str::from_utf8(&encoded).map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+    request.copy_text(encoded)
 }
 
 fn server_info() -> Value {
@@ -941,43 +1165,357 @@ fn input_schema(query: &Query, modern: bool) -> Value {
     schema
 }
 
-/// MCP wants text content plus a structured twin. Sending both is what lets a
-/// model read the answer and a program parse it.
-fn tool_result(outcome: Result<Value, QueryError>) -> Value {
-    match outcome {
-        Ok(value) => {
-            let text = serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
-            json!({
-                "content": [{ "type": "text", "text": text }],
-                "structuredContent": value,
-                "isError": false,
-            })
-        }
-        Err(error) => json!({
-            "content": [{ "type": "text", "text": error.to_string() }],
-            "structuredContent": { "error": error },
-            "isError": true,
-        }),
+fn tool_error(error: QueryError) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": error.to_string() }],
+        "structuredContent": { "error": error },
+        "isError": true,
+    })
+}
+
+fn publish_legacy_tool_error(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    id: &Value,
+    error: QueryError,
+) -> std::io::Result<()> {
+    let prepared = prepare_query_error(request, error, |error| {
+        prepare_legacy_tool_error(request, id, error)
+    })
+    .and_then(|payload| {
+        request.try_publish()?;
+        Ok(payload)
+    });
+    match prepared {
+        Ok(payload) => write_line(out, &payload),
+        Err(refusal) => reply_legacy(out, Some(id.clone()), tool_error(refusal)),
     }
 }
 
-fn prepare_legacy_tool_response(
+fn publish_modern_tool_error(
+    out: &mut dyn Write,
     request: &CompilerRequest,
     id: &Value,
-    value: Value,
-) -> Result<String, QueryError> {
-    Ok(request.prepare_json(&json!({
-        "jsonrpc": "2.0", "id": id, "result": tool_result(Ok(value))
-    }))?)
+    error: QueryError,
+) -> std::io::Result<()> {
+    let prepared = prepare_query_error(request, error, |error| {
+        prepare_modern_tool_error(request, id, error)
+    })
+    .and_then(|payload| {
+        request.try_publish()?;
+        Ok(payload)
+    });
+    match prepared {
+        Ok(payload) => write_line(out, &payload),
+        Err(refusal) => reply_modern(out, Some(id.clone()), tool_error(refusal)),
+    }
 }
 
-fn prepare_modern_tool_response(
+fn prepare_legacy_tool_error(
     request: &CompilerRequest,
     id: &Value,
-    value: Value,
+    error: &QueryError,
 ) -> Result<String, QueryError> {
-    let payload = modern_payload(id, tool_result(Ok(value))).map_err(|error| error.to_string())?;
-    Ok(request.prepare_json(&payload)?)
+    let mut answer = request.answer()?;
+    answer.push_json(&LegacyToolFailureReply {
+        id,
+        jsonrpc: "2.0",
+        result: ToolFailureResult {
+            content: [ToolFailureContent {
+                text: DisplayError(error),
+                kind: "text",
+            }],
+            is_error: true,
+            structured_content: StructuredToolError { error },
+        },
+    })?;
+    Ok(answer.finish()?)
+}
+
+fn prepare_modern_tool_error(
+    request: &CompilerRequest,
+    id: &Value,
+    error: &QueryError,
+) -> Result<String, QueryError> {
+    let mut answer = request.answer()?;
+    answer.push_json(&ModernToolFailureReply {
+        id,
+        jsonrpc: "2.0",
+        result: ModernToolFailureResult {
+            meta: ToolMetadata {
+                server_info: ToolServerInfo {
+                    name: "wzi",
+                    title: "Wizzy compiler",
+                    version: env!("CARGO_PKG_VERSION"),
+                },
+            },
+            content: [ToolFailureContent {
+                text: DisplayError(error),
+                kind: "text",
+            }],
+            is_error: true,
+            result_type: "complete",
+            structured_content: StructuredToolError { error },
+        },
+    })?;
+    Ok(answer.finish()?)
+}
+
+fn prepare_legacy_tool_response<T: Serialize + ?Sized>(
+    request: &CompilerRequest,
+    id: &Value,
+    value: &T,
+) -> Result<String, QueryError> {
+    let mut answer = request.answer()?;
+    answer.push_json(&LegacyToolReply {
+        id,
+        jsonrpc: "2.0",
+        result: ToolResult {
+            content: [ToolContent {
+                text: PrettyJson(value),
+                kind: "text",
+            }],
+            is_error: false,
+            structured_content: value,
+        },
+    })?;
+    Ok(answer.finish()?)
+}
+
+fn prepare_modern_tool_response<T: Serialize + ?Sized>(
+    request: &CompilerRequest,
+    id: &Value,
+    value: &T,
+) -> Result<String, QueryError> {
+    let mut answer = request.answer()?;
+    answer.push_json(&ModernToolReply {
+        id,
+        jsonrpc: "2.0",
+        result: ModernToolResult {
+            meta: ToolMetadata {
+                server_info: ToolServerInfo {
+                    name: "wzi",
+                    title: "Wizzy compiler",
+                    version: env!("CARGO_PKG_VERSION"),
+                },
+            },
+            content: [ToolContent {
+                text: PrettyJson(value),
+                kind: "text",
+            }],
+            is_error: false,
+            result_type: "complete",
+            structured_content: value,
+        },
+    })?;
+    Ok(answer.finish()?)
+}
+
+#[derive(Serialize)]
+struct LegacyToolReply<'a, T: ?Sized> {
+    id: &'a Value,
+    jsonrpc: &'static str,
+    result: ToolResult<'a, T>,
+}
+
+#[derive(Serialize)]
+struct ModernToolReply<'a, T: ?Sized> {
+    id: &'a Value,
+    jsonrpc: &'static str,
+    result: ModernToolResult<'a, T>,
+}
+
+#[derive(Serialize)]
+struct LegacyToolFailureReply<'a> {
+    id: &'a Value,
+    jsonrpc: &'static str,
+    result: ToolFailureResult<'a>,
+}
+
+#[derive(Serialize)]
+struct ModernToolFailureReply<'a> {
+    id: &'a Value,
+    jsonrpc: &'static str,
+    result: ModernToolFailureResult<'a>,
+}
+
+#[derive(Serialize)]
+struct ToolResult<'a, T: ?Sized> {
+    content: [ToolContent<'a, T>; 1],
+    #[serde(rename = "isError")]
+    is_error: bool,
+    #[serde(rename = "structuredContent")]
+    structured_content: &'a T,
+}
+
+#[derive(Serialize)]
+struct ModernToolResult<'a, T: ?Sized> {
+    #[serde(rename = "_meta")]
+    meta: ToolMetadata,
+    content: [ToolContent<'a, T>; 1],
+    #[serde(rename = "isError")]
+    is_error: bool,
+    #[serde(rename = "resultType")]
+    result_type: &'static str,
+    #[serde(rename = "structuredContent")]
+    structured_content: &'a T,
+}
+
+#[derive(Serialize)]
+struct ToolFailureResult<'a> {
+    content: [ToolFailureContent<'a>; 1],
+    #[serde(rename = "isError")]
+    is_error: bool,
+    #[serde(rename = "structuredContent")]
+    structured_content: StructuredToolError<'a>,
+}
+
+#[derive(Serialize)]
+struct ModernToolFailureResult<'a> {
+    #[serde(rename = "_meta")]
+    meta: ToolMetadata,
+    content: [ToolFailureContent<'a>; 1],
+    #[serde(rename = "isError")]
+    is_error: bool,
+    #[serde(rename = "resultType")]
+    result_type: &'static str,
+    #[serde(rename = "structuredContent")]
+    structured_content: StructuredToolError<'a>,
+}
+
+#[derive(Serialize)]
+struct ToolFailureContent<'a> {
+    text: DisplayError<'a>,
+    #[serde(rename = "type")]
+    kind: &'static str,
+}
+
+#[derive(Serialize)]
+struct StructuredToolError<'a> {
+    error: &'a QueryError,
+}
+
+struct DisplayError<'a>(&'a QueryError);
+
+impl Serialize for DisplayError<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self.0)
+    }
+}
+
+#[derive(Serialize)]
+struct ToolContent<'a, T: ?Sized> {
+    text: PrettyJson<'a, T>,
+    #[serde(rename = "type")]
+    kind: &'static str,
+}
+
+#[derive(Serialize)]
+struct ToolMetadata {
+    #[serde(rename = "io.modelcontextprotocol/serverInfo")]
+    server_info: ToolServerInfo,
+}
+
+#[derive(Serialize)]
+struct ToolServerInfo {
+    name: &'static str,
+    title: &'static str,
+    version: &'static str,
+}
+
+struct PrettyJson<'a, T: ?Sized>(&'a T);
+
+impl<T: Serialize + ?Sized> Serialize for PrettyJson<'_, T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<T: Serialize + ?Sized> std::fmt::Display for PrettyJson<'_, T> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut writer = Utf8FormatWriter::new(formatter);
+        let result = self
+            .0
+            .serialize(&mut serde_json::Serializer::pretty(&mut writer))
+            .map_err(|_| std::fmt::Error);
+        result.and_then(|()| writer.finish())
+    }
+}
+
+struct Utf8FormatWriter<'a, W: ?Sized> {
+    output: &'a mut W,
+    pending: [u8; 4],
+    pending_len: usize,
+}
+
+impl<'a, W: ?Sized> Utf8FormatWriter<'a, W> {
+    fn new(output: &'a mut W) -> Self {
+        Self {
+            output,
+            pending: [0; 4],
+            pending_len: 0,
+        }
+    }
+
+    fn finish(&self) -> std::fmt::Result {
+        if self.pending_len == 0 {
+            Ok(())
+        } else {
+            Err(std::fmt::Error)
+        }
+    }
+}
+
+impl<W: std::fmt::Write + ?Sized> std::io::Write for Utf8FormatWriter<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let mut index = 0;
+        while self.pending_len != 0 && index < bytes.len() {
+            self.pending[self.pending_len] = bytes[index];
+            self.pending_len += 1;
+            index += 1;
+            match std::str::from_utf8(&self.pending[..self.pending_len]) {
+                Ok(text) => {
+                    self.output.write_str(text).map_err(std::io::Error::other)?;
+                    self.pending_len = 0;
+                }
+                Err(error) if error.error_len().is_none() && self.pending_len < 4 => {}
+                Err(_) => return Err(std::io::Error::other("JSON serializer wrote invalid UTF-8")),
+            }
+        }
+        if self.pending_len != 0 {
+            return Ok(bytes.len());
+        }
+
+        let remaining = &bytes[index..];
+        match std::str::from_utf8(remaining) {
+            Ok(text) => self.output.write_str(text).map_err(std::io::Error::other)?,
+            Err(error) => {
+                let valid = error.valid_up_to();
+                if valid != 0 {
+                    self.output
+                        .write_str(std::str::from_utf8(&remaining[..valid]).expect("valid prefix"))
+                        .map_err(std::io::Error::other)?;
+                }
+                if error.error_len().is_some() {
+                    return Err(std::io::Error::other("JSON serializer wrote invalid UTF-8"));
+                }
+                let suffix = &remaining[valid..];
+                self.pending[..suffix.len()].copy_from_slice(suffix);
+                self.pending_len = suffix.len();
+            }
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if self.pending_len == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(
+                "JSON serializer ended with incomplete UTF-8",
+            ))
+        }
+    }
 }
 
 fn reply_legacy(out: &mut dyn Write, id: Option<Value>, result: Value) -> std::io::Result<()> {
@@ -1086,7 +1624,7 @@ mod tests {
                 ..CompilerLimits::default()
             };
             let request = CompilerRequest::new(limits.validate().unwrap());
-            let result = super::prepare_legacy_tool_response(&request, &json!(7), Value::Null);
+            let result = super::prepare_legacy_tool_response(&request, &json!(7), &Value::Null);
             if bytes == EXPECTED.len() {
                 assert_eq!(result.unwrap(), EXPECTED);
                 request.try_publish().unwrap();
@@ -1102,12 +1640,292 @@ mod tests {
     }
 
     #[test]
+    fn a_zero_answer_limit_refuses_before_emitting_either_result_twin() {
+        use wizc::compiler_control::{
+            CompilerError, CompilerLimits, CompilerRequest, CompilerUsage,
+        };
+
+        let limits = CompilerLimits {
+            answer_bytes: 0,
+            ..CompilerLimits::default()
+        };
+        let request = CompilerRequest::new(limits.validate().unwrap());
+        let value = json!([1, 2, 3]);
+        let failure = super::prepare_legacy_tool_response(&request, &json!(7), &value)
+            .expect_err("a zero-byte answer limit must refuse the response");
+        assert!(matches!(
+            failure,
+            super::QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+        ));
+        assert_eq!(request.usage(), CompilerUsage::default());
+        let super::QueryError::Compiler(error) = failure else {
+            unreachable!()
+        };
+        assert_eq!(request.try_publish(), Err(error));
+    }
+
+    #[test]
+    fn a_zero_answer_limit_refuses_a_borrowed_sarif_tool_result() {
+        use std::cell::Cell;
+
+        use crate::queries::{QueryAnswer, Service};
+        use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
+
+        const FILE: &str = "untitled:mcp-sarif-budget.wzi";
+        let mut service = Service::new();
+        service
+            .open_buffer(FILE, "fn main() { missing }\n".into())
+            .unwrap();
+        let limits = CompilerLimits {
+            answer_bytes: 0,
+            ..CompilerLimits::default()
+        };
+        let request = CompilerRequest::new(limits.validate().unwrap());
+        let received_sarif = Cell::new(false);
+        let result =
+            service.call_prepared_with_request(&request, "sarif", &json!({}), &[], |answer| {
+                received_sarif.set(matches!(answer, QueryAnswer::Sarif(_)));
+                super::prepare_legacy_tool_response(&request, &json!(7), answer)
+            });
+        let error = CompilerError::BudgetExceeded {
+            accounting_version: 1,
+            limits,
+        };
+        assert!(received_sarif.get(), "SARIF stayed a serializable report");
+        assert_eq!(result, Err(super::QueryError::Compiler(error.clone())));
+        assert_eq!(request.try_publish(), Err(error));
+    }
+
+    #[test]
+    fn the_text_twin_keeps_the_existing_pretty_json_spelling() {
+        use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+
+        let value = json!({ "light": "Ã©", "numbers": [1, 2] });
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let body = super::prepare_legacy_tool_response(&request, &json!(7), &value).unwrap();
+        let response: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            response["result"]["content"][0]["text"],
+            serde_json::to_string_pretty(&value).unwrap()
+        );
+        assert_eq!(response["result"]["structuredContent"], value);
+        request.try_publish().unwrap();
+    }
+
+    #[test]
+    fn the_pretty_json_adapter_carries_split_utf8_and_rejects_an_incomplete_tail() {
+        use std::io::Write as _;
+
+        let mut output = String::new();
+        let mut writer = super::Utf8FormatWriter::new(&mut output);
+        writer.write_all(&[0xf0, 0x9f]).unwrap();
+        writer.write_all(&[0x92]).unwrap();
+        writer.write_all(&[0xa1]).unwrap();
+        writer.finish().unwrap();
+        assert_eq!(output, char::from_u32(0x1f4a1).unwrap().to_string());
+
+        let mut output = String::new();
+        let mut writer = super::Utf8FormatWriter::new(&mut output);
+        writer.write_all(&[0xc3]).unwrap();
+        assert!(writer.finish().is_err());
+        assert!(writer.flush().is_err());
+        assert!(output.is_empty());
+    }
+
+    #[test]
+    fn modern_tool_answers_keep_the_previous_compact_wire_envelope() {
+        use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
+
+        let id = json!(7);
+        let value = json!({ "light": "Ã©", "numbers": [1, 2] });
+        let expected = super::modern_payload(
+            &id,
+            json!({
+                "content": [{
+                    "type": "text",
+                    "text": serde_json::to_string_pretty(&value).unwrap(),
+                }],
+                "structuredContent": value,
+                "isError": false,
+            }),
+        )
+        .unwrap()
+        .to_string();
+        for bytes in [expected.len(), expected.len() - 1] {
+            let limits = CompilerLimits {
+                answer_bytes: bytes as u64,
+                ..CompilerLimits::default()
+            };
+            let request = CompilerRequest::new(limits.validate().unwrap());
+            let prepared = super::prepare_modern_tool_response(&request, &id, &value);
+            if bytes == expected.len() {
+                let body = prepared.unwrap();
+                assert_eq!(body, expected);
+                request.try_publish().unwrap();
+            } else {
+                let error = prepared.unwrap_err();
+                let super::QueryError::Compiler(error) = error else {
+                    panic!("the one-under response must stop at the compiler boundary")
+                };
+                assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+                assert_eq!(request.try_publish(), Err(error));
+            }
+        }
+    }
+
+    #[test]
+    fn workspace_handle_encoding_has_value_independent_accounting() {
+        use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+
+        let patterns = [
+            [0x00; 16],
+            [0xff; 16],
+            [
+                0x00, 0x01, 0x0f, 0x10, 0x2a, 0x3b, 0x4c, 0x5d, 0x6e, 0x7f, 0x80, 0x91, 0xa2, 0xb3,
+                0xc4, 0xd5,
+            ],
+        ];
+        let mut expected_usage = None;
+        for bytes in patterns {
+            let request = CompilerRequest::new(CompilerProfile::default());
+            let handle = super::encode_handle(&request, bytes).unwrap();
+            assert_eq!(handle.len(), 35);
+            assert_eq!(
+                request.usage(),
+                *expected_usage.get_or_insert_with(|| request.usage())
+            );
+            request.try_publish().unwrap();
+        }
+    }
+
+    #[test]
+    fn colliding_workspace_handles_have_exact_request_boundaries() {
+        use wizc::compiler_control::{
+            CompilerError, CompilerLimits, CompilerProfile, CompilerRequest,
+        };
+
+        let seeded = || {
+            let mut workspaces =
+                super::Workspaces::confined(&std::env::temp_dir()).expect("confined workspaces");
+            workspaces.open.push(super::Workspace {
+                handle: format!("ws_{}", "11".repeat(16)),
+                service: crate::queries::Service::new(),
+            });
+            workspaces
+        };
+        let generate = |workspaces: &super::Workspaces, request: &CompilerRequest| {
+            let mut candidates = [[0x11; 16], [0x22; 16]].into_iter();
+            workspaces.fresh_handle(request, |bytes| {
+                *bytes = candidates.next().expect("two handle candidates");
+                Ok(())
+            })
+        };
+
+        let baseline = seeded();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let handle = generate(&baseline, &request).unwrap();
+        assert_eq!(handle, format!("ws_{}", "22".repeat(16)));
+        let usage = request.usage();
+        assert!(usage.work > 0);
+        assert!(usage.storage > 0);
+        assert_eq!(baseline.open.len(), 1);
+        request.try_publish().unwrap();
+
+        let profile = |work, storage| {
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap()
+        };
+        let exact = seeded();
+        let request = CompilerRequest::new(profile(usage.work, usage.storage));
+        let handle = generate(&exact, &request).unwrap();
+        assert_eq!(handle, format!("ws_{}", "22".repeat(16)));
+        assert_eq!(request.usage(), usage);
+        assert_eq!(exact.open.len(), 1);
+        request.try_publish().unwrap();
+
+        for (work, storage) in [
+            (usage.work - 1, CompilerLimits::V1.storage),
+            (CompilerLimits::V1.work, usage.storage - 1),
+        ] {
+            let workspaces = seeded();
+            let capacity = workspaces.open.capacity();
+            let expected_handle = workspaces.open[0].handle.clone();
+            let request = CompilerRequest::new(profile(work, storage));
+            let failure = generate(&workspaces, &request)
+                .expect_err("a one-under request must reject the generated handle");
+            assert!(matches!(
+                failure,
+                super::QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+            ));
+            assert_eq!(workspaces.open.len(), 1);
+            assert_eq!(workspaces.open[0].handle, expected_handle);
+            assert_eq!(workspaces.open.capacity(), capacity);
+            assert_eq!(
+                workspaces
+                    .fresh_handle(&request, |_| panic!(
+                        "a sticky request cannot ask for entropy"
+                    ))
+                    .expect_err("the failure must be sticky"),
+                failure
+            );
+            let super::QueryError::Compiler(error) = failure else {
+                panic!("the one-under handle must stop at the compiler boundary")
+            };
+            assert_eq!(request.try_publish(), Err(error));
+        }
+    }
+
+    #[test]
+    fn cancellation_after_a_handle_collision_preserves_the_workspace_registry() {
+        use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+
+        let mut workspaces =
+            super::Workspaces::confined(&std::env::temp_dir()).expect("confined workspaces");
+        workspaces.open.push(super::Workspace {
+            handle: format!("ws_{}", "11".repeat(16)),
+            service: crate::queries::Service::new(),
+        });
+        let capacity = workspaces.open.capacity();
+        let expected_handle = workspaces.open[0].handle.clone();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let cancel = request.cancel_handle();
+        let mut attempt = 0;
+        let failure = workspaces
+            .fresh_handle(&request, |bytes| {
+                attempt += 1;
+                if attempt == 1 {
+                    *bytes = [0x11; 16];
+                    Ok(())
+                } else {
+                    assert!(cancel.cancel());
+                    request.poll().map_err(super::QueryError::from)
+                }
+            })
+            .expect_err("cancellation must stop generation after the collision");
+        assert_eq!(
+            failure,
+            super::QueryError::Compiler(CompilerError::Cancelled)
+        );
+        assert_eq!(attempt, 2);
+        assert_eq!(workspaces.open.len(), 1);
+        assert_eq!(workspaces.open[0].handle, expected_handle);
+        assert_eq!(workspaces.open.capacity(), capacity);
+        assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    #[test]
     fn refused_modern_responses_preserve_workspace_membership() {
         use wizc::compiler_control::{CompilerLimits, CompilerProfile, CompilerRequest};
 
         let file = scratch("modern_budget.wzi", "fn main() {}\n");
         let mut workspaces =
-            super::Workspaces::confined(std::path::Path::new(&file).parent().unwrap());
+            super::Workspaces::confined(std::path::Path::new(&file).parent().unwrap()).unwrap();
+        let capacity = workspaces.open.capacity();
         let limit = CompilerLimits {
             answer_bytes: 0,
             ..CompilerLimits::default()
@@ -1119,30 +1937,43 @@ mod tests {
             &request,
             "open",
             &json!({"file": file}),
-            |value| super::prepare_modern_tool_response(&request, &json!(1), value),
+            |value| super::prepare_modern_tool_response(&request, &json!(1), &value),
         );
         assert!(matches!(
-            refused,
+            &refused,
             Err(super::QueryError::Compiler(
                 wizc::compiler_control::CompilerError::BudgetExceeded { .. }
             ))
         ));
         assert!(workspaces.open.is_empty());
+        assert_eq!(workspaces.open.capacity(), capacity);
+        let super::QueryError::Compiler(error) = refused.unwrap_err() else {
+            unreachable!()
+        };
+        assert_eq!(request.try_publish(), Err(error));
 
         let opened = workspaces.call("open", &json!({"file": file})).unwrap();
         let handle = opened["workspace"].clone();
         let request = CompilerRequest::new(limit);
-        assert!(
-            workspaces
-                .call_prepared_with_request(
-                    &request,
-                    super::CLOSE_WORKSPACE,
-                    &json!({"workspace": handle}),
-                    |value| super::prepare_modern_tool_response(&request, &json!(2), value),
-                )
-                .is_err()
-        );
+        let failure = workspaces
+            .call_prepared_with_request(
+                &request,
+                super::CLOSE_WORKSPACE,
+                &json!({"workspace": handle}),
+                |value| super::prepare_modern_tool_response(&request, &json!(2), &value),
+            )
+            .expect_err("a zero-byte answer limit must refuse the close");
+        assert!(matches!(
+            failure,
+            super::QueryError::Compiler(
+                wizc::compiler_control::CompilerError::BudgetExceeded { .. }
+            )
+        ));
         assert_eq!(workspaces.open.len(), 1);
+        let super::QueryError::Compiler(error) = failure else {
+            unreachable!()
+        };
+        assert_eq!(request.try_publish(), Err(error));
 
         let request = CompilerRequest::new(CompilerProfile::default());
         workspaces
@@ -1150,11 +1981,335 @@ mod tests {
                 &request,
                 super::CLOSE_WORKSPACE,
                 &json!({"workspace": handle}),
-                |value| super::prepare_modern_tool_response(&request, &json!(3), value),
+                |value| super::prepare_modern_tool_response(&request, &json!(3), &value),
             )
             .unwrap();
         assert!(workspaces.open.is_empty());
         assert!(!request.cancel_handle().cancel());
+    }
+
+    #[test]
+    fn modern_workspace_open_has_exact_request_boundaries() {
+        use wizc::compiler_control::{
+            CompilerError, CompilerLimits, CompilerProfile, CompilerRequest, CompilerUsage,
+        };
+
+        let file = scratch("modern_open_boundary.wzi", "fn main() {}\n");
+        let root = std::path::Path::new(&file).parent().unwrap();
+        let arguments = json!({ "file": file });
+        let run = |workspaces: &mut super::Workspaces, request: &CompilerRequest| {
+            workspaces.call_prepared_with_handle_source(
+                request,
+                "open",
+                &arguments,
+                |bytes| {
+                    *bytes = [0x5a; 16];
+                    Ok(())
+                },
+                |value| super::prepare_modern_tool_response(request, &json!(7), &value),
+            )
+        };
+
+        let mut baseline = super::Workspaces::confined(root).unwrap();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let response: Value = serde_json::from_str(&run(&mut baseline, &request).unwrap()).unwrap();
+        let usage = request.usage();
+        assert!(usage.work > 0);
+        assert!(usage.storage > 0);
+        assert_eq!(baseline.open.len(), 1);
+        assert_eq!(
+            response["result"]["structuredContent"]["workspace"]
+                .as_str()
+                .map(str::len),
+            Some(35)
+        );
+
+        let profile = |work, storage| {
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap()
+        };
+        let mut exact = super::Workspaces::confined(root).unwrap();
+        let request = CompilerRequest::new(profile(usage.work, usage.storage));
+        run(&mut exact, &request).unwrap();
+        assert_eq!(request.usage(), usage);
+        assert_eq!(exact.open.len(), 1);
+
+        for (work, storage) in [
+            (usage.work - 1, CompilerLimits::V1.storage),
+            (CompilerLimits::V1.work, usage.storage - 1),
+        ] {
+            let mut workspaces = super::Workspaces::confined(root).unwrap();
+            let capacity = workspaces.open.capacity();
+            let request = CompilerRequest::new(profile(work, storage));
+            let failure = run(&mut workspaces, &request).expect_err("open must be refused");
+            assert!(matches!(
+                failure,
+                super::QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+            ));
+            assert!(workspaces.open.is_empty());
+            assert_eq!(workspaces.open.capacity(), capacity);
+            assert_eq!(
+                run(&mut workspaces, &request).expect_err("failure must be sticky"),
+                failure
+            );
+            let super::QueryError::Compiler(error) = failure else {
+                unreachable!()
+            };
+            assert_eq!(request.try_publish(), Err(error));
+        }
+
+        let mut cancelled = super::Workspaces::confined(root).unwrap();
+        let capacity = cancelled.open.capacity();
+        let request = CompilerRequest::new(profile(usage.work, usage.storage));
+        assert!(request.cancel_handle().cancel());
+        assert!(matches!(
+            run(&mut cancelled, &request),
+            Err(super::QueryError::Compiler(CompilerError::Cancelled))
+        ));
+        assert!(cancelled.open.is_empty());
+        assert_eq!(cancelled.open.capacity(), capacity);
+        assert_eq!(request.usage(), CompilerUsage::default());
+        assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
+
+        let mut cancelled = super::Workspaces::confined(root).unwrap();
+        let capacity = cancelled.open.capacity();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let failure = cancelled
+            .call_prepared_with_handle_source(
+                &request,
+                "open",
+                &arguments,
+                |bytes| {
+                    *bytes = [0x5a; 16];
+                    Ok(())
+                },
+                |value| {
+                    assert!(request.cancel_handle().cancel());
+                    super::prepare_modern_tool_response(&request, &json!(7), &value)
+                },
+            )
+            .expect_err("publication-time cancellation must refuse the open");
+        assert!(matches!(
+            failure,
+            super::QueryError::Compiler(CompilerError::Cancelled)
+        ));
+        assert!(cancelled.open.is_empty());
+        assert_eq!(cancelled.open.capacity(), capacity);
+        assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    #[test]
+    fn modern_workspace_open_moves_existing_workspaces_at_an_exact_boundary() {
+        use wizc::compiler_control::{
+            CompilerError, CompilerLimits, CompilerProfile, CompilerRequest,
+        };
+
+        let file = scratch("modern_nonempty_open_boundary.wzi", "fn main() {}\n");
+        let root = std::path::Path::new(&file).parent().unwrap();
+        let arguments = json!({ "file": file });
+        let seeded = || {
+            let mut workspaces = super::Workspaces::confined(root).unwrap();
+            let request = CompilerRequest::new(CompilerProfile::default());
+            workspaces
+                .call_prepared_with_handle_source(
+                    &request,
+                    "open",
+                    &arguments,
+                    |bytes| {
+                        *bytes = [0x11; 16];
+                        Ok(())
+                    },
+                    |value| super::prepare_modern_tool_response(&request, &json!(6), &value),
+                )
+                .unwrap();
+            assert_eq!(workspaces.open.len(), 1);
+            workspaces
+        };
+        let run = |workspaces: &mut super::Workspaces, request: &CompilerRequest| {
+            workspaces.call_prepared_with_handle_source(
+                request,
+                "open",
+                &arguments,
+                |bytes| {
+                    *bytes = [0x5a; 16];
+                    Ok(())
+                },
+                |value| super::prepare_modern_tool_response(request, &json!(7), &value),
+            )
+        };
+
+        let mut empty = super::Workspaces::confined(root).unwrap();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        run(&mut empty, &request).unwrap();
+        let empty_usage = request.usage();
+
+        let mut baseline = seeded();
+        let existing_handle = baseline.open[0].handle.clone();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        run(&mut baseline, &request).unwrap();
+        let usage = request.usage();
+        assert_eq!(usage.work, empty_usage.work + 38);
+        assert_eq!(baseline.open.len(), 2);
+        assert_eq!(baseline.open[0].handle, existing_handle);
+
+        let profile = |work, storage| {
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap()
+        };
+        let mut exact = seeded();
+        let existing_handle = exact.open[0].handle.clone();
+        let request = CompilerRequest::new(profile(usage.work, usage.storage));
+        run(&mut exact, &request).unwrap();
+        assert_eq!(request.usage(), usage);
+        assert_eq!(exact.open.len(), 2);
+        assert_eq!(exact.open[0].handle, existing_handle);
+
+        for (work, storage) in [
+            (usage.work - 1, CompilerLimits::V1.storage),
+            (CompilerLimits::V1.work, usage.storage - 1),
+        ] {
+            let mut workspaces = seeded();
+            let existing_handle = workspaces.open[0].handle.clone();
+            let capacity = workspaces.open.capacity();
+            let request = CompilerRequest::new(profile(work, storage));
+            let failure = run(&mut workspaces, &request).expect_err("open must be refused");
+            assert!(matches!(
+                failure,
+                super::QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+            ));
+            assert_eq!(workspaces.open.len(), 1);
+            assert_eq!(workspaces.open[0].handle, existing_handle);
+            assert_eq!(workspaces.open.capacity(), capacity);
+            assert_eq!(
+                run(&mut workspaces, &request).expect_err("failure must be sticky"),
+                failure
+            );
+            let super::QueryError::Compiler(error) = failure else {
+                unreachable!()
+            };
+            assert_eq!(request.try_publish(), Err(error));
+        }
+
+        let mut cancelled = seeded();
+        let existing_handle = cancelled.open[0].handle.clone();
+        let capacity = cancelled.open.capacity();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let failure = cancelled
+            .call_prepared_with_handle_source(
+                &request,
+                "open",
+                &arguments,
+                |bytes| {
+                    *bytes = [0x5a; 16];
+                    Ok(())
+                },
+                |value| {
+                    assert!(request.cancel_handle().cancel());
+                    super::prepare_modern_tool_response(&request, &json!(7), &value)
+                },
+            )
+            .expect_err("publication-time cancellation must refuse the open");
+        assert!(matches!(
+            failure,
+            super::QueryError::Compiler(CompilerError::Cancelled)
+        ));
+        assert_eq!(cancelled.open.len(), 1);
+        assert_eq!(cancelled.open[0].handle, existing_handle);
+        assert_eq!(cancelled.open.capacity(), capacity);
+        assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
+    }
+
+    #[test]
+    fn modern_workspace_close_has_exact_request_boundaries() {
+        use wizc::compiler_control::{
+            CompilerError, CompilerLimits, CompilerProfile, CompilerRequest, CompilerUsage,
+        };
+
+        let file = scratch("modern_close_boundary.wzi", "fn main() {}\n");
+        let root = std::path::Path::new(&file).parent().unwrap();
+        let opened = || {
+            let mut workspaces = super::Workspaces::confined(root).unwrap();
+            let answer = workspaces.call("open", &json!({ "file": file })).unwrap();
+            let handle = answer["workspace"].as_str().unwrap().to_string();
+            (workspaces, handle)
+        };
+        let run = |workspaces: &mut super::Workspaces, handle: &str, request: &CompilerRequest| {
+            workspaces.call_prepared_with_request(
+                request,
+                super::CLOSE_WORKSPACE,
+                &json!({ "workspace": handle }),
+                |value| super::prepare_modern_tool_response(request, &json!(7), &value),
+            )
+        };
+
+        let (mut baseline, handle) = opened();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        run(&mut baseline, &handle, &request).unwrap();
+        let usage = request.usage();
+        assert!(usage.work > 0);
+        assert!(usage.storage > 0);
+        assert!(baseline.open.is_empty());
+
+        let profile = |work, storage| {
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap()
+        };
+        let (mut exact, handle) = opened();
+        let request = CompilerRequest::new(profile(usage.work, usage.storage));
+        run(&mut exact, &handle, &request).unwrap();
+        assert_eq!(request.usage(), usage);
+        assert!(exact.open.is_empty());
+
+        for (work, storage) in [
+            (usage.work - 1, CompilerLimits::V1.storage),
+            (CompilerLimits::V1.work, usage.storage - 1),
+        ] {
+            let (mut workspaces, handle) = opened();
+            let request = CompilerRequest::new(profile(work, storage));
+            let failure =
+                run(&mut workspaces, &handle, &request).expect_err("close must be refused");
+            assert!(matches!(
+                failure,
+                super::QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+            ));
+            assert_eq!(workspaces.open.len(), 1);
+            assert_eq!(workspaces.open[0].handle, handle);
+            assert_eq!(
+                run(&mut workspaces, &handle, &request).expect_err("failure must be sticky"),
+                failure
+            );
+            let super::QueryError::Compiler(error) = failure else {
+                unreachable!()
+            };
+            assert_eq!(request.try_publish(), Err(error));
+        }
+
+        let (mut cancelled, handle) = opened();
+        let request = CompilerRequest::new(profile(usage.work, usage.storage));
+        assert!(request.cancel_handle().cancel());
+        assert!(matches!(
+            run(&mut cancelled, &handle, &request),
+            Err(super::QueryError::Compiler(CompilerError::Cancelled))
+        ));
+        assert_eq!(cancelled.open.len(), 1);
+        assert_eq!(cancelled.open[0].handle, handle);
+        assert_eq!(request.usage(), CompilerUsage::default());
+        assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
     }
 
     fn talk(messages: &[Value]) -> Vec<Value> {
@@ -1433,7 +2588,7 @@ mod tests {
     fn modern_workspaces_are_explicit_isolated_and_releasable() {
         let first = scratch("modern_first.wzi", PROGRAM);
         let second = scratch("modern_second.wzi", "fn main() {\n    missing\n}\n");
-        let mut workspaces = super::Workspaces::confined(&std::env::temp_dir());
+        let mut workspaces = super::Workspaces::confined(&std::env::temp_dir()).unwrap();
         let first_open = workspaces
             .call("open", &json!({ "file": first }))
             .expect("first opens");
@@ -1490,7 +2645,7 @@ mod tests {
 
     #[test]
     fn the_modern_workspace_registry_has_a_hard_capacity() {
-        let mut workspaces = super::Workspaces::confined(&std::env::temp_dir());
+        let mut workspaces = super::Workspaces::confined(&std::env::temp_dir()).unwrap();
         for index in 0..super::MAX_WORKSPACES {
             workspaces.open.push(super::Workspace {
                 handle: format!("occupied-{index}"),
@@ -1734,7 +2889,7 @@ mod tests {
         input.push('\n');
         let mut out = Vec::new();
         super::run_with_limit(
-            super::Workspaces::confined(&std::env::temp_dir()),
+            super::Workspaces::confined(&std::env::temp_dir()).unwrap(),
             &mut Cursor::new(input.into_bytes()),
             &mut out,
             128,

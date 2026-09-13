@@ -2,7 +2,7 @@ mod facets;
 mod ordered;
 
 use crate::check::effects::{EffectId, EffectSet};
-use crate::check::types::materialize::{Controlled, Materializer, Ordinary, ordinary};
+use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
@@ -96,32 +96,30 @@ impl FnEffects {
         u64::try_from(work).map_err(|_| budget.overflow_error())
     }
 
-    pub(super) fn new_for<M: Materializer>(meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+        let ground = EffectSet::new_for(meter)?;
+        let origins = OrderedSet::new_for(meter)?;
+        let params = OrderedSet::new_for(meter)?;
+        let cleanup_params = OrderedSet::new_for(meter)?;
+        let facets = FacetSet::new_for(meter)?;
         meter.work(1)?;
         meter.nodes(1)?;
-        let summary = Self {
-            ground: EffectSet::new_for(meter)?,
-            origins: OrderedSet::new_for(meter)?,
-            params: OrderedSet::new_for(meter)?,
-            cleanup_params: OrderedSet::new_for(meter)?,
-            facets: FacetSet::new_for(meter)?,
+        meter.prepay_retirement(1)?;
+        Ok(Self {
+            ground,
+            origins,
+            params,
+            cleanup_params,
+            facets,
             unknown: false,
-        };
-        meter.poll()?;
-        Ok(summary)
+        })
     }
 
-    pub(super) fn copy_for<M: Materializer>(&self, meter: &M) -> Result<Self, M::Error> {
+    pub(super) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
         self.copy_with_origins(meter, false)
     }
 
-    fn copy_with_origins<M: Materializer>(
-        &self,
-        meter: &M,
-        captured: bool,
-    ) -> Result<Self, M::Error> {
-        meter.work(1)?;
-        meter.nodes(1)?;
+    fn copy_with_origins<M: Producer>(&self, meter: &M, captured: bool) -> Result<Self, M::Error> {
         let ground = self.ground.copy_for(meter)?;
         let origins = if captured {
             let mut origins = OrderedSet::new_for(meter)?;
@@ -140,20 +138,24 @@ impl FnEffects {
         } else {
             self.origins.copy_for(meter)?
         };
-        let summary = Self {
+        let params = self.params.copy_for(meter)?;
+        let cleanup_params = self.cleanup_params.copy_for(meter)?;
+        let facets = self.facets.copy_for(meter)?;
+        meter.work(1)?;
+        meter.nodes(1)?;
+        meter.prepay_retirement(1)?;
+        Ok(Self {
             ground,
             origins,
-            params: self.params.copy_for(meter)?,
-            cleanup_params: self.cleanup_params.copy_for(meter)?,
-            facets: self.facets.copy_for(meter)?,
+            params,
+            cleanup_params,
+            facets,
             unknown: self.unknown,
-        };
-        meter.poll()?;
-        Ok(summary)
+        })
     }
 
     // A stopped Check discards this unpublished monotone state.
-    pub(super) fn absorb_for<M: Materializer>(
+    pub(super) fn absorb_for<M: Producer>(
         &mut self,
         meter: &M,
         other: &Self,

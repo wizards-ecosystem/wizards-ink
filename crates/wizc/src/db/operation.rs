@@ -2,10 +2,16 @@ mod admission;
 mod source;
 
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasher, Hash};
+use std::ops::{Deref, DerefMut};
 use std::panic::{AssertUnwindSafe, resume_unwind};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
-use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile, CompilerUsage};
+use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::{
+    CompilerAnswer, CompilerControl, CompilerError, CompilerProfile, CompilerUsage,
+};
 
 use super::Db;
 use super::accounting::{AnalysisRole, Ledger};
@@ -13,19 +19,135 @@ use super::accounting::{AnalysisRole, Ledger};
 #[derive(Clone)]
 pub struct Request {
     control: CompilerControl,
-    ledger: Arc<Mutex<Ledger>>,
-    sources: Arc<Mutex<source::SourceRegistry>>,
-    admissions: Arc<Mutex<admission::Admissions>>,
+    ledger: Arc<Mutex<RequestState<Ledger>>>,
+    sources: Arc<Mutex<RequestState<source::SourceRegistry>>>,
+    modules: Arc<Mutex<RequestState<admission::module::ModuleRegistry>>>,
+    targets: Arc<Mutex<RequestState<admission::target::TargetRegistry>>>,
+}
+
+enum RequestState<T> {
+    Ready(T),
+    Leased,
+    Poisoned,
+}
+
+pub(super) struct RequestLease<T> {
+    control: CompilerControl,
+    state: Arc<Mutex<RequestState<T>>>,
+    value: Option<T>,
+}
+
+impl<T> RequestLease<T> {
+    fn take(
+        control: &CompilerControl,
+        state: &Arc<Mutex<RequestState<T>>>,
+    ) -> Result<Self, CompilerError> {
+        let value = match state.lock() {
+            Ok(mut stored) => {
+                let current = std::mem::replace(&mut *stored, RequestState::Leased);
+                let value = match current {
+                    RequestState::Ready(value) => Some(value),
+                    RequestState::Leased => None,
+                    RequestState::Poisoned => {
+                        *stored = RequestState::Poisoned;
+                        None
+                    }
+                };
+                drop(stored);
+                value
+            }
+            Err(poisoned) => {
+                let mut stored = poisoned.into_inner();
+                let retired = std::mem::replace(&mut *stored, RequestState::Poisoned);
+                drop(stored);
+                control.stop(CompilerError::Invalidated);
+                drop(retired);
+                return Err(control.stop_reason().unwrap_or(CompilerError::Invalidated));
+            }
+        };
+        let Some(value) = value else {
+            control.stop(CompilerError::Invalidated);
+            return Err(control.stop_reason().unwrap_or(CompilerError::Invalidated));
+        };
+        Ok(Self {
+            control: control.clone(),
+            state: state.clone(),
+            value: Some(value),
+        })
+    }
+}
+
+impl<T> Deref for RequestLease<T> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        self.value.as_ref().expect("request lease owns its value")
+    }
+}
+
+impl<T> DerefMut for RequestLease<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.value.as_mut().expect("request lease owns its value")
+    }
+}
+
+impl<T> Drop for RequestLease<T> {
+    fn drop(&mut self) {
+        let Some(value) = self.value.take() else {
+            return;
+        };
+        let panicking = std::thread::panicking();
+        let mut value = Some(value);
+        let mut returned = false;
+        let retired = match self.state.lock() {
+            Ok(mut stored) => {
+                if !panicking && matches!(*stored, RequestState::Leased) {
+                    if let Some(value) = value.take() {
+                        *stored = RequestState::Ready(value);
+                        returned = true;
+                        RequestState::Leased
+                    } else {
+                        std::mem::replace(&mut *stored, RequestState::Poisoned)
+                    }
+                } else {
+                    std::mem::replace(&mut *stored, RequestState::Poisoned)
+                }
+            }
+            Err(poisoned) => {
+                let mut stored = poisoned.into_inner();
+                std::mem::replace(&mut *stored, RequestState::Poisoned)
+            }
+        };
+        if !returned {
+            let stop = || self.control.stop(CompilerError::Invalidated);
+            if panicking {
+                let _ = std::panic::catch_unwind(AssertUnwindSafe(stop));
+            } else {
+                stop();
+            }
+        }
+        drop(retired);
+        drop(value);
+    }
 }
 
 impl Request {
     pub fn new(profile: CompilerProfile) -> Self {
         let control = CompilerControl::new(profile);
         Self {
-            ledger: Arc::new(Mutex::new(Ledger::new(control.clone()))),
+            ledger: Arc::new(Mutex::new(RequestState::Ready(Ledger::new(
+                control.clone(),
+            )))),
             control,
-            sources: Arc::new(Mutex::new(source::SourceRegistry::default())),
-            admissions: Arc::new(Mutex::new(admission::Admissions::default())),
+            sources: Arc::new(Mutex::new(RequestState::Ready(
+                source::SourceRegistry::default(),
+            ))),
+            modules: Arc::new(Mutex::new(RequestState::Ready(
+                admission::module::ModuleRegistry::default(),
+            ))),
+            targets: Arc::new(Mutex::new(RequestState::Ready(
+                admission::target::TargetRegistry::default(),
+            ))),
         }
     }
 
@@ -33,8 +155,9 @@ impl Request {
         &self.control
     }
 
-    pub(super) fn ledger(&self) -> MutexGuard<'_, Ledger> {
-        self.ledger.lock().expect("compiler ledger poisoned")
+    pub(super) fn ledger(&self) -> Result<RequestLease<Ledger>, CompilerError> {
+        self.control.poll()?;
+        RequestLease::take(&self.control, &self.ledger)
     }
 
     pub fn cancel_handle(&self) -> crate::compiler_control::CancellationHandle {
@@ -45,8 +168,34 @@ impl Request {
         self.control.charge(CompilerUsage::default())
     }
 
+    #[doc(hidden)]
+    pub fn work(&self, amount: u64) -> Result<(), CompilerError> {
+        self.control.work(amount)
+    }
+
+    #[doc(hidden)]
+    pub fn lookup(&self, key_bytes: u64) -> Result<(), CompilerError> {
+        self.control.lookup(key_bytes)
+    }
+
+    #[doc(hidden)]
+    pub fn nodes(&self, amount: u64) -> Result<(), CompilerError> {
+        self.control.nodes(amount)
+    }
+
+    #[doc(hidden)]
+    pub fn sort(&self, items: u64, key_bytes: u64) -> Result<(), CompilerError> {
+        self.control.sort(items, key_bytes)
+    }
+
     pub fn try_publish(&self) -> Result<(), CompilerError> {
         self.control.try_publish()
+    }
+
+    /// Logical resource accounting for deterministic stress and fuzz checks.
+    #[doc(hidden)]
+    pub fn usage(&self) -> CompilerUsage {
+        self.control.usage()
     }
 
     pub fn reserve_vec<T>(
@@ -58,12 +207,105 @@ impl Request {
         self.control.reserve_vec(values, logical_capacity, required)
     }
 
+    #[doc(hidden)]
+    pub fn reserve_map<K: Eq + Hash, V>(
+        &self,
+        values: &mut HashMap<K, V>,
+        logical_capacity: &mut u64,
+        required: usize,
+    ) -> Result<(), CompilerError> {
+        crate::compiler_control::materialize::reserve_map(
+            &self.control,
+            values,
+            logical_capacity,
+            required,
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn reserve_set<T: Eq + Hash, S: BuildHasher>(
+        &self,
+        values: &mut HashSet<T, S>,
+        logical_capacity: &mut u64,
+        required: usize,
+    ) -> Result<(), CompilerError> {
+        crate::compiler_control::materialize::reserve_set(
+            &self.control,
+            values,
+            logical_capacity,
+            required,
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn push_vec<T>(
+        &self,
+        values: &mut Vec<T>,
+        logical_capacity: &mut u64,
+        value: T,
+    ) -> Result<(), CompilerError> {
+        self.control.charge_work(1)?;
+        let required = values
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.control.stop_error(CompilerError::AllocationFailed))?;
+        self.control
+            .reserve_vec(values, logical_capacity, required)?;
+        values.push(value);
+        self.poll()
+    }
+
     pub fn copy_text(&self, text: &str) -> Result<String, CompilerError> {
         self.control.copy_text(text)
     }
 
+    #[doc(hidden)]
+    pub fn copy_temporary_text(&self, text: &str) -> Result<String, CompilerError> {
+        crate::compiler_control::materialize::copy_owned_text(&self.control, text)
+    }
+
+    #[doc(hidden)]
+    pub fn text_eq(&self, left: &str, right: &str) -> Result<bool, CompilerError> {
+        crate::compiler_control::materialize::text_eq(&self.control, left, right)
+    }
+
+    pub(crate) fn copy_shared_text(&self, text: &str) -> Result<Arc<str>, CompilerError> {
+        source::record(&self.control, 0)?;
+        source::retain_text(&self.control, text)
+    }
+
+    pub fn format_text(&self, arguments: std::fmt::Arguments<'_>) -> Result<String, CompilerError> {
+        self.control.format_text(arguments)
+    }
+
+    #[doc(hidden)]
+    pub fn format_temporary_text(
+        &self,
+        arguments: std::fmt::Arguments<'_>,
+    ) -> Result<String, CompilerError> {
+        crate::compiler_control::materialize::format_owned_text(&self.control, arguments)
+    }
+
+    #[doc(hidden)]
+    pub fn run_external_callback<R>(&self, callback: impl FnOnce() -> R) -> R {
+        crate::compiler_control::materialize::run_external_callback(&self.control, callback)
+    }
+
     pub fn prepare_json(&self, value: &serde_json::Value) -> Result<String, CompilerError> {
-        crate::compiler_control::answer::prepare(&self.control, value)
+        crate::compiler_control::prepare_answer_json(&self.control, value)
+    }
+
+    pub fn prepare_text(&self, text: &str) -> Result<String, CompilerError> {
+        crate::compiler_control::prepare_answer_text(&self.control, text)
+    }
+
+    pub fn answer(&self) -> Result<CompilerAnswer<'_>, CompilerError> {
+        CompilerAnswer::new(&self.control)
+    }
+
+    #[doc(hidden)]
+    pub fn fail(&self, error: CompilerError) -> CompilerError {
+        self.stop(error)
     }
 
     pub(crate) fn admit_source(&self, path: &str, text: &str) -> Result<(), CompilerError> {
@@ -162,10 +404,7 @@ pub(super) fn run<T>(
         drop(registration);
         drop(binding);
         match result {
-            Ok(value) => {
-                control.poll()?;
-                Ok(value)
-            }
+            Ok(value) => finish_success(control, value),
             Err(salsa::Cancelled::Local) => match control.stop_reason() {
                 Some(error) => Err(error),
                 None => resume_unwind(Box::new(salsa::Cancelled::Local)),
@@ -177,6 +416,14 @@ pub(super) fn run<T>(
             Err(other) => resume_unwind(Box::new(other)),
         }
     })
+}
+
+pub(super) fn finish_success<T>(
+    budget: &(impl Budget + ?Sized),
+    value: T,
+) -> Result<T, CompilerError> {
+    budget.poll()?;
+    Ok(value)
 }
 
 pub(super) fn context(db: &dyn Db) -> (Request, AnalysisRole) {
@@ -203,9 +450,9 @@ pub(super) fn outcome<T>(db: &dyn Db, result: Result<T, CompilerError>) -> T {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::RootDatabase;
     use crate::compiler_control::{CompilerLimits, CompilerProfile};
-    use crate::db::accounting::AnalysisPurpose;
+    use crate::db::SalsaDatabase;
+    use crate::db::accounting::{AnalysisPurpose, PhaseKey, SourceKey};
     use salsa::Database;
 
     fn charge(db: &dyn Db, usage: CompilerUsage) {
@@ -222,6 +469,380 @@ mod tests {
             root: "main.wzi".into(),
             purpose: AnalysisPurpose::Check,
         }
+    }
+
+    fn phase_key() -> PhaseKey {
+        PhaseKey::Lex(SourceKey {
+            file: "main.wzi".into(),
+            text: "".into(),
+        })
+    }
+
+    #[test]
+    fn ledger_leases_return_state_after_success_refusal_and_cancellation() {
+        let role = role();
+        let key = phase_key();
+        let exact = Request::new(CompilerProfile::default());
+        for _ in 0..2 {
+            assert!(
+                exact
+                    .ledger()
+                    .unwrap()
+                    .lookup(&role, &key)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+
+        let refused = Request::new(
+            CompilerLimits {
+                modules: 0,
+                ..CompilerLimits::default()
+            }
+            .validate()
+            .unwrap(),
+        );
+        let account = refused.ledger().unwrap().begin(&role, &key).unwrap();
+        let error = refused
+            .ledger()
+            .unwrap()
+            .precharge(
+                &account,
+                CompilerUsage {
+                    modules: 1,
+                    ..CompilerUsage::default()
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(refused.control.usage().modules, 0);
+        assert_eq!(refused.ledger().err(), Some(error.clone()));
+        assert_eq!(refused.try_publish(), Err(error));
+
+        let cancelled = Request::new(CompilerProfile::default());
+        let handle = cancelled.cancel_handle();
+        let lease = cancelled.ledger().unwrap();
+        assert!(handle.cancel());
+        let error = lease
+            .lookup(&role, &key)
+            .err()
+            .expect("a cancelled ledger lookup");
+        drop(lease);
+        assert_eq!(error, CompilerError::Cancelled);
+        assert_eq!(cancelled.ledger().err(), Some(error.clone()));
+        assert_eq!(cancelled.try_publish(), Err(error));
+    }
+
+    #[test]
+    fn reentrant_ledger_lease_invalidates_the_request() {
+        let request = Request::new(CompilerProfile::default());
+        let lease = request.ledger().unwrap();
+        assert_eq!(request.ledger().err(), Some(CompilerError::Invalidated));
+        drop(lease);
+        assert_eq!(request.poll(), Err(CompilerError::Invalidated));
+        assert_eq!(request.ledger().err(), Some(CompilerError::Invalidated));
+    }
+
+    #[test]
+    fn concurrent_ledger_lease_invalidates_the_request() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let request = Request::new(CompilerProfile::default());
+        let shared = request.clone();
+        let (entered, ready) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let lease = shared.ledger().unwrap();
+            entered.send(()).unwrap();
+            resume.recv_timeout(Duration::from_secs(10)).unwrap();
+            drop(lease);
+        });
+        ready.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(request.ledger().err(), Some(CompilerError::Invalidated));
+        release.send(()).unwrap();
+        worker.join().unwrap();
+        assert_eq!(request.poll(), Err(CompilerError::Invalidated));
+        assert_eq!(request.ledger().err(), Some(CompilerError::Invalidated));
+    }
+
+    struct LeaseDropProbe {
+        state: Arc<Mutex<Option<std::sync::Weak<ProbeState>>>>,
+        dropped_unlocked: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    type ProbeState = Mutex<RequestState<LeaseDropProbe>>;
+
+    impl Drop for LeaseDropProbe {
+        fn drop(&mut self) {
+            use std::sync::atomic::Ordering;
+
+            let state = self
+                .state
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|state| state.upgrade());
+            if let Some(state) = state {
+                self.dropped_unlocked
+                    .store(state.try_lock().is_ok(), Ordering::SeqCst);
+            }
+        }
+    }
+
+    #[test]
+    fn a_panicking_lease_poisons_state_and_drops_its_value_unlocked() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let control = CompilerControl::new(CompilerProfile::default());
+        let state_link = Arc::new(Mutex::new(None));
+        let dropped_unlocked = Arc::new(AtomicBool::new(false));
+        let state = Arc::new(Mutex::new(RequestState::Ready(LeaseDropProbe {
+            state: state_link.clone(),
+            dropped_unlocked: dropped_unlocked.clone(),
+        })));
+        *state_link.lock().unwrap() = Some(Arc::downgrade(&state));
+
+        let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            let _lease = RequestLease::take(&control, &state).unwrap();
+            panic!("lease panic");
+        }));
+        assert!(result.is_err());
+        assert!(dropped_unlocked.load(Ordering::SeqCst));
+        assert!(matches!(*state.lock().unwrap(), RequestState::Poisoned));
+        assert_eq!(control.poll(), Err(CompilerError::Invalidated));
+        assert_eq!(
+            RequestLease::take(&control, &state).err(),
+            Some(CompilerError::Invalidated)
+        );
+    }
+
+    #[test]
+    fn request_vec_push_has_exact_success_and_sticky_refusal_boundaries() {
+        let exact = Request::new(
+            CompilerLimits {
+                work: 1,
+                storage: 4 * crate::compiler_control::LOGICAL_SLOT_BYTES,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let mut values = Vec::new();
+        let mut capacity = 0;
+        exact.push_vec(&mut values, &mut capacity, 7).unwrap();
+        assert_eq!(values, vec![7]);
+        assert_eq!(capacity, 4);
+        assert_eq!(exact.usage().work, 1);
+        assert_eq!(
+            exact.usage().storage,
+            4 * crate::compiler_control::LOGICAL_SLOT_BYTES
+        );
+        exact.try_publish().unwrap();
+
+        for limits in [
+            CompilerLimits {
+                work: 0,
+                storage: 4 * crate::compiler_control::LOGICAL_SLOT_BYTES,
+                ..CompilerLimits::V1
+            },
+            CompilerLimits {
+                work: 1,
+                storage: 4 * crate::compiler_control::LOGICAL_SLOT_BYTES - 1,
+                ..CompilerLimits::V1
+            },
+        ] {
+            let refused = Request::new(limits.validate().unwrap());
+            let mut values = Vec::new();
+            let mut capacity = 0;
+            let error = refused.push_vec(&mut values, &mut capacity, 7).unwrap_err();
+            assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+            assert!(values.is_empty());
+            assert_eq!(capacity, 0);
+            assert_eq!(refused.poll(), Err(error.clone()));
+            assert_eq!(refused.try_publish(), Err(error));
+            assert!(refused.usage().work <= limits.work);
+            assert!(refused.usage().storage <= limits.storage);
+        }
+    }
+
+    #[test]
+    fn public_materialization_helpers_preserve_exact_request_limits() {
+        let exact = Request::new(
+            CompilerLimits {
+                work: 17,
+                storage: 4,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        exact.lookup(3).unwrap();
+        exact.sort(2, 3).unwrap();
+        assert_eq!(exact.format_text(format_args!("abc")).unwrap(), "abc");
+        assert_eq!(exact.usage().work, 17);
+        assert_eq!(exact.usage().storage, 4);
+        exact.try_publish().unwrap();
+
+        for limits in [
+            CompilerLimits {
+                work: 16,
+                storage: 4,
+                ..CompilerLimits::V1
+            },
+            CompilerLimits {
+                work: 17,
+                storage: 3,
+                ..CompilerLimits::V1
+            },
+        ] {
+            let refused = Request::new(limits.validate().unwrap());
+            let result = (|| {
+                refused.lookup(3)?;
+                refused.sort(2, 3)?;
+                refused.format_text(format_args!("abc"))
+            })();
+            let error = result.unwrap_err();
+            assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+            assert_eq!(refused.poll(), Err(error.clone()));
+            assert_eq!(refused.try_publish(), Err(error));
+            assert!(refused.usage().work <= limits.work);
+            assert!(refused.usage().storage <= limits.storage);
+        }
+    }
+
+    #[test]
+    fn public_format_text_has_exact_success_and_native_failure_boundaries() {
+        struct Writes;
+
+        impl std::fmt::Display for Writes {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("x")
+            }
+        }
+
+        struct RefusesAfterWrite;
+
+        impl std::fmt::Display for RefusesAfterWrite {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("x")?;
+                Err(std::fmt::Error)
+            }
+        }
+
+        struct PanicsAfterWrite;
+
+        impl std::fmt::Display for PanicsAfterWrite {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("x")?;
+                panic!("formatter panicked after writing")
+            }
+        }
+
+        let limits = CompilerLimits {
+            work: 1,
+            storage: 4,
+            ..CompilerLimits::V1
+        };
+        let exact = Request::new(limits.validate().unwrap());
+        assert_eq!(exact.format_text(format_args!("{Writes}")), Ok("x".into()));
+        assert_eq!(
+            exact.usage(),
+            CompilerUsage {
+                work: 1,
+                storage: 4,
+                ..CompilerUsage::default()
+            }
+        );
+        exact.try_publish().unwrap();
+
+        let invalid = Request::new(limits.validate().unwrap());
+        assert_eq!(
+            invalid.format_text(format_args!("{RefusesAfterWrite}")),
+            Err(CompilerError::Invalidated)
+        );
+        assert_eq!(
+            invalid.usage(),
+            CompilerUsage {
+                work: 1,
+                storage: 4,
+                ..CompilerUsage::default()
+            }
+        );
+        assert_eq!(invalid.poll(), Err(CompilerError::Invalidated));
+        assert_eq!(invalid.try_publish(), Err(CompilerError::Invalidated));
+
+        let panicking = Request::new(limits.validate().unwrap());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = panicking.format_text(format_args!("{PanicsAfterWrite}"));
+        }));
+        assert!(result.is_err());
+        assert_eq!(
+            panicking.usage(),
+            CompilerUsage {
+                work: 1,
+                storage: 4,
+                ..CompilerUsage::default()
+            }
+        );
+        assert_eq!(panicking.poll(), Err(CompilerError::Invalidated));
+        assert_eq!(panicking.try_publish(), Err(CompilerError::Invalidated));
+    }
+
+    #[test]
+    fn public_container_and_failure_helpers_share_the_sticky_request_boundary() {
+        let exact = Request::new(
+            CompilerLimits {
+                storage: 2 * 4 * crate::compiler_control::LOGICAL_SLOT_BYTES
+                    + crate::compiler_control::LOGICAL_NODE_BYTES,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let mut map = HashMap::<u8, u8>::new();
+        let mut map_capacity = 0;
+        exact.reserve_map(&mut map, &mut map_capacity, 1).unwrap();
+        let mut set = HashSet::<u8>::new();
+        let mut set_capacity = 0;
+        exact.reserve_set(&mut set, &mut set_capacity, 1).unwrap();
+        exact.nodes(1).unwrap();
+        assert_eq!((map_capacity, set_capacity), (4, 4));
+        assert_eq!(
+            exact.usage().storage,
+            2 * 4 * crate::compiler_control::LOGICAL_SLOT_BYTES
+                + crate::compiler_control::LOGICAL_NODE_BYTES
+        );
+        exact.try_publish().unwrap();
+
+        let refused = Request::new(
+            CompilerLimits {
+                storage: 2 * 4 * crate::compiler_control::LOGICAL_SLOT_BYTES
+                    + crate::compiler_control::LOGICAL_NODE_BYTES
+                    - 1,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let mut map = HashMap::<u8, u8>::new();
+        let mut map_capacity = 0;
+        refused.reserve_map(&mut map, &mut map_capacity, 1).unwrap();
+        let mut set = HashSet::<u8>::new();
+        let mut set_capacity = 0;
+        refused.reserve_set(&mut set, &mut set_capacity, 1).unwrap();
+        let error = refused.nodes(1).unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(refused.poll(), Err(error.clone()));
+        assert_eq!(refused.try_publish(), Err(error));
+
+        let failed = Request::new(CompilerProfile::default());
+        assert_eq!(
+            failed.fail(CompilerError::Invalidated),
+            CompilerError::Invalidated
+        );
+        assert_eq!(failed.poll(), Err(CompilerError::Invalidated));
+        assert_eq!(failed.try_publish(), Err(CompilerError::Invalidated));
     }
 
     #[salsa::input]
@@ -244,7 +865,7 @@ mod tests {
 
     #[test]
     fn a_budget_stop_leaves_the_database_handle_ready_for_a_new_operation() {
-        let db = RootDatabase::default();
+        let db = SalsaDatabase::default();
         let limited = Request::new(
             CompilerLimits {
                 work: 1,
@@ -268,7 +889,7 @@ mod tests {
 
     #[test]
     fn a_retired_handle_cannot_cancel_the_next_operation_on_the_same_database() {
-        let db = RootDatabase::default();
+        let db = SalsaDatabase::default();
         let first = Request::new(CompilerProfile::default());
         let old_handle = first.control().cancel_handle();
         assert_eq!(run(&db, &first, &role(), || poll(&db)), Ok(()));
@@ -290,31 +911,31 @@ mod tests {
     }
 
     #[test]
-    fn a_database_clone_gets_an_independent_operation_binding() {
-        let db = RootDatabase::default();
+    fn an_active_database_binding_rejects_a_second_operation() {
+        let db = SalsaDatabase::default();
         let first = Request::new(CompilerProfile::default());
         let binding = db.operation_context().enter(&first, &role()).unwrap();
-        let cloned = db.clone();
         let next = Request::new(CompilerProfile::default());
-        assert_eq!(run(&cloned, &next, &role(), || poll(&cloned)), Ok(()));
+        let called = std::cell::Cell::new(false);
+        assert_eq!(
+            run(&db, &next, &role(), || called.set(true)),
+            Err(CompilerError::Invalidated)
+        );
+        assert!(!called.get());
         drop(binding);
     }
 
     #[test]
     fn an_external_attachment_cannot_own_the_operation_token_reset() {
-        let db = RootDatabase::default();
-        let cloned = db.clone();
+        let db = SalsaDatabase::default();
         let first = Request::new(CompilerProfile::default());
-        let second = Request::new(CompilerProfile::default());
         let called = std::cell::Cell::new(false);
         db.attach(|_| {
-            for (database, control) in [(&db, &first), (&cloned, &second)] {
-                assert_eq!(
-                    run(database, control, &role(), || called.set(true)),
-                    Err(CompilerError::Invalidated)
-                );
-                assert!(!database.cancellation_token().is_cancelled());
-            }
+            assert_eq!(
+                run(&db, &first, &role(), || called.set(true)),
+                Err(CompilerError::Invalidated)
+            );
+            assert!(!db.cancellation_token().is_cancelled());
         });
         assert!(!called.get());
         let next = Request::new(CompilerProfile::default());
@@ -323,7 +944,7 @@ mod tests {
 
     #[test]
     fn a_published_request_cannot_start_another_analysis() {
-        let db = RootDatabase::default();
+        let db = SalsaDatabase::default();
         let request = Request::new(CompilerProfile::default());
         request.control().try_publish().unwrap();
         let called = std::cell::Cell::new(false);
@@ -347,7 +968,7 @@ mod tests {
         let (entered, ready) = mpsc::channel();
         let (release, resume) = mpsc::channel();
         let worker = std::thread::spawn(move || {
-            let db = RootDatabase::default();
+            let db = SalsaDatabase::default();
             run(&db, &shared, &role(), || {
                 entered.send(()).unwrap();
                 resume.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -355,7 +976,7 @@ mod tests {
             })
         });
         ready.recv_timeout(Duration::from_secs(10)).unwrap();
-        let db = RootDatabase::default();
+        let db = SalsaDatabase::default();
         let called = std::cell::Cell::new(false);
         let second = run(&db, &request, &role(), || called.set(true));
         release.send(()).unwrap();

@@ -1,171 +1,250 @@
 use super::*;
 use crate::check::transaction::{MapStorage, copy::BeforeImage};
-use crate::check::types::display_in;
+use crate::check::types::with_display_in;
 use crate::compiler_control::diagnostics as controlled_diagnostics;
 use crate::compiler_control::materialize::{
-    Budget, copy_text, format_text, reserve_set, reserve_vec, text_eq,
+    Budget, format_text, reserve_set, reserve_vec, text_eq,
 };
-use crate::db::phase::scan::character;
-use std::cmp::Ordering;
 use std::hash::Hash;
 
+#[derive(Clone, Copy)]
+enum UfcsSuggestionSource<'a> {
+    Local(&'a ValueDef),
+    ReceiverHome(&'a ValueDef),
+    PreludeFunction,
+    PreludeValue(&'a ValueDef),
+}
+
+impl retire::FixedRetirement for UfcsSuggestionSource<'_> {
+    const RETIREMENT_WORK: u64 = 2;
+}
+
+impl retire::Retirement for UfcsSuggestionSource<'_> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        let work = <Self as retire::FixedRetirement>::RETIREMENT_WORK;
+        budget.work(work)?;
+        Ok(work)
+    }
+}
+
 impl Checker<'_> {
-    pub(super) fn suggest(&self, name: &str) -> CheckResult<Option<String>> {
-        self.suggest_among(name, |_| Ok(true))
+    pub(super) fn suggest<'a>(&'a self, name: &str) -> CheckResult<Option<&'a str>> {
+        let candidates = self.nameable()?;
+        candidates.with_sorted(self.budget, |candidates| {
+            self.best_suggestion(candidates, name)
+        })
     }
 
-    pub(super) fn suggest_for(&mut self, name: &str, receiver: &Ty) -> CheckResult<Option<String>> {
-        let mut best: Option<(usize, String)> = None;
-        self.budget.poll()?;
-        for candidate in self.world.ufcs_names(self.module_id, receiver) {
-            self.budget.work(1)?;
-            let Some(distance) = near_in(self.budget, &candidate, name)? else {
-                continue;
+    pub(super) fn suggest_for<'a>(
+        &'a self,
+        name: &str,
+        receiver: &Ty,
+    ) -> CheckResult<Option<&'a str>> {
+        let known = self.known(receiver)?;
+        let result = (|| {
+            let home = match receiver {
+                Ty::Struct(id, _) => Some(self.world.struct_info(*id).module),
+                Ty::Enum(id, _) => Some(self.world.enum_info(*id).module),
+                _ => None,
             };
-            let known = self.known(receiver)?;
-            let fits = !self
-                .world
-                .ufcs_candidates_in(
-                    self.module_id,
-                    &candidate,
-                    &known,
-                    &self.param_bounds,
+            let candidates = BorrowedCandidates::collect(self.budget, |candidates| {
+                for (candidate, definition) in &self.world.module(self.module_id).values {
+                    self.budget.work(1)?;
+                    candidates.push_candidate(
+                        self.budget,
+                        candidate,
+                        0,
+                        UfcsSuggestionSource::Local(definition),
+                    )?;
+                }
+                if let Some(home) = home
+                    && home != self.module_id
+                {
+                    for (candidate, definition) in &self.world.module(home).values {
+                        self.budget.work(1)?;
+                        candidates.push_candidate(
+                            self.budget,
+                            candidate,
+                            1,
+                            UfcsSuggestionSource::ReceiverHome(definition),
+                        )?;
+                    }
+                }
+                for candidate in self.world.prelude_fns.keys() {
+                    self.budget.work(1)?;
+                    candidates.push_candidate(
+                        self.budget,
+                        candidate,
+                        2,
+                        UfcsSuggestionSource::PreludeFunction,
+                    )?;
+                }
+                for (candidate, definition) in &self.world.prelude_values {
+                    self.budget.work(1)?;
+                    candidates.push_candidate(
+                        self.budget,
+                        candidate,
+                        3,
+                        UfcsSuggestionSource::PreludeValue(definition),
+                    )?;
+                }
+                Ok(())
+            })?;
+            candidates.with_sorted(self.budget, |candidates| {
+                self.best_ufcs_suggestion(candidates, name, &known)
+            })
+        })();
+        retire::finish(self.budget, known, result)
+    }
+
+    fn nameable(&self) -> CheckResult<BorrowedCandidates<'_, bool>> {
+        BorrowedCandidates::collect(self.budget, |out| {
+            for body in self.bodies.iter() {
+                self.budget.work(1)?;
+                for scope in &body.scopes {
+                    self.budget.work(1)?;
+                    for (name, _) in scope.iter() {
+                        self.budget.work(1)?;
+                        out.push_candidate(self.budget, name, 0, true)?;
+                    }
+                }
+            }
+            for name in self.world.module(self.module_id).values.keys() {
+                self.budget.work(1)?;
+                out.push_candidate(
                     self.budget,
-                )?
-                .is_empty();
-            if !fits {
+                    name,
+                    1,
+                    !crate::check::world::is_anonymous(name),
+                )?;
+            }
+            for name in self.world.module(self.module_id).variants.keys() {
+                self.budget.work(1)?;
+                out.push_candidate(self.budget, name, 2, true)?;
+            }
+            for name in self.world.prelude_values.keys() {
+                self.budget.work(1)?;
+                out.push_candidate(self.budget, name, 3, true)?;
+            }
+            for name in self.world.prelude_fns.keys() {
+                self.budget.work(1)?;
+                out.push_candidate(self.budget, name, 4, true)?;
+            }
+            Ok(())
+        })
+    }
+
+    pub(super) fn variant_named<'a>(&'a self, name: &str) -> CheckResult<Option<&'a str>> {
+        let types = BorrowedCandidates::collect(self.budget, |types| {
+            for (key, definition) in &self.world.module(self.module_id).types {
+                self.budget.work(1)?;
+                types.push_candidate(self.budget, key, 0, definition)?;
+            }
+            Ok(())
+        })?;
+        types.with_sorted(self.budget, |types| {
+            for candidate in types {
+                self.budget.work(1)?;
+                if crate::check::world::is_anonymous(candidate.name) {
+                    continue;
+                }
+                let TypeDef::Enum(id) = candidate.payload else {
+                    continue;
+                };
+                let info = self.world.enum_info(*id);
+                for (variant, _) in &info.variants {
+                    self.budget.work(1)?;
+                    if text_eq(self.budget, variant, name)? {
+                        return Ok(Some(info.name.as_str()));
+                    }
+                }
+            }
+            Ok(None)
+        })
+    }
+
+    fn best_suggestion<'a>(
+        &self,
+        candidates: &[BorrowedCandidate<'a, bool>],
+        name: &str,
+    ) -> CheckResult<Option<&'a str>> {
+        let mut best: Option<(usize, &'a str)> = None;
+        let mut index = 0;
+        while index < candidates.len() {
+            let candidate = candidates[index].name;
+            let mut keep = false;
+            let mut next = index;
+            while next < candidates.len() && text_eq(self.budget, candidate, candidates[next].name)?
+            {
+                self.budget.work(1)?;
+                keep |= candidates[next].payload;
+                next += 1;
+            }
+            self.budget.work(1)?;
+            if !keep {
+                index = next;
                 continue;
             }
-            let replace = match &best {
-                None => true,
-                Some((old, text)) => {
-                    distance < *old
-                        || distance == *old
-                            && compare_text(self.budget, &candidate, text)? == Ordering::Less
-                }
+            let Some(distance) = near_in(self.budget, candidate, name)? else {
+                index = next;
+                continue;
             };
-            if replace {
+            if best.is_none_or(|(old, _)| distance < old) {
                 best = Some((distance, candidate));
             }
+            index = next;
         }
         Ok(best.map(|(_, name)| name))
     }
 
-    pub(super) fn nameable(&self) -> CheckResult<Vec<String>> {
-        fn add(
-            budget: &dyn Budget,
-            values: &mut Vec<String>,
-            capacity: &mut u64,
-            name: &str,
-        ) -> CheckResult<()> {
-            budget.nodes(1)?;
-            let name = copy_text(budget, name)?;
-            push(budget, values, capacity, name)
-        }
-        let mut out = Vec::new();
-        let mut capacity = 0;
-        for body in self.bodies.iter() {
-            self.budget.work(1)?;
-            for scope in &body.scopes {
-                self.budget.work(1)?;
-                for (name, _) in scope.iter() {
-                    add(self.budget, &mut out, &mut capacity, name)?;
-                }
-            }
-        }
-        for name in self.world.module(self.module_id).values.keys() {
-            self.budget.work(1)?;
-            if !crate::check::world::is_anonymous(name) {
-                add(self.budget, &mut out, &mut capacity, name)?;
-            }
-        }
-        for name in self.world.module(self.module_id).variants.keys() {
-            add(self.budget, &mut out, &mut capacity, name)?;
-        }
-        for name in self.world.prelude_values.keys() {
-            add(self.budget, &mut out, &mut capacity, name)?;
-        }
-        for name in self.world.prelude_fns.keys() {
-            add(self.budget, &mut out, &mut capacity, name)?;
-        }
-        let mut bytes = 0u64;
-        for name in &out {
-            self.budget.work(1)?;
-            bytes = bytes
-                .checked_add(name.len() as u64)
-                .ok_or_else(|| self.budget.overflow_error())?;
-        }
-        self.budget.sort(out.len() as u64, bytes)?;
-        out.sort_unstable();
-        let mut written = 0;
-        for read in 0..out.len() {
-            self.budget.work(1)?;
-            if written == 0 || !text_eq(self.budget, &out[written - 1], &out[read])? {
-                out.swap(written, read);
-                written += 1;
-            }
-        }
-        out.truncate(written);
-        Ok(out)
-    }
-
-    pub(super) fn variant_named(&self, name: &str) -> CheckResult<Option<String>> {
-        let mut types = Vec::new();
-        let mut capacity = 0;
-        let mut bytes = 0u64;
-        for (key, def) in &self.world.module(self.module_id).types {
-            self.budget.work(1)?;
-            if !crate::check::world::is_anonymous(key) {
-                bytes = bytes
-                    .checked_add(key.len() as u64)
-                    .ok_or_else(|| self.budget.overflow_error())?;
-                push(self.budget, &mut types, &mut capacity, (key, def))?;
-            }
-        }
-        self.budget.sort(types.len() as u64, bytes)?;
-        types.sort_by_key(|(key, _)| *key);
-        for (_, def) in types {
-            self.budget.work(1)?;
-            let TypeDef::Enum(id) = def else { continue };
-            let info = self.world.enum_info(*id);
-            for (variant, _) in &info.variants {
-                self.budget.work(1)?;
-                if text_eq(self.budget, variant, name)? {
-                    return Ok(Some(format_text(
-                        self.budget,
-                        format_args!("{}.{name}", info.name),
-                    )?));
-                }
-            }
-        }
-        Ok(None)
-    }
-
-    pub(super) fn suggest_among(
+    fn best_ufcs_suggestion<'a>(
         &self,
+        candidates: &[BorrowedCandidate<'a, UfcsSuggestionSource<'a>>],
         name: &str,
-        keep: impl Fn(&str) -> CheckResult<bool>,
-    ) -> CheckResult<Option<String>> {
-        let mut best: Option<(usize, String)> = None;
-        for candidate in self.nameable()? {
+        receiver: &Ty,
+    ) -> CheckResult<Option<&'a str>> {
+        let mut best: Option<(usize, &'a str)> = None;
+        let mut index = 0;
+        while index < candidates.len() {
+            let candidate = candidates[index].name;
+            let mut eligible = false;
+            let mut next = index;
+            while next < candidates.len() && text_eq(self.budget, candidate, candidates[next].name)?
+            {
+                self.budget.work(1)?;
+                eligible |= match candidates[next].payload {
+                    UfcsSuggestionSource::Local(definition) => !definition.fns().is_empty(),
+                    UfcsSuggestionSource::ReceiverHome(definition) => {
+                        let mut visible = false;
+                        for function in definition.fns() {
+                            self.budget.work(1)?;
+                            visible |= self.world.fn_info(*function).is_pub;
+                        }
+                        visible
+                    }
+                    UfcsSuggestionSource::PreludeFunction => true,
+                    UfcsSuggestionSource::PreludeValue(definition) => {
+                        matches!(definition, ValueDef::Builtins(set) if !set.is_empty())
+                    }
+                };
+                next += 1;
+            }
             self.budget.work(1)?;
-            if !keep(&candidate)? {
-                continue;
-            }
-            let Some(distance) = near_in(self.budget, &candidate, name)? else {
-                continue;
-            };
-            let replace = match &best {
-                None => true,
-                Some((old, text)) => {
-                    distance < *old
-                        || distance == *old
-                            && compare_text(self.budget, &candidate, text)? == Ordering::Less
+            if eligible && let Some(distance) = near_in(self.budget, candidate, name)? {
+                let found = self.world.ufcs_candidates_in(
+                    self.module_id,
+                    candidate,
+                    receiver,
+                    &self.param_bounds,
+                    self.budget,
+                )?;
+                let fits = !found.is_empty();
+                found.retire_in(self.budget)?;
+                if fits && best.is_none_or(|(old, _)| distance < old) {
+                    best = Some((distance, candidate));
                 }
-            };
-            if replace {
-                best = Some((distance, candidate));
             }
+            index = next;
         }
         Ok(best.map(|(_, name)| name))
     }
@@ -180,9 +259,7 @@ impl Checker<'_> {
         why: impl AsRef<str>,
     ) -> CheckResult<()> {
         let ty = self.copy_ty(ty)?;
-        let why = copy_text(self.budget, why.as_ref())?;
-        self.budget.nodes(1)?;
-        self.push_obligation(ty, span, Requirement::Bound { wanted, why })
+        self.push_bound_obligation(ty, span, wanted, why.as_ref())
     }
 
     pub(super) fn instantiate(&mut self, bounds: &[TraitSet], what: &str) -> CheckResult<Vec<Ty>> {
@@ -275,18 +352,16 @@ impl Checker<'_> {
     }
 
     pub(super) fn lower_type(&mut self, ty: ast::TypeId) -> CheckResult<Ty> {
-        let mut diags = Vec::new();
         let generics = self.generic_names.copy_in(self.budget)?;
-        self.budget.poll()?;
-        let lowered = self.world.lower_type(
+        let (lowered, diagnostics) = self.world.lower_type(
+            self.budget,
             self.module_id,
             self.ast,
             &generics,
             &self.param_bounds,
             ty,
-            &mut diags,
-        );
-        self.extend_diagnostics(diags)?;
+        )?;
+        self.extend_diagnostics(diagnostics)?;
         Ok(lowered)
     }
 
@@ -337,52 +412,61 @@ impl Checker<'_> {
             let span = self.ast.expr(expr).span;
             let shown = self.known(&ty)?;
             let resolved = self.resolve(&ty)?;
-            let message = if matches!(shown, Ty::Var(_) | Ty::Error) {
-                copy_text(
+            let diagnostic = if matches!(shown, Ty::Var(_) | Ty::Error) {
+                retire::diagnostic(
                     self.budget,
-                    "nothing here says what `???` should be: annotate it, or fill in enough around it that the compiler can tell",
-                )?
-            } else {
-                format_text(
-                    self.budget,
+                    crate::diagnostics::Severity::Warning,
+                    "hole",
+                    span,
                     format_args!(
-                        "`???` here is {}",
-                        display_in(&shown, self.world, self.budget)?
+                        "nothing here says what `???` should be: annotate it, or fill in enough \
+                         around it that the compiler can tell"
                     ),
                 )?
-            };
-            let mut diagnostic = controlled_diagnostics::new(
-                self.budget,
-                crate::diagnostics::Severity::Warning,
-                "hole",
-                span,
-                format_args!("{message}"),
-            )?;
-            self.budget.work(1)?;
-            self.budget.nodes(1)?;
-            let fixit = crate::diagnostics::FixIt {
-                message: copy_text(
-                    self.budget,
-                    "`wzi serve` and `wzi mcp` answer `fits` with what would go here",
-                )?,
-                edits: Vec::new(),
-                applicability: crate::diagnostics::Applicability::MaybeIncorrect,
-            };
-            reserve_vec(self.budget, &mut diagnostic.fixits, &mut 0, 1)?;
-            diagnostic.fixits.push(fixit);
-            self.push_diagnostic(diagnostic)?;
-            resources::capacity(&self.table_storage.holes, |capacity| {
-                self.tables.push_in(
-                    |tables| &mut tables.holes,
-                    crate::check::Hole {
-                        expr,
+            } else {
+                with_display_in(&shown, self.world, self.budget, |shown| {
+                    retire::diagnostic(
+                        self.budget,
+                        crate::diagnostics::Severity::Warning,
+                        "hole",
                         span,
-                        ty: resolved,
-                    },
+                        format_args!("`???` here is {shown}"),
+                    )
+                })?
+            };
+            let diagnostic = diagnostic.try_continue(self.budget, |diagnostic| {
+                let edits = controlled_diagnostics::new_edits(self.budget)?;
+                let mut fixit_capacity = 0;
+                controlled_diagnostics::push_fixit(
                     self.budget,
+                    diagnostic,
+                    &mut fixit_capacity,
+                    format_args!("`wzi serve` and `wzi mcp` answer `fits` with what would go here"),
+                    edits,
+                    crate::diagnostics::Applicability::MaybeIncorrect,
+                )
+            })?;
+            self.push_diagnostic(diagnostic)?;
+            let budget = self.budget;
+            resources::capacity(&self.table_storage.holes, |capacity| {
+                let prepared = match self.tables.prepare_push_in(
+                    |tables| &mut tables.holes,
+                    budget,
                     &mut self.resources.tables,
                     capacity,
-                )
+                ) {
+                    Ok(prepared) => prepared,
+                    Err(error) => return retire::finish(budget, resolved, Err(error)),
+                };
+                let producer = match prepared.producer() {
+                    Ok(producer) => producer,
+                    Err(error) => return retire::finish(budget, resolved, Err(error)),
+                };
+                producer.publish(|| crate::check::Hole {
+                    expr,
+                    span,
+                    ty: resolved,
+                })
             })?;
             self.mark(&ty)?;
             retire_ty(self.budget, &shown)?;
@@ -571,43 +655,6 @@ fn push<T>(
     Ok(())
 }
 
-fn compare_text(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<Ordering> {
-    budget.work(1)?;
-    for index in 0..left.len().min(right.len()) {
-        budget.work(2)?;
-        let order = left.as_bytes()[index].cmp(&right.as_bytes()[index]);
-        if order != Ordering::Equal {
-            return Ok(order);
-        }
-    }
-    Ok(left.len().cmp(&right.len()))
-}
-
-pub(super) fn near_in(
-    budget: &dyn Budget,
-    candidate: &str,
-    written: &str,
-) -> CheckResult<Option<usize>> {
-    if text_eq(budget, candidate, written)? || written.len() <= 2 {
-        return Ok(None);
-    }
-    budget.poll()?;
-    let folded_candidate = candidate.to_lowercase();
-    let folded_written = written.to_lowercase();
-    budget.poll()?;
-    let folded = edit_distance_in(budget, &folded_candidate, &folded_written)?
-        .checked_mul(2)
-        .ok_or_else(|| budget.overflow_error())?;
-    let exact = edit_distance_in(budget, candidate, written)?
-        .checked_mul(2)
-        .ok_or_else(|| budget.overflow_error())?;
-    let distance = folded
-        .min(exact)
-        .checked_add(usize::from(folded < exact))
-        .ok_or_else(|| budget.overflow_error())?;
-    Ok((distance <= 4).then_some(distance))
-}
-
 pub(super) fn absent_value_in(
     budget: &dyn Budget,
     name: &str,
@@ -689,58 +736,6 @@ pub(super) fn const_allowed(kind: &ExprKind) -> bool {
             | ExprKind::Field { .. }
             | ExprKind::Missing
     )
-}
-
-pub(super) fn edit_distance_in(budget: &dyn Budget, a: &str, b: &str) -> CheckResult<usize> {
-    fn chars(budget: &dyn Budget, text: &str) -> CheckResult<Vec<char>> {
-        let mut values = Vec::new();
-        let mut capacity = 0;
-        let mut offset = 0;
-        while let Some(value) = character(budget, text, offset)? {
-            push(budget, &mut values, &mut capacity, value)?;
-            offset += value.len_utf8();
-        }
-        Ok(values)
-    }
-    let a = chars(budget, a)?;
-    let b = chars(budget, b)?;
-    let columns = b
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    let mut prev = Vec::new();
-    let mut cur = Vec::new();
-    reserve_vec(budget, &mut prev, &mut 0, columns)?;
-    reserve_vec(budget, &mut cur, &mut 0, columns)?;
-    for index in 0..columns {
-        budget.work(2)?;
-        prev.push(index);
-        cur.push(0usize);
-    }
-    for i in 1..=a.len() {
-        budget.work(1)?;
-        cur[0] = i;
-        for j in 1..=b.len() {
-            budget.work(1)?;
-            let cost = usize::from(a[i - 1] != b[j - 1]);
-            cur[j] = prev[j]
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?
-                .min(
-                    cur[j - 1]
-                        .checked_add(1)
-                        .ok_or_else(|| budget.overflow_error())?,
-                )
-                .min(
-                    prev[j - 1]
-                        .checked_add(cost)
-                        .ok_or_else(|| budget.overflow_error())?,
-                );
-        }
-        std::mem::swap(&mut prev, &mut cur);
-    }
-    budget.work(1)?;
-    Ok(prev[b.len()])
 }
 
 pub(super) fn plural_in(budget: &dyn Budget, n: usize, noun: &str) -> CheckResult<String> {

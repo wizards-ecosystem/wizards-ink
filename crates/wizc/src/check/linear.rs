@@ -1,17 +1,19 @@
-//! Structural linearity and the cleanup plans for every exit.
-//!
-//! A type is linear when it may contain a declared `resource`. This pass tracks
-//! whole and partial moves, then records reverse-lexical structural cleanup for
-//! normal exits, jumps, and panic unwind ([ADR-0082]). Branches join ownership
-//! state; a value moved on only some paths becomes unavailable on every path.
+//! Structural linearity and cleanup plans for every exit.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::{self, ExprId, ExprKind, StmtKind};
+use crate::check::infer::TableStorage;
+use crate::check::transaction::PreparedMapCapacity;
+use crate::check::transaction::retire::{
+    self, PreparedDiagnosticBatch, Retirement, TransferredVec, add, admit,
+};
 use crate::check::types::{FnId, ModuleId, StructId, Ty};
 use crate::check::world::World;
 use crate::check::{CallTarget, ModuleTables, NameRes, PatRes};
-use crate::diagnostics::{Diagnostic, Label};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_set, reserve_vec};
+use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
 mod collect;
@@ -19,9 +21,16 @@ mod driver;
 mod expressions;
 mod loops;
 mod statements;
+mod storage;
 
 #[cfg(test)]
 mod tests;
+
+use driver::ClosureState;
+use storage::{
+    ModuleOutput, Ownership, Path, PlanMap, Result, State, Status, TempPlan, empty_drop_list,
+    empty_path_list, push_drop, reverse,
+};
 
 /// One live binding a scope exit cleans structurally.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,56 +44,26 @@ pub struct Drop {
 pub type Drops = HashMap<Span, Vec<Drop>>;
 
 type CallDrops = HashMap<ExprId, Vec<Drop>>;
-type Plans = (Drops, Drops, CallDrops);
-
-#[derive(Clone, Debug)]
-struct Status {
-    name: Span,
-    ty: Ty,
-    ownership: Ownership,
-}
-
-#[derive(Clone, Debug)]
-enum Ownership {
-    Live {
-        moved: BTreeMap<Vec<u32>, Span>,
-    },
-    Moved {
-        at: Span,
-    },
-    /// Moved on some paths through here and not others.
-    Maybe {
-        at: Span,
-    },
-    /// An `inout` parameter: the caller still owns it, so it may be used but
-    /// never given away.
-    Borrowed,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Flow {
     Normal,
-    /// The path jumps to the innermost loop's next turn.
     Continue,
-    /// The path leaves the innermost loop.
     Break,
-    /// The path leaves the function.
     Return,
 }
 
 impl Flow {
     fn diverges(self) -> bool {
-        self != Flow::Normal
+        self != Self::Normal
     }
 
-    /// The livelier of two branch flows: staying beats re-entering the loop,
-    /// which beats leaving it, which beats leaving the function.
-    fn join(self, other: Flow) -> Flow {
+    fn join(self, other: Self) -> Self {
         let rank = |flow| match flow {
-            Flow::Normal => 0,
-            Flow::Continue => 1,
-            Flow::Break => 2,
-            Flow::Return => 3,
+            Self::Normal => 0,
+            Self::Continue => 1,
+            Self::Break => 2,
+            Self::Return => 3,
         };
         if rank(self) <= rank(other) {
             self
@@ -100,562 +79,1088 @@ enum PlaceRoot {
     Capture,
 }
 
-fn overlaps(left: &[u32], right: &[u32]) -> bool {
-    left.starts_with(right) || right.starts_with(left)
+fn owned_vec<T>(budget: &dyn Budget) -> Result<Vec<T>> {
+    budget.nodes(1)?;
+    admit(budget, 1, Vec::new)
 }
 
-/// Checks every function and test body in the program.
-pub fn check(world: &World, modules: &[(String, &ast::Module)], tables: &mut [ModuleTables]) {
-    allocate_temps(world, modules, tables);
+fn push_scalar<T: retire::FixedRetirement>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    make: impl FnOnce() -> T,
+) -> Result<()> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    let required = values
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    reserve_vec(budget, values, capacity, required)?;
+    let value = retire::admit_fixed(budget, make)?;
+    budget.poll()?;
+    values.push(value);
+    Ok(())
+}
+
+fn pop_scalar<T: retire::FixedRetirement>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+) -> Result<Option<T>> {
+    budget.work(1)?;
+    if !values.is_empty() {
+        budget.work(T::RETIREMENT_WORK)?;
+    }
+    budget.poll()?;
+    Ok(values.pop())
+}
+
+fn table_index(budget: &dyn Budget, id: ModuleId, tables: usize) -> Result<usize> {
+    budget.work(1)?;
+    let id = usize::try_from(id.0).map_err(|_| budget.overflow_error())?;
+    let index = id
+        .checked_sub(crate::check::world::STD_MODULES)
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+    if index >= tables {
+        return Err(budget.stop_error(CompilerError::Invalidated));
+    }
+    Ok(index)
+}
+
+fn module_ast<'a>(
+    budget: &dyn Budget,
+    modules: &[(String, &'a ast::Module)],
+    id: ModuleId,
+) -> Result<&'a ast::Module> {
+    let index = table_index(budget, id, modules.len())?;
+    budget.work(1)?;
+    Ok(modules[index].1)
+}
+
+fn published_closure_body(
+    budget: &dyn Budget,
+    tables: &ModuleTables,
+    expr: ExprId,
+) -> Result<bool> {
+    budget.lookup(4)?;
+    let has_body = tables.bodies.contains_key(&expr);
+    budget.lookup(4)?;
+    let has_closure = tables.closures.contains_key(&expr);
+    if has_body != has_closure {
+        return Err(budget.stop_error(CompilerError::Invalidated));
+    }
+    Ok(has_body)
+}
+
+/// Checks every function and test body without exposing a partial table update.
+pub(in crate::check) fn check(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &mut [ModuleTables],
+    table_storage: &[TableStorage],
+) -> Result<()> {
+    budget.work(1)?;
+    if tables.len() != modules.len() || tables.len() != table_storage.len() {
+        return Err(budget.stop_error(CompilerError::Invalidated));
+    }
+    let analysis = AnalysisContext {
+        world,
+        modules,
+        tables,
+    };
+    let mut output = owned_vec(budget)?;
+    let mut output_capacity = 0;
+    reserve_vec(budget, &mut output, &mut output_capacity, tables.len())?;
+    for _ in tables.iter() {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        output.push(ModuleOutput::new(budget)?);
+    }
+
+    collect::allocate_temps(budget, world, modules, tables, &mut output)?;
     for index in 0..world.fns.len() {
+        budget.work(1)?;
         let info = &world.fns[index];
-        let ast = module_ast(modules, info.module);
-        let mut walk = Walk::new(world, ast, tables_of(tables, info.module));
-        walk.enter_fn(FnId(index as u32));
-        let flow = walk.expr(info.body);
-        walk.leave_block(flow, ast.expr(info.body).span, Some(info.body));
-        let (found, drops) = walk.finish();
-        let table = tables_mut(tables, info.module);
-        table.diagnostics.extend(found);
-        table.drops.extend(drops.0);
-        table.unwind_drops.extend(drops.1);
-        table.pre_call_drops.extend(drops.2);
-        for default in info.params.iter().filter_map(|param| param.default) {
-            let mut walk = Walk::new(world, ast, tables_of(tables, info.module));
-            walk.open_block();
-            let flow = walk.expr(default);
-            walk.leave_block(flow, ast.expr(default).span, Some(default));
-            let (found, drops) = walk.finish();
-            let table = tables_mut(tables, info.module);
-            table.diagnostics.extend(found);
-            table.drops.extend(drops.0);
-            table.unwind_drops.extend(drops.1);
-            table.pre_call_drops.extend(drops.2);
+        analyze_body(
+            budget,
+            &analysis,
+            &mut output,
+            info.module,
+            Some(FnId(
+                u32::try_from(index).map_err(|_| budget.overflow_error())?,
+            )),
+            info.body,
+        )?;
+        for param in &info.params {
+            budget.work(1)?;
+            if let Some(default) = param.default {
+                analyze_body(budget, &analysis, &mut output, info.module, None, default)?;
+            }
         }
     }
     for info in &world.tests {
-        let ast = module_ast(modules, info.module);
-        let mut walk = Walk::new(world, ast, tables_of(tables, info.module));
-        walk.open_block();
-        let flow = walk.expr(info.body);
-        walk.leave_block(flow, ast.expr(info.body).span, Some(info.body));
-        let (found, drops) = walk.finish();
-        let table = tables_mut(tables, info.module);
-        table.diagnostics.extend(found);
-        table.drops.extend(drops.0);
-        table.unwind_drops.extend(drops.1);
-        table.pre_call_drops.extend(drops.2);
+        budget.work(1)?;
+        analyze_body(budget, &analysis, &mut output, info.module, None, info.body)?;
     }
+    publish(budget, tables, table_storage, output)
 }
 
-fn allocate_temps(world: &World, modules: &[(String, &ast::Module)], tables: &mut [ModuleTables]) {
-    for info in &world.fns {
-        let ast = module_ast(modules, info.module);
-        collect::allocate_body_temps(ast, tables_mut(tables, info.module), info.body, info.body);
-        for default in info.params.iter().filter_map(|param| param.default) {
-            collect::allocate_body_temps(ast, tables_mut(tables, info.module), default, default);
+struct AnalysisContext<'a> {
+    world: &'a World,
+    modules: &'a [(String, &'a ast::Module)],
+    tables: &'a [ModuleTables],
+}
+
+fn analyze_body(
+    budget: &dyn Budget,
+    context: &AnalysisContext<'_>,
+    output: &mut [ModuleOutput],
+    module: ModuleId,
+    function: Option<FnId>,
+    body: ExprId,
+) -> Result<()> {
+    let index = table_index(budget, module, context.tables.len())?;
+    let ast = module_ast(budget, context.modules, module)?;
+    let mut walk = Walk::new(
+        budget,
+        context.world,
+        ast,
+        &context.tables[index],
+        &mut output[index],
+    )?;
+    if let Some(function) = function {
+        walk.enter_fn(function)?;
+    } else {
+        walk.open_block()?;
+    }
+    let flow = walk.expr(body)?;
+    walk.leave_block(flow, walk.expr_span(body)?, Some(body))?;
+    walk.finish()
+}
+
+struct PreparedModule<'a> {
+    diagnostics: PreparedDiagnosticBatch<'a>,
+    temp_capacity: PreparedMapCapacity<'a>,
+    drop_capacity: PreparedMapCapacity<'a>,
+    unwind_capacity: PreparedMapCapacity<'a>,
+    pre_call_capacity: PreparedMapCapacity<'a>,
+    target_temps: &'a mut HashMap<ExprId, u32>,
+    target_drops: &'a mut Drops,
+    target_unwind: &'a mut Drops,
+    target_pre_call: &'a mut CallDrops,
+    target_bodies: &'a mut HashMap<ExprId, crate::check::BodyInfo>,
+    temps: TempPlan,
+    drops: PlanMap<Span>,
+    unwind: PlanMap<Span>,
+    pre_call: PlanMap<ExprId>,
+}
+
+struct PreparedEntries {
+    additional: usize,
+    terminal_work: u64,
+}
+
+const MAP_ENTRY_COMMIT_WORK: u64 = 1;
+const BODY_PATCH_COMMIT_WORK: u64 = 3;
+const MAP_CAPACITY_COMMITS: u64 = 4;
+const MAP_BATCH_COMMITS: u64 = 4;
+const BODY_BATCH_COMMIT: u64 = 1;
+
+fn prepare_entries<K: Eq + std::hash::Hash, Staged, Target>(
+    budget: &dyn Budget,
+    staged: &HashMap<K, Staged>,
+    target: &HashMap<K, Target>,
+    key_bytes: u64,
+) -> Result<PreparedEntries> {
+    let mut terminal_work = 0;
+    for key in staged.keys() {
+        budget.work(1)?;
+        budget.lookup(key_bytes)?;
+        if target.contains_key(key) {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+        budget.lookup(key_bytes)?;
+        terminal_work = add(budget, terminal_work, MAP_ENTRY_COMMIT_WORK)?;
+    }
+    Ok(PreparedEntries {
+        additional: staged.len(),
+        terminal_work,
+    })
+}
+
+fn validate_body_patch_keys(budget: &dyn Budget, patches: &[storage::BodyPatch]) -> Result<()> {
+    budget.nodes(1)?;
+    let mut seen = admit(budget, 1, HashSet::new)?;
+    let mut capacity = 0;
+    let result = (|| {
+        reserve_set(budget, &mut seen, &mut capacity, patches.len())?;
+        for patch in patches {
+            budget.work(1)?;
+            budget.lookup(4)?;
+            if seen.contains(&patch.key) {
+                return Err(budget.stop_error(CompilerError::Invalidated));
+            }
+            budget.nodes(1)?;
+            let key = retire::admit_fixed(budget, || patch.key)?;
+            budget.lookup(4)?;
+            budget.poll()?;
+            assert!(seen.insert(key), "validated unique linear body key");
+        }
+        Ok(())
+    })();
+    retire::finish(budget, seen, result)
+}
+
+fn prepare_body_capacity(
+    budget: &dyn Budget,
+    bodies: &mut HashMap<ExprId, crate::check::BodyInfo>,
+    patches: &[storage::BodyPatch],
+) -> Result<u64> {
+    let mut terminal_work = 0;
+    for patch in patches {
+        budget.work(1)?;
+        budget.lookup(4)?;
+        let body = bodies
+            .get_mut(&patch.key)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let added = u32::try_from(patch.slots.len()).map_err(|_| budget.overflow_error())?;
+        body.slots
+            .checked_add(added)
+            .ok_or_else(|| budget.overflow_error())?;
+        let required = body
+            .slot_tys
+            .len()
+            .checked_add(patch.slots.len())
+            .ok_or_else(|| budget.overflow_error())?;
+        let current = u64::try_from(body.slot_tys.len()).map_err(|_| budget.overflow_error())?;
+        let mut logical = crate::compiler_control::logical_capacity_growth(0, current)
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, &mut body.slot_tys, &mut logical, required)?;
+        budget.lookup(4)?;
+        let slots = u64::try_from(patch.slots.len()).map_err(|_| budget.overflow_error())?;
+        terminal_work = add(
+            budget,
+            terminal_work,
+            add(budget, BODY_PATCH_COMMIT_WORK, slots)?,
+        )?;
+    }
+    Ok(terminal_work)
+}
+
+fn fixed_terminal_work(budget: &dyn Budget) -> Result<u64> {
+    let work = add(budget, MAP_CAPACITY_COMMITS, MAP_BATCH_COMMITS)?;
+    add(budget, work, BODY_BATCH_COMMIT)
+}
+
+fn publish(
+    budget: &dyn Budget,
+    tables: &mut [ModuleTables],
+    storage: &[TableStorage],
+    output: Vec<ModuleOutput>,
+) -> Result<()> {
+    budget.work(1)?;
+    if tables.len() != storage.len() || tables.len() != output.len() {
+        return Err(budget.stop_error(CompilerError::Invalidated));
+    }
+    let mut prepared = owned_vec(budget)?;
+    let mut prepared_capacity = 0;
+    reserve_vec(budget, &mut prepared, &mut prepared_capacity, output.len())?;
+    let mut output = output.into_iter();
+    for (table, storage) in tables.iter_mut().zip(storage) {
+        budget.work(1)?;
+        let ModuleOutput {
+            temps,
+            diagnostics,
+            drops,
+            unwind_drops,
+            pre_call_drops,
+        } = output
+            .next()
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let ModuleTables {
+            diagnostics: target_diagnostics,
+            linear_temps: target_temps,
+            drops: target_drops,
+            unwind_drops: target_unwind,
+            pre_call_drops: target_pre_call,
+            bodies: target_bodies,
+            ..
+        } = table;
+        validate_body_patch_keys(budget, &temps.bodies)?;
+        let temp_entries = prepare_entries(budget, &temps.values, target_temps, 4)?;
+        let drop_entries = prepare_entries(budget, &drops.values, target_drops, 8)?;
+        let unwind_entries = prepare_entries(budget, &unwind_drops.values, target_unwind, 8)?;
+        let pre_call_entries = prepare_entries(budget, &pre_call_drops.values, target_pre_call, 4)?;
+        let temp_capacity = storage.linear_temps.prepare_reserve_insertions(
+            budget,
+            target_temps,
+            temp_entries.additional,
+        )?;
+        let drop_capacity = storage.drops.prepare_reserve_insertions(
+            budget,
+            target_drops,
+            drop_entries.additional,
+        )?;
+        let unwind_capacity = storage.unwind_drops.prepare_reserve_insertions(
+            budget,
+            target_unwind,
+            unwind_entries.additional,
+        )?;
+        let pre_call_capacity = storage.pre_call_drops.prepare_reserve_insertions(
+            budget,
+            target_pre_call,
+            pre_call_entries.additional,
+        )?;
+        let body_work = prepare_body_capacity(budget, target_bodies, &temps.bodies)?;
+        let mut terminal_work = fixed_terminal_work(budget)?;
+        for entries in [
+            &temp_entries,
+            &drop_entries,
+            &unwind_entries,
+            &pre_call_entries,
+        ] {
+            terminal_work = add(budget, terminal_work, entries.terminal_work)?;
+        }
+        terminal_work = add(budget, terminal_work, body_work)?;
+        let diagnostic_permit = RetirementPermit::new(budget, 1)?;
+        let diagnostics =
+            storage.prepare_diagnostic_batch(budget, target_diagnostics, diagnostics.finish())?;
+        budget.work(1)?;
+        budget.nodes(1)?;
+        let module = diagnostic_permit
+            .create(|| PreparedModule {
+                diagnostics,
+                temp_capacity,
+                drop_capacity,
+                unwind_capacity,
+                pre_call_capacity,
+                target_temps,
+                target_drops,
+                target_unwind,
+                target_pre_call,
+                target_bodies,
+                temps,
+                drops,
+                unwind: unwind_drops,
+                pre_call: pre_call_drops,
+            })
+            .into_inner();
+        budget.work(terminal_work)?;
+        budget.poll()?;
+        prepared.push(module);
+    }
+    budget.work(2)?;
+    budget.poll()?;
+    drop(output);
+    budget.poll()?;
+    for mut module in prepared {
+        module.diagnostics.commit_after_poll();
+        module.temp_capacity.commit();
+        module.drop_capacity.commit();
+        module.unwind_capacity.commit();
+        module.pre_call_capacity.commit();
+        module.target_temps.extend(module.temps.values.drain());
+        for (key, drops) in module.drops.values.drain() {
+            module.target_drops.insert(key, drops.into_values());
+        }
+        for (key, drops) in module.unwind.values.drain() {
+            module.target_unwind.insert(key, drops.into_values());
+        }
+        for (key, drops) in module.pre_call.values.drain() {
+            module.target_pre_call.insert(key, drops.into_values());
+        }
+        for mut patch in module.temps.bodies.drain(..) {
+            let body = module
+                .target_bodies
+                .get_mut(&patch.key)
+                .expect("prepared linear body");
+            body.slots += patch.slots.len() as u32;
+            body.slot_tys.append(&mut patch.slots);
         }
     }
-    for info in &world.tests {
-        let ast = module_ast(modules, info.module);
-        collect::allocate_body_temps(ast, tables_mut(tables, info.module), info.body, info.body);
-    }
-}
-
-fn module_ast<'a>(modules: &[(String, &'a ast::Module)], id: ModuleId) -> &'a ast::Module {
-    modules[id.0 as usize - crate::check::world::STD_MODULES].1
-}
-
-fn tables_of(tables: &[ModuleTables], id: ModuleId) -> &ModuleTables {
-    &tables[id.0 as usize - crate::check::world::STD_MODULES]
-}
-
-fn tables_mut(tables: &mut [ModuleTables], id: ModuleId) -> &mut ModuleTables {
-    &mut tables[id.0 as usize - crate::check::world::STD_MODULES]
+    Ok(())
 }
 
 struct Walk<'a> {
+    budget: &'a dyn Budget,
     world: &'a World,
     ast: &'a ast::Module,
     tables: &'a ModuleTables,
-    diagnostics: Vec<Diagnostic>,
-    state: HashMap<u32, Status>,
-    /// Slots whose scope is each open block, innermost last.
-    blocks: Vec<Vec<u32>>,
-    drops: Drops,
-    unwind_drops: Drops,
-    pre_call_drops: CallDrops,
-    /// The resource this body is the `close` of, so it cannot abandon its own
-    /// argument to itself.
+    temps: &'a TempPlan,
+    diagnostics: &'a mut TransferredVec<Diagnostic>,
+    drops: &'a mut PlanMap<Span>,
+    unwind_drops: &'a mut PlanMap<Span>,
+    pre_call_drops: &'a mut PlanMap<ExprId>,
+    state: State<'a>,
+    block_starts: Vec<usize>,
+    block_start_capacity: u64,
+    block_slots: Vec<u32>,
+    block_slot_capacity: u64,
     closing: Option<StructId>,
-    /// Cleanup floors for `break` and `continue` in each enclosing loop.
     loop_floors: Vec<(usize, usize)>,
-    /// The ownership state at each `break` of the enclosing loops, so a loop
-    /// exit joins what its break paths left behind.
-    break_states: Vec<Vec<HashMap<u32, Status>>>,
-    /// Whether the walk is inside a `match` guard, where a move would happen
-    /// on an arm that is not taken.
+    loop_floor_capacity: u64,
+    break_states: Vec<loops::BreakGroup<'a>>,
+    break_state_capacity: u64,
     in_guard: bool,
-    /// Whether the walk is inside the closure `spawn` lowers to, so its
-    /// diagnostics can talk about the task rather than a closure nobody wrote.
     in_spawn: bool,
 }
 
 impl<'a> Walk<'a> {
-    fn new(world: &'a World, ast: &'a ast::Module, tables: &'a ModuleTables) -> Self {
-        Walk {
+    fn new(
+        budget: &'a dyn Budget,
+        world: &'a World,
+        ast: &'a ast::Module,
+        tables: &'a ModuleTables,
+        output: &'a mut ModuleOutput,
+    ) -> Result<Self> {
+        let ModuleOutput {
+            temps,
+            diagnostics,
+            drops,
+            unwind_drops,
+            pre_call_drops,
+        } = output;
+        Ok(Self {
+            budget,
             world,
             ast,
             tables,
-            diagnostics: Vec::new(),
-            state: HashMap::new(),
-            blocks: Vec::new(),
-            drops: HashMap::new(),
-            unwind_drops: HashMap::new(),
-            pre_call_drops: HashMap::new(),
+            temps,
+            diagnostics,
+            drops,
+            unwind_drops,
+            pre_call_drops,
+            state: State::new(budget)?,
+            block_starts: owned_vec(budget)?,
+            block_start_capacity: 0,
+            block_slots: owned_vec(budget)?,
+            block_slot_capacity: 0,
             closing: None,
-            loop_floors: Vec::new(),
-            break_states: Vec::new(),
+            loop_floors: owned_vec(budget)?,
+            loop_floor_capacity: 0,
+            break_states: owned_vec(budget)?,
+            break_state_capacity: 0,
             in_guard: false,
             in_spawn: false,
-        }
+        })
     }
 
-    fn finish(self) -> (Vec<Diagnostic>, Plans) {
-        (
-            self.diagnostics,
-            (self.drops, self.unwind_drops, self.pre_call_drops),
+    fn finish(self) -> Result<()> {
+        assert!(self.block_starts.is_empty(), "settled linear blocks");
+        assert!(self.block_slots.is_empty(), "settled linear block slots");
+        assert!(self.loop_floors.is_empty(), "settled linear loops");
+        assert!(self.break_states.is_empty(), "settled linear break states");
+        self.state.finish(self.budget)?;
+        retire::finish(self.budget, self.block_starts, Ok(()))?;
+        retire::finish(self.budget, self.block_slots, Ok(()))?;
+        retire::finish(self.budget, self.loop_floors, Ok(()))?;
+        retire::finish(self.budget, self.break_states, Ok(()))
+    }
+
+    fn expr_span(&self, expr: ExprId) -> Result<Span> {
+        self.budget.work(1)?;
+        Ok(self.ast.expr(expr).span)
+    }
+
+    fn expr_kind(&self, expr: ExprId) -> Result<&'a ExprKind> {
+        self.budget.work(1)?;
+        Ok(&self.ast.expr(expr).kind)
+    }
+
+    fn linear_temp(&self, expr: ExprId) -> Result<Option<u32>> {
+        self.budget.lookup(4)?;
+        if let Some(slot) = self.tables.linear_temps.get(&expr) {
+            return Ok(Some(*slot));
+        }
+        self.temps.get(self.budget, expr)
+    }
+
+    fn linear_ty(&self, expr: ExprId) -> Result<Option<&'a Ty>> {
+        self.budget.lookup(4)?;
+        Ok(self.tables.linear_exprs.get(&expr))
+    }
+
+    fn report(&mut self, code: &'static str, span: Span, message: &'static str) -> Result<()> {
+        let diagnostic = retire::prepare_diagnostic(self.budget, Severity::Error, code, span)?
+            .create(format_args!("{message}"))?;
+        self.diagnostics.push(self.budget, diagnostic)
+    }
+
+    fn report_fixit(
+        &mut self,
+        code: &'static str,
+        span: Span,
+        message: &'static str,
+        help: &'static str,
+    ) -> Result<()> {
+        let mut diagnostic = retire::prepare_diagnostic(self.budget, Severity::Error, code, span)?
+            .create(format_args!("{message}"))?;
+        let edits = crate::compiler_control::diagnostics::new_edits(self.budget)?;
+        let mut capacity = 0;
+        retire::push_diagnostic_fixit(
+            self.budget,
+            &mut diagnostic,
+            &mut capacity,
+            format_args!("{help}"),
+            edits,
+            Applicability::MaybeIncorrect,
+        )?;
+        self.diagnostics.push(self.budget, diagnostic)
+    }
+
+    fn move_error(&mut self, span: Span, at: Span, message: &'static str) -> Result<()> {
+        let mut diagnostic =
+            retire::prepare_diagnostic(self.budget, Severity::Error, "use-after-move", span)?
+                .create(format_args!("{message}"))?;
+        let mut label_capacity = 0;
+        crate::compiler_control::diagnostics::push_label(
+            self.budget,
+            diagnostic.as_mut(),
+            &mut label_capacity,
+            at,
+            format_args!("moved here"),
+        )?;
+        let edits = crate::compiler_control::diagnostics::new_edits(self.budget)?;
+        let mut fixit_capacity = 0;
+        retire::push_diagnostic_fixit(
+            self.budget,
+            &mut diagnostic,
+            &mut fixit_capacity,
+            format_args!(
+                "a linear value is not copyable: use it before the move, or have the callee give it back"
+            ),
+            edits,
+            Applicability::MaybeIncorrect,
+        )?;
+        self.diagnostics.push(self.budget, diagnostic)
+    }
+
+    fn make_drop(&self, slot: u32, status: &Status<'a>) -> Result<Drop> {
+        let moved = match &status.ownership {
+            Ownership::Live { moved } => moved.copied_paths(self.budget)?,
+            Ownership::Borrowed => empty_path_list(self.budget)?,
+            _ => return Err(self.budget.stop_error(CompilerError::Invalidated)),
+        };
+        let ty = status.ty.copy_in(self.budget)?;
+        admit(self.budget, 1, || Drop { slot, moved, ty })
+    }
+
+    fn open_block(&mut self) -> Result<()> {
+        let start = self.block_slots.len();
+        push_scalar(
+            self.budget,
+            &mut self.block_starts,
+            &mut self.block_start_capacity,
+            || start,
         )
     }
 
-    /// A function's parameters live in the body's own scope: taking a resource
-    /// by value is taking ownership, so the body has to consume it.
-    fn enter_fn(&mut self, id: FnId) {
-        self.open_block();
+    fn declare(&mut self, slot: u32, name: Span, ty: &'a Ty) -> Result<()> {
+        if self.state.contains(self.budget, slot)? {
+            return Ok(());
+        }
+        let status = Status::new(self.budget, name, ty, Ownership::live(self.budget)?)?;
+        self.state.insert(self.budget, slot, status)?;
+        push_scalar(
+            self.budget,
+            &mut self.block_slots,
+            &mut self.block_slot_capacity,
+            || slot,
+        )
+    }
+
+    fn enter_fn(&mut self, id: FnId) -> Result<()> {
+        self.open_block()?;
+        self.budget.work(1)?;
         let info = self.world.fn_info(id);
-        let owned_bare: Vec<(StructId, Span)> = info
-            .params
-            .iter()
-            .filter_map(|p| match &p.ty {
-                Ty::Struct(owner, _) if !p.inout && self.world.struct_info(*owner).is_resource => {
-                    Some((*owner, p.span))
+        for param in &info.params {
+            self.budget.work(1)?;
+            if let Ty::Struct(owner, _) = &param.ty
+                && !param.inout
+                && self.world.struct_info(*owner).is_resource
+            {
+                self.budget.work(1)?;
+                if self.world.struct_info(*owner).close == Some(id) {
+                    self.closing = Some(*owner);
                 }
-                _ => None,
-            })
-            .collect();
-        if let Some((owner, _)) = owned_bare.first()
-            && self.world.struct_info(*owner).close == Some(id)
-        {
-            self.closing = Some(*owner);
+                break;
+            }
         }
         for (slot, param) in info.params.iter().enumerate() {
-            if param.inout && self.world.is_linear(info.module, &param.ty, &info.bounds) {
-                let slot = slot as u32;
-                self.state.insert(
-                    slot,
-                    Status {
-                        name: param.span,
-                        ty: param.ty.clone(),
-                        ownership: Ownership::Borrowed,
-                    },
-                );
-                // In the block, so an unwind plan can find it: a frame that
-                // panics never writes back, so it owns what it took ([R-CALL]).
-                self.blocks.last_mut().expect("a block").push(slot);
+            self.budget.work(1)?;
+            if param.inout
+                && self
+                    .world
+                    .is_linear_in(self.budget, info.module, &param.ty, &info.bounds)?
+            {
+                let slot = u32::try_from(slot).map_err(|_| self.budget.overflow_error())?;
+                let status = Status::new(
+                    self.budget,
+                    param.span,
+                    &param.ty,
+                    Ownership::borrowed(self.budget)?,
+                )?;
+                self.state.insert(self.budget, slot, status)?;
+                push_scalar(
+                    self.budget,
+                    &mut self.block_slots,
+                    &mut self.block_slot_capacity,
+                    || slot,
+                )?;
             } else {
-                self.bind_pattern(param.pattern);
+                self.bind_pattern(param.pattern)?;
             }
         }
+        Ok(())
     }
 
-    fn open_block(&mut self) {
-        self.blocks.push(Vec::new());
+    fn set_state(&mut self, state: State<'a>) -> Result<()> {
+        let old = std::mem::replace(&mut self.state, state);
+        old.finish(self.budget)
     }
 
-    fn declare(&mut self, slot: u32, name: Span, ty: Ty) {
-        let block = self.blocks.len().checked_sub(1).expect("a block");
-        self.declare_in(block, slot, name, ty);
+    fn restore_outer(&mut self, outer: ClosureState<'a>) -> Result<()> {
+        let mut outer = outer;
+        std::mem::swap(&mut self.state, &mut outer.state);
+        std::mem::swap(&mut self.block_starts, &mut outer.block_starts);
+        std::mem::swap(&mut self.block_slots, &mut outer.block_slots);
+        std::mem::swap(&mut self.loop_floors, &mut outer.loop_floors);
+        std::mem::swap(&mut self.break_states, &mut outer.break_states);
+        outer.state.finish(self.budget)?;
+        retire::finish(self.budget, outer.block_starts, Ok(()))?;
+        retire::finish(self.budget, outer.block_slots, Ok(()))?;
+        retire::finish(self.budget, outer.loop_floors, Ok(()))?;
+        retire::finish(self.budget, outer.break_states, Ok(()))?;
+        self.block_start_capacity = outer.block_start_capacity;
+        self.block_slot_capacity = outer.block_slot_capacity;
+        self.loop_floor_capacity = outer.loop_floor_capacity;
+        self.break_state_capacity = outer.break_state_capacity;
+        self.closing = outer.closing;
+        Ok(())
     }
 
-    fn declare_in(&mut self, block: usize, slot: u32, name: Span, ty: Ty) {
-        if self.state.contains_key(&slot) {
-            return;
-        }
-        self.state.insert(
-            slot,
-            Status {
-                name,
-                ty,
-                ownership: Ownership::Live {
-                    moved: BTreeMap::new(),
-                },
-            },
-        );
-        self.blocks[block].push(slot);
-    }
-
-    fn own_result(&mut self, expr: ExprId, flow: Flow) {
+    fn own_result(&mut self, expr: ExprId, flow: Flow) -> Result<()> {
         if flow.diverges() {
-            return;
+            return Ok(());
         }
-        let Some(slot) = self.tables.linear_temps.get(&expr).copied() else {
-            return;
+        let Some(slot) = self.linear_temp(expr)? else {
+            return Ok(());
         };
-        let ty = self.tables.linear_exprs[&expr].clone();
-        self.declare(slot, self.ast.expr(expr).span, ty);
+        let ty = self
+            .linear_ty(expr)?
+            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+        self.declare(slot, self.expr_span(expr)?, ty)
     }
 
-    fn consume_result(&mut self, expr: ExprId) {
-        let Some(slot) = self.tables.linear_temps.get(&expr).copied() else {
-            return;
+    fn consume_result(&mut self, expr: ExprId) -> Result<()> {
+        let Some(slot) = self.linear_temp(expr)? else {
+            return Ok(());
         };
         if matches!(
-            self.state.get(&slot).map(|status| &status.ownership),
+            self.state
+                .get(self.budget, slot)?
+                .map(|status| &status.ownership),
             Some(Ownership::Live { .. })
         ) {
-            self.take_path(slot, Vec::new(), self.ast.expr(expr).span);
+            self.take_path(slot, Path::new(self.budget)?, self.expr_span(expr)?)?;
         }
+        Ok(())
     }
 
-    fn discard_result(&mut self, expr: ExprId, at: Span) {
-        let Some(slot) = self.tables.linear_temps.get(&expr).copied() else {
-            return;
+    fn discard_result(&mut self, expr: ExprId, at: Span) -> Result<()> {
+        let Some(slot) = self.linear_temp(expr)? else {
+            return Ok(());
         };
-        self.discard_slots(&[slot], at);
+        self.discard_slots(&[slot], at)
     }
 
-    fn discard_pattern(&mut self, pat: ast::PatId, at: Span) {
-        let mut slots = Vec::new();
-        self.pattern_wildcards(pat, &mut slots);
-        self.discard_slots(&slots, at);
-    }
-
-    fn pattern_wildcards(&self, pat: ast::PatId, slots: &mut Vec<u32>) {
-        for pat in collect::pattern_nodes(self.ast, pat) {
-            if matches!(self.ast.pat(pat).kind, ast::PatKind::Wildcard(_))
-                && self.tables.linear_pats.contains_key(&pat)
-                && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(&pat)
+    fn pattern_wildcards(&self, pat: ast::PatId) -> Result<Vec<u32>> {
+        let nodes = collect::pattern_nodes(self.budget, self.ast, pat)?;
+        let mut slots = owned_vec(self.budget)?;
+        let mut capacity = 0;
+        for pat in &nodes {
+            self.budget.work(1)?;
+            self.budget.lookup(4)?;
+            self.budget.lookup(4)?;
+            if matches!(self.ast.pat(*pat).kind, ast::PatKind::Wildcard(_))
+                && self.tables.linear_pats.contains_key(pat)
+                && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(pat)
             {
-                slots.push(*slot);
+                push_scalar(self.budget, &mut slots, &mut capacity, || *slot)?;
             }
         }
+        retire::finish(self.budget, nodes, Ok(()))?;
+        Ok(slots)
     }
 
-    fn discard_slots(&mut self, slots: &[u32], at: Span) {
-        let mut drops = Vec::new();
+    fn discard_pattern(&mut self, pat: ast::PatId, at: Span) -> Result<()> {
+        let slots = self.pattern_wildcards(pat)?;
+        let result = self.discard_slots(&slots, at);
+        retire::finish(self.budget, slots, result)
+    }
+
+    fn discard_slots(&mut self, slots: &[u32], at: Span) -> Result<()> {
+        let mut drops = empty_drop_list(self.budget)?;
         for slot in slots {
-            let Some(status) = self.state.get(slot) else {
+            self.budget.work(1)?;
+            let Some(status) = self.state.get(self.budget, *slot)? else {
                 continue;
             };
-            let Ownership::Live { moved } = &status.ownership else {
+            if !matches!(status.ownership, Ownership::Live { .. }) {
                 continue;
-            };
+            }
             if *slot == 0 && self.closing.is_some() {
-                self.diagnostics.push(
-                    Diagnostic::error(
-                        "resource-close-escape",
-                        at,
-                        "a resource's own `close` cannot abandon its argument to itself",
-                    )
-                    .with_fixit(
-                        "consume the argument before leaving, on every path",
-                        Vec::new(),
-                        crate::diagnostics::Applicability::MaybeIncorrect,
-                    ),
-                );
+                self.report_fixit(
+                    "resource-close-escape",
+                    at,
+                    "a resource's own `close` cannot abandon its argument to itself",
+                    "consume the argument before leaving, on every path",
+                )?;
                 continue;
             }
-            drops.push(Drop {
-                slot: *slot,
-                moved: moved.keys().cloned().collect(),
-                ty: status.ty.clone(),
-            });
+            push_drop(self.budget, &mut drops, self.make_drop(*slot, status)?)?;
         }
-        drops.reverse();
+        reverse(self.budget, &mut drops)?;
         if !drops.is_empty() {
-            self.drops.entry(at).or_default().extend(drops);
+            self.drops.append(self.budget, at, drops)?;
+        } else {
+            retire::finish(self.budget, drops, Ok(()))?;
         }
         for slot in slots {
-            if let Some(status) = self.state.get_mut(slot)
-                && matches!(status.ownership, Ownership::Live { .. })
-            {
-                status.ownership = Ownership::Moved { at };
+            self.budget.work(1)?;
+            let live = matches!(
+                self.state
+                    .get(self.budget, *slot)?
+                    .map(|status| &status.ownership),
+                Some(Ownership::Live { .. })
+            );
+            if live {
+                let next = Ownership::moved(self.budget, at)?;
+                self.state
+                    .get_mut(self.budget, *slot)?
+                    .expect("known linear slot")
+                    .replace_ownership(self.budget, next)?;
             }
         }
+        Ok(())
     }
 
-    /// What a path leaving here abandons: every live resource in scope, in
-    /// reverse declaration order, so the newest goes first.
-    fn record_drops(&mut self, at: Span, floor: usize) {
-        self.record_drops_except(at, floor, &HashSet::new());
+    fn record_drops(&mut self, at: Span, floor: usize) -> Result<()> {
+        let covered = self.record_drops_except(at, floor, &[])?;
+        retire::finish(self.budget, covered, Ok(()))
     }
 
     fn record_drops_except(
         &mut self,
         at: Span,
         floor: usize,
-        excluded: &HashSet<u32>,
-    ) -> HashSet<u32> {
-        let mut live = Vec::new();
+        excluded: &[u32],
+    ) -> Result<Vec<u32>> {
+        self.budget.work(1)?;
+        let start = *self
+            .block_starts
+            .get(floor)
+            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+        let slots = &self.block_slots[start..];
+        let mut live = empty_drop_list(self.budget)?;
+        let mut covered = owned_vec(self.budget)?;
+        let mut covered_capacity = 0;
         let mut own_argument = false;
-        for block in &self.blocks[floor..] {
-            for slot in block {
-                if excluded.contains(slot) {
-                    continue;
-                }
-                match self.state.get(slot).map(|status| &status.ownership) {
-                    Some(Ownership::Live { moved }) => {
-                        own_argument |= *slot == 0 && self.closing.is_some();
-                        live.push(Drop {
-                            slot: *slot,
-                            moved: moved.keys().cloned().collect(),
-                            ty: self.state[slot].ty.clone(),
-                        });
-                    }
-                    Some(Ownership::Maybe { at }) => {
-                        self.diagnostics.push(
-                            Diagnostic::error(
-                                "resource-not-consumed",
-                                *at,
-                                "a linear value is moved on some paths and not others",
-                            )
-                            .with_fixit(
-                                "move it on every path, or move the consuming operation outside the branch",
-                                Vec::new(),
-                                crate::diagnostics::Applicability::MaybeIncorrect,
-                            ),
-                        );
-                        return HashSet::new();
-                    }
-                    _ => {}
-                }
-            }
-        }
-        // Only the close's *own* argument would recurse; another resource it
-        // happens to hold is abandoned like any other.
-        if own_argument {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "resource-close-escape",
-                    at,
-                    "a resource's own `close` cannot abandon its argument to itself",
-                )
-                .with_fixit(
-                    "consume the argument before leaving, on every path",
-                    Vec::new(),
-                    crate::diagnostics::Applicability::MaybeIncorrect,
-                ),
-            );
-            return HashSet::new();
-        }
-        live.reverse();
-        let slots = live.iter().map(|drop| drop.slot).collect();
-        if !live.is_empty() {
-            self.drops.entry(at).or_default().extend(live);
-        }
-        slots
-    }
-
-    fn record_unwind(&mut self, at: Span) {
-        self.record_unwind_except(at, &HashSet::new());
-    }
-
-    fn live_drops(&self, excluded: &HashSet<u32>) -> Vec<Drop> {
-        let mut live = Vec::new();
-        for block in &self.blocks {
-            for slot in block {
-                if excluded.contains(slot) || (*slot == 0 && self.closing.is_some()) {
-                    continue;
-                }
-                let Some(status) = self.state.get(slot) else {
-                    continue;
-                };
-                let live_moves = match &status.ownership {
-                    Ownership::Live { moved } => Some(moved.keys().cloned().collect()),
-                    // A taken `inout` value is not written back on this path,
-                    // so the frame that took it closes it ([R-CALL] step 6).
-                    Ownership::Borrowed => Some(Vec::new()),
-                    _ => None,
-                };
-                if let Some(moved) = live_moves {
-                    live.push(Drop {
-                        slot: *slot,
-                        moved,
-                        ty: status.ty.clone(),
-                    });
-                }
-            }
-        }
-        live.reverse();
-        live
-    }
-
-    fn record_unwind_except(&mut self, at: Span, excluded: &HashSet<u32>) {
-        let live = self.live_drops(excluded);
-        if live.is_empty() {
-            self.unwind_drops.remove(&at);
-        } else {
-            self.unwind_drops.insert(at, live);
-        }
-    }
-
-    /// A non-local exit has already recorded every scope it crosses; a normal
-    /// exit records this scope here. The outgoing value leaves with the block,
-    /// so neither cleanup table may claim it.
-    fn leave_block(&mut self, flow: Flow, at: Span, outgoing: Option<ExprId>) {
-        if flow == Flow::Normal {
-            let excluded: HashSet<u32> = outgoing
-                .and_then(|expr| self.tables.linear_temps.get(&expr).copied())
-                .into_iter()
-                .collect();
-            let mut covered = self.record_drops_except(at, self.blocks.len() - 1, &excluded);
-            covered.extend(excluded);
-            self.record_unwind_except(at, &covered);
-        }
-        let slots = self.blocks.pop().expect("a block");
         for slot in slots {
-            self.state.remove(&slot);
+            self.budget.work(1)?;
+            if excluded.binary_search(slot).is_ok() {
+                continue;
+            }
+            match self
+                .state
+                .get(self.budget, *slot)?
+                .map(|status| &status.ownership)
+            {
+                Some(Ownership::Live { .. }) => {
+                    own_argument |= *slot == 0 && self.closing.is_some();
+                    let status = self
+                        .state
+                        .get(self.budget, *slot)?
+                        .expect("known live slot");
+                    push_drop(self.budget, &mut live, self.make_drop(*slot, status)?)?;
+                    push_scalar(self.budget, &mut covered, &mut covered_capacity, || *slot)?;
+                }
+                Some(Ownership::Maybe { at }) => {
+                    let at = *at;
+                    retire::finish(self.budget, live, Ok(()))?;
+                    retire::finish(self.budget, covered, Ok(()))?;
+                    self.report_fixit(
+                        "resource-not-consumed",
+                        at,
+                        "a linear value is moved on some paths and not others",
+                        "move it on every path, or move the consuming operation outside the branch",
+                    )?;
+                    return owned_vec(self.budget);
+                }
+                _ => {}
+            }
+        }
+        if own_argument {
+            retire::finish(self.budget, live, Ok(()))?;
+            retire::finish(self.budget, covered, Ok(()))?;
+            self.report_fixit(
+                "resource-close-escape",
+                at,
+                "a resource's own `close` cannot abandon its argument to itself",
+                "consume the argument before leaving, on every path",
+            )?;
+            return owned_vec(self.budget);
+        }
+        reverse(self.budget, &mut live)?;
+        if !live.is_empty() {
+            self.drops.append(self.budget, at, live)?;
+        } else {
+            retire::finish(self.budget, live, Ok(()))?;
+        }
+        self.budget.sort(
+            u64::try_from(covered.len()).map_err(|_| self.budget.overflow_error())?,
+            4,
+        )?;
+        self.budget.poll()?;
+        covered.sort_unstable();
+        Ok(covered)
+    }
+
+    fn live_drops(&self, excluded: &[u32]) -> Result<storage::DropList> {
+        let mut live = empty_drop_list(self.budget)?;
+        for slot in &self.block_slots {
+            self.budget.work(1)?;
+            if excluded.binary_search(slot).is_ok() || (*slot == 0 && self.closing.is_some()) {
+                continue;
+            }
+            let Some(status) = self.state.get(self.budget, *slot)? else {
+                continue;
+            };
+            if matches!(
+                status.ownership,
+                Ownership::Live { .. } | Ownership::Borrowed
+            ) {
+                push_drop(self.budget, &mut live, self.make_drop(*slot, status)?)?;
+            }
+        }
+        reverse(self.budget, &mut live)?;
+        Ok(live)
+    }
+
+    fn record_unwind(&mut self, at: Span) -> Result<()> {
+        self.record_unwind_except(at, &[])
+    }
+
+    fn record_unwind_except(&mut self, at: Span, excluded: &[u32]) -> Result<()> {
+        let live = self.live_drops(excluded)?;
+        if live.is_empty() {
+            retire::finish(self.budget, live, Ok(()))?;
+            self.unwind_drops.remove(self.budget, at)
+        } else {
+            self.unwind_drops.set(self.budget, at, live)
         }
     }
 
-    // ---- uses ----
-
-    fn take_path(&mut self, slot: u32, path: Vec<u32>, span: Span) {
-        let Some(status) = self.state.get(&slot) else {
-            return;
-        };
-        if !path.is_empty() && self.world.is_resource(&status.ty) {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "resource-field",
-                    span,
-                    "a declared resource is one linear leaf; its fields cannot be moved out separately",
-                )
-                .with_fixit(
-                    "consume the whole resource, usually by pattern matching inside its `close`",
-                    Vec::new(),
-                    crate::diagnostics::Applicability::MaybeIncorrect,
-                ),
-            );
-            return;
+    fn leave_block(&mut self, flow: Flow, at: Span, outgoing: Option<ExprId>) -> Result<()> {
+        if flow == Flow::Normal {
+            let mut excluded = owned_vec(self.budget)?;
+            let mut capacity = 0;
+            if let Some(slot) = outgoing
+                .map(|expr| self.linear_temp(expr))
+                .transpose()?
+                .flatten()
+            {
+                push_scalar(self.budget, &mut excluded, &mut capacity, || slot)?;
+            }
+            let mut covered = self.record_drops_except(
+                at,
+                self.block_starts
+                    .len()
+                    .checked_sub(1)
+                    .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?,
+                &excluded,
+            )?;
+            let mut covered_capacity = crate::compiler_control::logical_capacity_growth(
+                0,
+                u64::try_from(covered.len()).map_err(|_| self.budget.overflow_error())?,
+            )
+            .ok_or_else(|| self.budget.overflow_error())?;
+            for slot in &excluded {
+                push_scalar(self.budget, &mut covered, &mut covered_capacity, || *slot)?;
+            }
+            self.budget.sort(
+                u64::try_from(covered.len()).map_err(|_| self.budget.overflow_error())?,
+                4,
+            )?;
+            self.budget.poll()?;
+            covered.sort_unstable();
+            self.record_unwind_except(at, &covered)?;
+            retire::finish(self.budget, excluded, Ok(()))?;
+            retire::finish(self.budget, covered, Ok(()))?;
         }
-        if matches!(status.ownership, Ownership::Borrowed) {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "resource-moved-out-of-borrow",
-                    span,
-                    "an `inout` linear value belongs to the caller and cannot be given away",
-                )
-                .with_fixit(
-                    "take it by value if this function is meant to consume it",
-                    Vec::new(),
-                    crate::diagnostics::Applicability::MaybeIncorrect,
-                ),
-            );
-            return;
+        let start = self
+            .block_starts
+            .last()
+            .copied()
+            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+        for index in start..self.block_slots.len() {
+            self.budget.work(1)?;
+            self.state.remove(self.budget, self.block_slots[index])?;
+        }
+        let count = self.block_slots.len() - start;
+        budgeted_truncate(
+            self.budget,
+            &mut self.block_slots,
+            start,
+            u64::try_from(count).map_err(|_| self.budget.overflow_error())?,
+        )?;
+        let last = self.block_starts.len() - 1;
+        budgeted_truncate(self.budget, &mut self.block_starts, last, 1)
+    }
+
+    fn take_path(&mut self, slot: u32, path: Path, span: Span) -> Result<()> {
+        let Some(status) = self.state.get(self.budget, slot)? else {
+            return path.finish(self.budget);
+        };
+        self.budget.work(1)?;
+        let resource_field = !path.is_empty() && self.world.is_resource(status.ty);
+        let borrowed = matches!(status.ownership, Ownership::Borrowed);
+        if resource_field {
+            self.report_fixit(
+                "resource-field",
+                span,
+                "a declared resource is one linear leaf; its fields cannot be moved out separately",
+                "consume the whole resource, usually by pattern matching inside its `close`",
+            )?;
+            return path.finish(self.budget);
+        }
+        if borrowed {
+            self.report_fixit(
+                "resource-moved-out-of-borrow",
+                span,
+                "an `inout` linear value belongs to the caller and cannot be given away",
+                "take it by value if this function is meant to consume it",
+            )?;
+            return path.finish(self.budget);
         }
         if self.in_guard {
-            self.diagnostics.push(
-                Diagnostic::error(
-                    "resource-moved-in-guard",
-                    span,
-                    "a `match` guard cannot move a linear value: it runs on arms that are not taken",
-                )
-                .with_fixit(
-                    "test something that does not consume it, and move it inside the arm",
-                    Vec::new(),
-                    crate::diagnostics::Applicability::MaybeIncorrect,
-                ),
-            );
-            return;
+            self.report_fixit(
+                "resource-moved-in-guard",
+                span,
+                "a `match` guard cannot move a linear value: it runs on arms that are not taken",
+                "test something that does not consume it, and move it inside the arm",
+            )?;
+            return path.finish(self.budget);
         }
-        let conflict = match &status.ownership {
-            Ownership::Moved { at } => Some(("this linear value was already moved", *at)),
-            Ownership::Maybe { at } => Some(("this linear value may already have been moved", *at)),
-            Ownership::Live { moved } => moved
-                .iter()
-                .find(|(other, _)| overlaps(&path, other))
-                .map(|(_, at)| ("this part of the value was already moved", *at)),
-            Ownership::Borrowed => unreachable!(),
-        };
-        if let Some((message, at)) = conflict {
-            self.move_error(span, at, message);
-            self.state.get_mut(&slot).expect("known slot").ownership =
-                Ownership::Moved { at: span };
-            return;
-        }
-        let status = self.state.get_mut(&slot).expect("live slot");
-        if path.is_empty() {
-            status.ownership = Ownership::Moved { at: span };
-        } else if let Ownership::Live { moved } = &mut status.ownership {
-            moved.insert(path, span);
-        }
-    }
-
-    fn read_path(&mut self, slot: u32, path: &[u32], span: Span) {
-        let conflict = match self.state.get(&slot).map(|status| &status.ownership) {
+        let conflict = match self
+            .state
+            .get(self.budget, slot)?
+            .map(|status| &status.ownership)
+        {
             Some(Ownership::Moved { at }) => Some(("this linear value was already moved", *at)),
             Some(Ownership::Maybe { at }) => {
                 Some(("this linear value may already have been moved", *at))
             }
             Some(Ownership::Live { moved }) => moved
-                .iter()
-                .find(|(other, _)| overlaps(path, other))
-                .map(|(_, at)| ("this part of the value was already moved", *at)),
-            _ => None,
+                .first_conflict(self.budget, path.as_slice())?
+                .map(|at| ("this part of the value was already moved", at)),
+            Some(Ownership::Borrowed) | None => None,
         };
         if let Some((message, at)) = conflict {
-            self.move_error(span, at, message);
+            self.move_error(span, at, message)?;
+            let next = Ownership::moved(self.budget, span)?;
+            self.state
+                .get_mut(self.budget, slot)?
+                .expect("known linear slot")
+                .replace_ownership(self.budget, next)?;
+            return path.finish(self.budget);
+        }
+        if path.is_empty() {
+            let next = Ownership::moved(self.budget, span)?;
+            self.state
+                .get_mut(self.budget, slot)?
+                .expect("known live slot")
+                .replace_ownership(self.budget, next)?;
+            path.finish(self.budget)
+        } else {
+            let status = self
+                .state
+                .get_mut(self.budget, slot)?
+                .expect("known live slot");
+            let Ownership::Live { moved } = &mut status.ownership else {
+                return Err(self.budget.stop_error(CompilerError::Invalidated));
+            };
+            moved.insert(self.budget, path, span)
         }
     }
 
-    fn move_error(&mut self, span: Span, at: Span, message: &str) {
-        let mut diagnostic = Diagnostic::error("use-after-move", span, message);
-        diagnostic.labels.push(Label {
-            span: at,
-            message: "moved here".to_string(),
-        });
-        diagnostic.fixits.push(crate::diagnostics::FixIt {
-            message: "a linear value is not copyable: use it before the move, or have the callee give it back".to_string(),
-            edits: Vec::new(),
-            applicability: crate::diagnostics::Applicability::MaybeIncorrect,
-        });
-        self.diagnostics.push(diagnostic);
+    fn read_path(&mut self, slot: u32, path: &[u32], span: Span) -> Result<()> {
+        let conflict = match self
+            .state
+            .get(self.budget, slot)?
+            .map(|status| &status.ownership)
+        {
+            Some(Ownership::Moved { at }) => Some(("this linear value was already moved", *at)),
+            Some(Ownership::Maybe { at }) => {
+                Some(("this linear value may already have been moved", *at))
+            }
+            Some(Ownership::Live { moved }) => moved
+                .first_conflict(self.budget, path)?
+                .map(|at| ("this part of the value was already moved", at)),
+            _ => None,
+        };
+        if let Some((message, at)) = conflict {
+            self.move_error(span, at, message)?;
+        }
+        Ok(())
     }
 
-    fn place(&self, mut expr: ExprId) -> Option<(PlaceRoot, Vec<u32>)> {
-        let mut path = Vec::new();
+    fn place(&self, mut expr: ExprId) -> Result<Option<(PlaceRoot, Path)>> {
+        let mut path = Path::new(self.budget)?;
         loop {
-            match self.ast.expr(expr).kind {
+            match self.expr_kind(expr)? {
                 ExprKind::Name(_) => {
+                    self.budget.lookup(4)?;
                     let root = match self.tables.name_res.get(&expr) {
                         Some(NameRes::Local(slot)) => PlaceRoot::Local(*slot),
                         Some(NameRes::Capture(_)) => PlaceRoot::Capture,
-                        _ => return None,
+                        _ => {
+                            path.finish(self.budget)?;
+                            return Ok(None);
+                        }
                     };
-                    path.reverse();
-                    return Some((root, path));
+                    path.reverse(self.budget)?;
+                    return Ok(Some((root, path)));
                 }
                 ExprKind::Field {
                     base,
                     optional: false,
                     ..
                 } => {
-                    path.push(*self.tables.field_res.get(&expr)?);
-                    expr = base;
+                    self.budget.lookup(4)?;
+                    let Some(field) = self.tables.field_res.get(&expr) else {
+                        path.finish(self.budget)?;
+                        return Ok(None);
+                    };
+                    path.push(self.budget, *field)?;
+                    expr = *base;
                 }
-                _ => return None,
+                _ => {
+                    path.finish(self.budget)?;
+                    return Ok(None);
+                }
             }
         }
     }
 
-    fn linear_place(&mut self, expr: ExprId) -> Option<(u32, Vec<u32>)> {
-        if !self.tables.linear_exprs.contains_key(&expr) {
-            return None;
+    fn linear_place(&mut self, expr: ExprId) -> Result<Option<(u32, Path)>> {
+        if self.linear_ty(expr)?.is_none() {
+            return Ok(None);
         }
-        match self.place(expr) {
-            Some((PlaceRoot::Local(slot), path)) => Some((slot, path)),
-            Some((PlaceRoot::Capture, _)) => {
+        match self.place(expr)? {
+            Some((PlaceRoot::Local(slot), path)) => Ok(Some((slot, path))),
+            Some((PlaceRoot::Capture, path)) => {
                 let (message, help) = if self.in_spawn {
                     (
                         "a spawned task cannot take a linear value with it",
@@ -667,196 +1172,300 @@ impl<'a> Walk<'a> {
                         "pass it in as an argument instead, so the move is written down",
                     )
                 };
-                self.diagnostics.push(
-                    Diagnostic::error("resource-captured", self.ast.expr(expr).span, message)
-                        .with_fixit(
-                            help,
-                            Vec::new(),
-                            crate::diagnostics::Applicability::MaybeIncorrect,
-                        ),
-                );
-                None
+                self.report_fixit("resource-captured", self.expr_span(expr)?, message, help)?;
+                path.finish(self.budget)?;
+                Ok(None)
             }
-            _ => None,
+            None => Ok(None),
         }
     }
 
-    /// Declares whatever a pattern binds that carries a resource. Taking a
-    /// resource apart is how it ends, so the pieces are linear too.
-    fn bind_pattern(&mut self, pat: ast::PatId) {
-        for pat in collect::pattern_nodes(self.ast, pat) {
-            if let Some(ty) = self.tables.linear_pats.get(&pat).cloned()
-                && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(&pat)
-            {
-                let slot = *slot;
-                self.declare(slot, self.ast.pat(pat).span, ty);
+    fn bind_pattern(&mut self, pat: ast::PatId) -> Result<()> {
+        let nodes = collect::pattern_nodes(self.budget, self.ast, pat)?;
+        let result = (|| {
+            for pat in &nodes {
+                self.budget.work(1)?;
+                self.budget.lookup(4)?;
+                self.budget.lookup(4)?;
+                if let Some(ty) = self.tables.linear_pats.get(pat)
+                    && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(pat)
+                {
+                    self.declare(*slot, self.ast.pat(*pat).span, ty)?;
+                }
             }
-        }
+            Ok(())
+        })();
+        retire::finish(self.budget, nodes, result)
     }
 
-    fn bind_borrowed(&mut self, pat: ast::PatId) {
-        let Some(ty) = self.tables.linear_pats.get(&pat).cloned() else {
-            return;
+    fn bind_borrowed(&mut self, pat: ast::PatId) -> Result<()> {
+        self.budget.lookup(4)?;
+        let Some(ty) = self.tables.linear_pats.get(&pat) else {
+            return Ok(());
         };
+        self.budget.lookup(4)?;
         let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(&pat) else {
-            return;
+            return Ok(());
         };
         let slot = *slot;
-        self.state.insert(
-            slot,
-            Status {
-                name: self.ast.pat(pat).span,
-                ty,
-                ownership: Ownership::Borrowed,
-            },
-        );
-        self.blocks.last_mut().expect("a block").push(slot);
+        let status = Status::new(
+            self.budget,
+            self.ast.pat(pat).span,
+            ty,
+            Ownership::borrowed(self.budget)?,
+        )?;
+        self.state.insert(self.budget, slot, status)?;
+        push_scalar(
+            self.budget,
+            &mut self.block_slots,
+            &mut self.block_slot_capacity,
+            || slot,
+        )
     }
 
-    fn rejoin(&mut self, entry: HashMap<u32, Status>) {
-        let taken = std::mem::take(&mut self.state);
-        self.state = merge(entry, taken);
+    fn rejoin(&mut self, entry: State<'a>) -> Result<()> {
+        let empty = State::new(self.budget)?;
+        let taken = std::mem::replace(&mut self.state, empty);
+        let joined = merge(self.budget, entry, taken)?;
+        self.set_state(joined)
     }
 
-    fn receiver_borrows(&self, expr: ExprId) -> bool {
-        let Some(res) = self.tables.call_res.get(&expr) else {
-            return false;
+    fn receiver_borrows(&self, expr: ExprId) -> Result<bool> {
+        self.budget.lookup(4)?;
+        let Some(resolution) = self.tables.call_res.get(&expr) else {
+            return Ok(false);
         };
-        match res.target {
-            CallTarget::Fn(id) => self
-                .world
-                .fn_info(id)
-                .params
-                .first()
-                .is_some_and(|p| p.inout),
-            CallTarget::Builtin(id) => self.world.builtin(id).first_inout,
+        let borrows = match &resolution.target {
+            CallTarget::Fn(id) => {
+                self.budget.lookup(4)?;
+                self.world
+                    .fn_info(*id)
+                    .params
+                    .first()
+                    .is_some_and(|parameter| parameter.inout)
+            }
+            CallTarget::Builtin(id) => {
+                self.budget.lookup(4)?;
+                self.world.builtin(*id).first_inout
+            }
             CallTarget::Value => true,
             _ => false,
-        }
+        };
+        Ok(borrows)
     }
 
-    fn join(&mut self, then_state: HashMap<u32, Status>, then_flow: Flow, else_flow: Flow) -> Flow {
+    fn join(&mut self, then_state: State<'a>, then_flow: Flow, else_flow: Flow) -> Result<Flow> {
         match (then_flow.diverges(), else_flow.diverges()) {
-            (true, true) | (true, false) => {}
-            (false, true) => {
-                self.state = then_state;
-            }
+            (true, _) => then_state.finish(self.budget)?,
+            (false, true) => self.set_state(then_state)?,
             (false, false) => {
-                let taken = std::mem::take(&mut self.state);
-                self.state = merge(then_state, taken);
+                let empty = State::new(self.budget)?;
+                let else_state = std::mem::replace(&mut self.state, empty);
+                let joined = merge(self.budget, then_state, else_state)?;
+                self.set_state(joined)?;
             }
         }
-        then_flow.join(else_flow)
+        Ok(then_flow.join(else_flow))
     }
 
-    fn record_assign_unwinds(&mut self, target: ExprId) {
-        let mut pending = vec![target];
-        while let Some(target) = pending.pop() {
-            self.record_unwind(self.ast.expr(target).span);
-            if let ExprKind::Tuple(targets) = &self.ast.expr(target).kind {
-                pending.extend(targets.iter().rev().copied());
+    fn record_assign_unwinds(&mut self, target: ExprId) -> Result<()> {
+        let mut pending = owned_vec(self.budget)?;
+        let mut capacity = 0;
+        push_scalar(self.budget, &mut pending, &mut capacity, || target)?;
+        while let Some(target) = pop_scalar(self.budget, &mut pending)? {
+            self.record_unwind(self.expr_span(target)?)?;
+            if let ExprKind::Tuple(targets) = self.expr_kind(target)? {
+                for target in targets.iter().rev() {
+                    self.budget.work(1)?;
+                    push_scalar(self.budget, &mut pending, &mut capacity, || *target)?;
+                }
             }
         }
+        retire::finish(self.budget, pending, Ok(()))
     }
 
-    fn restore_path(&mut self, slot: u32, path: &[u32], span: Span) {
-        let Some(status) = self.state.get(&slot) else {
-            return;
+    fn restore_path(&mut self, slot: u32, path: &[u32], span: Span) -> Result<()> {
+        let Some(status) = self.state.get(self.budget, slot)? else {
+            return Ok(());
         };
-        let next = match &status.ownership {
-            Ownership::Moved { .. } if path.is_empty() => Some(BTreeMap::new()),
-            Ownership::Maybe { at } if path.is_empty() => {
-                self.move_error(
-                    span,
-                    *at,
-                    "this linear value may still be live on another path, so it cannot be overwritten",
-                );
-                return;
+        match &status.ownership {
+            Ownership::Moved { .. } if path.is_empty() => {
+                let next = Ownership::live(self.budget)?;
+                self.state
+                    .get_mut(self.budget, slot)?
+                    .expect("known moved slot")
+                    .replace_ownership(self.budget, next)
             }
-            Ownership::Moved { at } | Ownership::Maybe { at } => {
-                self.move_error(
-                    span,
-                    *at,
-                    "the containing value is not available to assign through",
-                );
-                return;
-            }
-            Ownership::Borrowed => {
-                self.diagnostics.push(Diagnostic::error(
-                    "resource-overwritten",
-                    span,
-                    "this would overwrite a linear value owned by the caller",
-                ));
-                return;
-            }
+            Ownership::Maybe { at } if path.is_empty() => self.move_error(
+                span,
+                *at,
+                "this linear value may still be live on another path, so it cannot be overwritten",
+            ),
+            Ownership::Moved { at } | Ownership::Maybe { at } => self.move_error(
+                span,
+                *at,
+                "the containing value is not available to assign through",
+            ),
+            Ownership::Borrowed => self.report(
+                "resource-overwritten",
+                span,
+                "this would overwrite a linear value owned by the caller",
+            ),
             Ownership::Live { moved } => {
-                let mut next = moved.clone();
-                if let Some((_, at)) = next.iter().find(|(moved, _)| {
-                    path != moved.as_slice() && path.starts_with(moved.as_slice())
-                }) {
-                    self.move_error(span, *at, "the containing part was already moved");
-                    return;
+                if let Some(at) = moved.has_strict_prefix_of(self.budget, path)? {
+                    return self.move_error(span, at, "the containing part was already moved");
                 }
-                if next.remove(path).is_none() {
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "resource-overwritten",
-                            span,
-                            "this would overwrite a linear value that is still live",
-                        )
-                        .with_fixit(
-                            "move that part out before assigning its replacement",
-                            Vec::new(),
-                            crate::diagnostics::Applicability::MaybeIncorrect,
-                        ),
-                    );
-                    return;
+                let removed = {
+                    let status = self
+                        .state
+                        .get_mut(self.budget, slot)?
+                        .expect("known live slot");
+                    let Ownership::Live { moved } = &mut status.ownership else {
+                        return Err(self.budget.stop_error(CompilerError::Invalidated));
+                    };
+                    moved.remove(self.budget, path)?
+                };
+                if removed {
+                    Ok(())
+                } else {
+                    self.report_fixit(
+                        "resource-overwritten",
+                        span,
+                        "this would overwrite a linear value that is still live",
+                        "move that part out before assigning its replacement",
+                    )
                 }
-                Some(next)
             }
-        };
-        if let Some(moved) = next {
-            self.state.get_mut(&slot).expect("known slot").ownership = Ownership::Live { moved };
         }
     }
 }
 
-/// Two paths meeting: a slot gone on one side and not the other is `Maybe`,
-/// which is neither usable nor droppable.
-fn merge(a: HashMap<u32, Status>, b: HashMap<u32, Status>) -> HashMap<u32, Status> {
-    let mut out = a;
-    for (slot, right) in b {
-        let Some(mut left) = out.remove(&slot) else {
-            out.insert(slot, right);
+enum MergeAction {
+    TakeRight { index: usize },
+    KeepLeft { index: usize },
+    Replace { index: usize, ownership: Ownership },
+}
+
+fn push_merge_action(
+    budget: &dyn Budget,
+    actions: &mut Vec<MergeAction>,
+    capacity: &mut u64,
+    make: impl FnOnce() -> MergeAction,
+) -> Result<()> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    let required = actions
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    reserve_vec(budget, actions, capacity, required)?;
+    let action = admit(budget, 1, make)?;
+    budget.poll()?;
+    actions.push(action);
+    Ok(())
+}
+
+fn merge_replacement(
+    budget: &dyn Budget,
+    left: &Status<'_>,
+    right: &Status<'_>,
+) -> Result<Option<Ownership>> {
+    match (&left.ownership, &right.ownership) {
+        (Ownership::Live { moved: left_paths }, Ownership::Live { moved: right_paths }) => {
+            left_paths
+                .first_difference(budget, right_paths, left.name)?
+                .map(|at| Ownership::maybe(budget, at))
+                .transpose()
+        }
+        (Ownership::Moved { .. }, Ownership::Moved { .. }) => Ok(None),
+        (Ownership::Moved { at }, _) | (_, Ownership::Moved { at }) => {
+            Ok(Some(Ownership::maybe(budget, *at)?))
+        }
+        (Ownership::Borrowed, _) => Ok(None),
+        (_, Ownership::Borrowed) => Ok(Some(Ownership::borrowed(budget)?)),
+        (Ownership::Maybe { .. }, _) => Ok(None),
+        (Ownership::Live { .. }, Ownership::Maybe { at }) => {
+            Ok(Some(Ownership::maybe(budget, *at)?))
+        }
+    }
+}
+
+fn merge<'a>(budget: &dyn Budget, mut left: State<'a>, mut right: State<'a>) -> Result<State<'a>> {
+    let mut actions = owned_vec(budget)?;
+    let mut action_capacity = 0;
+    let right_slots = u64::try_from(right.len()).map_err(|_| budget.overflow_error())?;
+    let mut commit_work = add(budget, 2, right_slots)?;
+    for index in 0..right.len() {
+        budget.work(1)?;
+        let Some(right_status) = right.status_at(index) else {
             continue;
         };
-        let name = left.name;
-        left.ownership = match (&left.ownership, &right.ownership) {
-            (Ownership::Live { moved: left }, Ownership::Live { moved: right })
-                if left == right =>
-            {
-                Ownership::Live {
-                    moved: left.clone(),
-                }
+        if let Some(left_status) = left.status_at(index) {
+            let replacement = merge_replacement(budget, left_status, right_status)?;
+            commit_work = add(budget, commit_work, 1)?;
+            commit_work = add(
+                budget,
+                commit_work,
+                right_status.retirement_work_in(budget)?,
+            )?;
+            if let Some(ownership) = replacement {
+                commit_work = add(
+                    budget,
+                    commit_work,
+                    left_status.ownership.retirement_work_in(budget)?,
+                )?;
+                push_merge_action(budget, &mut actions, &mut action_capacity, || {
+                    MergeAction::Replace { index, ownership }
+                })?;
+            } else {
+                push_merge_action(budget, &mut actions, &mut action_capacity, || {
+                    MergeAction::KeepLeft { index }
+                })?;
             }
-            (Ownership::Live { moved: left }, Ownership::Live { moved: right }) => {
-                let at = left
-                    .iter()
-                    .find(|(path, _)| !right.contains_key(*path))
-                    .or_else(|| right.iter().find(|(path, _)| !left.contains_key(*path)))
-                    .map(|(_, at)| *at)
-                    .unwrap_or(name);
-                Ownership::Maybe { at }
-            }
-            (Ownership::Moved { at }, Ownership::Moved { .. }) => Ownership::Moved { at: *at },
-            (Ownership::Moved { at }, _) | (_, Ownership::Moved { at }) => {
-                Ownership::Maybe { at: *at }
-            }
-            (Ownership::Borrowed, _) | (_, Ownership::Borrowed) => Ownership::Borrowed,
-            (Ownership::Maybe { at }, _) => Ownership::Maybe { at: *at },
-            (Ownership::Live { .. }, Ownership::Maybe { at }) => Ownership::Maybe { at: *at },
-        };
-        out.insert(slot, left);
+        } else {
+            commit_work = add(budget, commit_work, 1)?;
+            push_merge_action(budget, &mut actions, &mut action_capacity, || {
+                MergeAction::TakeRight { index }
+            })?;
+        }
     }
-    out
+    if right.len() > left.len() {
+        left.ensure(
+            budget,
+            u32::try_from(right.len() - 1).map_err(|_| budget.overflow_error())?,
+        )?;
+    }
+    budget.work(commit_work)?;
+    budget.poll()?;
+    for action in actions {
+        match action {
+            MergeAction::TakeRight { index } => {
+                let status = right.take_at(index).expect("prepared right merge slot");
+                left.put_at(index, status);
+            }
+            MergeAction::KeepLeft { index } => {
+                drop(right.take_at(index).expect("prepared merged-away slot"));
+            }
+            MergeAction::Replace { index, ownership } => {
+                left.status_mut_at(index)
+                    .expect("prepared left merge slot")
+                    .replace_ownership_after_poll(ownership);
+                drop(right.take_at(index).expect("prepared merged-away slot"));
+            }
+        }
+    }
+    drop(right);
+    Ok(left)
+}
+
+fn budgeted_truncate<T>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    length: usize,
+    retirement: u64,
+) -> Result<()> {
+    budget.work(retirement)?;
+    budget.poll()?;
+    values.truncate(length);
+    Ok(())
 }

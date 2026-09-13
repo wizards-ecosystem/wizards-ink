@@ -17,7 +17,7 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 | Multicore | One host thread; the scheduler is single-threaded and schedule-deterministic, which is a property of this scheduler, not a language guarantee | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
 | Graph domains | Accepted and unbuilt; the ordinary heap stays acyclic and there is no cycle collector | [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md) |
 | Proofs | T1 through T7 are `specified`; none is `argued` or `mechanized` | [formal design](docs/design/formal.md) |
-| Release | No toolchain release or deployed site; `wzi` and `wizc` have `0.0.0` name reservations | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
+| Release | No toolchain release or deployed site; `wzi`, `wizc`, `wizrt`, and `wizrun` have `0.0.0` name reservations | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
 <!-- status:end -->
 
 A crate version, when one is spent, names the completed gate it corresponds to rather
@@ -37,8 +37,8 @@ than a maturity claim ([tooling](docs/design/tooling.md)).
 | Concurrency | Green tasks, scopes, channels, cancellation, deterministic simulation | One host thread; no shared mutable state; VM only |
 | Collections | Insertion-ordered maps and sets over one tombstoned representation | Maps never reach the native tier by design |
 | Tooling | Every command in the [CLI reference](site/src/content/docs/reference/cli.md); `wzi --help` at the same revision is the fact | No released editor integration |
-| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); every query now runs under [declared compiler limits](docs/research/compiler-budgets-2026-09-06.md), and the language server cancels a request its client withdraws; the CLI and MCP still run every request to completion. Retained session state plateaus across a [measured soak](benchmarks/editor-retention/RESULTS.md) of alternating, discarded, refused, withdrawn, file-cycling and whole-session operations |
-| Portable bytecode | A verified, budgeted scalar contract and a detached runner | A closed subset, not the whole language |
+| Editor publication | Prepared updates publish all affected programs and authoritative buffers together; dropped candidates preserve the published revision | [Verified input reuse and rollback](docs/research/editor-publication-2026-09-05.md); configurable editor and query operations enter [declared compiler limits](docs/research/compiler-budgets-2026-09-06.md). Completed and partially completed checker results have tested producer-side cleanup admission. Request-scoped query answers, active request-error messages, recoverable load failures, and semantic rename rejections use controlled normal retirement at their publication or conversion boundary; the Salsa lifecycle gap is recorded below. The language server cancels a request its client withdraws. Retained session state plateaus across a [measured soak](benchmarks/editor-retention/RESULTS.md) of alternating, discarded, refused, withdrawn, file-cycling and whole-session operations |
+| Portable bytecode | A verified, budgeted scalar v1 contract and detached runner; the [Wizard's OS scalar handoff](docs/research/wizards-os-scalar-handoff-2026-09-10.md) is prepared for source-bound qualification at one pinned reachable revision | The remote two-clean-build comparison, Wizard's OS adapter, target ABI result, full-language compatibility, OS gate, G-082, and Foundation Gate 1 remain open |
 
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
 Ubuntu CLI check and a nightly differential/rehearsal soak. The
@@ -66,16 +66,66 @@ restrictions; hosted platform qualification remains open.
   held ([declaration](docs/research/milestone-declarations-2026-09-06.md),
   [record](docs/research/inference-transactions-2026-09-05.md)).
 
-- **Compiler budgets.** Every compiler operation runs under a declared profile of
-  work, logical storage, diagnostic and answer limits, with source, module, import and
-  target admission, and stops with a typed `compiler-budget-exceeded`, `compiler-cancelled`
-  or `compiler-allocation-failed` outcome instead of an abort. The accounting exposed two
+- **Compiler budgets.** Public `*_with_request` library queries take a caller-created
+  `CompilerRequest`; a nondefault public profile comes from validated limits. Each
+  operation in the six configurable frontends enters its selected work,
+  logical storage, diagnostic and answer limits, with source, module, import and target
+  admission. Refusal at an
+  implemented request boundary returns `compiler-budget-exceeded`, `compiler-cancelled` or
+  `compiler-allocation-failed`. The accounting exposed two
   superlinear paths, a parser event insertion and a trait table solved per question,
-  and both are repaired. The profile is the default `V1` in every frontend today: no CLI,
-  LSP or MCP control sets another. The language server honors `$/cancelRequest`
+  and both are repaired. `check`, `fmt`, `fix`, `serve`, `lsp`, and `mcp` accept a
+  validated `--compiler-limits` JSON object; omitted fields select `V1`. Other commands
+  expose no profile control, and their request-aware stages use `V1`. Older ordinary
+  `Result` conveniences also use `V1`; the migrated, formerly infallible convenience
+  surface uses an internal unbounded profile and returns `CompilerError` from covered
+  fallible allocation paths. The
+  [frontend tests](crates/wzi/tests/compiler_limits.rs) exercise refusal through the real
+  binary, both MCP eras, retained editor state, and edit publication only after report
+  admission. Those migrated ordinary methods share the controlled request-taking
+  implementation and preserve typed fallible-allocation errors even when the internal
+  profile disables declared limits. Those conveniences expose no caller cancellation
+  handle; the request-taking boundary enforces the caller's profile and cancellation.
+  The language server honors `$/cancelRequest`
   for the request in flight or one still queued. A property over the generated
   differential corpus pins exact typed refusal one unit of work short of the need,
-  deterministic accounting and clean cancellation; no stress-CI ceiling is recorded
+  deterministic accounting and clean cancellation. The source-bound local Linux memory
+  qualification is `pass` under a 1,073,741,824-byte
+  `RLIMIT_AS` ceiling. The compiler-budget fuzz target's six tracked seeds each completed
+  two deterministic direct replays through construction, normal retirement, answer
+  preparation and publication on the frozen source. This focused replay is not the final
+  seven-target AFL qualification, which has not run; hosted stress qualification also
+  remains open. Producer-side
+  retirement admission and controlled normal retirement are implemented and tested for
+  completed and partially completed `Checked` graphs, including their result shells,
+  transferred nested owners, recoverable rejection and terminal publication. A temporary
+  request consumer receives `PreparedTemporaryChecked` only after the complete field walk
+  is prepaid; REPL compilation likewise keeps its module collection behind a prepaid
+  temporary wrapper. REPL-generated source and rejection text is fallibly owned, and each
+  result either retires at its request boundary or transfers to the caller. The formatter
+  admits every nonempty returned text owner before rendering and admits an unstable-output
+  diagnostic's collection shell, slot, diagnostic and message before construction; empty
+  whitespace output owns no text retirement. Request-scoped query answers, including
+  formatted text, retire their owned fields after response preparation and before
+  publication. Active service request-error messages are built through the controlled
+  formatter and retire on the same boundary in `serve`, both MCP eras and LSP. CLI request
+  owners prepare failures in the selected human, JSON, or SARIF form, retire active
+  controlled messages or recoverable load failures, and then seal once; sticky compiler
+  stops remain sticky. At the service/query boundary, a recoverable compiler load failure
+  normally retires its aggregate, path, and message; a semantic rename rejection normally
+  retires its admitted aggregate and message while it is converted to controlled request
+  text. A stop on either recoverable path uses prepaid abnormal destruction. Other
+  compiler-originated query errors preserve their sticky stop; public convenience results
+  transfer to the application. LSP notification failures borrow their active error while
+  preparing one controlled message, then retire it and seal once. Temporary LSP reply
+  carriers explicitly own hover, location, workspace-change, formatting, completion,
+  code-action, hole-fit, diagnostic-publication, and staged-document values until each is
+  transferred or retired.
+  Focused tests pin field-by-field exact formulas, one-under work and storage, and ordinary
+  failure, cancellation and panic. Salsa-owned inputs, memos, revisions and
+  final database destruction still lack a bounded retirement contract. The local memory
+  result measures its named workloads; it does not establish that contract or the
+  retained-state plateau required by G-024
   ([implementation record](docs/research/compiler-budgets-2026-09-06.md)). The
   ceilings were recalibrated on 2026-09-06 so the [scale measurement](benchmarks/scale/RESULTS.md)
   admits its 1M-line target; that measurement also shows an edit, a completion or a
@@ -172,8 +222,12 @@ specifies and builds it; until then the reserved spellings are landing sites, no
 - Scheduling is single-threaded and schedule-deterministic. That is a property of this
   scheduler, not a language guarantee, and it is weaker than the schedule independence a
   `deterministic` scope buys.
-- Reproducible builds are not a current property: reproducible packages are M2 work and
-  the reproducible self-hosting fixed point is M4 work in the
+- The closed scalar v1 contract's handoff plan requires a two-clean-build comparison,
+  which remains pending in its
+  [source-bound record](docs/research/wizards-os-scalar-handoff-2026-09-10.md). A passing
+  measurement would not establish reproducible compiler binaries, package builds, other
+  artifacts, or the whole language. Reproducible packages remain M2 work and the
+  reproducible self-hosting fixed point remains M4 work in the
   [program map](ROADMAP.md#program-map). Runtime behavior varies through declared host
   effects and through concurrency.
 - Everything under [docs/research/](docs/research/) is evidence, not law: dated passes and

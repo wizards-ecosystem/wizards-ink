@@ -92,7 +92,7 @@ impl<'a> Walk<'a> {
                                         name.text
                                     ),
                                 )?;
-                                walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                                walk.result(materialize::error_type(walk.budget)?)?;
                                 return Ok(());
                             }
                             None => {}
@@ -141,7 +141,7 @@ impl<'a> Walk<'a> {
                                     span,
                                     format_args!("`{module_name}.{}` is not a function", name.text),
                                 )?;
-                                walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                                walk.result(materialize::error_type(walk.budget)?)?;
                                 return Ok(());
                             }
                             None => {
@@ -150,7 +150,7 @@ impl<'a> Walk<'a> {
                                     span,
                                     format_args!("module `{module_name}` has no `{}`", name.text),
                                 )?;
-                                walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                                walk.result(materialize::error_type(walk.budget)?)?;
                                 return Ok(());
                             }
                         }
@@ -180,7 +180,7 @@ impl<'a> Walk<'a> {
                                 )?;
                                 checker.budget.work(1)?;
                                 drop(enum_name);
-                                walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                                walk.result(materialize::error_type(walk.budget)?)?;
                                 return Ok(());
                             }
                         }
@@ -214,7 +214,7 @@ impl<'a> Walk<'a> {
                         )?;
                         checker.budget.work(1)?;
                         drop(enum_name);
-                        walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                        walk.result(materialize::error_type(walk.budget)?)?;
                         return Ok(());
                     }
                 }
@@ -263,7 +263,7 @@ impl<'a> Walk<'a> {
             map_place,
             scope,
             base_diagnostics,
-            recv_ty: materialize::scalar_type(checker.budget, Ty::Error)?,
+            recv_ty: materialize::error_type(checker.budget)?,
             field_allowed: true,
             candidates: Vec::new(),
         };
@@ -296,7 +296,7 @@ impl<'a> Walk<'a> {
                                     input.call.span,
                                 )?;
                             } else {
-                                walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                                walk.result(materialize::error_type(walk.budget)?)?;
                                 walk.ignored_arguments(materialize::copy_args(
                                     checker.budget,
                                     &input.call.args,
@@ -309,7 +309,7 @@ impl<'a> Walk<'a> {
                         },
                     )?;
                 } else {
-                    walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                    walk.result(materialize::error_type(walk.budget)?)?;
                     walk.ignored_arguments(materialize::copy_args(
                         checker.budget,
                         &state.input.call.args,
@@ -332,7 +332,7 @@ impl<'a> Walk<'a> {
             };
             if matches!(checker.shallow(&state.recv_ty)?, Ty::Error) {
                 walk.commit(checker, state.scope)?;
-                walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                walk.result(materialize::error_type(walk.budget)?)?;
                 walk.ignored_arguments(materialize::copy_args(
                     checker.budget,
                     &state.input.call.args,
@@ -371,11 +371,11 @@ impl<'a> Walk<'a> {
                 )?;
                 if !read.is_empty() && !place.is_empty() {
                     if checker.probes.potential(checker.budget)? {
-                        self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+                        self.result(materialize::error_type(self.budget)?)?;
                         return Ok(());
                     }
                     if checker.recover_call_inputs(state.input.call.expr, &state.input.call.args)? {
-                        self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+                        self.result(materialize::error_type(self.budget)?)?;
                         return Ok(());
                     }
                     self.method_map_choices(state, place_ty, read, place)?;
@@ -437,7 +437,7 @@ impl<'a> Walk<'a> {
                                 false,
                             )?;
                             checker.apply_used(&used)?;
-                            walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                            walk.result(materialize::error_type(walk.budget)?)?;
                             return Ok(());
                         }
                         state.candidates =
@@ -522,7 +522,7 @@ impl<'a> Walk<'a> {
                     state.input.name.text
                 ),
             )?;
-            self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+            self.result(materialize::error_type(self.budget)?)?;
             self.ignored_arguments(materialize::copy_args(
                 checker.budget,
                 &state.input.call.args,
@@ -536,11 +536,11 @@ impl<'a> Walk<'a> {
         };
         if field.is_some() && !state.candidates.is_empty() {
             if checker.probes.potential(checker.budget)? {
-                self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+                self.result(materialize::error_type(self.budget)?)?;
                 return Ok(());
             }
             if checker.recover_call_inputs(state.input.call.expr, &state.input.call.args)? {
-                self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+                self.result(materialize::error_type(self.budget)?)?;
                 return Ok(());
             }
         }

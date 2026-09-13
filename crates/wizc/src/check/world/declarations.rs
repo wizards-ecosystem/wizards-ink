@@ -1,23 +1,22 @@
+use super::policy::Policy;
 use crate::ast;
 use crate::check::traits::TraitSet;
-use crate::check::types::materialize::{Materializer, Ordinary, ordinary};
-use crate::diagnostics::Diagnostic;
-
-use super::policy::Policy;
+use crate::check::types::materialize::{Ordinary, ordinary};
 
 pub(super) fn resolve_bounds_with<M: Policy>(
     meter: &M,
     generics: &[ast::GenericParam],
-    diagnostics: &mut Vec<Diagnostic>,
-    storage: &M::Diagnostics,
+    diagnostics: &mut M::DiagnosticStaging,
 ) -> Result<Vec<TraitSet>, M::Error> {
     meter.work(1)?;
     meter.nodes(1)?;
+    meter.prepay_retirement(1)?;
     let mut result = Vec::new();
     let mut capacity = 0;
     for param in generics {
         meter.work(1)?;
         meter.nodes(1)?;
+        meter.prepay_retirement(1)?;
         let mut named = Vec::new();
         let mut named_capacity = 0;
         for bound in &param.bounds {
@@ -27,19 +26,17 @@ pub(super) fn resolve_bounds_with<M: Policy>(
                     meter.work(1)?;
                     meter.nodes(1)?;
                     meter.grow(&mut named, &mut named_capacity, 1)?;
+                    meter.prepay_retirement(1)?;
                     named.push(value);
                 }
-                None => meter.diagnostic(
+                None => meter.staged_diagnostic(
                     diagnostics,
-                    storage,
                     "unknown-trait",
                     bound.span,
-                    || {
-                        meter.format(format_args!(
-                            "no trait `{}`: v0.2 derives Show, Eq, Ord, Hash, and Data structurally",
-                            bound.text
-                        ))
-                    },
+                    format_args!(
+                        "no trait `{}`: v0.2 derives Show, Eq, Ord, Hash, and Data structurally",
+                        bound.text
+                    ),
                 )?,
             }
         }
@@ -69,14 +66,12 @@ pub fn key_of(name: &ast::Name) -> String {
     ordinary(key_of_with(&Ordinary, name))
 }
 
-pub(super) fn key_of_with<M: Materializer>(
-    meter: &M,
-    name: &ast::Name,
-) -> Result<String, M::Error> {
+pub(super) fn key_of_with<M: Policy>(meter: &M, name: &ast::Name) -> Result<String, M::Error> {
     meter.work(1)?;
+    meter.prepay_retirement(1)?;
     if name.text.is_empty() {
         meter.work(1)?;
-        meter.format(format_args!("\0{}", name.span.start))
+        meter.missing_name_key(name.span.start)
     } else {
         let mut key = String::new();
         meter.append(&mut key, &mut 0, &name.text)?;

@@ -1,8 +1,42 @@
 use super::*;
-use crate::check::transaction::retire::{Retirement, add};
-use crate::compiler_control::materialize::text_eq;
+use crate::check::transaction::retire::{self, Retirement, add, finish};
+use crate::compiler_control::materialize::{Prepaid, RetirementPermit, text_eq};
 
 pub(super) type LocalLookup = (NameRes, Ty, bool, bool, bool);
+
+struct BindingSpec<'a> {
+    name: &'a str,
+    ty: BindingTy<'a>,
+    decl: Span,
+    visible_from: u32,
+    over: Span,
+    assignable: bool,
+    is_param: bool,
+}
+
+enum BindingTy<'a> {
+    Copy(&'a Ty),
+    Transfer(Ty),
+}
+
+impl BindingSpec<'_> {
+    fn fail(self, budget: &dyn Budget, error: CompilerError) -> CheckResult<()> {
+        match self.ty {
+            BindingTy::Copy(_) => Err(error),
+            BindingTy::Transfer(ty) => finish(budget, ty, Err(error)),
+        }
+    }
+}
+
+fn reject_body_shell(
+    budget: &dyn Budget,
+    scopes: Prepaid<Vec<ScopeBindings>>,
+    ret: Ty,
+    error: CompilerError,
+) -> CheckResult<()> {
+    let result = finish(budget, scopes.into_inner(), Err(error));
+    finish(budget, ret, result)
+}
 
 impl Checker<'_> {
     pub(super) fn insert_name_res(&mut self, expr: ExprId, value: NameRes) -> CheckResult<()> {
@@ -137,25 +171,29 @@ impl Checker<'_> {
         if code == "cannot-infer" && (self.hole_inside(span)? || self.already_failed(span)?) {
             return Ok(());
         }
-        let diagnostic = crate::compiler_control::diagnostics::new_with(
-            self.budget,
-            Severity::Error,
-            code,
-            span,
-            || message(self.budget),
-        )?;
-        self.push_diagnostic(diagnostic)
+        let budget = self.budget;
+        self.push_diagnostic_with(|| {
+            retire::diagnostic_with(budget, Severity::Error, code, span, || message(budget))
+        })
     }
 
-    pub(super) fn show(&self, ty: &Ty) -> CheckResult<String> {
-        display_in(
-            &self.known(ty)?,
+    pub(super) fn show(&self, ty: &Ty) -> CheckResult<PrepaidText> {
+        let known = self.known(ty)?;
+        let shown = display_prepaid_in(
+            &known,
             &crate::check::types::WithParams {
                 names: self.world,
                 params: &self.generic_names,
             },
             self.budget,
-        )
+        );
+        match shown {
+            Ok(shown) => {
+                finish(self.budget, known, Ok(()))?;
+                Ok(shown)
+            }
+            Err(error) => Err(retire::reject_owner(self.budget, known, error)),
+        }
     }
 
     pub(super) fn check_body_result(
@@ -178,7 +216,7 @@ impl Checker<'_> {
             let span = tail
                 .map(|t| self.ast.expr(t).span)
                 .unwrap_or(self.ast.expr(body).span);
-            self.push_obligation(self.copy_ty(body_ty)?, span, Requirement::Discarded)
+            self.push_discarded_obligation(self.copy_ty(body_ty)?, span)
         } else {
             self.unify_at(
                 body_ty,
@@ -195,7 +233,7 @@ impl Checker<'_> {
             span,
             "compile-time expressions can construct values but not call functions",
         )?;
-        materialize::scalar_type(self.budget, Ty::Error)
+        materialize::error_type(self.budget)
     }
 
     pub(super) fn unify_at(
@@ -205,42 +243,75 @@ impl Checker<'_> {
         span: Span,
         what: &str,
     ) -> CheckResult<()> {
-        if let Err((a, b)) = self.unify(found, expected)? {
-            let found = self.show(&a)?;
-            let expected = self.show(&b)?;
-            let mut contains_error = false;
-            for offset in 0..expected.len() {
-                self.budget.work(1)?;
-                if expected.is_char_boundary(offset)
-                    && crate::db::phase::scan::starts_with(
+        let Err(mismatch) = self.unify(found, expected)? else {
+            return Ok(());
+        };
+        let result = (|| {
+            let found_ty = self.known(&mismatch.0)?;
+            let result = (|| {
+                let expected_ty = self.known(&mismatch.1)?;
+                let result = (|| {
+                    let found = display_prepaid_in(
+                        &found_ty,
+                        &crate::check::types::WithParams {
+                            names: self.world,
+                            params: &self.generic_names,
+                        },
                         self.budget,
-                        &expected[offset..],
-                        "{error}",
-                    )?
-                {
-                    contains_error = true;
-                    break;
-                }
-            }
-            let message = if contains_error {
-                format_text(self.budget, format_args!("{what} has type {found}"))?
-            } else {
-                format_text(
-                    self.budget,
-                    format_args!("{what} has type {found}, but {expected} is required here"),
-                )?
-            };
-            self.error("type-mismatch", span, message)?;
-        }
-        Ok(())
+                    )?;
+                    (|| {
+                        let expected = display_prepaid_in(
+                            &expected_ty,
+                            &crate::check::types::WithParams {
+                                names: self.world,
+                                params: &self.generic_names,
+                            },
+                            self.budget,
+                        )?;
+                        found.retire_in(self.budget, |found| {
+                            expected.retire_in(self.budget, |expected| {
+                                let mut contains_error = false;
+                                for offset in 0..expected.len() {
+                                    self.budget.work(1)?;
+                                    if expected.is_char_boundary(offset)
+                                        && crate::db::phase::scan::starts_with(
+                                            self.budget,
+                                            &expected[offset..],
+                                            "{error}",
+                                        )?
+                                    {
+                                        contains_error = true;
+                                        break;
+                                    }
+                                }
+                                self.error_with("type-mismatch", span, |budget| {
+                                    if contains_error {
+                                        format_text(budget, format_args!("{what} has type {found}"))
+                                    } else {
+                                        format_text(
+                                            budget,
+                                            format_args!(
+                                                "{what} has type {found}, but {expected} is required here"
+                                            ),
+                                        )
+                                    }
+                                })
+                            })
+                        })
+                    })()
+                })();
+                finish(self.budget, expected_ty, result)
+            })();
+            finish(self.budget, found_ty, result)
+        })();
+        finish(self.budget, mismatch, result)
     }
 
-    fn push_scope_span(&mut self, span: Span) -> CheckResult<()> {
+    fn prepare_scope_span(&mut self) -> CheckResult<usize> {
         self.budget.work(1)?;
         self.budget.nodes(1)?;
-        let required = self
-            .scope_spans
-            .len()
+        let index = self.scope_spans.len();
+        let required = index
             .checked_add(1)
             .ok_or_else(|| self.budget.overflow_error())?;
         reserve_vec(
@@ -249,41 +320,88 @@ impl Checker<'_> {
             &mut self.resources.scope_spans,
             required,
         )?;
+        Ok(index)
+    }
+
+    fn commit_scope_span(&mut self, index: usize, span: Span) {
+        assert_eq!(
+            self.scope_spans.len(),
+            index,
+            "changed prepared scope spans"
+        );
+        debug_assert!(self.scope_spans.len() < self.scope_spans.capacity());
         self.scope_spans.push(span);
+    }
+
+    fn push_scope_span(&mut self, span: Span) -> CheckResult<()> {
+        let index = self.prepare_scope_span()?;
+        self.commit_scope_span(index, span);
         Ok(())
     }
 
     pub(super) fn push_body(&mut self, key: ExprId, ret: Ty, escaping: bool) -> CheckResult<()> {
-        let storage = self.resources.body(self.budget)?;
-        let scope = self.resources.scope(self.budget)?;
-        self.budget.nodes(1)?;
-        let mut scopes = Vec::new();
-        reserve_vec(
+        let span = self.ast.expr(key).span;
+        let storage = match self.resources.body(self.budget) {
+            Ok(storage) => storage,
+            Err(error) => return finish(self.budget, ret, Err(error)),
+        };
+        if let Err(error) = self.budget.nodes(1) {
+            return finish(self.budget, ret, Err(error));
+        }
+        let mut scopes = match RetirementPermit::new(self.budget, 1) {
+            Ok(permit) => permit.create(Vec::new),
+            Err(error) => return finish(self.budget, ret, Err(error)),
+        };
+        if let Err(error) = reserve_vec(
             self.budget,
-            &mut scopes,
+            scopes.as_mut(),
             &mut self.resources.body[storage].scopes,
             1,
-        )?;
-        scopes.push(scope);
-        self.push_scope_span(self.ast.expr(key).span)?;
-        self.bodies.push_in(
+        ) {
+            return reject_body_shell(self.budget, scopes, ret, error);
+        }
+        let scope_span = match self.prepare_scope_span() {
+            Ok(index) => index,
+            Err(error) => return reject_body_shell(self.budget, scopes, ret, error),
+        };
+        let prepared = match self.bodies.prepare_push_in(
             |bodies| bodies,
+            self.budget,
+            &mut self.resources.bodies,
+            &mut self.resources.body_slots,
+        ) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                return reject_body_shell(self.budget, scopes, ret, error);
+            }
+        };
+        let producer = match prepared.producer() {
+            Ok(producer) => producer,
+            Err(error) => {
+                return reject_body_shell(self.budget, scopes, ret, error);
+            }
+        };
+        let scope = match self.resources.scope(self.budget) {
+            Ok(scope) => scope,
+            Err(error) => return reject_body_shell(self.budget, scopes, ret, error),
+        };
+        producer.publish_with_transferred(scope, |scope| {
+            scopes.as_mut().push(scope);
             BodyCtx {
                 storage,
                 key,
                 ret,
                 escaping,
                 locals: Vec::new(),
-                scopes,
+                scopes: scopes.into_inner(),
                 captures: Vec::new(),
                 cells: HashSet::new(),
                 capture_cells: HashSet::new(),
                 loop_depth: 0,
-            },
-            self.budget,
-            &mut self.resources.bodies,
-            &mut self.resources.body_slots,
-        )
+            }
+        })?;
+        self.commit_scope_span(scope_span, span);
+        Ok(())
     }
 
     fn report_unused_bindings(&mut self, body: &BodyCtx) -> CheckResult<()> {
@@ -313,7 +431,7 @@ impl Checker<'_> {
             let Some(binding) = local.binding.map(|binding| &self.tables.bindings[binding]) else {
                 continue;
             };
-            let diagnostic = crate::compiler_control::diagnostics::new(
+            let diagnostic = retire::diagnostic(
                 self.budget,
                 Severity::Warning,
                 "unused-binding",
@@ -395,13 +513,13 @@ impl Checker<'_> {
         let scope = self.resources.scope(self.budget)?;
         let storage = self.body().storage;
         self.push_scope_span(over)?;
-        self.bodies.push_in(
+        let prepared = self.bodies.prepare_push_in(
             |bodies| &mut bodies.last_mut().expect("body").scopes,
-            scope,
             self.budget,
             &mut self.resources.bodies,
             &mut self.resources.body[storage].scopes,
-        )
+        )?;
+        prepared.publish_transferred(scope)
     }
 
     pub(super) fn pop_scope(&mut self) -> CheckResult<()> {
@@ -431,26 +549,46 @@ impl Checker<'_> {
         Ok(false)
     }
 
-    fn push_local(&mut self, local: LocalInfo) -> CheckResult<u32> {
+    fn push_local(
+        &mut self,
+        assignable: bool,
+        is_param: bool,
+        ty: Ty,
+        binding: Option<usize>,
+        used: bool,
+    ) -> CheckResult<u32> {
         self.budget.nodes(1)?;
         let slot =
             u32::try_from(self.body().locals.len()).map_err(|_| self.budget.overflow_error())?;
         let storage = self.body().storage;
-        self.bodies.push_in(
+        let prepared = match self.bodies.prepare_push_in(
             |bodies| &mut bodies.last_mut().expect("body").locals,
-            local,
             self.budget,
             &mut self.resources.bodies,
             &mut self.resources.body[storage].locals,
-        )?;
+        ) {
+            Ok(prepared) => prepared,
+            Err(error) => return finish(self.budget, ty, Err(error)),
+        };
+        let producer = match prepared.producer() {
+            Ok(producer) => producer,
+            Err(error) => return finish(self.budget, ty, Err(error)),
+        };
+        producer.publish(|| LocalInfo {
+            assignable,
+            is_param,
+            ty,
+            binding,
+            used,
+        })?;
         Ok(slot)
     }
 
     fn push_bound_name(&mut self, name: &str, slot: u32) -> CheckResult<()> {
         self.budget.nodes(1)?;
-        let name = copy_text(self.budget, name)?;
         let storage = self.body().scopes.last().expect("scope").storage;
-        self.bodies.push_in(
+        let budget = self.budget;
+        let prepared = self.bodies.prepare_push_in(
             |bodies| {
                 &mut bodies
                     .last_mut()
@@ -460,24 +598,47 @@ impl Checker<'_> {
                     .expect("scope")
                     .entries
             },
-            (name, slot),
-            self.budget,
+            budget,
             &mut self.resources.bodies,
             &mut self.resources.scopes[storage],
-        )
+        )?;
+        prepared
+            .producer()?
+            .try_publish(|| Ok((copy_text(budget, name)?, slot)))
     }
 
-    fn push_binding(&mut self, binding: Binding) -> CheckResult<usize> {
+    fn push_binding(&mut self, binding: BindingSpec<'_>) -> CheckResult<usize> {
         self.budget.nodes(1)?;
         let index = self.tables.bindings.len();
+        let budget = self.budget;
         resources::capacity(&self.table_storage.bindings, |capacity| {
-            self.tables.push_in(
+            let prepared = match self.tables.prepare_push_in(
                 |tables| &mut tables.bindings,
-                binding,
-                self.budget,
+                budget,
                 &mut self.resources.tables,
                 capacity,
-            )
+            ) {
+                Ok(prepared) => prepared,
+                Err(error) => return binding.fail(budget, error),
+            };
+            let producer = match prepared.producer() {
+                Ok(producer) => producer,
+                Err(error) => return binding.fail(budget, error),
+            };
+            producer.try_publish(|| {
+                Ok(Binding {
+                    name: copy_text(budget, binding.name)?,
+                    ty: match binding.ty {
+                        BindingTy::Copy(ty) => ty.copy_in(budget)?,
+                        BindingTy::Transfer(ty) => ty,
+                    },
+                    decl: binding.decl,
+                    visible_from: binding.visible_from,
+                    over: binding.over,
+                    assignable: binding.assignable,
+                    is_param: binding.is_param,
+                })
+            })
         })?;
         Ok(index)
     }
@@ -503,9 +664,9 @@ impl Checker<'_> {
                 )?,
             )?;
         }
-        let binding = self.push_binding(Binding {
-            name: copy_text(self.budget, name)?,
-            ty: self.copy_ty(&ty)?,
+        let binding = self.push_binding(BindingSpec {
+            name,
+            ty: BindingTy::Copy(&ty),
             decl: span,
             visible_from: self.visible_from.unwrap_or(span.start),
             over: *self.scope_spans.last().expect("scope"),
@@ -513,35 +674,23 @@ impl Checker<'_> {
             is_param,
         })?;
         let nothing_known = matches!(ty, Ty::Error);
-        let slot = self.push_local(LocalInfo {
+        let slot = self.push_local(
             assignable,
             is_param,
             ty,
-            binding: Some(binding),
-            used: is_param || name.starts_with('_') || nothing_known || recovered_use,
-        })?;
+            Some(binding),
+            is_param || name.starts_with('_') || nothing_known || recovered_use,
+        )?;
         self.push_bound_name(name, slot)?;
         Ok(slot)
     }
 
     pub(super) fn reserve_param(&mut self, inout: bool, ty: Ty) -> CheckResult<u32> {
-        self.push_local(LocalInfo {
-            assignable: inout,
-            is_param: true,
-            ty,
-            binding: None,
-            used: true,
-        })
+        self.push_local(inout, true, ty, None, true)
     }
 
     pub(super) fn reserve_hidden(&mut self, ty: Ty) -> CheckResult<u32> {
-        self.push_local(LocalInfo {
-            assignable: false,
-            is_param: false,
-            ty,
-            binding: None,
-            used: true,
-        })
+        self.push_local(false, false, ty, None, true)
     }
 
     pub(super) fn attach_param_name(
@@ -562,9 +711,10 @@ impl Checker<'_> {
                 )?,
             )?;
         }
-        let binding = self.push_binding(Binding {
-            name: copy_text(self.budget, name)?,
-            ty: self.copy_ty(&self.body().locals[slot as usize].ty)?,
+        let local_ty = self.copy_ty(&self.body().locals[slot as usize].ty)?;
+        let binding = self.push_binding(BindingSpec {
+            name,
+            ty: BindingTy::Transfer(local_ty),
             decl: span,
             visible_from: self.visible_from.unwrap_or(span.start),
             over: *self.scope_spans.last().expect("scope"),
@@ -667,23 +817,25 @@ impl Checker<'_> {
                     }
                 }
                 self.budget.nodes(1)?;
-                let capture = CaptureInfo {
-                    source,
-                    name: copy_text(self.budget, name)?,
-                    ty: self.copy_ty(&ty)?,
-                    mutability,
-                    is_fn_param,
-                };
                 let storage = self.bodies[body].storage;
                 let at = u32::try_from(self.bodies[body].captures.len())
                     .map_err(|_| self.budget.overflow_error())?;
-                self.bodies.push_in(
+                let budget = self.budget;
+                let prepared = self.bodies.prepare_push_in(
                     move |bodies| &mut bodies[body].captures,
-                    capture,
-                    self.budget,
+                    budget,
                     &mut self.resources.bodies,
                     &mut self.resources.body[storage].captures,
                 )?;
+                prepared.producer()?.try_publish(|| {
+                    Ok(CaptureInfo {
+                        source,
+                        name: copy_text(budget, name)?,
+                        ty: ty.copy_in(budget)?,
+                        mutability,
+                        is_fn_param,
+                    })
+                })?;
                 at
             };
             source = CaptureSource::Capture(index);

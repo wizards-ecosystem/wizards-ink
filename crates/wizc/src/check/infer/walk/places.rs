@@ -1,4 +1,5 @@
 use super::*;
+use crate::check::transaction::retire;
 
 impl<'a> Walk<'a> {
     pub(in super::super) fn place(&mut self, expr: ExprId, need_mut: bool) -> CheckResult<()> {
@@ -48,7 +49,7 @@ impl<'a> Walk<'a> {
                         span,
                         "expected a variable, field path, or index",
                     )?;
-                    walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                    walk.result(materialize::error_type(walk.budget)?)?;
                 }
             }
 
@@ -94,10 +95,10 @@ Ok(())
 })?;
                     for elem in elems.into_iter().rev() { walk.assignment_target(elem, false)?; }
                 }
-                ExprKind::Missing => walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?,
+                ExprKind::Missing => walk.result(materialize::error_type(walk.budget)?)?,
                 _ => {
                     checker.error("invalid-assign-target", span, "only a variable, a field path, an index, or a tuple of those can be assigned")?;
-                    walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                    walk.result(materialize::error_type(walk.budget)?)?;
                 }
             }
 
@@ -121,18 +122,42 @@ Ok(())
             Ty::List(_) => {
                 self.next(move |checker, walk| {
                     let ty = walk.take()?;
-                    if matches!(checker.shallow(&ty)?, Ty::Struct(id, _) if id == checker.world.range) {
+                    let budget = checker.budget;
+                    let mut is_range = false;
+                    let result = (|| {
+                        let shallow = checker.shallow(&ty)?;
+                        is_range =
+                            matches!(&shallow, Ty::Struct(id, _) if *id == checker.world.range);
+                        retire::finish(budget, shallow, Ok(()))
+                    })();
+                    if let Err(error) = result {
+                        return retire::finish(budget, ty, Err(error));
+                    }
+                    if is_range {
+                        retire::finish(budget, ty, Ok(()))?;
                         checker.insert_index_kind(expr, IndexKind::ListSlice)?;
                         walk.result(container)?;
                     } else {
-                        checker.unify_at(&ty, &Ty::Int, checker.ast.expr(index).span, "a list index")?;
+                        let result = (|| {
+                            let expected = materialize::int_type(budget)?;
+                            let result = checker.unify_at(
+                                &ty,
+                                &expected,
+                                checker.ast.expr(index).span,
+                                "a list index",
+                            );
+                            retire::finish(budget, expected, result)
+                        })();
+                        retire::finish(budget, ty, result)?;
                         checker.insert_index_kind(expr, IndexKind::ListIndex)?;
-                        let Ty::List(elem) = &mut container else { unreachable!() };
+                        let Ty::List(elem) = &mut container else {
+                            unreachable!()
+                        };
                         walk.result(elem.take())?;
                     }
 
-Ok(())
-})?;
+                    Ok(())
+                })?;
                 self.infer(index, None)?;
             }
             Ty::Map(key, value) => {
@@ -162,29 +187,27 @@ Ok(())
                     } else {
                         checker.error("no-string-index", span, "strings aren't bracket-indexable: iterate `chars()` or use `s.slice(range)` / `s.byte_slice(range)`")?;
                     }
-                    walk.result(materialize::scalar_type(walk.budget, Ty::Error)?)?;
+                    walk.result(materialize::error_type(walk.budget)?)?;
 
 Ok(())
 })?;
                 self.infer(index, None)?;
             }
-            Ty::Error | Ty::Never => {
-                self.result(materialize::scalar_type(self.budget, Ty::Error)?)?
-            }
+            Ty::Error | Ty::Never => self.result(materialize::error_type(self.budget)?)?,
             Ty::Var(_) => {
                 checker.error(
                     "cannot-infer",
                     span,
                     "the type here isn't known yet: add an annotation",
                 )?;
-                self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+                self.result(materialize::error_type(self.budget)?)?;
             }
             other => {
                 let shown = checker.show(other)?;
-                checker.error("bad-index", span, format_args!("{shown} is not indexable"))?;
-                checker.budget.work(1)?;
-                drop(shown);
-                self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+                shown.retire_in(checker.budget, |shown| {
+                    checker.error("bad-index", span, format_args!("{shown} is not indexable"))
+                })?;
+                self.result(materialize::error_type(self.budget)?)?;
             }
         }
 

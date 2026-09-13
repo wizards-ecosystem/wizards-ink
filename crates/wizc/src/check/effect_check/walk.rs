@@ -1,7 +1,8 @@
 use super::walker::{Position, Walker};
 use super::*;
 use crate::ast::{ExprId, ExprKind, StmtKind};
-use crate::check::{CallTarget, NameRes, PatRes};
+use crate::check::types::materialize::{Controlled, Producer};
+use crate::check::{CallRes, CallTarget, NameRes, PatRes};
 use crate::compiler_control::{
     CompilerError,
     materialize::{Budget, reserve_vec},
@@ -36,14 +37,17 @@ impl<'a> Pending<'a> {
     fn new(budget: &'a dyn Budget) -> Result<Self, CompilerError> {
         budget.work(1)?;
         budget.nodes(1)?;
-        Ok(Self {
+        Controlled(budget).prepay_retirement(2)?;
+        let pending = Self {
             budget,
             steps: Vec::new(),
             capacity: 0,
-        })
+        };
+        budget.poll()?;
+        Ok(pending)
     }
 
-    fn prepare(&mut self) -> Result<(), CompilerError> {
+    fn prepare_step(&mut self) -> Result<(), CompilerError> {
         self.budget.work(1)?;
         self.budget.nodes(1)?;
         let required = self
@@ -51,11 +55,12 @@ impl<'a> Pending<'a> {
             .len()
             .checked_add(1)
             .ok_or_else(|| self.budget.overflow_error())?;
-        reserve_vec(self.budget, &mut self.steps, &mut self.capacity, required)
+        reserve_vec(self.budget, &mut self.steps, &mut self.capacity, required)?;
+        Controlled(self.budget).prepay_retirement(1)
     }
 
     fn push(&mut self, make: impl FnOnce() -> Step<'a>) -> Result<(), CompilerError> {
-        self.prepare()?;
+        self.prepare_step()?;
         let step = make();
         self.budget.poll()?;
         self.steps.push(step);
@@ -68,34 +73,76 @@ impl<'a> Pending<'a> {
     ) -> Result<(), CompilerError> {
         let mut steps = steps;
         for _ in 0..steps.len() {
-            self.prepare()?;
-            self.steps
-                .push(steps.next().expect("a scheduled effect step"));
+            self.prepare_step()?;
+            let step = steps.next().expect("a scheduled effect step");
+            self.budget.poll()?;
+            self.steps.push(step);
         }
         self.budget.poll()
     }
 
     fn next(&mut self) -> Result<Option<Step<'a>>, CompilerError> {
         self.budget.work(1)?;
+        self.budget.nodes(1)?;
+        Controlled(self.budget).prepay_retirement(1)?;
         if self.steps.is_empty() {
+            self.budget.poll()?;
             return Ok(None);
         }
-        self.budget.work(1)?;
+        self.budget.work(2)?;
+        self.budget.poll()?;
         Ok(self.steps.pop())
     }
 
     fn finish(self) -> Result<(), CompilerError> {
         assert!(self.steps.is_empty(), "settled effect steps");
-        self.budget.work(1)?;
+        self.budget.work(2)?;
         self.budget.poll()
     }
+}
+
+fn poly_args(
+    budget: &dyn Budget,
+    resolved: Option<&CallRes>,
+    poly: Option<&[u32]>,
+) -> Result<Vec<usize>, CompilerError> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    Controlled(budget).prepay_retirement(1)?;
+    let mut result = Vec::new();
+    let mut capacity = 0;
+    budget.poll()?;
+    if let (Some(resolved), Some(poly)) = (resolved, poly) {
+        for &param in poly {
+            budget.work(2)?;
+            if let Some(crate::check::ArgSource::Given(index)) = resolved.args.get(param as usize) {
+                budget.work(1)?;
+                budget.nodes(1)?;
+                let required = result
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| budget.overflow_error())?;
+                reserve_vec(budget, &mut result, &mut capacity, required)?;
+                Controlled(budget).prepay_retirement(1)?;
+                let index = *index as usize;
+                budget.poll()?;
+                result.push(index);
+            }
+        }
+    }
+    budget.poll()?;
+    Ok(result)
 }
 
 impl<'a> Walker<'a> {
     pub(super) fn expr(&mut self, expr: ExprId, position: Position) -> Result<(), CompilerError> {
         let mut pending = Pending::new(self.budget)?;
         pending.push(|| Step::Expr(expr, position))?;
-        while let Some(step) = pending.next()? {
+        loop {
+            let step = pending.next()?;
+            self.budget.work(1)?;
+            self.budget.poll()?;
+            let Some(step) = step else { break };
             match step {
                 Step::Expr(expr, position) => self.schedule_expr(expr, position, &mut pending)?,
                 Step::Stmt(stmt) => self.schedule_stmt(stmt, &mut pending)?,
@@ -393,25 +440,7 @@ impl<'a> Walker<'a> {
                 }
             }
         }
-        self.budget.work(1)?;
-        self.budget.nodes(1)?;
-        let mut poly_args = Vec::new();
-        let mut capacity = 0;
-        if let (Some(res), Some(poly)) = (resolved, poly) {
-            for &param in poly.iter() {
-                self.budget.work(2)?;
-                if let Some(crate::check::ArgSource::Given(index)) = res.args.get(param as usize) {
-                    self.budget.work(1)?;
-                    self.budget.nodes(1)?;
-                    let required = poly_args
-                        .len()
-                        .checked_add(1)
-                        .ok_or_else(|| self.budget.overflow_error())?;
-                    reserve_vec(self.budget, &mut poly_args, &mut capacity, required)?;
-                    poly_args.push(*index as usize);
-                }
-            }
-        }
+        let poly_args = poly_args(self.budget, resolved, poly.map(|params| params.as_slice()))?;
         for (index, arg) in args.iter().enumerate().rev() {
             self.budget.work(1)?;
             let mut is_poly = false;
@@ -451,6 +480,8 @@ impl<'a> Walker<'a> {
             pending.push(|| Step::Expr(base, position))?;
         }
         self.retire_sequence(poly_args.len())?;
+        self.budget.poll()?;
+        drop(poly_args);
         Ok(())
     }
 
@@ -510,357 +541,4 @@ impl<'a> Walker<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::check::CallRes;
-    use crate::check::effects::EffectSet;
-    use crate::check::types::BuiltinId;
-    use crate::check::world::World;
-    use crate::compiler_control::CompilerControl;
-
-    fn append(module: &mut ast::Module, kind: ExprKind) -> ExprId {
-        let id = ExprId(module.exprs.len() as u32);
-        module.exprs.push(ast::Expr {
-            kind,
-            span: Span::new(0, 0),
-        });
-        id
-    }
-
-    #[test]
-    fn nested_closures_and_blocks_keep_effects_on_an_ordinary_stack() {
-        std::thread::spawn(|| {
-            let world = World::new();
-            let print = BuiltinId(
-                world
-                    .builtins
-                    .iter()
-                    .position(|builtin| matches!(builtin.kind, world::Builtin::Print))
-                    .expect("print builtin") as u32,
-            );
-            let mut module = ast::Module::default();
-            let mut tables = ModuleTables::default();
-            let callee = append(&mut module, ExprKind::Name("print".into()));
-            let text = append(
-                &mut module,
-                ExprKind::Str(vec![ast::StrPart::Text("value".into())]),
-            );
-            let mut expr = append(
-                &mut module,
-                ExprKind::Call {
-                    callee,
-                    type_args: Vec::new(),
-                    args: vec![ast::Arg {
-                        label: None,
-                        value: text,
-                        is_ref: false,
-                    }],
-                },
-            );
-            tables.call_res.insert(
-                expr,
-                CallRes {
-                    target: CallTarget::Builtin(print),
-                    args: vec![crate::check::ArgSource::Given(0)],
-                },
-            );
-            for _ in 0..20_000 {
-                let body = append(
-                    &mut module,
-                    ExprKind::Block(ast::Block {
-                        stmts: Vec::new(),
-                        tail: Some(expr),
-                    }),
-                );
-                let closure = append(
-                    &mut module,
-                    ExprKind::Closure {
-                        params: Vec::new(),
-                        ret: None,
-                        body,
-                    },
-                );
-                expr = append(&mut module, ExprKind::Spawn(closure));
-            }
-            let analysis = EffectAnalysis {
-                fns: Vec::new(),
-                tests: Vec::new(),
-            };
-            let budget = CompilerControl::new(Default::default());
-            let mut walker = Walker::new(
-                &budget,
-                true,
-                &world,
-                &module,
-                &analysis,
-                &tables,
-                SlotEffects::new_in(&budget).unwrap(),
-            )
-            .unwrap();
-            walker.enter_test().unwrap();
-            walker.expr(expr, Position::Value).unwrap();
-            assert_eq!(walker.scopes.len(), 1);
-            assert!(walker.diagnostics.is_empty());
-            assert!(!walker.effects.unknown);
-            assert_eq!(
-                walker.effects.ground,
-                EffectSet::of([world.effects.lookup("io").unwrap()])
-            );
-        })
-        .join()
-        .expect("effect traversal fits the ordinary thread stack");
-    }
-
-    #[test]
-    fn a_closure_summary_returns_to_its_binding_before_a_later_call() {
-        let world = World::new();
-        let print = BuiltinId(
-            world
-                .builtins
-                .iter()
-                .position(|builtin| matches!(builtin.kind, world::Builtin::Print))
-                .expect("print builtin") as u32,
-        );
-        let mut module = ast::Module::default();
-        let mut tables = ModuleTables::default();
-        let print_name = append(&mut module, ExprKind::Name("print".into()));
-        tables.name_res.insert(print_name, NameRes::Builtin(print));
-        let body = append(
-            &mut module,
-            ExprKind::Call {
-                callee: print_name,
-                type_args: Vec::new(),
-                args: Vec::new(),
-            },
-        );
-        tables.call_res.insert(
-            body,
-            CallRes {
-                target: CallTarget::Builtin(print),
-                args: Vec::new(),
-            },
-        );
-        let closure = append(
-            &mut module,
-            ExprKind::Closure {
-                params: Vec::new(),
-                ret: None,
-                body,
-            },
-        );
-        let stored = append(&mut module, ExprKind::Name("stored".into()));
-        tables.name_res.insert(stored, NameRes::Local(7));
-        let call = append(
-            &mut module,
-            ExprKind::Call {
-                callee: stored,
-                type_args: Vec::new(),
-                args: Vec::new(),
-            },
-        );
-        tables.call_res.insert(
-            call,
-            CallRes {
-                target: CallTarget::Value,
-                args: Vec::new(),
-            },
-        );
-        let analysis = EffectAnalysis {
-            fns: Vec::new(),
-            tests: Vec::new(),
-        };
-        let budget = CompilerControl::new(Default::default());
-        let mut walker = Walker::new(
-            &budget,
-            true,
-            &world,
-            &module,
-            &analysis,
-            &tables,
-            SlotEffects::new_in(&budget).unwrap(),
-        )
-        .unwrap();
-        walker.enter_test().unwrap();
-        walker.expr(closure, Position::Bind(0, 7)).unwrap();
-        let io = EffectSet::of([world.effects.lookup("io").unwrap()]);
-        assert!(walker.effects.is_empty_in(&budget).unwrap());
-        assert_eq!(
-            walker
-                .slots
-                .get_in(&budget, &(None, 7))
-                .unwrap()
-                .unwrap()
-                .ground,
-            io
-        );
-        walker.expr(call, Position::Value).unwrap();
-        assert_eq!(walker.scopes.len(), 1);
-        assert_eq!(walker.effects.ground, io);
-        assert!(!walker.effects.unknown);
-        assert!(walker.diagnostics.is_empty());
-    }
-
-    #[test]
-    fn pending_frames_have_exact_growth_and_disposal_bills() {
-        use crate::compiler_control::{CompilerLimits, CompilerUsage};
-        for (count, work, storage) in [(0, 3, 64), (1, 6, 160), (5, 22, 448)] {
-            for (work_limit, storage_limit, succeeds) in [
-                (work, storage, true),
-                (work - 1, storage, false),
-                (work, storage - 1, false),
-            ] {
-                let budget = CompilerControl::new(
-                    CompilerLimits {
-                        work: work_limit,
-                        storage: storage_limit,
-                        ..CompilerLimits::V1
-                    }
-                    .validate()
-                    .unwrap(),
-                );
-                let result = (|| {
-                    let mut pending = Pending::new(&budget)?;
-                    for value in 0..count {
-                        pending.push(|| Step::Expr(ExprId(value), Position::Value))?;
-                    }
-                    for value in (0..count).rev() {
-                        assert!(
-                            matches!(pending.next()?, Some(Step::Expr(ExprId(found), Position::Value)) if found == value)
-                        );
-                    }
-                    assert!(pending.next()?.is_none());
-                    pending.finish()
-                })();
-                if succeeds {
-                    result.unwrap();
-                    assert_eq!(
-                        budget.usage(),
-                        CompilerUsage {
-                            work,
-                            storage,
-                            ..CompilerUsage::default()
-                        }
-                    );
-                } else {
-                    let error = result.unwrap_err();
-                    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
-                    assert_eq!(budget.poll(), Err(error));
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn pending_preparation_precedes_construction_and_cancellation_preserves_capacity() {
-        use crate::compiler_control::CompilerLimits;
-        let budget = CompilerControl::new(
-            CompilerLimits {
-                work: 1,
-                storage: 64,
-                ..CompilerLimits::V1
-            }
-            .validate()
-            .unwrap(),
-        );
-        let mut pending = Pending::new(&budget).unwrap();
-        assert!(matches!(
-            pending.push(|| panic!("refused frames are not constructed")),
-            Err(CompilerError::BudgetExceeded { .. })
-        ));
-        assert!(pending.steps.is_empty());
-        let budget = CompilerControl::new(Default::default());
-        let mut pending = Pending::new(&budget).unwrap();
-        assert!(matches!(
-            pending.push(|| {
-                budget.cancel_handle().cancel();
-                Step::Expr(ExprId(0), Position::Value)
-            }),
-            Err(CompilerError::Cancelled)
-        ));
-        assert!(pending.steps.is_empty());
-        assert_eq!(pending.capacity, 4);
-        assert_eq!(budget.usage().work, 2);
-        assert_eq!(budget.usage().storage, 160);
-    }
-
-    #[test]
-    fn receiver_given_and_default_arguments_keep_original_execution_order() {
-        use crate::check::types::FnId;
-        let budget = CompilerControl::new(Default::default());
-        let world = World::new();
-        let module = ast::Module::default();
-        let mut tables = ModuleTables::default();
-        tables.call_res.insert(
-            ExprId(9),
-            CallRes {
-                target: CallTarget::Fn(FnId(0)),
-                args: vec![
-                    crate::check::ArgSource::Default(ExprId(3)),
-                    crate::check::ArgSource::Given(0),
-                    crate::check::ArgSource::Receiver,
-                ],
-            },
-        );
-        let mut summary = FnEffects::new_in(&budget).unwrap();
-        for param in [0, 1, 2] {
-            summary.params.insert_in(&budget, param).unwrap();
-        }
-        let analysis = EffectAnalysis {
-            fns: vec![summary],
-            tests: Vec::new(),
-        };
-        let args = [
-            ast::Arg {
-                label: None,
-                value: ExprId(1),
-                is_ref: false,
-            },
-            ast::Arg {
-                label: None,
-                value: ExprId(2),
-                is_ref: false,
-            },
-        ];
-        let mut walker = Walker::new(
-            &budget,
-            false,
-            &world,
-            &module,
-            &analysis,
-            &tables,
-            SlotEffects::new_in(&budget).unwrap(),
-        )
-        .unwrap();
-        let mut pending = Pending::new(&budget).unwrap();
-        walker
-            .schedule_call(ExprId(9), None, &args, Some(ExprId(0)), &mut pending)
-            .unwrap();
-        assert!(matches!(
-            pending.next().unwrap(),
-            Some(Step::Expr(ExprId(0), Position::PolyArg))
-        ));
-        assert!(matches!(
-            pending.next().unwrap(),
-            Some(Step::Expr(ExprId(1), Position::PolyArg))
-        ));
-        assert!(matches!(
-            pending.next().unwrap(),
-            Some(Step::Expr(ExprId(2), Position::Value))
-        ));
-        assert!(matches!(
-            pending.next().unwrap(),
-            Some(Step::FnValue(ExprId(3)))
-        ));
-        assert!(matches!(
-            pending.next().unwrap(),
-            Some(Step::CallTarget(
-                ExprId(9),
-                None,
-                Some(CallTarget::Fn(FnId(0)))
-            ))
-        ));
-        assert!(pending.next().unwrap().is_none());
-        pending.finish().unwrap();
-        assert!(walker.finish().unwrap().diagnostics.is_empty());
-    }
-}
+mod tests;

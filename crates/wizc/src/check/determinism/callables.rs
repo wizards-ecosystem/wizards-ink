@@ -1,126 +1,165 @@
-use super::driver::Traversal;
+use super::driver::{CallableState, Caller, Frame, Traversal};
 use super::*;
 
-struct Targets {
-    call: ExprId,
-    targets: std::vec::IntoIter<Callable>,
-    actuals: Vec<ChannelValue>,
-    callable_actuals: Vec<CallableValue>,
-    result: ChannelValue,
-}
-
-impl Checker<'_> {
+impl<'a> Checker<'a, '_> {
     pub(super) fn enter_callable(
         &mut self,
         call: ExprId,
-        mut callable: CallableValue,
-        actuals: Vec<ChannelValue>,
-        callable_actuals: Vec<CallableValue>,
-        work: &mut Traversal,
-    ) {
-        if (callable.unknown || callable.targets.is_empty())
-            && let Some(facts) = work.state.facts.as_mut()
+        callable: CallableValueId,
+        actuals: ValueListId,
+        callable_actuals: CallableListId,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        let (targets, unknown) = self.workspace.callable_info(callable);
+        if (unknown || targets.len == 0)
+            && let Some(mut facts) = work.state.facts
         {
-            facts.unknown_calls.insert(Site::new(
-                work.module,
-                self.ast(work.module).expr(call).span,
-            ));
+            self.workspace.fact_unknown(
+                self.budget,
+                &mut facts,
+                UnknownKind::Call,
+                Site::new(work.module, self.ast(work.module).expr(call).span),
+            )?;
+            work.state.facts = Some(facts);
         }
-        self.next_callable(
-            Targets {
+        work.defer(
+            self.budget,
+            Frame::CallableNext(CallableState {
                 call,
-                targets: std::mem::take(&mut callable.targets).into_iter(),
+                targets,
+                index: 0,
                 actuals,
                 callable_actuals,
-                result: ChannelValue::default(),
-            },
-            work,
-        );
+                results: ValueListId::EMPTY,
+            }),
+        )
     }
 
-    fn next_callable(&mut self, mut targets: Targets, work: &mut Traversal) {
-        let Some(target) = targets.targets.next() else {
-            work.value = targets.result;
-            return;
-        };
-        let call = targets.call;
+    pub(super) fn next_callable(
+        &mut self,
+        state: CallableState,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        if state.index == state.targets.len {
+            work.value = self.workspace.value_join_list(self.budget, state.results)?;
+            return Ok(());
+        }
+        let target = self.workspace.callable_target(state.targets, state.index);
+        let next = state
+            .index
+            .checked_add(1)
+            .ok_or_else(|| self.budget.overflow_error())?;
+        work.defer(
+            self.budget,
+            Frame::CallableDone(CallableState {
+                index: next,
+                ..state
+            }),
+        )?;
         let module = work.module;
-        let site = Site::new(module, self.ast(module).expr(call).span);
-        let actuals = targets.actuals.clone();
-        let callable_actuals = targets.callable_actuals.clone();
-        work.defer(move |checker, work| {
-            targets.result.merge(&work.value);
-            checker.next_callable(targets, work);
-        });
+        let site = Site::new(module, self.ast(module).expr(state.call).span);
         match target {
-            Callable::Named(id) => {
+            CallableTarget::Named(id) => {
                 if work.state.discover_scopes
-                    && work.state.call_context.is_empty()
-                    && self.reaches_scope[id.0 as usize]
+                    && work.state.call_context.is_none()
+                    && self.workspace.reaches(id)
                 {
-                    self.check_channel_aliasing(module, call, id, &actuals);
+                    self.check_channel_aliasing(module, state.call, id, state.actuals)?;
                 }
-                self.enter_named(id, actuals, callable_actuals, Vec::new(), site, work);
+                self.enter_named(
+                    id,
+                    state.actuals,
+                    state.callable_actuals,
+                    Segment::EMPTY,
+                    site,
+                    work,
+                )
             }
-            Callable::Builtin(id) => {
-                self.enter_builtin(call, id, actuals, Vec::new(), Vec::new(), work)
+            CallableTarget::Builtin(id) => {
+                self.enter_builtin(state.call, id, state.actuals, Segment::EMPTY, work)
             }
-            Callable::Closure {
+            CallableTarget::Closure {
                 module,
                 expr,
                 captures,
-                capture_callables,
             } => {
-                let ExprKind::Closure { params, body, .. } =
-                    self.ast(module).expr(expr).kind.clone()
+                let ExprKind::Closure { params, body, .. } = &self.ast(module).expr(expr).kind
                 else {
-                    work.value = ChannelValue::default();
-                    return;
+                    work.value = None;
+                    return Ok(());
                 };
-                let mut env = Env {
-                    locals: HashMap::new(),
-                    captures,
-                    callables: HashMap::new(),
-                    capture_callables,
-                    born: HashMap::new(),
-                };
+                let body = *body;
+                let mut env = self.workspace.env_from_captures(self.budget, captures)?;
                 for (index, param) in params.iter().enumerate() {
-                    self.bind_pattern(
+                    self.budget.work(1)?;
+                    let value =
+                        match self
+                            .workspace
+                            .value_list_get(self.budget, state.actuals, index)?
+                        {
+                            Some(value) => value,
+                            None => self.workspace.value_unknown(self.budget)?,
+                        };
+                    env = self.bind_pattern(
                         module,
                         param.pattern,
-                        actuals
-                            .get(index)
-                            .cloned()
-                            .unwrap_or_else(ChannelValue::unknown),
-                        &mut env,
+                        value,
+                        env,
                         work.state.suspensions,
-                    );
-                    if self.pattern_is_callable(module, param.pattern) {
-                        self.bind_callable_pattern(
-                            module,
-                            param.pattern,
-                            callable_actuals
-                                .get(index)
-                                .cloned()
-                                .unwrap_or_else(|| CallableValue {
-                                    targets: Vec::new(),
-                                    unknown: true,
-                                }),
-                            &mut env,
-                        );
+                    )?;
+                    if self.pattern_is_callable(module, param.pattern)? {
+                        let callable = match self.workspace.callable_list_get(
+                            self.budget,
+                            state.callable_actuals,
+                            index,
+                        )? {
+                            Some(callable) => callable,
+                            None => self.workspace.callable_unknown(self.budget)?,
+                        };
+                        env = self.bind_callable_pattern(module, param.pattern, callable, env)?;
                     }
                 }
                 let caller = work.enter(module, work.owner, env);
-                work.state.returns.push(ChannelValue::default());
-                work.state.call_context.push(site);
-                work.defer(move |_, work| {
-                    work.state.call_context.pop().expect("closure call context");
-                    work.value
-                        .merge(&work.state.returns.pop().expect("closure return frame"));
-                    work.restore(caller);
-                });
-                work.expr(body);
+                work.state.returns = self
+                    .workspace
+                    .return_frame_push(self.budget, work.state.returns)?;
+                work.state.call_context =
+                    self.workspace
+                        .context_push(self.budget, work.state.call_context, site)?;
+                work.defer(self.budget, Frame::ClosureCallDone { caller })?;
+                work.expr(self.budget, body)
             }
         }
+    }
+
+    pub(super) fn finish_callable(
+        &mut self,
+        state: CallableState,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        let results = self
+            .workspace
+            .value_list_push(self.budget, state.results, work.value)?;
+        work.defer(
+            self.budget,
+            Frame::CallableNext(CallableState { results, ..state }),
+        )
+    }
+
+    pub(super) fn finish_closure_call(
+        &mut self,
+        caller: Caller,
+        work: &mut Traversal<'a>,
+    ) -> Result<(), CompilerError> {
+        work.state.call_context = self.workspace.context_parent(work.state.call_context);
+        let (returned, parent) = self
+            .workspace
+            .return_frame_pop(self.budget, work.state.returns)?;
+        work.state.returns = parent;
+        work.value = self
+            .workspace
+            .value_merge(self.budget, work.value, returned)?;
+        work.restore(caller);
+        Ok(())
     }
 }

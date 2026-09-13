@@ -1,205 +1,239 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::{cmp::Ordering, fmt};
 
 use crate::ast::{self, ExprId, ExprKind, PatId, StmtKind};
+use crate::check::effect_check::EffectAnalysis;
+use crate::check::infer::{PreparedDiagnosticCapacity, TableStorage};
+use crate::check::transaction::retire::Retirement;
+use crate::check::transaction::{TransferredVec, retire};
 use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
 use crate::check::world::{self, World};
 use crate::check::{
     ArgSource, CallTarget, CaptureSource, IndexKind, ModuleTables, NameRes, PatRes,
 };
-use crate::diagnostics::{Diagnostic, Label};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::diagnostics as controlled_diagnostics;
+use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
+use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
 mod builtins;
 mod callables;
 mod calls;
-mod capture_values;
 mod cleanup;
 mod driver;
 mod expressions;
 mod maps;
 mod shapes;
 mod statements;
+mod storage;
 mod structure;
-use structure::{bind_type_args, ty_mentions_any_param};
+
+use shapes::ChannelShapes;
+use storage::*;
+use structure::{BoundType, bind_type_arg, ty_mentions_any_param};
 
 #[cfg(test)]
 mod tests;
 
-pub fn check(
+pub(super) fn check(
+    budget: &dyn Budget,
     world: &World,
     modules: &[(String, &ast::Module)],
     tables: &mut [ModuleTables],
-    effects: &crate::check::effect_check::EffectAnalysis,
-) {
-    let mut checker = Checker {
-        world,
-        modules,
-        tables,
-        effects,
-        channel_shapes: ChannelShapes::solve(world),
-        reaches_scope: deterministic_reach(world, modules, tables),
-        diagnostics: Vec::new(),
+    table_storage: &[TableStorage],
+    effects: &EffectAnalysis,
+) -> Result<(), CompilerError> {
+    let outputs = Outputs::new(budget, tables.len())?;
+    let mut workspace = match Workspace::new(budget) {
+        Ok(workspace) => workspace,
+        Err(error) => return Err(outputs.reject(budget, error)),
     };
-    checker.scan();
-    for (module, diagnostic) in checker.diagnostics {
-        tables[module.0 as usize - world::STD_MODULES]
-            .diagnostics
-            .push(diagnostic);
+    let mut outputs = outputs;
+    let result = (|| {
+        ChannelShapes::solve(budget, world, &mut workspace)?;
+        deterministic_reach(budget, world, modules, tables, &mut workspace)?;
+        let mut checker = Checker {
+            budget,
+            world,
+            modules,
+            tables,
+            effects,
+            workspace: &mut workspace,
+            outputs: &mut outputs,
+        };
+        checker.scan()
+    })();
+    match retire::finish(budget, workspace, result) {
+        Ok(()) => outputs.publish(budget, tables, table_storage),
+        Err(error) => Err(outputs.reject(budget, error)),
     }
 }
 
-/// Which functions can reach a `scope deterministic`, directly or through the
-/// named calls they make. A call handing such a function an aliased channel
-/// would invalidate the per-parameter identities its scopes were checked with.
-fn deterministic_reach(
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &[ModuleTables],
-) -> Vec<bool> {
-    let mut reaches = vec![false; world.fns.len()];
-    let mut callees: Vec<Vec<FnId>> = vec![Vec::new(); world.fns.len()];
-    for (index, info) in world.fns.iter().enumerate() {
-        let ast = modules[info.module.0 as usize - world::STD_MODULES].1;
-        let found = &tables[info.module.0 as usize - world::STD_MODULES];
-        let mut exprs = Vec::new();
-        collect_exprs_deep(ast, info.body, &mut exprs);
-        for expr in exprs {
-            match &ast.expr(expr).kind {
-                ExprKind::Scope {
-                    deterministic: true,
-                    ..
-                } => reaches[index] = true,
-                ExprKind::Call { .. } | ExprKind::MethodCall { .. } => {
-                    if let Some(call) = found.call_res.get(&expr)
-                        && let CallTarget::Fn(id) = call.target
-                    {
-                        callees[index].push(id);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for caller in 0..reaches.len() {
-            if reaches[caller] {
-                continue;
-            }
-            if callees[caller]
-                .iter()
-                .any(|callee| reaches[callee.0 as usize])
-            {
-                reaches[caller] = true;
-                changed = true;
-            }
-        }
-    }
-    reaches
+struct Outputs {
+    modules: Vec<ModuleOutput>,
+    capacity: u64,
 }
 
-fn collect_exprs_deep(ast: &ast::Module, root: ExprId, found: &mut Vec<ExprId>) {
-    let mut work = vec![root];
-    while let Some(expr) = work.pop() {
-        found.push(expr);
-        match ast.expr(expr).kind.clone() {
-            ExprKind::Closure { body, .. } => work.push(body),
-            ExprKind::Block(block) => {
-                for stmt in block.stmts {
-                    match stmt.kind {
-                        ast::StmtKind::Let { value, .. } | ast::StmtKind::Assign { value, .. } => {
-                            work.push(value);
-                        }
-                        ast::StmtKind::Expr(expr) => work.push(expr),
-                        ast::StmtKind::Loop(loop_) => match loop_ {
-                            ast::LoopKind::Iter { iterable, body, .. } => {
-                                work.push(iterable);
-                                work.push(body);
-                            }
-                            ast::LoopKind::While {
-                                condition: cond,
-                                body,
-                            } => {
-                                work.push(cond);
-                                work.push(body);
-                            }
-                            ast::LoopKind::Infinite { body } => work.push(body),
+struct ModuleOutput {
+    diagnostics: TransferredVec<Diagnostic>,
+    prepared: PreparedOutput,
+}
+
+#[derive(Clone, Copy)]
+struct PreparedOutput {
+    target_len: usize,
+    capacity: PreparedDiagnosticCapacity,
+}
+
+impl Retirement for PreparedOutput {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.target_len, &self.capacity])
+    }
+}
+
+struct OutputsShell;
+
+impl Retirement for OutputsShell {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(2)?;
+        Ok(2)
+    }
+}
+
+const PREPARED_OUTPUT_RETIREMENT: u64 = 5;
+const OUTPUTS_SHELL_RETIREMENT: u64 = 2;
+
+impl Outputs {
+    fn new(budget: &dyn Budget, count: usize) -> Result<Self, CompilerError> {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        let permit = RetirementPermit::new(budget, OUTPUTS_SHELL_RETIREMENT)?;
+        let mut output = permit
+            .create(|| Self {
+                modules: Vec::new(),
+                capacity: 0,
+            })
+            .into_inner();
+        if count != 0
+            && let Err(error) =
+                materialize::reserve_vec(budget, &mut output.modules, &mut output.capacity, count)
+        {
+            return Err(output.reject(budget, error));
+        }
+        for _ in 0..count {
+            if let Err(error) = budget.nodes(1) {
+                return Err(output.reject(budget, error));
+            }
+            let prepared = match RetirementPermit::new(budget, PREPARED_OUTPUT_RETIREMENT) {
+                Ok(permit) => permit,
+                Err(error) => return Err(output.reject(budget, error)),
+            };
+            let diagnostics = match TransferredVec::new(budget) {
+                Ok(diagnostics) => diagnostics,
+                Err(error) => return Err(output.reject(budget, error)),
+            };
+            output.modules.push(
+                prepared
+                    .create(|| ModuleOutput {
+                        diagnostics,
+                        prepared: PreparedOutput {
+                            target_len: 0,
+                            capacity: PreparedDiagnosticCapacity::EMPTY,
                         },
-                        ast::StmtKind::Assert { cond, message } => {
-                            work.push(cond);
-                            work.extend(message);
-                        }
-                    }
-                }
-                work.extend(block.tail);
-            }
-            ExprKind::Str(parts) => {
-                for part in parts {
-                    if let ast::StrPart::Hole { expr, .. } = part {
-                        work.push(expr);
-                    }
-                }
-            }
-            ExprKind::Field { base, .. }
-            | ExprKind::Unary { operand: base, .. }
-            | ExprKind::Try(base)
-            | ExprKind::Spawn(base)
-            | ExprKind::Scope { body: base, .. } => work.push(base),
-            ExprKind::Return(value) => work.extend(value),
-            ExprKind::MethodCall { base, args, .. } => {
-                work.push(base);
-                work.extend(args.into_iter().map(|arg| arg.value));
-            }
-            ExprKind::Call { callee, args, .. } => {
-                work.push(callee);
-                work.extend(args.into_iter().map(|arg| arg.value));
-            }
-            ExprKind::Index { base, index } => {
-                work.push(base);
-                work.push(index);
-            }
-            ExprKind::Range { start, end, .. }
-            | ExprKind::Binary {
-                lhs: start,
-                rhs: end,
-                ..
-            } => {
-                work.push(start);
-                work.push(end);
-            }
-            ExprKind::If {
-                cond,
-                then_branch,
-                else_branch,
-            } => {
-                work.push(cond);
-                work.push(then_branch);
-                work.extend(else_branch);
-            }
-            ExprKind::Match { scrutinee, arms } => {
-                work.push(scrutinee);
-                for arm in arms {
-                    work.extend(arm.guard);
-                    work.push(arm.body);
-                }
-            }
-            ExprKind::List(items) | ExprKind::Tuple(items) => work.extend(items),
-            ExprKind::MapLit(entries) => {
-                for (key, value) in entries {
-                    work.push(key);
-                    work.push(value);
-                }
-            }
-            ExprKind::Missing
-            | ExprKind::Hole
-            | ExprKind::Break
-            | ExprKind::Continue
-            | ExprKind::Int(_)
-            | ExprKind::Float(_)
-            | ExprKind::Bool(_)
-            | ExprKind::Name(_) => {}
+                    })
+                    .into_inner(),
+            );
         }
+        Ok(output)
+    }
+
+    fn push(
+        &mut self,
+        budget: &dyn Budget,
+        module: ModuleId,
+        diagnostic: retire::Transferred<Diagnostic>,
+    ) -> Result<(), CompilerError> {
+        let Some(index) = (module.0 as usize).checked_sub(world::STD_MODULES) else {
+            return diagnostic
+                .finish_in(budget, Err(budget.stop_error(CompilerError::Invalidated)));
+        };
+        let Some(output) = self.modules.get_mut(index) else {
+            return diagnostic
+                .finish_in(budget, Err(budget.stop_error(CompilerError::Invalidated)));
+        };
+        output.diagnostics.push(budget, diagnostic)
+    }
+
+    fn reject(self, budget: &dyn Budget, mut error: CompilerError) -> CompilerError {
+        error = retire::reject_owner(budget, OutputsShell, error);
+        for output in self.modules {
+            error = output.diagnostics.finish().reject_in(budget, error);
+            error = retire::reject_owner(budget, output.prepared, error);
+        }
+        error
+    }
+
+    fn publish(
+        mut self,
+        budget: &dyn Budget,
+        tables: &mut [ModuleTables],
+        storage: &[TableStorage],
+    ) -> Result<(), CompilerError> {
+        let prepared = (|| {
+            if self.modules.len() != tables.len() || tables.len() != storage.len() {
+                return Err(budget.stop_error(CompilerError::Invalidated));
+            }
+            let mut diagnostic_count = 0_u64;
+            for index in 0..self.modules.len() {
+                budget.work(1)?;
+                let output = &mut self.modules[index];
+                let table = &mut tables[index];
+                let additional = output.diagnostics.as_slice().len();
+                diagnostic_count = diagnostic_count
+                    .checked_add(u64::try_from(additional).map_err(|_| budget.overflow_error())?)
+                    .ok_or_else(|| budget.overflow_error())?;
+                let target_len = table.diagnostics.len();
+                let capacity = storage[index].prepare_diagnostic_capacity(
+                    budget,
+                    &mut table.diagnostics,
+                    additional,
+                )?;
+                output.prepared = PreparedOutput {
+                    target_len,
+                    capacity,
+                };
+            }
+            let modules = u64::try_from(self.modules.len()).map_err(|_| budget.overflow_error())?;
+            let retirement = modules
+                .checked_mul(PREPARED_OUTPUT_RETIREMENT + 1)
+                .and_then(|work| work.checked_add(OUTPUTS_SHELL_RETIREMENT))
+                .ok_or_else(|| budget.overflow_error())?;
+            budget.work(
+                retirement
+                    .checked_add(diagnostic_count)
+                    .ok_or_else(|| budget.overflow_error())?,
+            )?;
+            budget.poll()
+        })();
+        if let Err(error) = prepared {
+            return Err(self.reject(budget, error));
+        }
+
+        for (index, output) in self.modules.into_iter().enumerate() {
+            let table = &mut tables[index];
+            assert_eq!(
+                table.diagnostics.len(),
+                output.prepared.target_len,
+                "changed prepared determinism diagnostic target",
+            );
+            storage[index].commit_diagnostic_capacity(output.prepared.capacity);
+            let diagnostics = output.diagnostics.finish().into_inner();
+            debug_assert!(
+                table.diagnostics.capacity() - table.diagnostics.len() >= diagnostics.len()
+            );
+            table.diagnostics.extend(diagnostics);
+        }
+        Ok(())
     }
 }
 
@@ -228,34 +262,7 @@ impl Site {
 enum Owner {
     Scope(Site),
     Spawn(Site),
-    /// A spawn site inside a loop: one site, a fresh task every turn.
-    SpawnMany {
-        site: Site,
-        of: Site,
-    },
-}
-
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-enum ChannelId {
-    Created { site: Site, context: Vec<Site> },
-    External { site: Site, path: Vec<Projection> },
-}
-
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-enum IndexKey {
-    Any,
-    Int(i64),
-    Bool(bool),
-    Str(String),
-}
-
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-enum Projection {
-    Field(u32),
-    Variant(u32),
-    Element(IndexKey),
-    MapKey(IndexKey),
-    TaskResult,
+    SpawnMany { site: Site, of: Site },
 }
 
 #[derive(Clone, Copy)]
@@ -264,1041 +271,1078 @@ enum EnvPlace {
     Capture(u32),
 }
 
-#[derive(Clone, Default, PartialEq, Eq, Debug)]
-struct ChannelValue {
-    known: BTreeMap<Vec<Projection>, BTreeSet<ChannelId>>,
-    unknown: BTreeSet<Vec<Projection>>,
-}
-
-impl ChannelValue {
-    fn created(site: Site, context: &[Site]) -> Self {
-        Self {
-            known: BTreeMap::from([(
-                Vec::new(),
-                BTreeSet::from([ChannelId::Created {
-                    site,
-                    context: context.to_vec(),
-                }]),
-            )]),
-            unknown: BTreeSet::new(),
-        }
-    }
-
-    fn unknown() -> Self {
-        Self {
-            known: BTreeMap::new(),
-            unknown: BTreeSet::from([Vec::new()]),
-        }
-    }
-
-    fn merge(&mut self, other: &Self) {
-        for (path, ids) in &other.known {
-            self.known
-                .entry(path.clone())
-                .or_default()
-                .extend(ids.iter().cloned());
-        }
-        self.unknown.extend(other.unknown.iter().cloned());
-    }
-
-    fn insert_known(&mut self, path: Vec<Projection>, id: ChannelId) {
-        self.known.entry(path).or_default().insert(id);
-    }
-
-    fn insert_unknown(&mut self, path: Vec<Projection>) {
-        self.unknown.insert(path);
-    }
-
-    fn prefixed(mut self, projection: Projection) -> Self {
-        self.known = self
-            .known
-            .into_iter()
-            .map(|(mut path, ids)| {
-                path.insert(0, projection.clone());
-                (path, ids)
-            })
-            .collect();
-        self.unknown = self
-            .unknown
-            .into_iter()
-            .map(|mut path| {
-                path.insert(0, projection.clone());
-                path
-            })
-            .collect();
-        self
-    }
-
-    fn projected(&self, projection: &Projection) -> Self {
-        let mut value = Self::default();
-        for (path, ids) in &self.known {
-            if path
-                .first()
-                .is_some_and(|candidate| projections_overlap(candidate, projection))
-            {
-                value
-                    .known
-                    .entry(path[1..].to_vec())
-                    .or_default()
-                    .extend(ids.iter().cloned());
-            }
-        }
-        for path in &self.unknown {
-            if path.is_empty() {
-                value.unknown.insert(Vec::new());
-            } else if path
-                .first()
-                .is_some_and(|candidate| projections_overlap(candidate, projection))
-            {
-                value.unknown.insert(path[1..].to_vec());
-            }
-        }
-        value
-    }
-
-    fn projected_path(&self, path: &[Projection]) -> Self {
-        path.iter().fold(self.clone(), |value, projection| {
-            value.projected(projection)
-        })
-    }
-
-    fn direct(&self) -> (Option<&BTreeSet<ChannelId>>, bool) {
-        (
-            self.known.get(&Vec::new()),
-            self.unknown.contains(&Vec::new()),
-        )
-    }
-
-    fn replace(&mut self, path: &[Projection], value: Self) {
-        if path.iter().all(projection_is_precise) {
-            self.known
-                .retain(|candidate, _| !candidate.starts_with(path));
-            self.unknown
-                .retain(|candidate| !candidate.starts_with(path));
-        }
-        let value = path.iter().rev().fold(value, |value, projection| {
-            value.prefixed(projection.clone())
-        });
-        self.merge(&value);
-    }
-}
-
-/// Whether a channel is allocated afresh on every turn of the loop a plural
-/// spawn belongs to. Allocation through a helper anchors at the call site.
-fn loop_fresh(channel: &ChannelId, of: Site) -> bool {
-    let ChannelId::Created { site, context } = channel else {
-        return false;
-    };
-    let anchor = context.first().copied().unwrap_or(*site);
-    anchor.module == of.module && of.start <= anchor.start && anchor.end <= of.end
-}
-
-fn projections_overlap(left: &Projection, right: &Projection) -> bool {
-    match (left, right) {
-        (Projection::Field(left), Projection::Field(right)) => left == right,
-        (Projection::Variant(left), Projection::Variant(right)) => left == right,
-        (Projection::Element(left), Projection::Element(right))
-        | (Projection::MapKey(left), Projection::MapKey(right)) => index_keys_overlap(left, right),
-        (Projection::TaskResult, Projection::TaskResult) => true,
-        _ => false,
-    }
-}
-
-fn index_keys_overlap(left: &IndexKey, right: &IndexKey) -> bool {
-    matches!(left, IndexKey::Any) || matches!(right, IndexKey::Any) || left == right
-}
-
-fn projection_is_precise(projection: &Projection) -> bool {
-    !matches!(
-        projection,
-        Projection::Element(IndexKey::Any) | Projection::MapKey(IndexKey::Any)
-    )
-}
-
-#[derive(Clone, Default, PartialEq, Eq)]
-struct ChannelFormula {
-    always: bool,
-    params: BTreeSet<u32>,
-}
-
-impl ChannelFormula {
-    fn merge(&mut self, other: Self) {
-        self.always |= other.always;
-        self.params.extend(other.params);
-    }
-}
-
-struct ChannelShapes {
-    structs: Vec<ChannelFormula>,
-    enums: Vec<ChannelFormula>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum CleanupNominal {
-    Struct(u32),
-    Enum(u32),
-}
-
-struct CleanupLeaf {
-    close: FnId,
-    path: Vec<Projection>,
-    ty: Ty,
-    imprecise: bool,
-}
-
-impl ChannelShapes {
-    fn solve(world: &World) -> Self {
-        let mut shapes = Self {
-            structs: vec![ChannelFormula::default(); world.structs.len()],
-            enums: vec![ChannelFormula::default(); world.enums.len()],
-        };
-        loop {
-            let mut changed = false;
-            for (index, info) in world.structs.iter().enumerate() {
-                let next =
-                    info.fields
-                        .iter()
-                        .fold(ChannelFormula::default(), |mut found, (_, ty)| {
-                            found.merge(shapes.of(ty));
-                            found
-                        });
-                if shapes.structs[index] != next {
-                    shapes.structs[index] = next;
-                    changed = true;
-                }
-            }
-            for (index, info) in world.enums.iter().enumerate() {
-                let next = info.variants.iter().flat_map(|(_, fields)| fields).fold(
-                    ChannelFormula::default(),
-                    |mut found, ty| {
-                        found.merge(shapes.of(ty));
-                        found
-                    },
-                );
-                if shapes.enums[index] != next {
-                    shapes.enums[index] = next;
-                    changed = true;
-                }
-            }
-            if !changed {
-                return shapes;
-            }
-        }
-    }
-
-    fn may_hold(&self, ty: &Ty) -> bool {
-        let formula = self.of(ty);
-        formula.always || !formula.params.is_empty()
-    }
-}
-
-#[derive(Clone, Default)]
-struct Env {
-    locals: HashMap<u32, ChannelValue>,
-    captures: Vec<ChannelValue>,
-    callables: HashMap<u32, CallableValue>,
-    capture_callables: Vec<CallableValue>,
-    /// The suspension count when each slot came alive.
-    born: HashMap<u32, u64>,
-}
-
-impl Env {
-    fn merge(&mut self, other: &Self) {
-        for (slot, value) in &other.locals {
-            self.locals.entry(*slot).or_default().merge(value);
-        }
-        for (slot, tick) in &other.born {
-            self.born.entry(*slot).or_insert(*tick);
-        }
-        if self.captures.len() < other.captures.len() {
-            self.captures
-                .resize(other.captures.len(), ChannelValue::default());
-        }
-        for (here, there) in self.captures.iter_mut().zip(&other.captures) {
-            here.merge(there);
-        }
-        for (slot, value) in &other.callables {
-            self.callables.entry(*slot).or_default().merge(value);
-        }
-        if self.capture_callables.len() < other.capture_callables.len() {
-            self.capture_callables
-                .resize(other.capture_callables.len(), CallableValue::default());
-        }
-        for (here, there) in self
-            .capture_callables
-            .iter_mut()
-            .zip(&other.capture_callables)
-        {
-            here.merge(there);
-        }
-    }
-}
-
-#[derive(Clone)]
-enum Callable {
-    Named(FnId),
-    Builtin(crate::check::types::BuiltinId),
-    Closure {
-        module: ModuleId,
-        expr: ExprId,
-        captures: Vec<ChannelValue>,
-        capture_callables: Vec<CallableValue>,
-    },
-}
-
-#[derive(Default)]
-struct CallableValue {
-    targets: Vec<Callable>,
-    unknown: bool,
-}
-
-impl CallableValue {
-    fn merge(&mut self, other: &Self) {
-        self.targets.extend(other.targets.iter().cloned());
-        self.unknown |= other.unknown;
-    }
-}
-
-#[derive(Default)]
-#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-struct ChannelRoles {
-    sends: BTreeMap<Owner, Site>,
-    receives: BTreeMap<Owner, Site>,
-}
-
-#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Copy)]
 struct ScopeFacts {
     module: ModuleId,
     scope: Site,
-    drivers: BTreeMap<Owner, Site>,
-    channels: BTreeMap<ChannelId, ChannelRoles>,
-    unknown_channels: BTreeSet<Site>,
-    unknown_calls: BTreeSet<Site>,
-    unknown_cleanups: BTreeSet<Site>,
+    drivers: Segment,
+    channels: Segment,
+    unknown: Segment,
 }
 
-impl ScopeFacts {
-    fn new(module: ModuleId, span: Span) -> Self {
-        Self {
-            module,
-            scope: Site::new(module, span),
-            drivers: BTreeMap::new(),
-            channels: BTreeMap::new(),
-            unknown_channels: BTreeSet::new(),
-            unknown_calls: BTreeSet::new(),
-            unknown_cleanups: BTreeSet::new(),
-        }
-    }
-
-    fn driver(&mut self, owner: Owner, operation: Site) {
-        self.drivers.entry(owner).or_insert(operation);
-    }
-
-    fn channel(&mut self, value: &ChannelValue, owner: Owner, operation: Site, send: bool) {
-        let (ids, unknown) = value.direct();
-        if unknown || ids.is_none_or(BTreeSet::is_empty) {
-            self.unknown_channels.insert(operation);
-        }
-        for id in ids.into_iter().flatten() {
-            let roles = self.channels.entry(id.clone()).or_default();
-            let owners = if send {
-                &mut roles.sends
-            } else {
-                &mut roles.receives
-            };
-            owners.entry(owner).or_insert(operation);
-        }
-    }
-}
-
+#[derive(Clone, Copy)]
 struct WalkState {
     facts: Option<ScopeFacts>,
     discover_scopes: bool,
-    active_calls: HashSet<FnId>,
-    call_context: Vec<Site>,
-    returns: Vec<ChannelValue>,
-    type_args: Vec<Vec<Ty>>,
-    /// The loops the walk is currently inside, innermost last. A spawn in a
-    /// loop is a fresh task every turn, so its owner is plural.
-    loops: Vec<Site>,
-    /// Counts the operations cancellation could be delivered at. A value whose
-    /// life never crosses one can only be cleaned by a panic, which the
-    /// deterministic contract carves out.
+    active_calls: FnStackId,
+    call_context: ContextId,
+    returns: ReturnStackId,
+    type_args: TypeStackId,
+    loops: SiteStackId,
     suspensions: u64,
 }
 
 impl WalkState {
-    fn scan(type_args: Vec<Ty>) -> Self {
+    fn scan(type_args: TypeStackId) -> Self {
         Self {
             facts: None,
             discover_scopes: true,
-            active_calls: HashSet::new(),
-            call_context: Vec::new(),
-            returns: Vec::new(),
-            type_args: vec![type_args],
-            loops: Vec::new(),
+            active_calls: None,
+            call_context: None,
+            returns: None,
+            type_args,
+            loops: None,
             suspensions: 0,
         }
     }
 
-    fn scope(facts: ScopeFacts, type_args: Vec<Ty>) -> Self {
+    fn scope(facts: ScopeFacts, type_args: TypeStackId) -> Self {
         Self {
             facts: Some(facts),
             discover_scopes: false,
-            active_calls: HashSet::new(),
-            call_context: Vec::new(),
-            returns: Vec::new(),
-            type_args: vec![type_args],
-            loops: Vec::new(),
+            active_calls: None,
+            call_context: None,
+            returns: None,
+            type_args,
+            loops: None,
             suspensions: 0,
         }
     }
 }
 
-struct Checker<'a> {
+struct Checker<'a, 'work> {
+    budget: &'a dyn Budget,
     world: &'a World,
     modules: &'a [(String, &'a ast::Module)],
     tables: &'a [ModuleTables],
-    effects: &'a crate::check::effect_check::EffectAnalysis,
-    channel_shapes: ChannelShapes,
-    reaches_scope: Vec<bool>,
-    diagnostics: Vec<(ModuleId, Diagnostic)>,
+    effects: &'a EffectAnalysis,
+    workspace: &'work mut Workspace<'a>,
+    outputs: &'work mut Outputs,
 }
 
-impl Checker<'_> {
-    fn ast(&self, module: ModuleId) -> &ast::Module {
+impl<'a> Checker<'a, '_> {
+    fn ast(&self, module: ModuleId) -> &'a ast::Module {
         self.modules[module.0 as usize - world::STD_MODULES].1
     }
 
-    fn tables(&self, module: ModuleId) -> &ModuleTables {
+    fn tables(&self, module: ModuleId) -> &'a ModuleTables {
         &self.tables[module.0 as usize - world::STD_MODULES]
     }
 
-    fn scan(&mut self) {
+    fn scan(&mut self) -> Result<(), CompilerError> {
         for index in 0..self.world.fns.len() {
-            let id = FnId(index as u32);
+            self.budget.work(1)?;
+            self.budget.poll()?;
+            let id = FnId(u32::try_from(index).map_err(|_| self.budget.overflow_error())?);
             let info = self.world.fn_info(id);
-            let mut env = Env::default();
+            let mut env = None;
             for param in &info.params {
+                self.budget.work(1)?;
                 let site = Site::new(info.module, self.ast(info.module).pat(param.pattern).span);
-                let value = self.external_value(&param.ty, site);
-                self.bind_pattern(info.module, param.pattern, value, &mut env, 0);
+                let value = self.external_value(&param.ty, site)?;
+                env = self.bind_pattern(info.module, param.pattern, value, env, 0)?;
             }
-            let type_args = (0..info.generics).map(Ty::Param).collect();
+            let start = self.workspace.begin_types();
+            for generic in 0..info.generics {
+                self.budget.work(1)?;
+                let permit = RetirementPermit::new(self.budget, 1)?;
+                let ty = permit.create(|| Ty::Param(generic)).into_inner();
+                self.workspace.push_type(self.budget, ty)?;
+            }
+            let args = self.workspace.finish_types(self.budget, start)?;
+            let type_args = self.workspace.type_stack_push(self.budget, None, args)?;
             let mut state = WalkState::scan(type_args);
-            self.walk_expr(
-                info.module,
-                info.body,
-                &mut env,
-                Owner::Scope(Site::new(info.module, info.span)),
-                &mut state,
-            );
+            let owner = Owner::Scope(Site::new(info.module, info.span));
+            self.walk_expr(info.module, info.body, &mut env, owner, &mut state)?;
         }
         for info in &self.world.tests {
-            let mut env = Env::default();
-            let mut state = WalkState::scan(Vec::new());
-            self.walk_expr(
-                info.module,
-                info.body,
-                &mut env,
-                Owner::Scope(Site::new(info.module, info.span)),
-                &mut state,
-            );
+            self.budget.work(1)?;
+            self.budget.poll()?;
+            let type_args = self
+                .workspace
+                .type_stack_push(self.budget, None, Segment::EMPTY)?;
+            let mut env = None;
+            let mut state = WalkState::scan(type_args);
+            let owner = Owner::Scope(Site::new(info.module, info.span));
+            self.walk_expr(info.module, info.body, &mut env, owner, &mut state)?;
         }
+        self.budget.poll()
     }
 
-    fn report(&mut self, facts: ScopeFacts) {
-        if let Some((owner, op)) = facts
-            .drivers
-            .iter()
-            .find(|(owner, _)| matches!(owner, Owner::SpawnMany { .. }))
-        {
-            let mut diagnostic = Diagnostic::error(
+    fn push_diagnostic(
+        &mut self,
+        module: ModuleId,
+        diagnostic: retire::Transferred<Diagnostic>,
+    ) -> Result<(), CompilerError> {
+        self.outputs.push(self.budget, module, diagnostic)
+    }
+
+    fn add_label(
+        &self,
+        diagnostic: retire::Transferred<Diagnostic>,
+        module: ModuleId,
+        site: Site,
+        message: fmt::Arguments<'_>,
+    ) -> Result<retire::Transferred<Diagnostic>, CompilerError> {
+        if site.module != module.0 {
+            self.budget.work(1)?;
+            self.budget.poll()?;
+            return Ok(diagnostic);
+        }
+        let mut capacity = 0;
+        diagnostic.try_continue(self.budget, |diagnostic| {
+            controlled_diagnostics::push_label(
+                self.budget,
+                diagnostic,
+                &mut capacity,
+                site.span(),
+                message,
+            )
+        })
+    }
+
+    fn report(&mut self, mut facts: ScopeFacts) -> Result<(), CompilerError> {
+        self.workspace.canonicalize_facts(self.budget, &mut facts)?;
+        let mut plural = None;
+        for index in 0..facts.drivers.len {
+            self.budget.work(1)?;
+            let fact = self.workspace.driver_fact(facts, index);
+            if matches!(fact.owner, Owner::SpawnMany { .. }) {
+                plural = Some(fact);
+                break;
+            }
+        }
+        if let Some(fact) = plural {
+            let owner = OwnerName {
+                world: self.world,
+                owner: fact.owner,
+            };
+            let diagnostic = retire::diagnostic(
+                self.budget,
+                Severity::Error,
                 "nondeterministic-driver",
                 facts.scope.span(),
-                format!(
-                    "runtime-driver operations belong to {}, one task per turn",
-                    self.owner_name(*owner)
-                ),
-            );
-            self.same_module_label(
-                &mut diagnostic,
+                format_args!("runtime-driver operations belong to {owner}, one task per turn"),
+            )?;
+            let diagnostic = self.add_label(
+                diagnostic,
                 facts.module,
-                *op,
-                "each turn's task crosses the runtime driver here",
-            );
-            self.diagnostics.push((facts.module, diagnostic));
-        } else if facts.drivers.len() > 1 {
-            let mut owners = facts.drivers.iter();
-            let (first_owner, first_op) = owners.next().expect("two owners");
-            let (second_owner, second_op) = owners.next().expect("two owners");
-            let mut diagnostic = Diagnostic::error(
+                fact.operation,
+                format_args!("each turn's task crosses the runtime driver here"),
+            )?;
+            self.push_diagnostic(facts.module, diagnostic)?;
+        } else if facts.drivers.len > 1 {
+            let first = self.workspace.driver_fact(facts, 0);
+            let second = self.workspace.driver_fact(facts, 1);
+            let first_owner = OwnerName {
+                world: self.world,
+                owner: first.owner,
+            };
+            let second_owner = OwnerName {
+                world: self.world,
+                owner: second.owner,
+            };
+            let diagnostic = retire::diagnostic(
+                self.budget,
+                Severity::Error,
                 "nondeterministic-driver",
                 facts.scope.span(),
-                format!(
-                    "runtime-driver operations belong to both {} and {}",
-                    self.owner_name(*first_owner),
-                    self.owner_name(*second_owner)
+                format_args!(
+                    "runtime-driver operations belong to both {first_owner} and {second_owner}"
                 ),
-            );
-            self.same_module_label(
-                &mut diagnostic,
+            )?;
+            let diagnostic = self.add_label(
+                diagnostic,
                 facts.module,
-                *first_op,
-                "the first task owner crosses the runtime driver here",
-            );
-            self.same_module_label(
-                &mut diagnostic,
+                first.operation,
+                format_args!("the first task owner crosses the runtime driver here"),
+            )?;
+            let diagnostic = self.add_label(
+                diagnostic,
                 facts.module,
-                *second_op,
-                "the second task owner crosses the runtime driver here",
-            );
-            self.diagnostics.push((facts.module, diagnostic));
+                second.operation,
+                format_args!("the second task owner crosses the runtime driver here"),
+            )?;
+            self.push_diagnostic(facts.module, diagnostic)?;
         }
 
-        for (channel, roles) in &facts.channels {
-            self.report_channel_role(&facts, channel, &roles.sends, "send or close");
-            self.report_channel_role(&facts, channel, &roles.receives, "receive");
+        let mut index = 0;
+        while index < facts.channels.len {
+            self.budget.work(1)?;
+            let first = self.workspace.channel_fact(facts, index);
+            let mut end = index
+                .checked_add(1)
+                .ok_or_else(|| self.budget.overflow_error())?;
+            while end < facts.channels.len {
+                self.budget.work(1)?;
+                let next = self.workspace.channel_fact(facts, end);
+                if self
+                    .workspace
+                    .channel_cmp(self.budget, first.channel, next.channel)?
+                    != std::cmp::Ordering::Equal
+                    || first.send != next.send
+                {
+                    break;
+                }
+                end += 1;
+            }
+            self.report_channel_role(facts, first.channel, first.send, index, end)?;
+            index = end;
         }
 
-        if let Some(site) = facts.unknown_channels.first().copied() {
-            let mut diagnostic = Diagnostic::error(
+        for (kind, code, message, label) in [
+            (
+                UnknownKind::Channel,
                 "deterministic-channel-unknown",
-                facts.scope.span(),
                 "the checker cannot prove which channel identity this operation uses",
-            );
-            self.same_module_label(
-                &mut diagnostic,
-                facts.module,
-                site,
                 "the channel identity becomes unknown here",
-            );
-            self.diagnostics.push((facts.module, diagnostic));
-        }
-        if let Some(site) = facts.unknown_calls.first().copied() {
-            let mut diagnostic = Diagnostic::error(
+            ),
+            (
+                UnknownKind::Call,
                 "deterministic-owner-unknown",
-                facts.scope.span(),
                 "a call through a structural function value hides its task ownership",
-            );
-            self.same_module_label(
-                &mut diagnostic,
-                facts.module,
-                site,
                 "the unknown call is here",
-            );
-            self.diagnostics.push((facts.module, diagnostic));
-        }
-        if let Some(site) = facts.unknown_cleanups.first().copied() {
-            let mut diagnostic = Diagnostic::error(
+            ),
+            (
+                UnknownKind::Cleanup,
                 "deterministic-cleanup-unknown",
-                facts.scope.span(),
                 "the checker cannot resolve this generic value's implicit cleanup",
-            );
-            self.same_module_label(
-                &mut diagnostic,
-                facts.module,
-                site,
                 "the unresolved cleanup leaves this scope here",
-            );
-            self.diagnostics.push((facts.module, diagnostic));
+            ),
+        ] {
+            self.budget.work(1)?;
+            let mut found = None;
+            for index in 0..facts.unknown.len {
+                self.budget.work(1)?;
+                let fact = self.workspace.unknown_fact(facts, index);
+                if fact.kind == kind {
+                    found = Some(fact.site);
+                    break;
+                }
+            }
+            if let Some(site) = found {
+                let diagnostic = retire::diagnostic(
+                    self.budget,
+                    Severity::Error,
+                    code,
+                    facts.scope.span(),
+                    format_args!("{message}"),
+                )?;
+                let diagnostic =
+                    self.add_label(diagnostic, facts.module, site, format_args!("{label}"))?;
+                self.push_diagnostic(facts.module, diagnostic)?;
+            }
         }
+        self.budget.poll()
     }
 
     fn report_channel_role(
         &mut self,
-        facts: &ScopeFacts,
-        channel: &ChannelId,
-        owners: &BTreeMap<Owner, Site>,
-        role: &str,
-    ) {
-        // One spawn site in a loop is a fresh task every turn. That is one
-        // owner only when the channel is equally fresh: allocated in the same
-        // loop, so each turn's task pairs with each turn's channel.
-        let plural = owners.iter().find(
-            |(owner, _)| matches!(owner, Owner::SpawnMany { of, .. } if !loop_fresh(channel, *of)),
-        );
-        if let Some((owner, op)) = plural {
-            let mut diagnostic = Diagnostic::error(
+        facts: ScopeFacts,
+        channel: ChannelId,
+        send: bool,
+        start: usize,
+        end: usize,
+    ) -> Result<(), CompilerError> {
+        let role = if send { "send or close" } else { "receive" };
+        let mut plural = None;
+        for index in start..end {
+            self.budget.work(1)?;
+            let fact = self.workspace.channel_fact(facts, index);
+            if let Owner::SpawnMany { of, .. } = fact.owner
+                && !self.workspace.loop_fresh(self.budget, channel, of)?
+            {
+                plural = Some(fact);
+                break;
+            }
+        }
+        if let Some(fact) = plural {
+            let channel_name = ChannelName {
+                world: self.world,
+                channel,
+            };
+            let owner = OwnerName {
+                world: self.world,
+                owner: fact.owner,
+            };
+            let diagnostic = retire::diagnostic(
+                self.budget,
+                Severity::Error,
                 "nondeterministic-channel",
                 facts.scope.span(),
-                format!(
-                    "{} has {role} operations from {}, one task per turn",
-                    self.channel_name(channel),
-                    self.owner_name(*owner)
+                format_args!(
+                    "{channel_name} has {role} operations from {owner}, one task per turn"
                 ),
-            );
-            self.same_module_label(
-                &mut diagnostic,
+            )?;
+            let diagnostic = self.add_label(
+                diagnostic,
                 facts.module,
-                *op,
-                format!("each turn's task performs the {role} here"),
-            );
-            self.diagnostics.push((facts.module, diagnostic));
-            return;
+                fact.operation,
+                format_args!("each turn's task performs the {role} here"),
+            )?;
+            self.push_diagnostic(facts.module, diagnostic)?;
+            return Ok(());
         }
-        if owners.len() < 2 {
-            return;
+        if end
+            .checked_sub(start)
+            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?
+            < 2
+        {
+            return Ok(());
         }
-        let mut found = owners.iter();
-        let (first_owner, first_op) = found.next().expect("two owners");
-        let (second_owner, second_op) = found.next().expect("two owners");
-        let mut diagnostic = Diagnostic::error(
+        let first = self.workspace.channel_fact(facts, start);
+        let second = self.workspace.channel_fact(facts, start + 1);
+        let channel_name = ChannelName {
+            world: self.world,
+            channel,
+        };
+        let first_owner = OwnerName {
+            world: self.world,
+            owner: first.owner,
+        };
+        let second_owner = OwnerName {
+            world: self.world,
+            owner: second.owner,
+        };
+        let diagnostic = retire::diagnostic(
+            self.budget,
+            Severity::Error,
             "nondeterministic-channel",
             facts.scope.span(),
-            format!(
-                "{} has two {role} task owners: {} and {}",
-                self.channel_name(channel),
-                self.owner_name(*first_owner),
-                self.owner_name(*second_owner)
+            format_args!(
+                "{channel_name} has two {role} task owners: {first_owner} and {second_owner}"
             ),
-        );
-        self.same_module_label(
-            &mut diagnostic,
+        )?;
+        let diagnostic = self.add_label(
+            diagnostic,
             facts.module,
-            *first_op,
-            format!("the first {role} owner operates here"),
-        );
-        self.same_module_label(
-            &mut diagnostic,
+            first.operation,
+            format_args!("the first {role} owner operates here"),
+        )?;
+        let diagnostic = self.add_label(
+            diagnostic,
             facts.module,
-            *second_op,
-            format!("the second {role} owner operates here"),
-        );
-        self.diagnostics.push((facts.module, diagnostic));
+            second.operation,
+            format_args!("the second {role} owner operates here"),
+        )?;
+        self.push_diagnostic(facts.module, diagnostic)
     }
 
-    /// A function's deterministic scopes were checked with one identity per
-    /// channel path in its parameters; a call must honour that distinctness.
     fn check_channel_aliasing(
         &mut self,
         module: ModuleId,
         call: ExprId,
         callee: FnId,
-        actuals: &[ChannelValue],
-    ) {
-        let mut owners: BTreeMap<ChannelId, (usize, Vec<Projection>)> = BTreeMap::new();
+        actuals: ValueListId,
+    ) -> Result<(), CompilerError> {
+        let count = self.workspace.value_list_len(actuals);
         let mut aliased = false;
-        for (index, actual) in actuals.iter().enumerate() {
-            for (path, ids) in &actual.known {
-                for id in ids {
-                    match owners.get(id) {
-                        None => {
-                            owners.insert(id.clone(), (index, path.clone()));
+        'outer: for left_index in 0..count {
+            self.budget.work(1)?;
+            let left = self
+                .workspace
+                .value_list_get(self.budget, actuals, left_index)?
+                .flatten();
+            for (left_path, left_id) in self.workspace.value_known_entries(left) {
+                for right_index in left_index..count {
+                    self.budget.work(1)?;
+                    let right = self
+                        .workspace
+                        .value_list_get(self.budget, actuals, right_index)?
+                        .flatten();
+                    for (right_path, right_id) in self.workspace.value_known_entries(right) {
+                        self.budget.work(1)?;
+                        if self.workspace.channel_cmp(self.budget, left_id, right_id)?
+                            != std::cmp::Ordering::Equal
+                        {
+                            continue;
                         }
-                        Some((seen, at))
-                            if *seen != index
-                                || (!at.starts_with(path) && !path.starts_with(at)) =>
+                        if left_index != right_index
+                            || (!self.workspace.path_starts_with(
+                                self.budget,
+                                left_path,
+                                right_path,
+                            )? && !self.workspace.path_starts_with(
+                                self.budget,
+                                right_path,
+                                left_path,
+                            )?)
                         {
                             aliased = true;
+                            break 'outer;
                         }
-                        Some(_) => {}
                     }
                 }
             }
         }
         if !aliased {
-            return;
+            return Ok(());
         }
         let span = self.ast(module).expr(call).span;
-        self.diagnostics.push((
-            module,
-            Diagnostic::error(
-                "deterministic-channel-aliased",
-                span,
-                format!(
-                    "this call gives `{}` one channel identity through two of its parameter paths, \
-                     and its deterministic scope needs them distinct",
-                    self.world.fn_info(callee).name
-                ),
-            )
-            .with_fixit(
-                "pass distinct channels, or restructure so one parameter carries the channel",
-                Vec::new(),
-                crate::diagnostics::Applicability::MaybeIncorrect,
+        let name = &self.world.fn_info(callee).name;
+        let diagnostic = retire::diagnostic(
+            self.budget,
+            Severity::Error,
+            "deterministic-channel-aliased",
+            span,
+            format_args!(
+                "this call gives `{name}` one channel identity through two of its parameter paths, and its deterministic scope needs them distinct"
             ),
-        ));
+        )?;
+        let edits = controlled_diagnostics::new_edits(self.budget)?;
+        let mut capacity = 0;
+        let diagnostic = diagnostic.try_continue(self.budget, |diagnostic| {
+            controlled_diagnostics::push_fixit(
+                self.budget,
+                diagnostic,
+                &mut capacity,
+                format_args!(
+                    "pass distinct channels, or restructure so one parameter carries the channel"
+                ),
+                edits,
+                Applicability::MaybeIncorrect,
+            )
+        })?;
+        self.push_diagnostic(module, diagnostic)
     }
 
-    fn same_module_label(
-        &self,
-        diagnostic: &mut Diagnostic,
-        module: ModuleId,
-        site: Site,
-        message: impl Into<String>,
-    ) {
-        if site.module == module.0 {
-            diagnostic.labels.push(Label {
-                span: site.span(),
-                message: message.into(),
-            });
-        }
-    }
-
-    fn owner_name(&self, owner: Owner) -> String {
-        match owner {
-            Owner::Scope(_) => "the scope body".to_string(),
-            Owner::Spawn(site) => format!("spawn `{}`", self.site_name(site)),
-            Owner::SpawnMany { site, .. } => {
-                format!("every loop turn's spawn `{}`", self.site_name(site))
-            }
-        }
-    }
-
-    fn channel_name(&self, channel: &ChannelId) -> String {
-        match channel {
-            ChannelId::Created { site, .. } => format!("channel `{}`", self.site_name(*site)),
-            ChannelId::External { site, .. } => {
-                format!("channel parameter `{}`", self.site_name(*site))
-            }
-        }
-    }
-
-    fn site_name(&self, site: Site) -> String {
-        format!(
-            "{}@{}",
-            self.world.module(ModuleId(site.module)).name,
-            site.start
-        )
-    }
-
-    fn cleanup_type_args(&self, close: FnId, actual: &Ty) -> Vec<Ty> {
-        let info = self.world.fn_info(close);
-        let mut found = vec![None; info.generics as usize];
-        if let Some(param) = info.params.first() {
-            bind_type_args(&param.ty, actual, &mut found);
-        }
-        found
-            .into_iter()
-            .map(|ty| ty.unwrap_or(Ty::Error))
-            .collect()
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn apply_builtin_mutation(
-        &self,
+        &mut self,
         module: ModuleId,
         kind: world::Builtin,
-        call: &crate::check::CallRes,
+        call: ExprId,
         receiver: Option<ExprId>,
-        args: &[ast::Arg],
-        actuals: &[ChannelValue],
-        env: &mut Env,
-    ) {
+        actuals: ValueListId,
+        env: &mut EnvId,
+    ) -> Result<(), CompilerError> {
         use world::Builtin as B;
-
-        let Some(target) = call
-            .args
-            .first()
-            .and_then(|source| self.arg_expr(*source, receiver, args))
-        else {
-            return;
+        let Some(target) = self.resolved_arg_expr(module, call, 0, receiver)? else {
+            return Ok(());
         };
-        let mut updated = actuals.first().cloned().unwrap_or_default();
+        let mut updated = self
+            .workspace
+            .value_list_get(self.budget, actuals, 0)?
+            .flatten();
         match kind {
             B::ListPush | B::DequePushFront | B::DequePushBack | B::SetAdd => {
-                updated.merge(
-                    &actuals
-                        .get(1)
-                        .cloned()
-                        .unwrap_or_default()
-                        .prefixed(Projection::Element(IndexKey::Any)),
-                );
+                let added = self
+                    .workspace
+                    .value_list_get(self.budget, actuals, 1)?
+                    .flatten();
+                let added = self.workspace.value_prefixed(
+                    self.budget,
+                    added,
+                    Projection::Element(IndexKey::Any),
+                )?;
+                updated = self.workspace.value_merge(self.budget, updated, added)?;
             }
             B::ListSwap => {
-                let left = call
-                    .args
-                    .get(1)
-                    .and_then(|source| self.arg_expr(*source, receiver, args))
+                let left = self
+                    .resolved_arg_expr(module, call, 1, receiver)?
                     .map(|expr| self.index_key(module, expr))
                     .unwrap_or(IndexKey::Any);
-                let right = call
-                    .args
-                    .get(2)
-                    .and_then(|source| self.arg_expr(*source, receiver, args))
+                let right = self
+                    .resolved_arg_expr(module, call, 2, receiver)?
                     .map(|expr| self.index_key(module, expr))
                     .unwrap_or(IndexKey::Any);
-                let left_path = [Projection::Element(left.clone())];
-                let right_path = [Projection::Element(right.clone())];
-                let left_value = updated.projected(&left_path[0]);
-                let right_value = updated.projected(&right_path[0]);
-                updated.replace(&left_path, right_value);
-                updated.replace(&right_path, left_value);
+                let left_value = self.workspace.value_projected(
+                    self.budget,
+                    updated,
+                    Projection::Element(left),
+                )?;
+                let right_value = self.workspace.value_projected(
+                    self.budget,
+                    updated,
+                    Projection::Element(right),
+                )?;
+                let left_path =
+                    self.workspace
+                        .path_prepend(self.budget, Projection::Element(left), None)?;
+                let right_path =
+                    self.workspace
+                        .path_prepend(self.budget, Projection::Element(right), None)?;
+                updated =
+                    self.workspace
+                        .value_replace(self.budget, updated, left_path, right_value)?;
+                updated =
+                    self.workspace
+                        .value_replace(self.budget, updated, right_path, left_value)?;
             }
             B::ListSort => {
-                let all = updated
-                    .projected(&Projection::Element(IndexKey::Any))
-                    .prefixed(Projection::Element(IndexKey::Any));
-                updated.merge(&all);
+                let all = self.workspace.value_projected(
+                    self.budget,
+                    updated,
+                    Projection::Element(IndexKey::Any),
+                )?;
+                let all = self.workspace.value_prefixed(
+                    self.budget,
+                    all,
+                    Projection::Element(IndexKey::Any),
+                )?;
+                updated = self.workspace.value_merge(self.budget, updated, all)?;
             }
             B::MapRemove => {
-                let key = call
-                    .args
-                    .get(1)
-                    .and_then(|source| self.arg_expr(*source, receiver, args))
+                let key = self
+                    .resolved_arg_expr(module, call, 1, receiver)?
                     .map(|expr| self.index_key(module, expr))
                     .unwrap_or(IndexKey::Any);
-                updated.replace(&[Projection::Element(key)], ChannelValue::default());
+                let path =
+                    self.workspace
+                        .path_prepend(self.budget, Projection::Element(key), None)?;
+                updated = self
+                    .workspace
+                    .value_replace(self.budget, updated, path, None)?;
             }
-            _ => return,
+            _ => return Ok(()),
         }
-        self.assign_place(module, target, updated, env);
+        self.assign_place(module, target, updated, env)?;
+        Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn apply_named_mutations(
-        &self,
+        &mut self,
         module: ModuleId,
         id: FnId,
-        call: &crate::check::CallRes,
+        call: ExprId,
         receiver: Option<ExprId>,
-        args: &[ast::Arg],
-        actuals: &[ChannelValue],
-        env: &mut Env,
-    ) {
+        actuals: ValueListId,
+        env: &mut EnvId,
+    ) -> Result<(), CompilerError> {
         for (index, param) in self.world.fn_info(id).params.iter().enumerate() {
+            self.budget.work(1)?;
             if !param.inout {
                 continue;
             }
-            let Some(target) = call
-                .args
-                .get(index)
-                .and_then(|source| self.arg_expr(*source, receiver, args))
-            else {
+            let Some(target) = self.resolved_arg_expr(module, call, index, receiver)? else {
                 continue;
             };
-            let value = actuals.get(index).cloned().unwrap_or_else(|| {
-                if self.ty_may_hold_channel(&param.ty) {
-                    ChannelValue::unknown()
-                } else {
-                    ChannelValue::default()
+            let value = match self.workspace.value_list_get(self.budget, actuals, index)? {
+                Some(value) => value,
+                None if self.ty_may_hold_channel(&param.ty)? => {
+                    self.workspace.value_unknown(self.budget)?
                 }
-            });
-            self.assign_place(module, target, value, env);
+                None => None,
+            };
+            self.assign_place(module, target, value, env)?;
         }
+        self.budget.poll()
     }
 
-    fn arg_expr(
-        &self,
-        source: ArgSource,
-        receiver: Option<ExprId>,
-        args: &[ast::Arg],
-    ) -> Option<ExprId> {
-        match source {
-            ArgSource::Receiver => receiver,
-            ArgSource::Given(index) => args.get(index as usize).map(|arg| arg.value),
-            ArgSource::Default(_) => None,
-        }
-    }
-
-    fn name_value(&self, module: ModuleId, expr: ExprId, env: &Env) -> ChannelValue {
+    fn name_value(
+        &mut self,
+        module: ModuleId,
+        expr: ExprId,
+        env: EnvId,
+    ) -> Result<ValueId, CompilerError> {
+        self.budget.lookup(4)?;
         match self.tables(module).name_res.get(&expr) {
-            Some(NameRes::Local(slot)) => env
-                .locals
-                .get(slot)
-                .cloned()
-                .unwrap_or_else(|| self.channel_result_or_default(module, expr)),
-            Some(NameRes::Capture(index)) => env
-                .captures
-                .get(*index as usize)
-                .cloned()
-                .unwrap_or_else(|| self.channel_result_or_default(module, expr)),
+            Some(NameRes::Local(slot)) => {
+                match self.workspace.env_local(self.budget, env, *slot)? {
+                    Some(value) => Ok(value),
+                    None => self.channel_result_or_default(module, expr),
+                }
+            }
+            Some(NameRes::Capture(index)) => {
+                match self.workspace.env_capture(self.budget, env, *index)? {
+                    Some(value) => Ok(value),
+                    None => self.channel_result_or_default(module, expr),
+                }
+            }
             _ => self.channel_result_or_default(module, expr),
         }
     }
 
     fn assign_place(
-        &self,
+        &mut self,
         module: ModuleId,
         expr: ExprId,
-        value: ChannelValue,
-        env: &mut Env,
-    ) -> bool {
-        let Some((root, path)) = self.place(module, expr) else {
-            return false;
+        value: ValueId,
+        env: &mut EnvId,
+    ) -> Result<bool, CompilerError> {
+        let Some((root, path)) = self.place(module, expr)? else {
+            return Ok(false);
         };
-        let target = match root {
-            EnvPlace::Local(slot) => env.locals.entry(slot).or_default(),
+        let base = match root {
+            EnvPlace::Local(slot) => self.workspace.env_local(self.budget, *env, slot)?.flatten(),
+            EnvPlace::Capture(index) => self
+                .workspace
+                .env_capture(self.budget, *env, index)?
+                .flatten(),
+        };
+        let updated = self
+            .workspace
+            .value_replace(self.budget, base, path, value)?;
+        *env = match root {
+            EnvPlace::Local(slot) => {
+                self.workspace
+                    .env_set_local_value(self.budget, *env, slot, updated)?
+            }
             EnvPlace::Capture(index) => {
-                let Some(target) = env.captures.get_mut(index as usize) else {
-                    return false;
-                };
-                target
+                self.workspace
+                    .env_set_capture_value(self.budget, *env, index, updated)?
             }
         };
-        target.replace(&path, value);
-        true
+        Ok(true)
     }
 
-    fn index_key(&self, module: ModuleId, expr: ExprId) -> IndexKey {
+    fn index_key(&self, module: ModuleId, expr: ExprId) -> IndexKey<'a> {
         match &self.ast(module).expr(expr).kind {
             ExprKind::Int(value) => IndexKey::Int(*value),
             ExprKind::Bool(value) => IndexKey::Bool(*value),
             ExprKind::Str(parts) if parts.len() == 1 => match &parts[0] {
-                ast::StrPart::Text(value) => IndexKey::Str(value.clone()),
+                ast::StrPart::Text(value) => IndexKey::Str(value),
                 ast::StrPart::Hole { .. } => IndexKey::Any,
             },
             _ => IndexKey::Any,
         }
     }
 
-    fn option_variant(&self, name: &str) -> Projection {
-        Projection::Variant(
-            self.world
-                .enum_info(self.world.option)
-                .variant(name)
-                .expect("prelude Option variant"),
-        )
+    fn variant_projection(
+        &self,
+        enum_id: crate::check::types::EnumId,
+        name: &str,
+    ) -> Result<Projection<'a>, CompilerError> {
+        for (index, (candidate, _)) in self.world.enum_info(enum_id).variants.iter().enumerate() {
+            self.budget.work(1)?;
+            if self.workspace.text_cmp(self.budget, candidate, name)? == Ordering::Equal {
+                let index = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+                self.budget.poll()?;
+                return Ok(Projection::Variant(index));
+            }
+        }
+        Err(self.budget.stop_error(CompilerError::Invalidated))
     }
 
-    fn result_variant(&self, name: &str) -> Projection {
-        Projection::Variant(
-            self.world
-                .enum_info(self.world.result)
-                .variant(name)
-                .expect("prelude Result variant"),
-        )
+    fn option_variant(&self, name: &str) -> Result<Projection<'a>, CompilerError> {
+        self.variant_projection(self.world.option, name)
     }
 
-    fn wrap_option(&self, value: ChannelValue) -> ChannelValue {
-        value
-            .prefixed(Projection::Field(0))
-            .prefixed(self.option_variant("Some"))
+    fn result_variant(&self, name: &str) -> Result<Projection<'a>, CompilerError> {
+        self.variant_projection(self.world.result, name)
     }
 
-    fn closure_env(&self, module: ModuleId, closure: ExprId, parent: &Env) -> Env {
-        let sources = self
-            .tables(module)
-            .closures
-            .get(&closure)
-            .map(|info| info.captures.clone())
-            .unwrap_or_default();
-        let captures = sources
-            .iter()
-            .map(|source| match source {
-                CaptureSource::Local(slot) => parent.locals.get(slot).cloned().unwrap_or_default(),
-                CaptureSource::Capture(index) => parent
-                    .captures
-                    .get(*index as usize)
-                    .cloned()
-                    .unwrap_or_default(),
-            })
-            .collect();
-        let capture_callables = sources
-            .iter()
-            .map(|source| match source {
-                CaptureSource::Local(slot) => {
-                    parent.callables.get(slot).cloned().unwrap_or_default()
+    fn wrap_option(&mut self, value: ValueId) -> Result<ValueId, CompilerError> {
+        let value = self
+            .workspace
+            .value_prefixed(self.budget, value, Projection::Field(0))?;
+        let projection = self.option_variant("Some")?;
+        self.workspace
+            .value_prefixed(self.budget, value, projection)
+    }
+
+    fn closure_captures(
+        &mut self,
+        module: ModuleId,
+        closure: ExprId,
+        parent: EnvId,
+    ) -> Result<BindingBatch, CompilerError> {
+        let mut captures = self.workspace.begin_captures(self.budget)?;
+        let built = (|| {
+            self.budget.lookup(4)?;
+            if let Some(info) = self.tables(module).closures.get(&closure) {
+                for source in &info.captures {
+                    self.budget.work(1)?;
+                    let (value, callable) = match source {
+                        CaptureSource::Local(slot) => {
+                            self.workspace.env_local_parts(self.budget, parent, *slot)?
+                        }
+                        CaptureSource::Capture(index) => self
+                            .workspace
+                            .env_capture_parts(self.budget, parent, *index)?
+                            .unwrap_or((None, None)),
+                    };
+                    self.workspace
+                        .push_capture(self.budget, &mut captures, value, callable)?;
                 }
-                CaptureSource::Capture(index) => parent
-                    .capture_callables
-                    .get(*index as usize)
-                    .cloned()
-                    .unwrap_or_default(),
-            })
-            .collect();
-        Env {
-            locals: HashMap::new(),
-            captures,
-            callables: HashMap::new(),
-            capture_callables,
-            born: HashMap::new(),
+            }
+            Ok(())
+        })();
+        match built {
+            Ok(()) => Ok(captures),
+            Err(error) => Err(retire::reject_owner(self.budget, captures, error)),
         }
     }
 
-    fn callable_value(&self, module: ModuleId, expr: ExprId, env: &Env) -> CallableValue {
-        if !self.expr_is_callable(module, expr) {
-            return CallableValue::default();
+    fn closure_env(
+        &mut self,
+        module: ModuleId,
+        closure: ExprId,
+        parent: EnvId,
+    ) -> Result<EnvId, CompilerError> {
+        let captures = self.closure_captures(module, closure, parent)?;
+        self.workspace.env_from_capture_build(self.budget, captures)
+    }
+
+    fn callable_value(
+        &mut self,
+        module: ModuleId,
+        expr: ExprId,
+        env: EnvId,
+    ) -> Result<CallableValueId, CompilerError> {
+        if !self.expr_is_callable(module, expr)? {
+            self.budget.work(1)?;
+            self.budget.poll()?;
+            return Ok(None);
         }
         match &self.ast(module).expr(expr).kind {
             ExprKind::Closure { .. } => {
-                let closure_env = self.closure_env(module, expr, env);
-                CallableValue {
-                    targets: vec![Callable::Closure {
-                        module,
-                        expr,
-                        captures: closure_env.captures,
-                        capture_callables: closure_env.capture_callables,
-                    }],
-                    unknown: false,
+                let captures = self.closure_captures(module, expr, env)?;
+                self.workspace
+                    .callable_closure(self.budget, module, expr, captures)
+            }
+            ExprKind::Name(_) => {
+                self.budget.lookup(4)?;
+                match self.tables(module).name_res.get(&expr) {
+                    Some(NameRes::Fn(id)) => self
+                        .workspace
+                        .callable_single(self.budget, CallableTarget::Named(*id)),
+                    Some(NameRes::Builtin(id)) => self
+                        .workspace
+                        .callable_single(self.budget, CallableTarget::Builtin(*id)),
+                    Some(NameRes::Local(slot)) => {
+                        match self.workspace.env_local_callable(self.budget, env, *slot)? {
+                            Some(value) => Ok(value),
+                            None => self.workspace.callable_unknown(self.budget),
+                        }
+                    }
+                    Some(NameRes::Capture(index)) => {
+                        match self
+                            .workspace
+                            .env_capture_callable(self.budget, env, *index)?
+                        {
+                            Some(value) => Ok(value),
+                            None => self.workspace.callable_unknown(self.budget),
+                        }
+                    }
+                    _ => self.workspace.callable_unknown(self.budget),
                 }
             }
-            ExprKind::Name(_) => match self.tables(module).name_res.get(&expr) {
-                Some(NameRes::Fn(id)) => CallableValue {
-                    targets: vec![Callable::Named(*id)],
-                    unknown: false,
-                },
-                Some(NameRes::Builtin(id)) => CallableValue {
-                    targets: vec![Callable::Builtin(*id)],
-                    unknown: false,
-                },
-                Some(NameRes::Local(slot)) => {
-                    env.callables
-                        .get(slot)
-                        .cloned()
-                        .unwrap_or_else(|| CallableValue {
-                            targets: Vec::new(),
-                            unknown: true,
-                        })
-                }
-                Some(NameRes::Capture(index)) => env
-                    .capture_callables
-                    .get(*index as usize)
-                    .cloned()
-                    .unwrap_or_else(|| CallableValue {
-                        targets: Vec::new(),
-                        unknown: true,
-                    }),
-                _ => CallableValue {
-                    targets: Vec::new(),
-                    unknown: true,
-                },
-            },
-            _ => CallableValue {
-                targets: Vec::new(),
-                unknown: true,
-            },
+            _ => self.workspace.callable_unknown(self.budget),
         }
     }
 
     fn bind_callable_pattern(
-        &self,
+        &mut self,
         module: ModuleId,
         pat: PatId,
-        value: CallableValue,
-        env: &mut Env,
-    ) {
+        value: CallableValueId,
+        env: EnvId,
+    ) -> Result<EnvId, CompilerError> {
+        self.budget.lookup(4)?;
         if let Some(PatRes::Binding(slot)) = self.tables(module).pat_res.get(&pat)
-            && self.pattern_is_callable(module, pat)
+            && self.pattern_is_callable(module, pat)?
         {
-            env.callables.insert(*slot, value);
+            return self
+                .workspace
+                .env_set_local_callable(self.budget, env, *slot, value);
+        }
+        self.budget.work(1)?;
+        self.budget.poll()?;
+        Ok(env)
+    }
+
+    fn expr_may_hold_channel(
+        &mut self,
+        module: ModuleId,
+        expr: ExprId,
+    ) -> Result<bool, CompilerError> {
+        self.budget.lookup(4)?;
+        match self.tables(module).expr_tys.get(&expr) {
+            Some(ty) => self.ty_may_hold_channel(ty),
+            None => Ok(false),
         }
     }
 
-    fn expr_may_hold_channel(&self, module: ModuleId, expr: ExprId) -> bool {
-        self.tables(module)
-            .expr_tys
-            .get(&expr)
-            .is_some_and(|ty| self.ty_may_hold_channel(ty))
+    fn ty_may_hold_channel(&mut self, ty: &Ty) -> Result<bool, CompilerError> {
+        ChannelShapes::may_hold(self.budget, self.workspace, ty)
     }
 
-    fn ty_may_hold_channel(&self, ty: &Ty) -> bool {
-        self.channel_shapes.may_hold(ty)
+    fn expr_is_callable(&self, module: ModuleId, expr: ExprId) -> Result<bool, CompilerError> {
+        self.budget.lookup(4)?;
+        Ok(matches!(
+            self.tables(module).expr_tys.get(&expr),
+            Some(Ty::Fn(..))
+        ))
     }
 
-    fn expr_is_callable(&self, module: ModuleId, expr: ExprId) -> bool {
-        matches!(self.tables(module).expr_tys.get(&expr), Some(Ty::Fn(..)))
+    fn pattern_is_callable(&self, module: ModuleId, pat: PatId) -> Result<bool, CompilerError> {
+        self.budget.lookup(4)?;
+        Ok(matches!(
+            self.tables(module).pat_tys.get(&pat),
+            Some(Ty::Fn(..))
+        ))
     }
 
-    fn pattern_is_callable(&self, module: ModuleId, pat: PatId) -> bool {
-        matches!(self.tables(module).pat_tys.get(&pat), Some(Ty::Fn(..)))
-    }
-
-    fn channel_result_or_default(&self, module: ModuleId, expr: ExprId) -> ChannelValue {
-        if self.expr_may_hold_channel(module, expr) {
-            ChannelValue::unknown()
+    fn channel_result_or_default(
+        &mut self,
+        module: ModuleId,
+        expr: ExprId,
+    ) -> Result<ValueId, CompilerError> {
+        if self.expr_may_hold_channel(module, expr)? {
+            self.workspace.value_unknown(self.budget)
         } else {
-            ChannelValue::default()
+            Ok(None)
         }
     }
+}
+
+struct SiteName<'a> {
+    world: &'a World,
+    site: Site,
+}
+
+impl fmt::Display for SiteName<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "{}@{}",
+            self.world.module(ModuleId(self.site.module)).name,
+            self.site.start,
+        )
+    }
+}
+
+struct OwnerName<'a> {
+    world: &'a World,
+    owner: Owner,
+}
+
+impl fmt::Display for OwnerName<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.owner {
+            Owner::Scope(_) => formatter.write_str("the scope body"),
+            Owner::Spawn(site) => write!(
+                formatter,
+                "spawn `{}`",
+                SiteName {
+                    world: self.world,
+                    site,
+                },
+            ),
+            Owner::SpawnMany { site, .. } => write!(
+                formatter,
+                "every loop turn's spawn `{}`",
+                SiteName {
+                    world: self.world,
+                    site,
+                },
+            ),
+        }
+    }
+}
+
+struct ChannelName<'a> {
+    world: &'a World,
+    channel: ChannelId,
+}
+
+impl fmt::Display for ChannelName<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.channel {
+            ChannelId::Created { site, .. } => write!(
+                formatter,
+                "channel `{}`",
+                SiteName {
+                    world: self.world,
+                    site,
+                },
+            ),
+            ChannelId::External { site, .. } => write!(
+                formatter,
+                "channel parameter `{}`",
+                SiteName {
+                    world: self.world,
+                    site,
+                },
+            ),
+        }
+    }
+}
+
+fn deterministic_reach(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &[ModuleTables],
+    workspace: &mut Workspace<'_>,
+) -> Result<(), CompilerError> {
+    workspace.reach_init(budget, world.fns.len())?;
+    for (caller, info) in world.fns.iter().enumerate() {
+        budget.work(1)?;
+        workspace.reach_push(budget, info.module, info.body)?;
+        while let Some((module, expr)) = workspace.reach_pop(budget)? {
+            budget.work(1)?;
+            let module_index = (module.0 as usize)
+                .checked_sub(world::STD_MODULES)
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            let ast = modules
+                .get(module_index)
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
+                .1;
+            let found = tables
+                .get(module_index)
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            match &ast.expr(expr).kind {
+                ExprKind::Closure { body, .. } => {
+                    workspace.reach_push(budget, module, *body)?;
+                }
+                ExprKind::Block(block) => {
+                    if let Some(tail) = block.tail {
+                        workspace.reach_push(budget, module, tail)?;
+                    }
+                    for stmt in block.stmts.iter().rev() {
+                        budget.work(1)?;
+                        match &stmt.kind {
+                            StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } => {
+                                workspace.reach_push(budget, module, *value)?;
+                            }
+                            StmtKind::Expr(expr) => {
+                                workspace.reach_push(budget, module, *expr)?;
+                            }
+                            StmtKind::Loop(loop_) => match loop_ {
+                                ast::LoopKind::Iter { iterable, body, .. } => {
+                                    workspace.reach_push(budget, module, *body)?;
+                                    workspace.reach_push(budget, module, *iterable)?;
+                                }
+                                ast::LoopKind::While { condition, body } => {
+                                    workspace.reach_push(budget, module, *body)?;
+                                    workspace.reach_push(budget, module, *condition)?;
+                                }
+                                ast::LoopKind::Infinite { body } => {
+                                    workspace.reach_push(budget, module, *body)?;
+                                }
+                            },
+                            StmtKind::Assert { cond, message } => {
+                                if let Some(message) = message {
+                                    workspace.reach_push(budget, module, *message)?;
+                                }
+                                workspace.reach_push(budget, module, *cond)?;
+                            }
+                        }
+                    }
+                }
+                ExprKind::Str(parts) => {
+                    for part in parts.iter().rev() {
+                        budget.work(1)?;
+                        if let ast::StrPart::Hole { expr, .. } = part {
+                            workspace.reach_push(budget, module, *expr)?;
+                        }
+                    }
+                }
+                ExprKind::Field { base, .. }
+                | ExprKind::Unary { operand: base, .. }
+                | ExprKind::Try(base)
+                | ExprKind::Spawn(base) => {
+                    workspace.reach_push(budget, module, *base)?;
+                }
+                ExprKind::Scope {
+                    body,
+                    deterministic,
+                } => {
+                    if *deterministic {
+                        workspace.reach_mark(budget, caller)?;
+                    }
+                    workspace.reach_push(budget, module, *body)?;
+                }
+                ExprKind::Return(value) => {
+                    if let Some(value) = value {
+                        workspace.reach_push(budget, module, *value)?;
+                    }
+                }
+                ExprKind::MethodCall { base, args, .. } => {
+                    budget.lookup(4)?;
+                    if let Some(call) = found.call_res.get(&expr)
+                        && let CallTarget::Fn(id) = call.target
+                    {
+                        workspace.reach_edge(budget, caller, id)?;
+                    }
+                    for arg in args.iter().rev() {
+                        budget.work(1)?;
+                        workspace.reach_push(budget, module, arg.value)?;
+                    }
+                    workspace.reach_push(budget, module, *base)?;
+                }
+                ExprKind::Call { callee, args, .. } => {
+                    budget.lookup(4)?;
+                    if let Some(call) = found.call_res.get(&expr)
+                        && let CallTarget::Fn(id) = call.target
+                    {
+                        workspace.reach_edge(budget, caller, id)?;
+                    }
+                    for arg in args.iter().rev() {
+                        budget.work(1)?;
+                        workspace.reach_push(budget, module, arg.value)?;
+                    }
+                    workspace.reach_push(budget, module, *callee)?;
+                }
+                ExprKind::Index { base, index } => {
+                    workspace.reach_push(budget, module, *index)?;
+                    workspace.reach_push(budget, module, *base)?;
+                }
+                ExprKind::Range { start, end, .. }
+                | ExprKind::Binary {
+                    lhs: start,
+                    rhs: end,
+                    ..
+                } => {
+                    workspace.reach_push(budget, module, *end)?;
+                    workspace.reach_push(budget, module, *start)?;
+                }
+                ExprKind::If {
+                    cond,
+                    then_branch,
+                    else_branch,
+                } => {
+                    if let Some(other) = else_branch {
+                        workspace.reach_push(budget, module, *other)?;
+                    }
+                    workspace.reach_push(budget, module, *then_branch)?;
+                    workspace.reach_push(budget, module, *cond)?;
+                }
+                ExprKind::Match { scrutinee, arms } => {
+                    for arm in arms.iter().rev() {
+                        budget.work(1)?;
+                        workspace.reach_push(budget, module, arm.body)?;
+                        if let Some(guard) = arm.guard {
+                            workspace.reach_push(budget, module, guard)?;
+                        }
+                    }
+                    workspace.reach_push(budget, module, *scrutinee)?;
+                }
+                ExprKind::List(items) | ExprKind::Tuple(items) => {
+                    for item in items.iter().rev() {
+                        budget.work(1)?;
+                        workspace.reach_push(budget, module, *item)?;
+                    }
+                }
+                ExprKind::MapLit(entries) => {
+                    for (key, value) in entries.iter().rev() {
+                        budget.work(1)?;
+                        workspace.reach_push(budget, module, *value)?;
+                        workspace.reach_push(budget, module, *key)?;
+                    }
+                }
+                ExprKind::Missing
+                | ExprKind::Hole
+                | ExprKind::Break
+                | ExprKind::Continue
+                | ExprKind::Int(_)
+                | ExprKind::Float(_)
+                | ExprKind::Bool(_)
+                | ExprKind::Name(_) => {}
+            }
+        }
+        budget.poll()?;
+    }
+    workspace.propagate_reach(budget)
 }

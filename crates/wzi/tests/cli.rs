@@ -589,6 +589,24 @@ fn overlapping_format_roots_edit_each_file_once() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
+#[test]
+fn format_keeps_hard_link_spellings_for_transaction_validation() {
+    let root = project("fmt-hard-links");
+    let first = root.join("src/a.wzi");
+    let second = root.join("src/b.wzi");
+    let before = "fn main() uses io {print(\"Hello, world!\")}\n";
+    std::fs::write(&first, before).expect("source");
+    std::fs::hard_link(&first, &second).expect("source hard link");
+
+    let output = wzi(&root, &["fmt", "--json", "src"]);
+    assert_eq!(output.status.code(), Some(1), "{}", out(&output));
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("format failure");
+    assert_eq!(report["error"]["code"], "duplicate-source");
+    assert_eq!(std::fs::read_to_string(&first).expect("source"), before);
+    assert_eq!(std::fs::read_to_string(&second).expect("alias"), before);
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
 #[cfg(unix)]
 #[test]
 fn format_does_not_follow_a_directory_symlink_cycle() {

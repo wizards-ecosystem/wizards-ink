@@ -174,105 +174,90 @@ impl<'a> Walk<'a> {
 
     pub(super) fn direct_fallback(
         &mut self,
+        checker: &mut Checker<'a>,
         input: CandidateInput,
         name: String,
         known_first: Ty,
-        found: UfcsCandidates,
-        finish: impl FnOnce(&mut Checker<'a>, &mut Self, UfcsCandidates) -> CheckResult<()> + 'a,
+        found: &UfcsCandidates,
+        finish: impl FnOnce(&mut Checker<'a>, &mut Self, UfcsSelection) -> CheckResult<()> + 'a,
     ) -> CheckResult<()> {
-        self.next(move |checker, walk| {
-            if found.is_empty() || !checker.is_resolved(&known_first)? {
-                return finish(checker, walk, found);
-            }
-            let hidden = checker
-                .world
-                .shadowed_direct_candidates_in(
-                    checker.module_id,
-                    &name,
-                    &known_first,
-                    &checker.param_bounds,
-                    checker.budget,
-                )?
-                .for_checking();
-            if hidden.is_empty() {
-                return finish(checker, walk, found);
-            }
-            let mut visible = Vec::new();
-            let mut capacity = 0;
-            let required = found
-                .functions
-                .len()
-                .checked_add(found.builtins.len())
-                .ok_or_else(|| checker.budget.overflow_error())?;
-            reserve_vec(checker.budget, &mut visible, &mut capacity, required)?;
-            for id in &found.functions {
-                checker.budget.work(1)?;
-                checker.budget.nodes(1)?;
-                visible.push(CallTarget::Fn(*id));
-            }
-            for id in &found.builtins {
-                checker.budget.work(1)?;
-                checker.budget.nodes(1)?;
-                visible.push(CallTarget::Builtin(*id));
-            }
-            let hidden = materialize::call_targets(checker.budget, hidden)?;
-            walk.candidates(
-                input.copy_in(checker.budget)?,
-                visible,
-                true,
-                move |checker, walk, results| {
-                    let mut possible = false;
-                    for (_, probe) in &results {
+        let selected = found.selection();
+        if found.is_empty() || !checker.is_resolved(&known_first)? {
+            return finish(checker, self, selected);
+        }
+        let hidden = checker
+            .world
+            .shadowed_direct_candidates_in(
+                checker.module_id,
+                &name,
+                &known_first,
+                &checker.param_bounds,
+                checker.budget,
+            )?
+            .for_checking();
+        if hidden.is_empty() {
+            hidden.retire_in(checker.budget)?;
+            return finish(checker, self, selected);
+        }
+        let hidden = materialize::call_targets(checker.budget, hidden)?;
+        let mut visible = Vec::new();
+        let mut capacity = 0;
+        let required = found
+            .functions()
+            .len()
+            .checked_add(found.builtins().len())
+            .ok_or_else(|| checker.budget.overflow_error())?;
+        reserve_vec(checker.budget, &mut visible, &mut capacity, required)?;
+        for id in found.functions() {
+            checker.budget.work(1)?;
+            checker.budget.nodes(1)?;
+            visible.push(CallTarget::Fn(*id));
+        }
+        for id in found.builtins() {
+            checker.budget.work(1)?;
+            checker.budget.nodes(1)?;
+            visible.push(CallTarget::Builtin(*id));
+        }
+        self.candidates(
+            input.copy_in(checker.budget)?,
+            visible,
+            true,
+            move |checker, walk, results| {
+                let mut possible = false;
+                for (_, probe) in &results {
+                    checker.budget.work(1)?;
+                    if probe.is_possible() {
+                        possible = true;
+                        break;
+                    }
+                }
+                if possible {
+                    return finish(checker, walk, selected);
+                }
+                walk.candidates(input, hidden, false, move |checker, walk, results| {
+                    let mut viable = Vec::new();
+                    let mut capacity = 0;
+                    for (target, probe) in results {
                         checker.budget.work(1)?;
                         if probe.is_possible() {
-                            possible = true;
-                            break;
+                            let required = viable
+                                .len()
+                                .checked_add(1)
+                                .ok_or_else(|| checker.budget.overflow_error())?;
+                            reserve_vec(checker.budget, &mut viable, &mut capacity, required)?;
+                            checker.budget.nodes(1)?;
+                            viable.push(target);
                         }
                     }
-                    if possible {
-                        return finish(checker, walk, found);
-                    }
-                    walk.candidates(input, hidden, false, move |checker, walk, results| {
-                        let mut viable = Vec::new();
-                        let mut capacity = 0;
-                        for (target, probe) in results {
-                            checker.budget.work(1)?;
-                            if probe.is_possible() {
-                                let required = viable
-                                    .len()
-                                    .checked_add(1)
-                                    .ok_or_else(|| checker.budget.overflow_error())?;
-                                reserve_vec(checker.budget, &mut viable, &mut capacity, required)?;
-                                checker.budget.nodes(1)?;
-                                viable.push(target);
-                            }
-                        }
-                        let selected = match viable.as_slice() {
-                            [CallTarget::Fn(id)] => {
-                                checker.budget.nodes(1)?;
-                                let mut selected = UfcsCandidates::default();
-                                reserve_vec(checker.budget, &mut selected.functions, &mut 0, 1)?;
-                                checker.budget.work(1)?;
-                                checker.budget.nodes(1)?;
-                                selected.functions.push(*id);
-                                selected
-                            }
-                            [CallTarget::Builtin(id)] => {
-                                checker.budget.nodes(1)?;
-                                let mut selected = UfcsCandidates::default();
-                                reserve_vec(checker.budget, &mut selected.builtins, &mut 0, 1)?;
-                                checker.budget.work(1)?;
-                                checker.budget.nodes(1)?;
-                                selected.builtins.push(*id);
-                                selected
-                            }
-                            _ => found,
-                        };
-                        finish(checker, walk, selected)
-                    })
-                },
-            )
-        })
+                    let selected = match viable.as_slice() {
+                        [CallTarget::Fn(id)] => UfcsSelection::Function(*id),
+                        [CallTarget::Builtin(id)] => UfcsSelection::Builtin(*id),
+                        _ => selected,
+                    };
+                    finish(checker, walk, selected)
+                })
+            },
+        )
     }
 
     fn reserve_transaction(&mut self) -> CheckResult<Scope> {

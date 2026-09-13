@@ -1,0 +1,42 @@
+// Strings: always-on {} interpolation, format specs, escapes, core methods.
+
+fn main() uses io {
+    let name = "Wizzy"
+    let price = 19.994
+    let qty = 3
+
+    // Interpolation works in every string: no prefix to forget
+    print("Hello {name}, that's {qty} items at {price:.2} each")
+
+    // Format specs: width, alignment, zero-padding
+    print("{name:<10}|") // left-aligned in 10 columns
+    print("{qty:5}|") // right-aligned in 5 columns
+    print("{qty:03}|") // 003
+
+    // Literal braces
+    print("set: {{1, 2, 3}}")
+
+    // Expressions in holes
+    print("total: {price * Float(qty):.2}")
+
+    // Core methods
+    let raw = "  The Quick, Brown Fox  "
+    let clean = raw.trim().to_lower()
+    print(clean)
+    print("words: {clean.split(", ").len()}")
+    assert clean.starts_with("the")
+    assert clean.contains("fox")
+
+    // Parsing is fallible, so it returns Result
+    match "42".parse_int() {
+        Ok(n) => print("parsed {n}")
+        Err(_) => print("not a number")
+    }
+
+    // There is no string + : combining uses interpolation, accumulating uses join
+    var parts: List<String> = []
+    for i in 1..=3 {
+        parts.push("item {i}")
+    }
+    print(parts.join(" | ")) // item 1 | item 2 | item 3
+}

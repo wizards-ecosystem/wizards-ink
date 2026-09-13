@@ -1,0 +1,862 @@
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::hash::Hash;
+use std::ops::{Deref, DerefMut};
+
+use super::*;
+use crate::check::transaction::retire::{self, FixedRetirement, Retirement, add, admit};
+use crate::compiler_control::materialize::{reserve_map, reserve_vec};
+
+pub(super) type Result<T> = std::result::Result<T, CompilerError>;
+
+fn empty_vec<T>(budget: &dyn Budget) -> Result<Vec<T>> {
+    budget.nodes(1)?;
+    admit(budget, 1, Vec::new)
+}
+
+fn reserve_one<T>(budget: &dyn Budget, values: &mut Vec<T>, capacity: &mut u64) -> Result<()> {
+    let required = values
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    reserve_vec(budget, values, capacity, required)
+}
+
+fn copy_path(budget: &dyn Budget, path: &[u32]) -> Result<Vec<u32>> {
+    let mut copied = empty_vec(budget)?;
+    let mut capacity = 0;
+    reserve_vec(budget, &mut copied, &mut capacity, path.len())?;
+    for part in path {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        copied.push(retire::admit_fixed(budget, || *part)?);
+    }
+    budget.poll()?;
+    Ok(copied)
+}
+
+fn compare_path(budget: &dyn Budget, left: &[u32], right: &[u32]) -> Result<Ordering> {
+    budget.work(1)?;
+    for (left, right) in left.iter().zip(right) {
+        budget.work(1)?;
+        match left.cmp(right) {
+            Ordering::Equal => {}
+            order => return Ok(order),
+        }
+    }
+    budget.work(1)?;
+    Ok(left.len().cmp(&right.len()))
+}
+
+fn paths_overlap(budget: &dyn Budget, left: &[u32], right: &[u32]) -> Result<bool> {
+    budget.work(1)?;
+    let shared = left.len().min(right.len());
+    for index in 0..shared {
+        budget.work(1)?;
+        if left[index] != right[index] {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(super) struct Path {
+    values: Vec<u32>,
+    capacity: u64,
+}
+
+impl Path {
+    pub(super) fn new(budget: &dyn Budget) -> Result<Self> {
+        Ok(Self {
+            values: empty_vec(budget)?,
+            capacity: 0,
+        })
+    }
+
+    pub(super) fn push(&mut self, budget: &dyn Budget, part: u32) -> Result<()> {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        reserve_one(budget, &mut self.values, &mut self.capacity)?;
+        let part = retire::admit_fixed(budget, || part)?;
+        budget.poll()?;
+        self.values.push(part);
+        Ok(())
+    }
+
+    pub(super) fn reverse(&mut self, budget: &dyn Budget) -> Result<()> {
+        budget.work(u64::try_from(self.values.len()).map_err(|_| budget.overflow_error())?)?;
+        budget.poll()?;
+        self.values.reverse();
+        Ok(())
+    }
+
+    pub(super) fn as_slice(&self) -> &[u32] {
+        &self.values
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    pub(super) fn finish(self, budget: &dyn Budget) -> Result<()> {
+        retire::finish(budget, self.values, Ok(()))
+    }
+
+    fn into_values(self) -> Vec<u32> {
+        self.values
+    }
+}
+
+pub(super) struct MovedPaths {
+    entries: Vec<(Vec<u32>, Span)>,
+    capacity: u64,
+}
+
+impl MovedPaths {
+    pub(super) fn new(budget: &dyn Budget) -> Result<Self> {
+        Ok(Self {
+            entries: empty_vec(budget)?,
+            capacity: 0,
+        })
+    }
+
+    pub(super) fn copy_in(&self, budget: &dyn Budget) -> Result<Self> {
+        let mut copied = Self::new(budget)?;
+        reserve_vec(
+            budget,
+            &mut copied.entries,
+            &mut copied.capacity,
+            self.entries.len(),
+        )?;
+        for (path, at) in &self.entries {
+            budget.work(1)?;
+            budget.nodes(1)?;
+            let path = copy_path(budget, path)?;
+            let entry = admit(budget, 2, || (path, *at))?;
+            budget.poll()?;
+            copied.entries.push(entry);
+        }
+        budget.poll()?;
+        Ok(copied)
+    }
+
+    pub(super) fn first_conflict(&self, budget: &dyn Budget, path: &[u32]) -> Result<Option<Span>> {
+        for (other, at) in &self.entries {
+            budget.work(1)?;
+            if paths_overlap(budget, path, other)? {
+                return Ok(Some(*at));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn first_difference(
+        &self,
+        budget: &dyn Budget,
+        other: &Self,
+        fallback: Span,
+    ) -> Result<Option<Span>> {
+        let mut left = 0;
+        let mut right = 0;
+        let mut value_difference = false;
+        loop {
+            budget.work(1)?;
+            match (self.entries.get(left), other.entries.get(right)) {
+                (Some((left_path, left_at)), Some((right_path, right_at))) => {
+                    match compare_path(budget, left_path, right_path)? {
+                        Ordering::Less => return Ok(Some(*left_at)),
+                        Ordering::Greater => return Ok(Some(*right_at)),
+                        Ordering::Equal => {
+                            value_difference |= left_at != right_at;
+                            left += 1;
+                            right += 1;
+                        }
+                    }
+                }
+                (Some((_, at)), None) | (None, Some((_, at))) => return Ok(Some(*at)),
+                (None, None) => {
+                    return Ok(value_difference.then_some(fallback));
+                }
+            }
+        }
+    }
+
+    pub(super) fn change_from(
+        &self,
+        budget: &dyn Budget,
+        before: &Self,
+        fallback: Span,
+    ) -> Result<Option<Span>> {
+        let mut before_index = 0;
+        for (path, at) in &self.entries {
+            budget.work(1)?;
+            let mut found = false;
+            while let Some((before_path, before_at)) = before.entries.get(before_index) {
+                budget.work(1)?;
+                match compare_path(budget, before_path, path)? {
+                    Ordering::Less => before_index += 1,
+                    Ordering::Equal => {
+                        found = before_at == at;
+                        before_index += 1;
+                        break;
+                    }
+                    Ordering::Greater => break,
+                }
+            }
+            if !found {
+                return Ok(Some(*at));
+            }
+        }
+        budget.work(1)?;
+        if self.entries.len() == before.entries.len() {
+            Ok(None)
+        } else {
+            Ok(Some(before.entries.first().map_or(fallback, |(_, at)| *at)))
+        }
+    }
+
+    pub(super) fn insert(&mut self, budget: &dyn Budget, path: Path, at: Span) -> Result<()> {
+        let mut low = 0;
+        let mut high = self.entries.len();
+        while low < high {
+            budget.work(1)?;
+            let middle = low + (high - low) / 2;
+            match compare_path(budget, &self.entries[middle].0, path.as_slice())? {
+                Ordering::Less => low = middle + 1,
+                Ordering::Equal => {
+                    let next = retire::admit_fixed(budget, || at)?;
+                    let old = self.entries[middle].1;
+                    budget.work(old.retirement_work_in(budget)?)?;
+                    budget.poll()?;
+                    self.entries[middle].1 = next;
+                    path.finish(budget)?;
+                    return Ok(());
+                }
+                Ordering::Greater => high = middle,
+            }
+        }
+        budget
+            .work(u64::try_from(self.entries.len() - low).map_err(|_| budget.overflow_error())?)?;
+        budget.nodes(1)?;
+        reserve_one(budget, &mut self.entries, &mut self.capacity)?;
+        let entry = admit(budget, 2, || (path.into_values(), at))?;
+        budget.poll()?;
+        self.entries.insert(low, entry);
+        Ok(())
+    }
+
+    pub(super) fn remove(&mut self, budget: &dyn Budget, path: &[u32]) -> Result<bool> {
+        let mut found = None;
+        for (index, (candidate, _)) in self.entries.iter().enumerate() {
+            budget.work(1)?;
+            match compare_path(budget, candidate, path)? {
+                Ordering::Less => {}
+                Ordering::Equal => {
+                    found = Some(index);
+                    break;
+                }
+                Ordering::Greater => break,
+            }
+        }
+        let Some(index) = found else {
+            budget.poll()?;
+            return Ok(false);
+        };
+        let retirement = self.entries[index].retirement_work_in(budget)?;
+        let shifts = self.entries.len() - index - 1;
+        budget.work(add(
+            budget,
+            retirement,
+            u64::try_from(shifts).map_err(|_| budget.overflow_error())?,
+        )?)?;
+        budget.poll()?;
+        drop(self.entries.remove(index));
+        Ok(true)
+    }
+
+    pub(super) fn has_strict_prefix_of(
+        &self,
+        budget: &dyn Budget,
+        path: &[u32],
+    ) -> Result<Option<Span>> {
+        for (moved, at) in &self.entries {
+            budget.work(1)?;
+            if path != moved.as_slice()
+                && path.len() >= moved.len()
+                && paths_overlap(budget, path, moved)?
+            {
+                return Ok(Some(*at));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn copied_paths(&self, budget: &dyn Budget) -> Result<Vec<Vec<u32>>> {
+        let mut paths = empty_vec(budget)?;
+        let mut capacity = 0;
+        reserve_vec(budget, &mut paths, &mut capacity, self.entries.len())?;
+        for (path, _) in &self.entries {
+            budget.work(1)?;
+            budget.nodes(1)?;
+            paths.push(copy_path(budget, path)?);
+        }
+        budget.poll()?;
+        Ok(paths)
+    }
+}
+
+impl Retirement for MovedPaths {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        self.entries.retirement_work_in(budget)
+    }
+}
+
+pub(super) struct Status<'a> {
+    pub(super) name: Span,
+    pub(super) ty: &'a Ty,
+    pub(super) ownership: Ownership,
+}
+
+pub(super) enum Ownership {
+    Live { moved: MovedPaths },
+    Moved { at: Span },
+    Maybe { at: Span },
+    Borrowed,
+}
+
+impl Ownership {
+    pub(super) fn live(budget: &dyn Budget) -> Result<Self> {
+        let moved = MovedPaths::new(budget)?;
+        admit(budget, 1, || Self::Live { moved })
+    }
+
+    pub(super) fn moved(budget: &dyn Budget, at: Span) -> Result<Self> {
+        admit(budget, 1, || Self::Moved { at })
+    }
+
+    pub(super) fn maybe(budget: &dyn Budget, at: Span) -> Result<Self> {
+        admit(budget, 1, || Self::Maybe { at })
+    }
+
+    pub(super) fn borrowed(budget: &dyn Budget) -> Result<Self> {
+        admit(budget, 1, || Self::Borrowed)
+    }
+
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self> {
+        match self {
+            Self::Live { moved } => {
+                let moved = moved.copy_in(budget)?;
+                admit(budget, 1, || Self::Live { moved })
+            }
+            Self::Moved { at } => Self::moved(budget, *at),
+            Self::Maybe { at } => Self::maybe(budget, *at),
+            Self::Borrowed => Self::borrowed(budget),
+        }
+    }
+}
+
+impl Retirement for Ownership {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        budget.work(1)?;
+        match self {
+            Self::Live { moved } => add(budget, 1, moved.retirement_work_in(budget)?),
+            Self::Moved { .. } | Self::Maybe { .. } => Ok(1),
+            Self::Borrowed => Ok(1),
+        }
+    }
+}
+
+impl<'a> Status<'a> {
+    pub(super) fn new(
+        budget: &dyn Budget,
+        name: Span,
+        ty: &'a Ty,
+        ownership: Ownership,
+    ) -> Result<Self> {
+        admit(budget, 1, || Self {
+            name,
+            ty,
+            ownership,
+        })
+    }
+
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self> {
+        Self::new(budget, self.name, self.ty, self.ownership.copy_in(budget)?)
+    }
+
+    pub(super) fn replace_ownership(&mut self, budget: &dyn Budget, next: Ownership) -> Result<()> {
+        let retirement = self.ownership.retirement_work_in(budget)?;
+        budget.work(retirement)?;
+        budget.poll()?;
+        let old = std::mem::replace(&mut self.ownership, next);
+        drop(old);
+        Ok(())
+    }
+
+    pub(super) fn replace_ownership_after_poll(&mut self, next: Ownership) {
+        let old = std::mem::replace(&mut self.ownership, next);
+        drop(old);
+    }
+}
+
+impl Retirement for Status<'_> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        add(budget, 1, self.ownership.retirement_work_in(budget)?)
+    }
+}
+
+pub(super) struct State<'a> {
+    slots: Vec<Option<Status<'a>>>,
+    capacity: u64,
+}
+
+impl<'a> State<'a> {
+    pub(super) fn new(budget: &dyn Budget) -> Result<Self> {
+        Ok(Self {
+            slots: empty_vec(budget)?,
+            capacity: 0,
+        })
+    }
+
+    pub(super) fn copy_in(&self, budget: &dyn Budget) -> Result<Self> {
+        let mut copied = Self::new(budget)?;
+        reserve_vec(
+            budget,
+            &mut copied.slots,
+            &mut copied.capacity,
+            self.slots.len(),
+        )?;
+        for status in &self.slots {
+            budget.work(1)?;
+            budget.nodes(1)?;
+            let permit = RetirementPermit::new(budget, 1)?;
+            let status = match permit.try_create(|| match status {
+                Some(status) => status.copy_in(budget).map(Some),
+                None => Ok(None),
+            }) {
+                Ok(status) => status.into_inner(),
+                Err(error) => {
+                    budget.poll()?;
+                    return Err(error);
+                }
+            };
+            budget.poll()?;
+            copied.slots.push(status);
+        }
+        budget.poll()?;
+        Ok(copied)
+    }
+
+    pub(super) fn ensure(&mut self, budget: &dyn Budget, slot: u32) -> Result<usize> {
+        let index = usize::try_from(slot).map_err(|_| budget.overflow_error())?;
+        let required = index
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, &mut self.slots, &mut self.capacity, required)?;
+        while self.slots.len() < required {
+            budget.work(1)?;
+            budget.nodes(1)?;
+            self.slots.push(admit(budget, 1, || None)?);
+        }
+        budget.poll()?;
+        Ok(index)
+    }
+
+    pub(super) fn contains(&self, budget: &dyn Budget, slot: u32) -> Result<bool> {
+        budget.lookup(4)?;
+        Ok(self.get_raw(slot).is_some())
+    }
+
+    pub(super) fn get(&self, budget: &dyn Budget, slot: u32) -> Result<Option<&Status<'a>>> {
+        budget.lookup(4)?;
+        Ok(self.get_raw(slot))
+    }
+
+    pub(super) fn get_mut(
+        &mut self,
+        budget: &dyn Budget,
+        slot: u32,
+    ) -> Result<Option<&mut Status<'a>>> {
+        budget.lookup(4)?;
+        Ok(self.get_mut_raw(slot))
+    }
+
+    fn get_raw(&self, slot: u32) -> Option<&Status<'a>> {
+        self.slots.get(slot as usize).and_then(Option::as_ref)
+    }
+
+    fn get_mut_raw(&mut self, slot: u32) -> Option<&mut Status<'a>> {
+        self.slots.get_mut(slot as usize).and_then(Option::as_mut)
+    }
+
+    pub(super) fn insert(
+        &mut self,
+        budget: &dyn Budget,
+        slot: u32,
+        status: Status<'a>,
+    ) -> Result<()> {
+        let index = self.ensure(budget, slot)?;
+        if self.slots[index].is_some() {
+            return retire::finish(budget, status, Ok(()));
+        }
+        budget.poll()?;
+        self.slots[index] = Some(status);
+        Ok(())
+    }
+
+    pub(super) fn remove(&mut self, budget: &dyn Budget, slot: u32) -> Result<()> {
+        let Some(status) = self.get_raw(slot) else {
+            budget.poll()?;
+            return Ok(());
+        };
+        let retirement = status.retirement_work_in(budget)?;
+        budget.work(retirement)?;
+        budget.poll()?;
+        drop(self.slots[slot as usize].take());
+        Ok(())
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub(super) fn take_at(&mut self, index: usize) -> Option<Status<'a>> {
+        self.slots.get_mut(index).and_then(Option::take)
+    }
+
+    pub(super) fn put_at(&mut self, index: usize, status: Status<'a>) {
+        self.slots[index] = Some(status);
+    }
+
+    pub(super) fn status_at(&self, index: usize) -> Option<&Status<'a>> {
+        self.slots.get(index).and_then(Option::as_ref)
+    }
+
+    pub(super) fn status_mut_at(&mut self, index: usize) -> Option<&mut Status<'a>> {
+        self.slots.get_mut(index).and_then(Option::as_mut)
+    }
+
+    pub(super) fn finish(self, budget: &dyn Budget) -> Result<()> {
+        retire::finish(budget, self.slots, Ok(()))
+    }
+}
+
+impl Retirement for State<'_> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        self.slots.retirement_work_in(budget)
+    }
+}
+
+pub(super) struct DropList {
+    values: Vec<Drop>,
+    capacity: u64,
+}
+
+impl DropList {
+    fn new(budget: &dyn Budget) -> Result<Self> {
+        Ok(Self {
+            values: empty_vec(budget)?,
+            capacity: 0,
+        })
+    }
+
+    fn append(&mut self, budget: &dyn Budget, mut other: Self) -> Result<()> {
+        let required = self
+            .values
+            .len()
+            .checked_add(other.values.len())
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, &mut self.values, &mut self.capacity, required)?;
+        budget.work(u64::try_from(other.values.len()).map_err(|_| budget.overflow_error())?)?;
+        budget.poll()?;
+        self.values.append(&mut other.values);
+        other.finish(budget)
+    }
+
+    fn replace(&mut self, budget: &dyn Budget, next: Self) -> Result<()> {
+        let retirement = self.retirement_work_in(budget)?;
+        budget.work(retirement)?;
+        budget.poll()?;
+        let old = std::mem::replace(self, next);
+        drop(old);
+        Ok(())
+    }
+
+    fn finish(self, budget: &dyn Budget) -> Result<()> {
+        retire::finish(budget, self.values, Ok(()))
+    }
+
+    pub(super) fn into_values(self) -> Vec<Drop> {
+        self.values
+    }
+}
+
+impl Deref for DropList {
+    type Target = [Drop];
+
+    fn deref(&self) -> &Self::Target {
+        &self.values
+    }
+}
+
+impl DerefMut for DropList {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.values
+    }
+}
+
+impl Retirement for DropList {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        self.values.retirement_work_in(budget)
+    }
+}
+
+pub(super) struct PlanMap<K> {
+    pub(super) values: HashMap<K, DropList>,
+    capacity: u64,
+}
+
+pub(super) trait PlanKey: Copy + Eq + Hash + FixedRetirement + Retirement {
+    const BYTES: u64;
+}
+
+impl PlanKey for ExprId {
+    const BYTES: u64 = 4;
+}
+
+impl PlanKey for Span {
+    const BYTES: u64 = 8;
+}
+
+impl<K: PlanKey> PlanMap<K> {
+    pub(super) fn new(budget: &dyn Budget) -> Result<Self> {
+        budget.nodes(1)?;
+        Ok(Self {
+            values: admit(budget, 1, HashMap::new)?,
+            capacity: 0,
+        })
+    }
+
+    fn list(&mut self, budget: &dyn Budget, key: K) -> Result<&mut DropList> {
+        budget.lookup(K::BYTES)?;
+        if !self.values.contains_key(&key) {
+            budget.nodes(1)?;
+            let required = self
+                .values
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+            reserve_map(budget, &mut self.values, &mut self.capacity, required)?;
+            let drops = DropList::new(budget)?;
+            let (key, drops) = admit(budget, 1 + K::RETIREMENT_WORK, || (key, drops))?;
+            budget.lookup(K::BYTES)?;
+            budget.poll()?;
+            self.values.insert(key, drops);
+        }
+        budget.lookup(K::BYTES)?;
+        Ok(self.values.get_mut(&key).expect("prepared linear plan"))
+    }
+
+    pub(super) fn append(&mut self, budget: &dyn Budget, key: K, drops: DropList) -> Result<()> {
+        self.list(budget, key)?.append(budget, drops)
+    }
+
+    pub(super) fn set(&mut self, budget: &dyn Budget, key: K, drops: DropList) -> Result<()> {
+        budget.lookup(K::BYTES)?;
+        if let Some(target) = self.values.get_mut(&key) {
+            return target.replace(budget, drops);
+        }
+        budget.nodes(1)?;
+        let required = self
+            .values
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_map(budget, &mut self.values, &mut self.capacity, required)?;
+        let (key, drops) = admit(budget, 1 + K::RETIREMENT_WORK, || (key, drops))?;
+        budget.lookup(K::BYTES)?;
+        budget.poll()?;
+        self.values.insert(key, drops);
+        Ok(())
+    }
+
+    pub(super) fn remove(&mut self, budget: &dyn Budget, key: K) -> Result<()> {
+        budget.lookup(K::BYTES)?;
+        let Some(drops) = self.values.get(&key) else {
+            budget.poll()?;
+            return Ok(());
+        };
+        let retirement = add(
+            budget,
+            1 + K::RETIREMENT_WORK,
+            drops.retirement_work_in(budget)?,
+        )?;
+        budget.lookup(K::BYTES)?;
+        budget.work(retirement)?;
+        budget.poll()?;
+        drop(self.values.remove(&key));
+        Ok(())
+    }
+}
+
+impl<K: Eq + Hash + Retirement> Retirement for PlanMap<K> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        self.values.retirement_work_in(budget)
+    }
+}
+
+pub(super) struct BodyPatch {
+    pub(super) key: ExprId,
+    pub(super) slots: Vec<Ty>,
+    pub(super) capacity: u64,
+}
+
+impl BodyPatch {
+    pub(super) fn new(budget: &dyn Budget, key: ExprId) -> Result<Self> {
+        let slots = empty_vec(budget)?;
+        admit(budget, 1, || Self {
+            key,
+            slots,
+            capacity: 0,
+        })
+    }
+
+    pub(super) fn push(&mut self, budget: &dyn Budget, ty: Ty) -> Result<()> {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        reserve_one(budget, &mut self.slots, &mut self.capacity)?;
+        budget.poll()?;
+        self.slots.push(ty);
+        Ok(())
+    }
+}
+
+impl Retirement for BodyPatch {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        add(budget, 1, self.slots.retirement_work_in(budget)?)
+    }
+}
+
+pub(super) struct TempPlan {
+    pub(super) values: HashMap<ExprId, u32>,
+    capacity: u64,
+    pub(super) bodies: Vec<BodyPatch>,
+    body_capacity: u64,
+}
+
+impl TempPlan {
+    pub(super) fn new(budget: &dyn Budget) -> Result<Self> {
+        budget.nodes(2)?;
+        let values = admit(budget, 1, HashMap::new)?;
+        let bodies = empty_vec(budget)?;
+        admit(budget, 1, || Self {
+            values,
+            capacity: 0,
+            bodies,
+            body_capacity: 0,
+        })
+    }
+
+    pub(super) fn get(&self, budget: &dyn Budget, expr: ExprId) -> Result<Option<u32>> {
+        budget.lookup(4)?;
+        Ok(self.values.get(&expr).copied())
+    }
+
+    pub(super) fn start_body(&mut self, budget: &dyn Budget, key: ExprId) -> Result<usize> {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        reserve_one(budget, &mut self.bodies, &mut self.body_capacity)?;
+        let patch = BodyPatch::new(budget, key)?;
+        budget.poll()?;
+        let index = self.bodies.len();
+        self.bodies.push(patch);
+        Ok(index)
+    }
+
+    pub(super) fn insert(
+        &mut self,
+        budget: &dyn Budget,
+        body: usize,
+        expr: ExprId,
+        slot: u32,
+        ty: Ty,
+    ) -> Result<()> {
+        budget.lookup(4)?;
+        if self.values.contains_key(&expr) {
+            return retire::finish(budget, ty, Ok(()));
+        }
+        budget.nodes(1)?;
+        let required = self
+            .values
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_map(budget, &mut self.values, &mut self.capacity, required)?;
+        let (expr, slot) = admit(budget, 3, || (expr, slot))?;
+        self.bodies[body].push(budget, ty)?;
+        budget.lookup(4)?;
+        budget.poll()?;
+        self.values.insert(expr, slot);
+        Ok(())
+    }
+}
+
+impl Retirement for TempPlan {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        let work = add(budget, 1, self.values.retirement_work_in(budget)?)?;
+        add(budget, work, self.bodies.retirement_work_in(budget)?)
+    }
+}
+
+pub(super) struct ModuleOutput {
+    pub(super) temps: TempPlan,
+    pub(super) diagnostics: TransferredVec<Diagnostic>,
+    pub(super) drops: PlanMap<Span>,
+    pub(super) unwind_drops: PlanMap<Span>,
+    pub(super) pre_call_drops: PlanMap<ExprId>,
+}
+
+impl ModuleOutput {
+    pub(super) fn new(budget: &dyn Budget) -> Result<Self> {
+        let temps = TempPlan::new(budget)?;
+        let diagnostics = TransferredVec::new(budget)?;
+        let drops = PlanMap::new(budget)?;
+        let unwind_drops = PlanMap::new(budget)?;
+        let pre_call_drops = PlanMap::new(budget)?;
+        admit(budget, 1, || Self {
+            temps,
+            diagnostics,
+            drops,
+            unwind_drops,
+            pre_call_drops,
+        })
+    }
+}
+
+pub(super) fn empty_drop_list(budget: &dyn Budget) -> Result<DropList> {
+    DropList::new(budget)
+}
+
+pub(super) fn empty_path_list(budget: &dyn Budget) -> Result<Vec<Vec<u32>>> {
+    empty_vec(budget)
+}
+
+pub(super) fn push_drop(budget: &dyn Budget, drops: &mut DropList, drop: Drop) -> Result<()> {
+    let required = drops
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    budget.work(1)?;
+    budget.nodes(1)?;
+    reserve_vec(budget, &mut drops.values, &mut drops.capacity, required)?;
+    budget.poll()?;
+    drops.values.push(drop);
+    Ok(())
+}
+
+pub(super) fn reverse<T>(budget: &dyn Budget, values: &mut [T]) -> Result<()> {
+    budget.work(u64::try_from(values.len()).map_err(|_| budget.overflow_error())?)?;
+    budget.poll()?;
+    values.reverse();
+    Ok(())
+}

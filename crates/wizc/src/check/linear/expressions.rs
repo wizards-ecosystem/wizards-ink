@@ -1,26 +1,33 @@
 use super::driver::{BlockState, ClosureState, Frame, Use, Work};
+use super::storage::{Result, State};
 use super::*;
 
-impl Walk<'_> {
-    pub(super) fn start_expr(&mut self, expr: ExprId, usage: Use, work: &mut Work) {
-        let span = self.ast.expr(expr).span;
+impl<'a> Walk<'a> {
+    pub(super) fn start_expr(
+        &mut self,
+        expr: ExprId,
+        usage: Use,
+        work: &mut Work<'a>,
+    ) -> Result<()> {
+        let span = self.expr_span(expr)?;
         if !matches!(usage, Use::Walk)
-            && let Some((slot, path)) = self.linear_place(expr)
+            && let Some((slot, path)) = self.linear_place(expr)?
         {
             if matches!(usage, Use::Value) {
-                self.take_path(slot, path, span);
+                self.take_path(slot, path, span)?;
             } else {
-                self.read_path(slot, &path, span);
+                self.read_path(slot, path.as_slice(), span)?;
+                path.finish(self.budget)?;
             }
-            self.record_unwind(span);
+            self.record_unwind(span)?;
             if matches!(usage, Use::Value) {
-                self.own_result(expr, Flow::Normal);
+                self.own_result(expr, Flow::Normal)?;
             }
             work.flow = Flow::Normal;
-            return;
+            return Ok(());
         }
-        work.push(Frame::AfterExpr(expr, !matches!(usage, Use::Walk)));
-        match self.ast.expr(expr).kind.clone() {
+        work.push(|| Frame::AfterExpr(expr, !matches!(usage, Use::Walk)))?;
+        match self.expr_kind(expr)? {
             ExprKind::Missing
             | ExprKind::Hole
             | ExprKind::Int(_)
@@ -28,29 +35,40 @@ impl Walk<'_> {
             | ExprKind::Bool(_)
             | ExprKind::Name(_) => work.flow = Flow::Normal,
             ExprKind::Str(parts) => {
-                work.push(Frame::Flow(Flow::Normal));
-                for part in parts.into_iter().rev() {
+                work.push(|| Frame::Flow(Flow::Normal))?;
+                for part in parts.iter().rev() {
+                    self.budget.work(1)?;
                     if let ast::StrPart::Hole { expr, .. } = part {
-                        work.schedule([Frame::Expr(expr, Use::Value), Frame::Consume(expr)]);
+                        work.push(|| Frame::Consume(*expr))?;
+                        work.push(|| Frame::Expr(*expr, Use::Value))?;
                     }
                 }
             }
             ExprKind::Field { base, .. } => {
-                let place = self.place(expr);
-                work.schedule([Frame::Discard(base, span), Frame::Flow(Flow::Normal)]);
-                if self.tables.linear_exprs.contains_key(&expr) && place.is_none() {
-                    self.diagnostics.push(Diagnostic::error(
-                        "linear-element-copy", span,
-                        "this field access cannot transfer its linear result out of the containing value",
-                    ).with_fixit(
-                        "bind the containing value, then move a direct field, or decompose it with a pattern",
-                        Vec::new(), crate::diagnostics::Applicability::MaybeIncorrect,
-                    ));
-                    work.push(Frame::Expr(base, Use::Borrow));
-                } else if let Some((PlaceRoot::Local(slot), path)) = place {
-                    self.read_path(slot, &path, span);
-                } else {
-                    work.push(Frame::Expr(base, Use::Borrow));
+                let place = self.place(expr)?;
+                let linear = self.linear_ty(expr)?.is_some();
+                work.push(|| Frame::Flow(Flow::Normal))?;
+                work.push(|| Frame::Discard(*base, span))?;
+                match place {
+                    Some((PlaceRoot::Local(slot), path)) => {
+                        self.read_path(slot, path.as_slice(), span)?;
+                        path.finish(self.budget)?;
+                    }
+                    Some((PlaceRoot::Capture, path)) => {
+                        path.finish(self.budget)?;
+                        work.push(|| Frame::Expr(*base, Use::Borrow))?;
+                    }
+                    None => {
+                        if linear {
+                            self.report_fixit(
+                                "linear-element-copy",
+                                span,
+                                "this field access cannot transfer its linear result out of the containing value",
+                                "bind the containing value, then move a direct field, or decompose it with a pattern",
+                            )?;
+                        }
+                        work.push(|| Frame::Expr(*base, Use::Borrow))?;
+                    }
                 }
             }
             ExprKind::MethodCall {
@@ -58,172 +76,186 @@ impl Walk<'_> {
                 args,
                 optional,
                 ..
-            } => work.schedule([
-                Frame::Expr(
-                    base,
-                    if self.receiver_borrows(expr) {
-                        Use::Borrow
-                    } else {
-                        Use::Value
-                    },
-                ),
-                Frame::Method {
+            } => {
+                work.push(|| Frame::Method {
                     expr,
-                    base,
+                    base: *base,
                     args,
-                    optional,
-                },
-            ]),
-            ExprKind::Call { callee, args, .. } => work.schedule([
-                Frame::Expr(callee, Use::Borrow),
-                Frame::Arguments(expr, args),
-                Frame::Discard(callee, span),
-                Frame::Flow(Flow::Normal),
-            ]),
+                    optional: *optional,
+                })?;
+                let usage = if self.receiver_borrows(expr)? {
+                    Use::Borrow
+                } else {
+                    Use::Value
+                };
+                work.push(|| Frame::Expr(*base, usage))?;
+            }
+            ExprKind::Call { callee, args, .. } => {
+                work.push(|| Frame::Flow(Flow::Normal))?;
+                work.push(|| Frame::Discard(*callee, span))?;
+                work.push(|| Frame::Arguments(expr, args))?;
+                work.push(|| Frame::Expr(*callee, Use::Borrow))?;
+            }
             ExprKind::Index { base, index } => {
-                let linear = self.tables.linear_exprs.contains_key(&expr);
+                let linear = self.linear_ty(expr)?.is_some();
+                self.budget.lookup(4)?;
                 let consuming = linear
                     && matches!(
                         self.tables.index_kind.get(&expr),
                         Some(crate::check::IndexKind::ListSlice)
                     );
                 if linear && !consuming {
-                    self.diagnostics.push(
-                        Diagnostic::error(
-                            "linear-element-copy",
-                            span,
-                            "indexing would copy a linear element",
-                        )
-                        .with_fixit(
-                            "consume it with `pop`, `remove`, or linear iteration",
-                            Vec::new(),
-                            crate::diagnostics::Applicability::MaybeIncorrect,
-                        ),
-                    );
+                    self.report_fixit(
+                        "linear-element-copy",
+                        span,
+                        "indexing would copy a linear element",
+                        "consume it with `pop`, `remove`, or linear iteration",
+                    )?;
                 }
-                work.schedule([
-                    Frame::Expr(base, if consuming { Use::Value } else { Use::Borrow }),
-                    Frame::Expr(index, Use::Value),
-                    Frame::Consume(index),
-                    if consuming {
-                        Frame::Consume(base)
-                    } else {
-                        Frame::Discard(base, span)
-                    },
-                    Frame::Flow(Flow::Normal),
-                ]);
+                work.push(|| Frame::Flow(Flow::Normal))?;
+                if consuming {
+                    work.push(|| Frame::Consume(*base))?;
+                } else {
+                    work.push(|| Frame::Discard(*base, span))?;
+                }
+                work.push(|| Frame::Consume(*index))?;
+                work.push(|| Frame::Expr(*index, Use::Value))?;
+                work.push(|| Frame::Expr(*base, if consuming { Use::Value } else { Use::Borrow }))?;
             }
-            ExprKind::Range { start, end, .. } => work.aggregate(&[start, end]),
+            ExprKind::Range { start, end, .. } => work.aggregate(&[*start, *end])?,
             ExprKind::Unary { operand, .. } => {
-                work.schedule([Frame::Expr(operand, Use::Value), Frame::Consume(operand)])
+                work.push(|| Frame::Consume(*operand))?;
+                work.push(|| Frame::Expr(*operand, Use::Value))?;
             }
             ExprKind::Binary { op, lhs, rhs } => {
                 if op.is_comparison() {
-                    work.schedule([
-                        Frame::Expr(lhs, Use::Borrow),
-                        Frame::Expr(rhs, Use::Borrow),
-                        Frame::Discard(lhs, span),
-                        Frame::Discard(rhs, span),
-                        Frame::Flow(Flow::Normal),
-                    ]);
+                    work.push(|| Frame::Flow(Flow::Normal))?;
+                    work.push(|| Frame::Discard(*rhs, span))?;
+                    work.push(|| Frame::Discard(*lhs, span))?;
+                    work.push(|| Frame::Expr(*rhs, Use::Borrow))?;
+                    work.push(|| Frame::Expr(*lhs, Use::Borrow))?;
                 } else {
-                    let right =
-                        if matches!(op, ast::BinOp::And | ast::BinOp::Or | ast::BinOp::OrElse) {
-                            Frame::Maybe(rhs)
-                        } else {
-                            Frame::Expr(rhs, Use::Value)
-                        };
-                    work.schedule([
-                        Frame::Expr(lhs, Use::Value),
-                        right,
-                        Frame::Consume(lhs),
-                        Frame::Consume(rhs),
-                        Frame::Flow(Flow::Normal),
-                    ]);
+                    work.push(|| Frame::Flow(Flow::Normal))?;
+                    work.push(|| Frame::Consume(*rhs))?;
+                    work.push(|| Frame::Consume(*lhs))?;
+                    if matches!(op, ast::BinOp::And | ast::BinOp::Or | ast::BinOp::OrElse) {
+                        work.push(|| Frame::Maybe(*rhs))?;
+                    } else {
+                        work.push(|| Frame::Expr(*rhs, Use::Value))?;
+                    }
+                    work.push(|| Frame::Expr(*lhs, Use::Value))?;
                 }
             }
             ExprKind::If {
                 cond,
                 then_branch,
                 else_branch,
-            } => work.schedule([
-                Frame::Expr(cond, Use::Value),
-                Frame::IfThen {
-                    then_branch,
-                    else_branch,
-                },
-            ]),
-            ExprKind::Match { scrutinee, arms } => work.schedule([
-                Frame::Expr(scrutinee, Use::Value),
-                Frame::Consume(scrutinee),
-                Frame::Match(arms),
-            ]),
+            } => {
+                work.push(|| Frame::IfThen {
+                    then_branch: *then_branch,
+                    else_branch: *else_branch,
+                })?;
+                work.push(|| Frame::Expr(*cond, Use::Value))?;
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                work.push(|| Frame::Match(arms))?;
+                work.push(|| Frame::Consume(*scrutinee))?;
+                work.push(|| Frame::Expr(*scrutinee, Use::Value))?;
+            }
             ExprKind::Block(block) => {
-                self.open_block();
+                self.open_block()?;
                 work.flow = Flow::Normal;
-                work.push(Frame::BlockNext(Box::new(BlockState {
-                    span,
-                    stmts: block.stmts.into_iter(),
-                    tail: block.tail,
-                })));
+                work.push(|| {
+                    Frame::BlockNext(BlockState {
+                        span,
+                        stmts: &block.stmts,
+                        next: 0,
+                        tail: block.tail,
+                    })
+                })?;
             }
             ExprKind::Closure { params, body, .. } => {
-                let outer = Box::new(ClosureState {
-                    state: std::mem::take(&mut self.state),
-                    blocks: std::mem::take(&mut self.blocks),
-                    floors: std::mem::take(&mut self.loop_floors),
-                    breaks: std::mem::take(&mut self.break_states),
-                    closing: self.closing.take(),
-                });
-                self.open_block();
-                for param in params {
-                    self.bind_pattern(param.pattern);
+                if !published_closure_body(self.budget, self.tables, expr)? {
+                    work.flow = Flow::Normal;
+                    return Ok(());
                 }
-                work.schedule([
-                    Frame::Expr(body, Use::Value),
-                    Frame::Closure { body, outer },
-                ]);
+                let state = State::new(self.budget)?;
+                let block_starts = owned_vec(self.budget)?;
+                let block_slots = owned_vec(self.budget)?;
+                let loop_floors = owned_vec(self.budget)?;
+                let break_states = owned_vec(self.budget)?;
+                let outer = ClosureState {
+                    state: std::mem::replace(&mut self.state, state),
+                    block_starts: std::mem::replace(&mut self.block_starts, block_starts),
+                    block_start_capacity: std::mem::replace(&mut self.block_start_capacity, 0),
+                    block_slots: std::mem::replace(&mut self.block_slots, block_slots),
+                    block_slot_capacity: std::mem::replace(&mut self.block_slot_capacity, 0),
+                    loop_floors: std::mem::replace(&mut self.loop_floors, loop_floors),
+                    loop_floor_capacity: std::mem::replace(&mut self.loop_floor_capacity, 0),
+                    break_states: std::mem::replace(&mut self.break_states, break_states),
+                    break_state_capacity: std::mem::replace(&mut self.break_state_capacity, 0),
+                    closing: self.closing.take(),
+                };
+                self.open_block()?;
+                for param in params {
+                    self.budget.work(1)?;
+                    self.bind_pattern(param.pattern)?;
+                }
+                work.push(|| Frame::Closure { body: *body, outer })?;
+                work.push(|| Frame::Expr(*body, Use::Value))?;
             }
             kind @ (ExprKind::Break | ExprKind::Continue) => {
                 let floors = self.loop_floors.last().copied().unwrap_or((0, 0));
                 if matches!(kind, ExprKind::Break) {
-                    self.record_drops(span, floors.0);
+                    self.record_drops(span, floors.0)?;
+                    let state = self.state.copy_in(self.budget)?;
                     if let Some(states) = self.break_states.last_mut() {
-                        states.push(self.state.clone());
+                        states.push(self.budget, state)?;
                     }
                     work.flow = Flow::Break;
                 } else {
-                    self.record_drops(span, floors.1);
+                    self.record_drops(span, floors.1)?;
                     work.flow = Flow::Continue;
                 }
             }
             ExprKind::Return(value) => {
-                work.schedule([Frame::Drops(span), Frame::Flow(Flow::Return)]);
+                work.push(|| Frame::Flow(Flow::Return))?;
+                work.push(|| Frame::Drops(span))?;
                 if let Some(value) = value {
-                    work.schedule([Frame::Expr(value, Use::Value), Frame::Consume(value)]);
+                    work.push(|| Frame::Consume(*value))?;
+                    work.push(|| Frame::Expr(*value, Use::Value))?;
                 }
             }
-            ExprKind::Try(inner) => work.schedule([
-                Frame::Expr(inner, Use::Value),
-                Frame::Consume(inner),
-                Frame::Drops(span),
-                Frame::Flow(Flow::Normal),
-            ]),
+            ExprKind::Try(inner) => {
+                work.push(|| Frame::Flow(Flow::Normal))?;
+                work.push(|| Frame::Drops(span))?;
+                work.push(|| Frame::Consume(*inner))?;
+                work.push(|| Frame::Expr(*inner, Use::Value))?;
+            }
             ExprKind::Spawn(thunk) => {
                 let outer = std::mem::replace(&mut self.in_spawn, true);
-                work.schedule([Frame::Expr(thunk, Use::Walk), Frame::Spawn(outer)]);
+                work.push(|| Frame::Spawn(outer))?;
+                work.push(|| Frame::Expr(*thunk, Use::Walk))?;
             }
             ExprKind::Scope { body, .. } => {
-                work.schedule([Frame::Expr(body, Use::Value), Frame::Consume(body)])
+                work.push(|| Frame::Consume(*body))?;
+                work.push(|| Frame::Expr(*body, Use::Value))?;
             }
-            ExprKind::List(items) | ExprKind::Tuple(items) => work.aggregate(&items),
+            ExprKind::List(items) | ExprKind::Tuple(items) => work.aggregate(items)?,
             ExprKind::MapLit(pairs) => {
-                let values: Vec<_> = pairs
-                    .into_iter()
-                    .flat_map(|(key, value)| [key, value])
-                    .collect();
-                work.aggregate(&values);
+                work.push(|| Frame::Flow(Flow::Normal))?;
+                for (key, value) in pairs.iter().rev() {
+                    self.budget.work(1)?;
+                    work.push(|| Frame::Consume(*value))?;
+                    work.push(|| Frame::Consume(*key))?;
+                }
+                for (key, value) in pairs.iter().rev() {
+                    self.budget.work(1)?;
+                    work.push(|| Frame::Expr(*value, Use::Value))?;
+                    work.push(|| Frame::Expr(*key, Use::Value))?;
+                }
             }
         }
+        Ok(())
     }
 }

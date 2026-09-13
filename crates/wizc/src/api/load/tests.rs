@@ -1,5 +1,12 @@
 use super::*;
-use crate::compiler_control::CompilerLimits;
+use crate::compiler_control::{CompilerLimits, CompilerUsage};
+
+fn check_role(root: &str) -> AnalysisRole {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let role = project::check_role_with_request(&request, root).unwrap();
+    request.try_publish().unwrap();
+    role
+}
 
 #[test]
 fn refused_loader_inputs_do_not_register_files_or_start_queries() {
@@ -37,6 +44,7 @@ fn refused_loader_inputs_do_not_register_files_or_start_queries() {
         assert_eq!(request.try_publish(), Err(error));
 
         let fresh = CompilerRequest::new(CompilerProfile::default());
+        let mut inputs = DatabaseModules::new(check_role("a.wzi"));
         let module = inputs
             .analyze(&fresh, "a", "./a.wzi", "\n".to_string(), false)
             .unwrap();
@@ -55,6 +63,8 @@ fn refused_loader_inputs_do_not_register_files_or_start_queries() {
                 check: 0
             }
         );
+        drop(inputs);
+        fresh.try_publish().unwrap();
     }
 }
 
@@ -79,8 +89,373 @@ fn exact_loader_source_admission_allows_empty_and_one_byte_sources() {
         assert_eq!(request.control().usage().operation_source_bytes, bytes);
         assert_eq!(request.control().usage().modules, 1);
         assert_eq!(inputs.files.len(), 1);
+        drop(inputs);
         request.try_publish().unwrap();
     }
+}
+
+fn temporary_modules() -> Vec<ModuleData> {
+    vec![
+        project::analyze_source("a", "a.wzi", "fn a() {}\n".to_string()).unwrap(),
+        project::analyze_source("b", "b.wzi", "fn b() {}\n".to_string()).unwrap(),
+    ]
+}
+
+fn cancel_second_temporary_analysis(
+    request: &CompilerRequest,
+    calls: &std::cell::Cell<usize>,
+    second_entry_work: &std::cell::Cell<u64>,
+) -> Result<Vec<ModuleData>, CompilerError> {
+    analyze_temporary_modules(
+        request,
+        temporary_modules(),
+        &mut |name, path, source, _prelude| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                second_entry_work.set(request.usage().work);
+                assert!(request.cancel_handle().cancel());
+                return Err(CompilerError::Cancelled);
+            }
+            project::analyze_source(name, path, source)
+        },
+    )
+}
+
+#[test]
+fn temporary_session_modules_precharge_partial_owner_retirement() {
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    let calls = std::cell::Cell::new(0);
+    let boundary = std::cell::Cell::new(0);
+    assert!(matches!(
+        cancel_second_temporary_analysis(&measured, &calls, &boundary),
+        Err(CompilerError::Cancelled)
+    ));
+    assert_eq!(calls.get(), 2);
+    let boundary = boundary.get();
+    assert!(boundary > project::MODULE_DATA_RETIREMENT_WORK);
+    assert_eq!(measured.usage().work, boundary);
+    assert_eq!(measured.try_publish(), Err(CompilerError::Cancelled));
+
+    let exact = CompilerRequest::new(
+        CompilerLimits {
+            work: boundary,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let calls = std::cell::Cell::new(0);
+    let exact_boundary = std::cell::Cell::new(0);
+    assert!(matches!(
+        cancel_second_temporary_analysis(&exact, &calls, &exact_boundary),
+        Err(CompilerError::Cancelled)
+    ));
+    assert_eq!(calls.get(), 2);
+    assert_eq!(exact_boundary.get(), boundary);
+    assert_eq!(exact.usage().work, boundary);
+    assert_eq!(exact.try_publish(), Err(CompilerError::Cancelled));
+
+    let one_under = CompilerRequest::new(
+        CompilerLimits {
+            work: boundary - 1,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let calls = std::cell::Cell::new(0);
+    let refused_boundary = std::cell::Cell::new(0);
+    let error = match cancel_second_temporary_analysis(&one_under, &calls, &refused_boundary) {
+        Ok(_) => panic!("second temporary module did not require its retirement permit"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(calls.get(), 1);
+    assert_eq!(refused_boundary.get(), 0);
+    assert_eq!(
+        one_under.usage().work,
+        boundary - project::MODULE_DATA_RETIREMENT_WORK
+    );
+    assert_eq!(one_under.try_publish(), Err(error));
+
+    let no_shell = CompilerRequest::new(
+        CompilerLimits {
+            work: 0,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let calls = std::cell::Cell::new(0);
+    let boundary = std::cell::Cell::new(0);
+    let error = match cancel_second_temporary_analysis(&no_shell, &calls, &boundary) {
+        Ok(_) => panic!("temporary module collection did not require its retirement permit"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(calls.get(), 0);
+    assert_eq!(boundary.get(), 0);
+    assert_eq!(no_shell.usage(), CompilerUsage::default());
+    assert_eq!(no_shell.try_publish(), Err(error));
+}
+
+fn duplicate_project_sources() -> (std::path::PathBuf, Vec<(String, String)>) {
+    let root = std::path::PathBuf::from("recoverable-load-retirement-fixture");
+    let source = "fn source_value() {}\n".to_string();
+    (
+        root.clone(),
+        vec![
+            (
+                root.join("src").join("shared.wzi").display().to_string(),
+                source.clone(),
+            ),
+            (
+                root.join("tests").join("shared.wzi").display().to_string(),
+                source,
+            ),
+        ],
+    )
+}
+
+fn exact_limits(usage: CompilerUsage) -> CompilerLimits {
+    CompilerLimits {
+        source_bytes: usage.operation_source_bytes,
+        operation_source_bytes: usage.operation_source_bytes,
+        modules: usage.modules,
+        import_edges: usage.import_edges,
+        program_targets: usage.program_targets,
+        work: usage.work,
+        storage: usage.storage,
+        diagnostics: usage.diagnostics,
+        answer_bytes: usage.answer_bytes,
+    }
+}
+
+#[test]
+fn standalone_buffer_preserves_source_and_selects_its_module_name() {
+    for (file, expected_name) in [
+        ("untitled:editor.wzi", "buffer"),
+        ("workspace/editor.wzi", "editor"),
+        ("", "buffer"),
+    ] {
+        let source = "fn main() -> Int { 42 }\n";
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let session = Session::from_buffer_with_request(&request, file, source).unwrap();
+        assert_eq!(session.entry, 0);
+        assert_eq!(session.modules[0].name, expected_name);
+        assert_eq!(session.modules[0].path, file);
+        assert_eq!(session.modules[0].source, source);
+        assert_eq!(
+            session
+                .modules
+                .iter()
+                .filter(|module| module.is_prelude())
+                .count(),
+            1
+        );
+        request.try_publish().unwrap();
+    }
+}
+
+#[test]
+fn standalone_buffer_filename_scan_has_an_exact_work_boundary() {
+    let file = "workspace/editor.wzi";
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    assert_eq!(
+        buffer_module_name_with_request(&measured, file).unwrap(),
+        "editor"
+    );
+    let usage = measured.usage();
+    assert!(usage.work > 0);
+    assert_eq!(usage.storage, 0);
+    measured.try_publish().unwrap();
+
+    let exact = CompilerRequest::new(
+        CompilerLimits {
+            work: usage.work,
+            storage: 0,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    assert_eq!(
+        buffer_module_name_with_request(&exact, file).unwrap(),
+        "editor"
+    );
+    assert_eq!(exact.usage(), usage);
+    exact.try_publish().unwrap();
+
+    let one_under = CompilerRequest::new(
+        CompilerLimits {
+            work: usage.work - 1,
+            storage: 0,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let error = buffer_module_name_with_request(&one_under, file).unwrap_err();
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(one_under.usage().storage, 0);
+    assert_eq!(one_under.poll(), Err(error.clone()));
+    assert_eq!(one_under.try_publish(), Err(error));
+}
+
+#[test]
+fn standalone_buffer_has_exact_success_and_one_under_boundaries() {
+    let file = "untitled:exact.wzi";
+    let source = "fn main() -> Int { 42 }\n";
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    let measured_session = Session::from_buffer_with_request(&measured, file, source).unwrap();
+    assert_eq!(measured_session.modules[0].name, "buffer");
+    let usage = measured.usage();
+    assert!(usage.work > 0);
+    assert!(usage.storage > 0);
+    measured.try_publish().unwrap();
+
+    let exact = CompilerRequest::new(exact_limits(usage).validate().unwrap());
+    let exact_session = Session::from_buffer_with_request(&exact, file, source).unwrap();
+    assert_eq!(exact_session.modules[0].name, "buffer");
+    assert_eq!(exact_session.modules[0].source, source);
+    assert_eq!(exact.usage(), usage);
+    exact.try_publish().unwrap();
+
+    for limits in [
+        CompilerLimits {
+            work: usage.work - 1,
+            ..exact_limits(usage)
+        },
+        CompilerLimits {
+            storage: usage.storage - 1,
+            ..exact_limits(usage)
+        },
+    ] {
+        let refused = CompilerRequest::new(limits.validate().unwrap());
+        let error = match Session::from_buffer_with_request(&refused, file, source) {
+            Ok(_) => panic!("one-under standalone buffer limits were accepted"),
+            Err(error) => error,
+        };
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+        assert_eq!(refused.poll(), Err(error.clone()));
+        assert_eq!(refused.try_publish(), Err(error));
+    }
+}
+
+#[test]
+fn standalone_buffer_cancellation_after_analysis_uses_prepaid_owner_retirement() {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let boundary = std::cell::Cell::new(CompilerUsage::default());
+    let result = assemble_buffer_with_analyzer(
+        &request,
+        "untitled:cancelled.wzi",
+        "fn main() {}\n",
+        |request, db, name, file, source| {
+            let module = project::analyze_source_with_request(request, db, name, file, source)?;
+            boundary.set(request.usage());
+            assert!(request.cancel_handle().cancel());
+            Ok(module)
+        },
+    );
+    let error = match result {
+        Ok(_) => panic!("cancelled standalone buffer was assembled"),
+        Err(error) => error,
+    };
+    assert_eq!(error, CompilerError::Cancelled);
+    assert_eq!(request.usage(), boundary.get());
+    assert_eq!(request.poll(), Err(CompilerError::Cancelled));
+    assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
+}
+
+fn recoverable_duplicate(
+    request: &CompilerRequest,
+    root: &std::path::Path,
+    sources: &[(String, String)],
+) -> CompilerError {
+    Session::open_project_recoverable_with_sources_with_request(request, root, sources)
+        .err()
+        .expect("duplicate project is refused")
+}
+
+fn prepare_load_warning(
+    request: &CompilerRequest,
+    error: &CompilerError,
+) -> Result<String, CompilerError> {
+    let warning = request.format_text(format_args!("workspace was not loaded: {error}"))?;
+    request.prepare_text(&warning)
+}
+
+#[test]
+fn recoverable_duplicate_project_retirement_has_exact_abnormal_boundaries() {
+    let (root, sources) = duplicate_project_sources();
+    let unchanged = sources.clone();
+
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    let measured_error = recoverable_duplicate(&measured, &root, &sources);
+    let CompilerError::Load(load) = &measured_error else {
+        panic!("duplicate is a load error: {measured_error:?}")
+    };
+    assert_eq!(load.code, "duplicate-module");
+    let load_usage = measured.usage();
+    let measured_warning = prepare_load_warning(&measured, &measured_error).unwrap();
+    assert!(measured_warning.contains("two files are both module `shared`"));
+    let full_usage = measured.usage();
+    assert!(full_usage.work > load_usage.work);
+    assert!(full_usage.answer_bytes > load_usage.answer_bytes);
+    assert_eq!(sources, unchanged);
+    measured.try_publish().unwrap();
+
+    let exact = CompilerRequest::new(exact_limits(full_usage).validate().unwrap());
+    let exact_error = recoverable_duplicate(&exact, &root, &sources);
+    assert_eq!(exact_error, measured_error);
+    assert_eq!(
+        prepare_load_warning(&exact, &exact_error).unwrap(),
+        measured_warning
+    );
+    assert_eq!(exact.usage(), full_usage);
+    assert_eq!(sources, unchanged);
+    exact.try_publish().unwrap();
+
+    let refused = CompilerRequest::new(
+        CompilerLimits {
+            work: load_usage.work - 1,
+            answer_bytes: CompilerLimits::V1.answer_bytes,
+            ..exact_limits(load_usage)
+        }
+        .validate()
+        .unwrap(),
+    );
+    let refused_error = recoverable_duplicate(&refused, &root, &sources);
+    assert!(matches!(
+        refused_error,
+        CompilerError::BudgetExceeded { .. }
+    ));
+    assert_eq!(
+        refused.usage().work,
+        load_usage.work - project::MODULE_DATA_RETIREMENT_WORK
+    );
+    assert_eq!(sources, unchanged);
+    assert_eq!(refused.poll(), Err(refused_error.clone()));
+    assert_eq!(refused.try_publish(), Err(refused_error));
+
+    let cancelled = CompilerRequest::new(CompilerProfile::default());
+    assert!(cancelled.cancel_handle().cancel());
+    assert_eq!(
+        recoverable_duplicate(&cancelled, &root, &sources),
+        CompilerError::Cancelled
+    );
+    assert_eq!(cancelled.usage(), CompilerUsage::default());
+    assert_eq!(sources, unchanged);
+    assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+
+    let terminal = CompilerRequest::new(CompilerProfile::default());
+    let terminal_error =
+        Session::open_project_with_sources_with_request(&terminal, &root, &sources)
+            .err()
+            .expect("ordinary duplicate is refused");
+    assert!(matches!(terminal_error, CompilerError::Load(_)));
+    assert_eq!(sources, unchanged);
+    assert_eq!(terminal.try_publish(), Err(terminal_error));
 }
 
 #[test]
@@ -141,7 +516,10 @@ fn assembly_preserves_order_entry_prelude_and_bound_queries() {
     for (module, checked) in session.modules.iter().zip(bound) {
         assert_eq!(module.path, checked.path);
         assert_eq!(module.source, checked.source);
-        assert!(Arc::ptr_eq(module.execution_identity(), &checked.assembly));
+        assert!(Arc::ptr_eq(
+            module.execution_identity(),
+            &checked.assembly.upgrade().expect("live module assembly")
+        ));
     }
     request.try_publish().unwrap();
     assert!(

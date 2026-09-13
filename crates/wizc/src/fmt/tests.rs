@@ -13,6 +13,87 @@ fn idempotent(source: &str) -> String {
 }
 
 #[test]
+fn formatter_inputs_and_returned_text_have_exact_owner_limits() {
+    let source = "fn main(){}";
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    let formatted =
+        format_file_with_request(&measured, &RootDatabase::default(), "main.wzi", source).unwrap();
+    let construction = measured.usage();
+    crate::compiler_control::materialize::retire_owned_text(measured.control(), formatted).unwrap();
+    let complete = measured.usage();
+    assert_eq!(complete.work, construction.work + 1);
+    assert_eq!(complete.storage, construction.storage);
+    measured.try_publish().unwrap();
+
+    let limits = crate::compiler_control::CompilerLimits {
+        operation_source_bytes: complete.operation_source_bytes,
+        modules: complete.modules,
+        import_edges: complete.import_edges,
+        program_targets: complete.program_targets,
+        work: complete.work,
+        storage: complete.storage,
+        diagnostics: complete.diagnostics,
+        answer_bytes: complete.answer_bytes,
+        ..crate::compiler_control::CompilerLimits::V1
+    };
+    let exact = CompilerRequest::new(limits.validate().unwrap());
+    let formatted =
+        format_file_with_request(&exact, &RootDatabase::default(), "main.wzi", source).unwrap();
+    assert_eq!(exact.usage(), construction);
+    crate::compiler_control::materialize::retire_owned_text(exact.control(), formatted).unwrap();
+    assert_eq!(exact.usage(), complete);
+    exact.try_publish().unwrap();
+
+    let one_under = CompilerRequest::new(
+        crate::compiler_control::CompilerLimits {
+            work: complete.work - 1,
+            ..limits
+        }
+        .validate()
+        .unwrap(),
+    );
+    let formatted =
+        format_file_with_request(&one_under, &RootDatabase::default(), "main.wzi", source).unwrap();
+    assert_eq!(one_under.usage(), construction);
+    let error =
+        crate::compiler_control::materialize::retire_owned_text(one_under.control(), formatted)
+            .unwrap_err();
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert!(matches!(
+        one_under.try_publish(),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+
+    let cancelled = CompilerRequest::new(CompilerProfile::default());
+    assert!(cancelled.cancel_handle().cancel());
+    assert_eq!(
+        format_file_with_request(&cancelled, &RootDatabase::default(), "main.wzi", source,),
+        Err(FormatError::Compiler(CompilerError::Cancelled))
+    );
+    assert_eq!(
+        cancelled.usage(),
+        crate::compiler_control::CompilerUsage::default()
+    );
+}
+
+#[test]
+fn whitespace_formatting_preserves_empty_and_nonempty_owner_boundaries() {
+    for (source, retirement_work) in [("", 0), (" \n", 1)] {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let formatted =
+            format_file_with_request(&request, &RootDatabase::default(), "main.wzi", source)
+                .unwrap();
+        assert_eq!(formatted, source);
+        let construction = request.usage();
+        crate::compiler_control::materialize::retire_owned_text(request.control(), formatted)
+            .unwrap();
+        assert_eq!(request.usage().work, construction.work + retirement_work);
+        assert_eq!(request.usage().storage, construction.storage);
+        request.try_publish().unwrap();
+    }
+}
+
+#[test]
 fn input_and_output_share_the_source_byte_limit() {
     let source = "fn main(){}";
     let expected = "fn main() {}\n";

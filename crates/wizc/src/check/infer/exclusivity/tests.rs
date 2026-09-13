@@ -86,6 +86,15 @@ fn overlap(name: &str, span: Span) -> Diagnostic {
     )
 }
 
+fn assert_diagnostics(
+    budget: &dyn Budget,
+    actual: Transferred<Vec<Diagnostic>>,
+    expected: &[Diagnostic],
+) {
+    assert_eq!(actual.as_ref(), expected);
+    actual.retire_in(budget).unwrap();
+}
+
 #[test]
 fn path_overlap_requires_a_distinct_corresponding_field() {
     use Seg::{Field, Index};
@@ -204,29 +213,31 @@ fn calls_preserve_pair_order_read_order_and_per_expression_storage_deduplication
         ExprKind::Tuple(vec![other, alias, other, third]),
     );
     let span = Span::new(50, 70);
-    assert_eq!(
-        fixture
-            .owner()
-            .call(
-                &[
-                    arg(alias, true),
-                    arg(third, true),
-                    arg(other, true),
-                    arg(reads, false),
-                    arg(alias, false)
-                ],
-                Some(receiver),
-                span
-            )
-            .unwrap(),
-        [
+    let diagnostics = fixture
+        .owner()
+        .call(
+            &[
+                arg(alias, true),
+                arg(third, true),
+                arg(other, true),
+                arg(reads, false),
+                arg(alias, false),
+            ],
+            Some(receiver),
+            span,
+        )
+        .unwrap();
+    assert_diagnostics(
+        &fixture.budget,
+        diagnostics,
+        &[
             overlap("receiver", span),
             overlap("receiver", span),
             overlap("alias", span),
             call_read("other", span),
             call_read("receiver", span),
-            call_read("receiver", span)
-        ]
+            call_read("receiver", span),
+        ],
     );
 }
 
@@ -238,20 +249,16 @@ fn own_path_exemption_does_not_exempt_another_arguments_index_read() {
     let self_index = fixture.index(xs, xs);
     let foreign_index = fixture.index(ys, xs);
     let span = Span::new(50, 70);
-    assert!(
-        fixture
-            .owner()
-            .call(&[arg(self_index, true)], None, span)
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(
-        fixture
-            .owner()
-            .call(&[arg(xs, true), arg(foreign_index, true)], None, span)
-            .unwrap(),
-        [call_read("xs", span)]
-    );
+    let diagnostics = fixture
+        .owner()
+        .call(&[arg(self_index, true)], None, span)
+        .unwrap();
+    assert_diagnostics(&fixture.budget, diagnostics, &[]);
+    let diagnostics = fixture
+        .owner()
+        .call(&[arg(xs, true), arg(foreign_index, true)], None, span)
+        .unwrap();
+    assert_diagnostics(&fixture.budget, diagnostics, &[call_read("xs", span)]);
 }
 
 #[test]
@@ -261,17 +268,15 @@ fn storage_identity_includes_body_and_slot_instead_of_source_spelling() {
     let second = fixture.name("same", 1, 0);
     let third = fixture.name("same", 0, 1);
     let span = Span::new(50, 70);
-    assert!(
-        fixture
-            .owner()
-            .call(
-                &[arg(first, true), arg(second, true), arg(third, false)],
-                None,
-                span
-            )
-            .unwrap()
-            .is_empty()
-    );
+    let diagnostics = fixture
+        .owner()
+        .call(
+            &[arg(first, true), arg(second, true), arg(third, false)],
+            None,
+            span,
+        )
+        .unwrap();
+    assert_diagnostics(&fixture.budget, diagnostics, &[]);
 }
 
 #[test]
@@ -289,14 +294,17 @@ fn iteration_preserves_disjoint_siblings_and_reports_held_name_at_body_span() {
     );
     let owner = fixture.owner();
     let held = owner.path(held).unwrap().unwrap();
-    assert!(owner.iteration(allowed, &held).unwrap().is_empty());
-    assert_eq!(
-        owner.iteration(body, &held).unwrap(),
-        [Diagnostic::error(
+    let diagnostics = owner.iteration(allowed, &held).unwrap();
+    assert_diagnostics(&fixture.budget, diagnostics, &[]);
+    let diagnostics = owner.iteration(body, &held).unwrap();
+    assert_diagnostics(
+        &fixture.budget,
+        diagnostics,
+        &[Diagnostic::error(
             "exclusivity",
             fixture.ast.expr(body).span,
-            "`record` is held for mutating iteration, so its collection cannot be accessed inside the loop body"
-        )]
+            "`record` is held for mutating iteration, so its collection cannot be accessed inside the loop body",
+        )],
     );
 }
 
@@ -320,8 +328,11 @@ fn deep_access_and_projection_paths_use_an_ordinary_thread() {
         let owner = fixture.owner();
         let held = owner.path(projection).unwrap().unwrap();
         assert_eq!(held.segs.len(), 20_000);
-        assert_eq!(owner.iteration(body, &held).unwrap().len(), 1);
-        assert_eq!(owner.iteration(projection, &held).unwrap().len(), 1);
+        assert_eq!(owner.iteration(body, &held).unwrap().as_ref().len(), 1);
+        assert_eq!(
+            owner.iteration(projection, &held).unwrap().as_ref().len(),
+            1
+        );
     })
     .join()
     .unwrap();

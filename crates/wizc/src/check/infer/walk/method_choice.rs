@@ -1,6 +1,6 @@
 use super::methods::Method;
 use super::*;
-use crate::compiler_control::diagnostics::{new, push_fixit, text_edit};
+use crate::compiler_control::diagnostics::{new_edits, push_edit, push_fixit};
 use crate::compiler_control::materialize::{append_format, append_text};
 
 #[cfg(test)]
@@ -28,57 +28,59 @@ impl<'a> Walk<'a> {
                     self.method_field(input.call, index, ty)?;
                 } else {
                     let shown = checker.show(&state.recv_ty)?;
-                    let mut message = String::new();
-                    let mut capacity = 0;
-                    append_format(
-                        checker.budget,
-                        &mut message,
-                        &mut capacity,
-                        format_args!(
-                            "no in-scope function `{}` takes {shown} first",
-                            input.name.text
-                        ),
-                    )?;
-                    match &state.map_place {
-                        Some((place_ty, true)) => {
-                            let place = checker.show(place_ty)?;
-                            append_format(
-                                checker.budget,
-                                &mut message,
-                                &mut capacity,
-                                format_args!(
-                                    ". A map entry reads as {shown}, and only an `inout` first parameter takes its {place}"
-                                ),
-                            )?;
-                            checker.budget.work(1)?;
-                            drop(place);
-                        }
-                        Some((_, false)) => append_text(
+                    shown.retire_in(checker.budget, |shown| {
+                        let mut message = String::new();
+                        let mut capacity = 0;
+                        append_format(
                             checker.budget,
                             &mut message,
                             &mut capacity,
-                            ". A nested map entry is a place, so it needs an `inout` first parameter",
-                        )?,
-                        None => {
-                            if let Some(suggestion) =
-                                checker.suggest_for(&input.name.text, &state.recv_ty)?
-                            {
-                                append_format(
+                            format_args!(
+                                "no in-scope function `{}` takes {shown} first",
+                                input.name.text
+                            ),
+                        )?;
+                        match &state.map_place {
+                            Some((place_ty, true)) => {
+                                let place = checker.show(place_ty)?;
+                                place.retire_in(checker.budget, |place| {
+                                    append_format(
+                                        checker.budget,
+                                        &mut message,
+                                        &mut capacity,
+                                        format_args!(
+                                            ". A map entry reads as {shown}, and only an `inout` first parameter takes its {place}"
+                                        ),
+                                    )
+                                })?;
+                            }
+                            Some((_, false)) => {
+                                append_text(
                                     checker.budget,
                                     &mut message,
                                     &mut capacity,
-                                    format_args!(". Did you mean `{suggestion}`?"),
+                                    ". A nested map entry is a place, so it needs an `inout` first parameter",
                                 )?;
-                                checker.budget.work(1)?;
-                                drop(suggestion);
+                            }
+                            None => {
+                                if let Some(suggestion) =
+                                    checker.suggest_for(&input.name.text, &state.recv_ty)?
+                                {
+                                    append_format(
+                                        checker.budget,
+                                        &mut message,
+                                        &mut capacity,
+                                        format_args!(". Did you mean `{suggestion}`?"),
+                                    )?;
+                                }
                             }
                         }
-                    }
-                    checker.error("unknown-method", input.name.span, &message)?;
-                    checker.budget.work(2)?;
-                    drop(message);
-                    drop(shown);
-                    self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+                        checker.error("unknown-method", input.name.span, &message)?;
+                        checker.budget.work(1)?;
+                        drop(message);
+                        Ok(())
+                    })?;
+                    self.result(materialize::error_type(self.budget)?)?;
                     self.ignored_arguments(materialize::copy_args(
                         checker.budget,
                         &input.call.args,
@@ -113,7 +115,7 @@ impl<'a> Walk<'a> {
                         input.name.text
                     ),
                 )?;
-                self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+                self.result(materialize::error_type(self.budget)?)?;
             }
         }
 
@@ -151,7 +153,7 @@ impl<'a> Walk<'a> {
                 false,
             )?;
             checker.apply_used(&used)?;
-            self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+            self.result(materialize::error_type(self.budget)?)?;
             return Ok(());
         }
         if let Some((_, field_ty)) = &field
@@ -169,98 +171,122 @@ impl<'a> Walk<'a> {
             let shown = checker.show(recv_ty)?;
             let shown_field = checker.show(field_ty)?;
             let base_span = ast.expr(base).span;
-            let mut diagnostic = new(
-                checker.budget,
-                Severity::Error,
-                "ambiguous-call",
-                name.span,
-                format_args!(
-                    "`{}` is both a field of {shown} holding `{shown_field}` and an in-scope \
-                     function taking {shown} first{}",
-                    name.text,
-                    if optional {
-                        ". Choose one inside a `match` so `None` still short-circuits"
-                    } else {
-                        ""
-                    }
-                ),
-            )?;
-            checker.budget.work(2)?;
-            drop(shown);
-            drop(shown_field);
-            if !optional {
-                let mut fixit_capacity = 0;
-                let mut edits = Vec::new();
-                reserve_vec(checker.budget, &mut edits, &mut 0, 2)?;
-                edits.push(text_edit(
-                    checker.budget,
-                    Span::new(base_span.start, base_span.start),
-                    format_args!("("),
-                )?);
-                edits.push(text_edit(
-                    checker.budget,
-                    Span::new(name.span.end, name.span.end),
-                    format_args!(")"),
-                )?);
-                push_fixit(
-                    checker.budget,
-                    &mut diagnostic,
-                    &mut fixit_capacity,
-                    format_args!("call the field"),
-                    edits,
-                    Applicability::MaybeIncorrect,
-                )?;
-                if let [target] = viable_candidates.as_slice()
-                    && let (Some(access_span), Some(open_paren_span)) =
-                        (access_span, open_paren_span)
-                    && base_span.end <= access_span.start
-                    && access_span.end <= name.span.start
-                    && name.span.end <= open_paren_span.start
-                {
-                    let separator = match args.first() {
-                        None => "",
-                        Some(arg) if open_paren_span.end == ast.expr(arg.value).span.start => ", ",
-                        Some(_) => ",",
-                    };
-                    let mut edits = Vec::new();
-                    reserve_vec(checker.budget, &mut edits, &mut 0, 4)?;
-                    edits.push(text_edit(
+            let diagnostic = shown.retire_in(checker.budget, |shown| {
+                shown_field.retire_in(checker.budget, |shown_field| {
+                    crate::check::transaction::retire::diagnostic(
                         checker.budget,
-                        Span::new(base_span.start, base_span.start),
+                        Severity::Error,
+                        "ambiguous-call",
+                        name.span,
                         format_args!(
-                            "{}({}",
+                            "`{}` is both a field of {shown} holding `{shown_field}` and an in-scope \
+                             function taking {shown} first{}",
                             name.text,
-                            if checker.method_receiver_is_inout(*target)? {
-                                "&"
+                            if optional {
+                                ". Choose one inside a `match` so `None` still short-circuits"
                             } else {
                                 ""
                             }
                         ),
-                    )?);
-                    edits.push(text_edit(
+                    )
+                })
+            })?;
+            let diagnostic = if optional {
+                diagnostic
+            } else {
+                diagnostic.try_continue(checker.budget, |diagnostic| {
+                    let mut fixit_capacity = 0;
+                    let mut edits = new_edits(checker.budget)?;
+                    let mut edit_capacity = 0;
+                    push_edit(
                         checker.budget,
-                        access_span,
-                        format_args!("{separator}"),
-                    )?);
-                    edits.push(text_edit(checker.budget, name.span, format_args!(""))?);
-                    edits.push(text_edit(
+                        &mut edits,
+                        &mut edit_capacity,
+                        Span::new(base_span.start, base_span.start),
+                        format_args!("("),
+                    )?;
+                    push_edit(
                         checker.budget,
-                        open_paren_span,
-                        format_args!(""),
-                    )?);
+                        &mut edits,
+                        &mut edit_capacity,
+                        Span::new(name.span.end, name.span.end),
+                        format_args!(")"),
+                    )?;
                     push_fixit(
                         checker.budget,
-                        &mut diagnostic,
+                        diagnostic,
                         &mut fixit_capacity,
-                        format_args!("call the function"),
+                        format_args!("call the field"),
                         edits,
                         Applicability::MaybeIncorrect,
                     )?;
-                }
-            }
+                    if let [target] = viable_candidates.as_slice()
+                        && let (Some(access_span), Some(open_paren_span)) =
+                            (access_span, open_paren_span)
+                        && base_span.end <= access_span.start
+                        && access_span.end <= name.span.start
+                        && name.span.end <= open_paren_span.start
+                    {
+                        let separator = match args.first() {
+                            None => "",
+                            Some(arg) if open_paren_span.end == ast.expr(arg.value).span.start => {
+                                ", "
+                            }
+                            Some(_) => ",",
+                        };
+                        let mut edits = new_edits(checker.budget)?;
+                        let mut edit_capacity = 0;
+                        push_edit(
+                            checker.budget,
+                            &mut edits,
+                            &mut edit_capacity,
+                            Span::new(base_span.start, base_span.start),
+                            format_args!(
+                                "{}({}",
+                                name.text,
+                                if checker.method_receiver_is_inout(*target)? {
+                                    "&"
+                                } else {
+                                    ""
+                                }
+                            ),
+                        )?;
+                        push_edit(
+                            checker.budget,
+                            &mut edits,
+                            &mut edit_capacity,
+                            access_span,
+                            format_args!("{separator}"),
+                        )?;
+                        push_edit(
+                            checker.budget,
+                            &mut edits,
+                            &mut edit_capacity,
+                            name.span,
+                            format_args!(""),
+                        )?;
+                        push_edit(
+                            checker.budget,
+                            &mut edits,
+                            &mut edit_capacity,
+                            open_paren_span,
+                            format_args!(""),
+                        )?;
+                        push_fixit(
+                            checker.budget,
+                            diagnostic,
+                            &mut fixit_capacity,
+                            format_args!("call the function"),
+                            edits,
+                            Applicability::MaybeIncorrect,
+                        )?;
+                    }
+                    Ok(())
+                })?
+            };
             checker.push_diagnostic(diagnostic)?;
             checker.record_ambiguous_holes(args)?;
-            self.result(materialize::scalar_type(self.budget, Ty::Error)?)?;
+            self.result(materialize::error_type(self.budget)?)?;
             return Ok(());
         }
 

@@ -9,7 +9,7 @@ use super::super::source::{add, bytes, hash_work, next_len, record, reserve_keys
 use super::key;
 
 #[derive(Default)]
-pub(super) struct ModuleRegistry {
+pub(in crate::db::operation) struct ModuleRegistry {
     files: HashMap<Arc<str>, Identities>,
     capacity: u64,
     hash_work: u64,
@@ -194,17 +194,23 @@ impl ModuleRegistry {
         name: &str,
         is_prelude: bool,
     ) -> Result<ModuleKey, CompilerError> {
+        budget.lookup(bytes(budget, &source.file)?)?;
         if let Some(identities) = self.files.get(source.file.as_ref()) {
             for identity in &identities.values {
-                budget.poll()?;
-                if identity.name.as_ref() != name || identity.is_prelude != is_prelude {
+                budget.work(1)?;
+                if !text_eq(budget, &identity.name, name)? {
+                    continue;
+                }
+                budget.work(1)?;
+                if identity.is_prelude != is_prelude {
                     continue;
                 }
                 for previous in &identity.versions {
-                    budget.poll()?;
-                    if previous.original_path.as_ref() == path
-                        && Arc::ptr_eq(&previous.source.text, &source.text)
-                    {
+                    budget.work(1)?;
+                    if !text_eq(budget, &previous.original_path, path)? {
+                        continue;
+                    }
+                    if text_eq(budget, &previous.source.text, &source.text)? {
                         return Ok(previous.clone());
                     }
                 }

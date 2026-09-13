@@ -65,7 +65,7 @@ fn the_full_capture_summary_keeps_behavior_unknown_and_provenance() {
     );
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     let session = Session::from_modules(modules, 0).unwrap();
-    let rows = session.effects();
+    let rows = session.effects().unwrap();
     let wait = rows.iter().find(|row| row.function == "wait").unwrap();
     assert!(wait.effects.is_empty());
     assert_eq!(wait.behavior, ["state", "suspend"]);
@@ -95,7 +95,7 @@ fn the_full_capture_summary_keeps_behavior_unknown_and_provenance() {
         0,
     )
     .unwrap();
-    assert!(marked.effects()[0].unknown);
+    assert!(marked.effects().unwrap()[0].unknown);
 }
 
 // ---- the contract ----
@@ -825,6 +825,7 @@ fn authority_follows_a_shadowed_fall_through() {
     let effects_of = |module: &str, function: &str| {
         session
             .effects()
+            .unwrap()
             .into_iter()
             .find(|row| row.module == module && row.function == function)
             .map(|row| row.effects)

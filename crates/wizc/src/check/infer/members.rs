@@ -1,5 +1,6 @@
 use super::*;
-use crate::compiler_control::materialize::{append_text, text_eq};
+use crate::check::transaction::retire;
+use crate::compiler_control::materialize::{append_format, append_text, text_eq};
 
 impl Checker<'_> {
     pub(super) fn infer_name(
@@ -31,7 +32,7 @@ impl Checker<'_> {
                         ),
                     )?,
                 )?;
-                materialize::scalar_type(self.budget, Ty::Error)?
+                materialize::error_type(self.budget)?
             }
             Resolved::Value(res, ty) => {
                 if let NameRes::Fn(id) = res {
@@ -96,7 +97,7 @@ impl Checker<'_> {
                     span,
                     format_text(self.budget, format_args!("`{enum_name}` is a type: construct a value with `{enum_name}.Variant(...)`"))?,
                 )?;
-                materialize::scalar_type(self.budget, Ty::Error)?
+                materialize::error_type(self.budget)?
             }
             Resolved::Module(_) => {
                 self.error(
@@ -109,9 +110,9 @@ impl Checker<'_> {
                         ),
                     )?,
                 )?;
-                materialize::scalar_type(self.budget, Ty::Error)?
+                materialize::error_type(self.budget)?
             }
-            Resolved::MarkedImport(_) => materialize::scalar_type(self.budget, Ty::Error)?,
+            Resolved::MarkedImport(_) => materialize::error_type(self.budget)?,
             Resolved::AmbiguousBuiltin => {
                 self.error(
                     "ambiguous-name",
@@ -120,7 +121,7 @@ impl Checker<'_> {
                         "`{name}` is several functions, and a value can only be one of them: call it here, or wrap the one you mean: fn(x) {{ {name}(x) }}"
                     ))?,
                 )?;
-                materialize::scalar_type(self.budget, Ty::Error)?
+                materialize::error_type(self.budget)?
             }
             Resolved::Unknown => {
                 // A reserved word is not a name the author got wrong; it is a
@@ -129,7 +130,7 @@ impl Checker<'_> {
                 // invents a second mistake, and an unknown name stops effect
                 // checking, so the invented one hid a real diagnostic.
                 if reserved_in(self.budget, name)? {
-                    return materialize::scalar_type(self.budget, Ty::Error);
+                    return materialize::error_type(self.budget);
                 }
                 let mut message = String::new();
                 let mut capacity = 0;
@@ -143,17 +144,19 @@ impl Checker<'_> {
                 // the prelude's `get`, which points away from the fix.
                 if let Some(help) = absent_value_in(self.budget, name)? {
                     append_text(self.budget, &mut message, &mut capacity, help)?;
-                } else if let Some(qualified) = self.variant_named(name)? {
+                } else if let Some(enumeration) = self.variant_named(name)? {
                     append_text(self.budget, &mut message, &mut capacity, ". Did you mean `")?;
-                    append_text(self.budget, &mut message, &mut capacity, &qualified)?;
+                    append_text(self.budget, &mut message, &mut capacity, enumeration)?;
+                    append_text(self.budget, &mut message, &mut capacity, ".")?;
+                    append_text(self.budget, &mut message, &mut capacity, name)?;
                     append_text(self.budget, &mut message, &mut capacity, "`?")?;
                 } else if let Some(suggestion) = self.suggest(name)? {
                     append_text(self.budget, &mut message, &mut capacity, ". Did you mean `")?;
-                    append_text(self.budget, &mut message, &mut capacity, &suggestion)?;
+                    append_text(self.budget, &mut message, &mut capacity, suggestion)?;
                     append_text(self.budget, &mut message, &mut capacity, "`?")?;
                 }
                 self.error("unknown-name", span, message)?;
-                materialize::scalar_type(self.budget, Ty::Error)?
+                materialize::error_type(self.budget)?
             }
         })
     }
@@ -178,7 +181,7 @@ impl Checker<'_> {
                     return Ok(Some(self.module_member(expr, id, name, span)?));
                 }
                 Resolved::MarkedImport(None) => {
-                    return Ok(Some(materialize::scalar_type(self.budget, Ty::Error)?));
+                    return Ok(Some(materialize::error_type(self.budget)?));
                 }
                 Resolved::EnumType(id) => {
                     return Ok(Some(self.variant_value(expr, id, name, span)?));
@@ -195,7 +198,7 @@ impl Checker<'_> {
                 span,
                 "compile-time expressions cannot read fields of runtime values",
             )?;
-            return Ok(Some(materialize::scalar_type(self.budget, Ty::Error)?));
+            return Ok(Some(materialize::error_type(self.budget)?));
         }
 
         Ok(None)
@@ -213,7 +216,7 @@ impl Checker<'_> {
         self.budget.work(1)?;
 
         if matches!(self.shallow(&base_ty)?, Ty::Error) {
-            return materialize::scalar_type(self.budget, Ty::Error);
+            return materialize::error_type(self.budget);
         }
         let inner = if optional {
             let elem = self.fresh()?;
@@ -228,7 +231,7 @@ impl Checker<'_> {
         let field_ty = match self.shallow(&inner)? {
             Ty::Struct(id, ref args) => {
                 if self.sealed_struct(id, name.span)? {
-                    return materialize::scalar_type(self.budget, Ty::Error);
+                    return materialize::error_type(self.budget);
                 }
                 let world = self.world;
                 let info = world.struct_info(id);
@@ -256,30 +259,32 @@ impl Checker<'_> {
                                 format_args!("`{struct_name}` has no field `{}`", name.text),
                             )?,
                         )?;
-                        materialize::scalar_type(self.budget, Ty::Error)?
+                        materialize::error_type(self.budget)?
                     }
                 }
             }
-            Ty::Error | Ty::Never => materialize::scalar_type(self.budget, Ty::Error)?,
+            Ty::Error | Ty::Never => materialize::error_type(self.budget)?,
             Ty::Var(_) => {
                 self.error(
                     "cannot-infer",
                     span,
                     "the type here isn't known yet: add an annotation",
                 )?;
-                materialize::scalar_type(self.budget, Ty::Error)?
+                materialize::error_type(self.budget)?
             }
             other => {
-                let shown = display_in(&self.resolve(&other)?, self.world, self.budget)?;
-                self.error(
-                    "unknown-field",
-                    name.span,
-                    format_text(
-                        self.budget,
-                        format_args!("{shown} has no fields: functions are called with `()`"),
-                    )?,
-                )?;
-                materialize::scalar_type(self.budget, Ty::Error)?
+                let shown = display_prepaid_in(&self.resolve(&other)?, self.world, self.budget)?;
+                shown.retire_in(self.budget, |shown| {
+                    self.error(
+                        "unknown-field",
+                        name.span,
+                        format_text(
+                            self.budget,
+                            format_args!("{shown} has no fields: functions are called with `()`"),
+                        )?,
+                    )
+                })?;
+                materialize::error_type(self.budget)?
             }
         };
 
@@ -398,59 +403,80 @@ impl Checker<'_> {
     ) -> CheckResult<()> {
         self.budget.work(1)?;
         let world = self.world;
+        let budget = self.budget;
+        let current_module = self.module_id;
         let module_name = &world.module(module).name;
-        let mut qualification = None;
-        for (binding, target) in &world.module(self.module_id).imports {
-            self.budget.work(1)?;
-            if *target == module
-                && match qualification {
-                    Some(current) => text_less(self.budget, binding, current)?,
-                    None => true,
+        let imports = BorrowedCandidates::collect(budget, |imports| {
+            for (binding, target) in &world.module(current_module).imports {
+                budget.work(1)?;
+                imports.push_candidate(budget, binding, 0, *target == module)?;
+            }
+            Ok(())
+        })?;
+        let qualification = imports.with_sorted(budget, |imports| {
+            for candidate in imports {
+                budget.work(1)?;
+                if candidate.payload {
+                    return Ok(Some(candidate.name));
                 }
-            {
-                qualification = Some(binding.as_str());
             }
-        }
+            Ok(None)
+        })?;
         let qualification = qualification.unwrap_or(module_name);
-        let mut operations = Vec::new();
-        let mut capacity = 0;
-        for function in &world.fns {
-            self.budget.work(1)?;
-            if function.module == module
-                && function.is_pub
-                && contains_nominal_in(self.budget, &function.ret, nominal)?
-            {
-                let operation = format_text(
-                    self.budget,
-                    format_args!("`{qualification}.{}`", function.name),
-                )?;
-                let required = operations
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| self.budget.overflow_error())?;
-                reserve_vec(self.budget, &mut operations, &mut capacity, required)?;
-                self.budget.work(1)?;
-                operations.push(operation);
+        let operations = BorrowedCandidates::collect(budget, |operations| {
+            for function in &world.fns {
+                budget.work(1)?;
+                if function.module == module
+                    && function.is_pub
+                    && contains_nominal_in(budget, &function.ret, nominal)?
+                {
+                    operations.push_candidate(budget, &function.name, 0, true)?;
+                }
             }
-        }
-        sort_unique(self.budget, &mut operations)?;
-        let guidance = if operations.is_empty() {
-            copy_text(
-                self.budget,
-                "this module exposes no public operation that returns it yet",
-            )?
-        } else {
-            let joined = join(self.budget, &operations, ", ")?;
-            format_text(
-                self.budget,
-                format_args!("public operations that return it: {joined}"),
-            )?
-        };
-        self.error("sealed-representation", span,
-            format_text(self.budget, format_args!(
-                "`{qualification}.{name}` has a sealed representation outside module `{module_name}`: use its public operations; {guidance}"
-            ))?)?;
-        Ok(())
+            Ok(())
+        })?;
+        operations.with_sorted(budget, |operations| {
+            self.error_with("sealed-representation", span, |budget| {
+                let mut message = String::new();
+                let mut capacity = 0;
+                append_format(
+                    budget,
+                    &mut message,
+                    &mut capacity,
+                    format_args!(
+                        "`{qualification}.{name}` has a sealed representation outside module `{module_name}`: use its public operations; "
+                    ),
+                )?;
+                if operations.is_empty() {
+                    append_text(
+                        budget,
+                        &mut message,
+                        &mut capacity,
+                        "this module exposes no public operation that returns it yet",
+                    )?;
+                } else {
+                    append_text(
+                        budget,
+                        &mut message,
+                        &mut capacity,
+                        "public operations that return it: ",
+                    )?;
+                    let mut first = true;
+                    for_each_unique_candidate(budget, operations, |operation| {
+                        if !first {
+                            append_text(budget, &mut message, &mut capacity, ", ")?;
+                        }
+                        first = false;
+                        append_text(budget, &mut message, &mut capacity, "`")?;
+                        append_text(budget, &mut message, &mut capacity, qualification)?;
+                        append_text(budget, &mut message, &mut capacity, ".")?;
+                        append_text(budget, &mut message, &mut capacity, operation)?;
+                        append_text(budget, &mut message, &mut capacity, "`")
+                    })?;
+                }
+                Ok(message)
+            })
+        })
     }
 
     pub(super) fn module_member(
@@ -467,7 +493,7 @@ impl Checker<'_> {
             Some(TypeDef::Struct(id)) => {
                 self.check_type_visibility(TypeDef::Struct(id), module_name, span)?;
                 if self.sealed_struct(id, span)? {
-                    return materialize::scalar_type(self.budget, Ty::Error);
+                    return materialize::error_type(self.budget);
                 }
                 self.insert_name_res(expr, NameRes::StructCtor(id))?;
                 let info = world.struct_info(id);
@@ -490,7 +516,7 @@ impl Checker<'_> {
                         ),
                     )?,
                 )?;
-                return materialize::scalar_type(self.budget, Ty::Error);
+                return materialize::error_type(self.budget);
             }
             None => {}
         }
@@ -528,7 +554,7 @@ impl Checker<'_> {
                         self.insert_name_res(expr, res)?;
                         Ok(ty)
                     }
-                    _ => materialize::scalar_type(self.budget, Ty::Error),
+                    _ => materialize::error_type(self.budget),
                 }
             }
             None => {
@@ -540,7 +566,7 @@ impl Checker<'_> {
                         format_args!("module `{module_name}` has no `{}`", name.text),
                     )?,
                 )?;
-                materialize::scalar_type(self.budget, Ty::Error)
+                materialize::error_type(self.budget)
             }
         }
     }
@@ -553,7 +579,7 @@ impl Checker<'_> {
     ) -> CheckResult<Ty> {
         self.budget.work(1)?;
         if self.sealed_enum(id, span)? {
-            return materialize::scalar_type(self.budget, Ty::Error);
+            return materialize::error_type(self.budget);
         }
         let world = self.world;
         let info = world.enum_info(id);
@@ -573,7 +599,7 @@ impl Checker<'_> {
                 format_args!("`{enum_name}` has no variant `{}`", name.text),
             )?,
         )?;
-        materialize::scalar_type(self.budget, Ty::Error)
+        materialize::error_type(self.budget)
     }
 
     pub(super) fn resolve_bare_variant_value(
@@ -625,7 +651,7 @@ impl Checker<'_> {
     ) -> CheckResult<Ty> {
         self.budget.work(1)?;
         if self.sealed_struct(id, self.ast.expr(expr).span)? {
-            return materialize::scalar_type(self.budget, Ty::Error);
+            return materialize::error_type(self.budget);
         }
         self.insert_name_res(expr, NameRes::StructCtor(id))?;
         let world = self.world;
@@ -647,7 +673,7 @@ impl Checker<'_> {
     ) -> CheckResult<Ty> {
         self.budget.work(1)?;
         if self.sealed_enum(enm, self.ast.expr(expr).span)? {
-            return materialize::scalar_type(self.budget, Ty::Error);
+            return materialize::error_type(self.budget);
         }
         self.insert_name_res(expr, NameRes::Variant(enm, variant))?;
         let world = self.world;
@@ -659,19 +685,18 @@ impl Checker<'_> {
     pub(super) fn struct_constructor_fits(&self, id: StructId, expected: &Ty) -> CheckResult<bool> {
         self.budget.work(1)?;
         let info = self.world.struct_info(id);
-        self.budget.nodes(1)?;
-        let mut probe = Unifier::default();
-        let storage = UnifierStorage::new(&probe);
-        let args = probe.fresh_many_in(info.generics as usize, self.budget, &storage)?;
-        let fields = materialize::sequence(self.budget, &info.fields, |(_, ty)| {
-            ty.instantiate_in(&args, self.budget)
-        })?;
-        let result = materialize::struct_type(self.budget, id, args)?;
-        let candidate = materialize::function_type(self.budget, fields, result)?;
-        let expected = self.resolve(expected)?;
-        Ok(probe
-            .unify_in(&candidate, &expected, self.budget, &storage)?
-            .is_ok())
+        Unifier::with_temporary_in(self.budget, |probe, storage| {
+            let args = probe.fresh_many_in(info.generics as usize, self.budget, storage)?;
+            let fields = materialize::sequence(self.budget, &info.fields, |(_, ty)| {
+                ty.instantiate_in(&args, self.budget)
+            })?;
+            let result = materialize::struct_type(self.budget, id, args)?;
+            let candidate = materialize::function_type(self.budget, fields, result)?;
+            let expected = self.resolve(expected)?;
+            let result = probe.is_compatible_in(&candidate, &expected, self.budget, storage);
+            let result = retire::finish(self.budget, expected, result);
+            retire::finish(self.budget, candidate, result)
+        })
     }
 
     pub(super) fn variant_value_fits(
@@ -682,16 +707,16 @@ impl Checker<'_> {
         self.budget.work(1)?;
         let (enm, variant) = candidate;
         let info = self.world.enum_info(enm);
-        self.budget.nodes(1)?;
-        let mut probe = Unifier::default();
-        let storage = UnifierStorage::new(&probe);
-        let args = probe.fresh_many_in(info.generics as usize, self.budget, &storage)?;
-        let candidate =
-            materialize::variant_value_type(self.budget, self.world, enm, variant, &args)?;
-        let expected = self.resolve(expected)?;
-        Ok(probe
-            .unify_in(&candidate, &expected, self.budget, &storage)?
-            .is_ok())
+        Unifier::with_temporary_in(self.budget, |probe, storage| {
+            let args = probe.fresh_many_in(info.generics as usize, self.budget, storage)?;
+            let candidate =
+                materialize::variant_value_type(self.budget, self.world, enm, variant, &args)?;
+            let expected = self.resolve(expected)?;
+            let result = probe.is_compatible_in(&candidate, &expected, self.budget, storage);
+            let result = retire::finish(self.budget, expected, result);
+            let result = retire::finish(self.budget, candidate, result);
+            retire::finish(self.budget, args, result)
+        })
     }
 
     pub(super) fn ambiguous_variant(
@@ -701,40 +726,41 @@ impl Checker<'_> {
         span: Span,
     ) -> CheckResult<Ty> {
         self.budget.work(1)?;
-        let mut choices = materialize::sequence(self.budget, candidates, |(enm, _)| {
-            format_text(
-                self.budget,
-                format_args!("{}.{name}", self.enum_qualifier(*enm)?),
-            )
-        })?;
-        sort_unique(self.budget, &mut choices)?;
-        let joined = join(self.budget, &choices, " or ")?;
-        self.error(
-            "ambiguous-variant",
-            span,
-            format_text(
-                self.budget,
-                format_args!("`{name}` is declared by more than one enum; write {joined}"),
-            )?,
-        )?;
-        materialize::scalar_type(self.budget, Ty::Error)
-    }
-
-    pub(super) fn enum_qualifier(&self, enm: EnumId) -> CheckResult<&str> {
-        self.budget.work(1)?;
-        let mut best = None;
-        for (name, definition) in &self.world.module(self.module_id).types {
-            self.budget.work(1)?;
-            if matches!(definition, TypeDef::Enum(id) if *id == enm)
-                && match best {
-                    Some(current) => text_less(self.budget, name, current)?,
-                    None => true,
-                }
-            {
-                best = Some(name.as_str());
+        let world = self.world;
+        let budget = self.budget;
+        let module = self.module_id;
+        let choices = BorrowedCandidates::collect(budget, |choices| {
+            for (enm, _) in candidates {
+                budget.work(1)?;
+                let qualifier = enum_qualifier_in(budget, world, module, *enm)?;
+                choices.push_candidate(budget, qualifier, 0, true)?;
             }
-        }
-        Ok(best.unwrap_or(&self.world.enum_info(enm).name))
+            Ok(())
+        })?;
+        choices.with_sorted(budget, |choices| {
+            self.error_with("ambiguous-variant", span, |budget| {
+                let mut message = String::new();
+                let mut capacity = 0;
+                append_format(
+                    budget,
+                    &mut message,
+                    &mut capacity,
+                    format_args!("`{name}` is declared by more than one enum; write "),
+                )?;
+                let mut first = true;
+                for_each_unique_candidate(budget, choices, |qualifier| {
+                    if !first {
+                        append_text(budget, &mut message, &mut capacity, " or ")?;
+                    }
+                    first = false;
+                    append_text(budget, &mut message, &mut capacity, qualifier)?;
+                    append_text(budget, &mut message, &mut capacity, ".")?;
+                    append_text(budget, &mut message, &mut capacity, name)
+                })?;
+                Ok(message)
+            })
+        })?;
+        materialize::error_type(self.budget)
     }
 
     pub(super) fn ambiguous_struct_variant(
@@ -755,7 +781,7 @@ impl Checker<'_> {
                 "`{name}` could mean the struct constructor `{structure}` or `{enm}.{name}`; qualify the variant or add a constraining type"
             ))?,
         )?;
-        materialize::scalar_type(self.budget, Ty::Error)
+        materialize::error_type(self.budget)
     }
 }
 
@@ -769,52 +795,52 @@ fn declared_type(
     Ok(world.declared_type(module, name))
 }
 
-fn text_less(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<bool> {
+fn enum_qualifier_in<'a>(
+    budget: &dyn Budget,
+    world: &'a World,
+    module: ModuleId,
+    enm: EnumId,
+) -> CheckResult<&'a str> {
     budget.work(1)?;
-    for index in 0..left.len().min(right.len()) {
-        budget.work(2)?;
-        let left = left.as_bytes()[index];
-        let right = right.as_bytes()[index];
-        if left != right {
-            return Ok(left < right);
+    let names = BorrowedCandidates::collect(budget, |names| {
+        for (name, definition) in &world.module(module).types {
+            budget.work(1)?;
+            names.push_candidate(
+                budget,
+                name,
+                0,
+                matches!(definition, TypeDef::Enum(id) if *id == enm),
+            )?;
         }
-    }
-    Ok(left.len() < right.len())
+        Ok(())
+    })?;
+    let name = names.with_sorted(budget, |names| {
+        for candidate in names {
+            budget.work(1)?;
+            if candidate.payload {
+                return Ok(Some(candidate.name));
+            }
+        }
+        Ok(None)
+    })?;
+    Ok(name.unwrap_or(&world.enum_info(enm).name))
 }
 
-fn sort_unique(budget: &dyn Budget, values: &mut Vec<String>) -> CheckResult<()> {
-    let mut bytes = 0u64;
-    for value in values.iter() {
+fn for_each_unique_candidate<T>(
+    budget: &dyn Budget,
+    candidates: &[BorrowedCandidate<'_, T>],
+    mut use_candidate: impl FnMut(&str) -> CheckResult<()>,
+) -> CheckResult<()> {
+    let mut previous: Option<&str> = None;
+    for candidate in candidates {
         budget.work(1)?;
-        bytes = bytes
-            .checked_add(value.len() as u64)
-            .ok_or_else(|| budget.overflow_error())?;
-    }
-    budget.sort(values.len() as u64, bytes)?;
-    values.sort_unstable();
-    let mut kept = 0;
-    for index in 0..values.len() {
-        budget.work(1)?;
-        if kept == 0 || !text_eq(budget, &values[kept - 1], &values[index])? {
-            budget.work(2)?;
-            values.swap(kept, index);
-            kept += 1;
+        if let Some(previous) = previous
+            && text_eq(budget, previous, candidate.name)?
+        {
+            continue;
         }
+        use_candidate(candidate.name)?;
+        previous = Some(candidate.name);
     }
-    values.truncate(kept);
     budget.poll()
-}
-
-fn join(budget: &dyn Budget, values: &[String], separator: &str) -> CheckResult<String> {
-    let mut output = String::new();
-    let mut capacity = 0;
-    for (index, value) in values.iter().enumerate() {
-        budget.work(1)?;
-        if index > 0 {
-            append_text(budget, &mut output, &mut capacity, separator)?;
-        }
-        append_text(budget, &mut output, &mut capacity, value)?;
-    }
-    budget.poll()?;
-    Ok(output)
 }

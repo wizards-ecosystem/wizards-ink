@@ -15,18 +15,18 @@ fn control(work: u64, storage: u64) -> CompilerControl {
 
 #[test]
 fn empty_and_single_name_admission_have_exact_limits() {
-    let empty = control(2, 64);
+    let empty = control(3, 64);
     assert!(index(&empty, &[], &[]).unwrap().is_empty());
     assert_eq!(
         empty.usage(),
         CompilerUsage {
-            work: 2,
+            work: 3,
             storage: 64,
             ..CompilerUsage::default()
         }
     );
     let module = ast::Module::default();
-    for (name, work, storage) in [("", 6, 160), ("a", 9, 164)] {
+    for (name, work, storage) in [("", 10, 160), ("a", 13, 164)] {
         let modules = [(name.to_owned(), &module)];
         let budget = control(work, storage);
         assert_eq!(
@@ -54,20 +54,20 @@ fn empty_and_single_name_admission_have_exact_limits() {
 fn duplicate_names_replace_the_id_without_new_key_storage() {
     let module = ast::Module::default();
     let modules = [("a".into(), &module), ("a".into(), &module)];
-    let budget = control(14, 164);
+    let budget = control(18, 164);
     let names = index(&budget, &modules, &[ModuleId(6), ModuleId(7)]).unwrap();
     assert_eq!(names.len(), 1);
     assert_eq!(names["a"], ModuleId(7));
     assert_eq!(
         budget.usage(),
         CompilerUsage {
-            work: 14,
+            work: 18,
             storage: 164,
             ..CompilerUsage::default()
         }
     );
     assert!(matches!(
-        index(&control(13, 164), &modules, &[ModuleId(6), ModuleId(7)]),
+        index(&control(17, 164), &modules, &[ModuleId(6), ModuleId(7)]),
         Err(CompilerError::BudgetExceeded { .. })
     ));
 }
@@ -83,19 +83,19 @@ fn map_growth_pays_for_existing_key_hashes_and_slot_relocation() {
         ModuleId(9),
         ModuleId(10),
     ];
-    let budget = control(45, 468);
+    let budget = control(61, 468);
     let names = index(&budget, &modules, &ids).unwrap();
     assert_eq!(names.len(), 5);
     assert_eq!(names["e"], ModuleId(10));
     assert_eq!(
         budget.usage(),
         CompilerUsage {
-            work: 45,
+            work: 61,
             storage: 468,
             ..CompilerUsage::default()
         }
     );
-    for (work, storage) in [(44, 468), (45, 467)] {
+    for (work, storage) in [(60, 468), (61, 467)] {
         assert!(matches!(
             index(&control(work, storage), &modules, &ids),
             Err(CompilerError::BudgetExceeded { .. })

@@ -23,13 +23,25 @@ fn role(root: Arc<str>) -> AnalysisRole {
     }
 }
 
+fn with_result_handle<S, T>(
+    request: &Request,
+    operation: impl FnOnce() -> Result<S, CompilerError>,
+    select: impl FnOnce(&S) -> &Arc<T>,
+) -> Result<Arc<T>, CompilerError> {
+    let output = super::check_output::ResultHandleProducer::prepare(request.control())?;
+    let source = operation()?;
+    Ok(output.create(select(&source)))
+}
+
 impl Request {
-    pub fn lex(&self, db: &dyn Db, file: SourceFile) -> Result<Arc<Lexed>, CompilerError> {
+    pub(crate) fn lex(&self, db: &dyn Db, file: SourceFile) -> Result<Arc<Lexed>, CompilerError> {
         operation::require_detached(self)?;
         let key = self.source_key(file.path(db), file.text(db))?;
-        operation::run(db, self, &role(key.file), || {
-            frontend::lexed(&frontend::lex(db, file))
-        })
+        with_result_handle(
+            self,
+            || operation::run(db, self, &role(key.file), || frontend::lex(db, file)),
+            |phase| frontend::lexed(phase),
+        )
     }
 
     pub(crate) fn lex_in(
@@ -40,37 +52,58 @@ impl Request {
     ) -> Result<Arc<Lexed>, CompilerError> {
         operation::require_detached(self)?;
         self.admit_source(file.path(db), file.text(db))?;
-        operation::run(db, self, role, || frontend::lexed(&frontend::lex(db, file)))
+        with_result_handle(
+            self,
+            || operation::run(db, self, role, || frontend::lex(db, file)),
+            |phase| frontend::lexed(phase),
+        )
     }
 
-    pub fn parse(&self, db: &dyn Db, file: SourceFile) -> Result<Arc<Parsed>, CompilerError> {
+    pub(crate) fn parse(
+        &self,
+        db: &dyn Db,
+        file: SourceFile,
+    ) -> Result<Arc<Parsed>, CompilerError> {
         operation::require_detached(self)?;
         let key = self.source_key(file.path(db), file.text(db))?;
-        operation::run(db, self, &role(key.file), || {
-            frontend::parsed(&frontend::parse(db, file))
-        })
+        with_result_handle(
+            self,
+            || operation::run(db, self, &role(key.file), || frontend::parse(db, file)),
+            |phase| frontend::parsed(phase),
+        )
     }
 
-    pub fn lower_source(
+    pub(crate) fn lower_source(
         &self,
         db: &dyn Db,
         file: SourceFile,
     ) -> Result<Arc<Lowered>, CompilerError> {
         operation::require_detached(self)?;
         let key = self.source_key(file.path(db), file.text(db))?;
-        operation::run(db, self, &role(key.file), || lower_attached(db, file))
+        with_result_handle(
+            self,
+            || operation::run(db, self, &role(key.file), || frontend::lower(db, file)),
+            |phase| frontend::lowered(phase),
+        )
     }
 
-    pub fn analyze(
+    #[cfg(test)]
+    pub(crate) fn analyze(
         &self,
         db: &dyn Db,
         module: ModuleFile,
     ) -> Result<Arc<ModuleData>, CompilerError> {
         operation::require_detached(self)?;
         let key = self.input_module_key(db, module)?;
-        operation::run(db, self, &role(key.source.file), || {
-            analyze_attached(db, module)
-        })
+        with_result_handle(
+            self,
+            || {
+                operation::run(db, self, &role(key.source.file), || {
+                    frontend::analyze(db, module)
+                })
+            },
+            |phase| frontend::analyzed(phase),
+        )
     }
 
     pub(crate) fn analyze_in(
@@ -81,21 +114,11 @@ impl Request {
     ) -> Result<Arc<ModuleData>, CompilerError> {
         operation::require_detached(self)?;
         self.input_module_key(db, module)?;
-        operation::run(db, self, role, || analyze_attached(db, module))
-    }
-
-    pub fn check_program(
-        &self,
-        db: &dyn Db,
-        program: Program,
-    ) -> Result<Arc<Checked>, CompilerError> {
-        operation::require_detached(self)?;
-        let root = program
-            .files(db)
-            .get(program.entry(db))
-            .map_or("<invalid-program>", |module| module.source(db).path(db));
-        let root = project::file_key_with_budget(self.control(), root)?;
-        self.check_program_in(db, program, &role(root.into()))
+        with_result_handle(
+            self,
+            || operation::run(db, self, role, || frontend::analyze(db, module)),
+            |phase| frontend::analyzed(phase),
+        )
     }
 
     pub(crate) fn check_program_in(
@@ -104,8 +127,11 @@ impl Request {
         program: Program,
         role: &AnalysisRole,
     ) -> Result<Arc<Checked>, CompilerError> {
-        self.checked_program_in(db, program, role)
-            .map(|program| Arc::clone(&program.checked))
+        with_result_handle(
+            self,
+            || self.checked_program_in(db, program, role),
+            |program| &program.checked,
+        )
     }
 
     pub(crate) fn checked_program_in(
@@ -137,26 +163,6 @@ impl Request {
     }
 }
 
-pub fn lex(db: &dyn Db, file: SourceFile) -> Result<Arc<Lexed>, CompilerError> {
-    single(|request| request.lex(db, file))
-}
-
-pub fn parse(db: &dyn Db, file: SourceFile) -> Result<Arc<Parsed>, CompilerError> {
-    single(|request| request.parse(db, file))
-}
-
-pub fn lower_source(db: &dyn Db, file: SourceFile) -> Result<Arc<Lowered>, CompilerError> {
-    single(|request| request.lower_source(db, file))
-}
-
-pub fn analyze(db: &dyn Db, module: ModuleFile) -> Result<Arc<ModuleData>, CompilerError> {
-    single(|request| request.analyze(db, module))
-}
-
-pub fn check_program(db: &dyn Db, program: Program) -> Result<Arc<Checked>, CompilerError> {
-    single(|request| request.check_program(db, program))
-}
-
 fn single<T>(work: impl FnOnce(&Request) -> Result<T, CompilerError>) -> Result<T, CompilerError> {
     let request = Request::new(CompilerProfile::default());
     let value = work(&request)?;
@@ -166,54 +172,264 @@ fn single<T>(work: impl FnOnce(&Request) -> Result<T, CompilerError>) -> Result<
 
 pub(crate) fn single_source<T>(
     source: &str,
-    work: impl FnOnce(&Request, &super::RootDatabase, SourceFile) -> Result<T, CompilerError>,
+    work: impl FnOnce(&Request, &super::SalsaDatabase, SourceFile) -> Result<T, CompilerError>,
 ) -> Result<T, CompilerError> {
-    single(|request| {
-        request.admit_source("<source>", source)?;
-        let db = super::RootDatabase::default();
-        request.control().charge_work(1)?;
-        request
-            .control()
-            .charge_storage(crate::compiler_control::LOGICAL_NODE_BYTES)?;
-        let file = SourceFile::new(
-            &db,
-            request.copy_text("<source>")?,
-            request.copy_text(source)?,
-        );
-        work(request, &db, file)
-    })
+    single(|request| single_source_with_request(request, source, work))
 }
 
-fn lower_attached(db: &dyn Db, file: SourceFile) -> Arc<Lowered> {
-    frontend::lowered(&frontend::lower(db, file))
+pub(crate) fn single_source_with_request<T>(
+    request: &Request,
+    source: &str,
+    work: impl FnOnce(&Request, &super::SalsaDatabase, SourceFile) -> Result<T, CompilerError>,
+) -> Result<T, CompilerError> {
+    operation::require_detached(request)?;
+    request.admit_source("<source>", source)?;
+    let db = super::SalsaDatabase::default();
+    let file = SourceFile::new(
+        request,
+        &db,
+        request.copy_text("<source>")?,
+        request.copy_text(source)?,
+    )?;
+    work(request, &db, file)
 }
 
 fn analyze_attached(db: &dyn Db, module: ModuleFile) -> Arc<ModuleData> {
-    frontend::analyzed(&frontend::analyze(db, module))
+    Arc::clone(frontend::analyzed(&frontend::analyze(db, module)))
 }
 
-#[salsa::tracked(returns(clone), no_eq)]
 fn check_memo(
     db: &dyn Db,
     program: Program,
     implicit_prelude: Option<ModuleFile>,
 ) -> Arc<CheckedProgram> {
-    db.query_counters().check.fetch_add(1, Ordering::Relaxed);
-    let modules: Vec<ModuleData> = program
-        .files(db)
-        .iter()
-        .map(|module| (*analyze_attached(db, *module)).clone())
-        .collect();
-    let prelude = implicit_prelude.map(|module| analyze_attached(db, module));
+    let cached = check_cache(db, program, implicit_prelude);
     let (request, _) = operation::context(db);
-    let checked = Arc::new(operation::outcome(
+    let result = operation::outcome(
         db,
-        project::check_modules_inner(
+        super::check_output::ResultHandleProducer::prepare(request.control()),
+    );
+    result.create(cached)
+}
+
+#[salsa::tracked(no_eq)]
+fn check_cache(
+    db: &dyn Db,
+    program: Program,
+    implicit_prelude: Option<ModuleFile>,
+) -> Arc<CheckedProgram> {
+    db.query_counters().check.fetch_add(1, Ordering::Relaxed);
+    let files = program.files(db);
+    let entry = program.entry(db);
+    let (request, _) = operation::context(db);
+    let output = operation::outcome(
+        db,
+        super::check_output::CheckedProgramProducer::prepare(request.control()),
+    );
+    let mut sources = operation::outcome(
+        db,
+        super::check_output::ModuleSources::prepare(
             request.control(),
-            &modules,
-            program.entry(db),
-            prelude.as_deref(),
+            files.len(),
+            implicit_prelude.is_some(),
         ),
-    ));
-    Arc::new(CheckedProgram { modules, checked })
+    );
+    for module in files {
+        operation::outcome(
+            db,
+            sources.push(request.control(), || analyze_attached(db, *module)),
+        );
+    }
+    if let Some(prelude) = implicit_prelude {
+        operation::outcome(
+            db,
+            sources.push(request.control(), || analyze_attached(db, prelude)),
+        );
+    }
+    let modules = operation::outcome(db, super::check_output::copy_modules(&request, &sources));
+    let checked_result =
+        project::check_modules_inner(request.control(), &modules, entry, sources.fallback());
+    let checked = match sources.finish_checked(request.control(), checked_result) {
+        Ok(checked) => checked,
+        Err(error) => operation::outcome(db, Err(error)),
+    };
+    db.unwind_if_revision_cancelled();
+    let ready = match checked.prepare_publish(request.control(), request.control().poll()) {
+        Ok(ready) => ready,
+        Err(error) => operation::outcome(db, Err(error)),
+    };
+    output.publish(modules, ready)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::panic::AssertUnwindSafe;
+
+    use super::*;
+    use crate::compiler_control::materialize::Budget;
+    use crate::compiler_control::{CompilerLimits, CompilerUsage, LOGICAL_SLOT_BYTES};
+
+    struct ResultOwner<T> {
+        value: Arc<T>,
+    }
+
+    #[derive(Clone, Copy)]
+    enum InjectedFinalPoll {
+        Error,
+        Cancellation,
+        Panic,
+    }
+
+    impl Budget for InjectedFinalPoll {
+        fn charge(&self, _usage: CompilerUsage) -> Result<(), CompilerError> {
+            Ok(())
+        }
+
+        fn poll(&self) -> Result<(), CompilerError> {
+            match self {
+                Self::Error => Err(CompilerError::Invalidated),
+                Self::Cancellation => Err(CompilerError::Cancelled),
+                Self::Panic => panic!("final operation poll panic"),
+            }
+        }
+
+        fn stop_error(&self, error: CompilerError) -> CompilerError {
+            error
+        }
+
+        fn overflow_error(&self) -> CompilerError {
+            CompilerError::Invalidated
+        }
+    }
+
+    fn request(work: u64, storage: u64) -> Request {
+        Request::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn result_handoff_has_an_exact_boundary_and_admits_before_the_operation() {
+        let exact = request(1, LOGICAL_SLOT_BYTES);
+        let value = Arc::new(());
+        let owner = ResultOwner {
+            value: Arc::clone(&value),
+        };
+        let called = Cell::new(false);
+        let result = with_result_handle(
+            &exact,
+            || {
+                called.set(true);
+                Ok(owner)
+            },
+            |owner| {
+                assert!(called.get());
+                &owner.value
+            },
+        )
+        .unwrap();
+        assert!(called.get());
+        assert!(Arc::ptr_eq(&result, &value));
+        assert_eq!(Arc::strong_count(&value), 2);
+        assert_eq!(
+            exact.usage(),
+            CompilerUsage {
+                work: 1,
+                storage: LOGICAL_SLOT_BYTES,
+                ..CompilerUsage::default()
+            }
+        );
+        drop(result);
+        exact.try_publish().unwrap();
+
+        for one_under in [
+            request(0, LOGICAL_SLOT_BYTES),
+            request(1, LOGICAL_SLOT_BYTES - 1),
+        ] {
+            let called = Cell::new(false);
+            let result = with_result_handle::<ResultOwner<()>, ()>(
+                &one_under,
+                || {
+                    called.set(true);
+                    Ok(ResultOwner {
+                        value: Arc::new(()),
+                    })
+                },
+                |owner| &owner.value,
+            );
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            assert!(!called.get());
+        }
+    }
+
+    #[test]
+    fn final_operation_poll_error_does_not_select_or_clone_the_payload() {
+        assert_final_poll_stop(InjectedFinalPoll::Error, Err(CompilerError::Invalidated));
+    }
+
+    #[test]
+    fn final_operation_poll_cancellation_does_not_select_or_clone_the_payload() {
+        assert_final_poll_stop(
+            InjectedFinalPoll::Cancellation,
+            Err(CompilerError::Cancelled),
+        );
+    }
+
+    fn assert_final_poll_stop(poll: InjectedFinalPoll, expected: Result<Arc<()>, CompilerError>) {
+        let request = Request::new(CompilerLimits::V1.validate().unwrap());
+        let value = Arc::new(());
+        let selected = Cell::new(false);
+        let result = with_result_handle(
+            &request,
+            || {
+                operation::finish_success(
+                    &poll,
+                    ResultOwner {
+                        value: Arc::clone(&value),
+                    },
+                )
+            },
+            |owner| {
+                selected.set(true);
+                &owner.value
+            },
+        );
+        assert_eq!(result, expected);
+        assert!(!selected.get());
+        assert_eq!(Arc::strong_count(&value), 1);
+    }
+
+    #[test]
+    fn final_operation_poll_panic_does_not_select_or_clone_the_payload() {
+        let request = Request::new(CompilerLimits::V1.validate().unwrap());
+        let value = Arc::new(());
+        let selected = Cell::new(false);
+        let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            with_result_handle(
+                &request,
+                || {
+                    operation::finish_success(
+                        &InjectedFinalPoll::Panic,
+                        ResultOwner {
+                            value: Arc::clone(&value),
+                        },
+                    )
+                },
+                |owner| {
+                    selected.set(true);
+                    &owner.value
+                },
+            )
+        }));
+        assert!(result.is_err());
+        assert!(!selected.get());
+        assert_eq!(Arc::strong_count(&value), 1);
+    }
 }

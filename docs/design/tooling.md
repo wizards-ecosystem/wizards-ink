@@ -44,6 +44,42 @@ An `if`/`else if`/`else` chain is one layout group: all single-expression branch
 inline only when the complete chain fits; otherwise every branch is multiline
 ([ADR-0108](../decisions/0108-a-conditional-has-one-layout.md)).
 
+## Declared compiler profile
+
+`check`, `fmt`, `fix`, `serve`, `lsp`, and `mcp` accept `--compiler-limits JSON`.
+The value is one JSON object whose fields select the existing `CompilerLimits`
+profile. Omitted fields use `CompilerLimits::V1`; every field is a nonnegative
+integer no greater than its supported ceiling. Unknown fields, duplicate fields,
+non-object values, and unsupported limits are rejected before source loading or
+server startup. Other commands retain the default profile and do not accept this
+option. No project manifest or environment variable sets compiler limits.
+
+| Field | Supported ceiling | Accounted quantity |
+| --- | ---: | --- |
+| `source_bytes` | 134217728 | Bytes in one admitted source |
+| `operation_source_bytes` | 268435456 | Source bytes admitted during one operation |
+| `modules` | 4096 | Admitted modules |
+| `import_edges` | 65536 | Admitted import edges |
+| `program_targets` | 128 | Admitted program targets |
+| `work` | 4294967296 | Metered compiler work |
+| `storage` | 34359738368 | Cumulative logical allocation bytes |
+| `diagnostics` | 1024 | Created diagnostics |
+| `answer_bytes` | 16777216 | Cumulative prepared answer bytes |
+
+Storage accounting measures cumulative logical allocation, not resident memory.
+The [accounting record](../research/compiler-budgets-2026-09-06.md) defines the
+units and explains memoized charges. `check` includes its diagnostics and complete
+human, JSON, or SARIF report in one operation. `fmt` and `fix` prepare the complete
+report before publishing source edits. The answer budget includes both output
+streams; a refusal message is outside the budget it reports.
+
+Servers retain the selected profile for their lifetime and create a fresh budget
+for every compiler request. A budget refusal preserves the previously published
+program and leaves the connection available for later requests. MCP applies the
+profile to both supported protocol eras; LSP cancellation still stops the affected
+request under that same profile. Compiler limits do not replace wire framing limits,
+execution limits, or filesystem authority.
+
 ## Declared execution profile
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) specifies one

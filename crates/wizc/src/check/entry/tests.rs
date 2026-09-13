@@ -44,42 +44,47 @@ fn missing_and_ambient_main_have_exact_controlled_admission() {
     let (world, entry) = world_with_main(0);
     let mut table = ModuleTables::default();
     let storage = TableStorage::default();
-    let exact = control(8, 0);
+    let exact = control(9, 0);
     assert!(
         validate(&exact, &world, entry, &mut table, &storage)
             .unwrap()
+            .as_ref()
             .is_none()
     );
     assert_eq!(
         exact.usage(),
         CompilerUsage {
-            work: 8,
+            work: 9,
             ..CompilerUsage::default()
         }
     );
-    let stopped = control(7, 0);
+    let stopped = control(8, 0);
     assert!(matches!(
         validate(&stopped, &world, entry, &mut table, &storage),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     let (world, entry) = world_with_main(1);
-    let exact = control(13, 64);
+    let exact = control(17, 64);
     let main = validate(&exact, &world, entry, &mut table, &storage)
         .unwrap()
+        .into_inner()
         .unwrap();
     assert_eq!(main.function, super::super::types::FnId(0));
     assert!(matches!(main.abi, MainAbi::Ambient));
     assert_eq!(
         exact.usage(),
         CompilerUsage {
-            work: 13,
+            work: 17,
             storage: 64,
             ..CompilerUsage::default()
         }
     );
-    for (work, bytes) in [(12, 64), (13, 63)] {
+    for (work, bytes) in [(16, 64), (17, 63)] {
         let stopped = control(work, bytes);
-        let error = validate(&stopped, &world, entry, &mut table, &storage).unwrap_err();
+        let error = match validate(&stopped, &world, entry, &mut table, &storage) {
+            Ok(_) => panic!("entry validation unexpectedly succeeded"),
+            Err(error) => error,
+        };
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
         assert_eq!(stopped.try_publish(), Err(error));
     }
@@ -98,17 +103,18 @@ fn caps_abi_uses_nominal_identity_and_by_value_admission() {
         span: Span::new(0, 0),
         nonescaping: false,
     });
-    let exact = control(15, 64);
+    let exact = control(19, 64);
     let mut table = ModuleTables::default();
     let storage = TableStorage::default();
     let main = validate(&exact, &world, entry, &mut table, &storage)
         .unwrap()
+        .into_inner()
         .unwrap();
     assert!(matches!(main.abi, MainAbi::RootCaps));
     assert_eq!(
         exact.usage(),
         CompilerUsage {
-            work: 15,
+            work: 19,
             storage: 64,
             ..CompilerUsage::default()
         }
@@ -136,6 +142,7 @@ fn caps_abi_uses_nominal_identity_and_by_value_admission() {
                 &TableStorage::default()
             )
             .unwrap()
+            .as_ref()
             .is_none()
         );
         assert_eq!(table.diagnostics.len(), 1);
@@ -165,6 +172,7 @@ fn diagnostic_refusal_and_cancellation_never_append_a_partial_entry_error() {
     assert!(
         validate(&fresh, &world, entry, &mut table, &storage)
             .unwrap()
+            .as_ref()
             .is_none()
     );
     assert_eq!(table.diagnostics[0].span, Span::new(1, 2));

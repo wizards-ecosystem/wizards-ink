@@ -1,15 +1,17 @@
 mod formula;
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
-use crate::check::traits::{Trait, TraitSet};
+use crate::check::traits::{self, Trait, TraitSet};
 use crate::check::types::Ty;
-use crate::check::types::materialize::{Controlled, Materializer, Ordinary, ordinary};
+use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
 use super::World;
 use formula::Formula;
+
+pub(super) struct PreparedTraitTableUnsettle(Option<traits::TableCache>);
 
 #[derive(Debug, Default)]
 pub(super) struct ResourceShapes {
@@ -31,10 +33,17 @@ struct Walk<'a> {
 }
 
 impl ResourceShapes {
-    fn solve<M: Materializer>(world: &World, meter: &M) -> Result<Self, M::Error> {
-        meter.work(1)?;
+    pub(super) fn empty<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.nodes(1)?;
-        let mut shapes = Self::default();
+        meter.prepay_retirement(3)?;
+        let shapes = Self::default();
+        meter.poll()?;
+        Ok(shapes)
+    }
+
+    fn solve<M: Producer>(world: &World, meter: &M) -> Result<Self, M::Error> {
+        meter.work(1)?;
+        let mut shapes = Self::empty(meter)?;
         meter.grow(&mut shapes.structs, &mut 0, world.structs.len())?;
         for _ in &world.structs {
             meter.work(1)?;
@@ -61,6 +70,7 @@ impl ResourceShapes {
                 if !shapes.structs[index].equal(&next, meter)? {
                     shapes.structs[index].prepare_drop(meter)?;
                     meter.work(1)?;
+                    meter.poll()?;
                     shapes.structs[index] = next;
                     changed = true;
                 } else {
@@ -80,6 +90,7 @@ impl ResourceShapes {
                 if !shapes.enums[index].equal(&next, meter)? {
                     shapes.enums[index].prepare_drop(meter)?;
                     meter.work(1)?;
+                    meter.poll()?;
                     shapes.enums[index] = next;
                     changed = true;
                 } else {
@@ -93,20 +104,28 @@ impl ResourceShapes {
         }
     }
 
-    fn of<M: Materializer>(&self, world: &World, ty: &Ty, meter: &M) -> Result<Formula, M::Error> {
+    fn of<M: Producer>(&self, world: &World, ty: &Ty, meter: &M) -> Result<Formula, M::Error> {
         meter.work(1)?;
+        meter.nodes(1)?;
+        meter.prepay_retirement(3)?;
         let mut walk = Walk::default();
-        walk.step(meter, Step::Visit(ty))?;
+        meter.poll()?;
+        walk.step(meter, || Step::Visit(ty))?;
         while !walk.steps.is_empty() {
             meter.work(2)?;
-            match walk.steps.pop().expect("a pending resource step") {
+            meter.poll()?;
+            let step = walk.steps.pop().expect("a pending resource step");
+            meter.work(1)?;
+            match step {
                 Step::Merge { count, direct } => {
-                    let start = walk.values.len() - count - usize::from(direct);
-                    let tail = meter.split(&mut walk.values, start)?;
+                    let count = meter.add(count, usize::from(direct))?;
+                    assert!(count <= walk.values.len(), "complete resource operands");
                     let mut merged = Formula::new(false, meter)?;
                     meter.work(1)?;
-                    for formula in tail {
+                    for _ in 0..count {
                         meter.work(1)?;
+                        meter.poll()?;
+                        let formula = walk.values.pop().expect("a completed resource formula");
                         merged.union(formula, meter)?;
                     }
                     walk.value(meter, merged)?;
@@ -128,29 +147,23 @@ impl ResourceShapes {
                         walk.value(meter, Formula::param(*index, meter)?)?;
                     }
                     Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
-                        walk.step(meter, Step::Visit(inner))?;
+                        walk.step(meter, || Step::Visit(inner))?;
                     }
                     Ty::Map(key, item) => {
-                        walk.step(
-                            meter,
-                            Step::Merge {
-                                count: 2,
-                                direct: false,
-                            },
-                        )?;
-                        walk.step(meter, Step::Visit(item))?;
-                        walk.step(meter, Step::Visit(key))?;
+                        walk.step(meter, || Step::Merge {
+                            count: 2,
+                            direct: false,
+                        })?;
+                        walk.step(meter, || Step::Visit(item))?;
+                        walk.step(meter, || Step::Visit(key))?;
                     }
                     Ty::Tuple(parts) => {
-                        walk.step(
-                            meter,
-                            Step::Merge {
-                                count: parts.len(),
-                                direct: false,
-                            },
-                        )?;
+                        walk.step(meter, || Step::Merge {
+                            count: parts.len(),
+                            direct: false,
+                        })?;
                         for part in parts.iter().rev() {
-                            walk.step(meter, Step::Visit(part))?;
+                            walk.step(meter, || Step::Visit(part))?;
                         }
                     }
                     Ty::Struct(id, args) => {
@@ -169,13 +182,14 @@ impl ResourceShapes {
         meter.work(3)?;
         meter.poll()?;
         assert_eq!(walk.values.len(), 1);
-        Ok(walk.values.pop().expect("a complete resource formula"))
+        let formula = walk.values.pop().expect("a complete resource formula");
+        walk.prepare_drop(meter)?;
+        Ok(formula)
     }
 
-    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
         meter.work(3)?;
         for formula in self.structs.iter().chain(&self.enums) {
-            meter.work(1)?;
             formula.prepare_drop(meter)?;
         }
         meter.poll()
@@ -183,51 +197,92 @@ impl ResourceShapes {
 }
 
 impl<'a> Walk<'a> {
-    fn step<M: Materializer>(&mut self, meter: &M, step: Step<'a>) -> Result<(), M::Error> {
+    fn step<M: Producer>(
+        &mut self,
+        meter: &M,
+        make: impl FnOnce() -> Step<'a>,
+    ) -> Result<(), M::Error> {
         meter.work(1)?;
-        meter.frame(&mut self.steps, &mut self.step_capacity, || step)
+        meter.nodes(1)?;
+        meter.grow(&mut self.steps, &mut self.step_capacity, 1)?;
+        meter.prepay_retirement(1)?;
+        let step = make();
+        meter.poll()?;
+        self.steps.push(step);
+        Ok(())
     }
 
-    fn value<M: Materializer>(&mut self, meter: &M, formula: Formula) -> Result<(), M::Error> {
+    fn value<M: Producer>(&mut self, meter: &M, formula: Formula) -> Result<(), M::Error> {
         meter.work(1)?;
-        meter.push(&mut self.values, &mut self.value_capacity, formula)
+        meter.grow(&mut self.values, &mut self.value_capacity, 1)?;
+        self.values.push(formula);
+        Ok(())
     }
 
-    fn expand<M: Materializer>(
+    fn expand<M: Producer>(
         &mut self,
         formula: &Formula,
         args: &'a [Ty],
         meter: &M,
     ) -> Result<(), M::Error> {
         meter.work(1)?;
-        let mut selected = Vec::new();
-        let mut capacity = 0;
+        let mut selected = 0;
         for index in &formula.params {
             meter.work(2)?;
-            if let Some(ty) = args.get(*index as usize) {
-                meter.frame(&mut selected, &mut capacity, || ty)?;
+            if args.get(*index as usize).is_some() {
+                selected += 1;
             }
         }
-        self.step(
-            meter,
-            Step::Merge {
-                count: selected.len(),
-                direct: formula.always,
-            },
-        )?;
+        self.step(meter, || Step::Merge {
+            count: selected,
+            direct: formula.always,
+        })?;
         meter.work(1)?;
-        meter.work(selected.len())?;
-        for ty in selected.into_iter().rev() {
-            self.step(meter, Step::Visit(ty))?;
+        for index in formula.params.iter().rev() {
+            meter.work(1)?;
+            if let Some(ty) = args.get(*index as usize) {
+                self.step(meter, || Step::Visit(ty))?;
+            }
         }
         if formula.always {
             self.value(meter, Formula::new(true, meter)?)?;
         }
         Ok(())
     }
+
+    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(3)?;
+        for _ in &self.steps {
+            meter.work(1)?;
+        }
+        for formula in &self.values {
+            formula.prepare_drop(meter)?;
+        }
+        meter.poll()
+    }
 }
 
 impl World {
+    pub(super) fn prepare_unsettle_trait_tables_with<M: Producer>(
+        &mut self,
+        meter: &M,
+    ) -> Result<PreparedTraitTableUnsettle, M::Error> {
+        if !self.trait_tables.is_settled() {
+            meter.poll()?;
+            return Ok(PreparedTraitTableUnsettle(None));
+        }
+        let trait_tables = traits::TableCache::unsettled(meter)?;
+        self.trait_tables.prepare_drop(meter)?;
+        meter.poll()?;
+        Ok(PreparedTraitTableUnsettle(Some(trait_tables)))
+    }
+
+    pub(super) fn commit_unsettle_trait_tables(&mut self, prepared: PreparedTraitTableUnsettle) {
+        if let Some(trait_tables) = prepared.0 {
+            self.trait_tables = trait_tables;
+        }
+    }
+
     pub(crate) fn refresh_resource_shapes_in(
         &mut self,
         budget: &dyn Budget,
@@ -235,17 +290,12 @@ impl World {
         self.refresh_resource_shapes_with(&Controlled(budget))
     }
 
-    pub(super) fn refresh_resource_shapes_with<M: Materializer>(
+    pub(super) fn refresh_resource_shapes_with<M: Producer>(
         &mut self,
         meter: &M,
     ) -> Result<(), M::Error> {
         let next = ResourceShapes::solve(self, meter)?;
-        self.resource_shapes.prepare_drop(meter)?;
-        meter.work(1)?;
-        meter.poll()?;
-        self.resource_shapes = next;
-        let mut owners = HashSet::new();
-        let mut capacity = 0;
+        let mut owners = traits::OpaqueOwners::new(meter)?;
         for (module, opaque) in self
             .structs
             .iter()
@@ -254,12 +304,15 @@ impl World {
         {
             meter.work(1)?;
             if opaque {
-                meter.grow_set(&mut owners, &mut capacity, 1)?;
-                owners.insert(module);
+                owners.insert(module, meter)?;
             }
         }
+        let mut trait_tables = traits::TableCache::settled(owners, meter)?;
+        self.resource_shapes.prepare_drop(meter)?;
+        self.trait_tables.prepare_drop(meter)?;
         meter.poll()?;
-        self.trait_tables.settle(owners);
+        self.resource_shapes = next;
+        std::mem::swap(&mut self.trait_tables, &mut trait_tables);
         Ok(())
     }
 
@@ -290,7 +343,7 @@ impl World {
         self.holds_resource_with(ty, bounds, &Controlled(budget))
     }
 
-    fn holds_resource_with<M: Materializer>(
+    fn holds_resource_with<M: Producer>(
         &self,
         ty: &Ty,
         bounds: &[TraitSet],
@@ -331,15 +384,11 @@ impl World {
         self.cleanup_params_with(ty, &Controlled(budget))
     }
 
-    fn cleanup_params_with<M: Materializer>(
-        &self,
-        ty: &Ty,
-        meter: &M,
-    ) -> Result<Vec<u32>, M::Error> {
+    fn cleanup_params_with<M: Producer>(&self, ty: &Ty, meter: &M) -> Result<Vec<u32>, M::Error> {
         let formula = self.resource_shapes.of(self, ty, meter)?;
         meter.work(1)?;
         meter.poll()?;
-        Ok(formula.params)
+        formula.into_params(meter)
     }
 }
 

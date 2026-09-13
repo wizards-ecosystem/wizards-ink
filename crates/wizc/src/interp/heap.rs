@@ -73,6 +73,39 @@ struct FreeBlock {
     initialized: bool,
 }
 
+struct UnpublishedNode<T: 'static> {
+    ptr: NonNull<Node<T>>,
+    initialized: bool,
+}
+
+impl<T: 'static> UnpublishedNode<T> {
+    fn take_value(&mut self) -> Option<T> {
+        if !self.initialized {
+            return None;
+        }
+        self.initialized = false;
+        // SAFETY: `initialized` means the exclusively owned block contains a live
+        // `Node<T>`, and clearing it before the take prevents a second drop.
+        Some(unsafe { ManuallyDrop::take(&mut (*self.ptr.as_ptr()).value) })
+    }
+
+    fn publish(mut self, node: Node<T>) -> NonNull<Node<T>> {
+        // SAFETY: the guard exclusively owns an allocation for `Node<T>`, and any
+        // previous value was taken before this complete node is written.
+        unsafe { self.ptr.as_ptr().write(node) };
+        self.initialized = true;
+        let ptr = self.ptr;
+        std::mem::forget(self);
+        ptr
+    }
+}
+
+impl<T: 'static> Drop for UnpublishedNode<T> {
+    fn drop(&mut self) {
+        abandon_unpublished(self.ptr, self.initialized);
+    }
+}
+
 struct FramePool {
     limit: usize,
     count: usize,
@@ -124,6 +157,8 @@ impl Drop for FramePool {
             .iter_mut()
             .flat_map(|(_, blocks)| blocks.drain(..))
         {
+            // SAFETY: the pool exclusively owns each block with its recorded layout;
+            // `initialized` states whether its typed value still needs dropping.
             unsafe {
                 if block.initialized {
                     (block.drop_value)(block.ptr);
@@ -517,6 +552,28 @@ fn acquire(tag: TypeId, layout: Layout) -> Option<FreeBlock> {
     .flatten()
 }
 
+fn abandon_unpublished<T: 'static>(ptr: NonNull<Node<T>>, initialized: bool) {
+    let measured = tracking();
+    let _ = engine(|engine| {
+        assert!(engine.live > 0, "an unpublished node was acquired as live");
+        engine.live -= 1;
+        if measured {
+            let counters = &mut engine.counters;
+            counters.logical_frees += 1;
+            counters.system_frees += 1;
+            counters.live -= 1;
+        }
+    });
+    // SAFETY: the construction guard exclusively owns this `Node<T>` allocation;
+    // `initialized` states whether its value was left live before construction failed.
+    unsafe {
+        if initialized {
+            ManuallyDrop::drop(&mut (*ptr.as_ptr()).value);
+        }
+        dealloc(ptr.cast().as_ptr(), Layout::new::<Node<T>>());
+    }
+}
+
 fn record_retain() {
     if !tracking() {
         return;
@@ -588,6 +645,8 @@ fn retire<T: 'static>(ptr: NonNull<Node<T>>) {
     })
     .unwrap_or(false);
     if !pooled {
+        // SAFETY: the last handle transferred exclusive ownership of this block;
+        // its recorded flag and layout describe the allocation exactly.
         unsafe {
             if block.initialized {
                 (block.drop_value)(block.ptr);
@@ -633,12 +692,15 @@ fn retire_taken<T: 'static>(ptr: NonNull<Node<T>>) {
     })
     .unwrap_or(false);
     if !pooled {
+        // SAFETY: the value was taken and the last handle owns this exact allocation.
         unsafe { dealloc(block.ptr.as_ptr(), block.layout) };
     }
 }
 
 unsafe fn drop_value<T>(ptr: NonNull<u8>) {
     let mut ptr = ptr.cast::<Node<T>>();
+    // SAFETY: callers use this function only for an initialized block tagged and
+    // allocated as `Node<T>`, under the pool's exclusive ownership.
     unsafe { ManuallyDrop::drop(&mut ptr.as_mut().value) };
 }
 
@@ -659,35 +721,29 @@ impl<T: 'static> Heap<T> {
         let ptr = match reused {
             Some(block) => block.ptr.cast::<Node<T>>(),
             None => {
+                // SAFETY: `layout` is the nonzero layout of `Node<T>`; null is
+                // handled before the returned allocation is accessed.
                 let raw = unsafe { alloc(layout) };
                 NonNull::new(raw)
                     .unwrap_or_else(|| handle_alloc_error(layout))
                     .cast::<Node<T>>()
             }
         };
-        // SAFETY: a pooled block was allocated for this `T` with this layout
-        // (`take` checks both), and `initialized` means a live `Node<T>` sits
-        // in it. Its value is taken exactly once here; `retire` never pools a
-        // block whose value was already taken with `initialized` set. If
-        // `build` panics between the take and the write, the block leaks and
-        // is never handed out again, which is a leak rather than a double
-        // drop. A fresh block is uninitialized memory of the right layout,
-        // which `write` fills without reading.
-        let previous = reused
-            .filter(|block| block.initialized)
-            .map(|_| unsafe { ManuallyDrop::take(&mut (*ptr.as_ptr()).value) });
+        let mut unpublished = UnpublishedNode {
+            ptr,
+            initialized: reused.is_some_and(|block| block.initialized),
+        };
+        let previous = unpublished.take_value();
         let value = build(previous);
-        unsafe {
-            ptr.as_ptr().write(Node {
-                header: Header {
-                    word: Cell::new(1),
-                    tag,
-                },
-                drain,
-                reset,
-                value: ManuallyDrop::new(value),
-            });
-        }
+        let ptr = unpublished.publish(Node {
+            header: Header {
+                word: Cell::new(1),
+                tag,
+            },
+            drain,
+            reset,
+            value: ManuallyDrop::new(value),
+        });
         Self {
             ptr,
             _confined: PhantomData,
@@ -705,6 +761,8 @@ impl<T: 'static> Heap<T> {
         let ptr = match reused {
             Some(block) => block.ptr.cast::<Node<T>>(),
             None => {
+                // SAFETY: `layout` is the nonzero layout of `Node<T>`; null is
+                // handled before the returned allocation is accessed.
                 let raw = unsafe { alloc(layout) };
                 NonNull::new(raw)
                     .unwrap_or_else(|| handle_alloc_error(layout))
@@ -748,10 +806,13 @@ impl<T: 'static> Heap<T> {
         reset: fn(&mut T, T),
     ) -> Self {
         let layout = Layout::new::<Node<T>>();
+        // SAFETY: `layout` is the nonzero layout of `Node<T>`; null is handled
+        // before the returned allocation is accessed.
         let raw = unsafe { alloc(layout) };
         let ptr = NonNull::new(raw)
             .unwrap_or_else(|| handle_alloc_error(layout))
             .cast::<Node<T>>();
+        // SAFETY: `ptr` exclusively owns uninitialized memory for one `Node<T>`.
         unsafe {
             ptr.as_ptr().write(Node {
                 header: Header {
@@ -775,12 +836,16 @@ impl<T: 'static> Heap<T> {
         T: Clone,
     {
         if !self.is_unique() {
+            // SAFETY: every live `Heap<T>` points to an initialized `Node<T>`.
             let drain = unsafe { self.ptr.as_ref().drain };
+            // SAFETY: every live `Heap<T>` points to an initialized `Node<T>`.
             let reset = unsafe { self.ptr.as_ref().reset };
             let replacement = Self::new_with(T::clone(self), drain, reset);
             record_cow_clone();
             *self = replacement;
         }
+        // SAFETY: the uniqueness check or replacement leaves this as the sole
+        // handle to an initialized node confined to this thread.
         unsafe { &mut *(&mut (*self.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) }
     }
 
@@ -789,6 +854,7 @@ impl<T: 'static> Heap<T> {
     }
 
     fn word(&self) -> usize {
+        // SAFETY: a live heap handle always points to its initialized node header.
         unsafe { self.ptr.as_ref().header.word.get() }
     }
 
@@ -809,6 +875,8 @@ impl<T: 'static> Heap<T> {
         assert_eq!(word & MT_BIT, 0, "atomic heap objects require Shared<T>");
         let count = word & COUNT_MASK;
         assert!(count > 0, "a live heap handle has a positive count");
+        // SAFETY: confinement excludes concurrent access, and this live handle
+        // keeps the node allocated while its count is decremented.
         unsafe { self.ptr.as_ref().header.word.set(count - 1) };
         record_release();
         count == 1
@@ -820,8 +888,11 @@ impl<T: 'static> Heap<T> {
         }
         let this = ManuallyDrop::new(self);
         let ptr = this.ptr;
+        // SAFETY: uniqueness and `ManuallyDrop` give exclusive ownership of the
+        // initialized node while its final count is cleared.
         unsafe { ptr.as_ref().header.word.set(0) };
         record_release();
+        // SAFETY: the same exclusive ownership permits taking the value exactly once.
         let value = unsafe { ManuallyDrop::take(&mut (*ptr.as_ptr()).value) };
         retire_taken(ptr);
         Ok(value)
@@ -832,7 +903,9 @@ impl<T: 'static> Heap<T> {
         if !this.release() {
             return;
         }
+        // SAFETY: the final release leaves exclusive ownership of an initialized node.
         let drain = unsafe { this.ptr.as_ref().drain };
+        // SAFETY: final ownership and thread confinement permit mutable payload access.
         let value =
             unsafe { &mut *(&mut (*this.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) };
         drain(value, work);
@@ -852,6 +925,8 @@ impl<T: 'static> Clone for Heap<T> {
             assert_eq!(word & MT_BIT, 0, "atomic heap objects require Shared<T>");
             let count = word & COUNT_MASK;
             assert!(count > 0 && count < COUNT_MASK, "heap count is in range");
+            // SAFETY: confinement excludes concurrent count access, and `self`
+            // keeps the initialized node alive through the increment.
             unsafe { self.ptr.as_ref().header.word.set(count + 1) };
             record_retain();
         }
@@ -876,6 +951,7 @@ impl<T: 'static> Deref for Heap<T> {
             self.strong_count() > 0,
             "a heap handle points at a live value"
         );
+        // SAFETY: a positive count keeps the initialized value alive for this borrow.
         unsafe { &*(&(*self.ptr.as_ptr()).value as *const ManuallyDrop<T> as *const T) }
     }
 }
@@ -923,7 +999,9 @@ impl<T: 'static> Drop for Heap<T> {
         if !self.release() {
             return;
         }
+        // SAFETY: the final release leaves exclusive ownership of an initialized node.
         let drain = unsafe { self.ptr.as_ref().drain };
+        // SAFETY: final ownership and thread confinement permit mutable payload access.
         let value =
             unsafe { &mut *(&mut (*self.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) };
         let mut work = Vec::new();
@@ -937,6 +1015,14 @@ impl<T: 'static> Drop for Heap<T> {
 mod tests {
     use super::*;
 
+    struct DropProbe(Rc<Cell<u64>>);
+
+    impl Drop for DropProbe {
+        fn drop(&mut self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
     fn no_children<T>(_value: &mut T, _work: &mut Vec<Value>) {}
 
     fn replace<T>(slot: &mut T, value: T) {
@@ -945,6 +1031,77 @@ mod tests {
 
     fn test_heap<T: 'static>(value: T) -> Heap<T> {
         Heap::new_with(value, no_children::<T>, replace::<T>)
+    }
+
+    #[test]
+    fn panicking_fresh_builder_drops_input_and_retires_allocation() {
+        reset_counters();
+        let drops = Rc::new(Cell::new(0));
+        let value = DropProbe(Rc::clone(&drops));
+
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = Heap::<DropProbe>::new_built(
+                no_children::<DropProbe>,
+                replace::<DropProbe>,
+                move |previous| {
+                    assert!(previous.is_none());
+                    let _value = value;
+                    panic!("fresh construction failed");
+                },
+            );
+        }));
+
+        assert!(failure.is_err());
+        assert_eq!(drops.get(), 1);
+        assert_eq!(
+            counters(),
+            RuntimeCounters {
+                allocations: 1,
+                system_allocations: 1,
+                logical_frees: 1,
+                system_frees: 1,
+                peak_live: 1,
+                ..RuntimeCounters::default()
+            }
+        );
+    }
+
+    #[test]
+    fn panicking_reuse_builder_drops_previous_and_retires_block() {
+        reset_counters();
+        let drops = Rc::new(Cell::new(0));
+        let mut frame = FrameContext::new(1);
+        drop(test_heap(DropProbe(Rc::clone(&drops))));
+        assert_eq!(drops.get(), 0, "the pool still owns the previous value");
+
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = Heap::<DropProbe>::new_built(
+                no_children::<DropProbe>,
+                replace::<DropProbe>,
+                |previous| {
+                    let _previous = previous.expect("the pooled value is reused");
+                    panic!("reuse construction failed");
+                },
+            );
+        }));
+        frame.finish();
+
+        assert!(failure.is_err());
+        assert_eq!(drops.get(), 1);
+        assert_eq!(
+            counters(),
+            RuntimeCounters {
+                allocations: 2,
+                system_allocations: 1,
+                reuses: 1,
+                releases: 1,
+                logical_frees: 2,
+                system_frees: 1,
+                peak_live: 1,
+                peak_pooled: 1,
+                ..RuntimeCounters::default()
+            }
+        );
     }
 
     #[test]

@@ -269,11 +269,13 @@ fn ambiguous_method_projection_preserves_fixit_order_and_diagnostic_quota() {
                     );
                     assert_eq!(
                         crate::diagnostics::apply("h.act(1)", &diagnostic.fixits[0].edits)
+                            .unwrap()
                             .as_deref(),
                         Some("(h.act)(1)")
                     );
                     assert_eq!(
                         crate::diagnostics::apply("h.act(1)", &diagnostic.fixits[1].edits)
+                            .unwrap()
                             .as_deref(),
                         Some("act(h, 1)")
                     );

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
+use wizc::compiler_control::CompilerProfile;
 use wizc::stack_profile::{Report, inputs, measure};
 
 struct Scratch(PathBuf);
@@ -100,7 +101,8 @@ fn lsp(source: &str) {
         input.extend(body);
     }
     let mut output = Vec::new();
-    crate::lsp::run(Cursor::new(input), &mut output).expect("ordinary LSP calls");
+    crate::lsp::run_with_profile(CompilerProfile::default(), Cursor::new(input), &mut output)
+        .expect("ordinary LSP calls");
     let mut rest = output.as_slice();
     let mut responses = Vec::<Value>::new();
     while !rest.is_empty() {
@@ -184,10 +186,20 @@ fn query_service(source: &str, mcp: bool) {
         .collect::<String>();
     let mut output = Vec::new();
     if mcp {
-        crate::mcp::run(&scratch.0, &mut Cursor::new(input), &mut output)
-            .expect("ordinary MCP calls");
+        crate::mcp::run_with_profile(
+            CompilerProfile::default(),
+            &scratch.0,
+            &mut Cursor::new(input),
+            &mut output,
+        )
+        .expect("ordinary MCP calls");
     } else {
-        crate::serve::run(&mut Cursor::new(input), &mut output).expect("ordinary query calls");
+        crate::serve::run_with_profile(
+            CompilerProfile::default(),
+            &mut Cursor::new(input),
+            &mut output,
+        )
+        .expect("ordinary query calls");
     }
     let output = String::from_utf8(output).expect("UTF-8 responses");
     let responses: Vec<Value> = output

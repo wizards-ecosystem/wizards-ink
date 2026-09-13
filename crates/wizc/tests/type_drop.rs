@@ -27,24 +27,29 @@ fn count(update: impl FnOnce(&mut Counts)) {
     });
 }
 
+// SAFETY: accounting cannot unwind; every call preserves `System`'s contract.
 unsafe impl GlobalAlloc for Allocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count(|counts| counts.allocations += 1);
+        count(|counts| counts.allocations = counts.allocations.saturating_add(1));
+        // SAFETY: `GlobalAlloc` gives this method a valid layout.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        count(|counts| counts.allocations += 1);
+        count(|counts| counts.allocations = counts.allocations.saturating_add(1));
+        // SAFETY: `GlobalAlloc` gives this method a valid layout.
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        count(|counts| counts.deallocations += 1);
+        count(|counts| counts.deallocations = counts.deallocations.saturating_add(1));
+        // SAFETY: the caller preserves `System`'s allocation and layout.
         unsafe { System.dealloc(pointer, layout) }
     }
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        count(|counts| counts.reallocations += 1);
+        count(|counts| counts.reallocations = counts.reallocations.saturating_add(1));
+        // SAFETY: the caller supplies `System`'s block, layout, and new size.
         unsafe { System.realloc(pointer, layout, size) }
     }
 }

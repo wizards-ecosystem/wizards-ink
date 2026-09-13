@@ -1,68 +1,111 @@
 use super::*;
 
-pub(in crate::check::world) fn record<M: Materializer, T>(
+pub(in crate::check::world) trait BootstrapProducer: Producer {
+    fn box_ty(&self, value: Ty) -> Result<Box<Ty>, Self::Error>;
+}
+
+impl BootstrapProducer for Controlled<'_> {
+    fn box_ty(&self, value: Ty) -> Result<Box<Ty>, Self::Error> {
+        self.prepay_retirement(1)?;
+        self.slot()?;
+        let reservation = crate::compiler_control::allocation::prepare_box(self.0)?;
+        Ok(reservation.write(value))
+    }
+}
+
+impl BootstrapProducer for Ordinary {
+    fn box_ty(&self, value: Ty) -> Result<Box<Ty>, Self::Error> {
+        self.prepay_retirement(1)?;
+        self.slot()?;
+        Ok(Box::write(Box::<Ty>::new_uninit(), value))
+    }
+}
+
+pub(in crate::check::world) fn record<M: Producer, T>(
     meter: &M,
     make: impl FnOnce() -> Result<T, M::Error>,
 ) -> Result<T, M::Error> {
     meter.work(1)?;
     meter.nodes(1)?;
+    meter.prepay_retirement(1)?;
     make()
 }
 
-pub(in crate::check::world) fn vector<M: Materializer, T>(meter: &M) -> Result<Vec<T>, M::Error> {
+pub(in crate::check::world) fn vector<M: Producer, T>(meter: &M) -> Result<Vec<T>, M::Error> {
     meter.nodes(1)?;
+    meter.prepay_retirement(1)?;
     Ok(Vec::new())
 }
 
-pub(in crate::check::world) fn dictionary<M: Materializer, K, V>(
+pub(in crate::check::world) fn dictionary<M: Producer, K, V>(
     meter: &M,
 ) -> Result<HashMap<K, V>, M::Error> {
     meter.nodes(1)?;
+    meter.prepay_retirement(1)?;
     Ok(HashMap::new())
 }
 
-pub(in crate::check::world) fn text<M: Materializer>(
+pub(in crate::check::world) fn text<M: Producer>(
     meter: &M,
     text: &str,
 ) -> Result<String, M::Error> {
+    meter.prepay_retirement(1)?;
     let mut result = String::new();
     meter.append(&mut result, &mut 0, text)?;
     Ok(result)
 }
 
-pub(in crate::check::world) fn leaf<M: Materializer>(
+pub(in crate::check::world) fn text_record<M: Producer>(
+    meter: &M,
+    value: &str,
+) -> Result<String, M::Error> {
+    meter.work(1)?;
+    meter.nodes(1)?;
+    text(meter, value)
+}
+
+pub(in crate::check::world) fn leaf<M: Producer>(
     meter: &M,
     make: impl FnOnce() -> Ty,
 ) -> Result<Ty, M::Error> {
     record(meter, || Ok(make()))
 }
 
-pub(in crate::check::world) fn unary<M: Materializer>(
+pub(in crate::check::world) fn unary<M: BootstrapProducer>(
     meter: &M,
     child: Ty,
     make: impl FnOnce(Box<Ty>) -> Ty,
 ) -> Result<Ty, M::Error> {
-    record(meter, || Ok(make(meter.boxed(child)?)))
+    record(meter, || Ok(make(meter.box_ty(child)?)))
 }
 
-pub(in crate::check::world) fn map<M: Materializer>(
+pub(in crate::check::world) fn map<M: BootstrapProducer>(
     meter: &M,
     key: Ty,
     value: Ty,
 ) -> Result<Ty, M::Error> {
     record(meter, || {
-        Ok(Ty::Map(meter.boxed(key)?, meter.boxed(value)?))
+        let key = meter.box_ty(key)?;
+        Ok(Ty::Map(key, meter.box_ty(value)?))
     })
 }
 
-pub(in crate::check::world) fn tuple<M: Materializer>(
+pub(in crate::check::world) fn function<M: BootstrapProducer>(
+    meter: &M,
+    params: Vec<Ty>,
+    ret: Ty,
+) -> Result<Ty, M::Error> {
+    record(meter, || Ok(Ty::Fn(params, meter.box_ty(ret)?)))
+}
+
+pub(in crate::check::world) fn tuple<M: Producer>(
     meter: &M,
     children: Vec<Ty>,
 ) -> Result<Ty, M::Error> {
     record(meter, || Ok(Ty::Tuple(children)))
 }
 
-pub(in crate::check::world) fn nominal<M: Materializer, Id>(
+pub(in crate::check::world) fn nominal<M: Producer, Id>(
     meter: &M,
     id: Id,
     children: Vec<Ty>,
@@ -71,7 +114,7 @@ pub(in crate::check::world) fn nominal<M: Materializer, Id>(
     record(meter, || Ok(make(id, children)))
 }
 
-pub(in crate::check::world) fn signature<M: Materializer>(
+pub(in crate::check::world) fn signature<M: Producer>(
     meter: &M,
     name: &'static str,
     generics: u32,
@@ -90,4 +133,28 @@ pub(in crate::check::world) fn signature<M: Materializer>(
             first_inout,
         })
     })
+}
+
+pub(in crate::check::world) fn prepare_ty_drop<M: Materializer>(
+    ty: &Ty,
+    meter: &M,
+) -> Result<(), M::Error> {
+    let containers = match ty {
+        Ty::Tuple(_)
+        | Ty::Struct(_, _)
+        | Ty::Enum(_, _)
+        | Ty::List(_)
+        | Ty::Set(_)
+        | Ty::Deque(_)
+        | Ty::Heap(_)
+        | Ty::Task(_)
+        | Ty::Chan(_) => 1,
+        Ty::Map(_, _) | Ty::Fn(_, _) => 2,
+        _ => 0,
+    };
+    meter.work(1 + containers)?;
+    for child in ty.children() {
+        prepare_ty_drop(child, meter)?;
+    }
+    Ok(())
 }

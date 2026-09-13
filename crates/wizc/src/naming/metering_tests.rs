@@ -1,5 +1,7 @@
 use super::*;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn budget(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -47,12 +49,12 @@ fn canonical_predicates_have_exact_read_limits_without_allocations() {
 #[test]
 fn rendering_limits_include_keyword_refusal_and_discarded_output() {
     for (name, class, expected, work, storage) in [
-        ("", NameClass::Snake, None, 3, 0),
-        ("_", NameClass::Snake, None, 5, 0),
-        ("A", NameClass::Snake, Some("a"), 11, 4),
-        ("A", NameClass::UpperCamel, Some("A"), 11, 4),
-        ("_A", NameClass::Binder, Some("_a"), 15, 4),
-        ("For", NameClass::Snake, None, 30, 4),
+        ("", NameClass::Snake, None, 5, 0),
+        ("_", NameClass::Snake, None, 7, 0),
+        ("A", NameClass::Snake, Some("a"), 12, 4),
+        ("A", NameClass::UpperCamel, Some("A"), 12, 4),
+        ("_A", NameClass::Binder, Some("_a"), 16, 4),
+        ("For", NameClass::Snake, None, 32, 4),
     ] {
         assert_eq!(canonicalize(name, class).as_deref(), expected);
         for extra in [0, 1] {
@@ -128,4 +130,200 @@ fn cancelled_name_checks_never_enter_the_scan_or_return_partial_text() {
         );
     }
     assert_eq!(meter.usage(), CompilerUsage::default());
+}
+
+#[derive(Clone, Copy)]
+enum AdmissionStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: Option<AdmissionStop>,
+    admitted: RefCell<Vec<u64>>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl AdmissionBudget {
+    fn new(target: Option<AdmissionStop>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            admitted: RefCell::new(Vec::new()),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn assert_no_cleanup_charge(&self) {
+        assert_eq!(
+            self.control.usage(),
+            self.usage_at_stop.get().expect("admission stop usage")
+        );
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admitted.borrow_mut().push(work);
+        let Some(stop) = self.target else {
+            return Ok(());
+        };
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match stop {
+            AdmissionStop::Error => Err(CompilerError::Invalidated),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Panic => panic!("canonical output admission"),
+        }
+    }
+}
+
+#[test]
+fn canonical_output_is_admitted_before_every_exit_and_retired_on_none() {
+    let success = AdmissionBudget::new(None);
+    assert_eq!(
+        canonicalize_in(&success, "A", NameClass::Snake).unwrap(),
+        Some("a".into())
+    );
+    assert_eq!(success.admitted.borrow().as_slice(), &[1]);
+
+    let discarded = AdmissionBudget::new(None);
+    assert_eq!(
+        canonicalize_in(&discarded, "For", NameClass::Snake),
+        Ok(None)
+    );
+    assert_eq!(discarded.admitted.borrow().as_slice(), &[1]);
+
+    let early_none = AdmissionBudget::new(None);
+    assert_eq!(
+        canonicalize_in(&early_none, "bad-name", NameClass::Snake),
+        Ok(None)
+    );
+    assert!(early_none.admitted.borrow().is_empty());
+
+    for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+        let budget = AdmissionBudget::new(Some(stop));
+        let result = canonicalize_in(&budget, "A", NameClass::Snake);
+        match stop {
+            AdmissionStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
+            AdmissionStop::Panic => unreachable!(),
+        }
+        assert_eq!(budget.admitted.borrow().as_slice(), &[1]);
+        budget.assert_no_cleanup_charge();
+    }
+
+    let budget = AdmissionBudget::new(Some(AdmissionStop::Panic));
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        canonicalize_in(&budget, "A", NameClass::Snake)
+    }));
+    assert!(result.is_err());
+    assert_eq!(budget.admitted.borrow().as_slice(), &[1]);
+    budget.assert_no_cleanup_charge();
+}
+
+struct PopulatedOutputStop {
+    control: CompilerControl,
+    stop: AdmissionStop,
+    populated: Cell<bool>,
+    stopped: Cell<bool>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl PopulatedOutputStop {
+    fn new(stop: AdmissionStop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            stop,
+            populated: Cell::new(false),
+            stopped: Cell::new(false),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn assert_no_cleanup_charge(&self) {
+        assert!(self.populated.get());
+        assert!(self.stopped.get());
+        assert_eq!(
+            self.control.usage(),
+            self.usage_at_stop.get().expect("populated stop usage")
+        );
+    }
+}
+
+impl Budget for PopulatedOutputStop {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if usage.storage != 0 {
+            self.populated.set(true);
+            return Ok(());
+        }
+        if !self.populated.get() || self.stopped.get() || usage.work == 0 {
+            return Ok(());
+        }
+        self.stopped.set(true);
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match self.stop {
+            AdmissionStop::Error => Err(CompilerError::Invalidated),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Panic => panic!("populated canonical output"),
+        }
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+#[test]
+fn populated_output_stops_need_no_post_hoc_cleanup_work() {
+    for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+        let budget = PopulatedOutputStop::new(stop);
+        let result = canonicalize_in(&budget, "A", NameClass::Snake);
+        match stop {
+            AdmissionStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
+            AdmissionStop::Panic => unreachable!(),
+        }
+        budget.assert_no_cleanup_charge();
+    }
+
+    let budget = PopulatedOutputStop::new(AdmissionStop::Panic);
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        canonicalize_in(&budget, "A", NameClass::Snake)
+    }));
+    assert!(result.is_err());
+    budget.assert_no_cleanup_charge();
 }

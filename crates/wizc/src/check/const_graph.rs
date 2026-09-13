@@ -2,13 +2,14 @@ mod deps;
 
 use crate::ast;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::diagnostics::new;
-use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::materialize::{Budget, format_text, reserve_vec};
 use crate::diagnostics::Severity;
 
 use super::ModuleTables;
 use super::infer::TableStorage;
-use super::transaction::retire::{Retirement, add};
+use super::transaction::retire::{
+    FixedRetirement, Retirement, add, admit, admit_fixed, prepare_diagnostic,
+};
 use super::types::ConstId;
 use super::world::{STD_MODULES, World};
 
@@ -16,6 +17,21 @@ use super::world::{STD_MODULES, World};
 pub(super) struct ConstGraph {
     pub(super) deps: Vec<Vec<ConstId>>,
     pub(super) order: Vec<ConstId>,
+}
+
+const OWNER_RETIREMENT: u64 = 1;
+const EMPTY_DFS_RETIREMENT: u64 = 5;
+
+impl Retirement for ConstGraph {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(OWNER_RETIREMENT)?;
+        let work = add(
+            budget,
+            OWNER_RETIREMENT,
+            self.deps.retirement_work_in(budget)?,
+        )?;
+        add(budget, work, self.order.retirement_work_in(budget)?)
+    }
 }
 
 pub(super) fn check(
@@ -27,7 +43,7 @@ pub(super) fn check(
 ) -> Result<ConstGraph, CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
-    let mut deps = Vec::new();
+    let mut deps = vector(budget)?;
     reserve_vec(budget, &mut deps, &mut 0, world.consts.len())?;
     for info in &world.consts {
         budget.work(1)?;
@@ -53,27 +69,23 @@ pub(super) fn check(
         budget.work(1)?;
         let info = &world.consts[index];
         let table = info.module.0 as usize - STD_MODULES;
-        let diagnostic = new(
-            budget,
-            Severity::Error,
-            "const-cycle",
-            info.span,
-            format_args!("`{}` depends on itself through other constants", info.name),
-        )?;
-        storage[table].append_diagnostic(budget, &mut tables[table].diagnostics, diagnostic)?;
+        let producer = prepare_diagnostic(budget, Severity::Error, "const-cycle", info.span)?;
+        let prepared = storage[table].prepare_diagnostic(budget, &mut tables[table].diagnostics)?;
+        prepared.try_publish(producer, || {
+            format_text(
+                budget,
+                format_args!("`{}` depends on itself through other constants", info.name),
+            )
+        })?;
     }
-    let retirement = add(
-        budget,
-        dfs.state.retirement_work_in(budget)?,
-        dfs.cycle_roots.retirement_work_in(budget)?,
-    )?;
-    let retirement = add(budget, retirement, dfs.pending.retirement_work_in(budget)?)?;
-    budget.work(retirement)?;
+    let order = dfs.finish(budget)?;
+    let graph = admit(budget, OWNER_RETIREMENT, || ConstGraph { deps, order })?;
     budget.poll()?;
-    Ok(ConstGraph {
-        deps,
-        order: dfs.order,
-    })
+    Ok(graph)
+}
+
+fn vector<T>(budget: &dyn Budget) -> Result<Vec<T>, CompilerError> {
+    admit(budget, OWNER_RETIREMENT, Vec::new)
 }
 
 struct Dfs {
@@ -88,40 +100,26 @@ struct Dfs {
 impl Dfs {
     fn new(budget: &dyn Budget, count: usize) -> Result<Self, CompilerError> {
         budget.work(1)?;
-        let mut dfs = Self {
+        let mut dfs = admit(budget, EMPTY_DFS_RETIREMENT, || Self {
             state: Vec::new(),
             cycle_roots: Vec::new(),
             order: Vec::new(),
             order_capacity: 0,
             pending: Vec::new(),
             pending_capacity: 0,
-        };
+        })?;
         reserve_vec(budget, &mut dfs.state, &mut 0, count)?;
         reserve_vec(budget, &mut dfs.cycle_roots, &mut 0, count)?;
         reserve_vec(budget, &mut dfs.order, &mut dfs.order_capacity, count)?;
         for _ in 0..count {
             budget.work(2)?;
             budget.nodes(2)?;
-            dfs.state.push(0);
-            dfs.cycle_roots.push(false);
+            let state = admit_fixed(budget, || 0_u8)?;
+            let cycle_root = admit_fixed(budget, || false)?;
+            dfs.state.push(state);
+            dfs.cycle_roots.push(cycle_root);
         }
         Ok(dfs)
-    }
-
-    fn prepare_frame(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        budget.work(1)?;
-        budget.nodes(1)?;
-        let required = self
-            .pending
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(
-            budget,
-            &mut self.pending,
-            &mut self.pending_capacity,
-            required,
-        )
     }
 
     fn visit(
@@ -134,10 +132,14 @@ impl Dfs {
         if self.state[node] != 0 {
             return Ok(());
         }
-        self.prepare_frame(budget)?;
         budget.work(1)?;
         self.state[node] = 1;
-        self.pending.push((node, 0));
+        push(
+            budget,
+            &mut self.pending,
+            &mut self.pending_capacity,
+            || (node, 0),
+        )?;
         while !self.pending.is_empty() {
             budget.work(1)?;
             let (current, next) = *self.pending.last().expect("a constant graph frame");
@@ -147,11 +149,15 @@ impl Dfs {
                 budget.work(1)?;
                 match self.state[dep] {
                     0 => {
-                        self.prepare_frame(budget)?;
                         budget.work(2)?;
                         self.pending.last_mut().expect("a parent constant frame").1 += 1;
                         self.state[dep] = 1;
-                        self.pending.push((dep, 0));
+                        push(
+                            budget,
+                            &mut self.pending,
+                            &mut self.pending_capacity,
+                            || (dep, 0),
+                        )?;
                     }
                     1 => {
                         budget.work(2)?;
@@ -167,15 +173,7 @@ impl Dfs {
                 continue;
             }
             budget.work(1)?;
-            let id = ConstId(u32::try_from(current).map_err(|_| budget.overflow_error())?);
-            budget.work(1)?;
-            budget.nodes(1)?;
-            let required = self
-                .order
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            reserve_vec(budget, &mut self.order, &mut self.order_capacity, required)?;
+            let id = u32::try_from(current).map_err(|_| budget.overflow_error())?;
             let retirement = self
                 .pending
                 .last()
@@ -185,13 +183,33 @@ impl Dfs {
             budget.work(1)?;
             self.pending.pop();
             self.state[current] = 2;
-            self.order.push(id);
+            push(budget, &mut self.order, &mut self.order_capacity, || {
+                ConstId(id)
+            })?;
         }
         Ok(())
     }
+
+    fn finish(self, budget: &dyn Budget) -> Result<Vec<ConstId>, CompilerError> {
+        budget.work(OWNER_RETIREMENT)?;
+        let retirement = add(
+            budget,
+            OWNER_RETIREMENT,
+            self.state.retirement_work_in(budget)?,
+        )?;
+        let retirement = add(
+            budget,
+            retirement,
+            self.cycle_roots.retirement_work_in(budget)?,
+        )?;
+        let retirement = add(budget, retirement, self.pending.retirement_work_in(budget)?)?;
+        budget.work(retirement)?;
+        budget.poll()?;
+        Ok(self.order)
+    }
 }
 
-pub(super) fn push<T>(
+pub(super) fn push<T: FixedRetirement>(
     budget: &dyn Budget,
     values: &mut Vec<T>,
     capacity: &mut u64,
@@ -204,7 +222,7 @@ pub(super) fn push<T>(
         .checked_add(1)
         .ok_or_else(|| budget.overflow_error())?;
     reserve_vec(budget, values, capacity, required)?;
-    values.push(make());
+    values.push(admit_fixed(budget, make)?);
     Ok(())
 }
 

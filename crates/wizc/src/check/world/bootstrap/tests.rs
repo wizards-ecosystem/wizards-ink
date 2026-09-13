@@ -1,5 +1,8 @@
 use super::*;
+use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn control(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -24,9 +27,89 @@ fn assert_usage(control: &CompilerControl, work: u64, storage: u64) {
     );
 }
 
+#[derive(Clone, Copy)]
+enum PollStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct StopAtPoll {
+    control: CompilerControl,
+    target: usize,
+    stop: PollStop,
+    polls: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl StopAtPoll {
+    fn new(target: usize, stop: PollStop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            stop,
+            polls: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+}
+
+impl Budget for StopAtPoll {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if poll != self.target {
+            return self.control.poll();
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match self.stop {
+            PollStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            PollStop::Cancel => {
+                assert!(self.control.cancel_handle().cancel());
+                self.control.poll()
+            }
+            PollStop::Panic => panic!("poll {poll}"),
+        }
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admitted.borrow_mut().push(work);
+        Ok(())
+    }
+}
+
+fn admitted_map(budget: &StopAtPoll) -> Result<Ty, CompilerError> {
+    let meter = Controlled(budget);
+    let key = leaf(&meter, || Ty::Int)?;
+    let value = leaf(&meter, || Ty::Str)?;
+    map(&meter, key, value)
+}
+
+fn admitted_function(budget: &StopAtPoll) -> Result<Ty, CompilerError> {
+    let meter = Controlled(budget);
+    let params = vector(&meter)?;
+    let ret = leaf(&meter, || Ty::Bool)?;
+    function(&meter, params, ret)
+}
+
 #[test]
 fn type_constructors_admit_their_records_and_actual_box_storage() {
-    for (kind, work, storage) in [(0, 1, 64), (1, 1, 128), (2, 2, 136)] {
+    for (kind, work, storage) in [(0, 2, 64), (1, 3, 128), (2, 5, 136)] {
         for (work_limit, storage_limit, success) in [
             (work, storage, true),
             (work + 1, storage + 1, true),
@@ -61,8 +144,82 @@ fn type_constructors_admit_their_records_and_actual_box_storage() {
 }
 
 #[test]
+fn map_second_box_preserves_abnormal_stops_after_admitting_the_whole_input() {
+    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+        let budget = StopAtPoll::new(9, stop);
+        let run = || admitted_map(&budget);
+        match stop {
+            PollStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            PollStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            PollStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+        }
+        assert_eq!(budget.polls.get(), 9);
+        assert_eq!(&*budget.admitted.borrow(), &[1, 1, 1, 1, 1]);
+        let expected = CompilerUsage {
+            work: 8,
+            storage: 208,
+            ..CompilerUsage::default()
+        };
+        assert_eq!(budget.usage_at_stop.get(), Some(expected));
+        assert_eq!(budget.control.usage(), expected);
+        match stop {
+            PollStop::Error => {
+                assert_eq!(
+                    budget.control.stop_reason(),
+                    Some(CompilerError::Invalidated)
+                );
+                assert_eq!(budget.control.poll(), Err(CompilerError::Invalidated));
+            }
+            PollStop::Cancel => {
+                assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled));
+                assert_eq!(budget.control.poll(), Err(CompilerError::Cancelled));
+            }
+            PollStop::Panic => assert_eq!(budget.control.stop_reason(), None),
+        }
+        assert_eq!(budget.control.usage(), expected);
+    }
+}
+
+#[test]
+fn function_return_box_preserves_abnormal_stops_after_admitting_the_whole_input() {
+    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+        let budget = StopAtPoll::new(6, stop);
+        let run = || admitted_function(&budget);
+        match stop {
+            PollStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            PollStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            PollStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+        }
+        assert_eq!(budget.polls.get(), 6);
+        assert_eq!(&*budget.admitted.borrow(), &[1, 1, 1, 1]);
+        let expected = CompilerUsage {
+            work: 6,
+            storage: 200,
+            ..CompilerUsage::default()
+        };
+        assert_eq!(budget.usage_at_stop.get(), Some(expected));
+        assert_eq!(budget.control.usage(), expected);
+        match stop {
+            PollStop::Error => {
+                assert_eq!(
+                    budget.control.stop_reason(),
+                    Some(CompilerError::Invalidated)
+                );
+                assert_eq!(budget.control.poll(), Err(CompilerError::Invalidated));
+            }
+            PollStop::Cancel => {
+                assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled));
+                assert_eq!(budget.control.poll(), Err(CompilerError::Cancelled));
+            }
+            PollStop::Panic => assert_eq!(budget.control.stop_reason(), None),
+        }
+        assert_eq!(budget.control.usage(), expected);
+    }
+}
+
+#[test]
 fn an_empty_module_begins_with_owned_empty_maps_and_storage() {
-    for (work, storage, success) in [(3, 452, true), (2, 452, false), (3, 451, false)] {
+    for (work, storage, success) in [(11, 452, true), (10, 452, false), (11, 451, false)] {
         let control = control(work, storage);
         let result = module(&Controlled(&control), &[], "m", &[], &[]);
         if success {
@@ -75,7 +232,7 @@ fn an_empty_module_begins_with_owned_empty_maps_and_storage() {
             assert!(info.marked_imports.is_empty());
             assert_eq!(info.storage.types.capacity, 0);
             assert_eq!(info.storage.values.capacity, 0);
-            assert_usage(&control, 3, 452);
+            assert_usage(&control, 11, 452);
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
         }
@@ -84,7 +241,7 @@ fn an_empty_module_begins_with_owned_empty_maps_and_storage() {
 
 #[test]
 fn replacement_preserves_the_key_and_capacity_and_prepares_old_value_disposal() {
-    for (work, bytes, success) in [(19, 232, true), (18, 232, false), (19, 231, false)] {
+    for (work, bytes, success) in [(14, 228, true), (13, 228, false), (14, 227, false)] {
         let control = control(work, bytes);
         let meter = Controlled(&control);
         let mut values = HashMap::new();
@@ -102,7 +259,7 @@ fn replacement_preserves_the_key_and_capacity_and_prepares_old_value_disposal() 
         if success {
             result.unwrap();
             assert_eq!(values["a"], TypeDef::Enum(EnumId(1)));
-            assert_usage(&control, 19, 232);
+            assert_usage(&control, 14, 228);
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
             assert_eq!(values["a"], TypeDef::Struct(StructId(0)));
@@ -130,7 +287,7 @@ fn cancellation_after_value_preparation_does_not_install_the_entry() {
     assert!(values.is_empty());
     assert_eq!(storage.capacity, 4);
     assert_eq!(storage.key_bytes, 0);
-    assert_usage(&control, 5, 164);
+    assert_usage(&control, 5, 160);
 }
 
 #[test]
@@ -164,12 +321,12 @@ fn builtin_selection_bills_row_and_comparison_separately() {
         id_of(&Controlled(&below), &builtins, Builtin::EnvArgs),
         Err(CompilerError::BudgetExceeded { .. })
     ));
-    let exact = control(11, 160);
+    let exact = control(13, 160);
     assert_eq!(
         ids_of(&Controlled(&exact), &builtins, "x").unwrap(),
         [BuiltinId(0)]
     );
-    assert_usage(&exact, 11, 160);
+    assert_usage(&exact, 13, 160);
 }
 
 #[test]
@@ -258,4 +415,183 @@ fn initial_cancellation_refuses_world_construction_without_a_partial_bill() {
         Err(CompilerError::Cancelled)
     ));
     assert_eq!(control.usage(), CompilerUsage::default());
+}
+
+#[test]
+fn world_construction_and_orderly_retirement_have_exact_aggregate_boundaries() {
+    let measured = CompilerControl::new(CompilerProfile::default());
+    let mut world = World::new_in(&measured).unwrap();
+    let construction = measured.usage();
+    world.prepare_drop(&Controlled(&measured)).unwrap();
+    let complete = measured.usage();
+    assert!(complete.work > construction.work);
+    drop(world);
+    assert_eq!(measured.usage(), complete);
+
+    let exact = control(complete.work, complete.storage);
+    let mut world = World::new_in(&exact).unwrap();
+    assert_eq!(exact.usage(), construction);
+    world.prepare_drop(&Controlled(&exact)).unwrap();
+    assert_eq!(exact.usage(), complete);
+    drop(world);
+    assert_eq!(exact.usage(), complete);
+
+    let short_retirement = control(complete.work - 1, complete.storage);
+    let mut world = World::new_in(&short_retirement).unwrap();
+    assert!(matches!(
+        world.prepare_drop(&Controlled(&short_retirement)),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    drop(world);
+
+    for limited in [
+        control(construction.work - 1, construction.storage),
+        control(construction.work, construction.storage - 1),
+    ] {
+        assert!(matches!(
+            World::new_in(&limited),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+    }
+}
+
+struct StopAtAdmission {
+    control: CompilerControl,
+    at: usize,
+    admissions: Cell<usize>,
+    panic: bool,
+}
+
+impl StopAtAdmission {
+    fn new(at: usize, panic: bool) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            at,
+            admissions: Cell::new(0),
+            panic,
+        }
+    }
+}
+
+impl Budget for StopAtAdmission {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        let admissions = self.admissions.get() + 1;
+        self.admissions.set(admissions);
+        if admissions == self.at {
+            if self.panic {
+                panic!("producer panic after retirement admission");
+            }
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn partial_world_unwind_uses_admission_without_new_charges() {
+    let cancelled = StopAtAdmission::new(20, false);
+    assert!(matches!(
+        World::new_in(&cancelled),
+        Err(CompilerError::Cancelled)
+    ));
+    let cancelled_usage = cancelled.control.usage();
+    assert_eq!(cancelled.admissions.get(), 20);
+    assert_eq!(cancelled.control.usage(), cancelled_usage);
+
+    let panicking = StopAtAdmission::new(20, true);
+    assert!(catch_unwind(AssertUnwindSafe(|| World::new_in(&panicking))).is_err());
+    let panic_usage = panicking.control.usage();
+    assert_eq!(panicking.admissions.get(), 20);
+    assert_eq!(panicking.control.usage(), panic_usage);
+}
+
+fn map_signature_check(control: &CompilerControl) -> Vec<SignatureTypeCheck> {
+    let meter = Controlled(control);
+    let mut checks = vector(&meter).unwrap();
+    let check = record(&meter, || {
+        Ok(SignatureTypeCheck::MapKey {
+            key: leaf(&meter, || Ty::Int)?,
+            bounds: vector(&meter)?,
+            names: vector(&meter)?,
+            span: Span::new(0, 0),
+        })
+    })
+    .unwrap();
+    meter.grow(&mut checks, &mut 0, 1).unwrap();
+    checks.push(check);
+    checks
+}
+
+#[test]
+fn signature_checks_charge_admission_then_one_normal_traversal() {
+    let normal = control(2671, 19_568);
+    let checks = map_signature_check(&normal);
+    assert_usage(&normal, 7, 352);
+    let world = World::new();
+    let mut diagnostics = Vec::new();
+    let storage = TableStorage::default();
+    world
+        .validate_signature_types_in(&normal, ModuleId(0), checks, &mut diagnostics, &storage)
+        .unwrap();
+    assert!(diagnostics.is_empty());
+    assert_usage(&normal, 2671, 19_568);
+
+    let short = control(2670, 19_568);
+    let checks = map_signature_check(&short);
+    assert!(matches!(
+        World::new().validate_signature_types_in(
+            &short,
+            ModuleId(0),
+            checks,
+            &mut Vec::new(),
+            &TableStorage::default(),
+        ),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+
+    let short = control(2671, 19_567);
+    let checks = map_signature_check(&short);
+    assert!(matches!(
+        World::new().validate_signature_types_in(
+            &short,
+            ModuleId(0),
+            checks,
+            &mut Vec::new(),
+            &TableStorage::default(),
+        ),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+
+    let cancelled = CompilerControl::new(CompilerProfile::default());
+    let checks = map_signature_check(&cancelled);
+    assert_usage(&cancelled, 7, 352);
+    cancelled.cancel_handle().cancel();
+    assert_eq!(
+        World::new().validate_signature_types_in(
+            &cancelled,
+            ModuleId(0),
+            checks,
+            &mut Vec::new(),
+            &TableStorage::default(),
+        ),
+        Err(CompilerError::Cancelled)
+    );
+    assert_usage(&cancelled, 7, 352);
 }

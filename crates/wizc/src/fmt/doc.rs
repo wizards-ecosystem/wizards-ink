@@ -168,6 +168,7 @@ impl<'a> Arena<'a> {
         Ok({
             #[cfg(feature = "stack-profile")]
             crate::stack_profile::sample("fmt.render");
+            self.meter.work(1)?;
             let mut out = String::new();
             let mut capacity = 0;
             let mut col = 0usize;
