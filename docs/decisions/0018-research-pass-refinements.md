@@ -121,6 +121,15 @@ holes: checker types every parseable program (error-type unifies); `???` traps w
 structured `HoleReached`. AI API priority: diagnostics(partial) → expected_type + hole
 fits → MCP server → allowed_effects → possible_tokens last.
 
+> The **Salsa query spine** requirement above is superseded by
+> [ADR-0143](0143-the-compiler-owns-its-incremental-state.md): the compiler owns a compact
+> incremental spine behind the same `RootDatabase` facade, because Salsa owns input, memo,
+> revision and destruction state its public API cannot admit, reserve, remove or drain,
+> which G-024 requires, and because ADR-0127 places the query service inside the
+> self-hosting closure. Nothing else in this paragraph changes: the lossless CST, the
+> resilient parser, the outline-first query graph, the arena AST and the one-library,
+> many-thin-frontends architecture all stand.
+
 ## Rationale
 Every amendment traces to a specific finding with primary sources — see the six reports
 in [docs/research/](../research/README.md). Directions were confirmed; what changed is

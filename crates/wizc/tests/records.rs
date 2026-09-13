@@ -204,19 +204,109 @@ fn every_owner_decision_has_one_current_record() {
     }
 }
 
+const ROW_STATUS: [&str; 2] = ["held", "open"];
+
+/// The dated records the research index labels an owner declaration, as the
+/// roadmap spells their paths.
+fn declaration_records(index: &str) -> BTreeSet<String> {
+    let mut records = BTreeSet::new();
+    for line in index.lines() {
+        let fields: Vec<_> = line.split(" | ").map(str::trim).collect();
+        if fields.len() < 2 || fields[1] != "declaration" {
+            continue;
+        }
+        if let Some((_, tail)) = fields[0].split_once("](")
+            && let Some((path, _)) = tail.split_once(')')
+        {
+            records.insert(format!("docs/research/{path}"));
+        }
+    }
+    records
+}
+
+/// A milestone row is data: six fields, a closed status, no placeholder, and,
+/// once held, the declaration that bound the revision and the limitations.
+fn row_defect(line: &str, declarations: &BTreeSet<String>) -> Option<String> {
+    let fields: Vec<_> = line
+        .split(" | ")
+        .map(|field| field.trim_matches('|').trim())
+        .collect();
+    if fields.len() != 6 {
+        return Some(format!("{} fields, not six: {line}", fields.len()));
+    }
+    if fields.iter().any(|field| field.is_empty()) {
+        return Some(format!("empty field: {line}"));
+    }
+    if fields.iter().any(|field| field.contains("TBD")) {
+        return Some(format!("TBD: {line}"));
+    }
+    let (id, status, acceptance) = (fields[0], fields[1], fields[5]);
+    if !ROW_STATUS.contains(&status) {
+        return Some(format!(
+            "{id} carries status {status:?}, not one of {ROW_STATUS:?}"
+        ));
+    }
+    if status == "held"
+        && !declarations
+            .iter()
+            .any(|record| acceptance.contains(record))
+    {
+        return Some(format!("{id} is held without linking a declaration record"));
+    }
+    None
+}
+
+/// Held out of order is the one arrangement the sequencing rule forbids, and
+/// forbidding it is what makes readiness a one-step question: a row is ready
+/// exactly when it is open and every row it names is held.
+fn held_order_defect(rows: &BTreeMap<String, (String, BTreeSet<String>)>) -> Option<String> {
+    for (id, (status, dependencies)) in rows {
+        if status != "held" {
+            continue;
+        }
+        for dependency in dependencies {
+            if rows.get(dependency).map(|(status, _)| status.as_str()) != Some("held") {
+                return Some(format!("{id} is held while {dependency} is not"));
+            }
+        }
+    }
+    None
+}
+
+/// Every value the Status column may carry is defined where a reader meets the
+/// tables, so a new one cannot enter as an undefined word.
+fn status_legend_defect(roadmap: &str) -> Option<String> {
+    let map = section(roadmap, "## Program map", "## v0.3");
+    for status in ROW_STATUS {
+        if !map.contains(&format!("`{status}`")) {
+            return Some(format!("the program map does not define `{status}`"));
+        }
+    }
+    None
+}
+
 #[test]
 fn every_godfile_change_has_one_acyclic_roadmap_home() {
     let root = root();
     let godfile = std::fs::read_to_string(root.join("docs/research/archive/godfile-2026-09-03.md"))
         .expect("godfile record");
     let roadmap = std::fs::read_to_string(root.join("ROADMAP.md")).expect("roadmap");
+    let index =
+        std::fs::read_to_string(root.join("docs/research/README.md")).expect("research index");
+    let declarations = declaration_records(&index);
+    assert!(
+        !declarations.is_empty(),
+        "the research index labels no declaration"
+    );
+    assert_eq!(status_legend_defect(&roadmap), None);
+
     let source_ids = ids_with_prefix(&godfile, "#### ");
     let source_ids: Vec<_> = source_ids
         .into_iter()
         .filter(|id| id.starts_with("G-"))
         .collect();
 
-    let mut dependencies = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut rows = BTreeMap::<String, (String, BTreeSet<String>)>::new();
     let mut milestone_items = BTreeMap::<String, Vec<String>>::new();
     let mut milestone = None;
     for line in roadmap.lines() {
@@ -227,17 +317,15 @@ fn every_godfile_change_has_one_acyclic_roadmap_home() {
         if !line.starts_with("| G-") {
             continue;
         }
+        assert_eq!(row_defect(line, &declarations), None);
         let fields: Vec<_> = line
             .split(" | ")
             .map(|field| field.trim_matches('|').trim())
             .collect();
-        assert_eq!(fields.len(), 5, "roadmap row has the wrong shape: {line}");
-        assert!(fields.iter().all(|field| !field.is_empty()), "{line}");
-        assert!(fields.iter().all(|field| !field.contains("TBD")), "{line}");
         let id = fields[0].to_owned();
-        let deps = if fields[2] == "none" {
+        let deps = if fields[3] == "none" {
             BTreeSet::new()
-        } else if fields[2] == "every M1 and M2 item" {
+        } else if fields[3] == "every M1 and M2 item" {
             ["M1", "M2"]
                 .into_iter()
                 .flat_map(|milestone| {
@@ -249,13 +337,14 @@ fn every_godfile_change_has_one_acyclic_roadmap_home() {
                 })
                 .collect()
         } else {
-            fields[2]
+            fields[3]
                 .split(',')
                 .map(|dep| dep.trim().to_owned())
                 .collect()
         };
         assert!(
-            dependencies.insert(id.clone(), deps).is_none(),
+            rows.insert(id.clone(), (fields[1].to_owned(), deps))
+                .is_none(),
             "duplicate {id}"
         );
         if let Some(milestone) = &milestone {
@@ -273,23 +362,22 @@ fn every_godfile_change_has_one_acyclic_roadmap_home() {
         source_set.len(),
         "duplicate godfile ledger id"
     );
-    let roadmap_ids = dependencies.keys().cloned().collect();
+    let roadmap_ids = rows.keys().cloned().collect();
     assert!(
         source_set.is_subset(&roadmap_ids),
         "Godfile items missing from roadmap: {:?}",
         source_set.difference(&roadmap_ids).collect::<Vec<_>>()
     );
-    for (id, deps) in &dependencies {
+    for (id, (_, deps)) in &rows {
         assert!(!deps.contains(id), "{id} depends on itself");
         for dep in deps {
-            assert!(
-                dependencies.contains_key(dep),
-                "{id} has unknown dependency {dep}"
-            );
+            assert!(rows.contains_key(dep), "{id} has unknown dependency {dep}");
         }
     }
+    assert_eq!(held_order_defect(&rows), None);
 
-    let mut remaining = dependencies;
+    let mut remaining: BTreeMap<_, _> =
+        rows.into_iter().map(|(id, (_, deps))| (id, deps)).collect();
     while !remaining.is_empty() {
         let ready: Vec<_> = remaining
             .iter()
@@ -301,6 +389,58 @@ fn every_godfile_change_has_one_acyclic_roadmap_home() {
             remaining.remove(&id);
         }
     }
+}
+
+#[test]
+fn the_row_checker_catches_a_malformed_status_or_an_unbacked_held_row() {
+    let declarations: BTreeSet<String> = ["docs/research/decl-2026-09-06.md".to_owned()]
+        .into_iter()
+        .collect();
+    let row = |status: &str, acceptance: &str| {
+        format!("| G-900 | {status} | A decision | none | none yet | {acceptance} |")
+    };
+    let backed = "met ([declaration](docs/research/decl-2026-09-06.md))";
+
+    assert_eq!(row_defect(&row("held", backed), &declarations), None);
+    assert_eq!(
+        row_defect(&row("open", "a condensed test"), &declarations),
+        None
+    );
+    assert!(row_defect(&row("blocked", backed), &declarations).is_some());
+    assert!(row_defect(&row("held", "a condensed test"), &declarations).is_some());
+    assert!(row_defect(&row("open", "TBD"), &declarations).is_some());
+    assert!(row_defect(&row("held", ""), &declarations).is_some());
+    assert!(
+        row_defect(
+            "| G-900 | held | A decision | none | none yet |",
+            &declarations
+        )
+        .is_some()
+    );
+}
+
+#[test]
+fn the_status_checker_catches_a_held_row_on_an_open_dependency() {
+    let rows = |status: &str| {
+        BTreeMap::from([
+            ("G-900".to_owned(), (status.to_owned(), BTreeSet::new())),
+            (
+                "G-901".to_owned(),
+                ("held".to_owned(), BTreeSet::from(["G-900".to_owned()])),
+            ),
+        ])
+    };
+    assert_eq!(held_order_defect(&rows("held")), None);
+    assert!(held_order_defect(&rows("open")).is_some());
+}
+
+#[test]
+fn the_legend_checker_catches_an_undefined_status() {
+    let map = |defined: &str| {
+        format!("## Program map\n\nA row is {defined} or `open`.\n\n## v0.3: Foundation\n")
+    };
+    assert_eq!(status_legend_defect(&map("`held`")), None);
+    assert!(status_legend_defect(&map("held")).is_some());
 }
 
 #[test]

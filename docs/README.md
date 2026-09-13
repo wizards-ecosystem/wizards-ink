@@ -61,7 +61,8 @@ to it, or teaches around it without restating it.
 | What holds in this tree and its limitations | [STATUS.md](../STATUS.md) | The README and the site stage its status block; no other page restates a status |
 | Each foundation's governing record, spec chapter, backend status, fixtures, and evidence class | [research/foundation-law-matrix.md](research/foundation-law-matrix.md) | STATUS summarizes by area; the matrix is per record and `law.rs` keeps it complete |
 | What is planned, in what order, with what acceptance | [ROADMAP.md](../ROADMAP.md) | A research record may propose; only a roadmap row schedules, and only the owner adds or moves one |
-| What a milestone declaration bound | The dated declaration record indexed in [research/](research/README.md) | ROADMAP carries the held marker and links the declaration |
+| Which lane may write which paths, the rows it is working, and the shared surfaces it holds | [lanes.md](lanes.md) | ROADMAP owns the rows and their acceptance; a task contract owns the exact paths of one task; no other page restates an assignment |
+| What a milestone declaration bound | The dated declaration record indexed in [research/](research/README.md) | The roadmap row's `Status` column carries the held marker and its Acceptance links the declaration |
 | Measured performance and scale | [benchmarks/memory/RESULTS.md](../benchmarks/memory/RESULTS.md) and [benchmarks/scale/RESULTS.md](../benchmarks/scale/RESULTS.md) | STATUS keeps one summary; every other surface links rather than quoting rows |
 | What may be said publicly and with which caveat | [launch/claims.md](launch/claims.md) | Every public surface is checked against its forbidden list |
 | Release gates and their checklists | [launch/readiness.md](launch/readiness.md) | ROADMAP names the gate each milestone closes |
@@ -78,7 +79,8 @@ to it, or teaches around it without restating it.
 - **Law**: accepted records and the specification. Changed only by supersession.
 - **Design**: decided architecture. Corrected to match law when the two disagree.
 - **Current state**: STATUS.md and the foundation matrix. Changed whenever the tree changes.
-- **Plan**: ROADMAP.md and the readiness gates. Changed by an owner decision, never by drift.
+- **Plan**: ROADMAP.md, docs/lanes.md, and the readiness gates. Changed by an owner
+  decision, never by drift.
 - **Evidence**: everything under research/, dated. Never rewritten; corrected by a dated note
   or by a later record that the index points to. A record whose work has closed moves to
   research/archive/ with a banner, and its links follow it.
@@ -96,7 +98,8 @@ to it, or teaches around it without restating it.
    change.
 3. If the fact is current state, change STATUS.md and the matrix row, then the acceptance
    or evidence the roadmap row names, and the readiness box and claims row when a gate or a
-   public claim moves.
+   public claim moves. If the change makes a roadmap row held, set its `Status` cell in the
+   same change and run `python scripts/lanes.py`, which reports the rows that became ready.
 4. Regenerate the views and run the gates: `cargo test` for the documentation tests
    (`law.rs`, `thesis.rs`, `program.rs`, `records.rs`, `claims.rs`, `links.rs`,
    `core_law.rs`), `pnpm --dir site check` to stage and verify the site, and

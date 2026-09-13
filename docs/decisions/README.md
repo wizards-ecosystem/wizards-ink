@@ -153,6 +153,8 @@ decision instead.
 | [0140](0140-teardown-retires-through-bounded-synthetic-turns.md) | Final VM teardown retires the deferred queue through bounded synthetic turns instead of one unbudgeted drain |
 | [0141](0141-the-license-stays-permissive-and-the-name-carries-the-credit.md) | Every crate stays `MIT OR Apache-2.0`; the trademark, not the license, is the attribution mechanism; contributors sign off under the DCO with no CLA |
 | [0142](0142-sign-off-certifies-what-the-owner-did-not-write.md) | DCO sign-off binds every contribution the owner did not write; the owner's own commits, machine-assisted work included, do not carry the trailer |
+| [0143](0143-the-compiler-owns-its-incremental-state.md) | The stage-0 compiler owns a compact incremental query spine behind the existing database facade; Salsa is removed, and only ADR-0018's Salsa clause is superseded |
+| [0144](0144-concurrent-work-is-partitioned-by-lane.md) | A roadmap row carries a `held` or `open` status, so what is ready to start is computed; a lane owns disjoint repository paths and the ready rows it works, and every ready row is assigned or parked |
 
 ## Researched and not taken
 

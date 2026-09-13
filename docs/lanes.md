@@ -1,0 +1,115 @@
+# Contributor lanes
+
+A lane is a set of repository paths one contributor may write, and the ready roadmap rows
+they are working. Lanes exist so several contributors can work at once without two of them
+editing the same file. This page assigns paths; it schedules nothing.
+
+[ROADMAP.md](../ROADMAP.md) owns what is planned, in what order, and with what acceptance,
+and its `Status` column says which rows hold. A row is **ready** when it is `open` and every
+row it depends on is `held`. Only a ready row is assigned to a lane, so no lane builds on a
+foundation that is still moving. This page names row ids and never restates a row.
+
+The owner writes this page, as with ROADMAP.md and STATUS.md. It is the written form of the
+scoped, revocable delegation [GOVERNANCE.md](../GOVERNANCE.md) already describes.
+
+Run `python scripts/lanes.py` for the report: which rows are ready, which lane owns each,
+and what is blocked behind what. Run `python scripts/lanes.py --check` for the gate, which
+CI also runs. Run `python scripts/lanes.py --lane <name>` for the tracked files already
+inside a lane, and `python scripts/lanes.py --covers <lane> <path>` to ask about one path,
+including a file the task will create.
+
+## What this page is not
+
+It is not a lock. A lane's paths bound what a task contract **may** name; the contract, with
+its exact paths and recorded digest, is what a review enforces
+([CONTRIBUTING.md](../CONTRIBUTING.md#task-boundaries)). A path in no lane is not forbidden,
+only ungranted: the owner may name it in one contract, which is how a task creates a file no
+prefix covers.
+
+It is not an issue tracker. It has no items of its own, no lifecycle, and no discussion, and
+[ADR-0126](decisions/0126-stability-is-earned-in-stages.md) keeps the milestone tables the
+work record until publication.
+
+## Lanes
+
+`Owns` lists repository-relative path prefixes, space separated. A prefix ending in `/` is a
+directory and matches on segment boundaries; anything else is one file. A lane may **read**
+anything; the prefixes bound what it may write.
+
+| Lane | Owns | Rows | Holds | Exit |
+| --- | --- | --- | --- | --- |
+| oracles | crates/wizc/src/vm/verify.rs crates/wizc/src/vm/verify/ crates/wizc/tests/core_oracle.rs crates/wizc/tests/scalar_oracle.rs crates/wizc/tests/differential.rs crates/wizc/tests/properties.rs crates/wizc/tests/call_depth_oracle.rs crates/wizc/tests/core_reference/ crates/wizc/tests/shrink/ scripts/scalar_oracle_vectors.py docs/research/semantic-oracles-2026-09-05.md | G-023 | pass-contracts core-index | G-023 is held |
+| spine | crates/wizc/src/db.rs crates/wizc/src/db/ crates/wizc/src/api.rs crates/wizc/src/api/ crates/wizc/src/compiler_control.rs crates/wizc/src/compiler_control/ crates/wzi/src/ crates/wizc/tests/incremental.rs crates/wizc/tests/retention.rs crates/wizc/tests/resilience.rs crates/wizc/tests/queries.rs scripts/compiler_memory_gate.py scripts/test_compiler_memory_gate.py benchmarks/scale/ docs/research/compiler-budgets-2026-09-06.md docs/research/compiler-owned-query-spine-2026-09-12.md docs/research/module-structure-plan-2026-09-12.md | G-024, G-028 | lowering lowering-driver | G-024 and G-028 are both held |
+| fuzzing | fuzz/ scripts/fuzz_matrix.py scripts/test_fuzz_matrix.py docs/research/fuzzing-matrix-2026-09-10.md | G-025 | none | G-025 is held |
+| runtime-tcb | crates/wizc/src/interp/ crates/wizc/src/native.rs crates/wizc/src/native/ crates/wizc/src/project/loading/access/directory/ crates/wizrt/ crates/wizc/tests/memory.rs crates/wizc/tests/in_place.rs crates/wizc/tests/type_drop.rs benchmarks/memory/ | G-026 | allocator allocator-parts ci-workflow | G-026 is held |
+| audit | evals/ docs/research/audit-suite-integration-2026-09-05.md | G-110 | none | G-110 is held |
+
+A sixth lane is drawn and not activated: **launch** would own `docs/launch/` without its two
+reserved files, `site/src/content/docs/`, `site/src/pages/`, and `README.md`, and work
+G-123, G-130 and G-131. Activating it means moving those three ids out of the parked table
+into a lane row. Five technical lanes suit three to five contributors; the sixth exists so
+the owner can trade one for the documentation work without redesigning anything.
+
+## Shared surfaces
+
+A surface is a path two lanes would otherwise both write. One lane holds it at a time.
+`For` names the row the hold serves, and that row belongs to the holding lane.
+
+A **carve-out** lies inside some lane's prefixes and is subtracted from it; `Held by` cycles
+between a lane and `free`. A **loan** lies outside every lane and is granted to one; a
+released loan is deleted, because a loan nobody holds changes no grant.
+
+| Surface | Path | Why shared | Held by | For |
+| --- | --- | --- | --- | --- |
+| pass-contracts | docs/design/compiler-architecture.md | G-023 writes the pass-contract table and G-028 the checker decomposition, in one normative page | oracles | G-023 |
+| core-index | docs/formal/core-index.md | G-023 adds the depth-budget fixtures the index names, beside the theory track that also edits it | oracles | G-023 |
+| lowering | crates/wizc/src/lower/ | G-024 meters the lowering phases and G-023 adds per-pass invariant hooks to the same passes | spine | G-024 |
+| lowering-driver | crates/wizc/src/lower.rs | The lowering driver, for the same two rows as the passes it drives | spine | G-024 |
+| allocator | crates/wizc/src/compiler_control/allocation.rs | Every budgeted path in the compiler charges through it, and G-026 owns its invariants and fault injection | runtime-tcb | G-026 |
+| allocator-parts | crates/wizc/src/compiler_control/allocation/ | The allocator internals, for the same row | runtime-tcb | G-026 |
+| ci-workflow | .github/workflows/ci.yml | G-026 adds the Miri and sanitizer jobs; G-025 reads the fuzz matrix jobs and asks for the hold when it needs to change them | runtime-tcb | G-026 |
+
+### Requesting and releasing one
+
+A lane that needs a path outside its own grant stops and asks. It does not widen its own
+contract; CONTRIBUTING.md already forbids that. The owner then adds a loan row or sets
+`Held by` on a carve-out, adds the surface to the lane's `Holds`, and writes the task
+contract. On acceptance the owner sets `Held by` back to `free` or deletes the loan.
+
+A surface that stays held across several tasks is evidence that a boundary is missing. The
+answer is a behavior-preserving split so each lane owns a file, not a looser rule.
+
+## Parked ready rows
+
+A ready row is either assigned to a lane or parked here with the reason. Nothing ready is
+left unaccounted for.
+
+| Rows | Why parked |
+| --- | --- |
+| G-053, G-054, G-058 | Tooling and diagnostics rows that report through the query surfaces the spine lane is rebuilding; they land after it |
+| G-081, G-082, G-098 | Host, OS-seam and benchmark rows whose first evidence run is an owner-operated qualification rather than a contributor task |
+| G-120 | Extending Core before a construct ships is a standing duty of the row that ships it, not a lane of its own |
+| G-135 | The lane mechanism itself is owner work outside every lane; it holds when the owner declares it |
+| G-123, G-130, G-131 | Launch copy waits on the content it describes; the launch lane above activates when it does |
+
+The theory track takes no lane. It gates nothing, its proofs are about artifacts rather than
+files to edit, and `docs/formal/core-index.md` is already held as a surface.
+
+## Reserved paths
+
+No lane is ever granted these. Each is a record the owner alone changes, so a grant would
+contradict the authority that makes it meaningful.
+
+| Path | Why reserved |
+| --- | --- |
+| ROADMAP.md | Only the owner adds or moves a row |
+| STATUS.md | The single current-state source |
+| GOVERNANCE.md | Who decides, delegates, and releases |
+| CONTRIBUTING.md | The contribution and task-boundary procedure a lane works under |
+| AGENTS.md | The working standards a lane works under |
+| CLAUDE.md | The tool-specific import of those standards |
+| docs/README.md | The fact-ownership map |
+| docs/lanes.md | This page: the record of delegation |
+| docs/decisions/ | A record is accepted by the owner |
+| docs/launch/claims.md | What may be said publicly |
+| docs/launch/readiness.md | The release gates |

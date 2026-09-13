@@ -52,6 +52,11 @@ has demonstrated judgment in that area and explicitly accepted responsibility. D
 is scoped and revocable; it does not silently transfer language-design or release authority.
 The delegate records decisions at the same evidence level required of the owner.
 
+A delegation of paths is written down as a lane in [docs/lanes.md](docs/lanes.md): the
+repository paths one contributor may write, and the ready roadmap rows they are working.
+The owner writes that page, as with the roadmap, and a task contract still grants the
+exact paths for one task ([CONTRIBUTING.md](CONTRIBUTING.md#task-boundaries)).
+
 ## Releases and publication
 
 Only the owner, or a named release delegate, declares a milestone held, creates a language

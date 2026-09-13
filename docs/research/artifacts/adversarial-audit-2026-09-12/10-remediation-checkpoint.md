@@ -90,6 +90,13 @@ UTF-16, rename-file, and unchanged-state tests cover those boundaries.
 | Salsa lifecycle | Salsa still owns inputs, memos, revisions, and final database destruction outside a complete compiler-controlled retirement interface. The proposal is not an implementation, and G-024 remains open. |
 | Wizard's OS qualification | The repaired handoff runner has not run against a reachable pinned remote revision. Its exact revision, trees, toolchain acquisition, dependency fetch, two independent builds, artifact and executable hashes, version rejections and report digest remain `PENDING_*` template fields and are not evidence for WZ-001 through WZ-004, G-082, the Wizard's OS compiler gate or Foundation Gate 1. |
 
+Note added 2026-09-13, correcting nothing above: the owner accepted
+[ADR-0143](../../../decisions/0143-the-compiler-owns-its-incremental-state.md), which
+supersedes ADR-0018's Salsa clause and decides that the compiler owns its incremental
+state. F4.1 is closed: the record is filed at a tracked path rather than under `target/`,
+and ADR-0018's clause is no longer merely standing. The Salsa lifecycle row remains open
+as written, because a decision is not an implementation and G-024 is still open.
+
 ## Checkpoint validation
 
 The final source-bound commands below ran after the source freeze. The workflow and

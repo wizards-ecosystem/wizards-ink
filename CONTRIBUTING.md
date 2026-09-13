@@ -72,6 +72,15 @@ candidate's working tree, and records its SHA-256 with the original request:
 repository-relative file paths: no directory grants, wildcards, or prefixes. An unlisted
 path is out of scope. A move requires both its old and new paths; mode changes count.
 
+Every path in `allowedPaths` is one the task's lane may name
+([docs/lanes.md](docs/lanes.md)): inside the lane's prefixes, or a path in no lane that the
+owner grants in the contract. A path another lane owns, or holds as a shared surface, or a
+reserved path, is never granted. `python scripts/lanes.py --covers <lane> <path>` answers
+for one path, including a file the task will create, and `--lane <name>` lists the tracked
+files already inside the lane. The registry bounds what a contract may name; the contract
+grants what one task may change. A lane that needs a path it may not name stops and asks
+the owner for a hold or a reassignment; it does not widen its own contract.
+
 Run a previously accepted copy of
 [`scripts/check_change_contract.py`](scripts/check_change_contract.py) from outside the
 candidate checkout:

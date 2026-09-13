@@ -133,6 +133,7 @@ const excludedExact = new Map([
     "pull-request prompt for reviewers, not reader documentation",
   ],
   ["CLAUDE.md", "tool-specific contributor instructions"],
+  ["docs/lanes.md", "contributor work assignment, not reader documentation"],
   [
     "ecosystem_todo.md",
     "git-excluded local working note shared across ecosystem checkouts",
