@@ -84,10 +84,10 @@ error. Extending a compiler-phase harness with file loading would combine two fa
 boundaries. The seven-target contract therefore retains the exact reader and CLI fixtures
 instead of adding another target.
 
-The corpus is manually selected and derived, not the output of `cargo afl cmin`. Corpus
-minimization and source-bound qualification remain open until `cmin` runs once for every
-target against a stable Linux revision and the reports are retained. `cargo afl tmin`
-applies only to a retained crash, hang, or invariant failure.
+The corpus is manually selected and derived, not the output of `cargo afl cmin`. AFL++
+`afl-cmin` keeps a coverage-preserving subset of its input, so its output is evidence to
+review against the selected shapes, never an automatic replacement for a semantically
+chosen seed. `cargo afl tmin` applies only to a retained crash, hang, or invariant failure.
 
 ## Reproduction and retention
 
@@ -101,7 +101,14 @@ source identity includes `.gitignore`, which excludes the independent workspace'
 
 For every target the runner stages content-addressed copies of both `corpus/` and
 `regressions/`, plus a separate corpus-only input for `cmin`. It replays each combined
-input twice through the instrumented binary and compares exit status and output digest
+input twice through the instrumented binary and compares exit status and output digest.
+It then runs `cargo afl cmin` on the corpus-only copy, with the fuzz run's memory limit
+and 30-second execution timeout, under the same controlled environment and process-group
+ownership and a separate `--cmin-timeout-seconds` deadline (600 by default). Minimization
+passes only when the command exits cleanly, its staged input keeps the same file digests,
+and its output under `targets/<target>/minimized-corpus/` is a nonempty set of distinct
+regular files whose digests all come from that input. The replay comes first because
+`afl-cmin` drops a crashing input without failing. A failed minimization fails the target
 before fuzzing. AFL runs with a fixed seed, sequential queue,
 no memory limit, a 30-second per-execution timeout and a separate wall-clock deadline.
 The runner admits only a small host-path environment plus its exact compiler and AFL
@@ -114,26 +121,42 @@ to the requested duration. It also requires both AFL finding directories, zero n
 Linux `/proc/sys/kernel/core_pattern` and refuses a userspace crash-handler pipe instead
 of suppressing AFL's crash-detection setup check. Timeout and abnormal-exit handling own
 the complete process group and record graceful cleanup separately from forced
-termination. A bounded post-cleanup drain fails an execution whose output pipe remains
-open, including a descendant that started a separate session. Crashes and hangs make the
+termination. After a command's leader exits on its own, every command the runner owns
+waits a fixed 0.25-second grace for the rest of its process group to exit. Each command
+record's `process_group_drain` states the grace, whether members remained at leader exit,
+whether they drained within the grace, and how long draining took, measured from when
+the runner observed the leader's exit. A voluntary drain within the grace passes and stays
+recorded. A member that remains after the grace is terminated, marks the command as
+requiring process-group cleanup, and fails it; forced termination is recorded separately.
+The grace exists because AFL++'s Python `afl-cmin` on Python 3.14 leaves its
+`multiprocessing` forkserver helper in the group for 15 to 19 ms after exit in 12 local
+runs, which failed the first 2026-09-13 qualification attempt. A bounded post-cleanup
+drain fails an execution whose output pipe remains open, including a descendant that
+started a separate session. Crashes and hangs make the
 report fail and remain under the controlled output directory. Any spawned AFL process is
 inspected before its command failure is finalized, preserving finding and `tmin` evidence
 while keeping the command failure as the primary result.
 
 The report stores executed replays as records containing arguments, working directory,
-standard-input path, and the complete controlled environment. It stores one `cmin`
-suggestion against the corpus-only staging directory for every target and a `tmin`
-suggestion only for each retained finding, all with an explicit `not-run` status and the
-fuzz run's memory and execution-time limits. Hang suggestions select AFL's hang mode. A
-minimized failure enters `fuzz/regressions/<target>/` only after review and a deterministic
-rerun; the runner never mutates tracked corpus.
+standard-input path, and the complete controlled environment. Each target's
+`corpus_minimization` record holds the executed `cmin` arguments, working directory,
+environment, exit status, log digest and timeout and cleanup evidence. It also holds the
+input and output file counts, each file's SHA-256, and a digest over each listing. A
+`tmin` suggestion appears only for each retained finding, with an explicit `not-run`
+status and the fuzz run's memory and execution-time limits. Hang suggestions select AFL's
+hang mode. Minimized corpus output stays under `target/` for review, and a minimized
+failure enters `fuzz/regressions/<target>/` only after review and a deterministic rerun;
+the runner never mutates tracked corpus.
 [`fuzz/README.md`](../../fuzz/README.md) is the contributor runbook.
 
-Linux boundary tests use a fake AFL driver to cover successful build/replay/fuzz,
-wrong-version refusal, missing and short `run_time` evidence, finding-counter disagreement,
+Linux boundary tests use a fake AFL driver to cover successful build/replay/minimize/fuzz,
+a nonzero `cmin` exit, a `cmin` timeout with process-group cleanup, `cmin` output that is
+not a subset of its input, a `cmin` run that changes its staged input, wrong-version
+refusal, missing and short `run_time` evidence, finding-counter disagreement,
 a nonzero AFL exit with retained findings or missing output, an abnormal child exit,
-timeout cleanup of a descendant, an escaped descendant holding the output pipe, source
-stability and preservation of tracked seeds.
+timeout cleanup of a descendant, a descendant that exits within the drain grace, one that
+outlives it, one that ignores termination after it, an escaped descendant holding the
+output pipe, source stability and preservation of tracked seeds.
 
 ## Final local qualification
 
@@ -148,9 +171,64 @@ The one-second duration qualifies orchestration, deterministic replay, target ex
 finding collection and evidence publication only when every target records numeric AFL
 `run_time` of at least one second. It is not a soak-duration result.
 
-This qualification has not yet run against a stable source revision. No report digest,
-source manifest, toolchain identity, or per-target result is recorded until that run
-finishes without changing its source tree.
+### Retained 2026-09-13 qualification and campaign
+
+The qualification above and a campaign at the runner's default 300 seconds per target
+both passed at commit `b12c8fe28f12a1ac2a67c63784b2872cfd1332ef` with a clean working
+tree. The host was WSL2 Ubuntu on x86_64 (kernel 6.18.33.2-microsoft-standard-WSL2,
+`core_pattern` `core`), with rustc 1.97.1, cargo-afl 0.18.2 and AFL++ 4.40c. Python was
+3.13.7, the version CI pins, as a uv-managed build first on `PATH`. Each report records
+it as both the runner's `sys.executable` and the `python3` on the controlled `PATH` that
+`afl-cmin` runs under. The campaign wrote to `target/fuzz-matrix-campaign/`. Both reports
+record source SHA-256 `52e93ff5c22aaa5b7ffd121e4b2ab8cfde5894703c3a4d6120291d63dd925f1d`
+before and after the run and runner SHA-256
+`1eeec5b18839db6180fdfb0e245125bd47430866c4273625b5546ae050e15790`.
+
+| Target | Qualification `run_time` / execs | Campaign `run_time` / execs | Saved crashes / hangs | `cmin` kept |
+| --- | ---: | ---: | ---: | ---: |
+| `lexer` | 1 / 985 | 300 / 289,972 | 0 / 0 | 6 of 6 |
+| `parser` | 1 / 208 | 300 / 36,159 | 0 / 0 | 6 of 6 |
+| `formatter_idempotence` | 1 / 630 | 300 / 179,568 | 0 / 0 | 6 of 6 |
+| `checker_rollback` | 1 / 92 | 300 / 8,055 | 0 / 0 | 6 of 6 |
+| `bytecode_validator` | 1 / 4,767 | 300 / 1,034,989 | 0 / 0 | 4 of 4 |
+| `backend_differential` | 1 / 103 | 300 / 8,468 | 0 / 0 | 7 of 7 |
+| `compiler_budgets` | 1 / 1,004 | 300 / 11,576 | 0 / 0 | 6 of 6 |
+
+[`qualification.json`](artifacts/fuzz-qualification-2026-09-13/qualification.json)
+(SHA-256 `84ad63fc8e79b18e0bd54744b34682b84a5d921d1038717dc58276653db373df`) and
+[`campaign.json`](artifacts/fuzz-qualification-2026-09-13/campaign.json) (SHA-256
+`d164d7f28a64bff65e3233ae1e1283395ef7962298c6b559114bb0ae38394beb`) are byte-identical
+copies of the two `execution.json` reports.
+[`manifest.json`](artifacts/fuzz-qualification-2026-09-13/manifest.json) binds them to
+the commit, source digest, toolchain, Python and host identities.
+
+The evidence is `tested`, on one local host. At the pinned commit every target built with
+AFL instrumentation and replayed every tracked seed twice with identical results. Every
+target also completed an executed `cargo afl cmin` and fuzzed for at least the requested
+duration with zero saved crashes and hangs and no retained finding. Neither run changed
+the source identity, and no command needed process-group cleanup. `cmin` kept every
+tracked seed for every target: each output listing digest equals its input listing
+digest. By AFL's coverage measure no tracked seed is redundant, so the corpus needs no
+reduction. No crash, hang, or invariant failure occurred, so neither run needed a `tmin`
+reduction or a regression promotion. Five minutes per target on one host is a short local
+campaign, not a nightly soak, and finding nothing in it does not show that nothing exists.
+
+The reports describe the pinned commit. The later documentation commit that copied them
+into the repository also changed `fuzz/README.md` and this record after the runs. The
+runner hashes `fuzz/README.md`, so that commit's source identity differs from the reports'
+in that one file. The manifest binds the run commit and its source digest, not the later
+commit.
+
+The first attempt, at `a82b0d0` under Python 3.14.4, failed `checker_rollback`'s
+minimization with "required process-group cleanup". `cmin` had exited 0 with a valid
+output, but `multiprocessing`'s forkserver helper was still in its process group when the
+runner looked. That report is kept only under the ignored `target/` directory; `b12c8fe`
+added the drain grace described above. A one-second qualification at `b12c8fe` under
+Python 3.14.4 also passed, with report SHA-256
+`55dae85e1b50af9732a07432a63705b0243f0fc0aa47cc5103beac4af63179b0`. It is not retained
+in the repository. None of its 103 commands still had group members when the runner
+observed the leader's exit. That run therefore did not exercise the grace; the runner's
+unit tests cover it.
 
 ## CI and evidence boundary
 
@@ -159,12 +237,11 @@ uploads its report even after failure. Formatting, denied-warning Clippy, depend
 advisories and the closed license set also cover the independent workspace. The
 `compiler_budgets` target supplies G-024's fuzz component; G-026 owns sanitizer evidence.
 
-The source-bound local seven-target qualification will validate the complete orchestration
-before relying on the scheduled duration. Its exact report will be retained under the
-ignored `target/fuzz-matrix-final/` working directory. A local one-second run does not
-stand in for a hosted nightly soak. G-025 remains open until every target has a retained
-`cargo afl cmin` corpus-reduction run; every distinct crash, hang, or invariant failure is
-reproduced deterministically, reduced with `cargo afl tmin`, and promoted to
-`fuzz/regressions/<target>/`, or the qualification records that none occurred; the
-complete source-bound local qualification passes; and the CI-equivalent jobs run at a
-pinned revision before the owner declares the row held.
+The retained 2026-09-13 reports meet G-025's local conditions at one pinned revision.
+Every target has a retained `cargo afl cmin` run, the qualification records that no crash,
+hang, or invariant failure occurred, and the complete source-bound local qualification
+passes. Neither local run stands in for a hosted nightly soak. G-025 is not held. It
+remains open until the CI-equivalent per-target jobs pass at a pinned revision and the
+owner declares the row held. The scheduled workflow has not run this runner. Any crash,
+hang, or invariant failure a later run retains must be reproduced deterministically,
+reduced with `cargo afl tmin`, and promoted to `fuzz/regressions/<target>/` first.
