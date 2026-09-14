@@ -20,8 +20,8 @@ use std::sync::{Arc, mpsc};
 use serde::Serialize;
 use serde_json::Value;
 use wizc::api::{
-    At, FileDiagnostic, Fit, Hover, Location, RetireWithRequest, SourcePositions, Symbol,
-    SymbolKind, WorkspaceChange,
+    FileDiagnostic, Fit, Location, RetireWithRequest, SourcePositions, Symbol, SymbolKind,
+    WorkspaceChange,
 };
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use wizc::diagnostics::Severity;
@@ -31,14 +31,23 @@ use crate::queries::{QueryError, Service, WorkspaceView, prepare_query_error, re
 
 #[path = "lsp/metering.rs"]
 mod metering;
+#[path = "lsp/protocol.rs"]
+mod protocol;
 #[path = "lsp/transport.rs"]
 mod transport;
 
 use metering::{
     admit_temporary_lsp_collection, admit_temporary_lsp_scalar,
     charge_lsp_collection_retirement_walk, charge_owned_text_retirement_walk,
-    json_field_with_request, json_path_with_request, request_capacity, request_size,
-    request_work_product, request_work_sum, retire_source_positions,
+    json_field_with_request, request_capacity, request_size, request_work_product,
+    request_work_sum, retire_source_positions,
+};
+use protocol::{
+    ClientCapabilities, CodeAction, CodeActionDiagnostic, CodeActionEdit, CompletionItem,
+    CompletionReply, DefinitionReply, DiagnosticPublication, DocumentEdit, EmptyDiagnostics,
+    HoverReply, HoverText, LspDiagnostic, MarkupContent, OneFileChanges, Range, RenameFile,
+    SortText, TextDocumentEdit, TextEdit, VersionedTextDocument, WorkspaceChangeEntry,
+    WorkspaceChanges, WorkspaceEdit, initialize_result,
 };
 use transport::{
     Cancellations, Frame, MessageParts, Notification, ShowMessage, error, message_parts,
@@ -62,94 +71,6 @@ fn contextualize_request_error(
     }
 }
 
-#[derive(Clone, Copy, Serialize)]
-struct Position {
-    character: u32,
-    line: u32,
-}
-
-impl From<At> for Position {
-    fn from(at: At) -> Self {
-        Self {
-            character: at.column,
-            line: at.line,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Serialize)]
-struct Range {
-    end: Position,
-    start: Position,
-}
-
-impl Range {
-    fn from_points(start: At, end: At) -> Self {
-        Self {
-            end: end.into(),
-            start: start.into(),
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct TextEdit<'a> {
-    #[serde(rename = "newText")]
-    new_text: Cow<'a, str>,
-    range: Range,
-}
-
-#[derive(Serialize)]
-struct HoverReply<'a> {
-    contents: MarkupContent<'a>,
-}
-
-#[derive(Serialize)]
-struct MarkupContent<'a> {
-    kind: &'static str,
-    value: HoverText<'a>,
-}
-
-struct HoverText<'a>(&'a Hover);
-
-impl fmt::Display for HoverText<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0.what)?;
-        if let Some(ty) = self.0.ty.as_deref().filter(|ty| !ty.is_empty()) {
-            write!(formatter, ": {ty}")?;
-        }
-        if let Some((first, rest)) = self.0.effects.split_first() {
-            write!(formatter, "\n\nuses {first}")?;
-            for effect in rest {
-                write!(formatter, ", {effect}")?;
-            }
-        }
-        if !self.0.docs.is_empty() {
-            write!(formatter, "\n\n---\n\n{}", self.0.docs)?;
-        }
-        Ok(())
-    }
-}
-
-impl Serialize for HoverText<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-#[derive(Serialize)]
-struct DefinitionReply {
-    range: Range,
-    uri: String,
-}
-
-#[derive(Serialize)]
-struct CompletionReply<'a> {
-    #[serde(rename = "isIncomplete")]
-    is_incomplete: bool,
-    items: &'a [CompletionItem<'a>],
-}
-
 struct CompletionOwners {
     symbols: Vec<Symbol>,
     ranked: Vec<Fit>,
@@ -163,153 +84,10 @@ impl RetireWithRequest for CompletionOwners {
     }
 }
 
-#[derive(Serialize)]
-struct CompletionItem<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    detail: Option<&'a str>,
-    kind: u32,
-    label: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    preselect: Option<bool>,
-    #[serde(rename = "sortText")]
-    sort_text: SortText<'a>,
-}
-
-struct SortText<'a> {
-    name: &'a str,
-    rank: usize,
-}
-
-impl fmt::Display for SortText<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{:03}{}", self.rank, self.name)
-    }
-}
-
-impl Serialize for SortText<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-#[derive(Serialize)]
-struct CodeActionDiagnostic {
-    code: &'static str,
-    message: String,
-    range: Range,
-}
-
-#[derive(Serialize)]
-struct CodeActionEdit {
-    changes: OneFileChanges,
-}
-
-struct OneFileChanges {
-    edits: Vec<TextEdit<'static>>,
-    uri: String,
-}
-
-impl Serialize for OneFileChanges {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-
-        let mut map = serializer.serialize_map(Some(1))?;
-        map.serialize_entry(&self.uri, &self.edits)?;
-        map.end()
-    }
-}
-
-#[derive(Serialize)]
-struct CodeAction {
-    diagnostics: [CodeActionDiagnostic; 1],
-    edit: CodeActionEdit,
-    kind: &'static str,
-    title: String,
-}
-
-#[derive(Serialize)]
-struct VersionedTextDocument {
-    uri: String,
-    version: Option<i64>,
-}
-
-#[derive(Serialize)]
-struct TextDocumentEdit<'a> {
-    edits: Vec<TextEdit<'a>>,
-    #[serde(rename = "textDocument")]
-    text_document: VersionedTextDocument,
-}
-
-#[derive(Serialize)]
-struct RenameFile {
-    kind: &'static str,
-    #[serde(rename = "newUri")]
-    new_uri: String,
-    #[serde(rename = "oldUri")]
-    old_uri: String,
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum DocumentEdit<'a> {
-    Text(TextDocumentEdit<'a>),
-    Rename(RenameFile),
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum WorkspaceEdit<'a> {
-    DocumentChanges {
-        #[serde(rename = "documentChanges")]
-        document_changes: Vec<DocumentEdit<'a>>,
-    },
-    Changes {
-        changes: WorkspaceChanges<'a>,
-    },
-}
-
-struct WorkspaceChanges<'a> {
-    entries: Vec<WorkspaceChangeEntry<'a>>,
-}
-
-struct WorkspaceChangeEntry<'a> {
-    edits: Vec<TextEdit<'a>>,
-    uri: String,
-}
-
-impl Serialize for WorkspaceChanges<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeMap;
-
-        let mut map = serializer.serialize_map(Some(self.entries.len()))?;
-        for entry in &self.entries {
-            map.serialize_entry(&entry.uri, &entry.edits)?;
-        }
-        map.end()
-    }
-}
-
 enum FormattedDocument {
     Text(String),
     Diagnostics(Vec<wizc::diagnostics::Diagnostic>),
     Missing,
-}
-
-#[derive(Serialize)]
-struct DiagnosticPublication<'a> {
-    diagnostics: Vec<LspDiagnostic<'a>>,
-    uri: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    version: Option<i64>,
-}
-
-#[derive(Serialize)]
-struct LspDiagnostic<'a> {
-    code: &'a str,
-    message: &'a str,
-    range: Range,
-    severity: u8,
-    source: &'static str,
 }
 
 fn charge_diagnostic_publications_retirement_walk(
@@ -323,98 +101,6 @@ fn charge_diagnostic_publications_retirement_walk(
         charge_owned_text_retirement_walk(request, &publication.uri)?;
     }
     Ok(())
-}
-
-#[derive(Serialize)]
-struct InitializeResult {
-    capabilities: ServerCapabilities,
-    #[serde(rename = "serverInfo")]
-    server_info: ServerInfo,
-}
-
-#[derive(Serialize)]
-struct ServerCapabilities {
-    #[serde(rename = "codeActionProvider")]
-    code_action_provider: CodeActionProvider,
-    #[serde(rename = "completionProvider")]
-    completion_provider: CompletionOptions,
-    #[serde(rename = "definitionProvider")]
-    definition_provider: bool,
-    #[serde(rename = "documentFormattingProvider")]
-    document_formatting_provider: bool,
-    #[serde(rename = "hoverProvider")]
-    hover_provider: bool,
-    #[serde(rename = "positionEncoding")]
-    position_encoding: &'static str,
-    #[serde(rename = "renameProvider")]
-    rename_provider: bool,
-    #[serde(rename = "textDocumentSync")]
-    text_document_sync: TextDocumentSync,
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum CodeActionProvider {
-    Disabled(bool),
-    Options(CodeActionOptions),
-}
-
-#[derive(Serialize)]
-struct CodeActionOptions {
-    #[serde(rename = "codeActionKinds")]
-    code_action_kinds: [&'static str; 1],
-}
-
-#[derive(Serialize)]
-struct CompletionOptions {
-    #[serde(rename = "triggerCharacters")]
-    trigger_characters: [&'static str; 1],
-}
-
-#[derive(Serialize)]
-struct TextDocumentSync {
-    change: u8,
-    #[serde(rename = "openClose")]
-    open_close: bool,
-    save: bool,
-}
-
-#[derive(Serialize)]
-struct ServerInfo {
-    name: &'static str,
-    version: &'static str,
-}
-
-fn initialize_result(capabilities: ClientCapabilities) -> InitializeResult {
-    let code_action_provider = if capabilities.code_action_literals {
-        CodeActionProvider::Options(CodeActionOptions {
-            code_action_kinds: ["quickfix"],
-        })
-    } else {
-        CodeActionProvider::Disabled(false)
-    };
-    InitializeResult {
-        capabilities: ServerCapabilities {
-            code_action_provider,
-            completion_provider: CompletionOptions {
-                trigger_characters: ["."],
-            },
-            definition_provider: true,
-            document_formatting_provider: true,
-            hover_provider: true,
-            position_encoding: "utf-16",
-            rename_provider: true,
-            text_document_sync: TextDocumentSync {
-                change: 1,
-                open_close: true,
-                save: true,
-            },
-        },
-        server_info: ServerInfo {
-            name: "wzi",
-            version: env!("CARGO_PKG_VERSION"),
-        },
-    }
 }
 
 #[cfg(test)]
@@ -2573,265 +2259,6 @@ fn completion_kind(kind: SymbolKind, capabilities: ClientCapabilities) -> u32 {
     }
 }
 
-#[derive(Clone, Copy)]
-struct ClientCapabilities {
-    document_changes: bool,
-    rename_files: bool,
-    code_action_literals: bool,
-    completion_preselect: bool,
-    completion_kind_mask: u32,
-}
-
-impl Default for ClientCapabilities {
-    fn default() -> Self {
-        ClientCapabilities {
-            document_changes: false,
-            rename_files: false,
-            code_action_literals: false,
-            completion_preselect: false,
-            completion_kind_mask: (1_u32 << 19) - 2,
-        }
-    }
-}
-
-impl ClientCapabilities {
-    #[cfg(test)]
-    fn from_initialize(params: &Value) -> Result<ClientCapabilities, QueryError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let capabilities = Self::from_initialize_with_request(&request, params);
-        request.try_publish()?;
-        capabilities
-    }
-
-    fn from_initialize_with_request(
-        request: &CompilerRequest,
-        params: &Value,
-    ) -> Result<ClientCapabilities, QueryError> {
-        request.work(1)?;
-        if let Some(capabilities) = json_field_with_request(request, params, "capabilities")?
-            && !capabilities.is_object()
-        {
-            return Err(request_error(
-                request,
-                format_args!("capabilities must be an object"),
-            ));
-        }
-        if let Some(encodings) = json_path_with_request(
-            request,
-            params,
-            &["capabilities", "general", "positionEncodings"],
-        )? {
-            let encodings = encodings.as_array().ok_or_else(|| {
-                request_error(
-                    request,
-                    format_args!("general.positionEncodings must be an array"),
-                )
-            })?;
-            let mut utf16 = false;
-            for encoding in encodings {
-                request.work(1)?;
-                let encoding = encoding.as_str().ok_or_else(|| {
-                    request_error(
-                        request,
-                        format_args!("general.positionEncodings must contain strings"),
-                    )
-                })?;
-                request.lookup(request_size(request, encoding.len())?)?;
-                utf16 |= encoding == "utf-16";
-            }
-            if !utf16 {
-                return Err(request_error(
-                    request,
-                    format_args!("the client must support UTF-16 positions"),
-                ));
-            }
-        }
-        let document_changes = match json_path_with_request(
-            request,
-            params,
-            &[
-                "capabilities",
-                "workspace",
-                "workspaceEdit",
-                "documentChanges",
-            ],
-        )? {
-            Some(value) => value.as_bool().ok_or_else(|| {
-                request_error(
-                    request,
-                    format_args!("workspaceEdit.documentChanges must be boolean"),
-                )
-            })?,
-            None => false,
-        };
-        let rename_files = match json_path_with_request(
-            request,
-            params,
-            &[
-                "capabilities",
-                "workspace",
-                "workspaceEdit",
-                "resourceOperations",
-            ],
-        )? {
-            Some(value) => {
-                let operations = value.as_array().ok_or_else(|| {
-                    request_error(
-                        request,
-                        format_args!("workspaceEdit.resourceOperations must be an array"),
-                    )
-                })?;
-                let mut rename = false;
-                for operation in operations {
-                    request.work(1)?;
-                    let operation = operation.as_str().ok_or_else(|| {
-                        request_error(
-                            request,
-                            format_args!("workspaceEdit.resourceOperations must contain strings"),
-                        )
-                    })?;
-                    request.lookup(request_size(request, operation.len())?)?;
-                    rename |= operation == "rename";
-                }
-                rename
-            }
-            None => false,
-        };
-        let code_action_literals = match json_path_with_request(
-            request,
-            params,
-            &["capabilities", "textDocument", "codeAction"],
-        )? {
-            Some(value) => {
-                let code_action = value.as_object().ok_or_else(|| {
-                    request_error(
-                        request,
-                        format_args!("textDocument.codeAction must be an object"),
-                    )
-                })?;
-                request.lookup(request_size(request, "codeActionLiteralSupport".len())?)?;
-                match code_action.get("codeActionLiteralSupport") {
-                    Some(value) => {
-                        let support = value.as_object().ok_or_else(|| {
-                            request_error(
-                                request,
-                                format_args!("codeActionLiteralSupport must be an object"),
-                            )
-                        })?;
-                        request.work(1)?;
-                        request.lookup(request_size(request, "codeActionKind".len())?)?;
-                        let kind = support
-                            .get("codeActionKind")
-                            .and_then(Value::as_object)
-                            .ok_or_else(|| {
-                                request_error(
-                                    request,
-                                    format_args!(
-                                        "codeActionLiteralSupport.codeActionKind.valueSet must be an array"
-                                    ),
-                                )
-                            })?;
-                        request.lookup(request_size(request, "valueSet".len())?)?;
-                        let kinds = kind.get("valueSet").and_then(Value::as_array)
-                            .ok_or_else(|| {
-                                request_error(
-                                    request,
-                                    format_args!(
-                                        "codeActionLiteralSupport.codeActionKind.valueSet must be an array"
-                                    ),
-                                )
-                            })?;
-                        for kind in kinds {
-                            request.work(1)?;
-                            if !kind.is_string() {
-                                return Err(request_error(
-                                    request,
-                                    format_args!(
-                                        "codeActionLiteralSupport.codeActionKind.valueSet must contain strings"
-                                    ),
-                                ));
-                            }
-                        }
-                        true
-                    }
-                    None => false,
-                }
-            }
-            None => false,
-        };
-        let completion_preselect = match json_path_with_request(
-            request,
-            params,
-            &[
-                "capabilities",
-                "textDocument",
-                "completion",
-                "completionItem",
-                "preselectSupport",
-            ],
-        )? {
-            Some(value) => value.as_bool().ok_or_else(|| {
-                request_error(
-                    request,
-                    format_args!("completionItem.preselectSupport must be boolean"),
-                )
-            })?,
-            None => false,
-        };
-        let completion_kind_mask = match json_path_with_request(
-            request,
-            params,
-            &[
-                "capabilities",
-                "textDocument",
-                "completion",
-                "completionItemKind",
-                "valueSet",
-            ],
-        )? {
-            Some(value) => {
-                let kinds = value.as_array().ok_or_else(|| {
-                    request_error(
-                        request,
-                        format_args!("completionItemKind.valueSet must be an array"),
-                    )
-                })?;
-                let mut mask = 0_u32;
-                for kind in kinds {
-                    request.work(1)?;
-                    let kind = kind
-                        .as_u64()
-                        .filter(|kind| *kind <= i32::MAX as u64)
-                        .ok_or_else(|| {
-                            request_error(
-                                request,
-                                format_args!(
-                                    "completionItemKind.valueSet must contain LSP unsigned integers"
-                                ),
-                            )
-                        })?;
-                    if (1..=25).contains(&kind) {
-                        mask |= 1_u32 << kind;
-                    }
-                }
-                mask
-            }
-            None => ClientCapabilities::default().completion_kind_mask,
-        };
-        Ok(ClientCapabilities {
-            document_changes,
-            rename_files: document_changes && rename_files,
-            code_action_literals,
-            completion_preselect,
-            completion_kind_mask,
-        })
-    }
-
-    fn supports_completion_kind(self, kind: u32) -> bool {
-        self.completion_kind_mask & (1_u32 << kind) != 0
-    }
-}
-
 fn document_with_request(
     request: &CompilerRequest,
     params: &Value,
@@ -3459,12 +2886,6 @@ fn prepare_initialize<T: Serialize + ?Sized>(
     let response = prepare_reply(request, id, result)?;
     request.try_publish()?;
     Ok((response, warning))
-}
-
-#[derive(Serialize)]
-struct EmptyDiagnostics<'a> {
-    diagnostics: &'a [()],
-    uri: &'a str,
 }
 
 #[cfg(test)]

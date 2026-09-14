@@ -12,8 +12,8 @@ use crate::queries::QueryError;
 use crate::serve::tests::{PROGRAM, scratch};
 
 use super::{
-    ClientCapabilities, LspPosition, completion_items, definition_location,
-    diagnostic_publications, selected_position, to_uri, transport::Cancellations,
+    LspPosition, completion_items, definition_location, diagnostic_publications,
+    protocol::ClientCapabilities, selected_position, to_uri, transport::Cancellations,
     transport::request_failed, workspace_edit,
 };
 
@@ -206,7 +206,7 @@ fn typed_completion_reaches_answer_admission_and_zero_bytes_stays_sticky() {
                 super::transport::prepare_reply(
                     &request,
                     Some(&id),
-                    &super::CompletionReply {
+                    &super::protocol::CompletionReply {
                         is_incomplete: false,
                         items: &items,
                     },
@@ -2516,7 +2516,7 @@ fn initialize_projection_has_exact_request_boundaries() {
         let root =
             super::root_path_with_request(request, &params)?.expect("the fixture declares a root");
         let id = json!(7);
-        let result = super::initialize_result(capabilities);
+        let result = super::protocol::initialize_result(capabilities);
         let (response, warning) =
             super::prepare_initialize(request, service, Some(&root), Some(&id), &result)?;
         Ok::<_, QueryError>((
@@ -2951,10 +2951,10 @@ fn projected_query_owners_retire_before_lsp_publication() {
                     super::transport::prepare_reply(
                         request,
                         id,
-                        &super::HoverReply {
-                            contents: super::MarkupContent {
+                        &super::protocol::HoverReply {
+                            contents: super::protocol::MarkupContent {
                                 kind: "markdown",
-                                value: super::HoverText(hover),
+                                value: super::protocol::HoverText(hover),
                             },
                         },
                     )
@@ -3048,7 +3048,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
                     super::transport::prepare_reply(
                         request,
                         id,
-                        &super::CompletionReply {
+                        &super::protocol::CompletionReply {
                             is_incomplete: false,
                             items: &items,
                         },
