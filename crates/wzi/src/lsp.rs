@@ -30,10 +30,18 @@ use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
 use crate::queries::{QueryError, Service, WorkspaceView, prepare_query_error, request_error};
 use crate::wire::{DetailedLine, LineEnding, MAX_MESSAGE_BYTES};
 
+#[path = "lsp/metering.rs"]
+mod metering;
+
+use metering::{
+    admit_temporary_lsp_collection, admit_temporary_lsp_scalar,
+    charge_lsp_collection_retirement_walk, charge_owned_text_retirement_walk,
+    json_field_with_request, json_path_with_request, request_capacity, request_size,
+    request_work_product, request_work_sum, retire_source_positions,
+};
+
 const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
 const MAX_HEADER_BYTES: usize = 64 * 1024;
-const LSP_COLLECTION_RETIREMENT_WALK_WORK: u64 = 1;
-const LSP_SCALAR_RETIREMENT_WALK_WORK: u64 = 1;
 
 fn contextualize_request_error(
     request: &CompilerRequest,
@@ -2543,17 +2551,6 @@ fn diagnostic_publications<'a>(
     Ok(publications)
 }
 
-fn retire_source_positions(
-    request: &CompilerRequest,
-    positions: HashMap<&str, SourcePositions<'_>>,
-) -> Result<(), CompilerError> {
-    charge_lsp_collection_retirement_walk(request, positions.len())?;
-    for positions in positions.into_values() {
-        positions.retire_with_request(request)?;
-    }
-    Ok(())
-}
-
 fn completion_kind(kind: SymbolKind, capabilities: ClientCapabilities) -> u32 {
     let (exact, fallback) = match kind {
         SymbolKind::Function | SymbolKind::Builtin => (3, 3),
@@ -2736,96 +2733,6 @@ impl Default for ClientCapabilities {
             completion_kind_mask: (1_u32 << 19) - 2,
         }
     }
-}
-
-fn request_size(request: &CompilerRequest, value: usize) -> Result<u64, CompilerError> {
-    u64::try_from(value).map_err(|_| request.fail(CompilerError::AllocationFailed))
-}
-
-fn request_capacity(
-    request: &CompilerRequest,
-    current: usize,
-    additional: usize,
-) -> Result<usize, CompilerError> {
-    current
-        .checked_add(additional)
-        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
-}
-
-fn request_work_sum(
-    request: &CompilerRequest,
-    left: u64,
-    right: u64,
-) -> Result<u64, CompilerError> {
-    left.checked_add(right)
-        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
-}
-
-fn request_work_product(
-    request: &CompilerRequest,
-    left: u64,
-    right: u64,
-) -> Result<u64, CompilerError> {
-    left.checked_mul(right)
-        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
-}
-
-fn admit_temporary_lsp_collection(request: &CompilerRequest) -> Result<(), CompilerError> {
-    admit_scalar_collection_owner(request)?;
-    request.work(LSP_COLLECTION_RETIREMENT_WALK_WORK)
-}
-
-fn admit_temporary_lsp_scalar(request: &CompilerRequest) -> Result<(), CompilerError> {
-    admit_scalar_owner(request)?;
-    request.work(LSP_SCALAR_RETIREMENT_WALK_WORK)
-}
-
-fn charge_lsp_collection_retirement_walk(
-    request: &CompilerRequest,
-    element_count: usize,
-) -> Result<(), CompilerError> {
-    request.work(LSP_COLLECTION_RETIREMENT_WALK_WORK)?;
-    for _ in 0..element_count {
-        request.work(LSP_SCALAR_RETIREMENT_WALK_WORK)?;
-    }
-    Ok(())
-}
-
-fn charge_owned_text_retirement_walk(
-    request: &CompilerRequest,
-    text: &str,
-) -> Result<(), CompilerError> {
-    if text.is_empty() {
-        Ok(())
-    } else {
-        request.work(LSP_SCALAR_RETIREMENT_WALK_WORK)
-    }
-}
-
-fn json_field_with_request<'a>(
-    request: &CompilerRequest,
-    value: &'a Value,
-    name: &str,
-) -> Result<Option<&'a Value>, CompilerError> {
-    request.work(1)?;
-    request.lookup(request_size(request, name.len())?)?;
-    Ok(value.as_object().and_then(|object| object.get(name)))
-}
-
-fn json_path_with_request<'a>(
-    request: &CompilerRequest,
-    value: &'a Value,
-    path: &[&str],
-) -> Result<Option<&'a Value>, CompilerError> {
-    let mut value = Some(value);
-    for name in path {
-        let Some(current) = value else {
-            return Ok(None);
-        };
-        value = json_field_with_request(request, current, name)?;
-    }
-    request.poll()?;
-    Ok(value)
 }
 
 impl ClientCapabilities {

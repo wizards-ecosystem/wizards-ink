@@ -2711,7 +2711,7 @@ fn initialize_recovers_from_root_load_errors_at_exact_boundaries() {
 fn request_arithmetic_overflow_is_a_sticky_compiler_failure() {
     let request = CompilerRequest::new(CompilerProfile::default());
     assert_eq!(
-        super::request_capacity(&request, usize::MAX, 1),
+        super::metering::request_capacity(&request, usize::MAX, 1),
         Err(CompilerError::AllocationFailed)
     );
     assert_eq!(request.poll(), Err(CompilerError::AllocationFailed));
@@ -2719,7 +2719,7 @@ fn request_arithmetic_overflow_is_a_sticky_compiler_failure() {
 
     let request = CompilerRequest::new(CompilerProfile::default());
     assert_eq!(
-        super::request_work_sum(&request, u64::MAX, 1),
+        super::metering::request_work_sum(&request, u64::MAX, 1),
         Err(CompilerError::AllocationFailed)
     );
     assert_eq!(request.poll(), Err(CompilerError::AllocationFailed));
@@ -2727,7 +2727,7 @@ fn request_arithmetic_overflow_is_a_sticky_compiler_failure() {
 
     let request = CompilerRequest::new(CompilerProfile::default());
     assert_eq!(
-        super::request_work_product(&request, u64::MAX, 2),
+        super::metering::request_work_product(&request, u64::MAX, 2),
         Err(CompilerError::AllocationFailed)
     );
     assert_eq!(request.poll(), Err(CompilerError::AllocationFailed));
