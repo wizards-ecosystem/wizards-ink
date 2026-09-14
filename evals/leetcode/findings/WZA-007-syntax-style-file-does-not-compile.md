@@ -62,3 +62,44 @@ The LeetCode suite remains independently reviewed evaluation material. This clos
 stale root-guidance issue without rewriting the historical evidence or treating all
 audit programs as accepted examples. G-008 and G-110 retain the broader teaching and
 algorithm coverage gates.
+
+## Source-bound reconciliation at `0f3049a`, 2026-09-13
+
+Verdict: **dissolved.** The stale root file no longer exists. Commit
+`0bdc0120bb1484202d9e76a7c979a6a64cfabc42` deleted `SYNTAX_STYLE.wzi` from the root and
+retained it byte for byte as `docs/research/artifacts/syntax-style-2026-08-31.wzi`. The
+disposition above names ROADMAP rows G-008 (held) and G-110 (open) as owners.
+
+Commands ran from the repository root at clean base `0f3049a8c149f1836d155b65c61dc30cc08022ca`,
+using the release binary built by the [crucible run](../results/crucible-0f3049a.json)
+(`target/release/wzi.exe`, SHA-256
+`d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad`), written `wzi` below.
+
+```sh
+ls SYNTAX_STYLE.wzi
+```
+
+```text
+ls: cannot access 'SYNTAX_STYLE.wzi': No such file or directory
+```
+
+The archived sketch is historical evidence, not guidance, and it still does not check.
+Copied to `$S/syntax_style/main.wzi`:
+
+```sh
+wzi check $S/syntax_style/main.wzi 2>&1 | grep -E "^(error|warning)"
+```
+
+```text
+error[expected]: expected `=>`
+error[expected-expression]: expected an expression
+error[expected]: expected a newline or `,` between match arms
+error[expected-expression]: expected an expression
+error[unknown-method]: no in-scope function `index_of` takes String first
+error[unknown-method]: no in-scope function `to_int` takes String first
+error[noncanonical-name]: `leaf_15` is not a canonical binding name; use `leaf15` (snake_case with at most one leading underscore)
+error[noncanonical-name]: `leaf_7` is not a canonical binding name; use `leaf7` (snake_case with at most one leading underscore)
+```
+
+`wzi check` exited 1. The filter keeps only the headline lines. The brace errors in the
+archived copy are WZA-005's repro B, which remains open.

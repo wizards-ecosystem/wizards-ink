@@ -8,6 +8,49 @@ correctness grade. This report separates the historical run from work being comp
 against the current compiler. The [research method](RESEARCH.md) defines the evidence
 needed for the final assessment.
 
+## Latest source-bound run at 0f3049a
+
+The [crucible run](results/crucible-0f3049a.json) at committed base
+`0f3049a8c149f1836d155b65c61dc30cc08022ca` passes all 82 problem files: 390 test rows on
+each backend, 328 processes, 120 seconds per subprocess. It records no failure, timeout,
+panic or backend disagreement. `run_suite.py --build` built the release compiler from a
+clean checkout (executable SHA-256
+`d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad`). All 1,829 recorded
+compiler inputs match that commit's blobs byte for byte; the binary, compiler inputs and
+problem sources stayed stable. Unlike the preparation runs below, no source overlay is
+involved. Wall time was 7 minutes 32 seconds, including a 110-second build, on a host
+shared with other builds, so no timing here is a benchmark.
+
+The [reconciliation](results/reconciliation.md) binds every current pass in the
+[manifest](problems/manifest.json) to this run alone. Historical observations grow from
+642 to 724. The 150-task catalog has 82 source-matching reviews and passes and 68 absent
+implementations. The 40 historical author pass claims credit nothing on their own. All
+150 scope reviews are marked `review-inputs-changed` because the law and context files
+they recorded have since changed.
+
+Every finding is reconciled against this binary in its own record:
+
+| Finding | Verdict at `0f3049a` | Evidence |
+| --- | --- | --- |
+| [WZA-001](findings/WZA-001-vm-internal-panic-at-depth-limit.md) | dissolved | `a9cf638` and `583a4a2`, G-027: the VM reports the typed `guest-call-depth` limit like the tree walker |
+| [WZA-002](findings/WZA-002-call-depth-limit-blocks-recursive-solutions.md) | dissolved | `583a4a2`, G-027 and ADR-0137: default budget 65,536; depth 4,100 and a 10,000-node chain pass |
+| [WZA-003](findings/WZA-003-inout-exclusivity-rejects-self-referencing-arguments.md) | reproduced | `exclusivity` error; G-040 open |
+| [WZA-004](findings/WZA-004-let-bound-closure-cannot-mutate-captures.md) | reproduced | `escaping-capture` error |
+| [WZA-005](findings/WZA-005-lone-brace-in-string-cascades.md) | reproduced | five diagnostics for repro A; no `unparsed-hole` for repro B |
+| [WZA-006](findings/WZA-006-nested-fn-cascade-leaks-error-type.md) | reproduced | six diagnostics, first renders `{error}` |
+| [WZA-007](findings/WZA-007-syntax-style-file-does-not-compile.md) | dissolved | `0bdc012`, G-008 and G-110: root file removed and archived |
+| [WZA-008](findings/WZA-008-generic-copy-cleanup-cost.md) | dissolved | `1c23e98`, G-028 and G-056: original Min Stack workload passes |
+| [WZA-009](findings/WZA-009-place-validation-cow-cost.md) | dissolved | `1c23e98`, G-028 and G-056: original Min Stack workload passes |
+
+No dimension is graded. A grade needs complete evidence rows, and every dimension still
+lacks at least one:
+- **Coverage:** 68 catalog tasks lack an implementation, and original-task fidelity gaps
+  remain open.
+- **Correctness:** WZA-005 remains an open defect, and backend agreement is not an
+  independent oracle.
+- **Diagnostics:** the probes have no reviewed expectations.
+- **Tooling, performance and differentiation:** their evidence rows do not exist yet.
+
 ## Latest complete preparation run
 
 The [editor/Salsa preparation run](results/editor-salsa-reviewed82-2026-09-05.json)

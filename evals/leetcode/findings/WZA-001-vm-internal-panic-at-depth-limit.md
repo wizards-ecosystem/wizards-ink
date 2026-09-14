@@ -109,3 +109,113 @@ The historical report and its raw artifacts remain unchanged. This disposition i
 implementation and ownership-test evidence, not a new execution of the historical
 crash programs. G-026, G-027 and G-091 retain the broader runtime-contract and budget
 acceptance work; the final audit still needs results bound to its chosen candidate.
+
+## Source-bound reconciliation at `0f3049a`, 2026-09-13
+
+Verdict: **dissolved.** The VM no longer aborts when the call budget is exhausted while
+frames hold heap values. It reports the same typed outcome as the tree walker, exits 1,
+and runs the remaining tests in the file. Commit `a9cf638a10165aff25e41cc00692e30d01196ba9`
+repaired the cleanup ownership rule in `crates/wizc/src/vm/exec.rs`, and commit
+`583a4a28b2727171e64afbf9bd16c7263eb8cb4c` implemented the declared guest-call budget of
+[ADR-0137](../../../docs/decisions/0137-call-depth-is-a-declared-execution-budget.md).
+ROADMAP row G-027 (held) owns that budget. Under ADR-0137 and spec/07 "Guest call-depth
+budget", the expected outcome is now `resource limit reached: guest-call-depth`, not the
+`call depth limit reached` panic this record's law line quotes.
+
+Commands ran from the repository root at clean base `0f3049a8c149f1836d155b65c61dc30cc08022ca`,
+using the release binary built by the [crucible run](../results/crucible-0f3049a.json)
+(`target/release/wzi.exe`, SHA-256
+`d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad`), written `wzi` below.
+The default budget is 65,536, so the probes use `--max-call-depth 4000` to reach the
+historical limit.
+
+```sh
+wzi test --max-call-depth 4000 evals/leetcode/probes/vm_depth_limit_list_frames.wzi
+```
+
+```text
+running 1 test
+test list walk 4100 deep exceeds the limit ... FAILED
+
+---- list walk 4100 deep exceeds the limit ----
+    resource limit reached: guest-call-depth (limit 4000, attempted 4001)
+      --> evals/leetcode/probes/vm_depth_limit_list_frames.wzi:5:43
+      in walk at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:5:43
+      in walk at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:5:43
+      in walk at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:5:43
+      in walk at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:5:43
+      in walk at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:5:43
+      in walk at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:5:43
+      in walk at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:5:43
+      in walk at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:5:43
+      ... 3985 more frames ...
+      in walk at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:5:43
+      in walk at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:5:43
+      in walk at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:5:43
+      in walk at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:5:43
+      in walk at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:5:43
+      in walk at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:5:43
+      in walk at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:10:12
+      in test "list walk 4100 deep exceeds the limit" at evals/leetcode/probes/vm_depth_limit_list_frames.wzi:8:1
+
+test result: FAILED. 0 passed; 1 failed
+```
+
+Exit code 1. `wzi test --tree-walk --max-call-depth 4000` on the same file prints the
+identical output and exits 1.
+
+```sh
+wzi test --max-call-depth 4000 evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi
+```
+
+```text
+running 2 tests
+test 3999 links fits under the limit ... ok
+test 4100 links exceeds the limit ... FAILED
+
+---- 4100 links exceeds the limit ----
+    resource limit reached: guest-call-depth (limit 4000, attempted 4001)
+      --> evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:21:30
+      in length at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:21:30
+      in length at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:21:30
+      in length at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:21:30
+      in length at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:21:30
+      in length at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:21:30
+      in length at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:21:30
+      in length at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:21:30
+      in length at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:21:30
+      ... 3985 more frames ...
+      in length at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:21:30
+      in length at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:21:30
+      in length at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:21:30
+      in length at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:21:30
+      in length at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:21:30
+      in length at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:21:30
+      in length at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:30:12
+      in test "4100 links exceeds the limit" at evals/leetcode/probes/vm_depth_limit_recursive_enum.wzi:29:1
+
+test result: FAILED. 1 passed; 1 failed
+```
+
+Exit code 1, with the tree walker identical. The control `vm_depth_limit_plain.wzi` gives
+the same outcome at `vm_depth_limit_plain.wzi:5:32` on both backends (1 passed; 1 failed;
+exit 1). The `probes/lc98_depth_limit_shape.wzi` match shape, which its header records
+as a VM abort, now fails cleanly on the VM too:
+
+```sh
+wzi test --max-call-depth 4000 evals/leetcode/probes/lc98_depth_limit_shape.wzi
+```
+
+```text
+---- match shape: clean panic on tree-walk, VM abort ----
+    resource limit reached: guest-call-depth (limit 4000, attempted 4001)
+      --> evals/leetcode/probes/lc98_depth_limit_shape.wzi:52:5
+      in fits at evals/leetcode/probes/lc98_depth_limit_shape.wzi:52:5
+      in within_match at evals/leetcode/probes/lc98_depth_limit_shape.wzi:53:12
+```
+
+That excerpt is the second failure report. The complete output reports both tests
+failing with `guest-call-depth (limit 4000, attempted 4001)`, ends
+`test result: FAILED. 0 passed; 2 failed`, exits 1, and matches `--tree-walk`. No
+command printed `unreachable` or exited 101. G-026 still owns the broader runtime TCB
+work; this verdict covers only the reported unwind failure.

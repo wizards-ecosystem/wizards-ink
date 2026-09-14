@@ -5,9 +5,23 @@ merge its unfinished work into the active Foundation preparation. This record ma
 evidence to [ROADMAP.md](../../ROADMAP.md); it creates no separate language program and
 does not declare any acceptance held.
 
-## Latest preparation evidence
+## Source-bound evidence at 0f3049a
 
-The [current portfolio run](../../evals/leetcode/REPORT.md#latest-complete-preparation-run)
+The [crucible run](../../evals/leetcode/results/crucible-0f3049a.json) is G-110 evidence
+for the algorithm crucible at committed base `0f3049a`. It passes all 82 implemented files
+and 390 test blocks per backend at 120 seconds per subprocess, with no failure, timeout,
+panic or backend disagreement. Its 1,829 compiler inputs match that commit's bytes, with
+no source overlay. The [reconciliation](../../evals/leetcode/results/reconciliation.md)
+binds all 82 current passes to that run; the 68 absent catalog tasks stay `not-run`.
+Against its release binary, WZA-003, WZA-004, WZA-005 and WZA-006 reproduce. WZA-001,
+WZA-002, WZA-007, WZA-008 and WZA-009 are dissolved, each naming its fixing commit and
+roadmap row in its own record. The ownership table below is unchanged. The run
+establishes no original-task fidelity, comparison grade or Foundation gate, and G-110
+stays open.
+
+## Earlier preparation evidence
+
+The [ownership-oracle portfolio run](../../evals/leetcode/REPORT.md#earlier-ownership-oracle-preparation-run)
 passes all 82 implemented files and 390 test blocks per backend. Its 1,551 compiler
 inputs match the combined 1,518-pass Rust gate on base `7ae3565` with the reviewed
 ownership oracle. The

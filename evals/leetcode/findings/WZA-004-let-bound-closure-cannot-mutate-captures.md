@@ -58,3 +58,30 @@ frame (the compiler already infers escape for parameters, so the machinery exist
 amend spec/05 and the `escaping-capture` explanation to state that binding a closure to a
 name is itself an escape, with the reason. The audit manifest counts how many problems
 paid for this.
+
+## Source-bound reconciliation at `0f3049a`, 2026-09-13
+
+Verdict: **reproduced.** The integration record assigns this finding to G-022 (held) and
+G-030 (open). Since the report, spec/05 "Closure capture rules" has added that "a direct
+call is non-escaping only in the function's own synchronous body" and that a callback
+captured by a nested closure or a spawned task is escaping. The chapter still does not
+say whether a closure bound with `let` and only called in its own frame escapes, so the
+status of law is unchanged: gap.
+
+The command ran from the repository root at clean base `0f3049a8c149f1836d155b65c61dc30cc08022ca`,
+using the release binary built by the [crucible run](../results/crucible-0f3049a.json)
+(`target/release/wzi.exe`, SHA-256
+`d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad`), written `wzi` below.
+
+```sh
+wzi check evals/leetcode/probes/diag_let_bound_closure.wzi
+```
+
+```text
+error[escaping-capture]: `total` is captured by value in an escaping closure
+ --> evals/leetcode/probes/diag_let_bound_closure.wzi:5:28
+5 |     let add = fn(y: Int) { total += y }
+  |                            ^^^^^
+```
+
+Exit code 1.
