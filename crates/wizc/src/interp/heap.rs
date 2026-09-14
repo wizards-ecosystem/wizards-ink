@@ -3,7 +3,9 @@
     reason = "Engine::default is not const"
 )]
 
-use std::alloc::{Layout, alloc, dealloc, handle_alloc_error};
+#[cfg(not(test))]
+use std::alloc::alloc;
+use std::alloc::{Layout, dealloc, handle_alloc_error};
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -18,6 +20,8 @@ use std::rc::Rc;
 use serde::Serialize;
 
 use super::value::Value;
+#[cfg(test)]
+use fault_tests::planned_alloc as alloc;
 
 const MT_BIT: usize = 1 << (usize::BITS - 1);
 const COUNT_MASK: usize = !MT_BIT;
@@ -552,6 +556,18 @@ fn acquire(tag: TypeId, layout: Layout) -> Option<FreeBlock> {
     .flatten()
 }
 
+/// The one path from a node to the platform allocator, and FD-07's boundary: a
+/// failed allocation ends at `handle_alloc_error` before anything reads the node.
+fn allocate_node<T: 'static>() -> NonNull<Node<T>> {
+    let layout = Layout::new::<Node<T>>();
+    // SAFETY: `layout` is the nonzero layout of `Node<T>`; null is handled
+    // before the returned allocation is accessed.
+    let raw = unsafe { alloc(layout) };
+    NonNull::new(raw)
+        .unwrap_or_else(|| handle_alloc_error(layout))
+        .cast()
+}
+
 fn abandon_unpublished<T: 'static>(ptr: NonNull<Node<T>>, initialized: bool) {
     let measured = tracking();
     let _ = engine(|engine| {
@@ -720,14 +736,7 @@ impl<T: 'static> Heap<T> {
         let reused = acquire(tag, layout);
         let ptr = match reused {
             Some(block) => block.ptr.cast::<Node<T>>(),
-            None => {
-                // SAFETY: `layout` is the nonzero layout of `Node<T>`; null is
-                // handled before the returned allocation is accessed.
-                let raw = unsafe { alloc(layout) };
-                NonNull::new(raw)
-                    .unwrap_or_else(|| handle_alloc_error(layout))
-                    .cast::<Node<T>>()
-            }
+            None => allocate_node::<T>(),
         };
         let mut unpublished = UnpublishedNode {
             ptr,
@@ -760,20 +769,14 @@ impl<T: 'static> Heap<T> {
         let reused = acquire(tag, layout);
         let ptr = match reused {
             Some(block) => block.ptr.cast::<Node<T>>(),
-            None => {
-                // SAFETY: `layout` is the nonzero layout of `Node<T>`; null is
-                // handled before the returned allocation is accessed.
-                let raw = unsafe { alloc(layout) };
-                NonNull::new(raw)
-                    .unwrap_or_else(|| handle_alloc_error(layout))
-                    .cast::<Node<T>>()
-            }
+            None => allocate_node::<T>(),
         };
-        // SAFETY: as in `new_built`. An initialized pooled block holds a live
-        // `Node<T>` nothing else references (its count reached zero, and the
-        // pool is per frame and per thread), so it is reset in place instead
-        // of dropped and rewritten; anything else is memory of the right
-        // layout that `write` initializes.
+        // SAFETY: `ptr` is a pooled block or a fresh allocation for `Node<T>`.
+        // An initialized pooled block holds a live `Node<T>` nothing else
+        // references (its count reached zero, and the pool is per frame and
+        // per thread), so it is reset in place instead of dropped and
+        // rewritten; anything else is memory of the right layout that `write`
+        // initializes.
         unsafe {
             if reused.is_some_and(|block| block.initialized) {
                 let node = &mut *ptr.as_ptr();
@@ -805,13 +808,7 @@ impl<T: 'static> Heap<T> {
         drain: fn(&mut T, &mut Vec<Value>),
         reset: fn(&mut T, T),
     ) -> Self {
-        let layout = Layout::new::<Node<T>>();
-        // SAFETY: `layout` is the nonzero layout of `Node<T>`; null is handled
-        // before the returned allocation is accessed.
-        let raw = unsafe { alloc(layout) };
-        let ptr = NonNull::new(raw)
-            .unwrap_or_else(|| handle_alloc_error(layout))
-            .cast::<Node<T>>();
+        let ptr = allocate_node::<T>();
         // SAFETY: `ptr` exclusively owns uninitialized memory for one `Node<T>`.
         unsafe {
             ptr.as_ptr().write(Node {
@@ -1010,6 +1007,9 @@ impl<T: 'static> Drop for Heap<T> {
         super::value::drain_values(work);
     }
 }
+
+#[cfg(test)]
+mod fault_tests;
 
 #[cfg(test)]
 mod tests {
