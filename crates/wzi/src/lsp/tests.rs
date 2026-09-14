@@ -12,8 +12,9 @@ use crate::queries::QueryError;
 use crate::serve::tests::{PROGRAM, scratch};
 
 use super::{
-    Cancellations, ClientCapabilities, LspPosition, completion_items, definition_location,
-    diagnostic_publications, request_failed, selected_position, to_uri, workspace_edit,
+    ClientCapabilities, LspPosition, completion_items, definition_location,
+    diagnostic_publications, selected_position, to_uri, transport::Cancellations,
+    transport::request_failed, workspace_edit,
 };
 
 fn request_profile(work: u64, storage: u64) -> CompilerProfile {
@@ -121,7 +122,7 @@ fn reply_envelopes_have_an_exact_boundary_and_stop_before_the_result() {
             ..CompilerLimits::default()
         };
         let request = CompilerRequest::new(limits.validate().unwrap());
-        let prepared = super::prepare_reply(&request, Some(&json!(7)), &result);
+        let prepared = super::transport::prepare_reply(&request, Some(&json!(7)), &result);
         if bytes == EXPECTED.len() {
             let body = prepared.unwrap();
             assert_eq!(body, Some(EXPECTED.to_string()));
@@ -153,9 +154,9 @@ fn reply_envelopes_have_an_exact_boundary_and_stop_before_the_result() {
     let visited = Cell::new(0);
     let id = json!(7);
     let result = Counted(&visited);
-    let error = super::prepare_json(
+    let error = super::transport::prepare_json(
         &request,
-        &super::Reply {
+        &super::transport::Reply {
             id: &id,
             jsonrpc: "2.0",
             result: &result,
@@ -202,7 +203,7 @@ fn typed_completion_reaches_answer_admission_and_zero_bytes_stays_sticky() {
                 let items =
                     completion_items(&request, symbols, &[], ClientCapabilities::default())?;
                 let id = json!(7);
-                super::prepare_reply(
+                super::transport::prepare_reply(
                     &request,
                     Some(&id),
                     &super::CompletionReply {
@@ -261,9 +262,9 @@ fn typed_diagnostic_batch_reaches_answer_admission_and_zero_bytes_stays_sticky()
     )
     .unwrap();
     assert_eq!(publications[0].1.diagnostics.len(), diagnostics.len());
-    let error = super::prepare_json(
+    let error = super::transport::prepare_json(
         &request,
-        &super::Notification {
+        &super::transport::Notification {
             jsonrpc: "2.0",
             method: "textDocument/publishDiagnostics",
             params: &publications[0].1,
@@ -782,7 +783,7 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
         };
         let load = matches!(&failure, QueryError::Compiler(CompilerError::Load(_)));
         let mut out = Vec::new();
-        super::publish_notification_failure(
+        super::transport::publish_notification_failure(
             &mut out,
             request,
             if save {
@@ -1121,15 +1122,20 @@ fn no_id_query_failures_retire_active_messages_and_preserve_sticky_stops() {
     let active = CompilerRequest::new(CompilerProfile::default());
     let failure = super::request_error(&active, format_args!("invalid notification"));
     let construction = active.usage();
-    super::publish_query_failed(&mut out, &active, None, failure).unwrap();
+    super::transport::publish_query_failed(&mut out, &active, None, failure).unwrap();
     assert!(out.is_empty());
     assert_eq!(active.usage().work, construction.work + 1);
     assert_eq!(active.try_publish(), Err(CompilerError::Invalidated));
 
     let sticky = CompilerRequest::new(CompilerProfile::default());
     let error = sticky.fail(CompilerError::Cancelled);
-    super::publish_query_failed(&mut out, &sticky, None, QueryError::Compiler(error.clone()))
-        .unwrap();
+    super::transport::publish_query_failed(
+        &mut out,
+        &sticky,
+        None,
+        QueryError::Compiler(error.clone()),
+    )
+    .unwrap();
     assert!(out.is_empty());
     assert_eq!(sticky.try_publish(), Err(error));
 }
@@ -1139,8 +1145,13 @@ fn notification_failures_retire_owned_errors_and_preserve_sticky_stops() {
     let mut out = Vec::new();
     let active = CompilerRequest::new(CompilerProfile::default());
     let failure = super::request_error(&active, format_args!("invalid notification"));
-    super::publish_notification_failure(&mut out, &active, "document was not changed", failure)
-        .unwrap();
+    super::transport::publish_notification_failure(
+        &mut out,
+        &active,
+        "document was not changed",
+        failure,
+    )
+    .unwrap();
     let messages = unframe(&out);
     assert_eq!(messages[0]["method"], "window/showMessage");
     assert_eq!(
@@ -1153,14 +1164,19 @@ fn notification_failures_retire_owned_errors_and_preserve_sticky_stops() {
     let failure = wizc::project::LoadError::missing_buffer_with_request(&load, "main.wzi")
         .map(|error| QueryError::Compiler(CompilerError::Load(error)))
         .unwrap();
-    super::publish_notification_failure(&mut Vec::new(), &load, "document reload failed", failure)
-        .unwrap();
+    super::transport::publish_notification_failure(
+        &mut Vec::new(),
+        &load,
+        "document reload failed",
+        failure,
+    )
+    .unwrap();
     assert_eq!(load.try_publish(), Err(CompilerError::Invalidated));
 
     let cancelled = CompilerRequest::new(CompilerProfile::default());
     let failure = super::request_error(&cancelled, format_args!("invalid notification"));
     assert!(cancelled.cancel_handle().cancel());
-    super::publish_notification_failure(
+    super::transport::publish_notification_failure(
         &mut Vec::new(),
         &cancelled,
         "document was not changed",
@@ -1175,7 +1191,7 @@ fn notification_failures_retire_owned_errors_and_preserve_sticky_stops() {
     };
     let refused = CompilerRequest::new(limits.validate().unwrap());
     let failure = super::request_error(&refused, format_args!("invalid notification"));
-    super::publish_notification_failure(
+    super::transport::publish_notification_failure(
         &mut Vec::new(),
         &refused,
         "document was not changed",
@@ -1192,7 +1208,7 @@ fn notification_failures_retire_owned_errors_and_preserve_sticky_stops() {
 fn metered_failures_keep_object_data_and_omit_string_data() {
     let mut out = Vec::new();
     let request = CompilerRequest::new(CompilerProfile::default());
-    super::publish_request_failed(
+    super::transport::publish_request_failed(
         &mut out,
         &request,
         Some(json!(4)),
@@ -1200,7 +1216,13 @@ fn metered_failures_keep_object_data_and_omit_string_data() {
     )
     .unwrap();
     let request = CompilerRequest::new(CompilerProfile::default());
-    super::publish_request_failed(&mut out, &request, Some(json!(5)), "no such position").unwrap();
+    super::transport::publish_request_failed(
+        &mut out,
+        &request,
+        Some(json!(5)),
+        "no such position",
+    )
+    .unwrap();
 
     let out = unframe(&out);
     assert_eq!(reply(&out, 4)["error"]["code"], -32800);
@@ -1916,7 +1938,7 @@ fn module_rename_includes_lsp_rename_file() {
     let request = CompilerRequest::new(CompilerProfile::default());
     let change = super::rename_at(&request, &service, &params).expect("module rename");
     let mut output = Vec::new();
-    super::publish_temporary_reply(
+    super::transport::publish_temporary_reply(
         &mut output,
         &request,
         Some(json!(2)),
@@ -1933,7 +1955,7 @@ fn module_rename_includes_lsp_rename_file() {
                 },
                 change,
             )?;
-            super::prepare_reply(&request, id, &edit)
+            super::transport::prepare_reply(&request, id, &edit)
         },
     )
     .unwrap();
@@ -2920,13 +2942,13 @@ fn projected_query_owners_retire_before_lsp_publication() {
             });
         let mut out = Vec::new();
         match found {
-            Ok(Some(hover)) => super::publish_temporary_reply(
+            Ok(Some(hover)) => super::transport::publish_temporary_reply(
                 &mut out,
                 request,
                 Some(json!(7)),
                 hover,
                 |hover, id| {
-                    super::prepare_reply(
+                    super::transport::prepare_reply(
                         request,
                         id,
                         &super::HoverReply {
@@ -2939,9 +2961,12 @@ fn projected_query_owners_retire_before_lsp_publication() {
                 },
             )
             .unwrap(),
-            Ok(None) => super::publish_reply(&mut out, request, Some(json!(7)), ()).unwrap(),
+            Ok(None) => {
+                super::transport::publish_reply(&mut out, request, Some(json!(7)), ()).unwrap()
+            }
             Err(error) => {
-                super::publish_query_failed(&mut out, request, Some(json!(7)), error).unwrap()
+                super::transport::publish_query_failed(&mut out, request, Some(json!(7)), error)
+                    .unwrap()
             }
         }
         out
@@ -2957,20 +2982,23 @@ fn projected_query_owners_retire_before_lsp_publication() {
             });
         let mut out = Vec::new();
         match found {
-            Ok(Some(location)) => super::publish_temporary_reply(
+            Ok(Some(location)) => super::transport::publish_temporary_reply(
                 &mut out,
                 request,
                 Some(json!(7)),
                 location,
                 |location, id| {
                     let reply = definition_location(request, &service, &uris, location)?;
-                    super::prepare_reply(request, id, &reply)
+                    super::transport::prepare_reply(request, id, &reply)
                 },
             )
             .unwrap(),
-            Ok(None) => super::publish_reply(&mut out, request, Some(json!(7)), ()).unwrap(),
+            Ok(None) => {
+                super::transport::publish_reply(&mut out, request, Some(json!(7)), ()).unwrap()
+            }
             Err(error) => {
-                super::publish_query_failed(&mut out, request, Some(json!(7)), error).unwrap()
+                super::transport::publish_query_failed(&mut out, request, Some(json!(7)), error)
+                    .unwrap()
             }
         }
         out
@@ -3005,7 +3033,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
             });
         let mut out = Vec::new();
         match owners {
-            Ok(owners) => super::publish_temporary_reply(
+            Ok(owners) => super::transport::publish_temporary_reply(
                 &mut out,
                 request,
                 Some(json!(7)),
@@ -3017,7 +3045,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
                         &owners.ranked,
                         ClientCapabilities::default(),
                     )?;
-                    super::prepare_reply(
+                    super::transport::prepare_reply(
                         request,
                         id,
                         &super::CompletionReply {
@@ -3028,10 +3056,13 @@ fn projected_query_owners_retire_before_lsp_publication() {
                 },
             )
             .unwrap(),
-            Err(error) => {
-                super::publish_query_request_failed(&mut out, request, Some(json!(7)), error)
-                    .unwrap()
-            }
+            Err(error) => super::transport::publish_query_request_failed(
+                &mut out,
+                request,
+                Some(json!(7)),
+                error,
+            )
+            .unwrap(),
         }
         out
     });
@@ -3046,7 +3077,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
         .unwrap()
         .expect("the call has a definition");
     let mut out = Vec::new();
-    super::publish_temporary_reply(
+    super::transport::publish_temporary_reply(
         &mut out,
         &request,
         Some(json!(7)),
@@ -3054,7 +3085,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
         |location, id| {
             let empty = crate::queries::Service::new();
             let reply = definition_location(&request, &empty, &HashMap::new(), location)?;
-            super::prepare_reply(&request, id, &reply)
+            super::transport::prepare_reply(&request, id, &reply)
         },
     )
     .unwrap();
@@ -3080,10 +3111,12 @@ fn code_action_owners_have_exact_and_abnormal_boundaries() {
         let mut out = Vec::new();
         match super::code_actions(request, &service, &uris, params) {
             Ok(actions) => {
-                super::publish_reply(&mut out, request, Some(json!(2)), &actions).unwrap()
+                super::transport::publish_reply(&mut out, request, Some(json!(2)), &actions)
+                    .unwrap()
             }
             Err(error) => {
-                super::publish_query_failed(&mut out, request, Some(json!(2)), error).unwrap()
+                super::transport::publish_query_failed(&mut out, request, Some(json!(2)), error)
+                    .unwrap()
             }
         }
         out
@@ -3593,12 +3626,12 @@ fn equal_duplicate_lengths_are_invalid_but_have_one_boundary() {
         b"Content-Length: 2\r\nContent-Length: 2\r\n\r\n{}Content-Length: 2\r\n\r\n{}".to_vec(),
     );
     assert!(matches!(
-        super::read_message_with_limits(&mut input, 8, 64, 128),
-        super::Frame::Malformed(message) if message.contains("more than one")
+        super::transport::read_message_with_limits(&mut input, 8, 64, 128),
+        super::transport::Frame::Malformed(message) if message.contains("more than one")
     ));
     assert!(matches!(
-        super::read_message_with_limits(&mut input, 8, 64, 128),
-        super::Frame::Message(message) if message == json!({})
+        super::transport::read_message_with_limits(&mut input, 8, 64, 128),
+        super::transport::Frame::Message(message) if message == json!({})
     ));
 }
 
@@ -3619,12 +3652,12 @@ fn lsp_headers_and_explicit_content_types_are_validated_before_json() {
         let bytes = format!("{header}Content-Length: 2\r\n\r\n{{}}Content-Length: 2\r\n\r\n{{}}");
         let mut input = Cursor::new(bytes.into_bytes());
         assert!(matches!(
-            super::read_message_with_limits(&mut input, 8, 256, 512),
-            super::Frame::Malformed(message) if message.contains(expected)
+            super::transport::read_message_with_limits(&mut input, 8, 256, 512),
+            super::transport::Frame::Malformed(message) if message.contains(expected)
         ));
         assert!(matches!(
-            super::read_message_with_limits(&mut input, 8, 256, 512),
-            super::Frame::Message(message) if message == json!({})
+            super::transport::read_message_with_limits(&mut input, 8, 256, 512),
+            super::transport::Frame::Message(message) if message == json!({})
         ));
     }
 
@@ -3636,8 +3669,8 @@ fn lsp_headers_and_explicit_content_types_are_validated_before_json() {
         let bytes = format!("Content-Type: {content_type}\r\nContent-Length: 2\r\n\r\n{{}}");
         let mut input = Cursor::new(bytes.into_bytes());
         assert!(matches!(
-            super::read_message_with_limits(&mut input, 8, 256, 512),
-            super::Frame::Message(message) if message == json!({})
+            super::transport::read_message_with_limits(&mut input, 8, 256, 512),
+            super::transport::Frame::Message(message) if message == json!({})
         ));
     }
 }
@@ -3646,12 +3679,12 @@ fn lsp_headers_and_explicit_content_types_are_validated_before_json() {
 fn lsp_header_lines_require_crlf_without_losing_the_next_frame() {
     let mut input = Cursor::new(b"Content-Length: 2\n\n{}Content-Length: 2\r\n\r\n{}".to_vec());
     assert!(matches!(
-        super::read_message_with_limits(&mut input, 8, 256, 512),
-        super::Frame::Malformed(message) if message.contains("CRLF")
+        super::transport::read_message_with_limits(&mut input, 8, 256, 512),
+        super::transport::Frame::Malformed(message) if message.contains("CRLF")
     ));
     assert!(matches!(
-        super::read_message_with_limits(&mut input, 8, 256, 512),
-        super::Frame::Message(message) if message == json!({})
+        super::transport::read_message_with_limits(&mut input, 8, 256, 512),
+        super::transport::Frame::Message(message) if message == json!({})
     ));
 }
 
@@ -3665,13 +3698,13 @@ fn a_declared_body_beyond_the_transport_ceiling_is_not_drained() {
     bytes.extend_from_slice(b"body stays unread");
     let mut input = Cursor::new(bytes);
     assert!(matches!(
-        super::read_message_with_limits(
+        super::transport::read_message_with_limits(
             &mut input,
             crate::wire::MAX_MESSAGE_BYTES,
             64,
             128,
         ),
-        super::Frame::Unrecoverable(message) if message.contains("transport limit")
+        super::transport::Frame::Unrecoverable(message) if message.contains("transport limit")
     ));
     assert_eq!(input.position() as usize, prefix.len());
 }
@@ -3687,13 +3720,13 @@ fn a_malformed_frame_cannot_bypass_the_body_transport_ceiling() {
         bytes.extend_from_slice(b"body stays unread");
         let mut input = Cursor::new(bytes);
         assert!(matches!(
-            super::read_message_with_limits(
+            super::transport::read_message_with_limits(
                 &mut input,
                 crate::wire::MAX_MESSAGE_BYTES,
                 64,
                 256,
             ),
-            super::Frame::Unrecoverable(message) if message.contains("transport limit")
+            super::transport::Frame::Unrecoverable(message) if message.contains("transport limit")
         ));
         assert_eq!(input.position() as usize, prefix.len());
     }
@@ -3704,12 +3737,12 @@ fn an_oversized_body_is_discarded_before_the_next_frame() {
     let mut input =
         Cursor::new(b"Content-Length: 5\r\n\r\n12345Content-Length: 2\r\n\r\n{}".to_vec());
     assert!(matches!(
-        super::read_message_with_limits(&mut input, 4, 32, 64),
-        super::Frame::Malformed(message) if message.contains("4-byte limit")
+        super::transport::read_message_with_limits(&mut input, 4, 32, 64),
+        super::transport::Frame::Malformed(message) if message.contains("4-byte limit")
     ));
     assert!(matches!(
-        super::read_message_with_limits(&mut input, 4, 32, 64),
-        super::Frame::Message(message) if message == json!({})
+        super::transport::read_message_with_limits(&mut input, 4, 32, 64),
+        super::transport::Frame::Message(message) if message == json!({})
     ));
 }
 
@@ -3719,12 +3752,12 @@ fn oversized_headers_are_drained_using_their_declared_body_length() {
         b"X: 1234567890\r\nContent-Length: 2\r\n\r\n{}Content-Length: 2\r\n\r\n{}".to_vec(),
     );
     assert!(matches!(
-        super::read_message_with_limits(&mut input, 8, 32, 21),
-        super::Frame::Malformed(message) if message.contains("headers exceed")
+        super::transport::read_message_with_limits(&mut input, 8, 32, 21),
+        super::transport::Frame::Malformed(message) if message.contains("headers exceed")
     ));
     assert!(matches!(
-        super::read_message_with_limits(&mut input, 8, 32, 21),
-        super::Frame::Message(message) if message == json!({})
+        super::transport::read_message_with_limits(&mut input, 8, 32, 21),
+        super::transport::Frame::Message(message) if message == json!({})
     ));
 }
 
