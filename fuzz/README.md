@@ -49,10 +49,18 @@ check the exact backend selector, rollback header, and compiler-profile choices.
 
 These seeds were derived from existing fixtures, accepted examples, or the target harness
 named by the inventory. The tracked corpus is not the output of `cargo afl cmin`. The
-wrapper runs `cmin` for every target and retains its output for review. That output is
-the smallest input subset AFL found with the same coverage, so it can drop a seed that
-still carries a distinct semantic shape. `cargo afl tmin` reduces an individual retained
+wrapper runs `cmin` for every target and retains its output for review. That output is a
+subset AFL selects to keep the corpus's coverage, so it can drop a seed that still
+carries a distinct semantic shape. `cargo afl tmin` reduces an individual retained
 crash, hang, or invariant failure; it does not minimize an ordinary corpus seed.
+
+On 2026-09-13, at commit `b12c8fe`, the one-second local qualification and a 300-second
+campaign both passed for all seven targets under Python 3.13.7. Every target ran `cmin`,
+which kept every tracked seed, and fuzzed with zero saved crashes and hangs. The
+[fuzzing-matrix record](../docs/research/fuzzing-matrix-2026-09-10.md#retained-2026-09-13-qualification-and-campaign)
+holds the retained reports and what they establish. It also names what G-025 still
+needs: passing hosted per-target jobs at a pinned revision, and the owner's declaration.
+G-025 is not held.
 
 The source targets accept `&str`, so their raw bytes are deliberately normalized with
 `String::from_utf8_lossy`. Invalid UTF-8 file handling remains at the project reader

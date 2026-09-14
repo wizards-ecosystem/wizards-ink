@@ -171,9 +171,64 @@ The one-second duration qualifies orchestration, deterministic replay, target ex
 finding collection and evidence publication only when every target records numeric AFL
 `run_time` of at least one second. It is not a soak-duration result.
 
-This qualification has not yet run against a stable source revision. No report digest,
-source manifest, toolchain identity, or per-target result is recorded until that run
-finishes without changing its source tree.
+### Retained 2026-09-13 qualification and campaign
+
+The qualification above and a campaign at the runner's default 300 seconds per target
+both passed at commit `b12c8fe28f12a1ac2a67c63784b2872cfd1332ef` with a clean working
+tree. The host was WSL2 Ubuntu on x86_64 (kernel 6.18.33.2-microsoft-standard-WSL2,
+`core_pattern` `core`), with rustc 1.97.1, cargo-afl 0.18.2 and AFL++ 4.40c. Python was
+3.13.7, the version CI pins, as a uv-managed build first on `PATH`. Each report records
+it as both the runner's `sys.executable` and the `python3` on the controlled `PATH` that
+`afl-cmin` runs under. The campaign wrote to `target/fuzz-matrix-campaign/`. Both reports
+record source SHA-256 `52e93ff5c22aaa5b7ffd121e4b2ab8cfde5894703c3a4d6120291d63dd925f1d`
+before and after the run and runner SHA-256
+`1eeec5b18839db6180fdfb0e245125bd47430866c4273625b5546ae050e15790`.
+
+| Target | Qualification `run_time` / execs | Campaign `run_time` / execs | Saved crashes / hangs | `cmin` kept |
+| --- | ---: | ---: | ---: | ---: |
+| `lexer` | 1 / 985 | 300 / 289,972 | 0 / 0 | 6 of 6 |
+| `parser` | 1 / 208 | 300 / 36,159 | 0 / 0 | 6 of 6 |
+| `formatter_idempotence` | 1 / 630 | 300 / 179,568 | 0 / 0 | 6 of 6 |
+| `checker_rollback` | 1 / 92 | 300 / 8,055 | 0 / 0 | 6 of 6 |
+| `bytecode_validator` | 1 / 4,767 | 300 / 1,034,989 | 0 / 0 | 4 of 4 |
+| `backend_differential` | 1 / 103 | 300 / 8,468 | 0 / 0 | 7 of 7 |
+| `compiler_budgets` | 1 / 1,004 | 300 / 11,576 | 0 / 0 | 6 of 6 |
+
+[`qualification.json`](artifacts/fuzz-qualification-2026-09-13/qualification.json)
+(SHA-256 `84ad63fc8e79b18e0bd54744b34682b84a5d921d1038717dc58276653db373df`) and
+[`campaign.json`](artifacts/fuzz-qualification-2026-09-13/campaign.json) (SHA-256
+`d164d7f28a64bff65e3233ae1e1283395ef7962298c6b559114bb0ae38394beb`) are byte-identical
+copies of the two `execution.json` reports.
+[`manifest.json`](artifacts/fuzz-qualification-2026-09-13/manifest.json) binds them to
+the commit, source digest, toolchain, Python and host identities.
+
+The evidence is `tested`, on one local host. At the pinned commit every target built with
+AFL instrumentation and replayed every tracked seed twice with identical results. Every
+target also completed an executed `cargo afl cmin` and fuzzed for at least the requested
+duration with zero saved crashes and hangs and no retained finding. Neither run changed
+the source identity, and no command needed process-group cleanup. `cmin` kept every
+tracked seed for every target: each output listing digest equals its input listing
+digest. By AFL's coverage measure no tracked seed is redundant, so the corpus needs no
+reduction. No crash, hang, or invariant failure occurred, so neither run needed a `tmin`
+reduction or a regression promotion. Five minutes per target on one host is a short local
+campaign, not a nightly soak, and finding nothing in it does not show that nothing exists.
+
+The reports describe the pinned commit. The later documentation commit that copied them
+into the repository also changed `fuzz/README.md` and this record after the runs. The
+runner hashes `fuzz/README.md`, so that commit's source identity differs from the reports'
+in that one file. The manifest binds the run commit and its source digest, not the later
+commit.
+
+The first attempt, at `a82b0d0` under Python 3.14.4, failed `checker_rollback`'s
+minimization with "required process-group cleanup". `cmin` had exited 0 with a valid
+output, but `multiprocessing`'s forkserver helper was still in its process group when the
+runner looked. That report is kept only under the ignored `target/` directory; `b12c8fe`
+added the drain grace described above. A one-second qualification at `b12c8fe` under
+Python 3.14.4 also passed, with report SHA-256
+`55dae85e1b50af9732a07432a63705b0243f0fc0aa47cc5103beac4af63179b0`. It is not retained
+in the repository. None of its 103 commands still had group members when the runner
+observed the leader's exit. That run therefore did not exercise the grace; the runner's
+unit tests cover it.
 
 ## CI and evidence boundary
 
@@ -182,12 +237,11 @@ uploads its report even after failure. Formatting, denied-warning Clippy, depend
 advisories and the closed license set also cover the independent workspace. The
 `compiler_budgets` target supplies G-024's fuzz component; G-026 owns sanitizer evidence.
 
-The source-bound local seven-target qualification will validate the complete orchestration
-before relying on the scheduled duration. Its exact report will be retained under the
-ignored `target/fuzz-matrix-final/` working directory. A local one-second run does not
-stand in for a hosted nightly soak. G-025 remains open until every target has a retained
-`cargo afl cmin` corpus-reduction run; every distinct crash, hang, or invariant failure is
-reproduced deterministically, reduced with `cargo afl tmin`, and promoted to
-`fuzz/regressions/<target>/`, or the qualification records that none occurred; the
-complete source-bound local qualification passes; and the CI-equivalent jobs run at a
-pinned revision before the owner declares the row held.
+The retained 2026-09-13 reports meet G-025's local conditions at one pinned revision.
+Every target has a retained `cargo afl cmin` run, the qualification records that no crash,
+hang, or invariant failure occurred, and the complete source-bound local qualification
+passes. Neither local run stands in for a hosted nightly soak. G-025 is not held. It
+remains open until the CI-equivalent per-target jobs pass at a pinned revision and the
+owner declares the row held. The scheduled workflow has not run this runner. Any crash,
+hang, or invariant failure a later run retains must be reproduced deterministically,
+reduced with `cargo afl tmin`, and promoted to `fuzz/regressions/<target>/` first.
