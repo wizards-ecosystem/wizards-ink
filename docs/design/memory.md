@@ -102,8 +102,11 @@ value-semantic copies to reclamation accounting, are a decision point in
   routine; the engine requires mimalloc-style cross-thread delayed free (mimalloc is
   also Koka's allocator).
 - **Immortal counts** (Python 3.13's trick): interned strings, type metadata, and
-  compile-time constants carry a sentinel count, so RC ops are no-ops, and they are freely
-  shareable across green threads with no promotion or copying.
+  compile-time constants carry a sentinel count, so RC ops are no-ops. An immortal node is
+  owned by one process-wide root and is never freed
+  ([ADR-0146](../decisions/0146-a-literal-string-is-rooted-for-the-life-of-the-process.md)),
+  so it is freely shareable across green threads and host threads with no promotion or
+  copying.
 - **Channel-send ladder**: unique root → **move** (transfer confinement; the uniqueness
   test is the same COW oracle); aliased → deep copy. Lean-style eager `mark_mt`
   promotion happens *only* at `Shared<T>`/actor-state construction. Promotion is
@@ -147,11 +150,17 @@ lifetime across helper calls, the borrows-with-lifetimes result of Brandon and o
 with this pass as its semantics-preserving fallback: a failure to infer keeps the explicit
 duplicate and never rejects a program or asks for an annotation, which is the rule
 [resources.md](resources.md) already states. Dead exact-type nodes may be retained only by
-the activation that released them; that frame owns and destroys its bounded pool. Literal
-strings use immortal nodes, while dynamic strings remain counted. Last-owner destruction
-walks payloads iteratively, and large drops move to a per-green-thread queue drained in
-256-value scheduler batches. Runtime counters cover every allocation/free, retain/release,
-COW clone, reuse, immortal hit, and deferred-queue level.
+the activation that released them; that frame owns and destroys its bounded pool. A literal
+string is an immortal node published once per process into the literal root, which owns
+it until the process exits. Every machine on every host thread that loads the same text
+shares that node, and a machine keeps the handle in a literal slot, so a repeated load
+neither consults the root nor writes a count. The root grows with the distinct literal
+texts the process has executed and never shrinks. Dynamic strings remain counted. Immortal
+literals belong to the VM backend: the tree-walking reference interpreter builds literal
+text as counted strings. Last-owner destruction walks payloads iteratively, and large
+drops move to a per-green-thread queue drained in 256-value scheduler batches. Runtime
+counters cover every allocation/free, retain/release, COW clone, reuse, immortal hit, and
+deferred-queue level.
 
 Native compact collections materialize through `Heap::make_mut`, so a shared backing store
 detaches at the same checked COW boundary as the VM. Direct JIT append windows are restricted

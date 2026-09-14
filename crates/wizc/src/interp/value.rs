@@ -480,23 +480,24 @@ impl Value {
         {
             return Self::character(character);
         }
-        thread_local! {
-            static STRINGS: RefCell<HashMap<String, Heap<String>>> = RefCell::new(HashMap::new());
-        }
-        STRINGS.with(|strings| {
-            let mut strings = strings.borrow_mut();
-            if let Some(text) = strings.get(s) {
+        Value::Str(WzString::from_heap(Heap::literal(s)))
+    }
+}
+
+/// A machine's literal load. The slot keeps the first load's rooted handle, so a
+/// later load touches neither the root nor a count ([ADR-0146]).
+pub(crate) fn load_literal(slot: &mut Option<Value>, text: &str) -> Value {
+    match slot {
+        Some(literal) => {
+            if let Value::Str(WzString {
+                repr: StringRepr::Heap(_),
+            }) = literal
+            {
                 super::heap::record_immortal_hit();
-                return Value::Str(WzString::from_heap(text.clone()));
             }
-            let text = Heap::new_immortal_with(
-                s.to_string(),
-                drain_payload::<String>,
-                reset_payload::<String>,
-            );
-            strings.insert(s.to_string(), text.clone());
-            Value::Str(WzString::from_heap(text))
-        })
+            literal.clone()
+        }
+        None => slot.insert(Value::interned_str(text)).clone(),
     }
 }
 

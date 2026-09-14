@@ -3,9 +3,9 @@
     reason = "Engine::default is not const"
 )]
 
+use std::alloc::{Layout, handle_alloc_error};
 #[cfg(not(test))]
-use std::alloc::alloc;
-use std::alloc::{Layout, dealloc, handle_alloc_error};
+use std::alloc::{alloc, dealloc};
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -16,12 +16,13 @@ use std::mem::ManuallyDrop;
 use std::ops::Deref;
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use serde::Serialize;
 
 use super::value::Value;
 #[cfg(test)]
-use fault_tests::planned_alloc as alloc;
+use fault_tests::{planned_alloc as alloc, planned_dealloc as dealloc};
 
 const MT_BIT: usize = 1 << (usize::BITS - 1);
 const COUNT_MASK: usize = !MT_BIT;
@@ -80,6 +81,8 @@ struct FreeBlock {
 struct UnpublishedNode<T: 'static> {
     ptr: NonNull<Node<T>>,
     initialized: bool,
+    /// Acquired as a live counted node, so abandoning it gives the count back.
+    counted: bool,
 }
 
 impl<T: 'static> UnpublishedNode<T> {
@@ -93,11 +96,19 @@ impl<T: 'static> UnpublishedNode<T> {
         Some(unsafe { ManuallyDrop::take(&mut (*self.ptr.as_ptr()).value) })
     }
 
-    fn publish(mut self, node: Node<T>) -> NonNull<Node<T>> {
+    fn fill(&mut self, node: Node<T>) {
         // SAFETY: the guard exclusively owns an allocation for `Node<T>`, and any
         // previous value was taken before this complete node is written.
         unsafe { self.ptr.as_ptr().write(node) };
         self.initialized = true;
+    }
+
+    fn publish(mut self, node: Node<T>) -> NonNull<Node<T>> {
+        self.fill(node);
+        self.release()
+    }
+
+    fn release(self) -> NonNull<Node<T>> {
         let ptr = self.ptr;
         std::mem::forget(self);
         ptr
@@ -106,7 +117,7 @@ impl<T: 'static> UnpublishedNode<T> {
 
 impl<T: 'static> Drop for UnpublishedNode<T> {
     fn drop(&mut self) {
-        abandon_unpublished(self.ptr, self.initialized);
+        abandon_unpublished(self.ptr, self.initialized, self.counted);
     }
 }
 
@@ -568,18 +579,97 @@ fn allocate_node<T: 'static>() -> NonNull<Node<T>> {
         .cast()
 }
 
-fn abandon_unpublished<T: 'static>(ptr: NonNull<Node<T>>, initialized: bool) {
-    let measured = tracking();
-    let _ = engine(|engine| {
-        assert!(engine.live > 0, "an unpublished node was acquired as live");
-        engine.live -= 1;
-        if measured {
-            let counters = &mut engine.counters;
-            counters.logical_frees += 1;
-            counters.system_frees += 1;
-            counters.live -= 1;
-        }
+/// A published literal node. Immortal nodes cross threads under one invariant:
+/// after publication no code writes an immortal node's header or payload.
+#[derive(Clone, Copy)]
+struct Rooted(NonNull<Node<String>>);
+
+// SAFETY: after publication no code writes an immortal node's header or payload,
+// and the root never frees one, so the pointer stays valid on every thread.
+unsafe impl Send for Rooted {}
+// SAFETY: after publication no code writes an immortal node's header or payload,
+// so threads sharing the pointer only read an unwritten header and `String`.
+unsafe impl Sync for Rooted {}
+
+/// Every literal node the process has published, owned until it exits ([ADR-0146]).
+static LITERALS: LazyLock<Mutex<HashMap<&'static str, Rooted>>> = LazyLock::new(Default::default);
+
+fn literal_root() -> MutexGuard<'static, HashMap<&'static str, Rooted>> {
+    LITERALS
+        .lock()
+        .expect("the literal root's critical sections cannot panic")
+}
+
+/// A complete immortal node that no root holds yet, built outside the lock.
+fn literal_candidate(text: &str) -> UnpublishedNode<String> {
+    let mut candidate = UnpublishedNode {
+        ptr: allocate_node::<String>(),
+        initialized: false,
+        counted: false,
+    };
+    candidate.fill(Node {
+        header: Header {
+            word: Cell::new(IMMORTAL),
+            tag: TypeId::of::<String>(),
+        },
+        drain: super::value::drain_payload::<String>,
+        reset: super::value::reset_payload::<String>,
+        value: ManuallyDrop::new(text.to_owned()),
     });
+    candidate
+}
+
+enum Publication {
+    Published(Rooted),
+    Lost(Rooted),
+}
+
+/// Roots `candidate` under `text` unless a load rooted that text first, in which
+/// case the candidate is freed once the lock is released.
+fn publish_literal(text: &str, candidate: UnpublishedNode<String>) -> Publication {
+    let outcome = {
+        let mut root = literal_root();
+        match root.get(text).copied() {
+            Some(rooted) => Some(Publication::Lost(rooted)),
+            None if root.try_reserve(1).is_err() => None,
+            None => {
+                // SAFETY: the candidate holds an initialized node, and once rooted
+                // its payload is never written or freed, so the key outlives the root.
+                let key: &'static str =
+                    unsafe { &*((*candidate.ptr.as_ptr()).value.as_str() as *const str) };
+                let rooted = Rooted(candidate.ptr);
+                root.insert(key, rooted);
+                Some(Publication::Published(rooted))
+            }
+        }
+    };
+    match outcome {
+        Some(Publication::Published(rooted)) => {
+            candidate.release();
+            Publication::Published(rooted)
+        }
+        Some(lost) => {
+            drop(candidate);
+            lost
+        }
+        None => handle_alloc_error(Layout::new::<(&'static str, Rooted)>()),
+    }
+}
+
+fn abandon_unpublished<T: 'static>(ptr: NonNull<Node<T>>, initialized: bool, counted: bool) {
+    if counted {
+        let measured = tracking();
+        let _ = engine(|engine| {
+            assert!(engine.live > 0, "an unpublished node was acquired as live");
+            engine.live -= 1;
+            if measured {
+                let counters = &mut engine.counters;
+                counters.logical_frees += 1;
+                counters.system_frees += 1;
+                counters.live -= 1;
+            }
+        });
+    }
     // SAFETY: the construction guard exclusively owns this `Node<T>` allocation;
     // `initialized` states whether its value was left live before construction failed.
     unsafe {
@@ -741,6 +831,7 @@ impl<T: 'static> Heap<T> {
         let mut unpublished = UnpublishedNode {
             ptr,
             initialized: reused.is_some_and(|block| block.initialized),
+            counted: true,
         };
         let previous = unpublished.take_value();
         let value = build(previous);
@@ -803,31 +894,6 @@ impl<T: 'static> Heap<T> {
         }
     }
 
-    pub(crate) fn new_immortal_with(
-        value: T,
-        drain: fn(&mut T, &mut Vec<Value>),
-        reset: fn(&mut T, T),
-    ) -> Self {
-        let ptr = allocate_node::<T>();
-        // SAFETY: `ptr` exclusively owns uninitialized memory for one `Node<T>`.
-        unsafe {
-            ptr.as_ptr().write(Node {
-                header: Header {
-                    word: Cell::new(IMMORTAL),
-                    tag: TypeId::of::<T>(),
-                },
-                drain,
-                reset,
-                value: ManuallyDrop::new(value),
-            });
-        }
-        record_immortal_allocation();
-        Self {
-            ptr,
-            _confined: PhantomData,
-        }
-    }
-
     pub(crate) fn make_mut(&mut self) -> &mut T
     where
         T: Clone,
@@ -851,7 +917,8 @@ impl<T: 'static> Heap<T> {
     }
 
     fn word(&self) -> usize {
-        // SAFETY: a live heap handle always points to its initialized node header.
+        // SAFETY: a live heap handle always points to its initialized node header;
+        // an immortal one is never written after publication, so no thread races it.
         unsafe { self.ptr.as_ref().header.word.get() }
     }
 
@@ -915,6 +982,36 @@ impl<T: 'static> Heap<T> {
     }
 }
 
+impl Heap<String> {
+    /// The process root's node for `text`, which the first load of that text in
+    /// the process publishes ([ADR-0146]).
+    pub(crate) fn literal(text: &str) -> Self {
+        #[cfg(test)]
+        fault_tests::record_root_load();
+        let found = literal_root().get(text).copied();
+        let rooted = match found {
+            Some(rooted) => {
+                record_immortal_hit();
+                rooted
+            }
+            None => match publish_literal(text, literal_candidate(text)) {
+                Publication::Published(rooted) => {
+                    record_immortal_allocation();
+                    rooted
+                }
+                Publication::Lost(rooted) => {
+                    record_immortal_hit();
+                    rooted
+                }
+            },
+        };
+        Self {
+            ptr: rooted.0,
+            _confined: PhantomData,
+        }
+    }
+}
+
 impl<T: 'static> Clone for Heap<T> {
     fn clone(&self) -> Self {
         let word = self.word();
@@ -948,7 +1045,8 @@ impl<T: 'static> Deref for Heap<T> {
             self.strong_count() > 0,
             "a heap handle points at a live value"
         );
-        // SAFETY: a positive count keeps the initialized value alive for this borrow.
+        // SAFETY: a positive count keeps the initialized value alive for this borrow;
+        // an immortal payload is never written after publication or freed.
         unsafe { &*(&(*self.ptr.as_ptr()).value as *const ManuallyDrop<T> as *const T) }
     }
 }
@@ -1010,6 +1108,9 @@ impl<T: 'static> Drop for Heap<T> {
 
 #[cfg(test)]
 mod fault_tests;
+
+#[cfg(test)]
+mod literal_tests;
 
 #[cfg(test)]
 mod tests {
