@@ -12,9 +12,10 @@ use crate::queries::QueryError;
 use crate::serve::tests::{PROGRAM, scratch};
 
 use super::{
-    LspPosition, completion_items, definition_location, diagnostic_publications, identity::to_uri,
-    protocol::ClientCapabilities, selected_position, transport::Cancellations,
-    transport::request_failed, workspace_edit,
+    diagnostic_publications, features::LspPosition, features::completion_items,
+    features::definition_location, features::selected_position, features::workspace_edit,
+    identity::to_uri, protocol::ClientCapabilities, transport::Cancellations,
+    transport::request_failed,
 };
 
 fn request_profile(work: u64, storage: u64) -> CompilerProfile {
@@ -1675,7 +1676,7 @@ fn contextual_workspace_errors_have_exact_and_abnormal_retirement_boundaries() {
     let original = crate::queries::request_error(&cancelled, format_args!("unknown file"));
     let before = cancelled.usage();
     assert!(cancelled.cancel_handle().cancel());
-    let error = super::contextualize_request_error(
+    let error = super::features::contextualize_request_error(
         &cancelled,
         original,
         format_args!("contextual unknown file"),
@@ -1936,7 +1937,7 @@ fn module_rename_includes_lsp_rename_file() {
         "newName": "entities",
     });
     let request = CompilerRequest::new(CompilerProfile::default());
-    let change = super::rename_at(&request, &service, &params).expect("module rename");
+    let change = super::features::rename_at(&request, &service, &params).expect("module rename");
     let mut output = Vec::new();
     super::transport::publish_temporary_reply(
         &mut output,
@@ -2843,7 +2844,7 @@ fn fitting_retires_the_hole_while_transferring_fits_at_exact_boundaries() {
         line: 11,
         character: 21,
     };
-    let run = |request: &CompilerRequest| super::fitting(request, &service, &position);
+    let run = |request: &CompilerRequest| super::features::fitting(request, &service, &position);
 
     let measured = CompilerRequest::new(CompilerProfile::default());
     let fits = run(&measured).unwrap();
@@ -3016,8 +3017,8 @@ fn projected_query_owners_retire_before_lsp_publication() {
         character: 21,
     };
     assert_boundary(|request| {
-        let owners =
-            super::fitting(request, &completion_service, &completion_position).and_then(|ranked| {
+        let owners = super::features::fitting(request, &completion_service, &completion_position)
+            .and_then(|ranked| {
                 let symbols = selected_position(request, &completion_service, &completion_position)
                     .and_then(|(session, offset)| {
                         session
@@ -3025,7 +3026,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
                             .map_err(QueryError::from)
                     });
                 match symbols {
-                    Ok(symbols) => Ok(super::CompletionOwners { symbols, ranked }),
+                    Ok(symbols) => Ok(super::features::CompletionOwners { symbols, ranked }),
                     Err(error) => ranked
                         .retire_with_request(request)
                         .map_err(QueryError::from)
@@ -3110,7 +3111,7 @@ fn code_action_owners_have_exact_and_abnormal_boundaries() {
     });
     let run = |request: &CompilerRequest, params: &Value| {
         let mut out = Vec::new();
-        match super::code_actions(request, &service, &uris, params) {
+        match super::features::code_actions(request, &service, &uris, params) {
             Ok(actions) => {
                 super::transport::publish_reply(&mut out, request, Some(json!(2)), &actions)
                     .unwrap()
@@ -3893,7 +3894,7 @@ fn uri_and_document_owners_have_exact_and_abnormal_boundaries() {
         "position": { "line": 2, "character": 3 },
     });
     assert_owned_text_request_boundary(|request| {
-        super::lsp_position(request, &position).map(|position| position.path)
+        super::features::lsp_position(request, &position).map(|position| position.path)
     });
 
     for invalid in ["good%2", "good%XZ"] {
@@ -3915,7 +3916,7 @@ fn uri_and_document_owners_have_exact_and_abnormal_boundaries() {
         "position": { "line": "two", "character": 3 },
     });
     let request = CompilerRequest::new(CompilerProfile::default());
-    let error = match super::lsp_position(&request, &invalid_position) {
+    let error = match super::features::lsp_position(&request, &invalid_position) {
         Ok(_) => panic!("an invalid LSP position must be rejected"),
         Err(error) => error,
     };
