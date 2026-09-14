@@ -84,10 +84,10 @@ error. Extending a compiler-phase harness with file loading would combine two fa
 boundaries. The seven-target contract therefore retains the exact reader and CLI fixtures
 instead of adding another target.
 
-The corpus is manually selected and derived, not the output of `cargo afl cmin`. Corpus
-minimization and source-bound qualification remain open until `cmin` runs once for every
-target against a stable Linux revision and the reports are retained. `cargo afl tmin`
-applies only to a retained crash, hang, or invariant failure.
+The corpus is manually selected and derived, not the output of `cargo afl cmin`. AFL++
+`afl-cmin` keeps a coverage-preserving subset of its input, so its output is evidence to
+review against the selected shapes, never an automatic replacement for a semantically
+chosen seed. `cargo afl tmin` applies only to a retained crash, hang, or invariant failure.
 
 ## Reproduction and retention
 
@@ -101,7 +101,14 @@ source identity includes `.gitignore`, which excludes the independent workspace'
 
 For every target the runner stages content-addressed copies of both `corpus/` and
 `regressions/`, plus a separate corpus-only input for `cmin`. It replays each combined
-input twice through the instrumented binary and compares exit status and output digest
+input twice through the instrumented binary and compares exit status and output digest.
+It then runs `cargo afl cmin` on the corpus-only copy, with the fuzz run's memory limit
+and 30-second execution timeout, under the same controlled environment and process-group
+ownership and a separate `--cmin-timeout-seconds` deadline (600 by default). Minimization
+passes only when the command exits cleanly, its staged input keeps the same file digests,
+and its output under `targets/<target>/minimized-corpus/` is a nonempty set of distinct
+regular files whose digests all come from that input. The replay comes first because
+`afl-cmin` drops a crashing input without failing. A failed minimization fails the target
 before fuzzing. AFL runs with a fixed seed, sequential queue,
 no memory limit, a 30-second per-execution timeout and a separate wall-clock deadline.
 The runner admits only a small host-path environment plus its exact compiler and AFL
@@ -121,16 +128,21 @@ inspected before its command failure is finalized, preserving finding and `tmin`
 while keeping the command failure as the primary result.
 
 The report stores executed replays as records containing arguments, working directory,
-standard-input path, and the complete controlled environment. It stores one `cmin`
-suggestion against the corpus-only staging directory for every target and a `tmin`
-suggestion only for each retained finding, all with an explicit `not-run` status and the
-fuzz run's memory and execution-time limits. Hang suggestions select AFL's hang mode. A
-minimized failure enters `fuzz/regressions/<target>/` only after review and a deterministic
-rerun; the runner never mutates tracked corpus.
+standard-input path, and the complete controlled environment. Each target's
+`corpus_minimization` record holds the executed `cmin` arguments, working directory,
+environment, exit status, log digest and timeout and cleanup evidence. It also holds the
+input and output file counts, each file's SHA-256, and a digest over each listing. A
+`tmin` suggestion appears only for each retained finding, with an explicit `not-run`
+status and the fuzz run's memory and execution-time limits. Hang suggestions select AFL's
+hang mode. Minimized corpus output stays under `target/` for review, and a minimized
+failure enters `fuzz/regressions/<target>/` only after review and a deterministic rerun;
+the runner never mutates tracked corpus.
 [`fuzz/README.md`](../../fuzz/README.md) is the contributor runbook.
 
-Linux boundary tests use a fake AFL driver to cover successful build/replay/fuzz,
-wrong-version refusal, missing and short `run_time` evidence, finding-counter disagreement,
+Linux boundary tests use a fake AFL driver to cover successful build/replay/minimize/fuzz,
+a nonzero `cmin` exit, a `cmin` timeout with process-group cleanup, `cmin` output that is
+not a subset of its input, a `cmin` run that changes its staged input, wrong-version
+refusal, missing and short `run_time` evidence, finding-counter disagreement,
 a nonzero AFL exit with retained findings or missing output, an abnormal child exit,
 timeout cleanup of a descendant, an escaped descendant holding the output pipe, source
 stability and preservation of tracked seeds.

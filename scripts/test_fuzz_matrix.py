@@ -44,6 +44,68 @@ def write_executable(path, source):
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
+FAKE_CARGO = (
+    "#!/usr/bin/env python3\n"
+    "import hashlib, os, pathlib, stat, sys, time\n"
+    "args = sys.argv[1:]\n"
+    "if args == ['afl', '--version']:\n"
+    "    print('cargo-afl 0.18.2 (AFL++ version test)')\n"
+    "    sys.exit(0)\n"
+    "if args[:2] == ['afl', 'build']:\n"
+    "    target = args[args.index('--bin') + 1]\n"
+    "    binary = pathlib.Path(os.environ['CARGO_TARGET_DIR']) / "
+    "'debug' / target\n"
+    "    binary.parent.mkdir(parents=True, exist_ok=True)\n"
+    "    binary.write_text(\"#!/usr/bin/env python3\\n"
+    "import hashlib, sys\\n"
+    "print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())\\n\")\n"
+    "    binary.chmod(binary.stat().st_mode | stat.S_IXUSR)\n"
+    "    sys.exit(0)\n"
+    "if args[:2] == ['afl', 'cmin']:\n"
+    "    source = pathlib.Path(args[args.index('-i') + 1])\n"
+    "    minimized = pathlib.Path(args[args.index('-o') + 1])\n"
+    "    minimized.mkdir()\n"
+    "    first = sorted(source.iterdir())[0]\n"
+    "    (minimized / first.name).write_bytes(first.read_bytes())\n"
+    "    print('corpus-minimization-complete')\n"
+    "    sys.exit(0)\n"
+    "if args[:2] == ['afl', 'fuzz']:\n"
+    "    output = pathlib.Path(args[args.index('-o') + 1]) / 'default'\n"
+    "    output.mkdir(parents=True, exist_ok=True)\n"
+    "    (output / 'crashes').mkdir()\n"
+    "    (output / 'hangs').mkdir()\n"
+    "    if True:\n"
+    "        (output / 'fuzzer_stats').write_text('run_time : 1\\n"
+    "execs_done : 1\\nsaved_crashes : 0\\nsaved_hangs : 0\\n')\n"
+    "    print('bounded-fuzz-complete')\n"
+    "    sys.exit(0)\n"
+    "sys.exit(91)\n"
+)
+
+
+def install_fake_afl(directory, root):
+    tools = Path(directory) / "tools"
+    tools.mkdir()
+    fake_cargo = tools / "cargo"
+    write_executable(fake_cargo, FAKE_CARGO)
+    write_executable(tools / "rustc", "#!/bin/sh\necho fixture-rustc\n")
+    environment = dict(os.environ)
+    environment["PATH"] = str(tools) + os.pathsep + environment.get("PATH", "")
+    environment["CARGO_HOME"] = str(Path(root) / "target" / "cargo-home")
+    return fake_cargo, environment
+
+
+def tracked_corpus_digests(root):
+    corpus = Path(root) / "fuzz" / "corpus"
+    return {
+        path.relative_to(corpus).as_posix(): hashlib.sha256(
+            path.read_bytes()
+        ).hexdigest()
+        for path in sorted(corpus.rglob("*"))
+        if path.is_file()
+    }
+
+
 def make_repository(root):
     root = Path(root)
     (root / "fuzz" / "fuzz_targets").mkdir(parents=True)
@@ -477,7 +539,6 @@ class CommandTests(unittest.TestCase):
             root = Path(directory).resolve()
             evidence = root / "target" / "matrix"
             target_root = evidence / "targets" / "lexer"
-            corpus_input_dir = target_root / "corpus-input"
             binary = evidence / "build" / "debug" / "lexer"
             finding = (
                 target_root
@@ -511,12 +572,12 @@ class CommandTests(unittest.TestCase):
                 root,
                 binary,
                 findings,
-                corpus_input_dir,
                 target_root,
                 evidence,
                 {"PATH": "/controlled"},
             )
 
+            self.assertNotIn("cmin", suggested)
             self.assertEqual(len(suggested["tmin"]), 2)
             command = suggested["tmin"][0]
             self.assertEqual(
@@ -948,43 +1009,8 @@ class MatrixTests(unittest.TestCase):
             make_repository(root)
             regression = root / "fuzz" / "regressions" / "lexer" / "fixed-input"
             regression.write_bytes(b"retained-regression")
-            tools = Path(directory) / "tools"
-            tools.mkdir()
-            fake_cargo = tools / "cargo"
-            write_executable(
-                fake_cargo,
-                "#!/usr/bin/env python3\n"
-                "import hashlib, os, pathlib, stat, sys\n"
-                "args = sys.argv[1:]\n"
-                "if args == ['afl', '--version']:\n"
-                "    print('cargo-afl 0.18.2 (AFL++ version test)')\n"
-                "    sys.exit(0)\n"
-                "if args[:2] == ['afl', 'build']:\n"
-                "    target = args[args.index('--bin') + 1]\n"
-                "    binary = pathlib.Path(os.environ['CARGO_TARGET_DIR']) / "
-                "'debug' / target\n"
-                "    binary.parent.mkdir(parents=True, exist_ok=True)\n"
-                "    binary.write_text(\"#!/usr/bin/env python3\\n"
-                "import hashlib, sys\\n"
-                "print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())\\n\")\n"
-                "    binary.chmod(binary.stat().st_mode | stat.S_IXUSR)\n"
-                "    sys.exit(0)\n"
-                "if args[:2] == ['afl', 'fuzz']:\n"
-                "    output = pathlib.Path(args[args.index('-o') + 1]) / 'default'\n"
-                "    output.mkdir(parents=True, exist_ok=True)\n"
-                "    (output / 'crashes').mkdir()\n"
-                "    (output / 'hangs').mkdir()\n"
-                "    if True:\n"
-                "        (output / 'fuzzer_stats').write_text('run_time : 1\\n"
-                "execs_done : 1\\nsaved_crashes : 0\\nsaved_hangs : 0\\n')\n"
-                "    print('bounded-fuzz-complete')\n"
-                "    sys.exit(0)\n"
-                "sys.exit(91)\n",
-            )
-            write_executable(tools / "rustc", "#!/bin/sh\necho fixture-rustc\n")
-            environment = dict(os.environ)
-            environment["PATH"] = str(tools) + os.pathsep + environment.get("PATH", "")
-            environment["CARGO_HOME"] = str(root / "target" / "cargo-home")
+            tracked_corpus = tracked_corpus_digests(root)
+            fake_cargo, environment = install_fake_afl(directory, root)
             output = root / "target" / "fuzz-matrix"
             report = run_matrix(
                 root,
@@ -1083,15 +1109,43 @@ class MatrixTests(unittest.TestCase):
                 report["configuration"]["controlled_environment"],
             )
             self.assertNotIn("replay", suggested)
+            self.assertNotIn("cmin", suggested)
+            minimization = target["corpus_minimization"]
+            self.assertEqual(minimization["status"], "pass")
+            self.assertTrue(_command_passed(minimization))
+            self.assertEqual(minimization["argv"][:3], ["cargo", "afl", "cmin"])
+            self.assertEqual(minimization["cwd"], str(root.resolve()))
             self.assertEqual(
-                suggested["cmin"]["argv"][:3],
-                ["cargo", "afl", "cmin"],
+                minimization["environment"],
+                report["configuration"]["controlled_environment"],
             )
-            cmin_argv = suggested["cmin"]["argv"]
+            self.assertEqual(
+                (output / minimization["log"]).read_text(encoding="utf-8"),
+                "corpus-minimization-complete\n",
+            )
+            cmin_argv = minimization["argv"]
             cmin_input = Path(cmin_argv[cmin_argv.index("-i") + 1])
+            cmin_output = Path(cmin_argv[cmin_argv.index("-o") + 1])
+            self.assertEqual(cmin_output, output / minimization["output"]["path"])
+            self.assertTrue(cmin_output.is_relative_to(output / "targets" / "lexer"))
             cmin_digests = {path.name for path in cmin_input.iterdir()}
             self.assertEqual(cmin_digests, corpus_digests)
             self.assertTrue(regression_digests.isdisjoint(cmin_digests))
+            self.assertEqual(minimization["input"]["file_count"], 3)
+            self.assertEqual(
+                {entry["sha256"] for entry in minimization["input"]["files"]},
+                corpus_digests,
+            )
+            self.assertTrue(minimization["input_unchanged"])
+            self.assertEqual(minimization["output"]["file_count"], 1)
+            self.assertEqual(
+                minimization["output"]["files"][0]["sha256"],
+                hashlib.sha256(
+                    next(cmin_output.iterdir()).read_bytes()
+                ).hexdigest(),
+            )
+            self.assertTrue(minimization["output_subset_of_input"])
+            self.assertEqual(len(minimization["output"]["sha256"]), 64)
             fuzz_argv = target["fuzz"]["argv"]
             fuzz_input = Path(fuzz_argv[fuzz_argv.index("-i") + 1])
             self.assertEqual(
@@ -1099,9 +1153,7 @@ class MatrixTests(unittest.TestCase):
                 corpus_digests | regression_digests,
             )
             self.assertEqual(suggested["tmin"], [])
-            self.assertTrue(
-                (output / suggested["cmin"]["output_parent"]).is_dir()
-            )
+            self.assertEqual(tracked_corpus_digests(root), tracked_corpus)
             retained = json.loads(
                 (output / "execution.json").read_text(encoding="utf-8")
             )
@@ -1362,6 +1414,112 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(rejected["targets"], [])
             self.assertEqual(rejected["failure"]["stage"], "tool-versions")
             self.assertTrue(rejected["provenance"]["sources_stable"])
+
+    def test_corpus_minimization_failures_stop_the_target_before_fuzzing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "checkout"
+            root.mkdir()
+            make_repository(root)
+            tracked_corpus = tracked_corpus_digests(root)
+            fake_cargo, environment = install_fake_afl(directory, root)
+            valid_fake_cargo = fake_cargo.read_text(encoding="utf-8")
+            successful_cmin = (
+                "    print('corpus-minimization-complete')\n    sys.exit(0)\n"
+            )
+            first_copy = (
+                "    (minimized / first.name).write_bytes(first.read_bytes())\n"
+            )
+            cases = (
+                (
+                    "nonzero-exit",
+                    valid_fake_cargo.replace(
+                        successful_cmin,
+                        "    print('cmin refused')\n    sys.exit(5)\n",
+                    ),
+                    5,
+                    ["cargo afl cmin failed: exited with code 5"],
+                ),
+                (
+                    "timeout",
+                    valid_fake_cargo.replace(
+                        "    minimized.mkdir()\n",
+                        "    print('cmin stalled', flush=True)\n"
+                        "    time.sleep(30)\n",
+                    ),
+                    0.5,
+                    ["cargo afl cmin failed: timed out; required process-group"],
+                ),
+                (
+                    "foreign-output",
+                    valid_fake_cargo.replace(
+                        first_copy,
+                        "    (minimized / 'invented').write_bytes(b'not a seed')\n",
+                    ),
+                    5,
+                    ["cargo afl cmin output is not a distinct subset of its input"],
+                ),
+                (
+                    "mutated-input",
+                    valid_fake_cargo.replace(
+                        first_copy, first_copy + "    first.write_bytes(b'mutated')\n"
+                    ),
+                    5,
+                    ["cargo afl cmin changed its staged input"],
+                ),
+            )
+            for name, source, timeout, reasons in cases:
+                with self.subTest(case=name):
+                    fake_cargo.write_text(source, encoding="utf-8")
+                    started = time.monotonic()
+                    report = run_matrix(
+                        root,
+                        root / "target" / f"cmin-{name}",
+                        targets=["lexer"],
+                        fuzz_seconds=1,
+                        build_timeout_seconds=5,
+                        replay_timeout_seconds=5,
+                        fuzz_timeout_slack_seconds=1,
+                        cmin_timeout_seconds=timeout,
+                        environment=environment,
+                    )
+                    self.assertLess(time.monotonic() - started, 20)
+                    target = report["targets"][0]
+                    minimization = target["corpus_minimization"]
+                    self.assertEqual(report["status"], "fail")
+                    self.assertEqual(target["status"], "fail")
+                    self.assertEqual(minimization["status"], "fail")
+                    self.assertEqual(
+                        [failure["stage"] for failure in report["failures"]],
+                        ["target:lexer:cmin"] * len(reasons),
+                    )
+                    for failure, reason in zip(report["failures"], reasons):
+                        self.assertIn(reason, failure["reason"])
+                    self.assertIsNone(target["fuzz"])
+                    self.assertIsNone(target["afl_stats"])
+                    self.assertEqual(minimization["input"]["file_count"], 3)
+                    self.assertTrue(report["provenance"]["sources_stable"])
+                    self.assertEqual(tracked_corpus_digests(root), tracked_corpus)
+                    if name == "nonzero-exit":
+                        self.assertEqual(minimization["exit_code"], 5)
+                        self.assertFalse(minimization["timed_out"])
+                        self.assertTrue(minimization["input_unchanged"])
+                        self.assertEqual(minimization["output"]["file_count"], 1)
+                        self.assertTrue(minimization["output_subset_of_input"])
+                    if name == "timeout":
+                        self.assertTrue(minimization["timed_out"])
+                        self.assertTrue(
+                            minimization["process_group_cleanup_required"]
+                        )
+                        self.assertFalse(minimization["forced_process_group_cleanup"])
+                        self.assertEqual(
+                            minimization["termination_signal"], signal.SIGTERM
+                        )
+                        self.assertIsNone(minimization["output"])
+                    if name == "foreign-output":
+                        self.assertEqual(minimization["exit_code"], 0)
+                        self.assertFalse(minimization["output_subset_of_input"])
+                    if name == "mutated-input":
+                        self.assertFalse(minimization["input_unchanged"])
 
     def test_exceptions_retain_a_terminal_report(self):
         with tempfile.TemporaryDirectory() as directory:

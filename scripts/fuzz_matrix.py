@@ -18,7 +18,7 @@ import time
 import tomllib
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 TARGETS = (
     "lexer",
     "parser",
@@ -31,6 +31,7 @@ TARGETS = (
 DEFAULT_FUZZ_SECONDS = 300
 DEFAULT_BUILD_TIMEOUT_SECONDS = 900.0
 DEFAULT_REPLAY_TIMEOUT_SECONDS = 10.0
+DEFAULT_CMIN_TIMEOUT_SECONDS = 600.0
 DEFAULT_FUZZ_TIMEOUT_SLACK_SECONDS = 30.0
 DEFAULT_STREAM_DRAIN_TIMEOUT_SECONDS = 0.5
 REPLAY_REPETITIONS = 2
@@ -1263,7 +1264,6 @@ def suggested_minimization_commands(
     root,
     binary,
     findings,
-    corpus_input_dir,
     target_root,
     evidence_root,
     environment,
@@ -1272,13 +1272,9 @@ def suggested_minimization_commands(
     target_root = _validate_controlled_path(
         evidence_root, target_root, "fuzz target evidence directory"
     )
-    minimized_corpus = _validate_controlled_path(
-        target_root, target_root / "minimized-corpus", "minimized corpus output"
-    )
     minimized_findings = _validate_controlled_path(
         target_root, target_root / "minimized-findings", "minimized finding directory"
     )
-    minimized_corpus.parent.mkdir(parents=True, exist_ok=True)
     if findings:
         minimized_findings.mkdir(parents=True, exist_ok=True)
     tmin = []
@@ -1302,17 +1298,117 @@ def suggested_minimization_commands(
         "execution_status": "not-run",
         "cwd": str(Path(root).resolve()),
         "environment": {key: environment[key] for key in sorted(environment)},
-        "cmin": {
-            "argv": cmin_command(corpus_input_dir, minimized_corpus, binary),
-            "output_parent": minimized_corpus.parent.relative_to(
-                evidence_root
-            ).as_posix(),
-        },
         "tmin": tmin,
         "tracked_corpus_mutation": (
             "none; review minimized artifacts before copying them"
         ),
     }
+
+
+def _file_inventory(directory, evidence_root, label):
+    evidence_root = _lexical_absolute(evidence_root, Path.cwd())
+    directory = _validate_controlled_path(evidence_root, directory, label)
+    status = _lstat(directory)
+    if status is None:
+        return None
+    if _is_link_like_status(status) or not stat.S_ISDIR(status.st_mode):
+        raise ValueError(f"{label} must be a regular non-link directory: {directory}")
+    files = []
+    for path in sorted(directory.iterdir()):
+        _, opened, digest = _hash_regular_file(path, directory, f"{label} entry")
+        files.append({"bytes": opened.st_size, "name": path.name, "sha256": digest})
+    encoded = json.dumps(files, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {
+        "file_count": len(files),
+        "files": files,
+        "path": directory.relative_to(evidence_root).as_posix(),
+        "sha256": sha256_bytes(encoded),
+    }
+
+
+def run_corpus_minimization(
+    root,
+    binary,
+    corpus_input_dir,
+    target_root,
+    evidence_root,
+    environment,
+    timeout_seconds,
+):
+    evidence_root = _lexical_absolute(evidence_root, Path.cwd())
+    target_root = _validate_controlled_path(
+        evidence_root, target_root, "fuzz target evidence directory"
+    )
+    corpus_input_dir = _validate_controlled_path(
+        target_root, corpus_input_dir, "corpus minimization input"
+    )
+    minimized_corpus = _validate_controlled_path(
+        target_root, target_root / "minimized-corpus", "minimized corpus output"
+    )
+    if _lstat(minimized_corpus) is not None:
+        raise ValueError(f"minimized corpus output already exists: {minimized_corpus}")
+    input_before = _file_inventory(
+        corpus_input_dir, evidence_root, "corpus minimization input"
+    )
+    if input_before is None or not input_before["file_count"]:
+        raise ValueError("corpus minimization input has no staged corpus seeds")
+
+    run = run_controlled(
+        cmin_command(corpus_input_dir, minimized_corpus, binary),
+        root,
+        environment,
+        target_root / "cmin.log",
+        timeout_seconds,
+        evidence_root=evidence_root,
+    )
+    record = {
+        **run,
+        "cwd": str(Path(root).resolve()),
+        "environment": {key: environment[key] for key in sorted(environment)},
+        "input": input_before,
+        "input_unchanged": None,
+        "output": None,
+        "output_subset_of_input": None,
+        "status": "fail",
+        "tracked_corpus_mutation": (
+            "none; minimized output stays under target/ for review"
+        ),
+    }
+    command_passed = _command_passed(run)
+    failures = []
+    if not command_passed:
+        failures.append(_command_failure_reason("cargo afl cmin", run))
+    if run["spawn_error"] is None:
+        try:
+            input_after = _file_inventory(
+                corpus_input_dir, evidence_root, "corpus minimization input"
+            )
+            record["input_unchanged"] = input_after == input_before
+            if not record["input_unchanged"]:
+                failures.append("cargo afl cmin changed its staged input")
+            output = _file_inventory(
+                minimized_corpus, evidence_root, "minimized corpus output"
+            )
+            record["output"] = output
+            if output is None:
+                if command_passed:
+                    failures.append("cargo afl cmin created no output directory")
+            else:
+                input_digests = {entry["sha256"] for entry in input_before["files"]}
+                output_digests = [entry["sha256"] for entry in output["files"]]
+                record["output_subset_of_input"] = len(output_digests) == len(
+                    set(output_digests)
+                ) and set(output_digests) <= input_digests
+                if not output_digests:
+                    failures.append("cargo afl cmin selected no inputs")
+                if not record["output_subset_of_input"]:
+                    failures.append(
+                        "cargo afl cmin output is not a distinct subset of its input"
+                    )
+        except Exception as error:
+            failures.append(f"{type(error).__name__}: {error}")
+    record["status"] = "fail" if failures else "pass"
+    return record, failures
 
 
 def _target_paths(output, target):
@@ -1373,6 +1469,7 @@ def run_matrix(
     build_timeout_seconds=DEFAULT_BUILD_TIMEOUT_SECONDS,
     replay_timeout_seconds=DEFAULT_REPLAY_TIMEOUT_SECONDS,
     fuzz_timeout_slack_seconds=DEFAULT_FUZZ_TIMEOUT_SLACK_SECONDS,
+    cmin_timeout_seconds=DEFAULT_CMIN_TIMEOUT_SECONDS,
     environment=None,
 ):
     if sys.platform != "linux":
@@ -1388,6 +1485,7 @@ def run_matrix(
         ("build_timeout_seconds", build_timeout_seconds),
         ("replay_timeout_seconds", replay_timeout_seconds),
         ("fuzz_timeout_slack_seconds", fuzz_timeout_slack_seconds),
+        ("cmin_timeout_seconds", cmin_timeout_seconds),
     ):
         if value <= 0 or not math.isfinite(value):
             raise ValueError(f"{name} must be finite and positive")
@@ -1410,6 +1508,7 @@ def run_matrix(
             "build_timeout_seconds": build_timeout_seconds,
             "replay_timeout_seconds": replay_timeout_seconds,
             "fuzz_process_timeout_seconds": fuzz_seconds + fuzz_timeout_slack_seconds,
+            "cmin_timeout_seconds": cmin_timeout_seconds,
             "afl_random_seed": 1,
             "afl_queue_order": "sequential",
             "afl_memory_limit": "none",
@@ -1551,6 +1650,7 @@ def run_matrix(
                     "build": None,
                     "seeds": [],
                     "replay_records": [],
+                    "corpus_minimization": None,
                     "fuzz": None,
                     "afl_stats": None,
                     "findings": [],
@@ -1601,7 +1701,6 @@ def run_matrix(
                             root,
                             paths["binary"],
                             [],
-                            paths["corpus_input"],
                             paths["root"],
                             output,
                             controlled_env,
@@ -1627,6 +1726,27 @@ def run_matrix(
                         reason = "one or more deterministic seed replays failed"
                         target_report["status"] = "fail"
                         target_report["failure"] = fail(target_stage, reason)
+                        continue
+
+                    target_stage = f"target:{target}:cmin"
+                    stage = target_stage
+                    minimization, reasons = run_corpus_minimization(
+                        root,
+                        paths["binary"],
+                        paths["corpus_input"],
+                        paths["root"],
+                        output,
+                        controlled_env,
+                        cmin_timeout_seconds,
+                    )
+                    target_report["corpus_minimization"] = minimization
+                    if reasons:
+                        target_report["status"] = "fail"
+                        target_report["failure"] = fail(target_stage, reasons[0])
+                        if reasons[1:]:
+                            target_report["additional_failures"] = [
+                                fail(target_stage, reason) for reason in reasons[1:]
+                            ]
                         continue
 
                     target_stage = f"target:{target}:fuzz"
@@ -1664,7 +1784,6 @@ def run_matrix(
                                 root,
                                 paths["binary"],
                                 findings,
-                                paths["corpus_input"],
                                 paths["root"],
                                 output,
                                 controlled_env,
@@ -1852,6 +1971,12 @@ def main():
         default=DEFAULT_FUZZ_TIMEOUT_SLACK_SECONDS,
         help="extra process deadline beyond AFL's own -V deadline",
     )
+    parser.add_argument(
+        "--cmin-timeout-seconds",
+        type=_positive_float,
+        default=DEFAULT_CMIN_TIMEOUT_SECONDS,
+        help="process deadline for each target's cargo afl cmin run",
+    )
     args = parser.parse_args()
     if sys.platform != "linux":
         parser.error("this runner requires Linux and AFL process-group control")
@@ -1865,6 +1990,7 @@ def main():
             build_timeout_seconds=args.build_timeout_seconds,
             replay_timeout_seconds=args.replay_timeout_seconds,
             fuzz_timeout_slack_seconds=args.fuzz_timeout_slack_seconds,
+            cmin_timeout_seconds=args.cmin_timeout_seconds,
         )
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         print(error, file=sys.stderr)
