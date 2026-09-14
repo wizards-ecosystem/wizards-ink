@@ -7,7 +7,7 @@ Historical author claims, independent implementation reviews, task-scope reviews
 Implementation review: current-source-reviewed: 82, not-reviewed: 68.
 Scope review: review-inputs-changed: 150. Catalog identity joins matching: 150/150.
 Review freshness compares recorded hashes with current files. Scope freshness also includes the catalog and cited law/context; its implementation snapshot never credits a solution or a run.
-Changed recorded scope context: `ROADMAP.md`, `STATUS.md`.
+Changed recorded scope context: `ROADMAP.md`, `STATUS.md`, `docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md`, `docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md`, `docs/spec/03-types.md`, `docs/spec/05-functions.md`, `docs/spec/10-traits.md`.
 Current verification: not-run: 68, pass: 82.
 Recorded process budgets: pass at 120s: 82.
 Each budget applies to one subprocess, not the whole file. A pass at a longer budget does not establish a pass at a shorter one; earlier observations remain retained.
