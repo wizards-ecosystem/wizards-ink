@@ -12,8 +12,8 @@ use crate::queries::QueryError;
 use crate::serve::tests::{PROGRAM, scratch};
 
 use super::{
-    LspPosition, completion_items, definition_location, diagnostic_publications,
-    protocol::ClientCapabilities, selected_position, to_uri, transport::Cancellations,
+    LspPosition, completion_items, definition_location, diagnostic_publications, identity::to_uri,
+    protocol::ClientCapabilities, selected_position, transport::Cancellations,
     transport::request_failed, workspace_edit,
 };
 
@@ -77,7 +77,7 @@ fn stage_changed_document(
     version: i64,
 ) -> Result<super::StagedDocumentMaps, QueryError> {
     let mut staged = super::copy_document_maps(request, document_uris, versions)?;
-    let key = super::version_key_with_request(request, file)?;
+    let key = super::identity::version_key_with_request(request, file)?;
     super::insert_version_entry(request, &mut staged, key, version)?;
     Ok(staged)
 }
@@ -89,7 +89,7 @@ fn stage_closed_document(
     file: &str,
 ) -> Result<super::StagedDocumentMaps, QueryError> {
     let mut staged = super::copy_document_maps(request, document_uris, versions)?;
-    let key = super::version_key_with_request(request, file)?;
+    let key = super::identity::version_key_with_request(request, file)?;
     super::remove_entry(
         request,
         &mut staged.document_uris,
@@ -281,8 +281,8 @@ fn typed_diagnostic_batch_reaches_answer_admission_and_zero_bytes_stays_sticky()
 #[test]
 fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
     use super::{
-        DocumentChange, DocumentState, document_entry_count, precharge_document_entry_retirement,
-        prepare_documents, prepare_publications, version_key,
+        DocumentChange, DocumentState, document_entry_count, identity::version_key,
+        precharge_document_entry_retirement, prepare_documents, prepare_publications,
     };
     use crate::queries::{QueryError, Service};
     use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
@@ -433,7 +433,7 @@ fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
 
 #[test]
 fn changed_and_closed_document_staging_has_exact_work_and_storage_boundaries() {
-    use super::{DocumentChange, DocumentState, prepare_documents, version_key};
+    use super::{DocumentChange, DocumentState, identity::version_key, prepare_documents};
     use crate::queries::{QueryError, Service};
     use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
 
@@ -575,8 +575,8 @@ fn changed_and_closed_document_staging_has_exact_work_and_storage_boundaries() {
 #[test]
 fn cancelling_a_ready_change_or_close_keeps_documents_and_publications() {
     use super::{
-        DocumentChange, DocumentState, StagedDocumentMaps, prepare_documents, prepare_publications,
-        version_key,
+        DocumentChange, DocumentState, StagedDocumentMaps, identity::version_key,
+        prepare_documents, prepare_publications,
     };
     use crate::queries::{QueryError, Service};
     use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest, CompilerUsage};
@@ -735,7 +735,7 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
     let main = root.join("main.wzi");
     let shared = root.join("shared.wzi");
     let file = shared.display().to_string();
-    let key = super::version_key(&file);
+    let key = super::identity::version_key(&file);
 
     let opened = || {
         std::fs::write(&main, MAIN).unwrap();
@@ -760,7 +760,7 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
         let next = (|| {
             let mut staged = super::copy_document_maps(request, uris, versions)?;
             if !save {
-                let key = super::version_key_with_request(request, &file)?;
+                let key = super::identity::version_key_with_request(request, &file)?;
                 super::insert_version_entry(request, &mut staged, key, 2)?;
             }
             Ok::<_, QueryError>(staged)
@@ -2293,8 +2293,9 @@ fn typed_diagnostic_publications_preserve_utf16_payloads_and_clean_files() {
     service
         .open_buffer(clean, "fn main() {}\n".to_string())
         .unwrap();
-    let uris = std::collections::HashMap::from([(super::version_key(file), file.to_string())]);
-    let versions = std::collections::HashMap::from([(super::version_key(file), 7)]);
+    let uris =
+        std::collections::HashMap::from([(super::identity::version_key(file), file.to_string())]);
+    let versions = std::collections::HashMap::from([(super::identity::version_key(file), 7)]);
     let diagnostics: Vec<_> = [("first", Severity::Error), ("second", Severity::Warning)]
         .into_iter()
         .map(|(code, severity)| FileDiagnostic {
@@ -2327,14 +2328,14 @@ fn typed_diagnostic_publications_preserve_utf16_payloads_and_clean_files() {
         rendered,
         vec![
             (
-                super::version_key(file),
+                super::identity::version_key(file),
                 json!({ "uri": file, "version": 7, "diagnostics": [
             { "range": range, "severity": 1, "code": "first", "source": "wzi", "message": "Unicode" },
             { "range": range, "severity": 2, "code": "second", "source": "wzi", "message": "Unicode" },
         ] })
             ),
             (
-                super::version_key(clean),
+                super::identity::version_key(clean),
                 json!({ "uri": clean, "diagnostics": [] })
             ),
         ]
@@ -2513,8 +2514,8 @@ fn initialize_projection_has_exact_request_boundaries() {
     });
     let run = |request: &CompilerRequest, service: &mut crate::queries::Service| {
         let capabilities = ClientCapabilities::from_initialize_with_request(request, &params)?;
-        let root =
-            super::root_path_with_request(request, &params)?.expect("the fixture declares a root");
+        let root = super::identity::root_path_with_request(request, &params)?
+            .expect("the fixture declares a root");
         let id = json!(7);
         let result = super::protocol::initialize_result(capabilities);
         let (response, warning) =
@@ -3098,7 +3099,7 @@ fn code_action_owners_have_exact_and_abnormal_boundaries() {
     let file = "untitled:owned-code-action";
     let mut service = crate::queries::Service::new();
     service.open_buffer(file, BROKEN.to_string()).unwrap();
-    let uris = HashMap::from([(super::version_key(file), file.to_string())]);
+    let uris = HashMap::from([(super::identity::version_key(file), file.to_string())]);
     let params = json!({
         "textDocument": { "uri": file },
         "range": {
@@ -3781,56 +3782,67 @@ fn shutdown_closes_the_door_and_exit_needs_it() {
 #[test]
 fn file_uris_convert_to_paths_strictly() {
     assert_eq!(
-        super::from_uri("file:///home/u/c.wzi").unwrap(),
+        super::identity::from_uri("file:///home/u/c.wzi").unwrap(),
         "/home/u/c.wzi"
     );
-    assert_eq!(super::to_uri("/home/u/c.wzi"), "file:///home/u/c.wzi");
     assert_eq!(
-        super::from_uri("file://LOCALHOST/home/a%20b.wzi").unwrap(),
+        super::identity::to_uri("/home/u/c.wzi"),
+        "file:///home/u/c.wzi"
+    );
+    assert_eq!(
+        super::identity::from_uri("file://LOCALHOST/home/a%20b.wzi").unwrap(),
         "/home/a b.wzi"
     );
     assert_eq!(
-        super::from_uri("file://local%68ost/home/a%20b.wzi").unwrap(),
+        super::identity::from_uri("file://local%68ost/home/a%20b.wzi").unwrap(),
         "/home/a b.wzi"
     );
     assert_eq!(
-        super::to_uri(&super::from_uri("untitled:Untitled%201").unwrap()),
+        super::identity::to_uri(&super::identity::from_uri("untitled:Untitled%201").unwrap()),
         "untitled:Untitled%201"
     );
     assert_eq!(
-        super::to_uri(&super::from_uri("vscode-notebook-cell:/Book/Cell%201").unwrap()),
+        super::identity::to_uri(
+            &super::identity::from_uri("vscode-notebook-cell:/Book/Cell%201").unwrap()
+        ),
         "vscode-notebook-cell:/Book/Cell%201"
     );
     assert_eq!(
-        super::from_uri("FILE:///home/a%20b/c.wzi").unwrap(),
+        super::identity::from_uri("FILE:///home/a%20b/c.wzi").unwrap(),
         "/home/a b/c.wzi"
     );
     assert_eq!(
-        super::from_uri("file:/home/u/c.wzi").unwrap(),
+        super::identity::from_uri("file:/home/u/c.wzi").unwrap(),
         "/home/u/c.wzi"
     );
     if cfg!(windows) {
         assert_eq!(
-            super::from_uri("file:///C:/a%20b/c.wzi").unwrap(),
+            super::identity::from_uri("file:///C:/a%20b/c.wzi").unwrap(),
             "C:/a b/c.wzi"
         );
-        assert_eq!(super::to_uri("C:/a b/c.wzi"), "file:///C:/a%20b/c.wzi");
         assert_eq!(
-            super::from_uri("file://server/share/a%20b.wzi").unwrap(),
+            super::identity::to_uri("C:/a b/c.wzi"),
+            "file:///C:/a%20b/c.wzi"
+        );
+        assert_eq!(
+            super::identity::from_uri("file://server/share/a%20b.wzi").unwrap(),
             "//server/share/a b.wzi"
         );
         assert_eq!(
-            super::to_uri(r"\\server\share\a b.wzi"),
+            super::identity::to_uri(r"\\server\share\a b.wzi"),
             "file://server/share/a%20b.wzi"
         );
-        assert!(super::from_uri("file:///C:/a%5Cb.wzi").is_err());
+        assert!(super::identity::from_uri("file:///C:/a%5Cb.wzi").is_err());
     } else {
         assert_eq!(
-            super::from_uri("file:///C:/a%20b/c.wzi").unwrap(),
+            super::identity::from_uri("file:///C:/a%20b/c.wzi").unwrap(),
             "/C:/a b/c.wzi"
         );
-        assert!(super::from_uri("file://server/share/a%20b.wzi").is_err());
-        assert_eq!(super::to_uri(r"/tmp/a\b.wzi"), "file:///tmp/a%5Cb.wzi");
+        assert!(super::identity::from_uri("file://server/share/a%20b.wzi").is_err());
+        assert_eq!(
+            super::identity::to_uri(r"/tmp/a\b.wzi"),
+            "file:///tmp/a%5Cb.wzi"
+        );
     }
     for uri in [
         "file:///tmp/%",
@@ -3843,34 +3855,38 @@ fn file_uris_convert_to_paths_strictly() {
         "file:///tmp\\main.wzi",
         "file:relative.wzi",
     ] {
-        assert!(super::from_uri(uri).is_err(), "accepted {uri}");
+        assert!(super::identity::from_uri(uri).is_err(), "accepted {uri}");
     }
 }
 
 #[test]
 fn uri_and_document_owners_have_exact_and_abnormal_boundaries() {
     assert_owned_text_request_boundary(|request| {
-        super::percent_decode_with_request(request, "a%20b")
+        super::identity::percent_decode_with_request(request, "a%20b")
     });
     assert_owned_text_request_boundary(|request| {
-        super::percent_decode_path_with_request(request, "/a%20b/c.wzi")
+        super::identity::percent_decode_path_with_request(request, "/a%20b/c.wzi")
     });
     assert_owned_text_request_boundary(|request| {
-        super::percent_encode_with_request(request, "a b.wzi")
+        super::identity::percent_encode_with_request(request, "a b.wzi")
     });
     assert_owned_text_request_boundary(|request| {
-        super::from_uri_with_request(request, "file:///a%20b.wzi")
+        super::identity::from_uri_with_request(request, "file:///a%20b.wzi")
     });
-    assert_owned_text_request_boundary(|request| super::to_uri_with_request(request, "a b.wzi"));
+    assert_owned_text_request_boundary(|request| {
+        super::identity::to_uri_with_request(request, "a b.wzi")
+    });
 
     let file = "untitled:owned-uri";
-    let key = super::version_key(file);
+    let key = super::identity::version_key(file);
     let uris = HashMap::from([(key, file.to_string())]);
-    assert_owned_text_request_boundary(|request| super::uri_for_with_request(request, file, &uris));
+    assert_owned_text_request_boundary(|request| {
+        super::identity::uri_for_with_request(request, file, &uris)
+    });
 
     let document = json!({ "textDocument": { "uri": "file:///a%20b.wzi" } });
     assert_owned_text_request_boundary(|request| {
-        super::document_with_request(request, &document).map(|(_, path)| path)
+        super::identity::document_with_request(request, &document).map(|(_, path)| path)
     });
     let position = json!({
         "textDocument": { "uri": "file:///a%20b.wzi" },
@@ -3882,13 +3898,14 @@ fn uri_and_document_owners_have_exact_and_abnormal_boundaries() {
 
     for invalid in ["good%2", "good%XZ"] {
         let request = CompilerRequest::new(CompilerProfile::default());
-        let error = super::percent_decode_with_request(&request, invalid).unwrap_err();
+        let error = super::identity::percent_decode_with_request(&request, invalid).unwrap_err();
         assert!(matches!(&error, QueryError::Request(_)));
         crate::queries::prepare_query_error(&request, error, |_| Ok(())).unwrap();
         request.try_publish().unwrap();
     }
     let request = CompilerRequest::new(CompilerProfile::default());
-    let error = super::percent_decode_path_with_request(&request, "/good/a%2Fb.wzi").unwrap_err();
+    let error =
+        super::identity::percent_decode_path_with_request(&request, "/good/a%2Fb.wzi").unwrap_err();
     assert!(matches!(&error, QueryError::Request(_)));
     crate::queries::prepare_query_error(&request, error, |_| Ok(())).unwrap();
     request.try_publish().unwrap();
@@ -4131,7 +4148,7 @@ fn a_virtual_document_keeps_its_uri_and_has_no_filename_diagnostic() {
 fn initialize_accepts_a_workspace_folder_when_legacy_roots_are_absent() {
     let expected = if cfg!(windows) { "C:/a b" } else { "/C:/a b" };
     assert_eq!(
-        super::root_path(&json!({
+        super::identity::root_path(&json!({
             "rootUri": null,
             "rootPath": null,
             "workspaceFolders": [{ "uri": "file:///C:/a%20b", "name": "a b" }],
