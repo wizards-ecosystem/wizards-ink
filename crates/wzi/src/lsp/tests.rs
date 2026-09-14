@@ -12,7 +12,7 @@ use crate::queries::QueryError;
 use crate::serve::tests::{PROGRAM, scratch};
 
 use super::{
-    diagnostic_publications, features::LspPosition, features::completion_items,
+    documents::diagnostic_publications, features::LspPosition, features::completion_items,
     features::definition_location, features::selected_position, features::workspace_edit,
     identity::to_uri, protocol::ClientCapabilities, transport::Cancellations,
     transport::request_failed,
@@ -76,10 +76,10 @@ fn stage_changed_document(
     versions: &HashMap<String, i64>,
     file: &str,
     version: i64,
-) -> Result<super::StagedDocumentMaps, QueryError> {
-    let mut staged = super::copy_document_maps(request, document_uris, versions)?;
+) -> Result<super::documents::StagedDocumentMaps, QueryError> {
+    let mut staged = super::documents::copy_document_maps(request, document_uris, versions)?;
     let key = super::identity::version_key_with_request(request, file)?;
-    super::insert_version_entry(request, &mut staged, key, version)?;
+    super::documents::insert_version_entry(request, &mut staged, key, version)?;
     Ok(staged)
 }
 
@@ -88,16 +88,16 @@ fn stage_closed_document(
     document_uris: &HashMap<String, String>,
     versions: &HashMap<String, i64>,
     file: &str,
-) -> Result<super::StagedDocumentMaps, QueryError> {
-    let mut staged = super::copy_document_maps(request, document_uris, versions)?;
+) -> Result<super::documents::StagedDocumentMaps, QueryError> {
+    let mut staged = super::documents::copy_document_maps(request, document_uris, versions)?;
     let key = super::identity::version_key_with_request(request, file)?;
-    super::remove_entry(
+    super::documents::remove_entry(
         request,
         &mut staged.document_uris,
         &mut staged.precharged_entries,
         &key,
     )?;
-    super::remove_entry(
+    super::documents::remove_entry(
         request,
         &mut staged.versions,
         &mut staged.precharged_entries,
@@ -282,8 +282,9 @@ fn typed_diagnostic_batch_reaches_answer_admission_and_zero_bytes_stays_sticky()
 #[test]
 fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
     use super::{
-        DocumentChange, DocumentState, document_entry_count, identity::version_key,
-        precharge_document_entry_retirement, prepare_documents, prepare_publications,
+        documents::DocumentChange, documents::DocumentState, documents::document_entry_count,
+        documents::precharge_document_entry_retirement, documents::prepare_documents,
+        documents::prepare_publications, identity::version_key,
     };
     use crate::queries::{QueryError, Service};
     use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
@@ -434,7 +435,10 @@ fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
 
 #[test]
 fn changed_and_closed_document_staging_has_exact_work_and_storage_boundaries() {
-    use super::{DocumentChange, DocumentState, identity::version_key, prepare_documents};
+    use super::{
+        documents::DocumentChange, documents::DocumentState, documents::prepare_documents,
+        identity::version_key,
+    };
     use crate::queries::{QueryError, Service};
     use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
 
@@ -576,8 +580,8 @@ fn changed_and_closed_document_staging_has_exact_work_and_storage_boundaries() {
 #[test]
 fn cancelling_a_ready_change_or_close_keeps_documents_and_publications() {
     use super::{
-        DocumentChange, DocumentState, StagedDocumentMaps, identity::version_key,
-        prepare_documents, prepare_publications,
+        documents::DocumentChange, documents::DocumentState, documents::StagedDocumentMaps,
+        documents::prepare_documents, documents::prepare_publications, identity::version_key,
     };
     use crate::queries::{QueryError, Service};
     use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest, CompilerUsage};
@@ -759,23 +763,23 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
                published: &HashMap<String, String>,
                save: bool| {
         let next = (|| {
-            let mut staged = super::copy_document_maps(request, uris, versions)?;
+            let mut staged = super::documents::copy_document_maps(request, uris, versions)?;
             if !save {
                 let key = super::identity::version_key_with_request(request, &file)?;
-                super::insert_version_entry(request, &mut staged, key, 2)?;
+                super::documents::insert_version_entry(request, &mut staged, key, 2)?;
             }
             Ok::<_, QueryError>(staged)
         })();
         let prepared = next.and_then(|staged| {
-            super::prepare_documents(
+            super::documents::prepare_documents(
                 request,
                 service,
-                super::DocumentChange::Open {
+                super::documents::DocumentChange::Open {
                     file: &file,
                     source: MISSING,
                 },
                 staged,
-                super::DocumentState::new(uris, versions, published),
+                super::documents::DocumentState::new(uris, versions, published),
             )
         });
         let failure = match prepared {
