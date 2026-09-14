@@ -155,6 +155,8 @@ decision instead.
 | [0142](0142-sign-off-certifies-what-the-owner-did-not-write.md) | DCO sign-off binds every contribution the owner did not write; the owner's own commits, machine-assisted work included, do not carry the trailer |
 | [0143](0143-the-compiler-owns-its-incremental-state.md) | The stage-0 compiler owns a compact incremental query spine behind the existing database facade; Salsa is removed, and only ADR-0018's Salsa clause is superseded |
 | [0144](0144-concurrent-work-is-partitioned-by-lane.md) | A roadmap row carries a `held` or `open` status, so what is ready to start is computed; a lane owns disjoint repository paths and the ready rows it works, and every ready row is assigned or parked |
+| [0145](0145-wir-m-states-every-move.md) | Every WIR-M operand that can transfer ownership names a place and a copy, move or borrow mode, so the bytecode validator decides ownership without trusting the producer |
+| [0146](0146-a-literal-string-is-rooted-for-the-life-of-the-process.md) | Each literal string is published once into one process-wide static root that owns it for the life of the process; threads and machines share it read-only with no count writes |
 
 ## Researched and not taken
 

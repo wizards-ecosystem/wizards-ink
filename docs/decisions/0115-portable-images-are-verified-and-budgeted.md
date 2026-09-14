@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Extended by: [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (host guest-depth outcome only; image format, validation and other budgets stand)
+- Extended by: [ADR-0145](0145-wir-m-states-every-move.md) (the artifact-version decision: version 1 is unchanged, and the first image needing aggregates, closures, resources or `inout` is major 2)
 - Date: 2026-08-30
 - Extends: [ADR-0114](0114-portable-bytecode-is-a-closed-runtime-contract.md)
 

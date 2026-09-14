@@ -1,6 +1,8 @@
 # ADR-0140: Teardown retires through bounded synthetic turns
 
 - Status: accepted
+- Extended by: [ADR-0146](0146-a-literal-string-is-rooted-for-the-life-of-the-process.md)
+  (a rooted literal node is owned by the process root, so machine teardown has nothing of it to retire)
 - Date: 2026-09-06
 - Authority: the owner accepted the hardening pass that removed the one unbudgeted
   retirement path the runtime still had

@@ -2,6 +2,8 @@
 
 - Status: accepted (amends ADR-0003, 0004, 0005, 0008, 0009, 0010, 0012, 0014);
   `Float` clauses superseded by ADR-0058 and ADR-0069
+- Extended by: [ADR-0146](0146-a-literal-string-is-rooted-for-the-life-of-the-process.md)
+  (immortal counts: the process root owns every immortal node for the life of the process)
 - Date: 2026-08-23
 - Amended by: [ADR-0032](0032-shared-acyclic.md) (Shared/cycle policy),
   [ADR-0057](0057-strings-count-characters.md) (String slices only), and

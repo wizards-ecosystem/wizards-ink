@@ -1,6 +1,7 @@
 # ADR-0107: Native Optimization Follows Pointwise Proofs and Ownership
 
 - Status: accepted
+- Extended by: [ADR-0145](0145-wir-m-states-every-move.md) (ownership class becomes an instruction-aligned fact and replaces register resource masks)
 - Date: 2026-08-30
 - Amends: [ADR-0086](0086-native-execution-holds-the-performance-gate.md)
 

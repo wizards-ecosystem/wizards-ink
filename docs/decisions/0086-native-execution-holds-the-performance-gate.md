@@ -1,6 +1,7 @@
 # ADR-0086: Native Execution Holds the Performance Gate
 
 - Status: accepted
+- Extended by: [ADR-0145](0145-wir-m-states-every-move.md) (defines the ownership-explicit WIR-M the native tier consumes)
 - Date: 2026-08-28
 - Amends: [ADR-0010](0010-memory-optimized-rc.md)
 
