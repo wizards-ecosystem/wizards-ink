@@ -373,3 +373,102 @@ owners at an instruction; this check does not establish that a plan is complete.
 ordinary unwind register union does not supply pointwise cleanup evidence. Sparse storage
 omits slots known to be owned, but this slice adds no analysis budget and establishes no
 large-program cost bound.
+
+## Place holes and capture windows, 2026-09-13
+
+The ordinary-frame validator now rejects a read, projection or transfer of a place that an
+earlier instruction on the same path left as a hole, and a closure whose capture window does
+not cover every capture its body uses. Both are `implemented` checks before and after
+ownership optimization under the first level of
+[G-023's validation ladder](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface).
+They extend the local borrowed-owner slice above without establishing semantic equivalence or
+closing G-023, M1 or the Foundation gate. The earlier dated results remain historical.
+
+A hole is a place whose value an instruction physically moved out and replaced with unit:
+`TakePlace` at its root and path, `TupleWrite` at its source tuple's field path, and
+`IterTake` at the element under the iteration cursor. A feasibility survey compiled the
+547 of the 988 embedded fixture programs that check on their own and found these three families, plus refills
+through place writes and whole stores, distinguishable in the instructions alone. The
+[place analysis](../../crates/wizc/src/vm/verify/places.rs) runs inside the existing
+[slot worklist](../../crates/wizc/src/vm/verify/initialization.rs) and evaluates each
+instruction against the slot facts that precede it; an initialization or borrow refusal at
+the same instruction keeps priority.
+
+Each local register and capture carries the hole paths it may contain. Joins take their
+union, so a hole is filled only when every incoming path filled it, including backward edges.
+Field steps compare exactly. An index or key step records its register until that register
+changes, after which the step names an unknown element; a slice step is always unknown.
+A read or transfer that may reach a hole is refused, a disjoint field is readable, and
+projecting an enclosing value carries the hole into the result. A place write refills a hole
+only when its path exactly covers the hole, and refuses a write that would walk through one.
+Copies and moves carry holes with the value. Release and cleanup dispose of a holed owner
+without reading it, and an `inout` writeback cannot hand a hole to its callee.
+
+Consuming iteration records which elements may be gone rather than one hole per element.
+After `IterTake` at a cursor register, the elements up to and including that cursor may be
+taken; `IncrementInt` on the cursor narrows the fact to the elements before it, and
+`IterAdvance` preserves it because the cursor never moves backward. Any other write to the
+cursor forgets the prefix. A later take must be at the recorded cursor with nothing past it
+taken, a length or variant test may still inspect the collection, and any other whole read
+is refused. The fact is derived from instruction semantics, not from the lowering that
+emitted the loop.
+
+A hole in a register that may be a cell, or in a capture, is visible to other bodies that
+share the cell. The check therefore refuses such a hole wherever other code can run: calls,
+default and constant bodies, spawning, scope completion, backward jumps and cursor
+increments, nonempty cleanup, displaced map cleanup, returns, panics and body exits. This
+mirrors the cell invalidation points the borrow analysis already uses.
+
+Capture-window containment is structural. The validator records the highest capture index
+each body names through a capture root or an inherited closure capture, and every `Closure`
+instruction must build a window at least that long. This is containment, not arity equality:
+`Body` declares no capture count, so a window longer than the body's uses is admitted. A
+closure value that survives a REPL recompilation is dispatched through its source site to a
+body in a later `Program`, which one program's validation cannot see.
+
+The [place fixtures](../../crates/wizc/src/vm/verify/place_tests.rs) pair valid bytecode with
+refusals across disjoint and repeated fields, walks through a hole, joins, backward edges,
+consuming-iteration cursors, `inout` writebacks, dynamic indices, tuple-assignment sources,
+capture holes, capture windows including inherited captures, cell holes and cleanup. A
+checked-source fixture compiles mutating iteration, a disjoint field read during mutating
+iteration, and tuple assignment through the production ownership pass. Three earlier
+initialization fixtures now end with a read the new property admits: consuming iteration
+tests the retained collection's length, a place take reads a disjoint field, and a tuple
+assignment takes a field leaf instead of its whole source. Their assertions, invariants and
+refusal positions are unchanged.
+
+The [sensitivity packet](artifacts/bytecode-places-0f3049a/manifest.json) binds base
+`0f3049a` to the exact candidate patch, source hashes, Windows GNU toolchain and both control
+logs. The code commit is `331faf0`. All 123 VM library tests pass in the isolated positive
+control. In the same isolated checkout, removing only the per-element commit that mutating
+iteration emits before it advances its cursor makes the unchanged checked-source place
+fixture fail compilation: validation of body 0, instruction 6, reports that a place read
+reaches an unfilled hole. The altered lowering is refused before optimization, and its
+bytecode is never executed. The deliberately failing test is retained separately from the
+passing control, and the production lowering and ownership pass are unchanged in the
+candidate.
+
+The final Windows GNU working tree passes `cargo fmt --all -- --check`, both
+`cargo clippy --all-targets --locked -- -D warnings` and its `--features stack-profile`
+configuration, and `cargo test --locked --no-fail-fast`: 2,789 passed, zero failed and
+three existing soak tests ignored. Documentation checks pass: `node scripts/check.mjs` from
+`site/` and `node scripts/generate_agent_reference.mjs --check`. These local results add no
+hosted-platform evidence. The change-contract checker is run by the overseer, not by this
+slice; the cumulative diff was reviewed from base `0f3049a`.
+
+The admitted properties are place-hole initialization for `TakePlace`, `TupleWrite` and
+consuming iteration, and capture-window containment, in ordinary WIR-M frames. Several
+properties need explicit moves in the bytecode and remain outside:
+
+- Owner disposition. It needs exact owner facts at every instruction and the trap-site
+  cleanup plans inside `Program`.
+- Partial moves out of locals. They lower as a copying `Load` followed by a projection, and
+  only a cleanup plan's moved paths record them.
+- Declared capture arity.
+
+Taking a capture's whole value with `TakeLoad` or a moving closure capture is not modeled as
+a hole; the survey found neither produced. Resumed REPL entry state, native representation
+facts and semantic preservation also remain outside. Dynamic indices are compared by
+register, not value, so a valid program that refills an element through a different register
+holding the same index would be refused. The analysis adds no budget controls, and its
+allocation and convergence cost has not been measured.

@@ -1,0 +1,12 @@
+diff --git a/crates/wizc/src/vm/compile/loops.rs b/crates/wizc/src/vm/compile/loops.rs
+index 3006375..8be12d9 100644
+--- a/crates/wizc/src/vm/compile/loops.rs
++++ b/crates/wizc/src/vm/compile/loops.rs
+@@ -56,7 +56,6 @@ impl<'a> Compiler<'a> {
+                     let ctx = this.frame().loops.pop().expect("loop");
+ 
+                     let step = this.here();
+-                    this.emit_inout_commit(commit, span);
+                     this.emit(Op::IncrementInt(index, top), span);
+ 
+                     let break_step = this.here();

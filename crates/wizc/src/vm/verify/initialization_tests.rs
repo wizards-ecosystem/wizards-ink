@@ -356,7 +356,11 @@ fn advancing_an_iterator_reads_its_cursor_before_writing_it() {
 #[test]
 fn consuming_an_iterator_element_keeps_the_collection_slot_initialized() {
     assert_eq!(
-        check(&program(3, 2, vec![Op::IterTake(2, 0, 1), Op::Return(0)])),
+        check(&program(
+            3,
+            2,
+            vec![Op::IterTake(2, 0, 1), Op::IterLen(2, 0), Op::Return(2)]
+        )),
         Ok(())
     );
     refuses(
@@ -393,9 +397,13 @@ fn taking_a_place_retains_the_initialized_whole_slot() {
     let mut program = program(
         2,
         1,
-        vec![Op::TakePlace(1, Root::Local(0), 0), Op::Return(0)],
+        vec![
+            Op::TakePlace(1, Root::Local(0), 0),
+            Op::Project(1, 0, 1),
+            Op::Return(1),
+        ],
     );
-    program.paths.push(Vec::new());
+    program.paths.push(vec![Proj::Field(0)]);
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].params = 0;
     refuses(&program, 0);
@@ -595,16 +603,17 @@ fn overwriting_a_borrow_clears_its_old_slot_tag() {
 
 #[test]
 fn tuple_write_materializes_its_borrowed_source() {
-    let program = with_empty_path(
+    let mut program = with_empty_path(
         4,
         2,
         vec![
             Op::Borrow(2, Root::Local(1)),
-            Op::TupleWrite(Root::Local(0), 0, 2, 0),
+            Op::TupleWrite(Root::Local(0), 0, 2, 1),
             Op::TakeReadPath(3, 2, 0),
             Op::Return(2),
         ],
     );
+    program.paths.push(vec![Proj::Field(0)]);
     refuses(&program, 3);
 }
 

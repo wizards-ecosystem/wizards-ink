@@ -2,9 +2,12 @@
 
 mod borrows;
 mod initialization;
+mod places;
 
 #[cfg(test)]
 mod borrow_tests;
+#[cfg(test)]
+mod place_tests;
 
 use crate::interp::ExecutionError;
 
@@ -83,6 +86,7 @@ pub(super) fn verify(program: &Program, unwinding: &[Vec<Reg>]) -> Result<(), Ex
             "a closure map agrees with its body's site",
         )?;
     }
+    let mut captures = Vec::with_capacity(program.bodies.len());
     for (index, body) in program.bodies.iter().enumerate() {
         let mut verifier = BodyVerifier {
             program,
@@ -91,12 +95,29 @@ pub(super) fn verify(program: &Program, unwinding: &[Vec<Reg>]) -> Result<(), Ex
                 body: Some(index as u32),
                 pc: None,
             },
+            captures: std::cell::Cell::new(0),
         };
         verifier.metadata()?;
         verifier.regs(&unwinding[index])?;
         for (pc, &op) in body.code.iter().enumerate() {
             verifier.site.pc = Some(pc as u32);
             verifier.op(op)?;
+        }
+        captures.push(verifier.captures.get());
+    }
+    for (index, body) in program.bodies.iter().enumerate() {
+        for (pc, &op) in body.code.iter().enumerate() {
+            if let Op::Closure(_, target, window) = op {
+                Site {
+                    body: Some(index as u32),
+                    pc: Some(pc as u32),
+                }
+                .require(
+                    program.captures[window as usize].len() as u64
+                        >= u64::from(captures[target.0 as usize]),
+                    "a closure capture window covers every capture its body uses",
+                )?;
+            }
         }
     }
     initialization::verify(program)?;
@@ -107,6 +128,7 @@ struct BodyVerifier<'a> {
     program: &'a Program,
     body: &'a Body,
     site: Site,
+    captures: std::cell::Cell<u32>,
 }
 
 impl BodyVerifier<'_> {
@@ -199,8 +221,16 @@ impl BodyVerifier<'_> {
     fn root(&self, root: Root) -> Result<(), ExecutionError> {
         match root {
             Root::Local(reg) => self.reg(reg),
-            Root::Capture(_) => Ok(()),
+            Root::Capture(index) => {
+                self.capture(index);
+                Ok(())
+            }
         }
+    }
+
+    fn capture(&self, index: u32) {
+        self.captures
+            .set(self.captures.get().max(index.saturating_add(1)));
     }
 
     fn path(&self, index: u32) -> Result<&[Proj], ExecutionError> {
@@ -377,10 +407,10 @@ impl BodyVerifier<'_> {
                         | CaptureSrc::LocalBoxed(reg)
                         | CaptureSrc::LocalCopy(reg)
                         | CaptureSrc::LocalMove(reg) => self.reg(reg)?,
-                        CaptureSrc::CaptureShared(_)
-                        | CaptureSrc::CaptureBoxed(_)
-                        | CaptureSrc::CaptureCopy(_)
-                        | CaptureSrc::CaptureMove(_) => {}
+                        CaptureSrc::CaptureShared(index)
+                        | CaptureSrc::CaptureBoxed(index)
+                        | CaptureSrc::CaptureCopy(index)
+                        | CaptureSrc::CaptureMove(index) => self.capture(index),
                     }
                 }
             }
