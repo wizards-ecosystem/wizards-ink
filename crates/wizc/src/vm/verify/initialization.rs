@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use super::borrows::{Provenance, Summary};
+use super::places::{Places, Slots};
 use super::{Body, Callee, CaptureSrc, ExecutionError, Op, Program, Proj, Reg, Root, Site};
 
 #[derive(Clone)]
@@ -10,6 +11,7 @@ struct State {
     may_cells: Vec<u64>,
     borrowed: Vec<u64>,
     provenance: BTreeMap<Reg, Provenance>,
+    places: Places,
 }
 
 impl State {
@@ -21,6 +23,7 @@ impl State {
             may_cells: vec![0; words],
             borrowed: vec![0; words],
             provenance: BTreeMap::new(),
+            places: Places::default(),
         };
         for reg in 0..body.params {
             Self::insert(&mut state.initialized, reg);
@@ -205,6 +208,7 @@ impl State {
         for (&reg, theirs) in &other.provenance {
             changed |= self.provenance.entry(reg).or_default().meet(theirs);
         }
+        changed |= self.places.meet(&other.places);
         changed
     }
 
@@ -217,6 +221,7 @@ impl State {
         summaries: &[Summary],
         summary: &mut Summary,
     ) -> Result<(), ExecutionError> {
+        let places = self.places(|places, slots| places.step(program, op, site, slots));
         match op {
             Op::Int(dst, _)
             | Op::Float(dst, _)
@@ -505,7 +510,28 @@ impl State {
             }
             Op::ScopeEnter => {}
         }
-        Ok(())
+        places
+    }
+
+    fn places(
+        &mut self,
+        apply: impl FnOnce(&mut Places, &Slots) -> Result<(), ExecutionError>,
+    ) -> Result<(), ExecutionError> {
+        let Self {
+            cells,
+            may_cells,
+            borrowed,
+            places,
+            ..
+        } = self;
+        apply(
+            places,
+            &Slots {
+                cell: &|reg| Self::contains(cells, reg),
+                may_cell: &|reg| Self::contains(may_cells, reg),
+                borrowed: &|reg| Self::contains(borrowed, reg),
+            },
+        )
     }
 }
 
@@ -618,22 +644,16 @@ fn verify_body(
         }
         let exits = successors(body.code[end - 1], end);
         if matches!(body.code[end - 1], Op::Return(_)) || exits.contains(&Some(body.code.len())) {
+            let exit = Site {
+                pc: Some((end - 1) as u32),
+                ..site
+            };
             for &reg in returned {
-                state.read(
-                    reg,
-                    Site {
-                        pc: Some((end - 1) as u32),
-                        ..site
-                    },
-                )?;
-                state.slot(reg).owned(
-                    &mut summary,
-                    Site {
-                        pc: Some((end - 1) as u32),
-                        ..site
-                    },
-                )?;
+                state.read(reg, exit)?;
+                state.slot(reg).owned(&mut summary, exit)?;
+                state.places.read_local(reg, exit)?;
             }
+            state.places(|places, slots| places.shared(slots, exit))?;
         }
         for successor in exits.into_iter().flatten() {
             if successor == body.code.len() {

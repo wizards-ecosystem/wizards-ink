@@ -1,0 +1,395 @@
+use super::places::{CURSOR, HOLE, SHARED};
+use super::*;
+use crate::ast::{ClosureId, ItemId};
+use crate::check::types::{FnId, ModuleId};
+use crate::project;
+use crate::span::Span;
+
+use super::super::code::{CleanupDrop, Writeback};
+
+const WINDOW: &str = "a closure capture window covers every capture its body uses";
+
+fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
+    Body {
+        name: "place fixture".into(),
+        module: ModuleId(0),
+        span: Span::new(0, 0),
+        site: None,
+        params,
+        registers,
+        scalar: vec![false; registers as usize],
+        scalar_types: vec![None; registers as usize],
+        scalar_results: vec![None; code.len()],
+        result_scalar: None,
+        resource_masks: vec![Vec::new()],
+        resource_states: vec![0; code.len()],
+        pending_call_drops: vec![None; code.len()],
+        reuse_capacity: 0,
+        cells: Vec::new(),
+        spans: vec![Span::new(0, 0); code.len()],
+        code,
+    }
+}
+
+fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) -> Program {
+    Program {
+        bodies: vec![body(registers, params, code)],
+        fns: vec![BodyId(0)],
+        writebacks: vec![Vec::new()],
+        paths,
+        ..Program::default()
+    }
+}
+
+fn check(program: &Program) -> Result<(), ExecutionError> {
+    verify(program, &vec![Vec::new(); program.bodies.len()])
+}
+
+fn refuses(program: &Program, body: u32, pc: u32, invariant: &'static str) {
+    assert_eq!(
+        check(program),
+        Err(ExecutionError::InvalidBytecode {
+            body: Some(body),
+            pc: Some(pc),
+            invariant,
+        })
+    );
+}
+
+fn field(index: u32) -> Vec<Proj> {
+    vec![Proj::Field(index)]
+}
+
+#[test]
+fn a_taken_field_is_readable_only_through_disjoint_fields_until_refilled() {
+    let valid = || {
+        program(
+            4,
+            2,
+            vec![
+                Op::TakePlace(2, Root::Local(0), 0),
+                Op::ReadPath(3, 0, 1),
+                Op::WritePath(Root::Local(0), 0, 1),
+                Op::Return(0),
+            ],
+            vec![field(0), field(1), vec![Proj::Field(0), Proj::Field(1)]],
+        )
+    };
+    assert_eq!(check(&valid()), Ok(()));
+
+    let mut same_field = valid();
+    same_field.bodies[0].code[1] = Op::ReadPath(3, 0, 0);
+    refuses(&same_field, 0, 1, HOLE);
+
+    let mut unfilled = valid();
+    unfilled.bodies[0].code[2] = Op::Unit(3);
+    refuses(&unfilled, 0, 3, HOLE);
+
+    let mut through_hole = valid();
+    through_hole.bodies[0].code[2] = Op::WritePath(Root::Local(0), 2, 1);
+    refuses(&through_hole, 0, 2, HOLE);
+}
+
+#[test]
+fn a_join_refills_a_hole_only_when_every_incoming_path_refilled_it() {
+    let mut program = program(
+        4,
+        3,
+        vec![
+            Op::TakePlace(3, Root::Local(0), 0),
+            Op::JumpIfFalse(1, 4),
+            Op::WritePath(Root::Local(0), 0, 2),
+            Op::Jump(5),
+            Op::WritePath(Root::Local(0), 0, 2),
+            Op::Return(0),
+        ],
+        vec![field(0)],
+    );
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[4] = Op::Unit(3);
+    refuses(&program, 0, 5, HOLE);
+}
+
+#[test]
+fn a_backward_edge_carries_an_unfilled_hole_to_the_next_take() {
+    let mut program = program(
+        4,
+        2,
+        vec![
+            Op::TakePlace(2, Root::Local(0), 0),
+            Op::WritePath(Root::Local(0), 0, 2),
+            Op::JumpIfTrue(1, 0),
+            Op::Unit(3),
+            Op::Return(3),
+        ],
+        vec![field(0)],
+    );
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[1] = Op::Unit(3);
+    refuses(&program, 0, 0, HOLE);
+}
+
+#[test]
+fn dynamic_indices_refill_only_through_the_same_unchanged_register() {
+    let valid = || {
+        program(
+            5,
+            3,
+            vec![
+                Op::TakePlace(3, Root::Local(0), 0),
+                Op::WritePath(Root::Local(0), 0, 3),
+                Op::Return(0),
+            ],
+            vec![vec![Proj::Index(1)], vec![Proj::Index(2)]],
+        )
+    };
+    assert_eq!(check(&valid()), Ok(()));
+
+    let mut other_register = valid();
+    other_register.bodies[0].code[1] = Op::WritePath(Root::Local(0), 1, 3);
+    refuses(&other_register, 0, 2, HOLE);
+
+    let mut changed_index = valid();
+    changed_index.bodies[0].code.insert(1, Op::Int(1, 0));
+    changed_index.bodies[0] = body(5, 3, changed_index.bodies[0].code.clone());
+    refuses(&changed_index, 0, 3, HOLE);
+
+    let mut possibly_same_element = valid();
+    possibly_same_element.bodies[0].code[1] = Op::ReadPath(4, 0, 1);
+    refuses(&possibly_same_element, 0, 1, HOLE);
+}
+
+fn consuming_loop(exit: Op) -> Program {
+    program(
+        5,
+        1,
+        vec![
+            Op::Int(1, 0),
+            Op::IterLen(2, 0),
+            Op::JumpIfIntGe(1, 2, 5),
+            Op::IterTake(3, 0, 1),
+            Op::IncrementInt(1, 2),
+            exit,
+            Op::Unit(4),
+            Op::Return(4),
+        ],
+        Vec::new(),
+    )
+}
+
+#[test]
+fn consuming_iteration_takes_only_elements_past_its_cursor() {
+    assert_eq!(check(&consuming_loop(Op::Release(0))), Ok(()));
+
+    let mut unadvanced = consuming_loop(Op::Release(0));
+    unadvanced.bodies[0].code[4] = Op::Jump(2);
+    refuses(&unadvanced, 0, 3, CURSOR);
+
+    let mut rewound = consuming_loop(Op::Release(0));
+    rewound.bodies[0].code[4] = Op::Jump(0);
+    refuses(&rewound, 0, 3, CURSOR);
+
+    refuses(&consuming_loop(Op::Return(0)), 0, 5, HOLE);
+}
+
+#[test]
+fn an_inout_writeback_cannot_hand_a_hole_to_its_callee() {
+    let mut program = program(
+        4,
+        1,
+        vec![
+            Op::TakePlace(2, Root::Local(0), 0),
+            Op::Call(3, Callee::Fn(FnId(1)), 1, 1, 1),
+            Op::WritePath(Root::Local(0), 0, 2),
+            Op::Return(0),
+        ],
+        vec![field(0), field(1)],
+    );
+    program
+        .bodies
+        .push(body(2, 1, vec![Op::Unit(1), Op::Return(1)]));
+    program.fns.push(BodyId(1));
+    program.writebacks.push(vec![Writeback {
+        param: 0,
+        root: Root::Local(0),
+        path: 1,
+        span: Span::new(0, 0),
+    }]);
+    assert_eq!(check(&program), Ok(()));
+    program.writebacks[1][0].path = 0;
+    refuses(&program, 0, 1, HOLE);
+}
+
+#[test]
+fn a_tuple_assignment_source_leaf_is_taken_once() {
+    let mut program = program(
+        6,
+        4,
+        vec![
+            Op::Tuple(4, 2, 2),
+            Op::TupleWrite(Root::Local(0), 0, 4, 1),
+            Op::TupleWrite(Root::Local(1), 0, 4, 2),
+            Op::Release(4),
+            Op::Tuple(5, 0, 2),
+            Op::Return(5),
+        ],
+        vec![Vec::new(), field(0), field(1)],
+    );
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].code[2] = Op::TupleWrite(Root::Local(1), 0, 4, 1);
+    refuses(&program, 0, 2, HOLE);
+}
+
+fn closure_program(window: Vec<CaptureSrc>, closure: Vec<Op>) -> Program {
+    let mut program = program(
+        2,
+        1,
+        vec![Op::Closure(1, BodyId(1), 0), Op::Return(1)],
+        vec![field(0)],
+    );
+    let site = ClosureId::new(ItemId::Main, 0);
+    let mut body = body(3, 0, closure);
+    body.site = Some((ModuleId(0), site));
+    program.bodies.push(body);
+    program.closure_bodies.insert((0, site), BodyId(1));
+    program.captures.push(window);
+    program
+}
+
+#[test]
+fn a_capture_hole_must_be_refilled_before_other_code_can_run() {
+    let valid = vec![
+        Op::TakePlace(1, Root::Capture(0), 0),
+        Op::WritePath(Root::Capture(0), 0, 1),
+        Op::ScopeExit,
+        Op::Unit(2),
+        Op::Return(2),
+    ];
+    let window = vec![CaptureSrc::LocalCopy(0)];
+    assert_eq!(
+        check(&closure_program(window.clone(), valid.clone())),
+        Ok(())
+    );
+    let mut shared = valid;
+    shared.swap(1, 2);
+    refuses(&closure_program(window, shared), 1, 1, SHARED);
+}
+
+#[test]
+fn a_closure_window_covers_every_capture_its_body_uses() {
+    let code = vec![Op::Load(1, Root::Capture(1)), Op::Return(1)];
+    let covered = vec![CaptureSrc::LocalCopy(0), CaptureSrc::LocalCopy(0)];
+    assert_eq!(
+        check(&closure_program(covered.clone(), code.clone())),
+        Ok(())
+    );
+    refuses(
+        &closure_program(vec![CaptureSrc::LocalCopy(0)], code),
+        0,
+        0,
+        WINDOW,
+    );
+
+    let nested = vec![Op::Closure(1, BodyId(1), 1), Op::Return(1)];
+    let mut inherited = closure_program(covered, nested);
+    inherited
+        .captures
+        .push(vec![CaptureSrc::CaptureCopy(1), CaptureSrc::CaptureCopy(0)]);
+    assert_eq!(check(&inherited), Ok(()));
+    inherited.captures[1] = vec![CaptureSrc::CaptureCopy(1)];
+    refuses(&inherited, 1, 0, WINDOW);
+}
+
+#[test]
+fn a_cell_hole_must_be_refilled_before_other_code_can_run() {
+    let mut program = program(
+        3,
+        2,
+        vec![
+            Op::TakePlace(2, Root::Local(0), 0),
+            Op::ScopeExit,
+            Op::WritePath(Root::Local(0), 0, 2),
+            Op::Return(0),
+        ],
+        vec![field(0)],
+    );
+    assert_eq!(check(&program), Ok(()));
+    program.bodies[0].cells = vec![0];
+    refuses(&program, 0, 1, SHARED);
+}
+
+#[test]
+fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
+    let mut disposed = program(
+        4,
+        1,
+        vec![
+            Op::TakePlace(2, Root::Local(0), 0),
+            Op::Cleanup(3, 0),
+            Op::Unit(3),
+            Op::Return(3),
+        ],
+        vec![field(0)],
+    );
+    disposed.cleanups.push(vec![CleanupDrop {
+        slot: 0,
+        moved: Vec::new(),
+    }]);
+    assert_eq!(check(&disposed), Ok(()));
+
+    let mut closes = program(
+        4,
+        2,
+        vec![
+            Op::TakePlace(2, Root::Local(0), 0),
+            Op::WritePath(Root::Local(0), 0, 2),
+            Op::Cleanup(3, 0),
+            Op::Unit(3),
+            Op::Return(3),
+        ],
+        vec![field(0)],
+    );
+    closes.bodies[0].cells = vec![0];
+    closes.cleanups.push(vec![CleanupDrop {
+        slot: 1,
+        moved: Vec::new(),
+    }]);
+    assert_eq!(check(&closes), Ok(()));
+    closes.bodies[0].code.swap(1, 2);
+    refuses(&closes, 0, 1, SHARED);
+}
+
+fn compile_source(source: &str) -> Result<Program, ExecutionError> {
+    let module = project::analyze_source("main", "main.wzi", source.into()).unwrap();
+    assert!(module.syntax_diagnostics().is_empty());
+    let modules = project::with_prelude(vec![module]).unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    super::super::compile(&checked, &units)
+}
+
+#[test]
+fn production_place_holes_are_refilled_before_they_are_read() {
+    let sources = [
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/vm/mutating_iteration_agrees-01.wzi"
+        ),
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/check/mutating_iteration_requires_one_mutable_list_place-01.wzi"
+        ),
+        include_str!("../../../tests/fixtures/embedded/programs/vm/tuple_assignment_agrees-01.wzi"),
+    ];
+    let mut takes = 0;
+    let mut tuple_writes = 0;
+    let mut consuming = 0;
+    for source in sources {
+        let program = compile_source(source).expect("production place holes are refilled");
+        for op in program.bodies.iter().flat_map(|body| &body.code) {
+            takes += usize::from(matches!(op, Op::TakePlace(..)));
+            tuple_writes += usize::from(matches!(op, Op::TupleWrite(..)));
+            consuming += usize::from(matches!(op, Op::IterTake(..)));
+        }
+    }
+    assert!(takes > 0 && tuple_writes > 0 && consuming > 0);
+}
