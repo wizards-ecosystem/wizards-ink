@@ -1,0 +1,78 @@
+{
+  "originalTaskBase": "0f3049a8c149f1836d155b65c61dc30cc08022ca",
+  "componentBase": "0f3049a8c149f1836d155b65c61dc30cc08022ca",
+  "date": "2026-09-13",
+  "evidence": "Removing inout iteration's per-element commit before the cursor increments makes preoptimization validation refuse a place read that reaches the unfilled hole, before the altered program is optimized or executed.",
+  "scope": "Place-hole initialization for TakePlace, TupleWrite and consuming iteration, and capture-window containment; not owner disposition, partial moves out of locals, declared capture arity, semantic equivalence, native validation, or the complete G-023 gate.",
+  "candidatePatch": "candidate.patch",
+  "sourceSha256": {
+    "crates/wizc/src/vm/verify.rs": "7ad3597b48e74cf5855bf35d4dd560e0995d963e1ccff4d7642a4ff3809864aa",
+    "crates/wizc/src/vm/verify/borrows.rs": "1a5d7456c7e8cbd61006a3118a56782d58a61c556a5c39309e823cb9cbb50db0",
+    "crates/wizc/src/vm/verify/initialization.rs": "839eb0e49a9162275966e84673ed8c1c5edd0c5f50bc275b61208ae63d0f45a3",
+    "crates/wizc/src/vm/verify/initialization_tests.rs": "4dabd344465ea4c21a658c96e21065f26cd61f425bce5871207b5e1f3bf1ab82",
+    "crates/wizc/src/vm/verify/borrow_tests.rs": "30415d9d620fb56b26ac847b109dc175f70974c113afff4fbe573ca6e52cd20c",
+    "crates/wizc/src/vm/verify/places.rs": "026059fa18f2ba2fdd3deace07eeb9113a842b3a3b3567abc14083df0cfbe959",
+    "crates/wizc/src/vm/verify/place_tests.rs": "87bf417232314fa3c1d277d87a6d111c12a821a46721a1eafe3397c0388024b8",
+    "crates/wizc/src/vm/verify/tests.rs": "2be143d0f7d87ad9543d5f3b8383458670fb5a74863a06dcdb3380e3837d9fe1",
+    "crates/wizc/src/vm/compile/loops.rs": "da92dcbe06a5d1a7e2c0be23f068af84af28507101e69e35b48b80188186449e",
+    "crates/wizc/src/vm/compile.rs": "ab794282b85c3979838cb6124a0b64ee7fb909d8ccec1fa9330bf9ed856d35b2",
+    "crates/wizc/src/vm/memory.rs": "a73521701736e9efb74d52828ce97deb749834529ef829238826e378c2c60b2d",
+    "crates/wizc/tests/fixtures/embedded/programs/vm/mutating_iteration_agrees-01.wzi": "f940c553ffcedda2b93a34351da61b0d685e14c995a6aec347864514fc4b2a3a",
+    "crates/wizc/tests/fixtures/embedded/programs/check/mutating_iteration_requires_one_mutable_list_place-01.wzi": "2b9e6f57920dea4780ad8695294d90a6563ee68003ed3a73060838978418f4cf",
+    "crates/wizc/tests/fixtures/embedded/programs/vm/tuple_assignment_agrees-01.wzi": "31be901b468cd55c4d5149f010539672e7af9d42c610f8404ca79b3dd647099d"
+  },
+  "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: x86_64-pc-windows-gnu\nrelease: 1.97.1\nLLVM version: 22.1.6\n",
+  "cargo": "cargo 1.97.1 (c980f4866 2026-06-30)",
+  "git": "git version 2.44.0.windows.1",
+  "isolatedWorktree": "C:\\Users\\isaac\\AppData\\Local\\Temp\\wzk\\oracles-neg",
+  "restoredCandidateVerified": true,
+  "isolatedWorktreeRemoved": true,
+  "positive": {
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "wizc",
+      "--lib",
+      "vm::",
+      "--locked",
+      "--target-dir",
+      "C:\\Users\\isaac\\AppData\\Local\\Temp\\wzk\\oracles\\target"
+    ],
+    "exitCode": 0,
+    "log": "positive-control.log",
+    "passedTests": 123
+  },
+  "negative": {
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "wizc",
+      "--lib",
+      "vm::verify::place_tests::production_place_holes_are_refilled_before_they_are_read",
+      "--locked",
+      "--target-dir",
+      "C:\\Users\\isaac\\AppData\\Local\\Temp\\wzk\\oracles\\target",
+      "--",
+      "--exact"
+    ],
+    "exitCode": 101,
+    "log": "negative-control.log",
+    "patch": "negative-control.patch",
+    "sourceSha256": {
+      "crates/wizc/src/vm/compile/loops.rs": "2766ea1c2a8c963c683db4627b461ba6e8c0f67f5ea0d215741306260bfeeccf"
+    },
+    "refusal": {
+      "body": 0,
+      "pc": 6,
+      "invariant": "a place read does not reach an unfilled hole"
+    }
+  },
+  "sha256": {
+    "candidate.patch": "47d908c4d4daf92bd9dbfdd7af5b37f870db1b7fc0922518a0fb5de12cd8eebf",
+    "positive-control.log": "77e293b49dc1cbe5a4c19ebdcb585502c64e6f70401c2f0130a5ae8b62413ff3",
+    "negative-control.patch": "3cd1421fe7f7d4c26c695af4678f9b0fba9126f4cc10e21393312d459292c0a8",
+    "negative-control.log": "da1b87daae83dffe8dffcb791a717a9fa93baa7c426e525d70146c97fc237847"
+  }
+}
