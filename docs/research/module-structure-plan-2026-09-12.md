@@ -1,7 +1,9 @@
 # Module structure plan
 
-Lifecycle: proposal. This record plans a behavior-preserving source reorganization. It
-does not record a completed split or a passing gate.
+Lifecycle: proposal. This record plans two behavior-preserving source reorganizations. The
+LSP extraction landed on 2026-09-13 and is recorded under [Landed split](#landed-split).
+The determinism storage extraction remains planned; this record claims no completed split
+or passing gate for it.
 
 ## Reassessment
 
@@ -57,6 +59,54 @@ existing LSP suite before the next step begins:
 preserves the ownership required by ADR-0099, ADR-0102, and ADR-0109: transport owns
 framing and cancellation, identity owns wire spelling, and document publication remains
 atomic.
+
+### Landed split
+
+The split landed on 2026-09-13 as seven commits on `0f3049a`, one per step above and in
+that order. `cargo test -p wzi --locked` passed its 286 tests after every step, and no
+assertion, fixture, expectation, or accounting constant changed. Behavior preservation is
+`tested` by that unchanged suite, not proven.
+
+Each step moved items verbatim. The only edits are `use` paths, `pub(super)` on the items
+and fields that a sibling module or the tests name, test paths that now go through
+`super::<module>`, and four `include_str!` fixture paths that gain one `../` because the
+tests file sits one directory deeper. `examples/stack_profile.rs` also compiles
+`src/lsp.rs` through a `#[path]` attribute, so each child is declared with
+`#[path = "lsp/<module>.rs"]`, as `queries.rs` declares its child.
+
+Counted with the same `(Get-Content -LiteralPath <file>).Count` method on the landed
+source:
+
+| File | Counted lines | Owns |
+| --- | ---: | --- |
+| `crates/wzi/src/lsp.rs` | 1,003 | `run_with_profile`, which coordinates the modules, and `prepare_initialize` |
+| `crates/wzi/src/lsp/metering.rs` | 113 | Request arithmetic, owned-text admission, retirement walks, and metered JSON field lookup |
+| `crates/wzi/src/lsp/transport.rs` | 852 | Framing, envelopes, cancellation, method classification, replies, notifications, and error serialization |
+| `crates/wzi/src/lsp/protocol.rs` | 600 | Serialized payloads, the initialization result, and negotiated client capabilities |
+| `crates/wzi/src/lsp/identity.rs` | 586 | Document and version parsing, file keys, roots, exact URIs, and percent encoding and decoding |
+| `crates/wzi/src/lsp/features.rs` | 787 | Positions, definition, completion, code actions, formatting edits, rename, and workspace-edit translation |
+| `crates/wzi/src/lsp/documents.rs` | 588 | Staged document maps, buffer changes, diagnostic preparation, and atomic publication |
+| `crates/wzi/src/lsp/tests.rs` | 4,255 | The former inline tests |
+
+Read from each file's `super::` paths, the module references are one-way. `metering` and
+`transport` name no sibling. `protocol` and `identity` name only `metering`. `features`
+names `protocol`, `identity`, and `metering`. `documents` names `protocol`, `identity`,
+`transport`, and `metering`. No module names `crate::lsp`.
+
+Where the steps above leave a placement open, the dependency rule decided it:
+
+- The two metered JSON field lookups are in `metering`, because client capabilities and
+  root parsing both call them and `protocol` and `identity` reach only `metering`.
+- The window message payloads are in `transport`, whose failure notifications send them.
+  The empty diagnostics payload is in `protocol` with the other publication payloads.
+- Hover text and completion sort text keep their `Display` impls in `protocol`, beside
+  the payloads that serialize them.
+- The hover, definition, completion, code action, and formatting request arms stay in
+  `run_with_profile`, because they answer through `transport`, which `features` does not
+  name. The translation those arms call is what moved.
+
+`run_with_profile` is still 886 lines of request dispatch. The plan keeps it in `lsp.rs`,
+and this split does not shorten it.
 
 ## Determinism storage extraction
 
