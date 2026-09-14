@@ -76,3 +76,81 @@ and suppress parser diagnostics inside the recovered span. For repro B, when a h
 content begins with `"` and the hole is closed on the same source line by a `}` that sits
 inside another string literal, prefer the lone-brace reading. Add both repros to the
 parser's resilience fixtures.
+
+## Source-bound reconciliation at `0f3049a`, 2026-09-13
+
+Verdict: **reproduced**, and the diagnostic sets have changed since the report. Repro A
+now gives five diagnostics instead of four: a `type-mismatch` precedes `unparsed-hole`,
+and two `expected` errors follow at the end of the file. Repro B gives four diagnostics,
+still none of them `unparsed-hole`. spec/08 still promises the one diagnostic at the
+brace, so the status of law is unchanged: defect. The integration record assigns this
+finding to G-023 and G-024, both open.
+
+Commands ran from the repository root at clean base `0f3049a8c149f1836d155b65c61dc30cc08022ca`,
+using the release binary built by the [crucible run](../results/crucible-0f3049a.json)
+(`target/release/wzi.exe`, SHA-256
+`d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad`), written `wzi` below.
+
+```sh
+wzi check evals/leetcode/probes/diag_lone_brace.wzi
+```
+
+```text
+error[type-mismatch]: an `assert` condition has type String, but Bool is required here
+ --> evals/leetcode/probes/diag_lone_brace.wzi:4:12
+4 |     assert "{" == "{"
+  |            ^^^^^^^^^^
+
+error[unparsed-hole]: this `{` opens an interpolation hole, and what follows is not an expression
+ --> evals/leetcode/probes/diag_lone_brace.wzi:4:13
+4 |     assert "{" == "{"
+  |             ^
+  = help: write `{{` and `}}` for literal braces
+
+error[unterminated-string]: string literal is never closed
+ --> evals/leetcode/probes/diag_lone_brace.wzi:4:22
+4 |     assert "{" == "{"
+  |                      ^
+
+error[expected]: expected `}` closing the interpolation hole
+ --> evals/leetcode/probes/diag_lone_brace.wzi:6:1
+6 | 
+  | ^
+
+error[expected]: expected `}`
+ --> evals/leetcode/probes/diag_lone_brace.wzi:6:1
+6 | 
+  | ^
+```
+
+Exit code 1.
+
+```sh
+wzi check evals/leetcode/probes/diag_lone_brace_match_arm.wzi
+```
+
+```text
+error[non-exhaustive]: this match is missing cases, for example: _
+ --> evals/leetcode/probes/diag_lone_brace_match_arm.wzi:4:5
+4 |     match c {
+  |     ^^^^^^^^^
+
+error[expected]: expected `=>`
+ --> evals/leetcode/probes/diag_lone_brace_match_arm.wzi:6:19
+6 |         "{" => "}"
+  |                   ^
+
+error[unknown-name]: cannot find `_`
+ --> evals/leetcode/probes/diag_lone_brace_match_arm.wzi:7:9
+7 |         _ => ""
+  |         ^
+
+error[expected]: expected a newline or `,` between match arms
+ --> evals/leetcode/probes/diag_lone_brace_match_arm.wzi:7:11
+7 |         _ => ""
+  |           ^^
+```
+
+Exit code 1. The errors now fall on the arm lines, but none names the brace at `6:10`,
+and the cascade misreports the wildcard arm as an unknown name and the match as
+non-exhaustive.

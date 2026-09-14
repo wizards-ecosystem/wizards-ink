@@ -45,3 +45,27 @@ clear and names the repair.
 
 None beyond confirming the M1 row. The audit records how often it bit (see the manifest
 friction counts) as evidence for the ADR-0136 program.
+
+## Source-bound reconciliation at `0f3049a`, 2026-09-13
+
+Verdict: **reproduced.** ROADMAP row G-040 (two-phase `inout` evaluation, ADR-0136 item 1)
+is open, and spec/05 still states that the check "currently begins during argument
+evaluation, so `xs.push(xs.len())` is refused". The status of law is unchanged: limitation.
+
+The command ran from the repository root at clean base `0f3049a8c149f1836d155b65c61dc30cc08022ca`,
+using the release binary built by the [crucible run](../results/crucible-0f3049a.json)
+(`target/release/wzi.exe`, SHA-256
+`d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad`), written `wzi` below.
+
+```sh
+wzi check evals/leetcode/probes/diag_inout_self_read.wzi
+```
+
+```text
+error[exclusivity]: `ys` is passed inout in this call, so it cannot also be read here
+ --> evals/leetcode/probes/diag_inout_self_read.wzi:5:5
+5 |     ys.swap(0, ys.len() - 1)
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+Exit code 1. This is the one diagnostic recorded above, now with its span.

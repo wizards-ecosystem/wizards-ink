@@ -35,3 +35,25 @@ Both use the attested release compiler at `1c23e98` plus its recorded two-file C
 overlay. Only the source verification header changed; all declarations, assertions and
 workload bytes remain intact. Earlier timeouts remain separate historical observations.
 Concurrent timings establish no benchmark speedup or sole-cause latency attribution.
+
+## Source-bound reconciliation at `0f3049a`, 2026-09-13
+
+Verdict: **dissolved.** The repair commit `1c23e98b3729a5fd8c2f6cec34758ba69c297fe4` is
+an ancestor of base `0f3049a8c149f1836d155b65c61dc30cc08022ca`. This record names
+ROADMAP rows G-028 and G-056 as owners; both remain open for their broader gates.
+
+The [crucible run](../results/crucible-0f3049a.json) built the release binary from the
+clean base (SHA-256 `d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad`).
+It passes the unchanged original Min Stack workload, `problems/lc0155_min_stack.wzi`,
+at the 120-second process budget. All five tests pass on each backend: VM 1.42 s, tree
+walker 3.49 s, exit 0 for all four processes. The tree walker used to time out on this
+workload. That run's command was:
+
+```sh
+py -3.12 evals/leetcode/harness/run_suite.py --build --timeout 120 --output evals/leetcode/results/crucible-0f3049a.json
+```
+
+The clone counts came from the dev-profile `text_bench` counter driver. That driver was
+not rerun against this binary, so this verdict rests on the repair commit, its retained
+counter evidence and the full-workload pass, not on a new clone count. Elapsed times were
+measured under concurrent host load and are not a benchmark.

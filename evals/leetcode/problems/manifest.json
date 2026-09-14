@@ -3,7 +3,7 @@
   "schemaVersion": 2,
   "recovery_sha256": "0bbba4bdcd6820db0d6e84334be83918e0e685279c28d108b3091dc50f83edd0",
   "catalog_sha256": "5a0c59b1dfb2faf1df56a462bc879c03c4d8c2d6f21b4be5b54019c9d199f825",
-  "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+  "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
   "review_artifacts": [
     {
       "path": "results/review-2026-09-05.json",
@@ -1527,20 +1527,20 @@
         {
           "path": "docs/spec/03-types.md",
           "recorded_sha256": "1898e6ff4719584f0ead60fe32a57b4ad39465c75fafca4194e27d24c660fef4",
-          "current_sha256": "1898e6ff4719584f0ead60fe32a57b4ad39465c75fafca4194e27d24c660fef4",
-          "matches": true
+          "current_sha256": "f980dfca8c8ab9b4f5d970ababab87c8b0b7b2af536277244e9d7846dffe2ba6",
+          "matches": false
         },
         {
           "path": "docs/spec/05-functions.md",
           "recorded_sha256": "53fd92846cd6e58ad0c591ca34a643f70cd5fecc98a452a4733038c13c09d460",
-          "current_sha256": "53fd92846cd6e58ad0c591ca34a643f70cd5fecc98a452a4733038c13c09d460",
-          "matches": true
+          "current_sha256": "4675f93c796c59f3901e8915adadd898d103b20fab0f6e8d18c84b59db14dc23",
+          "matches": false
         },
         {
           "path": "docs/spec/10-traits.md",
           "recorded_sha256": "b5f6fcea3d1b318f1128cc75ef0618948d40cc706e856eec93ba330eb8889747",
-          "current_sha256": "b5f6fcea3d1b318f1128cc75ef0618948d40cc706e856eec93ba330eb8889747",
-          "matches": true
+          "current_sha256": "29067b918982faa3cd39cc3410255d5ae9a6060504f82f5486e45238d1c2512c",
+          "matches": false
         },
         {
           "path": "docs/decisions/0073-bitwise-int-uses-the-fixed-width-pattern.md",
@@ -1551,25 +1551,25 @@
         {
           "path": "docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md",
           "recorded_sha256": "09f8beb3fb57daffdb88950c1dd1ed82a6b679135a9a35701585a72108193c73",
-          "current_sha256": "09f8beb3fb57daffdb88950c1dd1ed82a6b679135a9a35701585a72108193c73",
-          "matches": true
+          "current_sha256": "7dcff07293054cfd7ad1981b15ccfd21759d40a2d79ad5e8c9549e6507b911c1",
+          "matches": false
         },
         {
           "path": "docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md",
           "recorded_sha256": "00de34a3d1aaaffe02b3239537279d0d0a73a478b9b1d6f9dbe0eb9e1f8dfc58",
-          "current_sha256": "00de34a3d1aaaffe02b3239537279d0d0a73a478b9b1d6f9dbe0eb9e1f8dfc58",
-          "matches": true
+          "current_sha256": "639adaf937dee5cc80285176d3749cdbedbb060c397791606514fa44c8ae29e7",
+          "matches": false
         },
         {
           "path": "STATUS.md",
           "recorded_sha256": "31df5c059bec6f2d797569d01c5f1f109e7a4f7f53aa4395d822e2fea17f8e86",
-          "current_sha256": "005e1c1256e6309ec95adce3cd815adab5836080d75f36ba718a3e262c6c50cc",
+          "current_sha256": "3bc1cfb47ada8c0cb4c597f4aab86ca73f619adc6f88de38cf0a71298c7c4411",
           "matches": false
         },
         {
           "path": "ROADMAP.md",
           "recorded_sha256": "fbcb458e21f18faa99b3fb536c9fb4ae4684822700d0f0fe353204fae23b9123",
-          "current_sha256": "260dc35385e9c5cd05341bcb6048abda130337e8e5f2b788e8eb7bf620838340",
+          "current_sha256": "745a400074a66c4f5fed36ac54e369a07020169d1cc811e05e42a97558de287f",
           "matches": false
         }
       ],
@@ -1993,6 +1993,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0001_two_sum.wzi",
+              "source_sha256": "7a817bfd9558af04446755cf5acde3e01e3ccfefbdadeeb01c778812524384cc",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -2515,6 +2533,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0003_longest_substring_without_repeating_characters.wzi",
+              "source_sha256": "90cb10463919ad81aea5e614126ba0ef193cb32f752e5cd794fa6efe648084a8",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -2924,6 +2960,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0004_median_of_two_sorted_arrays.wzi",
+              "source_sha256": "a61f23153c7bc70ce2d4d0ca341f8c298b6af506391a70a1caf02968a09af55f",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -3140,6 +3194,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0005_longest_palindromic_substring.wzi",
+              "source_sha256": "44c959f9a31b086f3f70caece30b49c36e364c605bc9bdd645a699d8e78d780c",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -3686,6 +3758,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0011_container_with_most_water.wzi",
+              "source_sha256": "d51101c98156ed8ae4f23d9b83d6df2cf4220015626a9c3286ea60196122ae5b",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -4038,6 +4128,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0015_three_sum.wzi",
+              "source_sha256": "4cc9545e3e37c87194deaf85c817837005c34a7f9fb0f4fee5b656b0a74dc374",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -4285,6 +4393,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0017_letter_combinations_of_a_phone_number.wzi",
+              "source_sha256": "ce22f62a0f0ff0a5468c582c34c2e1a0d0cc92ac9a0dabd0642be0bd2e82d2b8",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -4792,6 +4918,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0020_valid_parentheses.wzi",
+              "source_sha256": "13225700f5f722748d0bd1aaaa2d08ff10637d34a904f718daadee778fca37d2",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -5169,6 +5313,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0021_merge_two_sorted_lists.wzi",
+              "source_sha256": "f7e259e3cac649eba903cac68b858ae41da0e9cba6fd7fad7820bd8ab1653dc5",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 6
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -5556,6 +5718,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0022_generate_parentheses.wzi",
+              "source_sha256": "fb81360b7af889ad22bd6428365c62eaea0f075c43ef5432e2aa883463ca88de",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -5971,6 +6151,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0023_merge_k_sorted_lists.wzi",
+              "source_sha256": "e57e59d825ef1d0adf2bc1f18220699c3e42df590abb3acac7e300ad16880a14",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 6
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -6512,6 +6710,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0033_search_in_rotated_sorted_array.wzi",
+              "source_sha256": "620fb9d496a97f6774dc1f3c5932f98371397c0ddce48e4613bd26af82ddc0a3",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -6936,6 +7152,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0036_valid_sudoku.wzi",
+              "source_sha256": "e61acee4cefcc11c4dc1d49e870412ccca0dd2cec361fb1fee7242b31aed6d77",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -7151,6 +7385,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0039_combination_sum.wzi",
+              "source_sha256": "2e31b1bd57e3216834e09b7d8f16362ccbf68be6a01daf6e626ee7e62cd654a9",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -7365,6 +7617,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0040_combination_sum_ii.wzi",
+              "source_sha256": "d3c15254b7b3937eb05a7130faed29b8e4d598c0ef8444b28517ba8f9ef1d824",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -7760,6 +8030,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0042_trapping_rain_water.wzi",
+              "source_sha256": "440ea94b607da353adff2bfd781cd5e1e5691a6ce847727d170e2505c58cf80b",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -8009,6 +8297,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0043_multiply_strings.wzi",
+              "source_sha256": "a8937ba9c35578ec0f61f53ec681d4dbc33e4f6b4e8b47ded06c198a333062ad",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -8334,6 +8640,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0045_jump_game_ii.wzi",
+              "source_sha256": "d2c156ee509979528b6a7b3beacf3523be0c1e7e4ea4e94d954479adb88d3024",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -8545,6 +8869,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0046_permutations.wzi",
+              "source_sha256": "86420b7bf5e5e8a5cb19ec4d3458f5502b5bf43cfec0766ff24078736651b3e7",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 3
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -8895,6 +9237,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0048_rotate_image.wzi",
+              "source_sha256": "372e164b6f213000d68a89daef78103303a31e3e11fe33125638bfa636a1afff",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -9294,6 +9654,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0049_group_anagrams.wzi",
+              "source_sha256": "27d19c35e1fc5e8b20ea04957f2778deba68d9ccd6b862fa045e4b53b57f4e18",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -9834,6 +10212,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0051_n_queens.wzi",
+              "source_sha256": "d8683987ff78dcdd4df21dcf8d997e5b238834c0b202f5fe2300d732ed069e31",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -10195,6 +10591,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0053_maximum_subarray.wzi",
+              "source_sha256": "a2451f16c68a69b02ef0525598b44edf96e1f3a821bb8655fecc1b462f692881",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -10463,6 +10877,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0054_spiral_matrix.wzi",
+              "source_sha256": "ed41d8673a75e39a4de809dac7f96adba80256540a5be6cd0c875a590d3c848a",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -10787,6 +11219,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0055_jump_game.wzi",
+              "source_sha256": "0275ff549da5e3f4621e910a4c72c4e62b14eeecb547a64382218f325abc9c69",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -11152,6 +11602,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0056_merge_intervals.wzi",
+              "source_sha256": "9d5922720dfb2243ffdd2a22ed4f06c1c9eb3f6c91cff1a90afe49ae9835d909",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -11421,6 +11889,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0057_insert_interval.wzi",
+              "source_sha256": "b4b675356de232bdff176f93215521be74995b28d5dd5c4ccd842b5621051450",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -11687,6 +12173,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0062_unique_paths.wzi",
+              "source_sha256": "e8b4c3d8b5f34fb02875cb7a4faa82bc5cb1fb72f4a62c9c5ac768b9359ddb28",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -11999,6 +12503,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0066_plus_one.wzi",
+              "source_sha256": "427aab52ace804b2638671eb218465a3d0f6da9cef92c579620ce8899dfbb97c",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -12315,6 +12837,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0070_climbing_stairs.wzi",
+              "source_sha256": "1b8303ffa28b24428322d3720aa5a745e93f85963011160f4ec67c5226d0de6e",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -12581,6 +13121,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0072_edit_distance.wzi",
+              "source_sha256": "6a4cdce88587370a535c8a5888b3dacdafb5cf1b8b0b75d84bd72be64a5b7788",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -12849,6 +13407,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0073_set_matrix_zeroes.wzi",
+              "source_sha256": "f9bd228c32dc369ccc424a67ac728c398acb2f1e32cf70d63a1753f31802ad39",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -13171,6 +13747,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0074_search_a_two_d_matrix.wzi",
+              "source_sha256": "601256afd70acd1e1b00cc556ffde8fd61a6f64e2ff4d245458ea6e6298f3371",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -13581,6 +14175,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0076_minimum_window_substring.wzi",
+              "source_sha256": "155a02771662d39bf675aa11b22e608e0ae3d825d16e414417fe8421dd8c9dc9",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -14002,6 +14614,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0078_subsets.wzi",
+              "source_sha256": "eee30cf924cb71634c15b91fb0e02b05aaa75f178fdde88ba4558676bdb489f6",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 6
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -14416,6 +15046,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0084_largest_rectangle_in_histogram.wzi",
+              "source_sha256": "a8600001c28d5c618b0aca4ace092bdc1e077e1ebcd613162efb9ce228605013",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -14683,6 +15331,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0090_subsets_ii.wzi",
+              "source_sha256": "9e7d8633db9536cf9678f8a878c8cd76399745405659c1a3e4bcbb4521b3c3b6",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -14899,6 +15565,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0091_decode_ways.wzi",
+              "source_sha256": "8eae534b0eb216d07f535c98fa0a11972ab8acfe8716b6652688479f10c69776",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -15111,6 +15795,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0097_interleaving_string.wzi",
+              "source_sha256": "caa22fd8be053e5c96268dfa321769aeb1fa08f60f304aa29f3a72a3f5ad08ac",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -15441,6 +16143,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0098_validate_binary_search_tree.wzi",
+              "source_sha256": "d35526e9d57da24cda396efb0a46136f3fac71295535f79d5118ff69f725325f",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -15917,6 +16637,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0102_binary_tree_level_order_traversal.wzi",
+              "source_sha256": "015790514e2831b6bc4588110c45cc16e9c32b0b5f8a4f22f2e7b7eb05b44bbc",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 6
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -16446,6 +17184,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0104_maximum_depth_of_binary_tree.wzi",
+              "source_sha256": "6de99578642ecc6d2430cc5085d0111d760ced8ab8241b2e1efa4542a5334bb4",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 6
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -17148,6 +17904,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0121_best_time_to_buy_and_sell_stock.wzi",
+              "source_sha256": "44be8689c1ec57130a64943376e4a58c942a3d4830ff98d6c54194795aaedf46",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -17645,6 +18419,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0125_valid_palindrome.wzi",
+              "source_sha256": "bae6ca586ed1f14e4d170cab6e3c62413b67b9dbfc8fa42001244f013ad9e9e1",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -18107,6 +18899,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0128_longest_consecutive_sequence.wzi",
+              "source_sha256": "e3adad7258d13ed336d7bedd8fa4054bd43d5bfd143fb412a2489a9bfc3fc8d0",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -18708,6 +19518,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0134_gas_station.wzi",
+              "source_sha256": "6b3bf700976de67ef9dc59173b2848ef46b950336dd209b46369d6b798d555de",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -19017,6 +19845,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0136_single_number.wzi",
+              "source_sha256": "bc2e793e0d15634a9f63255de67d4d1423e1b7a193542608947a7b915ab10667",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -19332,6 +20178,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0139_word_break.wzi",
+              "source_sha256": "6fa7fb3a7541a4c88f12f5b87571411b324387a7008cdeb30fb512926967ee30",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -19926,6 +20790,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0146_lru_cache.wzi",
+              "source_sha256": "5221a981aa3bd27dd79a1132928962588196ffb3cc7bbf17c984799285a0be27",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -20316,6 +21198,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0150_evaluate_reverse_polish_notation.wzi",
+              "source_sha256": "242590ea3cb7c73b36802c704e504b2c9503628ba7831b216bf9b2ab9e480115",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -20529,6 +21429,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0152_maximum_product_subarray.wzi",
+              "source_sha256": "d20900033cee8d40f5ba6602308410d30daf784d036d5e28092b975b2de0136e",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -20882,6 +21800,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0153_find_minimum_in_rotated_sorted_array.wzi",
+              "source_sha256": "d8de5f48498aa2408515db97f1c9deaaa92f45845a43148a34ab07b88a5c1cdb",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -21313,6 +22249,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0155_min_stack.wzi",
+              "source_sha256": "2627e78b5ac7a495090f390fe8b01cef965f3e02790a4bd30527cb00bb8e912e",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -21676,6 +22630,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0167_two_sum_ii_input_array_is_sorted.wzi",
+              "source_sha256": "117ca8fbd10250a1c8886c6776012a3ceb6c0368b8a1a49c321d9b1402d9e268",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -22197,6 +23169,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0198_house_robber.wzi",
+              "source_sha256": "f1e1b5cf598220cf6404be2bd38340ee6d457150eca02a78b55dd83f637babe0",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -22609,6 +23599,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0200_number_of_islands.wzi",
+              "source_sha256": "112208e64a15d877558b4588ea40645914c04631503493dc4fd4d34d9ff0bbd9",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -22925,6 +23933,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0202_happy_number.wzi",
+              "source_sha256": "5c9015b0df39a8c4c96582d1aaa625967257c8959066ee6d41682f7f7160ddd4",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -23319,6 +24345,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0206_reverse_linked_list.wzi",
+              "source_sha256": "71fd0668323e8a5b8da8a8df06e08abb9b7fb0f48f2721b3eb1bb38b6c502d52",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -23799,6 +24843,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0207_course_schedule.wzi",
+              "source_sha256": "8e0f0f96d01499967711773df5fbf3fa70b22bb1656bcdcb0964f7cf639a43e7",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -24274,6 +25336,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0208_implement_trie_prefix_tree.wzi",
+              "source_sha256": "a5b8f3ae6cf9c74c52228f1d313f8779bf101cc4bca37a2fde0ae8080939c802",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -24924,6 +26004,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0213_house_robber_ii.wzi",
+              "source_sha256": "818e68c8f76979d117d8652248617f32c64e303a5598f50494bbb286ff8db12e",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -25367,6 +26465,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0217_contains_duplicate.wzi",
+              "source_sha256": "9ffc4a2882ecf77f24529f3636d83936238476e5c63489829493a245e15995d6",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -26126,6 +27242,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0238_product_of_array_except_self.wzi",
+              "source_sha256": "b85063eec876482795d1ab8484fbb046ee0eda0242bda9d87c123f5e7a5b8087",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -26520,6 +27654,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0239_sliding_window_maximum.wzi",
+              "source_sha256": "634473375e7cb84f6cbfa2b615dd0be978fdad29845392c1abbf51a8c3c21030",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -26896,6 +28048,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0242_valid_anagram.wzi",
+              "source_sha256": "e78b2bc4783b5e58b4087c4c80588e10b168dc5d6deab58696a68b00c159b85b",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -27510,6 +28680,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0268_missing_number.wzi",
+              "source_sha256": "fa66966607a160bbc60e8ccf4947597ab6f60d87bf9e7b75b74979559578912b",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -28003,6 +29191,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0271_encode_and_decode_strings.wzi",
+              "source_sha256": "915d731421e1bf43691b34bb14eafa58dbc63b29791d8881cc321615bcca188d",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -28639,6 +29845,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0295_find_median_from_data_stream.wzi",
+              "source_sha256": "8b323c419de233344b1d93783d214ff0dc310cfabc3a1665da10e0987603fad0",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -29051,6 +30275,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0300_longest_increasing_subsequence.wzi",
+              "source_sha256": "f00da95cd3dd00e9020070557cfcbf47cee3e2a48acb9e017d20310931bcc15d",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -29589,6 +30831,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0322_coin_change.wzi",
+              "source_sha256": "87df8ec0e101e831f7d4a62825014a9e75a9efa6533a576da6f9d245a50436ca",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -30252,6 +31512,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0338_counting_bits.wzi",
+              "source_sha256": "dd18ab69fcb5686f082fd9ed849e0827a50fd81a8a851f862f2716da015303c7",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -30613,6 +31891,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0347_top_k_frequent_elements.wzi",
+              "source_sha256": "a2288c58c584723692df59dc45817069718b6738248b64794fe86b56182b14d2",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -31359,6 +32655,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0424_longest_repeating_character_replacement.wzi",
+              "source_sha256": "718e709847bf65b4493c17cf2fb06a04ef38bef048e4ab6111a114301d4f51e9",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -32103,6 +33417,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0567_permutation_in_string.wzi",
+              "source_sha256": "6e36e6a5b38b69a492f406704872749a2f2314e0555a2bffcb792fcae91da236",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 4
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -33122,6 +34454,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0704_binary_search.wzi",
+              "source_sha256": "6f1d15dcf8c41d01e8ee9e75ea2af35f29da2e08c7566343ec22514c0775e8d5",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -33442,6 +34792,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0739_daily_temperatures.wzi",
+              "source_sha256": "61fe324ab0ec23667a84fc4eb85fa53034fe62e6c3daf540afd250f9823cbd44",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -33793,6 +35161,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0743_network_delay_time.wzi",
+              "source_sha256": "d7812a10568588bcc4a309d66ce509553e36e04b73912d75c9af989e4eb26720",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 7
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -34115,6 +35501,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0746_min_cost_climbing_stairs.wzi",
+              "source_sha256": "5d4526dae07db8a239c3f8ff5e2fa3eab21a0d1c4c35a9970051880b7053c32f",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -34862,6 +36266,24 @@
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
             "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0853_car_fleet.wzi",
+              "source_sha256": "ab0a2d118a0f6f43deb77ac8ea9c3a9f803ac341c9878aca151a49195f5dc2ba",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
+            "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
             "timeout_seconds": 120.0,
@@ -35257,6 +36679,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0875_koko_eating_bananas.wzi",
+              "source_sha256": "5532e3ab417daf1b4bfa041d70240348109702a915c6c684ac0d17048537046f",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -35687,6 +37127,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc0973_k_closest_points_to_origin.wzi",
+              "source_sha256": "cfc98173d20508b3166397e065dc02711efe12e75222ba837901fb86d66e411a",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",
@@ -36325,6 +37783,24 @@
             "run_sha256": "8efd6d4edb18ff42a74f03b93ae5766c0da36c2c0bf04cc527d0309914b01ef9",
             "binary_sha256": "b0cb368a96f5502abad813640b80f788a524492857a96087a849209051bbcacf",
             "compiler_inputs_sha256": "e934e7ea5e181f85ee669c2525327cb98ce6d6a50db0bfcc6d09b7adac74cadd",
+            "source_binding": "built-from-recorded-inputs",
+            "current_compiler": false,
+            "artifact_status": "matching",
+            "timeout_seconds": 120.0,
+            "record": {
+              "dir": "problems",
+              "file": "lc1143_longest_common_subsequence.wzi",
+              "source_sha256": "dd9a2b0c56e69660297b597f2c6f76ef0b5fcfdf1976e30800cc19f72823d485",
+              "source_stable": true,
+              "outcome": "pass",
+              "test_count": 5
+            }
+          },
+          {
+            "run": "results/crucible-0f3049a.json",
+            "run_sha256": "e2a0797cc0762083ac486f532b363571385cd1c49384342cc1dbc2bba5f6d62b",
+            "binary_sha256": "d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad",
+            "compiler_inputs_sha256": "eac3e1e3fb7861b6572e4fcdfe449e4f36228d900052ce9704d49e2695ef73c2",
             "source_binding": "built-from-recorded-inputs",
             "current_compiler": true,
             "artifact_status": "matching",

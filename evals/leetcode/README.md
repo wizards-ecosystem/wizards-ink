@@ -108,7 +108,14 @@ Recovered author claims are historical evidence; the run harness and independent
 review establish current results. The suite retains its reporting role while the
 implementation program repairs accepted defects through ordinary compiler changes.
 
-The latest complete [portfolio run](results/memory-oracle-reviewed82-2026-09-05.json)
+The latest source-bound result is the [crucible run](results/crucible-0f3049a.json) at
+committed base `0f3049a`. It passes all 82 files, with 390 test blocks per backend at a
+120-second subprocess budget, and its 1,829 compiler inputs match that commit's bytes
+with no overlay. The [reconciliation](results/reconciliation.md) binds every current
+pass to it. Each [finding](FINDINGS.md) records whether it reproduces against that binary.
+The runs below remain history.
+
+An earlier complete [portfolio run](results/memory-oracle-reviewed82-2026-09-05.json)
 passes all **82 files**, with 390 test blocks per backend at a 120-second subprocess
 budget. Its [dated reconciliation](results/memory-oracle-7ae3565-reconciliation.md)
 retains 82 source-matching reviews and 82 passes across the unchanged 150-task catalog;

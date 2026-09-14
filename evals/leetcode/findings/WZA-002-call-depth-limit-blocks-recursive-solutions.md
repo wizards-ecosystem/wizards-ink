@@ -60,3 +60,50 @@ pattern in the spec). If a placeholder, a per-launch limit (`wzi run --max-depth
 the determinism argument while letting a 10^5-node traversal run; either way the limit
 should be part of the language's published constraints list so LeetCode-style users are
 not surprised at runtime.
+
+## Source-bound reconciliation at `0f3049a`, 2026-09-13
+
+Verdict: **dissolved.** The fixed 4,000-frame limit no longer exists.
+[ADR-0137](../../../docs/decisions/0137-call-depth-is-a-declared-execution-budget.md)
+supersedes the fixed-panic paragraph of ADR-0090 with a declared per-task budget, default
+65,536, selectable with `--max-call-depth` on `run`, `test` and the REPL. Commit
+`583a4a28b2727171e64afbf9bd16c7263eb8cb4c` implemented it, and ROADMAP row G-027 (held)
+records its integration in `583a4a2` and `98ac661`. This answers the suggested action:
+the limit is a per-launch budget, and spec/07 publishes it.
+
+Commands ran from the repository root at clean base `0f3049a8c149f1836d155b65c61dc30cc08022ca`,
+using the release binary built by the [crucible run](../results/crucible-0f3049a.json)
+(`target/release/wzi.exe`, SHA-256
+`d9dc0b7721979e3c0547c8201b655c04cb1a66827324d85c056d9f84ceedb2ad`), written `wzi` below.
+
+```sh
+wzi test evals/leetcode/probes/vm_depth_limit_plain.wzi
+```
+
+```text
+running 2 tests
+test depth 3990 fits ... ok
+test depth 4100 exceeds the limit ... ok
+
+test result: ok. 2 passed; 0 failed
+```
+
+Exit code 0; `--tree-walk` prints the same. `vm_depth_limit_list_frames.wzi` and
+`vm_depth_limit_recursive_enum.wzi` also pass every test at depth 4,100 on both
+backends. The 10,000-node chain in `lc98_depth_limit_shape.wzi` passes on both:
+
+```sh
+wzi test evals/leetcode/probes/lc98_depth_limit_shape.wzi
+```
+
+```text
+running 2 tests
+test closure shape: clean depth-limit panic on both backends ... ok
+test match shape: clean panic on tree-walk, VM abort ... ok
+
+test result: ok. 2 passed; 0 failed
+```
+
+The test titles are historical. The default budget is still finite: this reconciliation
+did not measure recursion beyond 10,000 frames, such as a 90,000-deep grid flood fill,
+under the default or a larger declared budget.
