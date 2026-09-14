@@ -98,9 +98,12 @@ and to agree with both retained finding directories. The numeric `run_time` in e
 target's `fuzzer_stats` must be at least `--seconds-per-target`; a zero exit before that
 duration fails qualification. On Linux, the runner records `/proc/sys/kernel/core_pattern`
 and refuses a userspace crash-handler pipe because that configuration cannot support
-trustworthy AFL crash classification. Process output has a bounded drain period after
-cleanup, so a descendant that escapes the owned process group cannot keep the wrapper
-waiting on an open pipe. After any successfully spawned AFL run, the wrapper inventories
+trustworthy AFL crash classification. After a command's leader exits, the wrapper waits a
+fixed 0.25 seconds for the rest of its process group to exit on its own, then terminates
+any remaining member and fails the command. Each command's `process_group_drain` record
+shows whether members remained and how long they took to drain. Process output has a
+bounded drain period after cleanup, so a descendant that escapes the owned process group
+cannot keep the wrapper waiting on an open pipe. After any successfully spawned AFL run, the wrapper inventories
 its output before finalizing the command result, so a nonzero exit or timeout cannot hide
 a retained finding or its `tmin` command.
 

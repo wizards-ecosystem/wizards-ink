@@ -121,8 +121,18 @@ to the requested duration. It also requires both AFL finding directories, zero n
 Linux `/proc/sys/kernel/core_pattern` and refuses a userspace crash-handler pipe instead
 of suppressing AFL's crash-detection setup check. Timeout and abnormal-exit handling own
 the complete process group and record graceful cleanup separately from forced
-termination. A bounded post-cleanup drain fails an execution whose output pipe remains
-open, including a descendant that started a separate session. Crashes and hangs make the
+termination. After a command's leader exits on its own, every command the runner owns
+waits a fixed 0.25-second grace for the rest of its process group to exit. Each command
+record's `process_group_drain` states the grace, whether members remained at leader exit,
+whether they drained within the grace, and how long draining took, measured from when
+the runner observed the leader's exit. A voluntary drain within the grace passes and stays
+recorded. A member that remains after the grace is terminated, marks the command as
+requiring process-group cleanup, and fails it; forced termination is recorded separately.
+The grace exists because AFL++'s Python `afl-cmin` on Python 3.14 leaves its
+`multiprocessing` forkserver helper in the group for 15 to 19 ms after exit in 12 local
+runs, which failed the first 2026-09-13 qualification attempt. A bounded post-cleanup
+drain fails an execution whose output pipe remains open, including a descendant that
+started a separate session. Crashes and hangs make the
 report fail and remain under the controlled output directory. Any spawned AFL process is
 inspected before its command failure is finalized, preserving finding and `tmin` evidence
 while keeping the command failure as the primary result.
@@ -144,8 +154,9 @@ a nonzero `cmin` exit, a `cmin` timeout with process-group cleanup, `cmin` outpu
 not a subset of its input, a `cmin` run that changes its staged input, wrong-version
 refusal, missing and short `run_time` evidence, finding-counter disagreement,
 a nonzero AFL exit with retained findings or missing output, an abnormal child exit,
-timeout cleanup of a descendant, an escaped descendant holding the output pipe, source
-stability and preservation of tracked seeds.
+timeout cleanup of a descendant, a descendant that exits within the drain grace, one that
+outlives it, one that ignores termination after it, an escaped descendant holding the
+output pipe, source stability and preservation of tracked seeds.
 
 ## Final local qualification
 

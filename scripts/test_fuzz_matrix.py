@@ -2,6 +2,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
+import shutil
 import signal
 import stat
 import subprocess
@@ -933,6 +935,127 @@ class ControlledProcessTests(unittest.TestCase):
             time.sleep(0.1)
             self.assertEqual(heartbeat.stat().st_size, size)
 
+    def run_leader_with_descendant(
+        self, root, descendant_source, group_drain_grace_seconds
+    ):
+        heartbeat = root / "heartbeat"
+        ready = root / "ready"
+        descendant = root / "descendant.py"
+        descendant.write_text(descendant_source, encoding="utf-8")
+        leader = root / "leader.py"
+        leader.write_text(
+            "import pathlib, subprocess, sys, time\n"
+            "subprocess.Popen([sys.executable, sys.argv[1], sys.argv[2], sys.argv[3]])\n"
+            "while not pathlib.Path(sys.argv[3]).exists():\n"
+            "    time.sleep(0.005)\n",
+            encoding="utf-8",
+        )
+        result = run_controlled(
+            [sys.executable, str(leader), str(descendant), str(heartbeat), str(ready)],
+            root,
+            os.environ,
+            root / "leader.log",
+            10,
+            termination_grace_seconds=0.2,
+            group_drain_grace_seconds=group_drain_grace_seconds,
+        )
+        return result, heartbeat
+
+    def test_descendant_exiting_within_the_drain_grace_is_a_voluntary_drain(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, _ = self.run_leader_with_descendant(
+                Path(directory),
+                "import pathlib, sys, time\n"
+                "pathlib.Path(sys.argv[2]).write_text('ready')\n"
+                "time.sleep(0.3)\n",
+                2.0,
+            )
+            drain = result["process_group_drain"]
+            self.assertEqual(result["exit_code"], 0)
+            self.assertEqual(drain["grace_seconds"], 2.0)
+            self.assertTrue(drain["members_at_leader_exit"])
+            self.assertTrue(drain["drained_within_grace"])
+            self.assertGreater(drain["drain_seconds"], 0)
+            self.assertLess(drain["drain_seconds"], 2.0)
+            self.assertFalse(result["process_group_cleanup_required"])
+            self.assertFalse(result["forced_process_group_cleanup"])
+            self.assertTrue(_command_passed(result))
+
+    def test_empty_group_at_leader_exit_drains_immediately(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = run_controlled(
+                [sys.executable, "-c", "print('done')"],
+                directory,
+                os.environ,
+                Path(directory) / "empty.log",
+                5,
+            )
+            drain = result["process_group_drain"]
+            self.assertEqual(
+                drain["grace_seconds"], fuzz_matrix.PROCESS_GROUP_DRAIN_GRACE_SECONDS
+            )
+            self.assertTrue(drain["drained_within_grace"])
+            self.assertLess(drain["drain_seconds"], drain["grace_seconds"])
+            self.assertTrue(_command_passed(result))
+
+    def test_descendant_outliving_the_drain_grace_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            started = time.monotonic()
+            result, heartbeat = self.run_leader_with_descendant(
+                Path(directory),
+                "import pathlib, sys, time\n"
+                "pathlib.Path(sys.argv[2]).write_text('ready')\n"
+                "with open(sys.argv[1], 'ab', buffering=0) as output:\n"
+                "    for _ in range(500):\n"
+                "        output.write(b'x')\n"
+                "        time.sleep(0.01)\n",
+                0.2,
+            )
+            self.assertLess(time.monotonic() - started, 4.0)
+            drain = result["process_group_drain"]
+            self.assertEqual(result["exit_code"], 0)
+            self.assertTrue(drain["members_at_leader_exit"])
+            self.assertFalse(drain["drained_within_grace"])
+            self.assertIsNone(drain["drain_seconds"])
+            self.assertTrue(result["process_group_cleanup_required"])
+            self.assertFalse(result["forced_process_group_cleanup"])
+            self.assertFalse(_command_passed(result))
+            self.assertIn(
+                "process group outlived the 0.2-second drain grace; "
+                "required process-group cleanup",
+                fuzz_matrix._command_failure_reason("leader", result),
+            )
+            size = heartbeat.stat().st_size
+            time.sleep(0.1)
+            self.assertEqual(heartbeat.stat().st_size, size)
+
+    def test_descendant_ignoring_termination_after_the_grace_is_killed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result, heartbeat = self.run_leader_with_descendant(
+                Path(directory),
+                "import pathlib, signal, sys, time\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                "pathlib.Path(sys.argv[2]).write_text('ready')\n"
+                "with open(sys.argv[1], 'ab', buffering=0) as output:\n"
+                "    while True:\n"
+                "        output.write(b'x')\n"
+                "        time.sleep(0.01)\n",
+                0.2,
+            )
+            drain = result["process_group_drain"]
+            self.assertEqual(result["exit_code"], 0)
+            self.assertFalse(drain["drained_within_grace"])
+            self.assertTrue(result["process_group_cleanup_required"])
+            self.assertTrue(result["forced_process_group_cleanup"])
+            self.assertFalse(_command_passed(result))
+            self.assertIn(
+                "required forced process-group cleanup",
+                fuzz_matrix._command_failure_reason("leader", result),
+            )
+            size = heartbeat.stat().st_size
+            time.sleep(0.1)
+            self.assertEqual(heartbeat.stat().st_size, size)
+
     def test_escaped_descendant_cannot_hold_the_log_reader_open(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1023,7 +1146,40 @@ class MatrixTests(unittest.TestCase):
                 environment=environment,
             )
             self.assertEqual(report["status"], "pass")
+            self.assertEqual(report["schema_version"], 4)
             self.assertFalse(report["configuration"]["complete_matrix"])
+            self.assertEqual(
+                report["python"],
+                {
+                    "executable": sys.executable,
+                    "python3_on_controlled_path": shutil.which(
+                        "python3",
+                        path=report["configuration"]["controlled_environment"][
+                            "PATH"
+                        ],
+                    ),
+                    "version": platform.python_version(),
+                },
+            )
+            self.assertEqual(
+                report["configuration"]["process_group_drain_grace_seconds"],
+                fuzz_matrix.PROCESS_GROUP_DRAIN_GRACE_SECONDS,
+            )
+            for command in (
+                report["targets"][0]["build"],
+                report["targets"][0]["corpus_minimization"],
+                report["targets"][0]["fuzz"],
+                *(
+                    run
+                    for replay in report["targets"][0]["replay_records"]
+                    for run in replay["runs"]
+                ),
+            ):
+                self.assertEqual(
+                    command["process_group_drain"]["grace_seconds"],
+                    fuzz_matrix.PROCESS_GROUP_DRAIN_GRACE_SECONDS,
+                )
+                self.assertTrue(command["process_group_drain"]["drained_within_grace"])
             self.assertTrue(report["provenance"]["sources_stable"])
             self.assertEqual(
                 report["provenance"]["source_sha256"],
