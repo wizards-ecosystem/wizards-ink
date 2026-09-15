@@ -290,7 +290,7 @@ jobs:
           if-no-files-found: error
 
   # One job per target keeps the nightly wall time bounded while the shared runner
-  # enforces the same build, replay, process-control and evidence contract.
+  # enforces the same build, replay, minimization, process-control and evidence contract.
   fuzz:
     if: github.event_name == 'schedule' || inputs.run_soak
     timeout-minutes: 45

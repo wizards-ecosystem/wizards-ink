@@ -95,9 +95,11 @@ restrictions; hosted platform qualification remains open.
   qualification is `pass` under a 1,073,741,824-byte
   `RLIMIT_AS` ceiling. The compiler-budget fuzz target's six tracked seeds each completed
   two deterministic direct replays through construction, normal retirement, answer
-  preparation and publication on the frozen source. This focused replay is not the final
-  seven-target AFL qualification, which has not run; hosted stress qualification also
-  remains open. Producer-side
+  preparation and publication on the frozen source. This focused replay is not the
+  seven-target AFL qualification, which passed locally with a 300-second campaign at one
+  pinned revision on 2026-09-13 and saved no crash or hang
+  ([fuzzing record](docs/research/fuzzing-matrix-2026-09-10.md)); hosted stress
+  qualification remains open. Producer-side
   retirement admission and controlled normal retirement are implemented and tested for
   completed and partially completed `Checked` graphs, including their result shells,
   transferred nested owners, recoverable rejection and terminal publication. A temporary
