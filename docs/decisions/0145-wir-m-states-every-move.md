@@ -1,6 +1,9 @@
 # ADR-0145: WIR-M states every move
 
 - Status: accepted
+- Amended by: [ADR-0147](0147-an-abnormal-exit-plan-follows-the-frame.md) (section 7, the
+  fifth bullet of section 8, migration step 1 and acceptance: a call holds one plan before
+  it dispatches and another after, and a writeback names its return plan)
 - Date: 2026-09-13
 - Extends: [ADR-0086](0086-native-execution-holds-the-performance-gate.md), the sentence
   "The native tier consumes the same ownership-explicit WIR-M as the VM": this record
