@@ -53,7 +53,16 @@ workload. That run's command was:
 py -3.12 evals/leetcode/harness/run_suite.py --build --timeout 120 --output evals/leetcode/results/crucible-0f3049a.json
 ```
 
-The clone counts came from the dev-profile `text_bench` counter driver. That driver was
-not rerun against this binary, so this verdict rests on the repair commit, its retained
-counter evidence and the full-workload pass, not on a new clone count. Elapsed times were
-measured under concurrent host load and are not a benchmark.
+The clone counts came from the dev-profile `text_bench` counter driver. The
+[counter rerun](../results/text-bench-0f3049a.md) builds that driver from clean `0f3049a`
+(SHA-256 `ebcecc66ad541827b5ade62b527b804ea89604f26cb2ef038d0ffd91d40793d1`) and passes all
+twelve retained workloads with the expected output; its
+[raw record](../results/text-bench-0f3049a.json) keeps every command and counter. Neither
+backend makes a list clone in any of the twelve runs. At 1,000 push/pop pairs that matches
+the repair evidence, which states no clone count for the larger sizes or the controls. The
+tree walker records 86,016, 172,016 and 344,016 retains at 1,000, 2,000 and 4,000 pairs,
+matching the repair evidence's `86N + 16`. This verdict rests on those counts, which agree
+with the repair evidence, together with the repair commit and the full-workload pass. VM
+retains in the same rerun disagree with the repair evidence; [WZA-008](WZA-008-generic-copy-cleanup-cost.md)
+records that disagreement, which concerns no clone count. Elapsed times were measured under
+concurrent host load and are not a benchmark.

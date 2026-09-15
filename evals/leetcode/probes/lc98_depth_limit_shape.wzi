@@ -1,13 +1,12 @@
-// WZAUDIT: probe from lc0098. Two validators of the same 10,000-node chain both exceed the
-// 4,000-frame limit (WZA-002) while every frame holds a Node?. The closure shape hits the limit
-// on the callback call made by the prelude `map` and panics cleanly on both backends. The match
-// shape hits it on a plain guest call (`fits`) and aborts the VM with `internal error: entered
-// unreachable code: cleanup owners are not borrowed` (WZA-001); so does the closure shape when
-// its recursion runs before the bound checks, so the clean path is the prelude callback, not
-// the closure. Expected (spec/07): a clean `call depth limit reached` panic for both on every
-// backend. Run: wzi test --tree-walk probes/lc98_depth_limit_shape.wzi (two clean failures);
-// wzi test probes/lc98_depth_limit_shape.wzi aborts in the second test and prints no result
-// for the first, which had already failed cleanly (delete the second test to see it).
+// WZAUDIT: probe from lc0098. Two validators of the same 10,000-node chain recurse once per
+// node while every frame holds a Node?. The closure shape reaches the deepest call through the
+// prelude `map` callback; the match shape reaches it through a plain guest call (`fits`). The
+// test names describe the historical fixed 4,000-frame limit (WZA-001, WZA-002). The call depth
+// is now a declared budget (ADR-0137, spec/07 "Guest call-depth budget"). Observed at 07d0804
+// from the repository root: `wzi test` and `wzi test --tree-walk` on
+// evals/leetcode/probes/lc98_depth_limit_shape.wzi pass both tests with the default budget.
+// With `--max-call-depth 4000` both tests fail on both backends with
+// `resource limit reached: guest-call-depth (limit 4000, attempted 4001)`; neither aborts.
 
 struct Node {
     val: Int

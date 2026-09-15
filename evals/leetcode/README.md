@@ -157,6 +157,8 @@ The earlier [preparation snapshot](results/preparation-4c6a214-reconciliation.md
 runs, reviewed author repairs and longer-budget observations remain unchanged.
 WZA-008/009's [runtime repair evidence](../../docs/research/artifacts/runtime-owner-bounds-f31e56c/README.md)
 explains the generic cleanup and place-alias costs that the new compiler removes.
+The [counter rerun](results/text-bench-0f3049a.md) at clean `0f3049a` compares its counts
+with that evidence.
 The original Min Stack workload now passes; its earlier 600-second timeouts remain
 historical evidence. Concurrent elapsed times are not controlled benchmarks.
 
