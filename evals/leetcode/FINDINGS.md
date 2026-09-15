@@ -4,7 +4,8 @@
 
 The first seven rows preserve reports made against the historical build. WZA-008 and
 WZA-009 retain later counter investigations at clean `4c6a214` and their `1c23e98`
-repair, with full original-workload verification at the 120-second process budget.
+repair, with full original-workload verification at the 120-second process budget, and a
+[counter rerun](results/text-bench-0f3049a.md) at clean `0f3049a`.
 Each linked record
 owns its disposition. WZA-001's cleanup ownership repair is in `a9cf638`, with
 focused ownership tests and a clean full Rust gate; the broader execution-budget gate

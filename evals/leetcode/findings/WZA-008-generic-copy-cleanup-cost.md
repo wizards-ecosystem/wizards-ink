@@ -55,7 +55,17 @@ processes. That run's command was:
 py -3.12 evals/leetcode/harness/run_suite.py --build --timeout 120 --output evals/leetcode/results/crucible-0f3049a.json
 ```
 
-The quadratic retain counts came from the dev-profile `text_bench` counter driver. That
-driver was not rerun against this binary, so this verdict rests on the repair commit,
-its retained counter evidence and the full-workload pass, not on a new retain count.
-Elapsed times were measured under concurrent host load and are not a benchmark.
+The quadratic retain counts came from the dev-profile `text_bench` counter driver. The
+[counter rerun](../results/text-bench-0f3049a.md) builds that driver from clean `0f3049a`
+(SHA-256 `ebcecc66ad541827b5ade62b527b804ea89604f26cb2ef038d0ffd91d40793d1`) and passes all
+twelve retained workloads with the expected output; its
+[raw record](../results/text-bench-0f3049a.json) keeps every command and counter. At 1,000,
+2,000 and 4,000 push/pop pairs the tree walker records 86,016, 172,016 and 344,016 retains,
+matching the repair evidence's `86N + 16`. The VM records 72,006, 144,006 and 288,006
+retains. That disagrees with the repair evidence's `77N + 8`: each count is `5N + 2` lower,
+and the rerun does not identify the change responsible. The concrete `List<Entry>` controls
+now record the same counts as the generic workloads on both backends. This verdict rests on
+the tree-walker retain counts, which agree with the repair evidence, together with the
+repair commit and the full-workload pass. The VM counts are linear but do not reproduce the
+repair evidence, so the verdict does not rest on them. Elapsed times were measured under
+concurrent host load and are not a benchmark.
