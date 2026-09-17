@@ -423,6 +423,8 @@ pub struct Vm<'a> {
     checked: &'a Checked,
     driver: &'a mut dyn crate::runtime::RuntimeDriver,
     consts: Vec<Option<Value>>,
+    /// Each program string's rooted literal, resolved by its first load.
+    literals: Vec<Option<Value>>,
     stack: Rc<Vec<StackEntry>>,
     frames: Vec<Frame>,
     regs: Vec<Slot>,
@@ -517,6 +519,7 @@ impl<'a> Vm<'a> {
             checked,
             driver,
             consts: vec![None; checked.world.consts.len()],
+            literals: vec![None; program.strings.len()],
             stack: Rc::new(Vec::new()),
             frames: Vec::new(),
             regs: Vec::new(),
@@ -1756,7 +1759,10 @@ impl<'a> Vm<'a> {
             ),
             Op::Bool(dst, b) => self.set_bool(base, dst, b),
             Op::Str(dst, index) => {
-                let text = Value::interned_str(&self.program.strings[index as usize]);
+                let text = crate::interp::value::load_literal(
+                    &mut self.literals[index as usize],
+                    &self.program.strings[index as usize],
+                );
                 self.set_reg(base, dst, text);
             }
             Op::Unit(dst) => self.set_slot(base, dst, Slot::Unit),

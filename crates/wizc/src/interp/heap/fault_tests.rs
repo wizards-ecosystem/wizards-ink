@@ -10,9 +10,14 @@ use super::*;
 
 const CHILD: &str = "WIZC_HEAP_FAULT_CHILD";
 
+/// Rooted only by the immortal scenario, so the process root cannot hold it early.
+const LITERAL: &str = "fault-tests-rooted-literal";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Plan {
-    allocations: u64,
+pub(super) struct Plan {
+    pub(super) allocations: u64,
+    pub(super) frees: u64,
+    pub(super) root_loads: u64,
     fail_at: Option<u64>,
     injected: bool,
 }
@@ -20,6 +25,8 @@ struct Plan {
 impl Plan {
     const UNARMED: Self = Self {
         allocations: 0,
+        frees: 0,
+        root_loads: 0,
         fail_at: None,
         injected: false,
     };
@@ -49,14 +56,29 @@ pub(super) unsafe fn planned_alloc(layout: Layout) -> *mut u8 {
     unsafe { std::alloc::alloc(layout) }
 }
 
-fn arm(fail_at: Option<u64>) {
+/// The platform deallocator, counting every node this thread frees.
+pub(super) unsafe fn planned_dealloc(ptr: *mut u8, layout: Layout) {
+    let mut plan = PLAN.get();
+    plan.frees += 1;
+    PLAN.set(plan);
+    // SAFETY: callers uphold `dealloc`'s contract, which this forwards unchanged.
+    unsafe { std::alloc::dealloc(ptr, layout) }
+}
+
+pub(super) fn record_root_load() {
+    let mut plan = PLAN.get();
+    plan.root_loads += 1;
+    PLAN.set(plan);
+}
+
+pub(super) fn arm(fail_at: Option<u64>) {
     PLAN.set(Plan {
         fail_at,
         ..Plan::UNARMED
     });
 }
 
-fn disarm() -> Plan {
+pub(super) fn disarm() -> Plan {
     PLAN.replace(Plan::UNARMED)
 }
 
@@ -91,6 +113,17 @@ impl Site {
     fn reuses(self) -> bool {
         matches!(self, Site::BuiltAfterReuse | Site::ValueAfterReuse)
     }
+
+    fn builds(self) -> bool {
+        matches!(self, Site::Built | Site::BuiltAfterReuse)
+    }
+
+    fn node_bytes(self) -> usize {
+        match self {
+            Site::Immortal => size_of::<Node<String>>(),
+            _ => size_of::<Node<Probe>>(),
+        }
+    }
 }
 
 struct Probe {
@@ -111,16 +144,21 @@ fn replace(slot: &mut Probe, value: Probe) {
     *slot = value;
 }
 
+enum Target {
+    Probe(Heap<Probe>),
+    Literal(Heap<String>),
+}
+
 struct Run {
     frame: Option<FrameContext>,
     reused: Option<Heap<Probe>>,
-    target: Heap<Probe>,
+    target: Target,
     builds: Rc<Cell<u32>>,
     drops: Rc<Cell<u32>>,
 }
 
 fn construct(
-    site: Site,
+    built: bool,
     name: &'static str,
     builds: &Rc<Cell<u32>>,
     drops: &Rc<Cell<u32>>,
@@ -129,33 +167,47 @@ fn construct(
         name,
         drops: Rc::clone(drops),
     };
-    match site {
-        Site::Built | Site::BuiltAfterReuse => Heap::new_built(no_children, replace, |previous| {
+    if built {
+        Heap::new_built(no_children, replace, |previous| {
             builds.set(builds.get() + 1);
             mark(&format!("built {name}"));
             drop(previous);
             probe()
-        }),
-        Site::Value | Site::ValueAfterReuse => Heap::new_with(probe(), no_children, replace),
-        Site::Immortal => Heap::new_immortal_with(probe(), no_children, replace),
+        })
+    } else {
+        Heap::new_with(probe(), no_children, replace)
     }
 }
 
 /// A reuse scenario pools a seed node, reuses its block, then allocates the
-/// target with the pool empty.
+/// target with the pool empty. The immortal scenario publishes into the root.
 fn scenario(site: Site) -> Run {
     let builds = Rc::new(Cell::new(0));
     let drops = Rc::new(Cell::new(0));
+    if let Site::Immortal = site {
+        assert!(
+            literal_root().get(LITERAL).is_none(),
+            "only this scenario roots its literal"
+        );
+        mark("target");
+        return Run {
+            frame: None,
+            reused: None,
+            target: Target::Literal(Heap::literal(LITERAL)),
+            builds,
+            drops,
+        };
+    }
     let (frame, reused) = if site.reuses() {
         let frame = FrameContext::new(1);
-        drop(construct(Site::Value, "seed", &builds, &drops));
-        let reused = construct(site, "reused", &builds, &drops);
+        drop(construct(false, "seed", &builds, &drops));
+        let reused = construct(site.builds(), "reused", &builds, &drops);
         (Some(frame), Some(reused))
     } else {
         (None, None)
     };
     mark("target");
-    let target = construct(site, "target", &builds, &drops);
+    let target = Target::Probe(construct(site.builds(), "target", &builds, &drops));
     Run {
         frame,
         reused,
@@ -169,15 +221,13 @@ fn completes_and_releases(site: Site) {
     reset_counters();
     arm(None);
     let run = scenario(site);
+    let plan = disarm();
     assert_eq!(
-        disarm(),
-        Plan {
-            allocations: site.allocations(),
-            fail_at: None,
-            injected: false,
-        },
+        plan.allocations,
+        site.allocations(),
         "every node allocation crosses the boundary"
     );
+    assert!(!plan.injected);
     let Run {
         frame,
         reused,
@@ -185,7 +235,6 @@ fn completes_and_releases(site: Site) {
         builds,
         drops,
     } = run;
-    assert_eq!(target.name, "target");
     let built = match site {
         Site::Built => 1,
         Site::BuiltAfterReuse => 2,
@@ -193,16 +242,30 @@ fn completes_and_releases(site: Site) {
     };
     assert_eq!(builds.get(), built);
 
-    if let Site::Immortal = site {
-        drop(target.clone());
-        assert_eq!(target.word(), IMMORTAL);
-        assert_eq!(drops.get(), 0, "an immortal value is never released");
-        reclaim_immortal(target);
-        assert_eq!(drops.get(), 1);
-        assert_eq!(counters().immortal_allocations, 1);
-        return;
-    }
-
+    let target = match target {
+        Target::Probe(target) => target,
+        Target::Literal(target) => {
+            let rooted = literal_root()
+                .get(LITERAL)
+                .copied()
+                .expect("the published literal is rooted");
+            assert_eq!(rooted.0, target.ptr);
+            assert_eq!(target.word(), IMMORTAL);
+            drop(target.clone());
+            drop(target);
+            let published = counters();
+            assert_eq!(published.immortal_allocations, 1);
+            assert_eq!((published.retains, published.releases), (0, 0));
+            assert_eq!(published.live, 0);
+            reset_counters();
+            let again = Heap::literal(LITERAL);
+            assert_eq!(again.ptr, rooted.0, "the node stays rooted");
+            assert_eq!(again.as_str(), LITERAL, "the node is never dropped");
+            assert_eq!(counters().immortal_hits, 1);
+            return;
+        }
+    };
+    assert_eq!(target.name, "target");
     drop(target);
     drop(reused);
     if let Some(mut frame) = frame {
@@ -216,16 +279,6 @@ fn completes_and_releases(site: Site) {
     assert_eq!(counters.reuses, u64::from(site.reuses()));
     assert_eq!(counters.live, 0);
     assert_eq!(counters.pooled, 0);
-}
-
-fn reclaim_immortal(heap: Heap<Probe>) {
-    let heap = ManuallyDrop::new(heap);
-    // SAFETY: this test made the immortal node, holds its last handle, and
-    // drops the value and frees the `Node<Probe>` allocation exactly once.
-    unsafe {
-        ManuallyDrop::drop(&mut (*heap.ptr.as_ptr()).value);
-        dealloc(heap.ptr.cast().as_ptr(), Layout::new::<Node<Probe>>());
-    }
 }
 
 /// In a child: arm the plan, run the scenario, and panic if the planned
@@ -354,7 +407,7 @@ fn fails_at_the_boundary(test: &str, site: Site) {
         classify(&output),
         Exit::AllocationFailure {
             allocation: site.allocations(),
-            bytes: size_of::<Node<Probe>>(),
+            bytes: site.node_bytes(),
         },
         "{}",
         describe(&output)
@@ -422,24 +475,28 @@ fn unreached_fresh_value_failure_is_reported() {
     unreached_failure_is_reported("unreached_fresh_value_failure_is_reported", Site::Value);
 }
 
+/// The child aborts at the candidate's allocation, before the root's lock is taken.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot spawn the child process")]
-fn immortal_allocation_failure_aborts_before_writing() {
+fn rooted_literal_allocation_failure_aborts_before_publication() {
     fails_at_the_boundary(
-        "immortal_allocation_failure_aborts_before_writing",
+        "rooted_literal_allocation_failure_aborts_before_publication",
         Site::Immortal,
     );
 }
 
 #[test]
-fn immortal_construction_completes_and_releases() {
+fn rooted_literal_publication_completes_and_stays_rooted() {
     completes_and_releases(Site::Immortal);
 }
 
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot spawn the child process")]
-fn unreached_immortal_failure_is_reported() {
-    unreached_failure_is_reported("unreached_immortal_failure_is_reported", Site::Immortal);
+fn unreached_rooted_literal_failure_is_reported() {
+    unreached_failure_is_reported(
+        "unreached_rooted_literal_failure_is_reported",
+        Site::Immortal,
+    );
 }
 
 #[test]
