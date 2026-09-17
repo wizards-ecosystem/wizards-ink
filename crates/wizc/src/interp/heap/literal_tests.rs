@@ -90,7 +90,8 @@ fn bounded_texts() -> List<String> {
 }
 "#;
 
-fn compiled() -> (Vec<ModuleData>, Checked, Program) {
+/// Compiling dominates this module's cost under Miri, so the machine tests share one compile.
+static COMPILED: LazyLock<(Vec<ModuleData>, Checked, Program)> = LazyLock::new(|| {
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", PROGRAM.to_string()).unwrap(),
     ])
@@ -108,7 +109,7 @@ fn compiled() -> (Vec<ModuleData>, Checked, Program) {
     let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
     let program = crate::vm::compile(&checked, &units).expect("executable literal program");
     (modules, checked, program)
-}
+});
 
 fn function(checked: &Checked, name: &str) -> FnId {
     FnId(
@@ -276,7 +277,7 @@ fn a_candidate_for_a_rooted_text_is_freed_once_and_uncounted() {
 
 #[test]
 fn cancelled_and_panicking_machines_leave_literal_counts_alone() {
-    let (_modules, checked, program) = compiled();
+    let (_, checked, program) = &*COMPILED;
     for (texts, bools, text) in [
         (
             "cancel_texts",
@@ -289,8 +290,8 @@ fn cancelled_and_panicking_machines_leave_literal_counts_alone() {
             "literal-tests-panicking-machine",
         ),
     ] {
-        let (text_result, with_texts) = run(&checked, &program, texts);
-        let (bool_result, with_bools) = run(&checked, &program, bools);
+        let (text_result, with_texts) = run(checked, program, texts);
+        let (bool_result, with_bools) = run(checked, program, bools);
         assert!(text_result.is_none(), "{texts} fails");
         assert!(bool_result.is_none(), "{bools} fails");
         assert_eq!(
@@ -313,11 +314,11 @@ fn cancelled_and_panicking_machines_leave_literal_counts_alone() {
 
 #[test]
 fn a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once() {
-    let (_modules, checked, program) = compiled();
+    let (_, checked, program) = &*COMPILED;
     arm(None);
-    let (loaded, with_texts) = run(&checked, &program, "load_texts");
+    let (loaded, with_texts) = run(checked, program, "load_texts");
     let plan = disarm();
-    let (_, with_bools) = run(&checked, &program, "load_bools");
+    let (_, with_bools) = run(checked, program, "load_bools");
     assert!(matches!(loaded, Some(Value::Int(1000))), "{loaded:?}");
     assert!(with_texts.immortal_allocations <= 1, "{with_texts:?}");
     assert_eq!(
@@ -335,13 +336,13 @@ fn a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once() {
 
 #[test]
 fn sixty_four_threads_and_sixty_four_machines_share_one_node_per_text() {
-    let (_modules, checked, program) = compiled();
+    let (_, checked, program) = &*COMPILED;
     let texts = [
         "literal-tests-bounded-first",
         "literal-tests-bounded-second",
     ];
     let run_once = || {
-        let (result, counters) = run(&checked, &program, "bounded_texts");
+        let (result, counters) = run(checked, program, "bounded_texts");
         let Some(Value::List(list)) = result else {
             panic!("bounded_texts returns its literals: {result:?}")
         };
