@@ -220,10 +220,10 @@ scripts/generate_agent_reference.mjs --check`, and the trusted change-contract c
 (`within-declared-paths`, nothing out of scope) all exited 0. A first `cargo test
 --workspace --locked` at that commit never reached a test: `rustc` failed to start for two
 integration test binaries (`0xc0000142`, `STATUS_DLL_INIT_FAILED`) during a disk-space
-emergency on the shared machine. The workspace suite, the site check and the documentation
-checks were run again at the lane's final head, which adds this record; because this
-record is part of that head, their results are in the lane's handoff in the round's task
-records, not here.
+emergency on the shared machine. The gates at the lane's final head, which adds this
+record, including the workspace suite and the site check, belong to the lane's handoff in
+the round's task records: a record cannot quote the checks of the commit that contains
+it.
 
 ## What this does not settle
 
