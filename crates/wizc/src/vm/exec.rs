@@ -2200,6 +2200,11 @@ impl<'a> Vm<'a> {
             }
 
             Op::Call(dst, callee, start, argc, writebacks) => {
+                // Only a pending-call plan runs the owners its call has taken.
+                let pending = matches!(
+                    self.program.cleanups[self.frames[index].plan as usize].kind,
+                    PlanKind::PendingCall { .. }
+                );
                 for writeback in &self.program.writebacks[writebacks as usize] {
                     let Writeback {
                         param,
@@ -2214,7 +2219,9 @@ impl<'a> Vm<'a> {
                         self.take_projected(&mut target, &projs, base, Site { module, span });
                     self.write_root(root, target);
                     self.set_reg(base, start + param, taken?);
-                    self.frames[index].taken.push(start + param);
+                    if pending {
+                        self.frames[index].taken.push(start + param);
+                    }
                 }
                 self.resume_plan(index);
                 return self.call(

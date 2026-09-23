@@ -236,6 +236,62 @@ fn a_trap_at_a_pending_call_closes_its_taken_owners_before_its_plan() {
 }
 
 #[test]
+fn a_trap_at_a_scope_plan_call_runs_its_entries_as_listed() {
+    // Lowering gives every writing-back call a pending-call plan, but the
+    // validator admits a scope plan there, which runs without taken owners.
+    let (_, checked, mut program) = compile(TAKEN_OWNER_TRAP[0]);
+    let root = program.fns[named(&checked, "main").0 as usize];
+    let call = call(&program, &checked, root, "pair");
+    let PlanKind::PendingCall { resume } = kind(&program, program.body(root).unwind[call.pc])
+    else {
+        panic!("lowering gives the call a pending-call plan")
+    };
+    program.bodies[root.0 as usize].unwind[call.pc] = resume;
+    assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+    let Root::Local(seconds) = program.writebacks[call.writebacks as usize][1].root else {
+        panic!("the second inout argument lives in a local list")
+    };
+    let (output, failure) = exercise(
+        &program,
+        &checked,
+        3,
+        false,
+        staged(root, call.pc),
+        |vm, root_site| {
+            let base = vm.frames[0].base;
+            vm.set_reg(
+                base,
+                seconds,
+                Value::List(WzList::from_values(std::iter::empty())),
+            );
+            let failure = vm
+                .step_instruction()
+                .expect_err("taking the second place traps after the first was taken");
+            assert!(failure.message.contains("out of bounds"), "{failure:?}");
+            let frame = &vm.frames[0];
+            assert_eq!(frame.plan, resume);
+            assert!(frame.taken.is_empty());
+            unwind(vm, root_site, failure)
+        },
+    );
+    assert_eq!(failure.cause, FailureCause::Panic);
+    assert_eq!(output, "closed outer\n");
+    let (output, result) = exercise(
+        &program,
+        &checked,
+        3,
+        false,
+        staged(root, call.pc),
+        |vm, root_site| vm.run_scheduled(root_site),
+    );
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(
+        output,
+        "entered\nafter\nclosed second\nclosed first\nclosed outer\n"
+    );
+}
+
+#[test]
 fn a_callee_failure_after_dispatch_runs_the_callers_resume_plan() {
     for (source, callee, normal) in [
         (
