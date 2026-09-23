@@ -136,27 +136,9 @@ unsafe impl GlobalAlloc for Injecting {
 #[global_allocator]
 static ALLOCATOR: Injecting = Injecting;
 
-const SOURCE: &str = "\
-fn total(items: List<Int>) -> Int {
-    var sum = 0
-    for item in items {
-        sum += item
-    }
-    sum
-}
-
-fn label(scores: List<Int>, index: Int) -> String {
-    match scores.get(index) {
-        Some(score) => \"score {score}\"
-        None => \"no score\"
-    }
-}
-
-fn main() uses io {
-    let items = [1, 2, 3]
-    print(\"{total(items)} {label(items, 1)}\")
-}
-";
+const SOURCE: &str = include_str!(
+    "fixtures/embedded/programs/project/an_import_matches_the_file_name_exactly-02.wzi"
+);
 
 struct Trial {
     checked: Result<bool, CompilerError>,
