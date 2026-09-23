@@ -1,0 +1,296 @@
+//! Allocation failure at the compiler allocator, driven through the public
+//! checking API (FD-07 for the compiler).
+//!
+//! `prepare_box` in `compiler_control/allocation.rs` reserves storage through
+//! `std::alloc::alloc` and reports a null return through the operation's meter.
+//! This binary owns the process allocator, so it can refuse one reservation by
+//! layout: the planned event fires at the Nth `alloc` on the checking thread
+//! whose layout is exactly a `Ty` slot's, the layout the checker reserves for
+//! every boxed type. The success control counts those allocations; a failure
+//! is then injected a quarter, half and three quarters of the way through the
+//! count, which is well past the memo boxes Salsa allocates with the same layout
+//! at the start and inside the checker's own reservations.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::{Cell, RefCell};
+use std::mem::MaybeUninit;
+
+use wizc::RootDatabase;
+use wizc::check::types::Ty;
+use wizc::compiler_control::{CancellationHandle, CompilerError, CompilerProfile, CompilerRequest};
+use wizc::project;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Event {
+    Fail,
+    Cancel,
+}
+
+/// One thread's plan: act once, at the `at`th allocation of `layout`, and
+/// keep counting that layout's allocations and frees for the whole trial.
+#[derive(Clone, Copy)]
+struct Plan {
+    layout: Layout,
+    event: Option<(Event, usize)>,
+    seen: usize,
+    freed: usize,
+    injected: bool,
+    live: isize,
+}
+
+thread_local! {
+    #[cfg_attr(all(windows, target_env = "gnu"), allow(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
+    static PLAN: Cell<Option<Plan>> = const { Cell::new(None) };
+    #[cfg_attr(all(windows, target_env = "gnu"), allow(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
+    static CANCEL: RefCell<Option<CancellationHandle>> = const { RefCell::new(None) };
+}
+
+fn with_plan<R>(update: impl FnOnce(&mut Plan) -> R) -> Option<R> {
+    PLAN.try_with(|slot| {
+        let mut plan = slot.get()?;
+        let result = update(&mut plan);
+        slot.set(Some(plan));
+        Some(result)
+    })
+    .ok()
+    .flatten()
+}
+
+/// The event planned for this allocation, if it is the planned one.
+fn planned(layout: Layout) -> Option<Event> {
+    with_plan(|plan| {
+        if plan.layout != layout {
+            return None;
+        }
+        plan.seen += 1;
+        let (event, at) = plan.event?;
+        if at != plan.seen {
+            return None;
+        }
+        plan.injected = true;
+        Some(event)
+    })
+    .flatten()
+}
+
+fn account(bytes: isize) {
+    with_plan(|plan| plan.live += bytes);
+}
+
+fn cancel_operation() {
+    let handle = CANCEL.try_with(|slot| slot.borrow().clone()).ok().flatten();
+    if let Some(handle) = handle {
+        handle.cancel();
+    }
+}
+
+struct Injecting;
+
+// SAFETY: every method forwards the caller's pointer and layout to `System`
+// unchanged; the bookkeeping is thread-local, allocation-free and never unwinds.
+unsafe impl GlobalAlloc for Injecting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        match planned(layout) {
+            Some(Event::Fail) => return std::ptr::null_mut(),
+            Some(Event::Cancel) => cancel_operation(),
+            None => {}
+        }
+        // SAFETY: `GlobalAlloc` gives this method a valid layout.
+        let pointer = unsafe { System.alloc(layout) };
+        if !pointer.is_null() {
+            account(layout.size() as isize);
+        }
+        pointer
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        with_plan(|plan| {
+            plan.live -= layout.size() as isize;
+            if plan.layout == layout {
+                plan.freed += 1;
+            }
+        });
+        // SAFETY: the caller preserves `System`'s allocation and layout.
+        unsafe { System.dealloc(pointer, layout) }
+    }
+
+    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: the caller supplies `System`'s block, layout, and new size.
+        let moved = unsafe { System.realloc(pointer, layout, new_size) };
+        if !moved.is_null() {
+            account(new_size as isize - layout.size() as isize);
+        }
+        moved
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: `GlobalAlloc` gives this method a valid layout.
+        let pointer = unsafe { System.alloc_zeroed(layout) };
+        if !pointer.is_null() {
+            account(layout.size() as isize);
+        }
+        pointer
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Injecting = Injecting;
+
+const SOURCE: &str = "\
+fn total(items: List<Int>) -> Int {
+    var sum = 0
+    for item in items {
+        sum += item
+    }
+    sum
+}
+
+fn label(scores: List<Int>, index: Int) -> String {
+    match scores.get(index) {
+        Some(score) => \"score {score}\"
+        None => \"no score\"
+    }
+}
+
+fn main() uses io {
+    let items = [1, 2, 3]
+    print(\"{total(items)} {label(items, 1)}\")
+}
+";
+
+struct Trial {
+    checked: Result<bool, CompilerError>,
+    poll: Result<(), CompilerError>,
+    publish: Result<(), CompilerError>,
+    plan: Plan,
+}
+
+/// One check of the fixture under `event`, with the whole trial's allocations
+/// of the reservation layout counted and every owner dropped before the plan is
+/// read back.
+fn check_under(event: Option<(Event, usize)>) -> Trial {
+    CANCEL.with(|slot| *slot.borrow_mut() = None);
+    PLAN.with(|slot| {
+        slot.set(Some(Plan {
+            layout: Layout::new::<MaybeUninit<Ty>>(),
+            event,
+            seen: 0,
+            freed: 0,
+            injected: false,
+            live: 0,
+        }))
+    });
+    let (checked, poll, publish) = {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let db = RootDatabase::default();
+        let module = project::analyze_source_with_request(
+            &request,
+            &db,
+            "main",
+            "main.wzi",
+            SOURCE.to_string(),
+        )
+        .expect("the fixture analyzes");
+        let modules = project::with_prelude_with_request(&request, &db, vec![module])
+            .expect("the prelude analyzes");
+        CANCEL.with(|slot| *slot.borrow_mut() = Some(request.cancel_handle()));
+        let checked = project::check_modules_with_request(&request, &db, &modules, 0)
+            .map(|checked| checked.has_errors());
+        CANCEL.with(|slot| *slot.borrow_mut() = None);
+        (checked, request.poll(), request.try_publish())
+    };
+    let plan = PLAN
+        .with(|slot| slot.replace(None))
+        .expect("the plan stays armed for the trial");
+    Trial {
+        checked,
+        poll,
+        publish,
+        plan,
+    }
+}
+
+/// The reservation count of a clean check, which every injected depth is
+/// measured against.
+fn reservations() -> usize {
+    let control = check_under(None);
+    assert_eq!(control.checked, Ok(false), "the fixture checks cleanly");
+    assert!(
+        control.plan.seen >= 64,
+        "the check reserves at least sixty-four slots, not {}",
+        control.plan.seen
+    );
+    control.plan.seen
+}
+
+fn assert_nothing_retained(trial: &Trial) {
+    let refused = matches!(trial.plan.event, Some((Event::Fail, _))) && trial.plan.injected;
+    assert_eq!(
+        trial.plan.seen - usize::from(refused),
+        trial.plan.freed,
+        "every reservation that was granted is released"
+    );
+    assert_eq!(trial.plan.live, 0, "the trial retains no bytes");
+}
+
+#[test]
+fn a_clean_check_publishes_and_retains_nothing() {
+    let count = reservations();
+    let control = check_under(None);
+    assert_eq!(control.checked, Ok(false));
+    assert_eq!(control.poll, Ok(()));
+    assert_eq!(control.publish, Ok(()));
+    assert!(!control.plan.injected);
+    assert_eq!(
+        control.plan.seen, count,
+        "the reservation sequence is stable"
+    );
+    assert_nothing_retained(&control);
+}
+
+#[test]
+fn an_allocation_failure_ends_at_the_compiler_allocator_boundary_and_stays_stopped() {
+    let count = reservations();
+    let _warm = check_under(Some((Event::Fail, count / 2)));
+    for at in [count / 4, count / 2, count * 3 / 4] {
+        let trial = check_under(Some((Event::Fail, at)));
+        assert!(
+            trial.plan.injected,
+            "the failure at reservation {at} landed"
+        );
+        assert_eq!(
+            trial.checked,
+            Err(CompilerError::AllocationFailed),
+            "reservation {at}"
+        );
+        assert_eq!(
+            CompilerError::AllocationFailed.code(),
+            "compiler-allocation-failed"
+        );
+        assert_eq!(trial.poll, Err(CompilerError::AllocationFailed));
+        assert_eq!(trial.publish, Err(CompilerError::AllocationFailed));
+        assert_nothing_retained(&trial);
+    }
+}
+
+#[test]
+fn a_cancellation_at_the_same_depth_ends_at_cancelled_with_the_same_cleanup() {
+    let count = reservations();
+    let _warm = check_under(Some((Event::Cancel, count / 2)));
+    let trial = check_under(Some((Event::Cancel, count / 2)));
+    assert!(trial.plan.injected);
+    assert_eq!(trial.checked, Err(CompilerError::Cancelled));
+    assert_eq!(trial.poll, Err(CompilerError::Cancelled));
+    assert_eq!(trial.publish, Err(CompilerError::Cancelled));
+    assert_nothing_retained(&trial);
+}
+
+#[test]
+fn a_failure_planned_past_the_last_reservation_is_never_injected() {
+    let count = reservations();
+    let trial = check_under(Some((Event::Fail, count + 1)));
+    assert!(!trial.plan.injected);
+    assert_eq!(trial.checked, Ok(false));
+    assert_eq!(trial.publish, Ok(()));
+    assert_nothing_retained(&trial);
+}
