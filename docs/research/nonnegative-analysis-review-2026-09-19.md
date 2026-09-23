@@ -300,7 +300,8 @@ guard is proven for that step. The evidence class for every claim in this sectio
 | `208fedf` | `kills`, the one exhaustive kill set, and the direct-parameter analysis on `forward` with its generic arm through `kills` |
 | `0cda39c` | `crates/wizc/src/native/sign.rs`: `SignFacts`; every consumer switched; the active-query `nonnegative_at` and `nonnegative_remainder_bound` deleted from `preparation.rs`; the concrete oracle |
 | `9d3d8de` | `RangeGuards` and the checked `IncrementInt` lowering |
-| `1a5c92b` | `reaching_writes`, `entry_reaches_without_write` and `unique_reaching_assignment` answer from the kill set; `program` threaded to `scalar_kind_at` and `borrowed_list_origin` |
+| `1a5c92b` | `reaching_writes`, `entry_reaches_without_write` and `unique_reaching_assignment` answer from the kill set; `program` threaded to `borrowed_list_origin` |
+| `8aa8406` | `scalar_kind_at` back on reaching assignments after the differential corpus showed why (below); one traversal serves both write predicates |
 | the last two commits on the lane | The refused memory gate's RESULTS.md entry, then this record and the index row |
 
 ### The engine
@@ -506,9 +507,20 @@ set rather than `Op::assigned_reg`.
 
 The verification-boundary question to Dominic stays open: the transformers and the solver
 are tested, not mechanized. `scalar_kind_at` and `borrowed_list_origin` keep their
-conservative active-query cycle rules; they now consult the kill set, so a reaching write
-that is not a producer yields `None`. A register's fact stays per instruction, as ADR-0107
-requires; no SSA conversion was made.
+conservative active-query cycle rules. Producer tracing (`unique_reaching_assignment`,
+used by `borrowed_list_origin`, `guaranteed_tree_value`, `tree_argument` and
+`direct_scalar_kind_at`) now consults the kill set, so a reaching write that is not a
+producer, such as a call writeback or a consuming move, yields `None`. `scalar_kind_at`
+does not: it stays on reaching assignments, exactly as at the base. The first attempt put
+it on the kill set too, and `native_regions_agree_on_generated_programs` in
+`crates/wizc/tests/differential.rs` crashed the native tier on a generated program:
+`emit_tree_take_project` and `collect_tree_schemas` ask `scalar_kind_at` about the kind a
+register last carried, reading past the move or argument window that consumed it, and
+map an unproven kind to a tree-object tag, so the refusal turned a projected `Int` of
+`2147483648` into a handle that `TreeAggregate::into_value` decoded out of bounds. Those
+two consumers should take the field's kind from the schema rather than from the
+destination register's history; that is tree-tier work outside this change. A register's
+fact stays per instruction, as ADR-0107 requires; no SSA conversion was made.
 
 ## Sources reviewed
 
