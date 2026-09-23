@@ -211,6 +211,8 @@ struct FrameBuilder {
     resource_masks: HashMap<Vec<bool>, u32>,
     resource_states: Vec<u32>,
     unwind: Vec<u32>,
+    /// The scope plan already interned for each span of this body.
+    span_plans: HashMap<Span, u32>,
     loops: Vec<LoopCtx>,
     scopes: u32,
 }
@@ -748,6 +750,7 @@ impl<'a> Compiler<'a> {
             resource_masks: HashMap::new(),
             resource_states: Vec::new(),
             unwind: Vec::new(),
+            span_plans: HashMap::new(),
             loops: Vec::new(),
             scopes: 0,
             param_bounds,
