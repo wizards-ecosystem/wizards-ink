@@ -31,9 +31,9 @@ requires that proof: absence of proof disables the optimization.
 
 ## The defect
 
-`native_list_guards` hung each guard on one instruction, the highest-numbered cycle entry
-sharing a cycle with the access, and `compile_body` emitted it only in that instruction's
-resume block. A resume block runs only when native execution is dispatched at that
+`native_list_guards` hung each guard on one instruction, the highest-numbered native entry
+(a cycle entry, a native call or its continuation) sharing a cycle with the access, and
+`compile_body` emitted it only in that instruction's resume block. A resume block runs only when native execution is dispatched at that
 instruction; native jumps and fall-through go to the ordinary block. Three shapes therefore
 reach an unchecked access with no guard:
 
@@ -67,17 +67,19 @@ written at `a + b` with `a = i % 4` and `b = i % 3`. Each has a single-entry cou
 without the branch, and two more programs cover the other shapes: a two-element list
 written at `i % 8` in an inner loop, and in a loop that follows the loop that built it.
 The VM traps with `index 2 is out of bounds (length 2)` on all of them except the shared
-list, where it copies the list and prints `1 5 8`.
+list, which it copies before the first write, so both versions print `ys[0]`, `xs[0]` and
+`ys[7]` as `1 5 8`.
 
-At `1458d1c`, scratch copies of the programs with a second loop entry, the inner loop and
-the following loop, run through the debug `memory_bench` example, ended in `0xC0000374`
-(heap corruption), `0xC0000005` (access violation, for the shared list) or `0xC0000409`
-(an abort after `misaligned pointer dereference: address must be a multiple of 0x8 but is
-0x5`: a written element later read as a pointer); which one varied between runs. The
-single-entry counterparts trapped or printed as the VM does. With the change, every
-program traps as the VM does or prints the VM's output. The programs, both builds'
-outputs and the runner are retained with the round's task records, in
-`list-guards/reproduction/`, outside the repository.
+At `1458d1c`, scratch versions of these programs (the branch's counter named `t`, and
+incremented on every iteration in the single-entry versions), run through the debug
+`memory_bench` example, ended in `0xC0000374` (heap corruption), `0xC0000005` (access
+violation, for the shared list) or `0xC0000409` (an abort after `misaligned pointer
+dereference: address must be a multiple of 0x8 but is 0x5`: a written element later read
+as a pointer) for every program with a second loop entry, the inner loop and the following
+loop; which one varied between runs. The single-entry versions trapped or printed as the
+VM does. With the change, every program traps as the VM does or prints the VM's output.
+The programs, both builds' outputs and the runner are retained with the round's task
+records, in `list-guards/reproduction/`, outside the repository.
 
 ## The rule
 
@@ -112,12 +114,15 @@ code does not run exits to the VM before it executes, and native code comes back
 through a resume point, which rechecks. The tests below check this argument by searching
 every native path.
 
-Why not refuse multi-entry loops instead: refusing loops with more than one entry would
-leave the outer-loop and preceding-loop shapes unguarded, since each has one cycle entry.
-Refusing whenever another resume point can reach the access would remove `cow_unique`'s
-three unchecked accesses, because its build loop's resume point flows into the write loop,
-and that workload is a row of the memory gate. Guarding every entry keeps every elision the
-base made (see the corpus comparison below).
+Why not refuse instead: refusing an access when more than one native entry shares a cycle
+with it closes the second-entry shape, and the inner-loop shape at the cost of its elision
+(in the inner-loop program the outer header, the inner header and the outer loop's landing
+after the inner loop all share a cycle with the access), but not the preceding-loop shape:
+that write loop has one cycle entry, and native code reaches it from the loop before by
+fall-through. Refusing whenever another resume point can reach the access closes all three
+but removes `cow_unique`'s three unchecked accesses, because its build loop's resume point
+flows into the write loop, and that workload is a row of the memory gate. Guarding every
+entry keeps every elision the base made (see the corpus comparison below).
 
 The owner test also changed. The base listed the instructions that end a guard and missed
 writes that name the owner as their destination, a `Store` of the owner into another
@@ -209,12 +214,13 @@ owner ran:
 | base `1458d1c` | 8, in 4 bodies | 7: `cow_unique` (3), `native_regions_mutate_unique_integer_lists_with_exact_counters-01` (3), `native_scalar_regions_cross_generic_vm_boundaries-01` (1) |
 | `fbe9a73` | 10, in 5 bodies | 0 |
 
-Every access the base left unchecked is still unchecked. The two new ones are `costs[0]`
-read and written in the outer loop of `generated/problems/edit_distance.wzi`, which the base
-skipped only because that loop has no native cycle entry (its `min` calls run on the VM);
-their region guard runs at each of its resume points. The five programs with unchecked
-accesses print the same output on the VM and natively with the change, `cow_unique` its full
-`5087153028224`. The probe, its outputs and the comparison are retained with the round's
+Every access the base left unchecked is still unchecked. The two new ones are `costs[0]`,
+read and written in the outer loop of `generated/problems/edit_distance.wzi`. The base
+skipped them because no native entry shares a cycle with them: every cycle of that loop
+passes a builtin call the VM runs (`target.len()`, the inner range's limit). With the
+change their region's guard runs at the loop's native resume points and on the native edge
+into it. The five programs with unchecked accesses print the same output on the VM and
+natively with the change, `cow_unique` its full `5087153028224`. The probe, its outputs and the comparison are retained with the round's
 task records in `list-guards/probe/`.
 
 ### Gate record
