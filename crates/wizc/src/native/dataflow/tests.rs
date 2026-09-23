@@ -55,7 +55,7 @@ fn written(body: &Body) -> Fixpoint<Vec<bool>> {
     )
 }
 
-fn round_robin<D: Clone>(
+pub(in crate::native) fn round_robin<D: Clone>(
     body: &Body,
     entry: D,
     mut transfer: impl FnMut(usize, usize, &D) -> D,

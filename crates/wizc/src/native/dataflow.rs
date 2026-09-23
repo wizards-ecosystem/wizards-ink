@@ -1,7 +1,7 @@
 use super::*;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
     match body.code[pc] {
