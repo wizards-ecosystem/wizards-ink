@@ -1107,6 +1107,9 @@ impl<T: 'static> Drop for Heap<T> {
 }
 
 #[cfg(test)]
+mod cow_tests;
+
+#[cfg(test)]
 mod fault_tests;
 
 #[cfg(test)]

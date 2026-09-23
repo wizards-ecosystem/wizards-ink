@@ -1,0 +1,42 @@
+commit: bf6ee1e967a38cf3502318515d9e96d5c47a4216
+command: cargo +nightly miri test -p wizc --lib --locked -- interp::heap:: interp::value::tests::list_window_laws_ignore_hidden_storage_and_handle_aliasing check::types::unifier_tests::controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation --skip built_allocation_after_reuse_failure_aborts_before_building --skip fresh_built_allocation_failure_aborts_before_building --skip fresh_value_allocation_failure_aborts_before_writing --skip rooted_literal_allocation_failure_aborts_before_publication --skip unreached_built_failure_after_reuse_is_reported --skip unreached_fresh_built_failure_is_reported --skip unreached_fresh_value_failure_is_reported --skip unreached_rooted_literal_failure_is_reported --skip unreached_value_failure_after_reuse_is_reported --skip value_allocation_after_reuse_failure_aborts_before_writing --test-threads=1
+MIRIFLAGS: unset
+toolchain: rustc 1.100.0-nightly (0dfb098f3 2026-08-31); miri 0.1.0 (0dfb098f3a 2026-08-31)
+host: Linux 6.18.33.2-microsoft-standard-WSL2 x86_64; 24 cpus
+started: 2026-09-23T14:54:59Z
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.23s
+     Running unittests src/lib.rs (target/miri/x86_64-unknown-linux-gnu/debug/build/wizc/56ed522e7ff8138d/out/wizc-56ed522e7ff8138d)
+
+running 26 tests
+test check::types::unifier_tests::controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation ... ok
+test interp::heap::cow_tests::a_detached_copy_carries_the_drain_and_reset_hooks_of_its_source ... ok
+test interp::heap::cow_tests::make_mut_on_a_shared_handle_detaches_a_counted_copy_and_records_the_clone ... ok
+test interp::heap::fault_tests::built_construction_after_reuse_completes_and_releases ... ok
+test interp::heap::fault_tests::fresh_built_construction_completes_and_releases ... ok
+test interp::heap::fault_tests::fresh_value_construction_completes_and_releases ... ok
+test interp::heap::fault_tests::rooted_literal_publication_completes_and_stays_rooted ... ok
+test interp::heap::fault_tests::value_construction_after_reuse_completes_and_releases ... ok
+test interp::heap::literal_tests::a_candidate_for_a_rooted_text_is_freed_once_and_uncounted ... ok
+test interp::heap::literal_tests::a_literal_kept_in_a_thread_local_is_read_by_its_destructor_in_either_order ... ok
+test interp::heap::literal_tests::a_panicking_thread_leaves_its_literal_rooted ... ok
+test interp::heap::literal_tests::a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once ... ok
+test interp::heap::literal_tests::cancelled_and_panicking_machines_leave_literal_counts_alone ... ok
+test interp::heap::literal_tests::sixty_four_threads_and_sixty_four_machines_share_one_node_per_text ... ok
+test interp::heap::literal_tests::two_threads_loading_one_text_share_one_node ... ok
+test interp::heap::tests::a_departing_machine_leaves_orphans_to_whoever_is_still_running ... ok
+test interp::heap::tests::a_value_dropped_with_no_task_active_is_drained_at_once_and_counted ... ok
+test interp::heap::tests::active_frames_do_not_share_reuse_cells ... ok
+test interp::heap::tests::counts_and_frame_limited_reuse_are_exact ... ok
+test interp::heap::tests::deferred_work_is_budgeted_and_task_local ... ok
+test interp::heap::tests::interned_strings_use_the_immortal_count_without_rc_traffic ... ok
+test interp::heap::tests::orphaned_deferred_work_outlives_its_task_and_is_retired_at_teardown ... ok
+test interp::heap::tests::panicking_fresh_builder_drops_input_and_retires_allocation ... ok
+test interp::heap::tests::panicking_reuse_builder_drops_previous_and_retires_block ... ok
+test interp::heap::tests::reused_value_vectors_keep_their_payload_storage ... ok
+test interp::value::tests::list_window_laws_ignore_hidden_storage_and_handle_aliasing ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 1535 filtered out; finished in 3063.23s
+
+exit status: 0
+finished: 2026-09-23T15:35:58Z
+wall clock seconds: 2459
