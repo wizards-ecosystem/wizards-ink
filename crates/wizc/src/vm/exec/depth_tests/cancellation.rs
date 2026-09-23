@@ -33,9 +33,9 @@ pub(super) struct Call {
     pub(super) pc: usize,
     pub(super) target: BodyId,
     pub(super) start: Reg,
-    pub(super) count: u32,
+    count: u32,
     pub(super) writebacks: u32,
-    pub(super) site: Site,
+    site: Site,
 }
 
 pub(super) fn call(program: &Program, checked: &Checked, root: BodyId, callee: &str) -> Call {
@@ -66,7 +66,7 @@ pub(super) fn call(program: &Program, checked: &Checked, root: BodyId, callee: &
     found.into_iter().next().expect("one checked call")
 }
 
-pub(super) fn stage(vm: &mut Vm<'_>, root: BodyId, args: Vec<Value>, call: &Call) -> Site {
+fn stage(vm: &mut Vm<'_>, root: BodyId, args: Vec<Value>, call: &Call) -> Site {
     stage_at(vm, root, args, call.pc)
 }
 
