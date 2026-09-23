@@ -150,12 +150,37 @@ fn reverse_postorder_visits_every_reachable_instruction_once_with_headers_first(
 }
 
 #[test]
+fn leaders_start_every_block() {
+    assert_eq!(
+        leaders(&branch_in_a_loop()),
+        [
+            true, false, false, true, true, true, false, true, true, true, true
+        ]
+    );
+    assert!(leaders(&body(Vec::new(), 0)).is_empty());
+}
+
+#[test]
+fn states_are_kept_at_block_entries_and_replayed_inside_a_block() {
+    let mut code: Vec<_> = (0..1_000).map(|reg| Op::Int(reg, 0)).collect();
+    code.push(Op::Return(0));
+    let body = body(code, 1_000);
+    let fixpoint = initialized(&body);
+    assert_eq!(fixpoint.entries.iter().flatten().count(), 1);
+    let states = fixpoint.states(initialized_transfer(&body));
+    assert!(states.iter().all(Option::is_some));
+    let at = |pc: usize| states[pc].clone().expect("reachable");
+    assert_eq!(at(500).iter().filter(|written| **written).count(), 500);
+    assert!(at(1_000).iter().all(|written| *written));
+}
+
+#[test]
 fn unreachable_code_has_no_state() {
     let body = branch_in_a_loop();
-    let fixpoint = initialized(&body);
-    assert!(fixpoint.before[10].is_none());
-    assert!(fixpoint.before[..10].iter().all(Option::is_some));
-    let at = |pc: usize| fixpoint.before[pc].clone().expect("reachable");
+    let states = initialized(&body).states(initialized_transfer(&body));
+    assert!(states[10].is_none());
+    assert!(states[..10].iter().all(Option::is_some));
+    let at = |pc: usize| states[pc].clone().expect("reachable");
     assert_eq!(at(9), vec![true, true, false, true]);
     assert_eq!(at(8), vec![true, true, false, true]);
     assert_eq!(at(6), vec![true, true, true, true]);
@@ -176,7 +201,8 @@ fn the_fixpoint_does_not_depend_on_the_sweep_order() {
             let join = |pc: usize, _: bool, current: &mut Vec<bool>, incoming: &Vec<bool>| {
                 join(pc, current, incoming)
             };
-            let sweeps = forward(&body, entry.clone(), initialized_transfer(&body), join).before;
+            let sweeps = forward(&body, entry.clone(), initialized_transfer(&body), join)
+                .states(initialized_transfer(&body));
             let naive = round_robin(&body, entry.clone(), initialized_transfer(&body), join);
             assert_eq!(sweeps, naive);
         }
@@ -192,8 +218,8 @@ fn sweeps_count_passes_over_the_body() {
     assert_eq!(initialized(&branch_in_a_loop()).sweeps, 1);
     assert_eq!(written(&branch_in_a_loop()).sweeps, 2);
     assert_eq!(written(&nested_loops()).sweeps, 3);
-    assert!(written(&body(Vec::new(), 0)).before.is_empty());
-    let header = written(&branch_in_a_loop()).before[3]
+    assert!(written(&body(Vec::new(), 0)).entries.is_empty());
+    let header = written(&branch_in_a_loop()).entries[3]
         .clone()
         .expect("reachable");
     assert_eq!(header, vec![true, true, true, true]);
@@ -220,7 +246,7 @@ fn an_instruction_that_loops_to_itself_reads_its_old_state() {
             changed
         },
     );
-    assert_eq!(fixpoint.before, vec![Some(0), Some(3), None]);
+    assert_eq!(fixpoint.entries, vec![Some(0), Some(3), None]);
     assert!(visits <= 6, "{visits} transfers");
 }
 

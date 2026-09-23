@@ -4839,7 +4839,7 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
             }
             changed
         };
-        forward(body, entry, transfer, join).before
+        forward(body, entry, transfer, join).states(transfer)
     }
 
     fn tree_argument(
@@ -5440,21 +5440,18 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
     for &reg in &body.cells {
         entry[reg as usize] = true;
     }
-    let states = forward(
-        body,
-        entry,
-        |pc, _, input| transfer(body, program, body.code[pc], input),
-        |_, _, current, incoming| {
-            let mut changed = false;
-            for (slot, incoming) in current.iter_mut().zip(incoming) {
-                changed |= *incoming && !*slot;
-                *slot |= *incoming;
-            }
-            changed
-        },
-    );
-    let mut states: Vec<Vec<bool>> = states
-        .before
+    let step =
+        |pc: usize, _: usize, input: &Vec<bool>| transfer(body, program, body.code[pc], input);
+    let fixpoint = forward(body, entry, step, |_, _, current, incoming| {
+        let mut changed = false;
+        for (slot, incoming) in current.iter_mut().zip(incoming) {
+            changed |= *incoming && !*slot;
+            *slot |= *incoming;
+        }
+        changed
+    });
+    let mut states: Vec<Vec<bool>> = fixpoint
+        .states(step)
         .into_iter()
         .map(|state| state.unwrap_or_else(|| vec![false; registers]))
         .collect();

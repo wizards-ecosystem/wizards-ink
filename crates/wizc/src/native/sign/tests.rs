@@ -483,9 +483,32 @@ fn unreachable_instructions_have_no_facts() {
         &[],
     );
     let facts = facts(&program);
-    assert!(facts.before[2].is_none());
+    assert_eq!(facts.bound(1, 0), Some(5));
+    assert_eq!(facts.bound(2, 0), None);
     assert!(!facts.nonnegative_at(2, 0));
     assert!(!facts.nonnegative_at(99, 0));
+}
+
+#[test]
+fn a_straight_body_keeps_one_entry_state_and_each_instructions_changes() {
+    const LITERALS: u32 = 2_000;
+    let mut code: Vec<_> = (0..LITERALS)
+        .map(|reg| Op::Int(reg, i64::from(reg)))
+        .collect();
+    code.push(Op::Return(LITERALS - 1));
+    let program = integer_program(code, LITERALS, 0, &[]);
+    let facts = facts(&program);
+    assert_eq!(facts.entries.iter().flatten().count(), 1);
+    assert_eq!(
+        facts.changes.iter().map(Vec::len).sum::<usize>(),
+        LITERALS as usize
+    );
+    assert_eq!(facts.upper_bound_at(1_000, 999), Some(999));
+    assert!(!facts.nonnegative_at(1_000, 1_000));
+    assert_eq!(
+        facts.upper_bound_at(LITERALS as usize, LITERALS - 1),
+        Some(u64::from(LITERALS - 1))
+    );
 }
 
 #[test]
@@ -508,7 +531,15 @@ fn the_sign_fixpoint_matches_a_round_robin_solver() {
             |pc, _, input| transfer(body, &program, pc, input),
             |pc, retreating, current, incoming| join(&mut rises, pc, retreating, current, incoming),
         );
-        assert_eq!(facts(&program).before, naive);
+        let facts = facts(&program);
+        let states: Vec<Option<Vec<u64>>> = (0..body.code.len())
+            .map(|pc| {
+                (0..body.registers)
+                    .map(|reg| facts.bound(pc, reg))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(states, naive);
     }
 }
 
@@ -791,7 +822,7 @@ impl Checks<'_> {
         let pc = machine.pc;
         let body = self.body();
         assert!(
-            self.facts.before[pc].is_some(),
+            self.facts.bound(pc, 0).is_some(),
             "{}: instruction {pc} executed but was analyzed as unreachable\n{}",
             self.label,
             self.listing()

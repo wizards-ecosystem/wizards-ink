@@ -10,9 +10,12 @@ const RISES_BEFORE_WIDENING: u32 = 3;
 
 /// Per instruction and register: `UNKNOWN`, or `h <= i64::MAX` meaning the
 /// register holds an `Int` in `0..=h` whenever the instruction is reached
-/// without an earlier trap.
+/// without an earlier trap. Kept as the state at each block entry plus the
+/// bounds each instruction inside a block changes.
 pub(super) struct SignFacts {
-    before: Vec<Option<Vec<u64>>>,
+    leader: Vec<bool>,
+    entries: Vec<Option<Vec<u64>>>,
+    changes: Vec<Vec<(Reg, u64)>>,
     #[cfg(test)]
     pub(super) sweeps: usize,
 }
@@ -21,15 +24,33 @@ impl SignFacts {
     pub(super) fn analyze(body: &Body, program: &Program) -> Self {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("native.proof.sign");
+        let step = |pc: usize, _: usize, input: &Vec<u64>| transfer(body, program, pc, input);
         let mut rises = HashMap::new();
         let fixpoint = forward(
             body,
             vec![UNKNOWN; body.registers as usize],
-            |pc, _, input| transfer(body, program, pc, input),
+            step,
             |pc, retreating, current, incoming| join(&mut rises, pc, retreating, current, incoming),
         );
+        let mut changes = vec![Vec::new(); body.code.len()];
+        fixpoint.replay(
+            |pc, successor, input| {
+                let output = step(pc, successor, input);
+                changes[pc] = input
+                    .iter()
+                    .zip(&output)
+                    .enumerate()
+                    .filter(|(_, (before, after))| before != after)
+                    .map(|(reg, (_, after))| (reg as Reg, *after))
+                    .collect();
+                output
+            },
+            |_, _| {},
+        );
         Self {
-            before: fixpoint.before,
+            leader: fixpoint.leader,
+            entries: fixpoint.entries,
+            changes,
             #[cfg(test)]
             sweeps: fixpoint.sweeps,
         }
@@ -45,8 +66,18 @@ impl SignFacts {
         self.bound(pc, reg).filter(|bound| *bound < LARGEST)
     }
 
+    /// `None` where pc 0 cannot reach: such a block has no entry state and no
+    /// recorded changes.
     fn bound(&self, pc: usize, reg: Reg) -> Option<u64> {
-        Some(self.before.get(pc)?.as_ref()?[reg as usize])
+        let mut at = pc;
+        while !*self.leader.get(at)? {
+            at -= 1;
+            if let Some(&(_, bound)) = self.changes[at].iter().find(|(changed, _)| *changed == reg)
+            {
+                return Some(bound);
+            }
+        }
+        Some(self.entries[at].as_ref()?[reg as usize])
     }
 }
 
@@ -164,30 +195,31 @@ impl RangeGuards {
                 _ => None,
             })
             .collect();
+        let step = |pc: usize, successor: usize, input: &Vec<bool>| {
+            let mut state = input.clone();
+            let op = body.code[pc];
+            let killed = kills(op, program);
+            for (site, (_, index, limit)) in sites.iter().enumerate() {
+                if killed.contains(index) || killed.contains(limit) {
+                    state[site] = false;
+                }
+            }
+            if let Op::JumpIfIntGe(index, limit, target) = op {
+                let site = sites
+                    .iter()
+                    .position(|(at, _, _)| *at == pc)
+                    .expect("every range guard is a site");
+                state[site] = successor == pc + 1
+                    && target as usize != pc + 1
+                    && !body.cells.contains(&index)
+                    && !body.cells.contains(&limit);
+            }
+            state
+        };
         let fixpoint = forward(
             body,
             vec![false; sites.len()],
-            |pc, successor, input| {
-                let mut state = input.clone();
-                let op = body.code[pc];
-                let killed = kills(op, program);
-                for (site, (_, index, limit)) in sites.iter().enumerate() {
-                    if killed.contains(index) || killed.contains(limit) {
-                        state[site] = false;
-                    }
-                }
-                if let Op::JumpIfIntGe(index, limit, target) = op {
-                    let site = sites
-                        .iter()
-                        .position(|(at, _, _)| *at == pc)
-                        .expect("every range guard is a site");
-                    state[site] = successor == pc + 1
-                        && target as usize != pc + 1
-                        && !body.cells.contains(&index)
-                        && !body.cells.contains(&limit);
-                }
-                state
-            },
+            step,
             |_, _, current, incoming| {
                 let mut changed = false;
                 for (current, incoming) in current.iter_mut().zip(incoming) {
@@ -199,9 +231,10 @@ impl RangeGuards {
                 changed
             },
         );
+        let before = fixpoint.states(step);
         Self {
             sites,
-            before: fixpoint.before,
+            before,
             #[cfg(test)]
             sweeps: fixpoint.sweeps,
         }

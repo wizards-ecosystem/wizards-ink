@@ -333,17 +333,74 @@ fn reverse_postorder(body: &Body) -> Vec<usize> {
     order
 }
 
+/// Whether each instruction starts a block: pc 0, every jump target, and
+/// every instruction after one that does more than fall through.
+fn leaders(body: &Body) -> Vec<bool> {
+    let len = body.code.len();
+    let mut leader = vec![false; len];
+    if let Some(first) = leader.first_mut() {
+        *first = true;
+    }
+    for pc in 0..len {
+        let successors = op_successors(body, pc);
+        if successors != [pc + 1] {
+            for successor in successors.into_iter().chain([pc + 1]) {
+                if let Some(slot) = leader.get_mut(successor) {
+                    *slot = true;
+                }
+            }
+        }
+    }
+    leader
+}
+
+/// States are kept at block entries only; inside a block each state is the
+/// transfer of the one before it, which `replay` recomputes.
 pub(super) struct Fixpoint<D> {
-    /// `None` where pc 0 cannot reach.
-    pub(super) before: Vec<Option<D>>,
+    pub(super) leader: Vec<bool>,
+    /// The state before each block's first instruction, `None` inside a block
+    /// and where pc 0 cannot reach.
+    pub(super) entries: Vec<Option<D>>,
     #[cfg(test)]
     pub(super) sweeps: usize,
 }
 
-/// Every outgoing state of an instruction is computed before any is joined,
-/// so an instruction that is its own successor reads its own old state.
-/// `join` learns whether its edge is retreating: its target does not come
-/// after its source in reverse postorder. Every cycle has such an edge.
+impl<D: Clone> Fixpoint<D> {
+    /// Visits every instruction pc 0 reaches, in order, with the state before it.
+    pub(super) fn replay(
+        &self,
+        mut transfer: impl FnMut(usize, usize, &D) -> D,
+        mut visit: impl FnMut(usize, &D),
+    ) {
+        for (start, entry) in self.entries.iter().enumerate() {
+            let Some(entry) = entry else {
+                continue;
+            };
+            let mut state = entry.clone();
+            let mut pc = start;
+            loop {
+                visit(pc, &state);
+                if self.leader.get(pc + 1) != Some(&false) {
+                    break;
+                }
+                state = transfer(pc, pc + 1, &state);
+                pc += 1;
+            }
+        }
+    }
+
+    /// The state before every instruction; `None` where pc 0 cannot reach.
+    pub(super) fn states(&self, transfer: impl FnMut(usize, usize, &D) -> D) -> Vec<Option<D>> {
+        let mut states = vec![None; self.entries.len()];
+        self.replay(transfer, |pc, state| states[pc] = Some(state.clone()));
+        states
+    }
+}
+
+/// Every outgoing state of a block is computed before any is joined, so a
+/// block that is its own successor reads its own old state. `join` learns
+/// whether its edge is retreating: its target does not come after its source
+/// in reverse postorder. Every cycle has such an edge.
 pub(super) fn forward<D: Clone>(
     body: &Body,
     entry: D,
@@ -352,7 +409,8 @@ pub(super) fn forward<D: Clone>(
 ) -> Fixpoint<D> {
     let len = body.code.len();
     let mut fixpoint = Fixpoint {
-        before: vec![None; len],
+        leader: leaders(body),
+        entries: vec![None; len],
         #[cfg(test)]
         sweeps: 0,
     };
@@ -364,7 +422,7 @@ pub(super) fn forward<D: Clone>(
     for (index, &pc) in order.iter().enumerate() {
         position[pc] = index;
     }
-    fixpoint.before[0] = Some(entry);
+    fixpoint.entries[0] = Some(entry);
     let mut pending = vec![false; len];
     pending[0] = true;
     let mut again = true;
@@ -374,24 +432,29 @@ pub(super) fn forward<D: Clone>(
         {
             fixpoint.sweeps += 1;
         }
-        for (index, &pc) in order.iter().enumerate() {
-            if !mem::replace(&mut pending[pc], false) {
+        for &start in &order {
+            if !mem::replace(&mut pending[start], false) {
                 continue;
             }
-            let input = fixpoint.before[pc]
-                .as_ref()
-                .expect("a pending instruction has an incoming state");
-            let outgoing: Vec<_> = op_successors(body, pc)
+            let mut state = fixpoint.entries[start]
+                .clone()
+                .expect("a pending block has an entry state");
+            let mut last = start;
+            while fixpoint.leader.get(last + 1) == Some(&false) {
+                state = transfer(last, last + 1, &state);
+                last += 1;
+            }
+            let outgoing: Vec<_> = op_successors(body, last)
                 .into_iter()
                 .filter(|successor| *successor < len)
-                .map(|successor| (successor, transfer(pc, successor, input)))
+                .map(|successor| (successor, transfer(last, successor, &state)))
                 .collect();
-            for (successor, state) in outgoing {
-                let retreating = position[successor] <= index;
-                let changed = match &mut fixpoint.before[successor] {
-                    Some(current) => join(successor, retreating, current, &state),
+            for (successor, out) in outgoing {
+                let retreating = position[successor] <= position[last];
+                let changed = match &mut fixpoint.entries[successor] {
+                    Some(current) => join(successor, retreating, current, &out),
                     slot @ None => {
-                        *slot = Some(state);
+                        *slot = Some(out);
                         true
                     }
                 };

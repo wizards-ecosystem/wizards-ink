@@ -306,23 +306,28 @@ guard is proven for that step. The evidence class for every claim in this sectio
 
 ### The engine
 
-`forward(body, entry, transfer, join)` computes the state before every instruction that
-pc 0 can reach and leaves `None` at every instruction it cannot. It sweeps the reverse
-postorder of the reachable graph over a pending set: every outgoing state of an
-instruction is computed before any is joined, so an instruction that is its own successor
-reads its old state. The join is told whether its edge is retreating, meaning its target
-does not come after its source in the reverse postorder. Every cycle contains a retreating
-edge, so an analysis that widens only there still terminates, while a merge of forward
-edges keeps its exact join. The sweep count is a `#[cfg(test)]` field that the tests bound. The
-tests in `native/dataflow/tests.rs` show the fixpoint equals a naive round-robin solver's
-on branch, loop and nested-loop bodies, that unreachable code has no state, that the
-reverse postorder visits every reachable instruction once with headers first, and that a
-straight body takes one sweep, one loop two, and two nested loops three. `op_successors`,
-which every analysis on the engine walks, has no wildcard arm, so a new opcode must state
-where control goes before it compiles.
+`forward(body, entry, transfer, join)` computes the fixed point over the body's blocks. A
+block starts at pc 0, at every jump target, and after every instruction that does more than
+fall through. The engine keeps one state per block entry that pc 0 can reach and `None` for
+every block it cannot; `replay` recomputes the state before each instruction inside a block
+by applying the transfers from its entry, so the engine holds one state per block, not one
+per instruction. It sweeps the reverse postorder of the reachable graph over a pending set:
+every outgoing state of a block is computed before any is joined, so a block that is its
+own successor reads its old state. The join is told whether its edge is retreating, meaning
+its target does not come after its source in the reverse postorder. Every cycle contains a
+retreating edge, so an analysis that widens only there still terminates, while a merge of
+forward edges keeps its exact join. The sweep count is a `#[cfg(test)]` field that the
+tests bound. The tests in `native/dataflow/tests.rs` show the replayed states equal a naive
+per-instruction round-robin solver's on branch, loop and nested-loop bodies, that
+unreachable code has no state, that a straight body of 1,000 instructions keeps one entry
+state, that the reverse postorder visits every reachable instruction once with headers
+first, and that a straight body takes one sweep, one loop two, and two nested loops three.
+`op_successors`, which every analysis on the engine walks, has no wildcard arm, so a new
+opcode must state where control goes before it compiles.
 
 `preserved_registers` and `direct_parameter_analysis::states` are the same functions with
-their hand-rolled worklists replaced by `forward`; a temporary comparison over every
+their hand-rolled worklists replaced by `forward`, reading their per-instruction states
+back through `replay`; a temporary comparison over every
 standalone fixture program that checks cleanly (221 programs, 2,582 bodies) found both unchanged on every
 body. The direct-parameter analysis's generic arm now clears every register the kill set
 names instead of only `Op::assigned_reg`; the comparison found no fixture where that
@@ -382,7 +387,7 @@ successor state to justify, which is the boundary Dominic's example asked for: `
 which is the code the fact serves.
 
 The join keeps a fact only when every reachable predecessor establishes it: an unknown on
-either side is unknown, otherwise the larger bound. A per-instruction-and-register counter
+either side is unknown, otherwise the larger bound. A counter per block entry and register
 of the rises that arrive over a retreating edge widens to `i64::MAX` after three, so
 `x = x + 1` keeps nonnegativity and loses only the bound. Rises over forward edges are not
 counted, so a loop-free merge keeps its largest bound: four arms setting a register to 1,
@@ -392,6 +397,14 @@ as the first version of this change did, widened that merge to `i64::MAX`.
 answers `None` at `i64::MAX`, so the unchecked native list index, the `AddIntImm` and
 `MulIntImm` overflow-trap elisions and the map capacity hint fall back to their dynamic
 checks rather than consuming a bound that adds nothing.
+
+`SignFacts` keeps the engine's block-entry states and, for each instruction inside a
+block, only the bounds its transfer changes. A query walks back from the instruction to its
+block entry and answers with the latest change to the register, or else the entry's bound.
+It therefore holds one bound per register for each block plus one per changed bound,
+rather than one per instruction and register: a straight body of 2,000 literals keeps one
+entry state and 2,000 changes
+(`a_straight_body_keeps_one_entry_state_and_each_instructions_changes`).
 
 The loop-review example proves `nonnegative_at(9, 1)` with `r0` a `Bool` parameter and
 converges in 7 sweeps; the `Int(2, -1)` variant and the
