@@ -144,29 +144,41 @@ adds two, both in the Miri set:
 
 ## The scoped Miri run
 
-The run of the full set is in progress as this checkpoint is written. It started at
-04:45:48Z on 2026-09-23 at `ccefd3c`, whose `crates/wizc/src` is identical to
-`86c5dee`'s, detached on the WSL2 runner with `MIRIFLAGS` unset, and it writes its log
-and a per-test timeline to the round-2 task records outside the repository
-(`miri-scope-rerun.log` and `miri-scope-rerun-timeline.log`). Its argument vector is the
-workflow's, read from `scripts/miri_scope.py --filters` as the workflow reads it. When it
-finishes, its log replaces the retained `miri-scope.log`, the manifest binds it, and this
-section states the wall clock from the `started` and `finished` stamps, the per-test cost
-of the three program-running literal tests from the timeline, and the result.
+The full set passes under Miri with the leak check on. The retained run,
+[`miri-scope.log`](artifacts/runtime-tcb-sanitizers-2026-09-22/miri-scope.log), started
+at 14:54:59Z and finished at 15:35:58Z on 2026-09-23: 2,459 seconds of wall clock, about
+41 minutes, inside the job's 21,600-second limit, with 26 passed, none failed, none
+ignored and exit status 0. It ran on the WSL2 runner with `MIRIFLAGS` unset and the
+argument vector the workflow reads from `scripts/miri_scope.py --filters`, at `bf6ee1e`,
+the branch head when it was launched: `crates/wizc/src` there is identical to
+`288e3d8`'s, and `658d583`, the one commit between it and this record's, changes only the
+`uses:` pin of the job's install-action step in `ci.yml`. The harness's own
+`finished in 3063.23s` is Miri's virtual clock, not wall-clock time.
 
-What is retained meanwhile is the earlier run of the 23 tests that compile no program,
-at `89a4efb` on the same runner, as
-[`miri-scope.log`](artifacts/runtime-tcb-sanitizers-2026-09-22/miri-scope.log): started
-04:10:48Z, finished 04:12:30Z, 102 seconds of wall clock, 23 passed and none failed with
-the leak check on, and a harness line of `finished in 125.33s`, the virtual clock. It is
-evidence for the cheap part of the set only. Under load from other builds on the same
-host, two earlier attempts at the full set were stopped on
-`a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once` after 25 and
-43 minutes on that one test, which takes 0.27 seconds natively; the 2026-09-17
-measurement, with the shared compile memoized, put the three program-running tests at
-about 1,500, 399 and 18 seconds, so the quiet full-set run is expected to take roughly 30
-to 40 minutes, inside the job's 360-minute limit. The re-measurement decides, and the
-manifest's `rerun` entry points at it until then.
+Nearly all of that time is the three `literal_tests` cases that compile and run a Wizzy
+program; the first of them to run also builds the one compiled program the three share.
+A timeline of the run, which stamps the log every five seconds and is kept with the
+round's task records outside the repository, gives each its wall clock to within five
+seconds:
+
+| Test | Wall clock under Miri |
+| --- | --- |
+| `a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once` | 1,903 s |
+| `cancelled_and_panicking_machines_leave_literal_counts_alone` | 451 s |
+| `sixty_four_threads_and_sixty_four_machines_share_one_node_per_text` | 20 s |
+
+The other 23 tests and the harness's start-up took the remaining 85 seconds. The host
+was shared for most of the run: from about 15:06Z the owner's services in WSL (an ollama
+server, Python and Docker) took about two cores beside Miri's one in the two samples
+taken during the run, and the Windows side ran this lane's own test suite from 15:08Z to
+15:29Z and another lane's tests. The figures are therefore one shared host's wall clock
+and not a bound for a hosted runner; the 2026-09-17 measurement put the same three tests
+at about 1,500, 399 and 18 seconds. Two earlier attempts, at `288e3d8` and `255ffa9` while
+other builds shared the host, were stopped after 25 and 43 minutes on
+`a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once`, which takes
+0.27 seconds natively. The first attempt at this run, started at 04:45:48Z at `ccefd3c`,
+was lost when the Windows host went to sleep at 05:23:55Z, after that test had passed in
+1,923 seconds.
 
 ## The AddressSanitizer run
 
@@ -288,9 +300,10 @@ within the same 360-minute limit, and its leak claim is checked exactly as the A
 states it: every literal test the ADR names stays in the Miri set with no `MIRIFLAGS`,
 the tests skipped are only the ten that need a child process, and the nightly `asan`
 job runs the same `literal_tests` under LeakSanitizer as a second check of the same
-claim. The ADR itself is not edited here, because a research record is evidence and not
-law; the decision it records is unchanged, and the owner's decision on the job's scope
-is what a later editorial pass on the ADR can cite.
+claim. The retained run in [the scoped Miri run](#the-scoped-miri-run) passes that
+command inside the limit. The ADR itself is not edited here, because a research record
+is evidence and not law; the decision it records is unchanged, and the owner's decision
+on the job's scope is what a later editorial pass on the ADR can cite.
 
 The ADR's other acceptance items pass on the landed commit as ordinary tests:
 
