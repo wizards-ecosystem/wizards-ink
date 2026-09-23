@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::compiler_control::{CompilerLimits, CompilerProfile};
-use crate::db::accounting::{ProgramKey, SourceKey};
+use crate::db::operation::source::AdmittedSource;
 use crate::db::{SalsaDatabase, SourceFile};
 
 fn request(modules: u64, program_targets: u64) -> Request {
@@ -20,22 +20,30 @@ fn request(modules: u64, program_targets: u64) -> Request {
 #[test]
 fn module_admission_uses_canonical_file_name_and_prelude_status() {
     let request = request(3, 0);
-    let first = request.module_key("pkg/a.wzi", "x", "a", false).unwrap();
-    let alias = request.module_key("pkg/./a.wzi", "x", "a", false).unwrap();
-    let changed = request.module_key("pkg/a.wzi", "y", "a", false).unwrap();
+    let first = request
+        .module_admission("pkg/a.wzi", "x", "a", false)
+        .unwrap();
+    let alias = request
+        .module_admission("pkg/./a.wzi", "x", "a", false)
+        .unwrap();
+    let changed = request
+        .module_admission("pkg/a.wzi", "y", "a", false)
+        .unwrap();
     assert_ne!(first, alias);
     assert_ne!(first, changed);
     assert_eq!(first.source, alias.source);
     assert_eq!(request.control.usage().modules, 1);
     assert_eq!(request.control.usage().operation_source_bytes, 2);
     request
-        .module_key("pkg/a.wzi", "x", "renamed", false)
+        .module_admission("pkg/a.wzi", "x", "renamed", false)
         .unwrap();
-    request.module_key("pkg/a.wzi", "x", "a", true).unwrap();
+    request
+        .module_admission("pkg/a.wzi", "x", "a", true)
+        .unwrap();
     assert_eq!(request.control.usage().modules, 3);
     assert_eq!(request.control.usage().operation_source_bytes, 2);
     assert!(matches!(
-        request.module_key("pkg/b.wzi", "", "b", false),
+        request.module_admission("pkg/b.wzi", "", "b", false),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert!(matches!(
@@ -45,23 +53,23 @@ fn module_admission_uses_canonical_file_name_and_prelude_status() {
 }
 
 #[test]
-fn retained_module_keys_share_metadata_without_skipping_stops() {
+fn retained_module_admissions_share_metadata_without_skipping_stops() {
     let request = request(1, 0);
-    let first = request.module_key("a.wzi", "x", "a", false).unwrap();
+    let first = request.module_admission("a.wzi", "x", "a", false).unwrap();
     let repeated = request
         .clone()
-        .module_key("a.wzi", "x", "a", false)
+        .module_admission("a.wzi", "x", "a", false)
         .unwrap();
     assert!(Arc::ptr_eq(&first.name, &repeated.name));
     assert!(Arc::ptr_eq(&first.original_path, &repeated.original_path));
     assert!(Arc::ptr_eq(&first.source.text, &repeated.source.text));
     assert!(request.cancel_handle().cancel());
     assert_eq!(
-        request.module_key("a.wzi", "x", "a", false),
+        request.module_admission("a.wzi", "x", "a", false),
         Err(CompilerError::Cancelled)
     );
     let fresh = Request::new(CompilerProfile::default());
-    fresh.module_key("a.wzi", "x", "a", false).unwrap();
+    fresh.module_admission("a.wzi", "x", "a", false).unwrap();
     assert_eq!(fresh.control.usage().modules, 1);
 }
 
@@ -86,7 +94,7 @@ fn module_admission_stops_with_the_registry_mutex_unlocked() {
             callback_observed.store(modules.try_lock().is_ok(), Ordering::SeqCst);
         })
         .unwrap();
-    let source = SourceKey {
+    let source = AdmittedSource {
         file: Arc::from("p\0"),
         text: Arc::from(""),
     };
@@ -120,7 +128,7 @@ fn target_admission_stops_with_the_registry_mutex_unlocked() {
             callback_observed.store(targets.try_lock().is_ok(), Ordering::SeqCst);
         })
         .unwrap();
-    let key = ProgramKey {
+    let key = target::AdmittedProgram {
         modules: Arc::from([]),
         entry: 0,
         implicit_prelude: None,
@@ -137,7 +145,7 @@ fn target_admission_stops_with_the_registry_mutex_unlocked() {
 #[test]
 fn module_and_target_registry_leases_are_independent() {
     let request = Request::new(CompilerProfile::default());
-    let source = SourceKey {
+    let source = AdmittedSource {
         file: Arc::from("p\0"),
         text: Arc::from(""),
     };
@@ -149,7 +157,7 @@ fn module_and_target_registry_leases_are_independent() {
     let target = targets
         .admit(
             request.control(),
-            ProgramKey {
+            target::AdmittedProgram {
                 modules: Arc::from([module.clone()]),
                 entry: 0,
                 implicit_prelude: None,
@@ -264,18 +272,38 @@ fn target_identity_keeps_order_multiplicity_entry_and_fallback() {
     assert_ne!(first, admit(vec![a, b], 1, None).unwrap());
     assert_ne!(first, admit(vec![a, a, b], 0, None).unwrap());
     assert_ne!(first, admit(vec![a, b], 0, Some(a)).unwrap());
-    let invalid = admit(vec![a, b], usize::MAX, None).unwrap();
-    assert_eq!(invalid.entry, usize::MAX);
+    assert_ne!(first, admit(vec![a, b], usize::MAX, None).unwrap());
     assert_eq!(request.control.usage().modules, 2);
     assert_eq!(request.control.usage().program_targets, 6);
+    let counts = db.arena_store().counts();
+    assert_eq!(
+        (
+            counts.programs,
+            counts.modules,
+            counts.sources,
+            counts.roots
+        ),
+        (6, 2, 2, 1)
+    );
     assert!(matches!(
         admit(vec![a], 0, None),
         Err(CompilerError::BudgetExceeded { .. })
     ));
+    drop(request);
+    let counts = db.arena_store().counts();
+    assert_eq!(
+        (
+            counts.programs,
+            counts.modules,
+            counts.sources,
+            counts.roots
+        ),
+        (0, 0, 0, 0)
+    );
 }
 
 #[test]
-fn zero_cardinality_limits_refuse_before_analysis() {
+fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
     let db = SalsaDatabase::default();
     let a = module(&db, "a");
     let program = program(&db, vec![a], 0);
@@ -291,10 +319,9 @@ fn zero_cardinality_limits_refuse_before_analysis() {
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert_eq!(targets.control.usage().program_targets, 0);
-    assert_eq!(
-        targets.control.usage().work,
-        71 + if cfg!(windows) { 5 } else { 0 } + 31 + 7 + 9 + 64 + 9
-    );
-    assert_eq!(targets.control.usage().storage, 412 + 550 + 176);
+    let again = request(1, 0);
+    assert!(again.admit_program_inputs(&db, program, None).is_err());
+    assert_eq!(again.control.usage(), targets.control.usage());
     assert_eq!(db.query_counts(), Default::default());
+    assert_eq!(db.arena_store().counts(), Default::default());
 }

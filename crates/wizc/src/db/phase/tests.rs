@@ -6,7 +6,7 @@ use crate::ast::Module;
 use crate::compiler_control::CompilerLimits;
 use crate::db::SalsaDatabase;
 use crate::db::SourceFile;
-use crate::db::accounting::{AnalysisPurpose, SourceKey};
+use crate::db::accounting::{AnalysisPurpose, AnalysisRole, SourceHandle};
 use crate::lower::Lowered;
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
@@ -34,11 +34,24 @@ fn role(purpose: AnalysisPurpose) -> AnalysisRole {
     }
 }
 
-fn key(db: &dyn Db, file: SourceFile, phase: fn(SourceKey) -> PhaseKey) -> PhaseKey {
-    phase(SourceKey {
-        file: Arc::from(file.path(db).as_str()),
-        text: Arc::from(file.text(db).as_str()),
-    })
+/// Admits the input's text to the active request and keys it in the arena.
+fn key(db: &dyn Db, file: SourceFile, phase: fn(SourceHandle) -> PhaseKey) -> PhaseKey {
+    let active = operation::context(db);
+    let admitted = operation::outcome(
+        db,
+        active
+            .request
+            .source_admission(file.path(db), file.text(db)),
+    );
+    phase(operation::outcome(
+        db,
+        active.bound.store().retain_source(
+            active.request.control(),
+            active.bound.root(),
+            &admitted.file,
+            &admitted.text,
+        ),
+    ))
 }
 
 fn usage(work: u64, storage: u64) -> CompilerUsage {
@@ -49,14 +62,15 @@ fn usage(work: u64, storage: u64) -> CompilerUsage {
     }
 }
 
+/// Each phase's declared bill plus the two units its record retention costs.
 fn assert_lower_dag(node: &CompletedPhase) {
-    assert_eq!(node.exclusive, usage(5, 40));
+    assert_eq!(node.exclusive, usage(5 + 2, 40));
     let PhaseDependencies::Lower { lex, parse } = &node.dependencies else {
         panic!("lowering returned another dependency topology")
     };
-    assert_eq!(lex.exclusive, usage(2, 16));
+    assert_eq!(lex.exclusive, usage(2 + 2, 16));
     assert!(matches!(&lex.dependencies, PhaseDependencies::Lex));
-    assert_eq!(parse.exclusive, usage(3, 24));
+    assert_eq!(parse.exclusive, usage(3 + 2, 24));
     let PhaseDependencies::Parse { lex: parse_lex } = &parse.dependencies else {
         panic!("parser returned another dependency topology")
     };
@@ -73,6 +87,25 @@ fn parse_phase(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
 
 fn lower_phase(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
     get_or_memo(db, key(db, file, PhaseKey::Lower), || lower_memo(db, file))
+}
+
+fn retained_phase(
+    db: &dyn Db,
+    request: &Request,
+    role: &AnalysisRole,
+    node: &CompletedPhase,
+) -> Arc<CompletedPhase> {
+    let bound = request.bind(db).unwrap();
+    let role = bound
+        .store()
+        .retain_role(request.control(), bound.root(), role)
+        .unwrap();
+    bound
+        .ledger()
+        .unwrap()
+        .lookup(role, node.key())
+        .unwrap()
+        .unwrap()
 }
 
 // These fixed payload builders exercise phase accounting, not frontend semantics.
@@ -184,11 +217,16 @@ fn a_warm_parent_admits_all_children_without_double_billing_shared_dependencies(
     let PhaseDependencies::Lower { lex, parse } = &result.dependencies else {
         panic!("lowering returned another dependency topology")
     };
+    let bound = warm.bind(&db).unwrap();
+    let role = bound
+        .store()
+        .retain_role(warm.control(), bound.root(), &role)
+        .unwrap();
     for child in [lex, parse] {
-        let retained = warm
+        let retained = bound
             .ledger()
             .unwrap()
-            .lookup(&role, &child.key)
+            .lookup(role, child.key())
             .unwrap()
             .unwrap();
         assert!(Arc::ptr_eq(&retained, child));
@@ -228,11 +266,16 @@ fn sequential_roles_share_the_owner_but_each_owe_the_full_dag() {
     let first = operation::run(&db, &request, &check, || lower_phase(&db, file)).unwrap();
     assert_lower_dag(&first);
     let counts = db.query_counts();
+    let bound = request.bind(&db).unwrap();
+    let discovery_handle = bound
+        .store()
+        .retain_role(request.control(), bound.root(), &discovery)
+        .unwrap();
     assert!(
-        request
+        bound
             .ledger()
             .unwrap()
-            .lookup(&discovery, &first.key)
+            .lookup(discovery_handle, first.key())
             .unwrap()
             .is_none()
     );
@@ -242,10 +285,10 @@ fn sequential_roles_share_the_owner_but_each_owe_the_full_dag() {
         panic!("lowering returned another dependency topology")
     };
     for node in [lex, parse, &second] {
-        let retained = request
+        let retained = bound
             .ledger()
             .unwrap()
-            .lookup(&discovery, &node.key)
+            .lookup(discovery_handle, node.key())
             .unwrap()
             .unwrap();
         assert!(Arc::ptr_eq(&retained, node));
@@ -314,4 +357,25 @@ fn cancellation_keeps_completed_children_pure_and_a_retry_owes_their_bill() {
         ),
         (1, 1, 1)
     );
+    let lookup = retained_phase(&db, &retry, &role, &lowered);
+    assert!(Arc::ptr_eq(&lookup, &lowered));
+}
+
+#[test]
+fn memoized_phases_keep_their_records_alive_across_requests() {
+    let db = SalsaDatabase::default();
+    let file = input_source(&db, "ordinary.wzi", "a");
+    let role = role(AnalysisPurpose::Check);
+    let cold = request();
+    let original = operation::run(&db, &cold, &role, || lower_phase(&db, file)).unwrap();
+    drop(cold);
+    let counts = db.arena_store().counts();
+    assert_eq!((counts.sources, counts.roots, counts.roles), (1, 0, 0));
+    let warm = request();
+    let again = operation::run(&db, &warm, &role, || lower_phase(&db, file)).unwrap();
+    assert_eq!(again.key(), original.key());
+    assert!(Arc::ptr_eq(&again, &original));
+    drop((warm, again, original));
+    assert_eq!(db.arena_store().counts().sources, 1);
+    drop(db);
 }

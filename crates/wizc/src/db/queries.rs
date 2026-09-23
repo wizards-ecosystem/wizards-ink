@@ -36,10 +36,10 @@ fn with_result_handle<S, T>(
 impl Request {
     pub(crate) fn lex(&self, db: &dyn Db, file: SourceFile) -> Result<Arc<Lexed>, CompilerError> {
         operation::require_detached(self)?;
-        let key = self.source_key(file.path(db), file.text(db))?;
+        let admitted = self.source_admission(file.path(db), file.text(db))?;
         with_result_handle(
             self,
-            || operation::run(db, self, &role(key.file), || frontend::lex(db, file)),
+            || operation::run(db, self, &role(admitted.file), || frontend::lex(db, file)),
             |phase| frontend::lexed(phase),
         )
     }
@@ -65,10 +65,10 @@ impl Request {
         file: SourceFile,
     ) -> Result<Arc<Parsed>, CompilerError> {
         operation::require_detached(self)?;
-        let key = self.source_key(file.path(db), file.text(db))?;
+        let admitted = self.source_admission(file.path(db), file.text(db))?;
         with_result_handle(
             self,
-            || operation::run(db, self, &role(key.file), || frontend::parse(db, file)),
+            || operation::run(db, self, &role(admitted.file), || frontend::parse(db, file)),
             |phase| frontend::parsed(phase),
         )
     }
@@ -79,10 +79,10 @@ impl Request {
         file: SourceFile,
     ) -> Result<Arc<Lowered>, CompilerError> {
         operation::require_detached(self)?;
-        let key = self.source_key(file.path(db), file.text(db))?;
+        let admitted = self.source_admission(file.path(db), file.text(db))?;
         with_result_handle(
             self,
-            || operation::run(db, self, &role(key.file), || frontend::lower(db, file)),
+            || operation::run(db, self, &role(admitted.file), || frontend::lower(db, file)),
             |phase| frontend::lowered(phase),
         )
     }
@@ -94,11 +94,11 @@ impl Request {
         module: ModuleFile,
     ) -> Result<Arc<ModuleData>, CompilerError> {
         operation::require_detached(self)?;
-        let key = self.input_module_key(db, module)?;
+        let admitted = self.input_module_admission(db, module)?;
         with_result_handle(
             self,
             || {
-                operation::run(db, self, &role(key.source.file), || {
+                operation::run(db, self, &role(admitted.source.file), || {
                     frontend::analyze(db, module)
                 })
             },
@@ -113,7 +113,7 @@ impl Request {
         role: &AnalysisRole,
     ) -> Result<Arc<ModuleData>, CompilerError> {
         operation::require_detached(self)?;
-        self.input_module_key(db, module)?;
+        self.input_module_admission(db, module)?;
         with_result_handle(
             self,
             || operation::run(db, self, role, || frontend::analyze(db, module)),
@@ -204,10 +204,10 @@ fn check_memo(
     implicit_prelude: Option<ModuleFile>,
 ) -> Arc<CheckedProgram> {
     let cached = check_cache(db, program, implicit_prelude);
-    let (request, _) = operation::context(db);
+    let active = operation::context(db);
     let result = operation::outcome(
         db,
-        super::check_output::ResultHandleProducer::prepare(request.control()),
+        super::check_output::ResultHandleProducer::prepare(active.request.control()),
     );
     result.create(cached)
 }
@@ -221,7 +221,7 @@ fn check_cache(
     db.query_counters().check.fetch_add(1, Ordering::Relaxed);
     let files = program.files(db);
     let entry = program.entry(db);
-    let (request, _) = operation::context(db);
+    let request = operation::context(db).request;
     let output = operation::outcome(
         db,
         super::check_output::CheckedProgramProducer::prepare(request.control()),

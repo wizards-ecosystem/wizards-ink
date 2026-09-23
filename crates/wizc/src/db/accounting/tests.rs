@@ -1,9 +1,10 @@
-use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::*;
 use crate::ast::Module;
 use crate::compiler_control::CompilerLimits;
+use crate::db::arena::tests::{Fault, ProbeBudget};
+use crate::db::root::ScopedRoot;
 use crate::project::AnalysisIdentity;
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
@@ -34,17 +35,85 @@ fn generous_control() -> CompilerControl {
     control(1_000_000, 1_000_000)
 }
 
-fn source(file: &str, text: &str) -> SourceKey {
-    SourceKey {
-        file: Arc::from(file),
-        text: Arc::from(text),
-    }
+fn text(value: &str) -> Arc<str> {
+    Arc::from(value)
 }
 
-fn role(purpose: AnalysisPurpose) -> AnalysisRole {
-    AnalysisRole {
-        root: Arc::from("main.wzi"),
-        purpose,
+/// One store with one root, paid for by its own control so ledger bills stay pure.
+struct Fixture {
+    control: CompilerControl,
+    store: Arc<ArenaStore>,
+    root: ScopedRoot,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let control = generous_control();
+        let store = Arc::new(ArenaStore::default());
+        let root = ScopedRoot::new(Arc::clone(&store), &control).unwrap();
+        Self {
+            control,
+            store,
+            root,
+        }
+    }
+
+    fn source(&self, file: &str, text: &str) -> SourceHandle {
+        self.store
+            .retain_source(
+                &self.control,
+                self.root.root(),
+                &Arc::from(file),
+                &Arc::from(text),
+            )
+            .unwrap()
+    }
+
+    fn module(
+        &self,
+        name: &str,
+        path: &str,
+        source: SourceHandle,
+        is_prelude: bool,
+    ) -> ModuleHandle {
+        self.store
+            .retain_module(
+                &self.control,
+                self.root.root(),
+                &Arc::from(name),
+                &Arc::from(path),
+                source,
+                is_prelude,
+            )
+            .unwrap()
+    }
+
+    fn role_named(&self, root: &str, purpose: AnalysisPurpose) -> RoleHandle {
+        self.store
+            .retain_role(
+                &self.control,
+                self.root.root(),
+                &AnalysisRole {
+                    root: Arc::from(root),
+                    purpose,
+                },
+            )
+            .unwrap()
+    }
+
+    fn role(&self, purpose: AnalysisPurpose) -> RoleHandle {
+        self.role_named("main.wzi", purpose)
+    }
+
+    fn phase(
+        &self,
+        key: PhaseKey,
+        value: PhaseValue,
+        exclusive: CompilerUsage,
+        dependencies: PhaseDependencies,
+    ) -> Arc<CompletedPhase> {
+        let owner = self.store.retain_phase(&self.control, key).unwrap();
+        CompletedPhase::new(owner, value, exclusive, dependencies)
     }
 }
 
@@ -69,16 +138,18 @@ impl Graph {
     }
 }
 
-fn graph() -> Graph {
-    let source = source("main.wzi", "");
-    let lexed = Arc::new(Lexed {
+fn lexed() -> Arc<Lexed> {
+    Arc::new(Lexed {
         tokens: vec![Token {
             kind: TokenKind::Eof,
             span: Span::new(0, 0),
         }],
         diagnostics: Vec::new(),
-    });
-    let parsed = Arc::new(Parsed {
+    })
+}
+
+fn parsed() -> Arc<Parsed> {
+    Arc::new(Parsed {
         tree: SyntaxTree {
             nodes: vec![Node {
                 kind: NodeKind::Module,
@@ -89,62 +160,67 @@ fn graph() -> Graph {
         },
         diagnostics: Vec::new(),
         unparsed_holes: Vec::new(),
-    });
-    let lowered = Arc::new(Lowered {
+    })
+}
+
+fn lowered() -> Arc<Lowered> {
+    Arc::new(Lowered {
         module: Module::default(),
         diagnostics: Vec::new(),
-    });
-    let lex = Arc::new(CompletedPhase {
-        key: PhaseKey::Lex(source.clone()),
-        value: PhaseValue::Lex(Arc::clone(&lexed)),
-        exclusive: usage(2, 16),
-        dependencies: PhaseDependencies::Lex,
-    });
-    let parse = Arc::new(CompletedPhase {
-        key: PhaseKey::Parse(source.clone()),
-        value: PhaseValue::Parse(Arc::clone(&parsed)),
-        exclusive: usage(3, 24),
-        dependencies: PhaseDependencies::Parse {
+    })
+}
+
+fn graph_of(fixture: &Fixture, file: &str, source_text: &str) -> Graph {
+    let source = fixture.source(file, source_text);
+    let lexed = lexed();
+    let parsed = parsed();
+    let lowered = lowered();
+    let lex = fixture.phase(
+        PhaseKey::Lex(source),
+        PhaseValue::Lex(Arc::clone(&lexed)),
+        usage(2, 16),
+        PhaseDependencies::Lex,
+    );
+    let parse = fixture.phase(
+        PhaseKey::Parse(source),
+        PhaseValue::Parse(Arc::clone(&parsed)),
+        usage(3, 24),
+        PhaseDependencies::Parse {
             lex: Arc::clone(&lex),
         },
-    });
-    let lower = Arc::new(CompletedPhase {
-        key: PhaseKey::Lower(source.clone()),
-        value: PhaseValue::Lower(Arc::clone(&lowered)),
-        exclusive: usage(5, 40),
-        dependencies: PhaseDependencies::Lower {
+    );
+    let lower = fixture.phase(
+        PhaseKey::Lower(source),
+        PhaseValue::Lower(Arc::clone(&lowered)),
+        usage(5, 40),
+        PhaseDependencies::Lower {
             lex: Arc::clone(&lex),
             parse: Arc::clone(&parse),
         },
-    });
-    let module = ModuleKey {
-        name: Arc::from("main"),
-        original_path: Arc::from("main.wzi"),
-        source,
-        is_prelude: false,
-    };
+    );
+    let module = fixture.module("main", file, source, false);
     let analyzed = ModuleData::from_analysis(
         "main".into(),
-        "main.wzi".into(),
-        String::new(),
+        file.into(),
+        source_text.into(),
         AnalysisIdentity::new(
-            Arc::clone(&module.name),
-            Arc::clone(&module.original_path),
-            Arc::clone(&module.source.text),
+            text("main"),
+            text(file),
+            text(source_text),
             lexed,
             parsed,
             lowered,
         ),
         false,
     );
-    let analyze = Arc::new(CompletedPhase {
-        key: PhaseKey::Analyze(module),
-        value: PhaseValue::Analyze(Arc::new(analyzed)),
-        exclusive: usage(7, 56),
-        dependencies: PhaseDependencies::Analyze {
+    let analyze = fixture.phase(
+        PhaseKey::Analyze { module, source },
+        PhaseValue::Analyze(Arc::new(analyzed)),
+        usage(7, 56),
+        PhaseDependencies::Analyze {
             lower: Arc::clone(&lower),
         },
-    });
+    );
     Graph {
         lex,
         parse,
@@ -153,46 +229,69 @@ fn graph() -> Graph {
     }
 }
 
+fn graph(fixture: &Fixture) -> Graph {
+    graph_of(fixture, "main.wzi", "")
+}
+
+fn rekeyed(fixture: &Fixture, node: &CompletedPhase, key: PhaseKey) -> Arc<CompletedPhase> {
+    let dependencies = match &node.dependencies {
+        PhaseDependencies::Lex => PhaseDependencies::Lex,
+        PhaseDependencies::Parse { lex } => PhaseDependencies::Parse {
+            lex: Arc::clone(lex),
+        },
+        PhaseDependencies::Lower { lex, parse } => PhaseDependencies::Lower {
+            lex: Arc::clone(lex),
+            parse: Arc::clone(parse),
+        },
+        PhaseDependencies::Analyze { lower } => PhaseDependencies::Analyze {
+            lower: Arc::clone(lower),
+        },
+    };
+    fixture.phase(key, node.value.clone(), node.exclusive, dependencies)
+}
+
+fn with_dependencies(
+    fixture: &Fixture,
+    node: &CompletedPhase,
+    dependencies: PhaseDependencies,
+) -> Arc<CompletedPhase> {
+    fixture.phase(node.key(), node.value.clone(), node.exclusive, dependencies)
+}
+
 #[test]
 fn fixed_phase_topologies_accept_only_their_named_children() {
-    let graph = graph();
+    let fixture = Fixture::new();
+    let graph = graph(&fixture);
     for node in graph.nodes() {
         validate_node(&generous_control(), node).unwrap();
     }
 
-    let other_lex = Arc::new(CompletedPhase {
-        key: PhaseKey::Lex(source("other.wzi", "")),
-        value: graph.lex.value.clone(),
-        exclusive: graph.lex.exclusive,
-        dependencies: PhaseDependencies::Lex,
-    });
+    let other_lex = fixture.phase(
+        PhaseKey::Lex(fixture.source("other.wzi", "")),
+        graph.lex.value.clone(),
+        graph.lex.exclusive,
+        PhaseDependencies::Lex,
+    );
     let invalid = [
-        CompletedPhase {
-            key: graph.parse.key.clone(),
-            value: graph.parse.value.clone(),
-            exclusive: graph.parse.exclusive,
-            dependencies: PhaseDependencies::Lex,
-        },
-        CompletedPhase {
-            key: graph.parse.key.clone(),
-            value: graph.parse.value.clone(),
-            exclusive: graph.parse.exclusive,
-            dependencies: PhaseDependencies::Parse {
+        with_dependencies(&fixture, &graph.parse, PhaseDependencies::Lex),
+        with_dependencies(
+            &fixture,
+            &graph.parse,
+            PhaseDependencies::Parse {
                 lex: Arc::clone(&graph.parse),
             },
-        },
-        CompletedPhase {
-            key: graph.parse.key.clone(),
-            value: graph.parse.value.clone(),
-            exclusive: graph.parse.exclusive,
-            dependencies: PhaseDependencies::Parse { lex: other_lex },
-        },
-        CompletedPhase {
-            key: graph.lex.key.clone(),
-            value: graph.parse.value.clone(),
-            exclusive: graph.lex.exclusive,
-            dependencies: PhaseDependencies::Lex,
-        },
+        ),
+        with_dependencies(
+            &fixture,
+            &graph.parse,
+            PhaseDependencies::Parse { lex: other_lex },
+        ),
+        fixture.phase(
+            graph.lex.key(),
+            graph.parse.value.clone(),
+            graph.lex.exclusive,
+            PhaseDependencies::Lex,
+        ),
     ];
     for node in invalid {
         assert_eq!(
@@ -203,19 +302,10 @@ fn fixed_phase_topologies_accept_only_their_named_children() {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct PhaseSnapshot {
-    hash: u64,
-    capacity: u64,
-    values: Vec<(PhaseKey, usize)>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 struct RoleSnapshot {
-    hash: u64,
-    bucket_capacity: u64,
-    role: AnalysisRole,
-    phase_capacity: u64,
-    phases: Vec<PhaseSnapshot>,
+    role: RoleHandle,
+    capacity: u64,
+    phases: Vec<(PhaseKey, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,47 +317,33 @@ struct EntrySnapshot {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct LedgerSnapshot {
-    role_capacity: u64,
+    roles_capacity: u64,
     entries_capacity: u64,
     roles: Vec<RoleSnapshot>,
     entries: Vec<EntrySnapshot>,
 }
 
 fn snapshot(ledger: &Ledger) -> LedgerSnapshot {
-    let mut roles = Vec::new();
-    for (hash, bucket) in &ledger.indexes.buckets {
-        for entry in &bucket.values {
-            let mut phases = entry
+    let mut roles = ledger
+        .roles
+        .iter()
+        .map(|(role, entry)| {
+            let mut phases: Vec<_> = entry
                 .phases
-                .buckets
                 .iter()
-                .map(|(hash, bucket)| PhaseSnapshot {
-                    hash: *hash,
-                    capacity: bucket.capacity,
-                    values: bucket
-                        .values
-                        .iter()
-                        .map(|entry| (entry.key.clone(), entry.index))
-                        .collect(),
-                })
-                .collect::<Vec<_>>();
-            phases.sort_by_key(|phase| phase.hash);
-            roles.push(RoleSnapshot {
-                hash: *hash,
-                bucket_capacity: bucket.capacity,
-                role: entry.role.clone(),
-                phase_capacity: entry.phases.capacity,
+                .map(|(key, index)| (*key, *index))
+                .collect();
+            phases.sort_by_key(|(_, index)| *index);
+            RoleSnapshot {
+                role: *role,
+                capacity: entry.capacity,
                 phases,
-            });
-        }
-    }
-    roles.sort_by(|left, right| {
-        left.hash
-            .cmp(&right.hash)
-            .then_with(|| left.role.root.cmp(&right.role.root))
-    });
+            }
+        })
+        .collect::<Vec<_>>();
+    roles.sort_by_key(|role| format!("{:?}", role.role));
     LedgerSnapshot {
-        role_capacity: ledger.indexes.capacity,
+        roles_capacity: ledger.roles_capacity,
         entries_capacity: ledger.entries_capacity,
         roles,
         entries: ledger
@@ -279,76 +355,9 @@ fn snapshot(ledger: &Ledger) -> LedgerSnapshot {
                 completed: entry
                     .completed
                     .as_ref()
-                    .map(|completed| (Arc::as_ptr(completed) as usize, completed.key.clone())),
+                    .map(|completed| (Arc::as_ptr(completed) as usize, completed.key())),
             })
             .collect(),
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Fault {
-    None,
-    CancelAfterCharge(usize),
-    CancelBeforePoll(usize),
-    PanicAfterCharge(CompilerUsage),
-}
-
-struct ProbeBudget {
-    control: CompilerControl,
-    fault: Fault,
-    charge_count: Cell<usize>,
-    poll_count: Cell<usize>,
-    charges: RefCell<Vec<CompilerUsage>>,
-}
-
-impl ProbeBudget {
-    fn new(control: CompilerControl, fault: Fault) -> Self {
-        Self {
-            control,
-            fault,
-            charge_count: Cell::new(0),
-            poll_count: Cell::new(0),
-            charges: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl Budget for ProbeBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        let count = self.charge_count.get() + 1;
-        self.charge_count.set(count);
-        self.charges.borrow_mut().push(usage);
-        match self.fault {
-            Fault::CancelAfterCharge(target) if target == count => {
-                assert!(self.control.cancel_handle().cancel());
-            }
-            Fault::PanicAfterCharge(target) if target == usage => {
-                panic!("injected panic after aggregate charge")
-            }
-            Fault::None
-            | Fault::CancelAfterCharge(_)
-            | Fault::CancelBeforePoll(_)
-            | Fault::PanicAfterCharge(_) => {}
-        }
-        Ok(())
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let count = self.poll_count.get() + 1;
-        self.poll_count.set(count);
-        if matches!(self.fault, Fault::CancelBeforePoll(target) if target == count) {
-            assert!(self.control.cancel_handle().cancel());
-        }
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.stop_error(self.control.budget_error())
     }
 }
 
@@ -363,14 +372,14 @@ const SCHEDULES: [Schedule; 3] = [Schedule::Cold, Schedule::Warm, Schedule::Mixe
 
 fn run_schedule(
     ledger: &mut Ledger,
-    role: &AnalysisRole,
+    role: RoleHandle,
     graph: &Graph,
     schedule: Schedule,
 ) -> Result<(), CompilerError> {
     match schedule {
         Schedule::Cold => {
             for node in graph.nodes() {
-                let account = ledger.begin(role, &node.key)?;
+                let account = ledger.begin(role, node.key())?;
                 ledger.precharge(&account, node.exclusive)?;
                 ledger.admit(role, Arc::clone(node))?;
             }
@@ -379,9 +388,9 @@ fn run_schedule(
             ledger.admit(role, Arc::clone(&graph.analyze))?;
         }
         Schedule::Mixed => {
-            let lower = ledger.begin(role, &graph.lower.key)?;
+            let lower = ledger.begin(role, graph.lower.key())?;
             ledger.precharge(&lower, usage(2, 16))?;
-            let lex = ledger.begin(role, &graph.lex.key)?;
+            let lex = ledger.begin(role, graph.lex.key())?;
             ledger.precharge(&lex, usage(1, 8))?;
             ledger.admit(role, Arc::clone(&graph.lex))?;
             ledger.admit(role, Arc::clone(&graph.analyze))?;
@@ -391,12 +400,13 @@ fn run_schedule(
 }
 
 fn schedule_usage(schedule: Schedule) -> CompilerUsage {
+    let fixture = Fixture::new();
     let control = generous_control();
     let mut ledger = Ledger::new(control.clone());
     run_schedule(
         &mut ledger,
-        &role(AnalysisPurpose::Check),
-        &graph(),
+        fixture.role(AnalysisPurpose::Check),
+        &graph(&fixture),
         schedule,
     )
     .unwrap();
@@ -406,8 +416,8 @@ fn schedule_usage(schedule: Schedule) -> CompilerUsage {
 fn begin_with_budget(
     ledger: &mut Ledger,
     budget: &dyn Budget,
-    role: &AnalysisRole,
-    key: &PhaseKey,
+    role: RoleHandle,
+    key: PhaseKey,
 ) -> Result<PhaseAccount, CompilerError> {
     let prepared = ledger.prepare_begin(budget, role, key)?;
     Ok(ledger.commit_begin(prepared))
@@ -415,13 +425,14 @@ fn begin_with_budget(
 
 #[test]
 fn admission_commits_the_complete_graph_child_first_with_nested_indexes() {
+    let fixture = Fixture::new();
     let control = generous_control();
     let budget = ProbeBudget::new(control.clone(), Fault::None);
     let mut ledger = Ledger::new(control);
-    let role = role(AnalysisPurpose::Check);
-    let graph = graph();
+    let role = fixture.role(AnalysisPurpose::Check);
+    let graph = graph(&fixture);
     let retained = ledger
-        .admit_with(&budget, &role, Arc::clone(&graph.analyze))
+        .admit_with(&budget, role, Arc::clone(&graph.analyze))
         .unwrap();
     assert!(Arc::ptr_eq(&retained, &graph.analyze));
     assert_eq!(ledger.entries.len(), MAX_PHASE_NODES);
@@ -430,17 +441,13 @@ fn admission_commits_the_complete_graph_child_first_with_nested_indexes() {
         assert_eq!(entry.charged, expected.exclusive);
         assert!(Arc::ptr_eq(entry.completed.as_ref().unwrap(), expected));
     }
-    assert_eq!(ledger.indexes.buckets.len(), 1);
-    let role_bucket = ledger.indexes.buckets.values().next().unwrap();
-    assert_eq!(role_bucket.values.len(), 1);
-    let phases = &role_bucket.values[0].phases;
-    assert_eq!(phases.buckets.len(), MAX_PHASE_NODES);
-    let mut indexed = phases
-        .buckets
-        .values()
-        .flat_map(|bucket| &bucket.values)
-        .map(|entry| (entry.key.kind(), entry.index))
-        .collect::<Vec<_>>();
+    assert_eq!(ledger.roles.len(), 1);
+    let phases = &ledger.roles[&role];
+    let mut indexed: Vec<_> = phases
+        .phases
+        .iter()
+        .map(|(key, index)| (key.kind(), *index))
+        .collect();
     indexed.sort_by_key(|entry| entry.1);
     assert_eq!(
         indexed,
@@ -454,7 +461,7 @@ fn admission_commits_the_complete_graph_child_first_with_nested_indexes() {
     let aggregate = graph.exclusive();
     assert_eq!(
         budget
-            .charges
+            .charged
             .borrow()
             .iter()
             .filter(|charge| **charge == aggregate)
@@ -474,34 +481,25 @@ fn cold_warm_and_mixed_billing_is_exact_and_repeatable() {
 }
 
 #[test]
-fn phase_and_role_fingerprints_charge_each_variable_byte() {
-    let short_control = generous_control();
-    let short = ProbeBudget::new(short_control.clone(), Fault::None);
-    fingerprint_phase(&short, &PhaseKey::Lex(source("main.wzi", ""))).unwrap();
-    let long_control = generous_control();
-    let long = ProbeBudget::new(long_control.clone(), Fault::None);
-    fingerprint_phase(&long, &PhaseKey::Lex(source("main.wzi", "wizard"))).unwrap();
-    assert_eq!(long_control.usage().work - short_control.usage().work, 6);
-
-    let short_control = generous_control();
-    let short = ProbeBudget::new(short_control.clone(), Fault::None);
-    fingerprint_role(
-        &short,
-        &role(AnalysisPurpose::Speculation {
-            selection: Arc::from("one"),
-        }),
-    )
-    .unwrap();
-    let long_control = generous_control();
-    let long = ProbeBudget::new(long_control.clone(), Fault::None);
-    fingerprint_role(
-        &long,
-        &role(AnalysisPurpose::Speculation {
-            selection: Arc::from("one-two"),
-        }),
-    )
-    .unwrap();
-    assert_eq!(long_control.usage().work - short_control.usage().work, 4);
+fn ledger_bills_are_independent_of_source_length() {
+    let mut bills = Vec::new();
+    for source_text in ["", &"w".repeat(4_096)] {
+        let fixture = Fixture::new();
+        let control = generous_control();
+        let mut ledger = Ledger::new(control.clone());
+        let role = fixture.role(AnalysisPurpose::Speculation {
+            selection: text("one"),
+        });
+        let graph = graph_of(&fixture, "main.wzi", source_text);
+        ledger.admit(role, Arc::clone(&graph.analyze)).unwrap();
+        ledger.admit(role, Arc::clone(&graph.analyze)).unwrap();
+        assert!(ledger.lookup(role, graph.lex.key()).unwrap().is_some());
+        ledger
+            .begin(fixture.role(AnalysisPurpose::Check), graph.lex.key())
+            .unwrap();
+        bills.push(control.usage());
+    }
+    assert_eq!(bills[0], bills[1]);
 }
 
 #[test]
@@ -512,10 +510,13 @@ fn admission_refuses_exact_one_under_without_partial_state() {
         (expected.work - 1, expected.storage),
         (expected.work, expected.storage - 1),
     ] {
+        let fixture = Fixture::new();
+        let role = fixture.role(AnalysisPurpose::Check);
+        let graph = graph(&fixture);
         let control = control(work, storage);
         let mut ledger = Ledger::new(control.clone());
         let before = snapshot(&ledger);
-        let result = ledger.admit(&role(AnalysisPurpose::Check), Arc::clone(&graph().analyze));
+        let result = ledger.admit(role, Arc::clone(&graph.analyze));
         if (work, storage) == (expected.work, expected.storage) {
             result.unwrap();
             assert_ne!(snapshot(&ledger), before);
@@ -524,27 +525,19 @@ fn admission_refuses_exact_one_under_without_partial_state() {
             assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
             assert_eq!(snapshot(&ledger), before);
             assert_eq!(control.stop_reason(), Some(error.clone()));
-            assert_eq!(
-                ledger
-                    .lookup(
-                        &role(AnalysisPurpose::Check),
-                        &PhaseKey::Lex(source("main.wzi", "")),
-                    )
-                    .err()
-                    .unwrap(),
-                error
-            );
+            assert_eq!(ledger.lookup(role, graph.lex.key()).err().unwrap(), error);
         }
     }
 }
 
 fn begin_usage() -> CompilerUsage {
+    let fixture = Fixture::new();
     let control = generous_control();
     let mut ledger = Ledger::new(control.clone());
     ledger
         .begin(
-            &role(AnalysisPurpose::Check),
-            &PhaseKey::Lex(source("main.wzi", "")),
+            fixture.role(AnalysisPurpose::Check),
+            PhaseKey::Lex(fixture.source("main.wzi", "")),
         )
         .unwrap();
     control.usage()
@@ -558,13 +551,13 @@ fn begin_insertion_refuses_exact_one_under_without_partial_state() {
         (expected.work - 1, expected.storage),
         (expected.work, expected.storage - 1),
     ] {
+        let fixture = Fixture::new();
+        let role = fixture.role(AnalysisPurpose::Check);
+        let key = PhaseKey::Lex(fixture.source("main.wzi", ""));
         let control = control(work, storage);
         let mut ledger = Ledger::new(control);
         let before = snapshot(&ledger);
-        let result = ledger.begin(
-            &role(AnalysisPurpose::Check),
-            &PhaseKey::Lex(source("main.wzi", "")),
-        );
+        let result = ledger.begin(role, key);
         if (work, storage) == (expected.work, expected.storage) {
             result.unwrap();
             assert_ne!(snapshot(&ledger), before);
@@ -581,67 +574,58 @@ fn begin_insertion_refuses_exact_one_under_without_partial_state() {
 #[test]
 fn invalid_topology_child_key_and_repeated_identity_leave_a_valid_prefix_whole() {
     for invalid in 0..4 {
+        let fixture = Fixture::new();
         let control = generous_control();
         let mut ledger = Ledger::new(control);
-        let role = role(AnalysisPurpose::Check);
-        let graph = graph();
-        ledger.admit(&role, Arc::clone(&graph.lex)).unwrap();
+        let role = fixture.role(AnalysisPurpose::Check);
+        let graph = graph(&fixture);
+        ledger.admit(role, Arc::clone(&graph.lex)).unwrap();
         let before = snapshot(&ledger);
 
         let parse = match invalid {
-            0 => Arc::new(CompletedPhase {
-                key: graph.parse.key.clone(),
-                value: graph.parse.value.clone(),
-                exclusive: graph.parse.exclusive,
-                dependencies: PhaseDependencies::Lex,
-            }),
-            1 => Arc::new(CompletedPhase {
-                key: graph.parse.key.clone(),
-                value: graph.parse.value.clone(),
-                exclusive: graph.parse.exclusive,
-                dependencies: PhaseDependencies::Parse {
-                    lex: Arc::new(CompletedPhase {
-                        key: graph.lex.key.clone(),
-                        value: graph.lex.value.clone(),
-                        exclusive: usage(3, 16),
-                        dependencies: PhaseDependencies::Lex,
-                    }),
+            0 => with_dependencies(&fixture, &graph.parse, PhaseDependencies::Lex),
+            1 => with_dependencies(
+                &fixture,
+                &graph.parse,
+                PhaseDependencies::Parse {
+                    lex: fixture.phase(
+                        graph.lex.key(),
+                        graph.lex.value.clone(),
+                        usage(3, 16),
+                        PhaseDependencies::Lex,
+                    ),
                 },
-            }),
-            2 => Arc::new(CompletedPhase {
-                key: graph.parse.key.clone(),
-                value: graph.parse.value.clone(),
-                exclusive: graph.parse.exclusive,
-                dependencies: PhaseDependencies::Parse {
+            ),
+            2 => with_dependencies(
+                &fixture,
+                &graph.parse,
+                PhaseDependencies::Parse {
                     lex: Arc::clone(&graph.parse),
                 },
-            }),
-            3 => Arc::new(CompletedPhase {
-                key: graph.parse.key.clone(),
-                value: graph.parse.value.clone(),
-                exclusive: graph.parse.exclusive,
-                dependencies: PhaseDependencies::Parse {
-                    lex: Arc::new(CompletedPhase {
-                        key: PhaseKey::Lex(source("other.wzi", "")),
-                        value: graph.lex.value.clone(),
-                        exclusive: graph.lex.exclusive,
-                        dependencies: PhaseDependencies::Lex,
-                    }),
+            ),
+            3 => with_dependencies(
+                &fixture,
+                &graph.parse,
+                PhaseDependencies::Parse {
+                    lex: rekeyed(
+                        &fixture,
+                        &graph.lex,
+                        PhaseKey::Lex(fixture.source("other.wzi", "")),
+                    ),
                 },
-            }),
+            ),
             _ => unreachable!(),
         };
-        let lower = Arc::new(CompletedPhase {
-            key: graph.lower.key.clone(),
-            value: graph.lower.value.clone(),
-            exclusive: graph.lower.exclusive,
-            dependencies: PhaseDependencies::Lower {
+        let lower = with_dependencies(
+            &fixture,
+            &graph.lower,
+            PhaseDependencies::Lower {
                 lex: Arc::clone(&graph.lex),
                 parse,
             },
-        });
+        );
         assert_eq!(
-            ledger.admit(&role, lower).err().unwrap(),
+            ledger.admit(role, lower).err().unwrap(),
             CompilerError::Invalidated
         );
         assert_eq!(snapshot(&ledger), before);
@@ -649,26 +633,25 @@ fn invalid_topology_child_key_and_repeated_identity_leave_a_valid_prefix_whole()
 }
 
 fn admission_boundaries() -> (usize, usize) {
+    let fixture = Fixture::new();
     let control = generous_control();
     let budget = ProbeBudget::new(control.clone(), Fault::None);
     let mut ledger = Ledger::new(control);
     ledger
         .admit_with(
             &budget,
-            &role(AnalysisPurpose::Check),
-            Arc::clone(&graph().analyze),
+            fixture.role(AnalysisPurpose::Check),
+            Arc::clone(&graph(&fixture).analyze),
         )
         .unwrap();
-    (budget.charge_count.get(), budget.poll_count.get())
+    (budget.charges.get(), budget.polls.get())
 }
 
 #[test]
 fn cancellation_at_each_admission_prepare_boundary_leaves_no_partial_state() {
     let (charges, polls) = admission_boundaries();
-    for fault in (1..=charges)
-        .map(Fault::CancelAfterCharge)
-        .chain((1..=polls).map(Fault::CancelBeforePoll))
-    {
+    for fault in ProbeBudget::faults(charges, polls) {
+        let fixture = Fixture::new();
         let control = generous_control();
         let budget = ProbeBudget::new(control.clone(), fault);
         let mut ledger = Ledger::new(control);
@@ -677,8 +660,8 @@ fn cancellation_at_each_admission_prepare_boundary_leaves_no_partial_state() {
             ledger
                 .admit_with(
                     &budget,
-                    &role(AnalysisPurpose::Check),
-                    Arc::clone(&graph().analyze),
+                    fixture.role(AnalysisPurpose::Check),
+                    Arc::clone(&graph(&fixture).analyze),
                 )
                 .err()
                 .unwrap(),
@@ -689,26 +672,25 @@ fn cancellation_at_each_admission_prepare_boundary_leaves_no_partial_state() {
 }
 
 fn begin_boundaries() -> (usize, usize) {
+    let fixture = Fixture::new();
     let control = generous_control();
     let budget = ProbeBudget::new(control.clone(), Fault::None);
     let mut ledger = Ledger::new(control);
     begin_with_budget(
         &mut ledger,
         &budget,
-        &role(AnalysisPurpose::Check),
-        &PhaseKey::Lex(source("main.wzi", "")),
+        fixture.role(AnalysisPurpose::Check),
+        PhaseKey::Lex(fixture.source("main.wzi", "")),
     )
     .unwrap();
-    (budget.charge_count.get(), budget.poll_count.get())
+    (budget.charges.get(), budget.polls.get())
 }
 
 #[test]
 fn cancellation_at_each_begin_prepare_boundary_leaves_no_partial_state() {
     let (charges, polls) = begin_boundaries();
-    for fault in (1..=charges)
-        .map(Fault::CancelAfterCharge)
-        .chain((1..=polls).map(Fault::CancelBeforePoll))
-    {
+    for fault in ProbeBudget::faults(charges, polls) {
+        let fixture = Fixture::new();
         let control = generous_control();
         let budget = ProbeBudget::new(control.clone(), fault);
         let mut ledger = Ledger::new(control);
@@ -717,8 +699,8 @@ fn cancellation_at_each_begin_prepare_boundary_leaves_no_partial_state() {
             begin_with_budget(
                 &mut ledger,
                 &budget,
-                &role(AnalysisPurpose::Check),
-                &PhaseKey::Lex(source("main.wzi", "")),
+                fixture.role(AnalysisPurpose::Check),
+                PhaseKey::Lex(fixture.source("main.wzi", "")),
             )
             .err()
             .unwrap(),
@@ -730,15 +712,17 @@ fn cancellation_at_each_begin_prepare_boundary_leaves_no_partial_state() {
 
 #[test]
 fn panic_after_the_aggregate_charge_unwinds_the_entire_prepare_plan() {
-    let graph = graph();
+    let fixture = Fixture::new();
+    let graph = graph(&fixture);
+    let (charges, _) = admission_boundaries();
     let control = generous_control();
-    let budget = ProbeBudget::new(control.clone(), Fault::PanicAfterCharge(graph.exclusive()));
+    let budget = ProbeBudget::new(control.clone(), Fault::PanicAfterCharge(charges));
     let mut ledger = Ledger::new(control);
     let before = snapshot(&ledger);
     let result = catch_unwind(AssertUnwindSafe(|| {
         let _ = ledger.admit_with(
             &budget,
-            &role(AnalysisPurpose::Check),
+            fixture.role(AnalysisPurpose::Check),
             Arc::clone(&graph.analyze),
         );
     }));
@@ -748,25 +732,22 @@ fn panic_after_the_aggregate_charge_unwinds_the_entire_prepare_plan() {
 
 #[test]
 fn warm_replay_retains_the_original_graph_and_has_deterministic_overhead() {
+    let fixture = Fixture::new();
     let control = generous_control();
     let mut ledger = Ledger::new(control.clone());
-    let role = role(AnalysisPurpose::Check);
-    let original = graph();
-    ledger.admit(&role, Arc::clone(&original.analyze)).unwrap();
+    let role = fixture.role(AnalysisPurpose::Check);
+    let original = graph(&fixture);
+    ledger.admit(role, Arc::clone(&original.analyze)).unwrap();
     let before = snapshot(&ledger);
     let before_usage = control.usage();
-    let equivalent = graph();
-    let retained = ledger
-        .admit(&role, Arc::clone(&equivalent.analyze))
-        .unwrap();
+    let equivalent = graph(&fixture);
+    let retained = ledger.admit(role, Arc::clone(&equivalent.analyze)).unwrap();
     let first_replay = control.usage().checked_sub(before_usage).unwrap();
     assert!(Arc::ptr_eq(&retained, &original.analyze));
     assert_eq!(snapshot(&ledger), before);
 
     let before_usage = control.usage();
-    let retained = ledger
-        .admit(&role, Arc::clone(&equivalent.analyze))
-        .unwrap();
+    let retained = ledger.admit(role, Arc::clone(&equivalent.analyze)).unwrap();
     let second_replay = control.usage().checked_sub(before_usage).unwrap();
     assert!(Arc::ptr_eq(&retained, &original.analyze));
     assert_eq!(second_replay, first_replay);
@@ -775,66 +756,66 @@ fn warm_replay_retains_the_original_graph_and_has_deterministic_overhead() {
 
 #[test]
 fn exact_source_and_role_identities_remain_distinct() {
+    let fixture = Fixture::new();
     let control = generous_control();
     let mut ledger = Ledger::new(control);
-    let graph = graph();
-    let first = role(AnalysisPurpose::Speculation {
-        selection: Arc::from("expected-type:main.wzi:0"),
+    let graph = graph(&fixture);
+    let first = fixture.role(AnalysisPurpose::Speculation {
+        selection: text("expected-type:main.wzi:0"),
     });
-    ledger.admit(&first, Arc::clone(&graph.lex)).unwrap();
+    ledger.admit(first, Arc::clone(&graph.lex)).unwrap();
     for key in [
-        PhaseKey::Lex(source("other.wzi", "")),
-        PhaseKey::Lex(source("main.wzi", " ")),
+        PhaseKey::Lex(fixture.source("other.wzi", "")),
+        PhaseKey::Lex(fixture.source("main.wzi", " ")),
     ] {
-        assert!(ledger.lookup(&first, &key).unwrap().is_none());
+        assert_ne!(key, graph.lex.key());
+        assert!(ledger.lookup(first, key).unwrap().is_none());
     }
     for second in [
-        role(AnalysisPurpose::Speculation {
-            selection: Arc::from("expected-type:main.wzi:1"),
+        fixture.role(AnalysisPurpose::Speculation {
+            selection: text("expected-type:main.wzi:1"),
         }),
-        AnalysisRole {
-            root: Arc::from("other.wzi"),
-            purpose: first.purpose.clone(),
-        },
+        fixture.role_named(
+            "other.wzi",
+            AnalysisPurpose::Speculation {
+                selection: text("expected-type:main.wzi:0"),
+            },
+        ),
     ] {
-        assert!(ledger.lookup(&second, &graph.lex.key).unwrap().is_none());
-        ledger.admit(&second, Arc::clone(&graph.lex)).unwrap();
+        assert_ne!(second, first);
+        assert!(ledger.lookup(second, graph.lex.key()).unwrap().is_none());
+        ledger.admit(second, Arc::clone(&graph.lex)).unwrap();
     }
+    assert_eq!(ledger.roles.len(), 3);
     assert_eq!(
-        ledger
-            .indexes
-            .buckets
-            .values()
-            .map(|bucket| bucket.values.len())
-            .sum::<usize>(),
-        3
+        fixture.role(AnalysisPurpose::Speculation {
+            selection: text("expected-type:main.wzi:0"),
+        }),
+        first
     );
 
-    let module = ModuleKey {
-        source: source(&crate::project::file_key("main.wzi"), ""),
-        name: Arc::from("main"),
-        original_path: Arc::from("main.wzi"),
-        is_prelude: false,
-    };
-    let alias = ModuleKey {
-        source: source(&crate::project::file_key("./main.wzi"), ""),
-        original_path: Arc::from("./main.wzi"),
-        ..module.clone()
-    };
-    assert_eq!(
-        PhaseKey::Lex(module.source.clone()),
-        PhaseKey::Lex(alias.source.clone())
+    let source = fixture.source(&crate::project::file_key("main.wzi"), "");
+    let alias = fixture.source(&crate::project::file_key("./main.wzi"), "");
+    assert_eq!(PhaseKey::Lex(source), PhaseKey::Lex(alias));
+    let module = fixture.module("main", "main.wzi", source, false);
+    let renamed = fixture.module("main", "./main.wzi", alias, false);
+    assert_ne!(
+        PhaseKey::Analyze { module, source },
+        PhaseKey::Analyze {
+            module: renamed,
+            source: alias
+        }
     );
-    assert_ne!(PhaseKey::Analyze(module.clone()), PhaseKey::Analyze(alias));
 }
 
 #[test]
 fn phase_accounts_are_bound_to_one_ledger_and_retire_on_completion() {
-    let graph = graph();
-    let role = role(AnalysisPurpose::Check);
+    let fixture = Fixture::new();
+    let graph = graph(&fixture);
+    let role = fixture.role(AnalysisPurpose::Check);
     let first_control = generous_control();
     let mut first = Ledger::new(first_control.clone());
-    let account = first.begin(&role, &graph.lex.key).unwrap();
+    let account = first.begin(role, graph.lex.key()).unwrap();
     let second_control = generous_control();
     let mut second = Ledger::new(second_control.clone());
     assert_eq!(
@@ -842,7 +823,7 @@ fn phase_accounts_are_bound_to_one_ledger_and_retire_on_completion() {
         Err(CompilerError::Invalidated)
     );
     first.precharge(&account, graph.lex.exclusive).unwrap();
-    first.admit(&role, Arc::clone(&graph.lex)).unwrap();
+    first.admit(role, Arc::clone(&graph.lex)).unwrap();
     assert_eq!(
         first.precharge(&account, usage(1, 8)),
         Err(CompilerError::Invalidated)
@@ -852,17 +833,18 @@ fn phase_accounts_are_bound_to_one_ledger_and_retire_on_completion() {
 #[test]
 fn active_and_completed_phases_cannot_begin_again() {
     for complete in [false, true] {
+        let fixture = Fixture::new();
         let control = generous_control();
         let mut ledger = Ledger::new(control);
-        let role = role(AnalysisPurpose::Check);
-        let graph = graph();
-        let account = ledger.begin(&role, &graph.lex.key).unwrap();
+        let role = fixture.role(AnalysisPurpose::Check);
+        let graph = graph(&fixture);
+        let account = ledger.begin(role, graph.lex.key()).unwrap();
         if complete {
             ledger.precharge(&account, graph.lex.exclusive).unwrap();
-            ledger.admit(&role, Arc::clone(&graph.lex)).unwrap();
+            ledger.admit(role, Arc::clone(&graph.lex)).unwrap();
         }
         assert_eq!(
-            ledger.begin(&role, &graph.lex.key).err(),
+            ledger.begin(role, graph.lex.key()).err(),
             Some(CompilerError::Invalidated)
         );
     }
@@ -870,22 +852,79 @@ fn active_and_completed_phases_cannot_begin_again() {
 
 #[test]
 fn stopped_ledger_returns_its_sticky_reason() {
+    let fixture = Fixture::new();
     let control = generous_control();
     let mut ledger = Ledger::new(control.clone());
-    let role = role(AnalysisPurpose::Check);
-    let graph = graph();
-    ledger.admit(&role, Arc::clone(&graph.lex)).unwrap();
+    let role = fixture.role(AnalysisPurpose::Check);
+    let graph = graph(&fixture);
+    ledger.admit(role, Arc::clone(&graph.lex)).unwrap();
     assert!(control.cancel_handle().cancel());
     assert_eq!(
-        ledger.lookup(&role, &graph.lex.key).err(),
+        ledger.lookup(role, graph.lex.key()).err(),
         Some(CompilerError::Cancelled)
     );
     assert_eq!(
-        ledger.begin(&role, &graph.parse.key).err(),
+        ledger.begin(role, graph.parse.key()).err(),
         Some(CompilerError::Cancelled)
     );
     assert_eq!(
-        ledger.admit(&role, Arc::clone(&graph.parse)).err(),
+        ledger.admit(role, Arc::clone(&graph.parse)).err(),
         Some(CompilerError::Cancelled)
+    );
+}
+
+#[test]
+fn completed_phases_own_their_records_until_they_drop() {
+    let fixture = Fixture::new();
+    let graph = graph(&fixture);
+    let store = Arc::clone(&fixture.store);
+    let counts = store.counts();
+    assert_eq!((counts.sources, counts.modules, counts.roots), (1, 1, 1));
+    let Fixture { control, root, .. } = fixture;
+    drop(root);
+    let counts = store.counts();
+    assert_eq!((counts.sources, counts.modules, counts.roots), (1, 1, 0));
+    let Graph {
+        lex,
+        parse,
+        lower,
+        analyze,
+    } = graph;
+    drop(analyze);
+    assert_eq!((store.counts().sources, store.counts().modules), (1, 0));
+    drop((lex, parse));
+    assert_eq!(store.counts().sources, 1);
+    drop(lower);
+    assert_eq!((store.counts().sources, store.counts().texts), (0, 0));
+    drop(control);
+}
+
+#[test]
+fn a_reused_slot_never_matches_a_key_from_before_its_release() {
+    let fixture = Fixture::new();
+    let control = generous_control();
+    let mut ledger = Ledger::new(control);
+    let role = fixture.role(AnalysisPurpose::Check);
+    let stale = PhaseKey::Lex(fixture.source("main.wzi", ""));
+    ledger.begin(role, stale).unwrap();
+    let Fixture {
+        control: setup,
+        store,
+        root,
+    } = fixture;
+    drop(root);
+    assert_eq!(store.counts().sources, 0);
+    let root = ScopedRoot::new(Arc::clone(&store), &setup).unwrap();
+    let reused = PhaseKey::Lex(
+        store
+            .retain_source(&setup, root.root(), &text("other.wzi"), &text("x"))
+            .unwrap(),
+    );
+    assert_ne!(reused, stale);
+    assert!(ledger.lookup(role, reused).unwrap().is_none());
+    ledger.begin(role, reused).unwrap();
+    assert_eq!(
+        ledger.begin(role, stale).err(),
+        Some(CompilerError::Invalidated)
     );
 }

@@ -1,48 +1,45 @@
-use std::collections::{HashMap, hash_map::RandomState};
-use std::hash::BuildHasher;
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::Arc;
 
-use crate::compiler_control::materialize::{Budget, reserve_map, reserve_vec, text_eq};
+use crate::compiler_control::materialize::{Budget, next_len, reserve_vec, text_eq};
 use crate::compiler_control::{CompilerError, CompilerUsage, LOGICAL_SLOT_BYTES};
-use crate::db::accounting::{ModuleKey, ProgramKey};
+use crate::db::intern::{Buckets, hash_text};
 
-use super::super::source::{add, next_len, record};
-use super::key;
+use super::super::source::{AdmittedSource, record};
+use super::module::AdmittedModule;
 
-const FINGERPRINT_BYTES: u64 = 8;
+/// One admitted program: its modules in order, its entry and its fallback prelude.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::db) struct AdmittedProgram {
+    pub(in crate::db) modules: Arc<[AdmittedModule]>,
+    pub(in crate::db) entry: usize,
+    pub(in crate::db) implicit_prelude: Option<AdmittedModule>,
+}
 
 pub(in crate::db::operation) struct TargetRegistry<S = RandomState> {
-    values: HashMap<u64, Bucket>,
-    capacity: u64,
-    hash_work: u64,
-    len: usize,
-    fingerprinter: S,
+    values: Vec<AdmittedProgram>,
+    values_capacity: u64,
+    buckets: Buckets<u32>,
+    hasher: S,
 }
 
-#[derive(Default)]
-struct Bucket {
-    values: Vec<ProgramKey>,
-    capacity: u64,
-}
-
-impl<S: BuildHasher + Default> Default for TargetRegistry<S> {
+impl<S: Default> Default for TargetRegistry<S> {
     fn default() -> Self {
         Self {
-            values: HashMap::default(),
-            capacity: 0,
-            hash_work: 0,
-            len: 0,
-            fingerprinter: S::default(),
+            values: Vec::new(),
+            values_capacity: 0,
+            buckets: Buckets::default(),
+            hasher: S::default(),
         }
     }
 }
 
 pub(super) fn prepare(
     budget: &dyn Budget,
-    modules: impl IntoIterator<Item = Result<ModuleKey, CompilerError>>,
+    modules: impl IntoIterator<Item = Result<AdmittedModule, CompilerError>>,
     entry: usize,
-    implicit_prelude: Option<ModuleKey>,
-) -> Result<ProgramKey, CompilerError> {
+    implicit_prelude: Option<AdmittedModule>,
+) -> Result<AdmittedProgram, CompilerError> {
     record(budget, 0)?;
     let mut ordered = Vec::new();
     let mut capacity = 0;
@@ -59,96 +56,171 @@ pub(super) fn prepare(
     record(budget, 1)?;
     let count = u64::try_from(ordered.len()).map_err(|_| budget.overflow_error())?;
     budget.charge(CompilerUsage {
-        work: add(budget, count, 1)?,
+        work: count
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?,
         storage: count
             .checked_mul(LOGICAL_SLOT_BYTES)
             .ok_or_else(|| budget.overflow_error())?,
         ..CompilerUsage::default()
     })?;
     budget.poll()?;
-    Ok(ProgramKey {
+    Ok(AdmittedProgram {
         modules: Arc::from(ordered),
         entry,
         implicit_prelude,
     })
 }
 
+fn hash_module(
+    budget: &dyn Budget,
+    state: &mut impl Hasher,
+    module: &AdmittedModule,
+) -> Result<(), CompilerError> {
+    for text in [
+        &module.name,
+        &module.original_path,
+        &module.source.file,
+        &module.source.text,
+    ] {
+        hash_text(budget, state, text)?;
+    }
+    budget.work(1)?;
+    state.write_u8(u8::from(module.is_prelude));
+    Ok(())
+}
+
+fn fingerprint_program(
+    budget: &dyn Budget,
+    hasher: &impl BuildHasher,
+    key: &AdmittedProgram,
+) -> Result<u64, CompilerError> {
+    let mut state = hasher.build_hasher();
+    budget.work(2)?;
+    state.write_u64(u64::try_from(key.modules.len()).map_err(|_| budget.overflow_error())?);
+    state.write_u64(u64::try_from(key.entry).map_err(|_| budget.overflow_error())?);
+    for module in key.modules.iter() {
+        budget.work(1)?;
+        hash_module(budget, &mut state, module)?;
+    }
+    budget.work(1)?;
+    match &key.implicit_prelude {
+        Some(module) => {
+            state.write_u8(1);
+            hash_module(budget, &mut state, module)?;
+        }
+        None => state.write_u8(0),
+    }
+    Ok(state.finish())
+}
+
 impl<S: BuildHasher> TargetRegistry<S> {
     pub(super) fn admit(
         &mut self,
         budget: &dyn Budget,
-        key: ProgramKey,
-    ) -> Result<ProgramKey, CompilerError> {
-        let hash_work = key::hash_work(budget, &key)?;
-        budget.work(hash_work)?;
-        let fingerprint = self.fingerprinter.hash_one(&key);
-        budget.lookup(FINGERPRINT_BYTES)?;
-        let bucket_exists = if let Some(bucket) = self.values.get(&fingerprint) {
-            for index in 0..bucket.values.len() {
-                budget.work(1)?;
-                if program_eq(budget, &bucket.values[index], &key)? {
-                    let retained = key::copy_program(budget, &bucket.values[index])?;
-                    key::prepare_discard(budget, &key)?;
-                    budget.poll()?;
-                    drop(key);
-                    return Ok(retained);
-                }
+        key: AdmittedProgram,
+    ) -> Result<AdmittedProgram, CompilerError> {
+        let fingerprint = fingerprint_program(budget, &self.hasher, &key)?;
+        for &index in self.buckets.candidates(budget, fingerprint)? {
+            budget.work(1)?;
+            let existing = &self.values[index as usize];
+            if program_eq(budget, existing, &key)? {
+                let retained = copy_program(budget, existing)?;
+                prepare_discard(budget, &key)?;
+                budget.poll()?;
+                drop(key);
+                return Ok(retained);
             }
-            true
-        } else {
-            false
-        };
-        let next_target_len = next_len(budget, self.len)?;
+        }
         budget.charge(CompilerUsage {
             program_targets: 1,
             ..CompilerUsage::default()
         })?;
         record(budget, 0)?;
-        let retained = key::copy_program(budget, &key)?;
-        if bucket_exists {
-            budget.lookup(FINGERPRINT_BYTES)?;
-            let bucket = self
-                .values
-                .get_mut(&fingerprint)
-                .expect("observed target bucket");
-            let required = next_len(budget, bucket.values.len())?;
-            let mut next_capacity = bucket.capacity;
-            reserve_vec(budget, &mut bucket.values, &mut next_capacity, required)?;
-            budget.work(1)?;
-            budget.poll()?;
-            bucket.values.push(retained);
-            bucket.capacity = next_capacity;
-            self.len = next_target_len;
-            return Ok(key);
-        }
-
-        let mut bucket = Bucket::default();
-        let mut bucket_capacity = 0;
-        reserve_vec(budget, &mut bucket.values, &mut bucket_capacity, 1)?;
+        let retained = copy_program(budget, &key)?;
         let required = next_len(budget, self.values.len())?;
-        let required_u64 = u64::try_from(required).map_err(|_| budget.overflow_error())?;
-        if required_u64 > self.capacity {
-            budget.work(self.hash_work)?;
-        }
-        let mut next_capacity = self.capacity;
-        reserve_map(budget, &mut self.values, &mut next_capacity, required)?;
-        let next_hash_work = add(budget, self.hash_work, add(budget, FINGERPRINT_BYTES, 1)?)?;
-        budget.lookup(FINGERPRINT_BYTES)?;
+        u32::try_from(required).map_err(|_| budget.overflow_error())?;
+        reserve_vec(
+            budget,
+            &mut self.values,
+            &mut self.values_capacity,
+            required,
+        )?;
+        let slot = self.buckets.reserve(budget, fingerprint)?;
+        budget.work(1)?;
         budget.poll()?;
-        bucket.values.push(retained);
-        bucket.capacity = bucket_capacity;
-        self.values.insert(fingerprint, bucket);
-        self.capacity = next_capacity;
-        self.hash_work = next_hash_work;
-        self.len = next_target_len;
+        let index = u32::try_from(self.values.len()).expect("reserved target indexes fit");
+        self.values.push(retained);
+        self.buckets.insert(slot, index);
         Ok(key)
     }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn buckets(&self) -> usize {
+        self.buckets.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn capacity(&self) -> u64 {
+        self.values_capacity
+    }
+}
+
+fn copy_module(budget: &dyn Budget, key: &AdmittedModule) -> Result<AdmittedModule, CompilerError> {
+    record(budget, 2)?;
+    record(budget, 2)?;
+    Ok(AdmittedModule {
+        name: key.name.clone(),
+        original_path: key.original_path.clone(),
+        source: AdmittedSource {
+            file: key.source.file.clone(),
+            text: key.source.text.clone(),
+        },
+        is_prelude: key.is_prelude,
+    })
+}
+
+fn copy_program(
+    budget: &dyn Budget,
+    key: &AdmittedProgram,
+) -> Result<AdmittedProgram, CompilerError> {
+    record(budget, 1)?;
+    let implicit_prelude = key
+        .implicit_prelude
+        .as_ref()
+        .map(|key| copy_module(budget, key))
+        .transpose()?;
+    Ok(AdmittedProgram {
+        modules: Arc::clone(&key.modules),
+        entry: key.entry,
+        implicit_prelude,
+    })
+}
+
+fn prepare_discard(budget: &dyn Budget, key: &AdmittedProgram) -> Result<(), CompilerError> {
+    budget.work(1)?;
+    let modules = u64::try_from(key.modules.len()).map_err(|_| budget.overflow_error())?;
+    let modules = modules
+        .checked_mul(6)
+        .ok_or_else(|| budget.overflow_error())?;
+    let work = modules
+        .checked_add(3)
+        .ok_or_else(|| budget.overflow_error())?;
+    let work = work
+        .checked_add(if key.implicit_prelude.is_some() { 6 } else { 0 })
+        .ok_or_else(|| budget.overflow_error())?;
+    budget.work(work)
 }
 
 fn program_eq(
     budget: &dyn Budget,
-    left: &ProgramKey,
-    right: &ProgramKey,
+    left: &AdmittedProgram,
+    right: &AdmittedProgram,
 ) -> Result<bool, CompilerError> {
     budget.work(1)?;
     if left.entry != right.entry {
@@ -174,8 +246,8 @@ fn program_eq(
 
 fn module_eq(
     budget: &dyn Budget,
-    left: &ModuleKey,
-    right: &ModuleKey,
+    left: &AdmittedModule,
+    right: &AdmittedModule,
 ) -> Result<bool, CompilerError> {
     for (left, right) in [
         (&left.name, &right.name),

@@ -42,9 +42,11 @@ fn source_phase(
     query: fn(&dyn Db, SourceFile) -> Arc<CompletedPhase>,
 ) -> Arc<CompletedPhase> {
     let request = request();
-    let source = request.source_key(file.path(db), file.text(db)).unwrap();
+    let admitted = request
+        .source_admission(file.path(db), file.text(db))
+        .unwrap();
     let role = AnalysisRole {
-        root: source.file,
+        root: admitted.file,
         purpose: AnalysisPurpose::Check,
     };
     let phase = operation::run(db, &request, &role, || query(db, file)).unwrap();
@@ -60,8 +62,21 @@ fn parse_dag_usage(node: &CompletedPhase) -> CompilerUsage {
     lex.exclusive.checked_add(node.exclusive).unwrap()
 }
 
+/// The lexer and parser bills of an empty source, each with its phase's
+/// two-unit record retention.
+const PARSE_DAG: CompilerUsage = CompilerUsage {
+    work: 15 + 2 * 2,
+    storage: 960,
+    operation_source_bytes: 0,
+    modules: 0,
+    import_edges: 0,
+    program_targets: 0,
+    diagnostics: 0,
+    answer_bytes: 0,
+};
+
 fn assert_parse_dag(node: &CompletedPhase) {
-    assert_eq!(parse_dag_usage(node), usage(15, 960));
+    assert_eq!(parse_dag_usage(node), PARSE_DAG);
 }
 
 fn assert_lower_dag(node: &CompletedPhase) {
@@ -73,11 +88,11 @@ fn assert_lower_dag(node: &CompletedPhase) {
     };
     assert!(Arc::ptr_eq(lex, parse_lex));
     let parse_usage = parse_dag_usage(parse);
-    assert_eq!(parse_usage, usage(15, 960));
-    assert_eq!(node.exclusive, usage(2, 128));
+    assert_eq!(parse_usage, PARSE_DAG);
+    assert_eq!(node.exclusive, usage(2 + 2, 128));
     assert_eq!(
         parse_usage.checked_add(node.exclusive).unwrap(),
-        usage(17, 1088)
+        usage(17 + 3 * 2, 1088)
     );
 }
 
@@ -186,4 +201,23 @@ fn actual_empty_lowering_replays_its_exclusive_and_shared_dependency_bills() {
         assert_eq!(cold.try_publish(), Err(cold_error));
         assert_eq!(warm.try_publish(), Err(warm_error));
     }
+}
+
+#[test]
+fn source_records_outlive_the_requests_that_admitted_them_while_memos_hold_them() {
+    let db = SalsaDatabase::default();
+    let file = source(&db, "empty.wzi", "");
+    let cold = request();
+    let lexed = cold.lex(&db, file).unwrap();
+    cold.try_publish().unwrap();
+    drop(cold);
+    let counts = db.arena_store().counts();
+    assert_eq!(
+        (counts.sources, counts.texts, counts.roots, counts.roles),
+        (1, 2, 0, 0)
+    );
+    drop(lexed);
+    assert_eq!(db.arena_store().counts().sources, 1);
+    let root = crate::RootDatabase::default();
+    assert_eq!(root.arena_counts(), Default::default());
 }

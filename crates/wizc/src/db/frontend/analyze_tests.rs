@@ -37,9 +37,9 @@ fn usage(work: u64, storage: u64) -> CompilerUsage {
 
 fn analysis_phase(db: &SalsaDatabase, module: ModuleFile) -> Arc<CompletedPhase> {
     let request = generous_request();
-    let key = request.input_module_key(db, module).unwrap();
+    let admitted = request.input_module_admission(db, module).unwrap();
     let role = AnalysisRole {
-        root: key.source.file,
+        root: admitted.source.file,
         purpose: AnalysisPurpose::Check,
     };
     let phase = operation::run(db, &request, &role, || super::analyze(db, module)).unwrap();
@@ -60,14 +60,14 @@ fn assert_analysis_dag(node: &CompletedPhase) {
     assert!(Arc::ptr_eq(lex, parse_lex));
     assert!(matches!(&lex.dependencies, PhaseDependencies::Lex));
     let parse_usage = lex.exclusive.checked_add(parse.exclusive).unwrap();
-    assert_eq!(parse_usage, usage(15, 960));
-    assert_eq!(lower.exclusive, usage(2, 128));
+    assert_eq!(parse_usage, usage(15 + 2 * 2, 960));
+    assert_eq!(lower.exclusive, usage(2 + 2, 128));
     let lower_usage = parse_usage.checked_add(lower.exclusive).unwrap();
-    assert_eq!(lower_usage, usage(17, 1088));
-    assert_eq!(node.exclusive, usage(15, 214));
+    assert_eq!(lower_usage, usage(17 + 3 * 2, 1088));
+    assert_eq!(node.exclusive, usage(15 + 4 + 5, 214));
     assert_eq!(
         lower_usage.checked_add(node.exclusive).unwrap(),
-        usage(32, 1302)
+        usage(32 + 3 * 2 + 4 + 5, 1302)
     );
 }
 
@@ -262,7 +262,7 @@ fn direct_validation_guard_records_every_real_module_input_before_retained_retur
             _ => unreachable!(),
         }
         let fresh = CompilerRequest::new(Default::default());
-        fresh.input_module_key(&db, spare).unwrap();
+        fresh.input_module_admission(&db, spare).unwrap();
         let actual = direct_analysis(&db, &fresh, &role, spare).unwrap();
         assert_eq!(db.query_counts().analyze, 3);
         assert!(!Arc::ptr_eq(
@@ -325,7 +325,7 @@ fn authentic_module_fields_are_validated_on_warm_and_direct_memo_paths() {
             source.set_text(&mut db).to(canonical.into());
             input.set_source(&mut db).to(source);
             let fresh = CompilerRequest::new(Default::default());
-            fresh.input_module_key(&db, input).unwrap();
+            fresh.input_module_admission(&db, input).unwrap();
             let restored = direct_analysis(&db, &fresh, &role, input).unwrap();
             assert!(restored.is_prelude());
             assert_eq!(restored.name, crate::project::PRELUDE);
@@ -390,7 +390,11 @@ fn analysis_roles_pay_retained_materializations_after_a_late_stopped_request() {
     let second_role_usage = resumed.control().usage().checked_sub(first_usage).unwrap();
     assert!(Arc::ptr_eq(&first, &second));
     assert_eq!(db.query_counts(), after_retry);
-    assert!(second_role_usage.checked_sub(usage(32, 1302)).is_some());
+    assert!(
+        second_role_usage
+            .checked_sub(usage(32 + 3 * 2 + 4 + 5, 1302))
+            .is_some()
+    );
     assert_eq!(second_role_usage.modules, 0);
     assert_eq!(resumed.control().usage().modules, 1);
     resumed.try_publish().unwrap();

@@ -80,6 +80,59 @@ fn a_stop_becomes_visible_before_waiting_for_the_publication_lock() {
     callback.join().unwrap();
 }
 
+/// The arena store and the prelude publication lock are never held together:
+/// a waiter parked on the prelude leaves the store free for another operation.
+#[test]
+fn the_arena_store_stays_free_while_a_prelude_waiter_waits() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let db = SalsaDatabase::default();
+    let input = ordinary_input(&db);
+    let prelude = Arc::new(ImplicitPrelude::default());
+    let (entered, ready) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+
+    let builder_prelude = Arc::clone(&prelude);
+    let builder = std::thread::spawn(move || {
+        let request = request();
+        builder_prelude.get_or_build(&request, Ok, || {
+            entered.send(()).unwrap();
+            resume.recv_timeout(Duration::from_secs(10)).unwrap();
+            Ok(input)
+        })
+    });
+    ready.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    let waiter_prelude = Arc::clone(&prelude);
+    let waiter = std::thread::spawn(move || {
+        let request = request();
+        waiter_prelude.get_or_build(&request, Ok, || {
+            panic!("a waiter must not become the builder")
+        })
+    });
+    wait_for_waiters(&prelude, 1);
+
+    let store = db.arena_store();
+    assert!(store.mutex_is_available());
+    let request = request();
+    let bound = request.bind(&db).unwrap();
+    bound
+        .store()
+        .retain_source(
+            request.control(),
+            bound.root(),
+            &Arc::from("free.wzi"),
+            &Arc::from(""),
+        )
+        .unwrap();
+    assert_eq!(store.counts().sources, 1);
+
+    release.send(()).unwrap();
+    assert!(builder.join().unwrap().is_ok_and(|actual| actual == input));
+    assert!(waiter.join().unwrap().is_ok_and(|actual| actual == input));
+}
+
 #[test]
 fn ordinary_construction_and_builder_defaults_do_not_confer_prelude_origin() {
     let db = SalsaDatabase::default();

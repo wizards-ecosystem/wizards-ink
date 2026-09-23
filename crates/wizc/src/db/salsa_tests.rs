@@ -191,6 +191,26 @@ fn cancelled_checked_program_request_does_not_run_the_check_query() {
 }
 
 #[test]
+fn a_program_check_leaves_only_memo_owned_records_behind() {
+    let db = SalsaDatabase::default();
+    let (_, program) = setup_program(&db, "fn main() {}\n");
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let checked = request
+        .checked_program_in(&db, program, &check_role())
+        .unwrap();
+    let during = db.arena_store().counts();
+    assert_eq!((during.roots, during.roles, during.programs), (1, 1, 1));
+    request.try_publish().unwrap();
+    drop(request);
+    let after = db.arena_store().counts();
+    assert_eq!((after.roots, after.roles, after.programs), (0, 0, 0));
+    assert_eq!((after.sources, after.modules), (2, 2));
+    assert_eq!(after.logical_capacity, during.logical_capacity);
+    drop(checked);
+    drop(db);
+}
+
+#[test]
 fn checked_cache_replacement_and_database_drop_preserve_external_results() {
     let mut db = SalsaDatabase::default();
     let (source, program) = setup_program(&db, "fn main() {}\n");

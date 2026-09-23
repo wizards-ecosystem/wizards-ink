@@ -1,15 +1,19 @@
 //! The incremental database behind batch compilation and persistent tooling.
 
 mod accounting;
+mod arena;
 mod check_output;
 mod frontend;
 mod input;
+mod intern;
 pub(crate) mod operation;
 pub(crate) mod phase;
 mod queries;
+mod root;
 #[cfg(test)]
 mod salsa_tests;
 
+pub use accounting::ArenaCounts;
 pub(crate) use accounting::{AnalysisPurpose, AnalysisRole};
 pub(crate) use input::ModuleFile;
 pub(crate) use queries::{single_source, single_source_with_request};
@@ -93,8 +97,10 @@ pub(crate) trait Db: salsa::Database {
     fn query_counters(&self) -> &QueryCounters;
     fn operation_context(&self) -> &operation::OperationContext;
     fn implicit_prelude(&self) -> &input::ImplicitPrelude;
+    fn arena_store(&self) -> &Arc<accounting::ArenaStore>;
 }
 
+// Memos release the arena records they own, so the storage drops first.
 #[salsa::db]
 #[derive(Default)]
 pub(crate) struct SalsaDatabase {
@@ -102,6 +108,7 @@ pub(crate) struct SalsaDatabase {
     counters: Arc<QueryCounters>,
     operation: operation::OperationContext,
     prelude: Arc<input::ImplicitPrelude>,
+    arenas: Arc<accounting::ArenaStore>,
 }
 
 #[cfg(test)]
@@ -120,6 +127,12 @@ pub struct RootDatabase {
 impl RootDatabase {
     pub fn query_counts(&self) -> QueryCounts {
         self.database.counters.snapshot()
+    }
+
+    /// Live arena records and reserved slots, for retention measurements.
+    #[doc(hidden)]
+    pub fn arena_counts(&self) -> ArenaCounts {
+        self.database.arenas.counts()
     }
 
     pub(crate) fn with_database<'db, T>(
@@ -152,5 +165,9 @@ impl Db for SalsaDatabase {
 
     fn implicit_prelude(&self) -> &input::ImplicitPrelude {
         &self.prelude
+    }
+
+    fn arena_store(&self) -> &Arc<accounting::ArenaStore> {
+        &self.arenas
     }
 }

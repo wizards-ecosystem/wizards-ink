@@ -1,9 +1,10 @@
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hasher};
-use std::sync::Arc;
+use std::hash::{BuildHasher, Hash, Hasher, RandomState};
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 use crate::compiler_control::materialize::{
-    Budget, Prepaid, RetirementPermit, reserve_map, reserve_vec, text_eq,
+    Budget, Prepaid, RetirementPermit, next_len, reserve_map, reserve_vec,
 };
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
 use crate::lower::Lowered;
@@ -11,37 +12,12 @@ use crate::project::ModuleData;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 
+use super::arena::{Arena, Handle, Reserved};
+use super::intern::{BucketSlot, Buckets, Interner, TextHandle};
+use super::root::{Owned, RootHandle, RootSet};
+
 const MAX_PHASE_NODES: usize = 4;
 const MAP_KEY_BYTES: u64 = 8;
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct SourceKey {
-    pub(super) file: Arc<str>,
-    pub(super) text: Arc<str>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct ModuleKey {
-    pub(super) name: Arc<str>,
-    pub(super) original_path: Arc<str>,
-    pub(super) source: SourceKey,
-    pub(super) is_prelude: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) struct ProgramKey {
-    pub(super) modules: Arc<[ModuleKey]>,
-    pub(super) entry: usize,
-    pub(super) implicit_prelude: Option<ModuleKey>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) enum PhaseKey {
-    Lex(SourceKey),
-    Parse(SourceKey),
-    Lower(SourceKey),
-    Analyze(ModuleKey),
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum AnalysisPurpose {
@@ -54,6 +30,845 @@ pub(crate) enum AnalysisPurpose {
 pub(crate) struct AnalysisRole {
     pub(crate) root: Arc<str>,
     pub(crate) purpose: AnalysisPurpose,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct SourceRecord {
+    file: TextHandle,
+    text: TextHandle,
+}
+
+pub(super) type SourceHandle = Handle<SourceRecord>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct ModuleRecord {
+    name: TextHandle,
+    original_path: TextHandle,
+    source: SourceHandle,
+    is_prelude: bool,
+}
+
+pub(super) type ModuleHandle = Handle<ModuleRecord>;
+
+pub(super) struct ProgramRecord {
+    modules: Vec<ModuleHandle>,
+    entry: usize,
+    implicit_prelude: Option<ModuleHandle>,
+    fingerprint: u64,
+    position: u32,
+}
+
+pub(super) type ProgramHandle = Handle<ProgramRecord>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum RolePurpose {
+    Check,
+    ImportDiscovery,
+    Speculation(TextHandle),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct RoleRecord {
+    root: TextHandle,
+    purpose: RolePurpose,
+}
+
+pub(super) type RoleHandle = Handle<RoleRecord>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum PhaseKey {
+    Lex(SourceHandle),
+    Parse(SourceHandle),
+    Lower(SourceHandle),
+    Analyze {
+        module: ModuleHandle,
+        source: SourceHandle,
+    },
+}
+
+pub(super) struct ModuleTexts {
+    pub(super) name: Arc<str>,
+    pub(super) path: Arc<str>,
+    pub(super) text: Arc<str>,
+    pub(super) is_prelude: bool,
+}
+
+/// Live records, returned slots and reserved slots of one database's arenas.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ArenaCounts {
+    pub texts: usize,
+    pub sources: usize,
+    pub modules: usize,
+    pub programs: usize,
+    pub roles: usize,
+    pub roots: usize,
+    pub free_slots: usize,
+    pub logical_capacity: u64,
+}
+
+struct Keyed<R> {
+    arena: Arena<R>,
+    index: HashMap<R, Handle<R>>,
+    index_capacity: u64,
+}
+
+impl<R> Default for Keyed<R> {
+    fn default() -> Self {
+        Self {
+            arena: Arena::default(),
+            index: HashMap::new(),
+            index_capacity: 0,
+        }
+    }
+}
+
+impl<R: Copy + Eq + Hash> Keyed<R> {
+    fn find(&self, budget: &dyn Budget, record: R) -> Result<Option<Handle<R>>, CompilerError> {
+        budget.lookup(MAP_KEY_BYTES)?;
+        Ok(self.index.get(&record).copied())
+    }
+
+    fn insert(&mut self, budget: &dyn Budget, record: R) -> Result<Handle<R>, CompilerError> {
+        let reserved = self.arena.reserve(budget)?;
+        let required = next_len(budget, self.index.len())?;
+        reserve_map(budget, &mut self.index, &mut self.index_capacity, required)?;
+        budget.lookup(MAP_KEY_BYTES)?;
+        budget.poll()?;
+        let handle = self.arena.insert(reserved, record);
+        self.index.insert(record, handle);
+        Ok(handle)
+    }
+
+    fn retain(&mut self, budget: &dyn Budget, handle: Handle<R>) -> Result<(), CompilerError> {
+        self.arena.retain(budget, handle)
+    }
+
+    fn resolve(&self, budget: &dyn Budget, handle: Handle<R>) -> Result<&R, CompilerError> {
+        self.arena.resolve(budget, handle)
+    }
+
+    fn release(&mut self, handle: Handle<R>) -> Option<R> {
+        let record = self.arena.release(handle)?;
+        self.index.remove(&record);
+        Some(record)
+    }
+}
+
+struct Programs<S = RandomState> {
+    arena: Arena<ProgramRecord>,
+    buckets: Buckets<ProgramHandle>,
+    hasher: S,
+}
+
+impl<S: Default> Default for Programs<S> {
+    fn default() -> Self {
+        Self {
+            arena: Arena::default(),
+            buckets: Buckets::default(),
+            hasher: S::default(),
+        }
+    }
+}
+
+impl<S: BuildHasher> Programs<S> {
+    fn fingerprint(
+        &self,
+        budget: &dyn Budget,
+        modules: &[ModuleHandle],
+        entry: usize,
+        implicit_prelude: Option<ModuleHandle>,
+    ) -> Result<u64, CompilerError> {
+        let mut state = self.hasher.build_hasher();
+        budget.work(1)?;
+        state.write_u64(u64::try_from(modules.len()).map_err(|_| budget.overflow_error())?);
+        for module in modules {
+            budget.work(1)?;
+            module.hash(&mut state);
+        }
+        budget.work(1)?;
+        entry.hash(&mut state);
+        implicit_prelude.hash(&mut state);
+        Ok(state.finish())
+    }
+
+    fn find(
+        &self,
+        budget: &dyn Budget,
+        fingerprint: u64,
+        modules: &[ModuleHandle],
+        entry: usize,
+        implicit_prelude: Option<ModuleHandle>,
+    ) -> Result<Option<ProgramHandle>, CompilerError> {
+        for &candidate in self.buckets.candidates(budget, fingerprint)? {
+            budget.work(1)?;
+            let record = self.arena.resolve(budget, candidate)?;
+            if same_program(budget, record, modules, entry, implicit_prelude)? {
+                return Ok(Some(candidate));
+            }
+        }
+        Ok(None)
+    }
+
+    fn reserve(
+        &mut self,
+        budget: &dyn Budget,
+        fingerprint: u64,
+    ) -> Result<(Reserved, BucketSlot<ProgramHandle>), CompilerError> {
+        let reserved = self.arena.reserve(budget)?;
+        let slot = self.buckets.reserve(budget, fingerprint)?;
+        budget.poll()?;
+        Ok((reserved, slot))
+    }
+
+    fn insert(
+        &mut self,
+        (reserved, slot): (Reserved, BucketSlot<ProgramHandle>),
+        record: ProgramRecord,
+    ) -> ProgramHandle {
+        let handle = self.arena.insert(reserved, record);
+        let position = self.buckets.insert(slot, handle);
+        self.arena
+            .update(handle)
+            .expect("inserted program is live")
+            .position = position;
+        handle
+    }
+
+    fn release(&mut self, handle: ProgramHandle) -> Option<ProgramRecord> {
+        let freed = self.arena.release(handle)?;
+        if let Some(moved) = self.buckets.remove(freed.fingerprint, freed.position)
+            && let Some(record) = self.arena.update(moved)
+        {
+            record.position = freed.position;
+        }
+        Some(freed)
+    }
+}
+
+fn same_program(
+    budget: &dyn Budget,
+    record: &ProgramRecord,
+    modules: &[ModuleHandle],
+    entry: usize,
+    implicit_prelude: Option<ModuleHandle>,
+) -> Result<bool, CompilerError> {
+    budget.work(1)?;
+    if record.entry != entry {
+        return Ok(false);
+    }
+    budget.work(1)?;
+    if record.modules.len() != modules.len() {
+        return Ok(false);
+    }
+    for (left, right) in record.modules.iter().zip(modules) {
+        budget.work(1)?;
+        if left != right {
+            return Ok(false);
+        }
+    }
+    budget.work(1)?;
+    Ok(record.implicit_prelude == implicit_prelude)
+}
+
+#[derive(Default)]
+struct Arenas {
+    texts: Interner,
+    sources: Keyed<SourceRecord>,
+    modules: Keyed<ModuleRecord>,
+    programs: Programs,
+    roles: Keyed<RoleRecord>,
+    roots: RootSet,
+}
+
+impl Arenas {
+    /// A second text of one record may have appeared when the first was
+    /// inserted, when the two are equal, so a miss is looked up again.
+    fn refind(
+        &self,
+        budget: &dyn Budget,
+        fingerprint: u64,
+        text: &str,
+        found: Option<TextHandle>,
+    ) -> Result<Option<TextHandle>, CompilerError> {
+        match found {
+            Some(handle) => Ok(Some(handle)),
+            None => self.texts.find(budget, fingerprint, text),
+        }
+    }
+
+    fn intern_source(
+        &mut self,
+        budget: &dyn Budget,
+        file: &Arc<str>,
+        text: &Arc<str>,
+    ) -> Result<SourceHandle, CompilerError> {
+        let file_fingerprint = self.texts.fingerprint(budget, file)?;
+        let found_file = self.texts.find(budget, file_fingerprint, file)?;
+        let text_fingerprint = self.texts.fingerprint(budget, text)?;
+        let found_text = self.texts.find(budget, text_fingerprint, text)?;
+        if let (Some(file), Some(text)) = (found_file, found_text)
+            && let Some(source) = self.sources.find(budget, SourceRecord { file, text })?
+        {
+            self.sources.retain(budget, source)?;
+            return Ok(source);
+        }
+        let file = self
+            .texts
+            .claim(budget, file_fingerprint, file, found_file)?;
+        let text = match self
+            .refind(budget, text_fingerprint, text, found_text)
+            .and_then(|found| self.texts.claim(budget, text_fingerprint, text, found))
+        {
+            Ok(text) => text,
+            Err(error) => {
+                self.texts.release(file);
+                return Err(error);
+            }
+        };
+        match self.sources.insert(budget, SourceRecord { file, text }) {
+            Ok(source) => Ok(source),
+            Err(error) => {
+                self.texts.release(text);
+                self.texts.release(file);
+                Err(error)
+            }
+        }
+    }
+
+    fn release_source(&mut self, source: SourceHandle) {
+        if let Some(record) = self.sources.release(source) {
+            self.texts.release(record.text);
+            self.texts.release(record.file);
+        }
+    }
+
+    fn intern_module(
+        &mut self,
+        budget: &dyn Budget,
+        name: &Arc<str>,
+        original_path: &Arc<str>,
+        source: SourceHandle,
+        is_prelude: bool,
+    ) -> Result<ModuleHandle, CompilerError> {
+        let name_fingerprint = self.texts.fingerprint(budget, name)?;
+        let found_name = self.texts.find(budget, name_fingerprint, name)?;
+        let path_fingerprint = self.texts.fingerprint(budget, original_path)?;
+        let found_path = self.texts.find(budget, path_fingerprint, original_path)?;
+        if let (Some(name), Some(original_path)) = (found_name, found_path)
+            && let Some(module) = self.modules.find(
+                budget,
+                ModuleRecord {
+                    name,
+                    original_path,
+                    source,
+                    is_prelude,
+                },
+            )?
+        {
+            self.modules.retain(budget, module)?;
+            return Ok(module);
+        }
+        let name = self
+            .texts
+            .claim(budget, name_fingerprint, name, found_name)?;
+        let original_path = match self
+            .refind(budget, path_fingerprint, original_path, found_path)
+            .and_then(|found| {
+                self.texts
+                    .claim(budget, path_fingerprint, original_path, found)
+            }) {
+            Ok(original_path) => original_path,
+            Err(error) => {
+                self.texts.release(name);
+                return Err(error);
+            }
+        };
+        if let Err(error) = self.sources.retain(budget, source) {
+            self.texts.release(original_path);
+            self.texts.release(name);
+            return Err(error);
+        }
+        match self.modules.insert(
+            budget,
+            ModuleRecord {
+                name,
+                original_path,
+                source,
+                is_prelude,
+            },
+        ) {
+            Ok(module) => Ok(module),
+            Err(error) => {
+                self.release_source(source);
+                self.texts.release(original_path);
+                self.texts.release(name);
+                Err(error)
+            }
+        }
+    }
+
+    fn release_module(&mut self, module: ModuleHandle) {
+        if let Some(record) = self.modules.release(module) {
+            self.release_source(record.source);
+            self.texts.release(record.original_path);
+            self.texts.release(record.name);
+        }
+    }
+
+    fn intern_program(
+        &mut self,
+        budget: &dyn Budget,
+        modules: &[ModuleHandle],
+        entry: usize,
+        implicit_prelude: Option<ModuleHandle>,
+    ) -> Result<ProgramHandle, CompilerError> {
+        let fingerprint = self
+            .programs
+            .fingerprint(budget, modules, entry, implicit_prelude)?;
+        if let Some(program) =
+            self.programs
+                .find(budget, fingerprint, modules, entry, implicit_prelude)?
+        {
+            self.programs.arena.retain(budget, program)?;
+            return Ok(program);
+        }
+        let mut owned = Vec::new();
+        let mut owned_capacity = 0;
+        let prepared = (|| {
+            reserve_vec(budget, &mut owned, &mut owned_capacity, modules.len())?;
+            for &module in modules {
+                budget.work(1)?;
+                self.modules.retain(budget, module)?;
+                owned.push(module);
+            }
+            if let Some(prelude) = implicit_prelude {
+                self.modules.retain(budget, prelude)?;
+            }
+            self.programs.reserve(budget, fingerprint)
+        })();
+        match prepared {
+            Ok(prepared) => Ok(self.programs.insert(
+                prepared,
+                ProgramRecord {
+                    modules: owned,
+                    entry,
+                    implicit_prelude,
+                    fingerprint,
+                    position: 0,
+                },
+            )),
+            Err(error) => {
+                for module in owned {
+                    self.release_module(module);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn release_program(&mut self, program: ProgramHandle) {
+        if let Some(record) = self.programs.release(program) {
+            for module in record.modules {
+                self.release_module(module);
+            }
+            if let Some(prelude) = record.implicit_prelude {
+                self.release_module(prelude);
+            }
+        }
+    }
+
+    fn intern_role(
+        &mut self,
+        budget: &dyn Budget,
+        role: &AnalysisRole,
+    ) -> Result<RoleHandle, CompilerError> {
+        let root_fingerprint = self.texts.fingerprint(budget, &role.root)?;
+        let found_root = self.texts.find(budget, root_fingerprint, &role.root)?;
+        let selection = match &role.purpose {
+            AnalysisPurpose::Speculation { selection } => {
+                let fingerprint = self.texts.fingerprint(budget, selection)?;
+                let found = self.texts.find(budget, fingerprint, selection)?;
+                Some((selection, fingerprint, found))
+            }
+            AnalysisPurpose::Check | AnalysisPurpose::ImportDiscovery => None,
+        };
+        budget.work(1)?;
+        let known_purpose = match (&role.purpose, selection) {
+            (AnalysisPurpose::Check, _) => Some(RolePurpose::Check),
+            (AnalysisPurpose::ImportDiscovery, _) => Some(RolePurpose::ImportDiscovery),
+            (AnalysisPurpose::Speculation { .. }, Some((_, _, Some(selection)))) => {
+                Some(RolePurpose::Speculation(selection))
+            }
+            (AnalysisPurpose::Speculation { .. }, _) => None,
+        };
+        if let (Some(root), Some(purpose)) = (found_root, known_purpose)
+            && let Some(handle) = self.roles.find(budget, RoleRecord { root, purpose })?
+        {
+            self.roles.retain(budget, handle)?;
+            return Ok(handle);
+        }
+        let root = self
+            .texts
+            .claim(budget, root_fingerprint, &role.root, found_root)?;
+        let purpose = match selection {
+            None => known_purpose.expect("a role without a selection names its purpose"),
+            Some((selection, fingerprint, found)) => {
+                match self
+                    .refind(budget, fingerprint, selection, found)
+                    .and_then(|found| self.texts.claim(budget, fingerprint, selection, found))
+                {
+                    Ok(selection) => RolePurpose::Speculation(selection),
+                    Err(error) => {
+                        self.texts.release(root);
+                        return Err(error);
+                    }
+                }
+            }
+        };
+        match self.roles.insert(budget, RoleRecord { root, purpose }) {
+            Ok(handle) => Ok(handle),
+            Err(error) => {
+                if let RolePurpose::Speculation(selection) = purpose {
+                    self.texts.release(selection);
+                }
+                self.texts.release(root);
+                Err(error)
+            }
+        }
+    }
+
+    fn release_role(&mut self, role: RoleHandle) {
+        if let Some(record) = self.roles.release(role) {
+            if let RolePurpose::Speculation(selection) = record.purpose {
+                self.texts.release(selection);
+            }
+            self.texts.release(record.root);
+        }
+    }
+
+    /// Hands the caller's reference to the root; a reference the root already
+    /// holds, or a refused adoption, releases it instead.
+    fn adopt(
+        &mut self,
+        budget: &dyn Budget,
+        root: RootHandle,
+        owned: Owned,
+    ) -> Result<(), CompilerError> {
+        match self.roots.adopt(budget, root, owned) {
+            Ok(true) => Ok(()),
+            Ok(false) => {
+                self.release_owned(owned);
+                Ok(())
+            }
+            Err(error) => {
+                self.release_owned(owned);
+                Err(error)
+            }
+        }
+    }
+
+    fn release_owned(&mut self, owned: Owned) {
+        match owned {
+            Owned::Source(source) => self.release_source(source),
+            Owned::Module(module) => self.release_module(module),
+            Owned::Program(program) => self.release_program(program),
+            Owned::Role(role) => self.release_role(role),
+        }
+    }
+
+    fn release_root(&mut self, root: RootHandle) {
+        if let Some(record) = self.roots.release(root) {
+            for owned in record.into_members() {
+                self.release_owned(owned);
+            }
+        }
+    }
+
+    fn retain_phase(&mut self, budget: &dyn Budget, key: PhaseKey) -> Result<(), CompilerError> {
+        match key {
+            PhaseKey::Lex(source) | PhaseKey::Parse(source) | PhaseKey::Lower(source) => {
+                self.sources.retain(budget, source)
+            }
+            PhaseKey::Analyze { module, source } => {
+                self.modules.retain(budget, module)?;
+                if let Err(error) = self.sources.retain(budget, source) {
+                    self.release_module(module);
+                    return Err(error);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn release_phase(&mut self, key: PhaseKey) {
+        match key {
+            PhaseKey::Lex(source) | PhaseKey::Parse(source) | PhaseKey::Lower(source) => {
+                self.release_source(source);
+            }
+            PhaseKey::Analyze { module, source } => {
+                self.release_source(source);
+                self.release_module(module);
+            }
+        }
+    }
+
+    fn resolve_module(
+        &self,
+        budget: &dyn Budget,
+        module: ModuleHandle,
+    ) -> Result<ModuleTexts, CompilerError> {
+        let record = *self.modules.resolve(budget, module)?;
+        let name = Arc::clone(self.texts.resolve(budget, record.name)?);
+        let path = Arc::clone(self.texts.resolve(budget, record.original_path)?);
+        let source = *self.sources.resolve(budget, record.source)?;
+        let text = Arc::clone(self.texts.resolve(budget, source.text)?);
+        Ok(ModuleTexts {
+            name,
+            path,
+            text,
+            is_prelude: record.is_prelude,
+        })
+    }
+
+    fn counts(&self) -> ArenaCounts {
+        ArenaCounts {
+            texts: self.texts.live(),
+            sources: self.sources.arena.live(),
+            modules: self.modules.arena.live(),
+            programs: self.programs.arena.live(),
+            roles: self.roles.arena.live(),
+            roots: self.roots.live(),
+            free_slots: self.texts.free_slots()
+                + self.sources.arena.free_slots()
+                + self.modules.arena.free_slots()
+                + self.programs.arena.free_slots()
+                + self.roles.arena.free_slots()
+                + self.roots.free_slots(),
+            logical_capacity: self.texts.logical_capacity()
+                + self.sources.arena.logical_capacity()
+                + self.modules.arena.logical_capacity()
+                + self.programs.arena.logical_capacity()
+                + self.roles.arena.logical_capacity()
+                + self.roots.logical_capacity(),
+        }
+    }
+}
+
+enum StoreArenas {
+    Ready(Box<Arenas>),
+    Leased,
+    Poisoned,
+}
+
+struct StoreState {
+    arenas: StoreArenas,
+    counts: ArenaCounts,
+}
+
+/// One database's arenas. Metered work runs on a lease with the mutex
+/// released; releases wait for the lease, and they charge nothing.
+pub(crate) struct ArenaStore {
+    state: Mutex<StoreState>,
+    returned: Condvar,
+}
+
+struct StoreLease<'a> {
+    store: &'a ArenaStore,
+    arenas: Option<Box<Arenas>>,
+    unwinding_at_start: bool,
+}
+
+impl Deref for StoreLease<'_> {
+    type Target = Arenas;
+
+    fn deref(&self) -> &Arenas {
+        self.arenas.as_ref().expect("store lease owns its arenas")
+    }
+}
+
+impl DerefMut for StoreLease<'_> {
+    fn deref_mut(&mut self) -> &mut Arenas {
+        self.arenas.as_mut().expect("store lease owns its arenas")
+    }
+}
+
+impl Drop for StoreLease<'_> {
+    fn drop(&mut self) {
+        let arenas = self.arenas.take();
+        let mut state = self
+            .store
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let panicked_inside = std::thread::panicking() && !self.unwinding_at_start;
+        state.arenas = match arenas {
+            Some(arenas) if !panicked_inside => {
+                state.counts = arenas.counts();
+                StoreArenas::Ready(arenas)
+            }
+            _ => StoreArenas::Poisoned,
+        };
+        drop(state);
+        self.store.returned.notify_all();
+    }
+}
+
+impl Default for ArenaStore {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(StoreState {
+                arenas: StoreArenas::Ready(Box::default()),
+                counts: ArenaCounts::default(),
+            }),
+            returned: Condvar::new(),
+        }
+    }
+}
+
+impl ArenaStore {
+    pub(crate) fn counts(&self) -> ArenaCounts {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .counts
+    }
+
+    fn lease(&self, budget: &dyn Budget) -> Result<StoreLease<'_>, CompilerError> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        match std::mem::replace(&mut state.arenas, StoreArenas::Leased) {
+            StoreArenas::Ready(arenas) => Ok(StoreLease {
+                store: self,
+                arenas: Some(arenas),
+                unwinding_at_start: std::thread::panicking(),
+            }),
+            StoreArenas::Leased => Err(budget.stop_error(CompilerError::Invalidated)),
+            StoreArenas::Poisoned => {
+                state.arenas = StoreArenas::Poisoned;
+                Err(budget.stop_error(CompilerError::Invalidated))
+            }
+        }
+    }
+
+    fn lease_for_release(&self) -> Option<StoreLease<'_>> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            match std::mem::replace(&mut state.arenas, StoreArenas::Leased) {
+                StoreArenas::Ready(arenas) => {
+                    return Some(StoreLease {
+                        store: self,
+                        arenas: Some(arenas),
+                        unwinding_at_start: std::thread::panicking(),
+                    });
+                }
+                StoreArenas::Leased => {
+                    state = self
+                        .returned
+                        .wait(state)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+                StoreArenas::Poisoned => {
+                    state.arenas = StoreArenas::Poisoned;
+                    return None;
+                }
+            }
+        }
+    }
+
+    pub(super) fn create_root(&self, budget: &dyn Budget) -> Result<RootHandle, CompilerError> {
+        self.lease(budget)?.roots.create(budget)
+    }
+
+    pub(super) fn release_root(&self, root: RootHandle) {
+        if let Some(mut arenas) = self.lease_for_release() {
+            arenas.release_root(root);
+        }
+    }
+
+    pub(super) fn retain_source(
+        &self,
+        budget: &dyn Budget,
+        root: RootHandle,
+        file: &Arc<str>,
+        text: &Arc<str>,
+    ) -> Result<SourceHandle, CompilerError> {
+        let mut arenas = self.lease(budget)?;
+        let source = arenas.intern_source(budget, file, text)?;
+        arenas.adopt(budget, root, Owned::Source(source))?;
+        Ok(source)
+    }
+
+    pub(super) fn retain_module(
+        &self,
+        budget: &dyn Budget,
+        root: RootHandle,
+        name: &Arc<str>,
+        original_path: &Arc<str>,
+        source: SourceHandle,
+        is_prelude: bool,
+    ) -> Result<ModuleHandle, CompilerError> {
+        let mut arenas = self.lease(budget)?;
+        let module = arenas.intern_module(budget, name, original_path, source, is_prelude)?;
+        arenas.adopt(budget, root, Owned::Module(module))?;
+        Ok(module)
+    }
+
+    pub(super) fn retain_program(
+        &self,
+        budget: &dyn Budget,
+        root: RootHandle,
+        modules: &[ModuleHandle],
+        entry: usize,
+        implicit_prelude: Option<ModuleHandle>,
+    ) -> Result<ProgramHandle, CompilerError> {
+        let mut arenas = self.lease(budget)?;
+        let program = arenas.intern_program(budget, modules, entry, implicit_prelude)?;
+        arenas.adopt(budget, root, Owned::Program(program))?;
+        Ok(program)
+    }
+
+    pub(super) fn retain_role(
+        &self,
+        budget: &dyn Budget,
+        root: RootHandle,
+        role: &AnalysisRole,
+    ) -> Result<RoleHandle, CompilerError> {
+        let mut arenas = self.lease(budget)?;
+        let handle = arenas.intern_role(budget, role)?;
+        arenas.adopt(budget, root, Owned::Role(handle))?;
+        Ok(handle)
+    }
+
+    pub(super) fn resolve_module(
+        &self,
+        budget: &dyn Budget,
+        module: ModuleHandle,
+    ) -> Result<ModuleTexts, CompilerError> {
+        self.lease(budget)?.resolve_module(budget, module)
+    }
+
+    /// Retains the records a phase key names for the phase about to be published.
+    pub(super) fn retain_phase(
+        self: &Arc<Self>,
+        budget: &dyn Budget,
+        key: PhaseKey,
+    ) -> Result<PhaseOwner, CompilerError> {
+        self.lease(budget)?.retain_phase(budget, key)?;
+        Ok(PhaseOwner {
+            store: Arc::clone(self),
+            key,
+        })
+    }
+
+    fn release_phase(&self, key: PhaseKey) {
+        if let Some(mut arenas) = self.lease_for_release() {
+            arenas.release_phase(key);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn mutex_is_available(&self) -> bool {
+        self.state.try_lock().is_ok()
+    }
 }
 
 #[derive(Clone)]
@@ -89,16 +904,49 @@ impl PhaseKey {
             Self::Lex(_) => PhaseKind::Lex,
             Self::Parse(_) => PhaseKind::Parse,
             Self::Lower(_) => PhaseKind::Lower,
-            Self::Analyze(_) => PhaseKind::Analyze,
+            Self::Analyze { .. } => PhaseKind::Analyze,
         }
     }
 }
 
+/// One reference to the records a phase key names, released when dropped.
+pub(super) struct PhaseOwner {
+    store: Arc<ArenaStore>,
+    key: PhaseKey,
+}
+
+impl Drop for PhaseOwner {
+    fn drop(&mut self) {
+        self.store.release_phase(self.key);
+    }
+}
+
+/// A phase result that owns the records its key names for as long as it lives.
 pub(super) struct CompletedPhase {
-    pub(super) key: PhaseKey,
     pub(super) value: PhaseValue,
     pub(super) exclusive: CompilerUsage,
     pub(super) dependencies: PhaseDependencies,
+    owner: PhaseOwner,
+}
+
+impl CompletedPhase {
+    pub(super) fn new(
+        owner: PhaseOwner,
+        value: PhaseValue,
+        exclusive: CompilerUsage,
+        dependencies: PhaseDependencies,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            value,
+            exclusive,
+            dependencies,
+            owner,
+        })
+    }
+
+    pub(super) fn key(&self) -> PhaseKey {
+        self.owner.key
+    }
 }
 
 pub(super) enum PhaseDependencies {
@@ -128,7 +976,8 @@ impl PhaseDependencies {
 
 pub(super) struct Ledger {
     control: CompilerControl,
-    indexes: RoleIndexes,
+    roles: HashMap<RoleHandle, RoleEntry>,
+    roles_capacity: u64,
     entries: Vec<Entry>,
     entries_capacity: u64,
     brand: Arc<()>,
@@ -139,38 +988,9 @@ pub(super) struct PhaseAccount {
     index: usize,
 }
 
-#[derive(Default)]
-struct RoleIndexes {
-    buckets: HashMap<u64, RoleBucket>,
-    capacity: u64,
-}
-
-#[derive(Default)]
-struct RoleBucket {
-    values: Vec<RoleEntry>,
-    capacity: u64,
-}
-
 struct RoleEntry {
-    role: AnalysisRole,
-    phases: PhaseIndexes,
-}
-
-#[derive(Default)]
-struct PhaseIndexes {
-    buckets: HashMap<u64, PhaseBucket>,
+    phases: HashMap<PhaseKey, usize>,
     capacity: u64,
-}
-
-#[derive(Default)]
-struct PhaseBucket {
-    values: Vec<PhaseIndex>,
-    capacity: u64,
-}
-
-struct PhaseIndex {
-    key: PhaseKey,
-    index: usize,
 }
 
 #[derive(Default)]
@@ -180,163 +1000,9 @@ struct Entry {
     begun: bool,
 }
 
-#[derive(Clone, Copy)]
-struct RoleSearch {
-    hash: u64,
-    bucket_exists: bool,
-    position: Option<usize>,
-}
-
-#[derive(Clone, Copy)]
-struct PhaseSearch {
-    hash: u64,
-    bucket_exists: bool,
-    index: Option<usize>,
-}
-
-struct Fingerprint<'a> {
-    budget: &'a dyn Budget,
-    state: DefaultHasher,
-}
-
-impl Fingerprint<'_> {
-    fn number(&mut self, value: u64) -> Result<(), CompilerError> {
-        self.budget.work(1)?;
-        self.state.write_u64(value);
-        Ok(())
-    }
-
-    fn text(&mut self, value: &str) -> Result<(), CompilerError> {
-        self.number(u64::try_from(value.len()).map_err(|_| self.budget.overflow_error())?)?;
-        for bytes in value.as_bytes().chunks(64) {
-            self.budget.work(bytes.len() as u64)?;
-            self.state.write(bytes);
-        }
-        Ok(())
-    }
-
-    fn source(&mut self, source: &SourceKey) -> Result<(), CompilerError> {
-        self.text(&source.file)?;
-        self.text(&source.text)
-    }
-
-    fn module(&mut self, module: &ModuleKey) -> Result<(), CompilerError> {
-        self.text(&module.name)?;
-        self.text(&module.original_path)?;
-        self.source(&module.source)?;
-        self.number(u64::from(u8::from(module.is_prelude)))
-    }
-
-    fn finish(self) -> Result<u64, CompilerError> {
-        self.budget.work(1)?;
-        let value = self.state.finish();
-        self.budget.poll()?;
-        Ok(value)
-    }
-}
-
-fn fingerprint_role(budget: &dyn Budget, role: &AnalysisRole) -> Result<u64, CompilerError> {
-    budget.work(1)?;
-    let mut hash = Fingerprint {
-        budget,
-        state: DefaultHasher::new(),
-    };
-    hash.text(&role.root)?;
-    match &role.purpose {
-        AnalysisPurpose::Check => hash.number(0)?,
-        AnalysisPurpose::ImportDiscovery => hash.number(1)?,
-        AnalysisPurpose::Speculation { selection } => {
-            hash.number(2)?;
-            hash.text(selection)?;
-        }
-    }
-    hash.finish()
-}
-
-fn fingerprint_phase(budget: &dyn Budget, key: &PhaseKey) -> Result<u64, CompilerError> {
-    budget.work(1)?;
-    let mut hash = Fingerprint {
-        budget,
-        state: DefaultHasher::new(),
-    };
-    match key {
-        PhaseKey::Lex(source) => {
-            hash.number(0)?;
-            hash.source(source)?;
-        }
-        PhaseKey::Parse(source) => {
-            hash.number(1)?;
-            hash.source(source)?;
-        }
-        PhaseKey::Lower(source) => {
-            hash.number(2)?;
-            hash.source(source)?;
-        }
-        PhaseKey::Analyze(module) => {
-            hash.number(3)?;
-            hash.module(module)?;
-        }
-    }
-    hash.finish()
-}
-
 fn same_scalar<T: Eq>(budget: &dyn Budget, left: T, right: T) -> Result<bool, CompilerError> {
     budget.work(1)?;
     Ok(left == right)
-}
-
-fn same_source(
-    budget: &dyn Budget,
-    left: &SourceKey,
-    right: &SourceKey,
-) -> Result<bool, CompilerError> {
-    Ok(text_eq(budget, &left.file, &right.file)? && text_eq(budget, &left.text, &right.text)?)
-}
-
-fn same_module(
-    budget: &dyn Budget,
-    left: &ModuleKey,
-    right: &ModuleKey,
-) -> Result<bool, CompilerError> {
-    Ok(text_eq(budget, &left.name, &right.name)?
-        && text_eq(budget, &left.original_path, &right.original_path)?
-        && same_source(budget, &left.source, &right.source)?
-        && same_scalar(budget, left.is_prelude, right.is_prelude)?)
-}
-
-fn same_phase_key(
-    budget: &dyn Budget,
-    left: &PhaseKey,
-    right: &PhaseKey,
-) -> Result<bool, CompilerError> {
-    budget.work(1)?;
-    match (left, right) {
-        (PhaseKey::Lex(left), PhaseKey::Lex(right))
-        | (PhaseKey::Parse(left), PhaseKey::Parse(right))
-        | (PhaseKey::Lower(left), PhaseKey::Lower(right)) => same_source(budget, left, right),
-        (PhaseKey::Analyze(left), PhaseKey::Analyze(right)) => same_module(budget, left, right),
-        _ => Ok(false),
-    }
-}
-
-fn same_role(
-    budget: &dyn Budget,
-    left: &AnalysisRole,
-    right: &AnalysisRole,
-) -> Result<bool, CompilerError> {
-    if !text_eq(budget, &left.root, &right.root)? {
-        return Ok(false);
-    }
-    budget.work(1)?;
-    match (&left.purpose, &right.purpose) {
-        (AnalysisPurpose::Check, AnalysisPurpose::Check)
-        | (AnalysisPurpose::ImportDiscovery, AnalysisPurpose::ImportDiscovery) => Ok(true),
-        (
-            AnalysisPurpose::Speculation { selection: left },
-            AnalysisPurpose::Speculation { selection: right },
-        ) => text_eq(budget, left, right),
-        _ => Ok(false),
-    }
 }
 
 fn same_usage(
@@ -353,25 +1019,19 @@ fn invalid<T>(budget: &dyn Budget) -> Result<T, CompilerError> {
 }
 
 fn validate_node(budget: &dyn Budget, node: &CompletedPhase) -> Result<(), CompilerError> {
-    if !same_scalar(budget, node.key.kind(), node.value.kind())? {
+    if !same_scalar(budget, node.key().kind(), node.value.kind())? {
         return invalid(budget);
     }
-    if !same_scalar(budget, node.key.kind(), node.dependencies.kind())? {
+    if !same_scalar(budget, node.key().kind(), node.dependencies.kind())? {
         return invalid(budget);
     }
-    match &node.key {
+    match node.key() {
         PhaseKey::Lex(_) => {}
         PhaseKey::Parse(source) => {
             let PhaseDependencies::Parse { lex } = &node.dependencies else {
                 unreachable!("validated parser dependency topology")
             };
-            if !same_scalar(budget, lex.key.kind(), PhaseKind::Lex)? {
-                return invalid(budget);
-            }
-            let PhaseKey::Lex(dependency) = &lex.key else {
-                unreachable!("validated lexical dependency kind")
-            };
-            if !same_source(budget, source, dependency)? {
+            if !same_scalar(budget, lex.key(), PhaseKey::Lex(source))? {
                 return invalid(budget);
             }
         }
@@ -379,29 +1039,17 @@ fn validate_node(budget: &dyn Budget, node: &CompletedPhase) -> Result<(), Compi
             let PhaseDependencies::Lower { lex, parse } = &node.dependencies else {
                 unreachable!("validated lowering dependency topology")
             };
-            if !same_scalar(budget, lex.key.kind(), PhaseKind::Lex)?
-                || !same_scalar(budget, parse.key.kind(), PhaseKind::Parse)?
+            if !same_scalar(budget, lex.key(), PhaseKey::Lex(source))?
+                || !same_scalar(budget, parse.key(), PhaseKey::Parse(source))?
             {
                 return invalid(budget);
             }
-            let (PhaseKey::Lex(lex), PhaseKey::Parse(parse)) = (&lex.key, &parse.key) else {
-                unreachable!("validated lowering dependency kinds")
-            };
-            if !same_source(budget, source, lex)? || !same_source(budget, source, parse)? {
-                return invalid(budget);
-            }
         }
-        PhaseKey::Analyze(module) => {
+        PhaseKey::Analyze { source, .. } => {
             let PhaseDependencies::Analyze { lower } = &node.dependencies else {
                 unreachable!("validated analysis dependency topology")
             };
-            if !same_scalar(budget, lower.key.kind(), PhaseKind::Lower)? {
-                return invalid(budget);
-            }
-            let PhaseKey::Lower(source) = &lower.key else {
-                unreachable!("validated lowering dependency kind")
-            };
-            if !same_source(budget, &module.source, source)? {
+            if !same_scalar(budget, lower.key(), PhaseKey::Lower(source))? {
                 return invalid(budget);
             }
         }
@@ -415,7 +1063,7 @@ fn same_dependency(
     right: &CompletedPhase,
 ) -> Result<bool, CompilerError> {
     budget.work(1)?;
-    same_phase_key(budget, &left.key, &right.key)
+    same_scalar(budget, left.key(), right.key())
 }
 
 fn same_dependencies(
@@ -457,90 +1105,13 @@ fn same_summary(
     left: &CompletedPhase,
     right: &CompletedPhase,
 ) -> Result<bool, CompilerError> {
-    if !same_phase_key(budget, &left.key, &right.key)?
+    if !same_scalar(budget, left.key(), right.key())?
         || !same_scalar(budget, left.value.kind(), right.value.kind())?
         || !same_usage(budget, left.exclusive, right.exclusive)?
     {
         return Ok(false);
     }
     same_dependencies(budget, &left.dependencies, &right.dependencies)
-}
-
-impl RoleIndexes {
-    fn search(
-        &self,
-        budget: &dyn Budget,
-        role: &AnalysisRole,
-    ) -> Result<RoleSearch, CompilerError> {
-        let hash = fingerprint_role(budget, role)?;
-        budget.lookup(MAP_KEY_BYTES)?;
-        let Some(bucket) = self.buckets.get(&hash) else {
-            budget.poll()?;
-            return Ok(RoleSearch {
-                hash,
-                bucket_exists: false,
-                position: None,
-            });
-        };
-        for (position, entry) in bucket.values.iter().enumerate() {
-            budget.work(1)?;
-            if same_role(budget, &entry.role, role)? {
-                budget.poll()?;
-                return Ok(RoleSearch {
-                    hash,
-                    bucket_exists: true,
-                    position: Some(position),
-                });
-            }
-        }
-        budget.poll()?;
-        Ok(RoleSearch {
-            hash,
-            bucket_exists: true,
-            position: None,
-        })
-    }
-}
-
-impl PhaseIndexes {
-    fn search(&self, budget: &dyn Budget, key: &PhaseKey) -> Result<PhaseSearch, CompilerError> {
-        let hash = fingerprint_phase(budget, key)?;
-        self.search_hash(budget, key, hash)
-    }
-
-    fn search_hash(
-        &self,
-        budget: &dyn Budget,
-        key: &PhaseKey,
-        hash: u64,
-    ) -> Result<PhaseSearch, CompilerError> {
-        budget.lookup(MAP_KEY_BYTES)?;
-        let Some(bucket) = self.buckets.get(&hash) else {
-            budget.poll()?;
-            return Ok(PhaseSearch {
-                hash,
-                bucket_exists: false,
-                index: None,
-            });
-        };
-        for entry in &bucket.values {
-            budget.work(1)?;
-            if same_phase_key(budget, &entry.key, key)? {
-                budget.poll()?;
-                return Ok(PhaseSearch {
-                    hash,
-                    bucket_exists: true,
-                    index: Some(entry.index),
-                });
-            }
-        }
-        budget.poll()?;
-        Ok(PhaseSearch {
-            hash,
-            bucket_exists: true,
-            index: None,
-        })
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -551,14 +1122,13 @@ enum PlanState {
 
 #[derive(Clone, Copy)]
 enum PlanTarget {
-    New { bucket_exists: bool },
+    New,
     Incomplete { index: usize },
     Complete { index: usize },
 }
 
 struct PlanNode<'a> {
     node: &'a Arc<CompletedPhase>,
-    hash: u64,
     state: PlanState,
     target: PlanTarget,
     remaining: CompilerUsage,
@@ -638,82 +1208,31 @@ impl<'a> GraphPlan<'a> {
     }
 }
 
-struct NewRecord<'a> {
-    key: &'a PhaseKey,
-    hash: u64,
+#[derive(Clone, Copy)]
+struct NewRecord {
+    key: PhaseKey,
     index: usize,
-    bucket_exists: bool,
 }
 
-struct PendingGroup {
-    hash: u64,
-    bucket_exists: bool,
-    records: [Option<Prepaid<PhaseIndex>>; MAX_PHASE_NODES],
-    len: usize,
-}
-
-impl PendingGroup {
-    fn new(hash: u64, bucket_exists: bool) -> Self {
-        Self {
-            hash,
-            bucket_exists,
-            records: std::array::from_fn(|_| None),
-            len: 0,
-        }
-    }
-
-    fn push(&mut self, record: Prepaid<PhaseIndex>) {
-        self.records[self.len] = Some(record);
-        self.len += 1;
-    }
-}
-
-#[allow(
-    clippy::large_enum_variant,
-    reason = "variants retain one bounded, precharged publication plan"
-)]
-enum PreparedPhaseGroup {
-    Existing {
-        hash: u64,
-        capacity: u64,
-        records: [Option<Prepaid<PhaseIndex>>; MAX_PHASE_NODES],
-        len: usize,
-    },
-    New {
-        hash: u64,
-        bucket: Prepaid<PhaseBucket>,
-    },
-}
-
-#[allow(
-    clippy::large_enum_variant,
-    reason = "variants retain one bounded, precharged publication plan"
-)]
 enum PreparedIndexes {
     ExistingRole {
-        role_hash: u64,
-        role_position: usize,
-        phase_capacity: u64,
-        groups: [Option<PreparedPhaseGroup>; MAX_PHASE_NODES],
-        group_len: usize,
-    },
-    ExistingRoleBucket {
-        role_hash: u64,
+        role: RoleHandle,
         capacity: u64,
-        entry: Prepaid<RoleEntry>,
+        records: [Option<Prepaid<NewRecord>>; MAX_PHASE_NODES],
+        len: usize,
     },
-    NewRoleBucket {
-        role_hash: u64,
-        role_capacity: u64,
-        bucket: Prepaid<RoleBucket>,
+    NewRole {
+        role: RoleHandle,
+        roles_capacity: u64,
+        entry: Prepaid<RoleEntry>,
     },
 }
 
 impl PreparedIndexes {
     fn commit_map_operations(&self) -> usize {
         match self {
-            Self::ExistingRole { group_len, .. } => 1 + group_len,
-            Self::ExistingRoleBucket { .. } | Self::NewRoleBucket { .. } => 1,
+            Self::ExistingRole { len, .. } => 1 + len,
+            Self::NewRole { .. } => 1,
         }
     }
 }
@@ -757,25 +1276,12 @@ enum PreparedBegin {
     },
 }
 
-fn phase_index_retirement_work(key: &PhaseKey) -> u64 {
-    match key {
-        PhaseKey::Lex(_) | PhaseKey::Parse(_) | PhaseKey::Lower(_) => 3,
-        PhaseKey::Analyze(_) => 5,
-    }
-}
-
-fn role_entry_retirement_work(role: &AnalysisRole) -> u64 {
-    match &role.purpose {
-        AnalysisPurpose::Check | AnalysisPurpose::ImportDiscovery => 2,
-        AnalysisPurpose::Speculation { .. } => 3,
-    }
-}
-
 impl Ledger {
     pub(super) fn new(control: CompilerControl) -> Self {
         Self {
             control,
-            indexes: RoleIndexes::default(),
+            roles: HashMap::new(),
+            roles_capacity: 0,
             entries: Vec::new(),
             entries_capacity: 0,
             brand: Arc::new(()),
@@ -784,8 +1290,8 @@ impl Ledger {
 
     pub(super) fn lookup(
         &self,
-        role: &AnalysisRole,
-        key: &PhaseKey,
+        role: RoleHandle,
+        key: PhaseKey,
     ) -> Result<Option<Arc<CompletedPhase>>, CompilerError> {
         let control = self.control.clone();
         self.lookup_with(&control, role, key)
@@ -794,24 +1300,15 @@ impl Ledger {
     fn lookup_with(
         &self,
         budget: &dyn Budget,
-        role: &AnalysisRole,
-        key: &PhaseKey,
+        role: RoleHandle,
+        key: PhaseKey,
     ) -> Result<Option<Arc<CompletedPhase>>, CompilerError> {
         budget.poll()?;
-        let role = self.indexes.search(budget, role)?;
-        let Some(position) = role.position else {
+        let Some(entry) = self.role_entry(budget, role)? else {
             budget.poll()?;
             return Ok(None);
         };
-        budget.lookup(MAP_KEY_BYTES)?;
-        let role = &self
-            .indexes
-            .buckets
-            .get(&role.hash)
-            .expect("prepared role bucket exists")
-            .values[position];
-        let phase = role.phases.search(budget, key)?;
-        let Some(index) = phase.index else {
+        let Some(index) = Self::phase_index(budget, entry, key)? else {
             budget.poll()?;
             return Ok(None);
         };
@@ -825,46 +1322,40 @@ impl Ledger {
         Ok(Some(retained.into_inner()))
     }
 
-    fn existing_role<'a>(
-        &'a self,
+    fn role_entry(
+        &self,
         budget: &dyn Budget,
-        search: RoleSearch,
-    ) -> Result<Option<&'a RoleEntry>, CompilerError> {
-        let Some(position) = search.position else {
-            return Ok(None);
-        };
+        role: RoleHandle,
+    ) -> Result<Option<&RoleEntry>, CompilerError> {
         budget.lookup(MAP_KEY_BYTES)?;
-        Ok(Some(
-            &self
-                .indexes
-                .buckets
-                .get(&search.hash)
-                .expect("searched role bucket exists")
-                .values[position],
-        ))
+        Ok(self.roles.get(&role))
+    }
+
+    fn phase_index(
+        budget: &dyn Budget,
+        entry: &RoleEntry,
+        key: PhaseKey,
+    ) -> Result<Option<usize>, CompilerError> {
+        budget.lookup(MAP_KEY_BYTES)?;
+        Ok(entry.phases.get(&key).copied())
     }
 
     fn prepare_graph<'a>(
         &self,
         budget: &dyn Budget,
-        role: RoleSearch,
+        role: Option<&RoleEntry>,
         root: &'a Arc<CompletedPhase>,
     ) -> Result<GraphPlan<'a>, CompilerError> {
-        let role_entry = self.existing_role(budget, role)?;
         let mut plan = GraphPlan::new(root);
         while let Some(visit) = plan.pop() {
             budget.poll()?;
             match visit {
                 Visit::Enter(node) => {
                     validate_node(budget, node)?;
-                    let hash = fingerprint_phase(budget, &node.key)?;
                     let mut repeated = None;
                     for (index, previous) in plan.nodes.iter().take(plan.node_len).enumerate() {
                         let previous = previous.as_ref().unwrap();
-                        budget.work(1)?;
-                        if previous.hash == hash
-                            && same_phase_key(budget, &previous.node.key, &node.key)?
-                        {
+                        if same_scalar(budget, previous.node.key(), node.key())? {
                             repeated = Some(index);
                             break;
                         }
@@ -882,15 +1373,11 @@ impl Ledger {
                         continue;
                     }
 
-                    let search = match role_entry {
-                        Some(role) => role.phases.search_hash(budget, &node.key, hash)?,
-                        None => PhaseSearch {
-                            hash,
-                            bucket_exists: false,
-                            index: None,
-                        },
+                    let existing = match role {
+                        Some(role) => Self::phase_index(budget, role, node.key())?,
+                        None => None,
                     };
-                    let (target, remaining, recurse) = if let Some(index) = search.index {
+                    let (target, remaining, recurse) = if let Some(index) = existing {
                         budget.work(1)?;
                         let entry = self
                             .entries
@@ -919,19 +1406,12 @@ impl Ledger {
                             (PlanTarget::Incomplete { index }, remaining, true)
                         }
                     } else {
-                        (
-                            PlanTarget::New {
-                                bucket_exists: search.bucket_exists,
-                            },
-                            node.exclusive,
-                            true,
-                        )
+                        (PlanTarget::New, node.exclusive, true)
                     };
                     let index = plan.append_node(
                         budget,
                         PlanNode {
                             node,
-                            hash,
                             state: if recurse {
                                 PlanState::Visiting
                             } else {
@@ -962,10 +1442,7 @@ impl Ledger {
                 Visit::Finish(index) => {
                     let target = plan.nodes[index].as_ref().unwrap().target;
                     plan.nodes[index].as_mut().unwrap().state = PlanState::Finished;
-                    if matches!(
-                        target,
-                        PlanTarget::New { .. } | PlanTarget::Incomplete { .. }
-                    ) {
+                    if matches!(target, PlanTarget::New | PlanTarget::Incomplete { .. }) {
                         plan.append_commit(budget, index)?;
                     }
                 }
@@ -978,194 +1455,60 @@ impl Ledger {
     fn prepare_indexes(
         &mut self,
         budget: &dyn Budget,
-        role: &AnalysisRole,
-        role_search: RoleSearch,
-        records: &[Option<NewRecord<'_>>; MAX_PHASE_NODES],
+        role: RoleHandle,
+        records: &[Option<NewRecord>; MAX_PHASE_NODES],
         record_len: usize,
     ) -> Result<Option<PreparedIndexes>, CompilerError> {
         if record_len == 0 {
             return Ok(None);
         }
-        let mut groups: [Option<PendingGroup>; MAX_PHASE_NODES] = std::array::from_fn(|_| None);
-        let mut group_len = 0;
-        for record in records.iter().take(record_len) {
-            let record = record.as_ref().unwrap();
-            let owner = RetirementPermit::new(budget, phase_index_retirement_work(record.key))?
-                .create(|| PhaseIndex {
-                    key: record.key.clone(),
-                    index: record.index,
-                });
-            let mut group = None;
-            for (index, candidate) in groups.iter().take(group_len).enumerate() {
-                budget.work(1)?;
-                if candidate.as_ref().unwrap().hash == record.hash {
-                    group = Some(index);
-                    break;
-                }
-            }
-            let group = group.unwrap_or_else(|| {
-                let index = group_len;
-                groups[index] = Some(PendingGroup::new(record.hash, record.bucket_exists));
-                group_len += 1;
-                index
-            });
-            groups[group].as_mut().unwrap().push(owner);
+        let mut prepaid: [Option<Prepaid<NewRecord>>; MAX_PHASE_NODES] =
+            std::array::from_fn(|_| None);
+        for (prepaid, record) in prepaid.iter_mut().zip(records).take(record_len) {
+            let record = record.unwrap();
+            *prepaid = Some(RetirementPermit::new(budget, 1)?.create(|| record));
         }
-
-        if let Some(role_position) = role_search.position {
-            budget.lookup(MAP_KEY_BYTES)?;
-            let role_entry = &mut self
-                .indexes
-                .buckets
-                .get_mut(&role_search.hash)
-                .expect("searched role bucket exists")
-                .values[role_position];
-            let missing = groups
-                .iter()
-                .take(group_len)
-                .filter(|group| !group.as_ref().unwrap().bucket_exists)
-                .count();
-            let required = role_entry
+        budget.lookup(MAP_KEY_BYTES)?;
+        if let Some(entry) = self.roles.get_mut(&role) {
+            let required = entry
                 .phases
-                .buckets
                 .len()
-                .checked_add(missing)
+                .checked_add(record_len)
                 .ok_or_else(|| budget.overflow_error())?;
-            let mut phase_capacity = role_entry.phases.capacity;
-            reserve_map(
-                budget,
-                &mut role_entry.phases.buckets,
-                &mut phase_capacity,
-                required,
-            )?;
-            let mut prepared: [Option<PreparedPhaseGroup>; MAX_PHASE_NODES] =
-                std::array::from_fn(|_| None);
-            for (prepared, group) in prepared.iter_mut().zip(groups.iter_mut()).take(group_len) {
-                let mut group = group.take().unwrap();
-                *prepared = Some(if group.bucket_exists {
-                    budget.lookup(MAP_KEY_BYTES)?;
-                    let bucket = role_entry
-                        .phases
-                        .buckets
-                        .get_mut(&group.hash)
-                        .expect("searched phase bucket exists");
-                    let required = bucket
-                        .values
-                        .len()
-                        .checked_add(group.len)
-                        .ok_or_else(|| budget.overflow_error())?;
-                    let mut capacity = bucket.capacity;
-                    reserve_vec(budget, &mut bucket.values, &mut capacity, required)?;
-                    PreparedPhaseGroup::Existing {
-                        hash: group.hash,
-                        capacity,
-                        records: group.records,
-                        len: group.len,
-                    }
-                } else {
-                    let mut bucket = RetirementPermit::new(budget, 1)?.create(PhaseBucket::default);
-                    let mut capacity = bucket.as_mut().capacity;
-                    reserve_vec(
-                        budget,
-                        &mut bucket.as_mut().values,
-                        &mut capacity,
-                        group.len,
-                    )?;
-                    bucket.as_mut().capacity = capacity;
-                    for record in group.records.iter_mut().take(group.len) {
-                        bucket
-                            .as_mut()
-                            .values
-                            .push(record.take().unwrap().into_inner());
-                    }
-                    PreparedPhaseGroup::New {
-                        hash: group.hash,
-                        bucket,
-                    }
-                });
-            }
+            let mut capacity = entry.capacity;
+            reserve_map(budget, &mut entry.phases, &mut capacity, required)?;
             return Ok(Some(PreparedIndexes::ExistingRole {
-                role_hash: role_search.hash,
-                role_position,
-                phase_capacity,
-                groups: prepared,
-                group_len,
+                role,
+                capacity,
+                records: prepaid,
+                len: record_len,
             }));
         }
-
-        let mut phases = PhaseIndexes::default();
-        let mut phase_capacity = phases.capacity;
-        reserve_map(budget, &mut phases.buckets, &mut phase_capacity, group_len)?;
-        phases.capacity = phase_capacity;
-        for group in groups.iter_mut().take(group_len) {
-            let mut group = group.take().unwrap();
-            let mut bucket = RetirementPermit::new(budget, 1)?.create(PhaseBucket::default);
-            let mut capacity = bucket.as_mut().capacity;
-            reserve_vec(
-                budget,
-                &mut bucket.as_mut().values,
-                &mut capacity,
-                group.len,
-            )?;
-            bucket.as_mut().capacity = capacity;
-            for record in group.records.iter_mut().take(group.len) {
-                bucket
-                    .as_mut()
-                    .values
-                    .push(record.take().unwrap().into_inner());
-            }
+        let mut entry = RetirementPermit::new(budget, 1)?.create(|| RoleEntry {
+            phases: HashMap::new(),
+            capacity: 0,
+        });
+        let mut capacity = 0;
+        reserve_map(
+            budget,
+            &mut entry.as_mut().phases,
+            &mut capacity,
+            record_len,
+        )?;
+        entry.as_mut().capacity = capacity;
+        for record in prepaid.iter_mut().take(record_len) {
             budget.lookup(MAP_KEY_BYTES)?;
-            phases.buckets.insert(group.hash, bucket.into_inner());
+            let record = record.take().unwrap().into_inner();
+            entry.as_mut().phases.insert(record.key, record.index);
         }
-        let entry =
-            RetirementPermit::new(budget, role_entry_retirement_work(role))?.create(|| RoleEntry {
-                role: role.clone(),
-                phases,
-            });
-        if role_search.bucket_exists {
-            budget.lookup(MAP_KEY_BYTES)?;
-            let bucket = self
-                .indexes
-                .buckets
-                .get_mut(&role_search.hash)
-                .expect("searched role bucket exists");
-            let required = bucket
-                .values
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            let mut capacity = bucket.capacity;
-            reserve_vec(budget, &mut bucket.values, &mut capacity, required)?;
-            Ok(Some(PreparedIndexes::ExistingRoleBucket {
-                role_hash: role_search.hash,
-                capacity,
-                entry,
-            }))
-        } else {
-            let required = self
-                .indexes
-                .buckets
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            let mut role_capacity = self.indexes.capacity;
-            reserve_map(
-                budget,
-                &mut self.indexes.buckets,
-                &mut role_capacity,
-                required,
-            )?;
-            let mut bucket = RetirementPermit::new(budget, 1)?.create(RoleBucket::default);
-            let mut capacity = bucket.as_mut().capacity;
-            reserve_vec(budget, &mut bucket.as_mut().values, &mut capacity, 1)?;
-            bucket.as_mut().capacity = capacity;
-            bucket.as_mut().values.push(entry.into_inner());
-            Ok(Some(PreparedIndexes::NewRoleBucket {
-                role_hash: role_search.hash,
-                role_capacity,
-                bucket,
-            }))
-        }
+        let required = next_len(budget, self.roles.len())?;
+        let mut roles_capacity = self.roles_capacity;
+        reserve_map(budget, &mut self.roles, &mut roles_capacity, required)?;
+        Ok(Some(PreparedIndexes::NewRole {
+            role,
+            roles_capacity,
+            entry,
+        }))
     }
 
     fn prepay_commit_maps(
@@ -1183,22 +1526,18 @@ impl Ledger {
     fn prepare_admission(
         &mut self,
         budget: &dyn Budget,
-        role: &AnalysisRole,
+        role: RoleHandle,
         root: &Arc<CompletedPhase>,
     ) -> Result<PreparedAdmission, CompilerError> {
         budget.poll()?;
-        let role_search = self.indexes.search(budget, role)?;
-        let plan = self.prepare_graph(budget, role_search, root)?;
+        let plan = self.prepare_graph(budget, self.role_entry(budget, role)?, root)?;
         let new_count = plan
             .commits
             .iter()
             .take(plan.commit_len)
             .filter(|index| {
                 let index = *index.as_ref().unwrap();
-                matches!(
-                    plan.nodes[index].as_ref().unwrap().target,
-                    PlanTarget::New { .. }
-                )
+                matches!(plan.nodes[index].as_ref().unwrap().target, PlanTarget::New)
             })
             .count();
         let required = self
@@ -1210,7 +1549,7 @@ impl Ledger {
         reserve_vec(budget, &mut self.entries, &mut entries_capacity, required)?;
 
         let mut entries: [Option<PreparedEntry>; MAX_PHASE_NODES] = std::array::from_fn(|_| None);
-        let mut records: [Option<NewRecord<'_>>; MAX_PHASE_NODES] = std::array::from_fn(|_| None);
+        let mut records: [Option<NewRecord>; MAX_PHASE_NODES] = [None; MAX_PHASE_NODES];
         let mut record_len = 0;
         let mut next_index = self.entries.len();
         for (prepared_index, plan_index) in plan.commits.iter().take(plan.commit_len).enumerate() {
@@ -1222,16 +1561,14 @@ impl Ledger {
                     exclusive: node.node.exclusive,
                     completed,
                 },
-                PlanTarget::New { bucket_exists } => {
+                PlanTarget::New => {
                     let index = next_index;
                     next_index = next_index
                         .checked_add(1)
                         .ok_or_else(|| budget.overflow_error())?;
                     records[record_len] = Some(NewRecord {
-                        key: &node.node.key,
-                        hash: node.hash,
+                        key: node.node.key(),
                         index,
-                        bucket_exists,
                     });
                     record_len += 1;
                     PreparedEntry::New(RetirementPermit::new(budget, 1)?.create(|| Entry {
@@ -1243,7 +1580,7 @@ impl Ledger {
                 PlanTarget::Complete { .. } => unreachable!("complete entries do not commit"),
             });
         }
-        let indexes = self.prepare_indexes(budget, role, role_search, &records, record_len)?;
+        let indexes = self.prepare_indexes(budget, role, &records, record_len)?;
         let result = match plan.nodes[0].as_ref().unwrap().target {
             PlanTarget::Complete { index } => {
                 budget.work(1)?;
@@ -1255,7 +1592,7 @@ impl Ledger {
                     RetirementPermit::new(budget, 1)?.create(|| Arc::clone(completed)),
                 )
             }
-            PlanTarget::New { .. } | PlanTarget::Incomplete { .. } => PreparedResult::Incoming,
+            PlanTarget::New | PlanTarget::Incomplete { .. } => PreparedResult::Incoming,
         };
         Self::prepay_commit_maps(budget, indexes.as_ref())?;
         budget.charge(plan.remaining)?;
@@ -1272,63 +1609,28 @@ impl Ledger {
     fn commit_indexes(&mut self, indexes: PreparedIndexes) {
         match indexes {
             PreparedIndexes::ExistingRole {
-                role_hash,
-                role_position,
-                phase_capacity,
-                mut groups,
-                group_len,
+                role,
+                capacity,
+                mut records,
+                len,
             } => {
-                let role = &mut self
-                    .indexes
-                    .buckets
-                    .get_mut(&role_hash)
-                    .expect("prepared role bucket remains present")
-                    .values[role_position];
-                role.phases.capacity = phase_capacity;
-                for group in groups.iter_mut().take(group_len) {
-                    match group.take().unwrap() {
-                        PreparedPhaseGroup::Existing {
-                            hash,
-                            capacity,
-                            mut records,
-                            len,
-                        } => {
-                            let bucket = role
-                                .phases
-                                .buckets
-                                .get_mut(&hash)
-                                .expect("prepared phase bucket remains present");
-                            bucket.capacity = capacity;
-                            for record in records.iter_mut().take(len) {
-                                bucket.values.push(record.take().unwrap().into_inner());
-                            }
-                        }
-                        PreparedPhaseGroup::New { hash, bucket } => {
-                            role.phases.buckets.insert(hash, bucket.into_inner());
-                        }
-                    }
+                let entry = self
+                    .roles
+                    .get_mut(&role)
+                    .expect("prepared role entry remains present");
+                entry.capacity = capacity;
+                for record in records.iter_mut().take(len) {
+                    let record = record.take().unwrap().into_inner();
+                    entry.phases.insert(record.key, record.index);
                 }
             }
-            PreparedIndexes::ExistingRoleBucket {
-                role_hash,
-                capacity,
+            PreparedIndexes::NewRole {
+                role,
+                roles_capacity,
                 entry,
             } => {
-                let bucket = self
-                    .indexes
-                    .buckets
-                    .get_mut(&role_hash)
-                    .expect("prepared role bucket remains present");
-                bucket.capacity = capacity;
-                bucket.values.push(entry.into_inner());
-            }
-            PreparedIndexes::NewRoleBucket {
-                role_hash,
-                role_capacity,
-                bucket,
-            } => {
-                self.indexes.capacity = role_capacity;
-                self.indexes.buckets.insert(role_hash, bucket.into_inner());
+                self.roles_capacity = roles_capacity;
+                self.roles.insert(role, entry.into_inner());
             }
         }
     }
@@ -1361,8 +1663,8 @@ impl Ledger {
 
     pub(super) fn begin(
         &mut self,
-        role: &AnalysisRole,
-        key: &PhaseKey,
+        role: RoleHandle,
+        key: PhaseKey,
     ) -> Result<PhaseAccount, CompilerError> {
         let control = self.control.clone();
         let prepared = self.prepare_begin(&control, role, key)?;
@@ -1372,24 +1674,19 @@ impl Ledger {
     fn prepare_begin(
         &mut self,
         budget: &dyn Budget,
-        role: &AnalysisRole,
-        key: &PhaseKey,
+        role: RoleHandle,
+        key: PhaseKey,
     ) -> Result<PreparedBegin, CompilerError> {
         budget.poll()?;
-        let role_search = self.indexes.search(budget, role)?;
-        let phase = match self.existing_role(budget, role_search)? {
-            Some(role) => role.phases.search(budget, key)?,
-            None => PhaseSearch {
-                hash: fingerprint_phase(budget, key)?,
-                bucket_exists: false,
-                index: None,
-            },
+        let existing = match self.role_entry(budget, role)? {
+            Some(entry) => Self::phase_index(budget, entry, key)?,
+            None => None,
         };
         let account = PhaseAccount {
             brand: Arc::clone(&self.brand),
-            index: phase.index.unwrap_or(self.entries.len()),
+            index: existing.unwrap_or(self.entries.len()),
         };
-        if let Some(index) = phase.index {
+        if let Some(index) = existing {
             budget.work(1)?;
             let Some(entry) = self.entries.get(index) else {
                 return invalid(budget);
@@ -1401,11 +1698,7 @@ impl Ledger {
             return Ok(PreparedBegin::Existing { account, index });
         }
 
-        let required = self
-            .entries
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
+        let required = next_len(budget, self.entries.len())?;
         let mut entries_capacity = self.entries_capacity;
         reserve_vec(budget, &mut self.entries, &mut entries_capacity, required)?;
         let entry = RetirementPermit::new(budget, 1)?.create(|| Entry {
@@ -1415,16 +1708,14 @@ impl Ledger {
         let records = [
             Some(NewRecord {
                 key,
-                hash: phase.hash,
                 index: self.entries.len(),
-                bucket_exists: phase.bucket_exists,
             }),
             None,
             None,
             None,
         ];
         let indexes = self
-            .prepare_indexes(budget, role, role_search, &records, 1)?
+            .prepare_indexes(budget, role, &records, 1)?
             .expect("one new record prepares indexes");
         Self::prepay_commit_maps(budget, Some(&indexes))?;
         budget.poll()?;
@@ -1492,7 +1783,7 @@ impl Ledger {
 
     pub(super) fn admit(
         &mut self,
-        role: &AnalysisRole,
+        role: RoleHandle,
         root: Arc<CompletedPhase>,
     ) -> Result<Arc<CompletedPhase>, CompilerError> {
         let control = self.control.clone();
@@ -1502,7 +1793,7 @@ impl Ledger {
     fn admit_with(
         &mut self,
         budget: &dyn Budget,
-        role: &AnalysisRole,
+        role: RoleHandle,
         root: Arc<CompletedPhase>,
     ) -> Result<Arc<CompletedPhase>, CompilerError> {
         let prepared = self.prepare_admission(budget, role, &root)?;
