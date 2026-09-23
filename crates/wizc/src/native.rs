@@ -27,6 +27,8 @@ use crate::vm::code::{Body, BodyId, Callee, CaptureSrc, Op, Proj, Reg, Root, Sca
 mod calls;
 mod continuation;
 mod dataflow;
+#[cfg(test)]
+mod list_guard_tests;
 mod preparation;
 mod sign;
 use calls::emit_call_request;
@@ -5512,63 +5514,128 @@ fn guaranteed_tree_value(
     false
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ListGuard {
     owner: Reg,
     minimum_len: u64,
 }
 
-fn can_reach(body: &Body, from: usize, target: usize) -> bool {
-    let mut seen = vec![false; body.code.len()];
-    let mut work = vec![from];
-    while let Some(pc) = work.pop() {
-        if pc == target {
-            return true;
-        }
-        if pc >= body.code.len() || std::mem::replace(&mut seen[pc], true) {
+/// The unchecked list accesses of a body and the guards that license them.
+/// A loop region is a strongly connected component of the body; native code
+/// runs a region's guards wherever it enters the region.
+struct ListGuards {
+    regions: Vec<usize>,
+    /// Indexed by region.
+    guards: Vec<Vec<ListGuard>>,
+    /// The owner whose guard licenses the unchecked access at each instruction.
+    lists: Vec<Option<Reg>>,
+    /// Borrows that feed an unchecked read.
+    borrows: Vec<bool>,
+}
+
+/// The strongly connected component of every instruction (Tarjan).
+fn loop_regions(body: &Body) -> Vec<usize> {
+    let len = body.code.len();
+    let mut order = vec![usize::MAX; len];
+    let mut low = vec![0; len];
+    let mut regions = vec![usize::MAX; len];
+    let mut open = Vec::new();
+    let mut visited = 0;
+    let mut count = 0;
+    for root in 0..len {
+        if order[root] != usize::MAX {
             continue;
         }
-        work.extend(op_successors(body, pc));
+        order[root] = visited;
+        low[root] = visited;
+        visited += 1;
+        open.push(root);
+        let mut work = vec![(root, op_successors(body, root).into_iter())];
+        while let Some((pc, successors)) = work.last_mut() {
+            let pc = *pc;
+            if let Some(next) = successors.next() {
+                if next >= len {
+                    continue;
+                }
+                if order[next] == usize::MAX {
+                    order[next] = visited;
+                    low[next] = visited;
+                    visited += 1;
+                    open.push(next);
+                    work.push((next, op_successors(body, next).into_iter()));
+                } else if regions[next] == usize::MAX {
+                    low[pc] = low[pc].min(order[next]);
+                }
+                continue;
+            }
+            work.pop();
+            if let Some((parent, _)) = work.last() {
+                low[*parent] = low[*parent].min(low[pc]);
+            }
+            if low[pc] == order[pc] {
+                while let Some(member) = open.pop() {
+                    regions[member] = count;
+                    if member == pc {
+                        break;
+                    }
+                }
+                count += 1;
+            }
+        }
     }
-    false
+    regions
 }
 
-fn borrowed_list_owner(body: &Body, program: &Program, before: usize, reg: Reg) -> Option<Reg> {
-    borrowed_list_origin(body, program, before, reg).map(|(_, owner)| owner)
-}
-
+/// Whether `op` may leave `owner` other than the unique integer list its guard
+/// checked. A borrow, a place check and an element store through a list index
+/// keep the guard; any other instruction naming the owner ends it.
 fn invalidates_list_root(op: Op, owner: Reg, program: &Program) -> bool {
     match op {
-        Op::Dup(_, src) | Op::Move(_, src) if src == owner => true,
-        Op::Load(_, Root::Local(src)) | Op::TakeLoad(_, Root::Local(src)) if src == owner => true,
-        Op::Store(Root::Local(dst), _) | Op::TakeStore(Root::Local(dst), _) if dst == owner => true,
-        Op::TakePlace(_, Root::Local(root), _) if root == owner => true,
-        Op::Release(reg) if reg == owner => true,
-        Op::Call(_, _, _, _, writebacks) => list_push_writeback(program, writebacks) == Some(owner),
-        _ => false,
+        Op::Borrow(dst, Root::Local(src)) if src == owner => dst == owner,
+        Op::CheckPlace(..) => false,
+        Op::TakeWritePath(Root::Local(root), path, value) if root == owner => {
+            value == owner || list_index(program, path).is_none_or(|index| index == owner)
+        }
+        _ => kills(op, program).contains(&owner) || native_regs(op, program).contains(&owner),
     }
 }
 
+/// An access skips its checks only inside a loop region where no native
+/// instruction invalidates its owner; instructions the VM runs leave native
+/// code, which comes back only through a guarded entry.
 fn native_list_guards(
     body: &Body,
     program: &Program,
-    entries: &[bool],
+    native: &[bool],
     sign: &SignFacts,
-) -> (Vec<Vec<ListGuard>>, Vec<Option<Reg>>, Vec<bool>) {
-    let mut guards = vec![Vec::<ListGuard>::new(); body.code.len()];
-    let mut guarded = vec![None; body.code.len()];
-    let mut guarded_borrows = vec![false; body.code.len()];
+) -> ListGuards {
+    let len = body.code.len();
+    let regions = loop_regions(body);
+    let mut members = vec![0_usize; len];
+    for &region in &regions {
+        members[region] += 1;
+    }
+    let mut guards = vec![Vec::<ListGuard>::new(); len];
+    let mut lists = vec![None; len];
+    let mut borrows = vec![false; len];
     for (pc, op) in body.code.iter().copied().enumerate() {
-        let (owner, path) = match op {
+        if !native[pc] {
+            continue;
+        }
+        let (owner, path, borrow) = match op {
             Op::TakeReadPath(_, src, path) => {
-                let Some(owner) = borrowed_list_owner(body, program, pc, src) else {
+                let Some((at, owner)) = borrowed_list_origin(body, program, pc, src) else {
                     continue;
                 };
-                (owner, path)
+                (owner, path, Some(at))
             }
-            Op::TakeWritePath(Root::Local(owner), path, _) => (owner, path),
+            Op::TakeWritePath(Root::Local(owner), path, _) => (owner, path, None),
             _ => continue,
         };
+        let region = regions[pc];
+        if members[region] < 2 || borrow.is_some_and(|at| regions[at] != region) {
+            continue;
+        }
         let Some(index) = list_index(program, path) else {
             continue;
         };
@@ -5578,43 +5645,77 @@ fn native_list_guards(
         else {
             continue;
         };
-        let Some(header) = entries
-            .iter()
-            .enumerate()
-            .filter(|(header, entry)| {
-                **entry && can_reach(body, *header, pc) && can_reach(body, pc, *header)
-            })
-            .map(|(header, _)| header)
-            .max()
-        else {
-            continue;
-        };
-        let cycle_invalidates = body
-            .code
-            .iter()
-            .copied()
-            .enumerate()
-            .any(|(at, candidate)| {
-                can_reach(body, header, at)
-                    && can_reach(body, at, header)
-                    && invalidates_list_root(candidate, owner, program)
-            });
-        if cycle_invalidates {
+        let invalidated = body.code.iter().enumerate().any(|(at, candidate)| {
+            regions[at] == region && native[at] && invalidates_list_root(*candidate, owner, program)
+        });
+        if invalidated {
             continue;
         }
-        if let Some(guard) = guards[header].iter_mut().find(|guard| guard.owner == owner) {
+        if let Some(guard) = guards[region].iter_mut().find(|guard| guard.owner == owner) {
             guard.minimum_len = guard.minimum_len.max(minimum_len);
         } else {
-            guards[header].push(ListGuard { owner, minimum_len });
+            guards[region].push(ListGuard { owner, minimum_len });
         }
-        guarded[pc] = Some(owner);
-        if let Op::TakeReadPath(_, borrowed, _) = op
-            && let Some((at, _)) = borrowed_list_origin(body, program, pc, borrowed)
-        {
-            guarded_borrows[at] = true;
+        lists[pc] = Some(owner);
+        if let Some(at) = borrow {
+            borrows[at] = true;
         }
     }
-    (guards, guarded, guarded_borrows)
+    ListGuards {
+        regions,
+        guards,
+        lists,
+        borrows,
+    }
+}
+
+/// Where native execution can resume: an entry, the continuation of a native
+/// call or spawn, and the target of a native jump.
+fn native_resume_points(body: &Body, native: &[bool], entries: &[bool]) -> Vec<bool> {
+    let mut resumable = entries.to_vec();
+    for (pc, op) in body.code.iter().enumerate() {
+        if native[pc]
+            && matches!(op, Op::Call(_, Callee::Fn(_), _, _, 0) | Op::Spawn(..))
+            && let Some(continuation) = resumable.get_mut(pc + 1)
+        {
+            *continuation = true;
+        }
+        if native[pc]
+            && let Op::Jump(target) | Op::IncrementInt(_, target) = *op
+            && let Some(target) = resumable.get_mut(target as usize)
+        {
+            *target = true;
+        }
+    }
+    resumable
+}
+
+/// The instructions where native code enters a guarded loop region: a resume
+/// point inside it, or the target of a native edge from outside it.
+fn guarded_loop_entries(
+    body: &Body,
+    native: &[bool],
+    resumable: &[bool],
+    list_guards: &ListGuards,
+) -> Vec<bool> {
+    let ListGuards {
+        regions, guards, ..
+    } = list_guards;
+    let guarded = |pc: usize| !guards[regions[pc]].is_empty();
+    let mut entries: Vec<_> = resumable
+        .iter()
+        .enumerate()
+        .map(|(pc, resumable)| *resumable && guarded(pc))
+        .collect();
+    for pc in (0..body.code.len()).filter(|pc| native[*pc]) {
+        for successor in op_successors(body, pc) {
+            if successor < entries.len() && regions[successor] != regions[pc] && guarded(successor)
+            {
+                entries[successor] = true;
+            }
+        }
+    }
+    entries
 }
 
 fn fused_aggregate_pairs(
@@ -6255,8 +6356,9 @@ fn compile_body(
     } = plan;
     let sign = SignFacts::analyze(body, program);
     let guards = RangeGuards::analyze(body, program);
-    let (list_guards, guarded_lists, guarded_borrows) =
-        native_list_guards(body, program, entries, &sign);
+    let list_guards = native_list_guards(body, program, native, &sign);
+    let resumable = native_resume_points(body, native, entries);
+    let guarded_entries = guarded_loop_entries(body, native, &resumable, &list_guards);
     let (fused_structs, struct_skipped) = fused_struct_projects(body, native, entries);
     let (fused_pairs, pair_skipped) = if direct {
         (vec![None; body.code.len()], vec![false; body.code.len()])
@@ -6298,7 +6400,11 @@ fn compile_body(
     {
         let mut builder = FunctionBuilder::new(&mut context.func, &mut function_context);
         let entry = builder.create_block();
-        let mut leaders = entries.to_vec();
+        let mut leaders: Vec<_> = entries
+            .iter()
+            .zip(&guarded_entries)
+            .map(|(entry, guarded)| *entry || *guarded)
+            .collect();
         if !leaders.is_empty() {
             leaders[0] = true;
         }
@@ -6352,25 +6458,21 @@ fn compile_body(
                 current.expect("the first instruction starts a block")
             })
             .collect();
-        let mut resumable = entries.to_vec();
-        for (pc, op) in body.code.iter().enumerate() {
-            if native[pc]
-                && matches!(op, Op::Call(_, Callee::Fn(_), _, _, 0) | Op::Spawn(..))
-                && let Some(continuation) = resumable.get_mut(pc + 1)
-            {
-                *continuation = true;
-            }
-            if native[pc]
-                && let Op::Jump(target) | Op::IncrementInt(_, target) = *op
-                && let Some(target) = resumable.get_mut(target as usize)
-            {
-                *target = true;
-            }
-        }
-        let resume_blocks: Vec<_> = resumable
+        let entry_blocks: Vec<_> = resumable
             .iter()
-            .map(|entry| entry.then(|| builder.create_block()))
+            .zip(&guarded_entries)
+            .map(|(resumable, guarded)| (*resumable || *guarded).then(|| builder.create_block()))
             .collect();
+        let guarded_blocks: Vec<_> = entry_blocks
+            .iter()
+            .zip(&guarded_entries)
+            .map(|(block, guarded)| block.filter(|_| *guarded))
+            .collect();
+        let targets = Targets {
+            blocks: &blocks,
+            guarded: &guarded_blocks,
+            regions: &list_guards.regions,
+        };
         let invalid = builder.create_block();
         builder.switch_to_block(entry);
         builder.append_block_params_for_function_params(entry);
@@ -6434,8 +6536,8 @@ fn compile_body(
             tree_fields,
             helpers: helper_refs,
             body,
-            guarded_lists: &guarded_lists,
-            guarded_borrows: &guarded_borrows,
+            guarded_lists: &list_guards.lists,
+            guarded_borrows: &list_guards.borrows,
             sign: &sign,
             guards: &guards,
             program,
@@ -6458,9 +6560,9 @@ fn compile_body(
             .ins()
             .load(types::I32, MemFlagsData::trusted(), exit, EXIT_PC);
         let mut dispatch = Switch::new();
-        for (pc, resume) in resume_blocks.iter().copied().enumerate() {
-            if let Some(resume) = resume {
-                dispatch.set_entry(pc as u128, resume);
+        for (pc, block) in entry_blocks.iter().enumerate() {
+            if let Some(block) = block.filter(|_| resumable[pc]) {
+                dispatch.set_entry(pc as u128, block);
             }
         }
         dispatch.emit(&mut builder, pc, invalid);
@@ -6470,13 +6572,15 @@ fn compile_body(
         store_exit(&mut builder, exit, EXIT_STATUS, status);
         regs.return_control(&mut builder);
 
-        for (pc, resume) in resume_blocks.iter().copied().enumerate() {
-            let Some(resume) = resume else {
+        for (pc, block) in entry_blocks.iter().copied().enumerate() {
+            let Some(block) = block else {
                 continue;
             };
-            builder.switch_to_block(resume);
-            for guard in &list_guards[pc] {
-                emit_int_list_guard(&mut builder, emit, pc, *guard);
+            builder.switch_to_block(block);
+            if guarded_entries[pc] {
+                for guard in &list_guards.guards[list_guards.regions[pc]] {
+                    emit_int_list_guard(&mut builder, emit, pc, *guard);
+                }
             }
             builder.ins().jump(blocks[pc], &[]);
         }
@@ -6489,7 +6593,7 @@ fn compile_body(
                 builder.switch_to_block(blocks[pc]);
             }
             if native[pc] {
-                emit_op(&mut builder, op, pc, &blocks, emit)?;
+                emit_op(&mut builder, op, pc, targets, emit)?;
             } else {
                 emit_vm_fallback_live(&mut builder, &regs, exit, pc, &spill_at[pc]);
             }
@@ -6507,7 +6611,7 @@ fn emit_op(
     builder: &mut FunctionBuilder<'_>,
     op: Op,
     pc: usize,
-    blocks: &[Block],
+    targets: Targets<'_>,
     context: EmitContext<'_>,
 ) -> Result<(), String> {
     let EmitContext {
@@ -6521,11 +6625,11 @@ fn emit_op(
         ..
     } = context;
     let next = |builder: &mut FunctionBuilder<'_>| -> Result<(), String> {
-        let block = blocks
-            .get(pc + 1)
+        let block = targets
+            .get(pc, pc + 1)
             .ok_or_else(|| format!("instruction {pc} falls off the end of its body"))?;
-        if *block != blocks[pc] {
-            builder.ins().jump(*block, &[]);
+        if block != targets.blocks[pc] {
+            builder.ins().jump(block, &[]);
         }
         Ok(())
     };
@@ -6541,10 +6645,10 @@ fn emit_op(
         );
         clear_reg(builder, regs, fused.inner_dst);
         clear_reg(builder, regs, fused.intermediate);
-        let continuation = blocks
-            .get(pc + 3)
+        let continuation = targets
+            .get(pc, pc + 3)
             .ok_or_else(|| format!("fused aggregate at {pc} falls off the end of its body"))?;
-        builder.ins().jump(*continuation, &[]);
+        builder.ins().jump(continuation, &[]);
         return Ok(());
     }
     if let Some(fused) = context.fused_pairs[pc] {
@@ -6931,7 +7035,7 @@ fn emit_op(
             if program.body(*body).params != count {
                 return Err(format!("instruction {pc} has an invalid argument run"));
             }
-            if pc + 1 >= blocks.len() {
+            if pc + 1 >= targets.blocks.len() {
                 return Err(format!("instruction {pc} falls off the end of its body"));
             }
             emit_call_request(builder, context, pc, dst, start, count, *body);
@@ -7352,7 +7456,7 @@ fn emit_op(
             next(builder)?;
         }
         Op::Jump(target) => {
-            let target_block = block_at(blocks, target)?;
+            let target_block = targets.branch(pc, target)?;
             if target as usize <= pc {
                 emit_backedge(
                     builder,
@@ -7367,9 +7471,9 @@ fn emit_op(
             }
         }
         Op::JumpIfFalse(reg, target) | Op::JumpIfTrue(reg, target) => {
-            let target = block_at(blocks, target)?;
-            let fallthrough = *blocks
-                .get(pc + 1)
+            let target = targets.branch(pc, target)?;
+            let fallthrough = targets
+                .get(pc, pc + 1)
                 .ok_or_else(|| format!("branch {pc} falls off the end of its body"))?;
             {
                 let value = load_reg(builder, regs, reg);
@@ -7388,12 +7492,12 @@ fn emit_op(
             let taken = builder
                 .ins()
                 .icmp(IntCC::SignedGreaterThanOrEqual, value, limit);
-            let fallthrough = *blocks
-                .get(pc + 1)
+            let fallthrough = targets
+                .get(pc, pc + 1)
                 .ok_or_else(|| format!("branch {pc} falls off the end of its body"))?;
             builder
                 .ins()
-                .brif(taken, block_at(blocks, target)?, &[], fallthrough, &[]);
+                .brif(taken, targets.branch(pc, target)?, &[], fallthrough, &[]);
         }
         Op::IncrementInt(reg, target) => {
             let value = load_reg(builder, regs, reg);
@@ -7417,7 +7521,7 @@ fn emit_op(
                 builder,
                 regs,
                 exit,
-                block_at(blocks, target)?,
+                targets.branch(pc, target)?,
                 target,
                 &context.spill_at[target as usize],
             );
@@ -9194,11 +9298,28 @@ fn copy_reg(
     store_tagged(builder, regs, dst, value, tag);
 }
 
-fn block_at(blocks: &[Block], target: u32) -> Result<Block, String> {
-    blocks
-        .get(target as usize)
-        .copied()
-        .ok_or_else(|| format!("branch target {target} is outside its body"))
+/// Where native control lands: a loop region's guarded entry when the edge
+/// enters that region from outside it, the target's own block otherwise.
+#[derive(Clone, Copy)]
+struct Targets<'a> {
+    blocks: &'a [Block],
+    guarded: &'a [Option<Block>],
+    regions: &'a [usize],
+}
+
+impl Targets<'_> {
+    fn get(&self, from: usize, to: usize) -> Option<Block> {
+        let block = *self.blocks.get(to)?;
+        Some(match self.guarded[to] {
+            Some(entry) if self.regions[from] != self.regions[to] => entry,
+            _ => block,
+        })
+    }
+
+    fn branch(&self, from: usize, target: u32) -> Result<Block, String> {
+        self.get(from, target as usize)
+            .ok_or_else(|| format!("branch target {target} is outside its body"))
+    }
 }
 
 fn load_reg(builder: &mut FunctionBuilder<'_>, regs: &NativeRegisters, reg: Reg) -> Value {
@@ -10813,5 +10934,309 @@ mod tests {
                 samples[samples.len() / 2]
             );
         }
+    }
+
+    fn compile_file(path: &std::path::Path) -> Program {
+        let source = std::fs::read_to_string(path).expect("program source");
+        let module = crate::project::analyze_source("main", &path.to_string_lossy(), source)
+            .expect("program analyzes");
+        let session = crate::api::Session::from_modules(vec![module], 0).expect("program session");
+        assert!(
+            session.diagnostics().expect("diagnostics").is_empty(),
+            "{} checks",
+            path.display()
+        );
+        let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+        crate::vm::compile(&session.checked, &units).expect("program compiles")
+    }
+
+    fn native_instructions(program: &Program, index: usize) -> Vec<bool> {
+        let direct_bodies = direct_body_candidates(program);
+        let body = &program.bodies[index];
+        let kinds = regional_kinds(body);
+        body.code
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(pc, op)| {
+                op_is_native(
+                    op,
+                    pc,
+                    body,
+                    &kinds,
+                    program,
+                    &direct_bodies,
+                    direct_bodies[index],
+                )
+            })
+            .collect()
+    }
+
+    fn list_guards_of(program: &Program, index: usize) -> ListGuards {
+        let body = &program.bodies[index];
+        let native = native_instructions(program, index);
+        native_list_guards(body, program, &native, &SignFacts::analyze(body, program))
+    }
+
+    /// The native list reads and writes through an index inside a loop.
+    fn loop_list_accesses(program: &Program, index: usize, guards: &ListGuards) -> Vec<usize> {
+        let body = &program.bodies[index];
+        let native = native_instructions(program, index);
+        body.code
+            .iter()
+            .enumerate()
+            .filter(|(pc, op)| {
+                let path = match **op {
+                    Op::TakeReadPath(_, _, path) | Op::TakeWritePath(Root::Local(_), path, _) => {
+                        path
+                    }
+                    _ => return false,
+                };
+                native[*pc]
+                    && list_index(program, path).is_some()
+                    && guards
+                        .regions
+                        .iter()
+                        .filter(|region| **region == guards.regions[*pc])
+                        .count()
+                        > 1
+            })
+            .map(|(pc, _)| pc)
+            .collect()
+    }
+
+    /// Follows every native path from a resume point, tracking whether the
+    /// access's guard has run since the owner was last invalidated, and returns
+    /// an unchecked access some path reaches without it.
+    fn unguarded_access(
+        program: &Program,
+        compiled: &NativeProgram,
+        index: usize,
+    ) -> Option<usize> {
+        let body = &program.bodies[index];
+        let entries = &compiled.bodies[index].as_ref()?.entries;
+        let native = native_instructions(program, index);
+        let sign = SignFacts::analyze(body, program);
+        let guards = native_list_guards(body, program, &native, &sign);
+        let resumable = native_resume_points(body, &native, entries);
+        let guarded = guarded_loop_entries(body, &native, &resumable, &guards);
+        for (access, owner) in guards
+            .lists
+            .iter()
+            .enumerate()
+            .filter_map(|(pc, owner)| owner.map(|owner| (pc, owner)))
+        {
+            let (Op::TakeReadPath(_, _, path) | Op::TakeWritePath(_, path, _)) = body.code[access]
+            else {
+                return Some(access);
+            };
+            let needed = list_index(program, path)
+                .and_then(|index| sign.upper_bound_at(access, index))
+                .and_then(|maximum| maximum.checked_add(1))
+                .expect("an unchecked access has a bounded index");
+            let runs_guard = |pc: usize| {
+                guarded[pc]
+                    && guards.guards[guards.regions[pc]]
+                        .iter()
+                        .any(|guard| guard.owner == owner && guard.minimum_len >= needed)
+            };
+            let mut seen = vec![[false; 2]; body.code.len()];
+            let mut work: Vec<_> = (0..body.code.len())
+                .filter(|pc| resumable[*pc])
+                .map(|pc| (pc, runs_guard(pc)))
+                .collect();
+            while let Some((pc, holds)) = work.pop() {
+                if mem::replace(&mut seen[pc][usize::from(holds)], true) {
+                    continue;
+                }
+                if pc == access && !holds {
+                    return Some(access);
+                }
+                if !native[pc]
+                    || matches!(
+                        body.code[pc],
+                        Op::Call(_, Callee::Fn(_), _, _, 0) | Op::Spawn(..)
+                    )
+                {
+                    continue;
+                }
+                let holds = holds && !invalidates_list_root(body.code[pc], owner, program);
+                for next in op_successors(body, pc) {
+                    let entered = guards.regions[next] != guards.regions[pc] && runs_guard(next);
+                    work.push((next, holds || entered));
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn loop_regions_are_the_strongly_connected_components() {
+        let program = program(
+            vec![
+                Op::Int(0, 0),
+                Op::Int(1, 10),
+                Op::JumpIfIntGe(0, 1, 9),
+                Op::Int(2, 0),
+                Op::JumpIfIntGe(2, 1, 7),
+                Op::JumpIfTrue(3, 8),
+                Op::IncrementInt(2, 4),
+                Op::IncrementInt(0, 2),
+                Op::Jump(6),
+                Op::JumpIfIntGe(2, 1, 11),
+                Op::IncrementInt(2, 9),
+                Op::Return(0),
+            ],
+            4,
+        );
+        let regions = loop_regions(&program.bodies[0]);
+        assert!((2..=8).all(|pc| regions[pc] == regions[2]));
+        assert_eq!(regions[9], regions[10]);
+        let mut distinct = vec![regions[0], regions[1], regions[2], regions[9], regions[11]];
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), 5);
+    }
+
+    #[test]
+    fn only_borrows_place_checks_and_element_stores_keep_a_list_guard() {
+        let mut program = program(Vec::new(), 4);
+        program.paths = vec![Vec::new(), vec![Proj::Index(1)], vec![Proj::Index(0)]];
+        program.captures = vec![vec![CaptureSrc::LocalCopy(0)]];
+        program.writebacks = vec![Vec::new()];
+        let kept = [
+            Op::Borrow(1, Root::Local(0)),
+            Op::CheckPlace(Root::Local(0), 1),
+            Op::TakeWritePath(Root::Local(0), 1, 2),
+            Op::Borrow(1, Root::Local(2)),
+            Op::AddInt(1, 2, 3),
+            Op::TakeReadPath(1, 2, 1),
+        ];
+        for op in kept {
+            assert!(!invalidates_list_root(op, 0, &program), "{op:?}");
+        }
+        let ended = [
+            Op::Dup(1, 0),
+            Op::Load(1, Root::Local(0)),
+            Op::Store(Root::Local(1), 0),
+            Op::Closure(1, BodyId(0), 0),
+            Op::Move(1, 0),
+            Op::Move(0, 1),
+            Op::Borrow(0, Root::Local(0)),
+            Op::TakeLoad(1, Root::Local(0)),
+            Op::TakeStore(Root::Local(0), 1),
+            Op::List(0, 1, 0),
+            Op::Release(0),
+            Op::TakePlace(1, Root::Local(0), 1),
+            Op::TakeWritePath(Root::Local(0), 0, 2),
+            Op::TakeWritePath(Root::Local(0), 2, 1),
+            Op::TakeWritePath(Root::Local(0), 1, 0),
+            Op::IterLen(1, 0),
+            Op::Call(1, Callee::Struct(StructId(0)), 0, 1, 0),
+            Op::Call(0, Callee::Fn(FnId(0)), 1, 0, 0),
+        ];
+        for op in ended {
+            assert!(invalidates_list_root(op, 0, &program), "{op:?}");
+        }
+    }
+
+    #[test]
+    fn loops_keep_their_unchecked_list_accesses() {
+        use super::list_guard_tests::{
+            IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT, SHORT_WITH_BRANCH,
+            SUMMED, SUMMED_WITH_BRANCH, compile,
+        };
+        let workload = compile_file(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../benchmarks/memory/cow_unique.wzi"),
+        );
+        let fixtures = [
+            SHORT,
+            SHARED,
+            SUMMED,
+            SHORT_WITH_BRANCH,
+            SHARED_WITH_BRANCH,
+            SUMMED_WITH_BRANCH,
+            NESTED,
+            SEQUENTIAL,
+            IN_BOUNDS,
+        ]
+        .map(|source| compile(source).1);
+        for (case, program) in std::iter::once(&workload).chain(&fixtures).enumerate() {
+            let main = program
+                .bodies
+                .iter()
+                .position(|body| body.name == "main")
+                .expect("main body");
+            let guards = list_guards_of(program, main);
+            let accesses = loop_list_accesses(program, main, &guards);
+            assert!(!accesses.is_empty(), "case {case} has a loop access");
+            for pc in accesses {
+                assert!(
+                    guards.lists[pc].is_some(),
+                    "case {case}: the access at {pc} keeps its checks:\n{:?}",
+                    program.bodies[main].code
+                );
+            }
+        }
+        let cow_unique = workload
+            .bodies
+            .iter()
+            .position(|body| body.name == "main")
+            .expect("main body");
+        let guards = list_guards_of(&workload, cow_unique);
+        assert_eq!(guards.lists.iter().flatten().count(), 3);
+        assert_eq!(
+            guards.guards.iter().flatten().copied().collect::<Vec<_>>(),
+            [ListGuard {
+                owner: 0,
+                minimum_len: 4096
+            }]
+        );
+    }
+
+    #[test]
+    fn every_native_path_to_an_unchecked_access_runs_its_guard() {
+        use super::list_guard_tests::{
+            IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT, SHORT_WITH_BRANCH,
+            SUMMED, SUMMED_WITH_BRANCH, compile,
+        };
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut programs: Vec<_> = [
+            SHORT,
+            SHARED,
+            SUMMED,
+            SHORT_WITH_BRANCH,
+            SHARED_WITH_BRANCH,
+            SUMMED_WITH_BRANCH,
+            NESTED,
+            SEQUENTIAL,
+            IN_BOUNDS,
+        ]
+        .into_iter()
+        .map(|source| compile(source).1)
+        .collect();
+        for directory in ["benchmarks/memory", "examples/v0.1"] {
+            let mut paths: Vec<_> = std::fs::read_dir(root.join(directory))
+                .expect("program directory")
+                .map(|entry| entry.expect("directory entry").path())
+                .filter(|path| path.extension().is_some_and(|extension| extension == "wzi"))
+                .collect();
+            paths.sort();
+            programs.extend(paths.iter().map(|path| compile_file(path)));
+        }
+        let mut unchecked = 0;
+        for program in &programs {
+            let compiled = NativeProgram::compile(program).expect("program lowers natively");
+            for index in 0..program.bodies.len() {
+                assert_eq!(unguarded_access(program, &compiled, index), None);
+                unchecked += list_guards_of(program, index)
+                    .lists
+                    .iter()
+                    .flatten()
+                    .count();
+            }
+        }
+        assert!(unchecked >= 14, "{unchecked} unchecked accesses");
     }
 }
