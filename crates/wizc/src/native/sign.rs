@@ -26,7 +26,7 @@ impl SignFacts {
             body,
             vec![UNKNOWN; body.registers as usize],
             |pc, _, input| transfer(body, program, pc, input),
-            |pc, current, incoming| join(&mut rises, pc, current, incoming),
+            |pc, retreating, current, incoming| join(&mut rises, pc, retreating, current, incoming),
         );
         Self {
             before: fixpoint.before,
@@ -114,9 +114,12 @@ fn transfer(body: &Body, program: &Program, pc: usize, input: &[u64]) -> Vec<u64
     state
 }
 
+/// Only rises over a retreating edge count toward widening, so a merge of
+/// forward edges keeps its larger bound.
 fn join(
     rises: &mut HashMap<(usize, Reg), u32>,
     pc: usize,
+    retreating: bool,
     current: &mut [u64],
     incoming: &[u64],
 ) -> bool {
@@ -125,8 +128,8 @@ fn join(
         if *incoming <= *current {
             continue;
         }
-        *current = if *incoming == UNKNOWN {
-            UNKNOWN
+        *current = if *incoming == UNKNOWN || !retreating {
+            *incoming
         } else {
             let rises = rises.entry((pc, reg as Reg)).or_insert(0);
             *rises += 1;
@@ -185,7 +188,7 @@ impl RangeGuards {
                 }
                 state
             },
-            |_, current, incoming| {
+            |_, _, current, incoming| {
                 let mut changed = false;
                 for (current, incoming) in current.iter_mut().zip(incoming) {
                     if *current && !*incoming {

@@ -236,6 +236,36 @@ fn a_join_takes_the_larger_bound_and_loses_it_to_any_unknown_predecessor() {
     assert_eq!(after.upper_bound_at(7, 2), None);
 }
 
+/// Four arms set `r3` and meet at pc 10, arriving in reverse postorder with
+/// 1, 2, 3 and 4.
+fn four_arm_merge() -> Program {
+    integer_program(
+        vec![
+            Op::JumpIfTrue(0, 3),
+            Op::Int(3, 4),
+            Op::Jump(10),
+            Op::JumpIfTrue(1, 6),
+            Op::Int(3, 3),
+            Op::Jump(10),
+            Op::JumpIfTrue(2, 9),
+            Op::Int(3, 2),
+            Op::Jump(10),
+            Op::Int(3, 1),
+            Op::Return(3),
+        ],
+        4,
+        3,
+        &[0, 1, 2],
+    )
+}
+
+#[test]
+fn a_loop_free_merge_keeps_its_largest_bound() {
+    let facts = facts(&four_arm_merge());
+    assert_eq!(facts.upper_bound_at(10, 3), Some(4));
+    assert_eq!(facts.sweeps, 1);
+}
+
 #[test]
 fn call_writebacks_kill_the_written_local() {
     let call = |writebacks| {
@@ -460,11 +490,15 @@ fn unreachable_instructions_have_no_facts() {
 
 #[test]
 fn the_sign_fixpoint_matches_a_round_robin_solver() {
-    for program in [loop_review(), {
-        let mut program = loop_review();
-        program.bodies[0].code[8] = Op::Int(2, -1);
-        program
-    }] {
+    for program in [
+        loop_review(),
+        {
+            let mut program = loop_review();
+            program.bodies[0].code[8] = Op::Int(2, -1);
+            program
+        },
+        four_arm_merge(),
+    ] {
         let body = &program.bodies[0];
         let entry = vec![UNKNOWN; body.registers as usize];
         let mut rises = HashMap::new();
@@ -472,7 +506,7 @@ fn the_sign_fixpoint_matches_a_round_robin_solver() {
             body,
             entry,
             |pc, _, input| transfer(body, &program, pc, input),
-            |pc, current, incoming| join(&mut rises, pc, current, incoming),
+            |pc, retreating, current, incoming| join(&mut rises, pc, retreating, current, incoming),
         );
         assert_eq!(facts(&program).before, naive);
     }

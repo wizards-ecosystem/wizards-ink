@@ -310,8 +310,10 @@ guard is proven for that step. The evidence class for every claim in this sectio
 pc 0 can reach and leaves `None` at every instruction it cannot. It sweeps the reverse
 postorder of the reachable graph over a pending set: every outgoing state of an
 instruction is computed before any is joined, so an instruction that is its own successor
-reads its old state, and a state can rise at a join only through a backedge, which keeps
-widening deterministic. The sweep count is a `#[cfg(test)]` field that the tests bound. The
+reads its old state. The join is told whether its edge is retreating, meaning its target
+does not come after its source in the reverse postorder. Every cycle contains a retreating
+edge, so an analysis that widens only there still terminates, while a merge of forward
+edges keeps its exact join. The sweep count is a `#[cfg(test)]` field that the tests bound. The
 tests in `native/dataflow/tests.rs` show the fixpoint equals a naive round-robin solver's
 on branch, loop and nested-loop bodies, that unreachable code has no state, that the
 reverse postorder visits every reachable instruction once with headers first, and that a
@@ -378,9 +380,13 @@ successor state to justify, which is the boundary Dominic's example asked for: `
 which is the code the fact serves.
 
 The join keeps a fact only when every reachable predecessor establishes it: an unknown on
-either side is unknown, otherwise the larger bound. A per-instruction-and-register rise
-counter widens to `i64::MAX` after three rises, so `x = x + 1` keeps nonnegativity and
-loses only the bound. `nonnegative_at(pc, reg)` is true for any bound; `upper_bound_at`
+either side is unknown, otherwise the larger bound. A per-instruction-and-register counter
+of the rises that arrive over a retreating edge widens to `i64::MAX` after three, so
+`x = x + 1` keeps nonnegativity and loses only the bound. Rises over forward edges are not
+counted, so a loop-free merge keeps its largest bound: four arms setting a register to 1,
+2, 3 and 4 give 4 (`a_loop_free_merge_keeps_its_largest_bound`), where counting every rise,
+as the first version of this change did, widened that merge to `i64::MAX`.
+`nonnegative_at(pc, reg)` is true for any bound; `upper_bound_at`
 answers `None` at `i64::MAX`, so the unchecked native list index, the `AddIntImm` and
 `MulIntImm` overflow-trap elisions and the map capacity hint fall back to their dynamic
 checks rather than consuming a bound that adds nothing.

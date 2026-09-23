@@ -4829,7 +4829,7 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
             }
             outgoing
         };
-        let join = |_: usize, current: &mut Vec<bool>, next: &Vec<bool>| {
+        let join = |_: usize, _: bool, current: &mut Vec<bool>, next: &Vec<bool>| {
             let mut changed = false;
             for (current, next) in current.iter_mut().zip(next) {
                 if *current && !*next {
@@ -5444,7 +5444,7 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
         body,
         entry,
         |pc, _, input| transfer(body, program, body.code[pc], input),
-        |_, current, incoming| {
+        |_, _, current, incoming| {
             let mut changed = false;
             for (slot, incoming) in current.iter_mut().zip(incoming) {
                 changed |= *incoming && !*slot;

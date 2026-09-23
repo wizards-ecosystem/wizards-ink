@@ -42,7 +42,7 @@ fn initialized(body: &Body) -> Fixpoint<Vec<bool>> {
         body,
         vec![false; body.registers as usize],
         initialized_transfer(body),
-        |pc, current, incoming| all_paths_join(pc, current, incoming),
+        |pc, _, current, incoming| all_paths_join(pc, current, incoming),
     )
 }
 
@@ -51,17 +51,23 @@ fn written(body: &Body) -> Fixpoint<Vec<bool>> {
         body,
         vec![false; body.registers as usize],
         initialized_transfer(body),
-        |pc, current, incoming| any_path_join(pc, current, incoming),
+        |pc, _, current, incoming| any_path_join(pc, current, incoming),
     )
 }
 
+/// Visits every instruction in pc order each round, reporting an edge as
+/// retreating by the same reverse-postorder test as `forward`.
 pub(in crate::native) fn round_robin<D: Clone>(
     body: &Body,
     entry: D,
     mut transfer: impl FnMut(usize, usize, &D) -> D,
-    mut join: impl FnMut(usize, &mut D, &D) -> bool,
+    mut join: impl FnMut(usize, bool, &mut D, &D) -> bool,
 ) -> Vec<Option<D>> {
     let len = body.code.len();
+    let mut position = vec![usize::MAX; len];
+    for (index, pc) in reverse_postorder(body).into_iter().enumerate() {
+        position[pc] = index;
+    }
     let mut before = vec![None; len];
     before[0] = Some(entry);
     loop {
@@ -75,8 +81,9 @@ pub(in crate::native) fn round_robin<D: Clone>(
                     continue;
                 }
                 let state = transfer(pc, successor, &input);
+                let retreating = position[successor] <= position[pc];
                 changed |= match &mut before[successor] {
-                    Some(current) => join(successor, current, &state),
+                    Some(current) => join(successor, retreating, current, &state),
                     slot @ None => {
                         *slot = Some(state);
                         true
@@ -166,7 +173,7 @@ fn the_fixpoint_does_not_depend_on_the_sweep_order() {
     ] {
         let entry = vec![false; body.registers as usize];
         for join in [all_paths_join, any_path_join] {
-            let join = |pc: usize, current: &mut Vec<bool>, incoming: &Vec<bool>| {
+            let join = |pc: usize, _: bool, current: &mut Vec<bool>, incoming: &Vec<bool>| {
                 join(pc, current, incoming)
             };
             let sweeps = forward(&body, entry.clone(), initialized_transfer(&body), join).before;
@@ -206,7 +213,7 @@ fn an_instruction_that_loops_to_itself_reads_its_old_state() {
             visits += 1;
             input + 1
         },
-        |_, current, incoming| {
+        |_, _, current, incoming| {
             let next = (*incoming).min(3);
             let changed = next > *current;
             *current = (*current).max(next);

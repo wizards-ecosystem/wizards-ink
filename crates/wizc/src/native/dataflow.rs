@@ -267,11 +267,13 @@ pub(super) struct Fixpoint<D> {
 
 /// Every outgoing state of an instruction is computed before any is joined,
 /// so an instruction that is its own successor reads its own old state.
+/// `join` learns whether its edge is retreating: its target does not come
+/// after its source in reverse postorder. Every cycle has such an edge.
 pub(super) fn forward<D: Clone>(
     body: &Body,
     entry: D,
     mut transfer: impl FnMut(usize, usize, &D) -> D,
-    mut join: impl FnMut(usize, &mut D, &D) -> bool,
+    mut join: impl FnMut(usize, bool, &mut D, &D) -> bool,
 ) -> Fixpoint<D> {
     let len = body.code.len();
     let mut fixpoint = Fixpoint {
@@ -310,8 +312,9 @@ pub(super) fn forward<D: Clone>(
                 .map(|successor| (successor, transfer(pc, successor, input)))
                 .collect();
             for (successor, state) in outgoing {
+                let retreating = position[successor] <= index;
                 let changed = match &mut fixpoint.before[successor] {
-                    Some(current) => join(successor, current, &state),
+                    Some(current) => join(successor, retreating, current, &state),
                     slot @ None => {
                         *slot = Some(state);
                         true
@@ -319,7 +322,7 @@ pub(super) fn forward<D: Clone>(
                 };
                 if changed {
                     pending[successor] = true;
-                    again |= position[successor] <= index;
+                    again |= retreating;
                 }
             }
         }
