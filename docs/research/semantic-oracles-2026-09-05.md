@@ -472,3 +472,34 @@ facts and semantic preservation also remain outside. Dynamic indices are compare
 register, not value, so a valid program that refills an element through a different register
 holding the same index would be refused. The analysis adds no budget controls, and its
 allocation and convergence cost has not been measured.
+
+## Program-owned abnormal-exit plans, 2026-09-22
+
+The validator now checks the plan table that [ADR-0147](../decisions/0147-an-abnormal-exit-plan-follows-the-frame.md)
+puts in the program, in place of the separate unwind metadata the base passed beside it.
+`Program.cleanups` holds every plan, each a list of entries and a kind, and `Body.unwind`
+names one plan per instruction. Seven new refusals use the existing internal
+bytecode-invariant error with body and instruction position:
+
+- `instruction plans align with code`: `Body.unwind` has one entry per instruction.
+- `an instruction names an existing plan`: every entry indexes the plan table.
+- `plan entry zero is the empty scope plan`: entry zero, which every fresh frame starts on,
+  has no entries and is a scope plan.
+- `a resume plan names an existing plan` and `a resume plan is a scope plan`: a
+  pending-call plan resumes with a plan that exists and holds no argument owners of its own.
+- `a return plan names an existing plan` and `a return plan is a scope plan`: an `inout`
+  writeback's return plan likewise.
+- `a structural cleanup names a scope plan`: an `Op::Cleanup` closes a scope plan, never a
+  pending-call plan.
+- `a plan slot lies within its frame`: every entry of an instruction plan, a resume plan, a
+  return plan or a structural cleanup names a register of the body.
+
+The [fixtures](../../crates/wizc/src/vm/verify/tests.rs) pair each refusal with valid
+bytecode that differs in one plan-table field, and the earlier initialization, borrow and
+place fixtures keep their assertions and refusal positions with their plan indices shifted
+by one where a plan was pushed at the reserved entry zero. The `unwinding` argument of the
+validator and of the ownership pass is gone: both read the plans from the program. The
+initialization analysis keeps its pre-instruction owner check for pending-call plans only,
+as before. The evidence that the table equals the base commit's plans at every instruction
+and every abnormal exit is in the
+[implementation record](wirm-plans-2026-09-22.md).
