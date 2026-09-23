@@ -63,6 +63,21 @@ impl TyParts {
 }
 """
 
+CHILD = """#[test]
+#[cfg_attr(miri, ignore = "Miri cannot spawn the child process")]
+fn spawns_a_child() {}
+
+// #[cfg_attr(miri, ignore)]
+// fn commented_out() {}
+
+#[cfg_attr(miri, ignore)]
+#[should_panic]
+fn ignored_then_panics() {}
+
+#[test]
+fn runs_everywhere() {}
+"""
+
 FILES = ("src/heap.rs", "src/unify.rs")
 
 
@@ -125,10 +140,34 @@ class FilterTests(unittest.TestCase):
             arguments,
         )
         self.assertEqual(
-            arguments[-2:],
+            arguments[3:5],
             ["--skip", "every_recursive_heap_payload_drops_iteratively_on_a_small_stack"],
         )
         self.assertNotIn("interp::", arguments)
+
+    def test_every_test_ignored_under_miri_is_skipped_by_name(self):
+        arguments = filters()
+        skipped = [name for flag, name in zip(arguments, arguments[1:]) if flag == "--skip"]
+        self.assertIn("fresh_built_allocation_failure_aborts_before_building", skipped)
+        self.assertEqual(len(skipped), len(set(skipped)))
+        self.assertEqual(
+            arguments,
+            list(miri_scope.TESTS) + [part for name in skipped for part in ("--skip", name)],
+        )
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / miri_scope.SOURCES / "child.rs"
+            source.parent.mkdir(parents=True)
+            source.write_text(CHILD, encoding="utf-8")
+            self.assertEqual(
+                miri_scope.miri_ignored_tests(root), ["ignored_then_panics", "spawns_a_child"]
+            )
+            self.assertEqual(
+                filters(root),
+                list(miri_scope.TESTS)
+                + ["--skip", miri_scope.SKIPPED[0]]
+                + ["--skip", "ignored_then_panics", "--skip", "spawns_a_child"],
+            )
 
     def test_the_command_line_prints_one_argument_per_line(self):
         out = io.StringIO()

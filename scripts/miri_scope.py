@@ -4,7 +4,10 @@ Miri runs a measured set rather than every `interp::` test: every `interp::heap:
 plus the two tests outside the heap that reach the remaining unsafe blocks the
 interpreter and the compiler's own allocator execute. `--filters` prints the libtest
 arguments that select that set, one per line, so the workflow's coverage run, its Miri
-run and a local run all read the same list.
+run and a local run all read the same list. Every test the crate marks
+`cfg_attr(miri, ignore)` is skipped by name in that list, so the native coverage run
+measures exactly the tests Miri executes rather than crediting a child process Miri
+never spawns.
 
 `--check <lcov>` reads a native `cargo llvm-cov --lcov` report of the same set and fails
 when an `unsafe` block in a file under the gate is reached by no test in the set. A
@@ -37,7 +40,10 @@ FILES = (
     "crates/wizc/src/check/types/unify.rs",
 )
 
-RAW = re.compile(r'r#*"')
+SOURCES = "crates/wizc/src"
+
+TOKEN = re.compile(r"""//|/\*|"|'|(?<![A-Za-z0-9_])b?r#*(?=")""")
+MIRI_IGNORED = re.compile(r"#\[cfg_attr\(miri,\s*ignore[^)]*\)\]\s*(?:#\[[^\]]*\]\s*)*fn\s+(\w+)")
 BLOCK = re.compile(r"\bunsafe\s*\{")
 IMPL = re.compile(r"\bunsafe\s+impl\b")
 
@@ -52,9 +58,18 @@ class SourceError(Exception):
     """An `unsafe` block never closes, or a report cannot be read as lcov."""
 
 
-def filters() -> list[str]:
+def miri_ignored_tests(root: Path) -> list[str]:
+    """Every test under the crate that Miri ignores by attribute."""
+    names = set()
+    for path in sorted((root / SOURCES).rglob("*.rs")):
+        text = masked(path.read_text(encoding="utf-8"))
+        names.update(MIRI_IGNORED.findall(text))
+    return sorted(names)
+
+
+def filters(root: Path = ROOT) -> list[str]:
     arguments = list(TESTS)
-    for name in SKIPPED:
+    for name in list(SKIPPED) + miri_ignored_tests(root):
         arguments += ["--skip", name]
     return arguments
 
@@ -62,7 +77,6 @@ def filters() -> list[str]:
 def masked(source: str) -> str:
     """The source with comments and literal contents blanked, lengths and newlines kept."""
     out = list(source)
-    index = 0
     length = len(source)
 
     def blank(start: int, stop: int) -> None:
@@ -70,22 +84,23 @@ def masked(source: str) -> str:
             if out[at] != "\n":
                 out[at] = " "
 
-    while index < length:
-        char = source[index]
-        pair = source[index : index + 2]
-        if pair == "//":
+    index = 0
+    while (token := TOKEN.search(source, index)) is not None:
+        index = token.start()
+        text = token.group()
+        if text == "//":
             stop = source.find("\n", index)
             stop = length if stop < 0 else stop
             blank(index, stop)
             index = stop
-        elif pair == "/*":
+        elif text == "/*":
             depth = 0
             at = index
             while at < length:
-                if source[at : at + 2] == "/*":
+                if source.startswith("/*", at):
                     depth += 1
                     at += 2
-                elif source[at : at + 2] == "*/":
+                elif source.startswith("*/", at):
                     depth -= 1
                     at += 2
                     if depth == 0:
@@ -94,21 +109,14 @@ def masked(source: str) -> str:
                     at += 1
             blank(index, at)
             index = at
-        elif char == '"':
+        elif text == '"':
             at = index + 1
             while at < length and source[at] != '"':
                 at += 2 if source[at] == "\\" else 1
             blank(index + 1, min(at, length))
             index = at + 1
-        elif char == "r" and (raw := RAW.match(source, index)):
-            hashes = raw.end() - index - 2
-            closing = '"' + "#" * hashes
-            stop = source.find(closing, raw.end())
-            stop = length if stop < 0 else stop
-            blank(raw.end(), stop)
-            index = stop + len(closing)
-        elif char == "'":
-            if source[index + 1 : index + 2] == "\\":
+        elif text == "'":
+            if source.startswith("\\", index + 1):
                 if source[index + 2 : index + 3] in ("'", "\\"):
                     stop = index + 3
                 else:
@@ -122,7 +130,12 @@ def masked(source: str) -> str:
             else:
                 index += 1
         else:
-            index += 1
+            closing = '"' + "#" * text.count("#")
+            start = token.end() + 1
+            stop = source.find(closing, start)
+            stop = length if stop < 0 else stop
+            blank(start, stop)
+            index = stop + len(closing)
     return "".join(out)
 
 
