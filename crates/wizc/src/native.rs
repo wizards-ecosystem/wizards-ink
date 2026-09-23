@@ -10936,10 +10936,19 @@ mod tests {
         }
     }
 
+    /// Programs whose loops existing tests run with unchecked list accesses,
+    /// relative to this crate.
+    const ELIDING_PROGRAMS: [&str; 4] = [
+        "../../benchmarks/memory/cow_unique.wzi",
+        "tests/fixtures/embedded/programs/vm/native_regions_mutate_unique_integer_lists_with_exact_counters-01.wzi",
+        "tests/fixtures/embedded/programs/vm/native_regions_preserve_scheduler_turns_across_vm_exits-01.wzi",
+        "tests/fixtures/embedded/programs/vm/native_scalar_regions_cross_generic_vm_boundaries-01.wzi",
+    ];
+
     fn compile_file(path: &std::path::Path) -> Program {
         let source = std::fs::read_to_string(path).expect("program source");
-        let module = crate::project::analyze_source("main", &path.to_string_lossy(), source)
-            .expect("program analyzes");
+        let module =
+            crate::project::analyze_source("main", "main.wzi", source).expect("program analyzes");
         let session = crate::api::Session::from_modules(vec![module], 0).expect("program session");
         assert!(
             session.diagnostics().expect("diagnostics").is_empty(),
@@ -11146,10 +11155,8 @@ mod tests {
             IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT, SHORT_WITH_BRANCH,
             SUMMED, SUMMED_WITH_BRANCH, compile,
         };
-        let workload = compile_file(
-            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../benchmarks/memory/cow_unique.wzi"),
-        );
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let existing = ELIDING_PROGRAMS.map(|path| compile_file(&root.join(path)));
         let fixtures = [
             SHORT,
             SHARED,
@@ -11162,29 +11169,37 @@ mod tests {
             IN_BOUNDS,
         ]
         .map(|source| compile(source).1);
-        for (case, program) in std::iter::once(&workload).chain(&fixtures).enumerate() {
-            let main = program
+        for (case, program) in existing.iter().chain(&fixtures).enumerate() {
+            let module = program
                 .bodies
                 .iter()
-                .position(|body| body.name == "main")
-                .expect("main body");
-            let guards = list_guards_of(program, main);
-            let accesses = loop_list_accesses(program, main, &guards);
-            assert!(!accesses.is_empty(), "case {case} has a loop access");
-            for pc in accesses {
-                assert!(
-                    guards.lists[pc].is_some(),
-                    "case {case}: the access at {pc} keeps its checks:\n{:?}",
-                    program.bodies[main].code
-                );
+                .find(|body| body.name == "main")
+                .expect("main body")
+                .module;
+            let mut accesses = 0;
+            for index in
+                (0..program.bodies.len()).filter(|index| program.bodies[*index].module == module)
+            {
+                let guards = list_guards_of(program, index);
+                for pc in loop_list_accesses(program, index, &guards) {
+                    accesses += 1;
+                    assert!(
+                        guards.lists[pc].is_some(),
+                        "case {case}: the access at {pc} of {} keeps its checks:\n{:?}",
+                        program.bodies[index].name,
+                        program.bodies[index].code
+                    );
+                }
             }
+            assert!(accesses > 0, "case {case} has a loop access");
         }
+        let workload = &existing[0];
         let cow_unique = workload
             .bodies
             .iter()
             .position(|body| body.name == "main")
             .expect("main body");
-        let guards = list_guards_of(&workload, cow_unique);
+        let guards = list_guards_of(workload, cow_unique);
         assert_eq!(guards.lists.iter().flatten().count(), 3);
         assert_eq!(
             guards.guards.iter().flatten().copied().collect::<Vec<_>>(),
@@ -11201,7 +11216,7 @@ mod tests {
             IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT, SHORT_WITH_BRANCH,
             SUMMED, SUMMED_WITH_BRANCH, compile,
         };
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut programs: Vec<_> = [
             SHORT,
             SHARED,
@@ -11216,7 +11231,12 @@ mod tests {
         .into_iter()
         .map(|source| compile(source).1)
         .collect();
-        for directory in ["benchmarks/memory", "examples/v0.1"] {
+        programs.extend(
+            ELIDING_PROGRAMS[1..]
+                .iter()
+                .map(|path| compile_file(&root.join(path))),
+        );
+        for directory in ["../../benchmarks/memory", "../../examples/v0.1"] {
             let mut paths: Vec<_> = std::fs::read_dir(root.join(directory))
                 .expect("program directory")
                 .map(|entry| entry.expect("directory entry").path())
@@ -11237,6 +11257,6 @@ mod tests {
                     .count();
             }
         }
-        assert!(unchecked >= 14, "{unchecked} unchecked accesses");
+        assert_eq!(unchecked, 19, "unchecked accesses across the programs");
     }
 }
