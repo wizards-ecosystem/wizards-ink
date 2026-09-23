@@ -1,5 +1,10 @@
+use std::hash::BuildHasherDefault;
+
 use super::*;
-use crate::compiler_control::{CompilerLimits, CompilerRequest};
+use crate::compiler_control::{
+    CompilerControl, CompilerLimits, CompilerProfile, CompilerRequest, LOGICAL_SLOT_BYTES,
+};
+use crate::db::intern::tests::Collision;
 
 fn request(work: u64, storage: u64) -> CompilerRequest {
     CompilerRequest::new(
@@ -172,4 +177,82 @@ fn canonical_module_files_grow_in_metered_buckets() {
     let state = request.module_registry().unwrap();
     assert_eq!(state.files(), 5);
     assert_eq!(state.capacities(0).0, 8);
+}
+
+fn empty_source(file: &str) -> AdmittedSource {
+    AdmittedSource {
+        file: Arc::from(file),
+        text: Arc::from(""),
+    }
+}
+
+/// A registry holding module `main` and then module `mail`, and the second admission's bill.
+fn two_files<S: BuildHasher + Default>() -> (ModuleRegistry<S>, CompilerUsage) {
+    let mut modules = ModuleRegistry::<S>::default();
+    let setup = CompilerControl::new(CompilerProfile::default());
+    modules
+        .admit(
+            &setup,
+            empty_source("p\0main.wzi"),
+            "main.wzi",
+            "main",
+            false,
+        )
+        .unwrap();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    modules
+        .admit(
+            &budget,
+            empty_source("p\0mail.wzi"),
+            "mail.wzi",
+            "mail",
+            false,
+        )
+        .unwrap();
+    (modules, budget.usage())
+}
+
+#[test]
+fn colliding_module_files_resolve_by_metered_byte_equality() {
+    let (colliding, colliding_bill) = two_files::<BuildHasherDefault<Collision>>();
+    let (plain, plain_bill) = two_files::<RandomState>();
+    assert_eq!((colliding.files(), colliding.buckets.len()), (2, 1));
+    assert_eq!((plain.files(), plain.buckets.len()), (2, 2));
+    // Colliding, the admission visits the other canonical file and compares it
+    // up to its sixth byte; spread, it opens a bucket instead, a retired shell
+    // and four slots.
+    assert_eq!(colliding_bill.work, plain_bill.work + (1 + (1 + 2 * 6)) - 1);
+    assert_eq!(
+        colliding_bill.storage + 4 * LOGICAL_SLOT_BYTES,
+        plain_bill.storage
+    );
+
+    // The file's fingerprint and bucket lookup, a visit and comparison per file
+    // up to the match, then the identity's visit, four-byte name and origin,
+    // and the version's visit, eight-byte spelling and empty text.
+    for (file, path, name, files) in [
+        ("p\0main.wzi", "main.wzi", "main", 1 + (1 + 2 * 10)),
+        (
+            "p\0mail.wzi",
+            "mail.wzi",
+            "mail",
+            (1 + (1 + 2 * 6)) + (1 + (1 + 2 * 10)),
+        ),
+    ] {
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let guarded = colliding
+            .guard(&budget, empty_source(file), path, name, false)
+            .unwrap();
+        assert_eq!(
+            (guarded.source.file.as_ref(), guarded.name.as_ref()),
+            (file, name)
+        );
+        assert_eq!(
+            budget.usage(),
+            CompilerUsage {
+                work: (10 + 2) + (8 + 1) + files + (1 + (1 + 2 * 4) + 1) + (1 + (1 + 2 * 8) + 1),
+                ..CompilerUsage::default()
+            }
+        );
+    }
 }

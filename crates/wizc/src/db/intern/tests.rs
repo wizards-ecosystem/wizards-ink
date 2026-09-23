@@ -22,7 +22,7 @@ fn generous() -> CompilerControl {
 }
 
 #[derive(Default)]
-struct Collision;
+pub(in crate::db) struct Collision;
 
 impl Hasher for Collision {
     fn finish(&self) -> u64 {

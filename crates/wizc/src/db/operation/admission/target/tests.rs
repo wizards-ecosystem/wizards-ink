@@ -3,6 +3,7 @@ use std::hash::BuildHasherDefault;
 
 use super::*;
 use crate::compiler_control::{CompilerControl, CompilerLimits};
+use crate::db::intern::tests::Collision;
 
 fn control(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -61,16 +62,6 @@ fn empty_target_exact_duplicate_and_refusal_precede_set_membership() {
         assert_eq!(targets.len(), 0);
         assert_eq!(stopped.try_publish(), Err(error));
     }
-}
-
-#[derive(Default)]
-struct Collision;
-
-impl Hasher for Collision {
-    fn finish(&self) -> u64 {
-        0
-    }
-    fn write(&mut self, _: &[u8]) {}
 }
 
 struct CancelAt<'a> {

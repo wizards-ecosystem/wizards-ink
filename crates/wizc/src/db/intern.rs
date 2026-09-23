@@ -268,4 +268,4 @@ impl<S: BuildHasher> Interner<S> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

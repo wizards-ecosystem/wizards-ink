@@ -1,5 +1,8 @@
+use std::hash::BuildHasherDefault;
+
 use super::*;
-use crate::compiler_control::{CompilerLimits, CompilerProfile};
+use crate::compiler_control::{CompilerLimits, CompilerProfile, LOGICAL_SLOT_BYTES};
+use crate::db::intern::tests::Collision;
 
 fn request(work: u64, storage: u64) -> Request {
     Request::new(
@@ -263,4 +266,64 @@ fn retained_versions_files_and_aliases_grow_in_metered_steps_without_partial_mem
     }
     let state = files.source_registry().unwrap();
     assert_eq!(state.counts(), (5, 5, 8, 8));
+}
+
+/// A registry holding `main.wzi` and then `mail.wzi`, and the second admission's bill.
+fn two_files<S: BuildHasher + Default>() -> (SourceRegistry<S>, CompilerUsage) {
+    let mut sources = SourceRegistry::<S>::default();
+    let setup = CompilerControl::new(CompilerProfile::default());
+    sources.admit(&setup, "main.wzi", "").unwrap();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    sources.admit(&budget, "mail.wzi", "").unwrap();
+    (sources, budget.usage())
+}
+
+#[test]
+fn colliding_files_and_spellings_resolve_by_metered_byte_equality() {
+    let (colliding, colliding_bill) = two_files::<BuildHasherDefault<Collision>>();
+    let (plain, plain_bill) = two_files::<RandomState>();
+    assert_eq!(colliding.counts(), (2, 2, 4, 4));
+    assert_eq!(
+        (colliding.file_buckets.len(), colliding.alias_buckets.len()),
+        (1, 1)
+    );
+    assert_eq!(
+        (plain.file_buckets.len(), plain.alias_buckets.len()),
+        (2, 2)
+    );
+    // Colliding, the admission visits the other canonical file and spelling and
+    // compares each up to its differing byte, the sixth of "p\0main.wzi" and the
+    // fourth of "main.wzi"; spread, it opens two buckets instead, each a
+    // retired shell and four slots.
+    assert_eq!(
+        colliding_bill.work,
+        plain_bill.work + (1 + (1 + 2 * 6)) + (1 + (1 + 2 * 4)) - 2
+    );
+    assert_eq!(
+        colliding_bill.storage + 2 * 4 * LOGICAL_SLOT_BYTES,
+        plain_bill.storage
+    );
+
+    // The spelling's fingerprint and bucket lookup, a visit and comparison per
+    // spelling up to the match, the alias's file, and the empty version's visit
+    // and comparison.
+    for (path, file, spellings) in [
+        ("main.wzi", "p\0main.wzi", 1 + (1 + 2 * 8)),
+        (
+            "mail.wzi",
+            "p\0mail.wzi",
+            (1 + (1 + 2 * 4)) + (1 + (1 + 2 * 8)),
+        ),
+    ] {
+        let budget = CompilerControl::new(CompilerProfile::default());
+        let guarded = colliding.guard(&budget, path, "").unwrap();
+        assert_eq!(guarded.file.as_ref(), file);
+        assert_eq!(
+            budget.usage(),
+            CompilerUsage {
+                work: (8 + 2) + (8 + 1) + spellings + 1 + (1 + 1),
+                ..CompilerUsage::default()
+            }
+        );
+    }
 }

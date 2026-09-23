@@ -1,9 +1,11 @@
+use std::hash::BuildHasherDefault;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::*;
 use crate::ast::Module;
-use crate::compiler_control::CompilerLimits;
+use crate::compiler_control::{CompilerLimits, LOGICAL_SLOT_BYTES};
 use crate::db::arena::tests::{Fault, ProbeBudget};
+use crate::db::intern::tests::Collision;
 use crate::db::root::ScopedRoot;
 use crate::project::AnalysisIdentity;
 use crate::span::Span;
@@ -897,6 +899,129 @@ fn completed_phases_own_their_records_until_they_drop() {
     drop(lower);
     assert_eq!((store.counts().sources, store.counts().texts), (0, 0));
     drop(control);
+}
+
+type CollidingPrograms = Programs<BuildHasherDefault<Collision>>;
+
+/// Two modules over one source, from the arenas a program's handles index.
+fn two_modules() -> (Arenas, ModuleHandle, ModuleHandle) {
+    let budget = generous_control();
+    let mut arenas = Arenas::default();
+    let source = arenas
+        .intern_source(&budget, &text("main.wzi"), &text(""))
+        .unwrap();
+    let mut module = |name: &str| {
+        arenas
+            .intern_module(&budget, &text(name), &text(name), source, false)
+            .unwrap()
+    };
+    let a = module("a");
+    let b = module("b");
+    (arenas, a, b)
+}
+
+fn find_program<S: BuildHasher>(
+    programs: &Programs<S>,
+    budget: &dyn Budget,
+    modules: &[ModuleHandle],
+) -> Option<ProgramHandle> {
+    let fingerprint = programs.fingerprint(budget, modules, 0, None).unwrap();
+    programs
+        .find(budget, fingerprint, modules, 0, None)
+        .unwrap()
+}
+
+fn insert_program<S: BuildHasher>(
+    programs: &mut Programs<S>,
+    budget: &dyn Budget,
+    modules: &[ModuleHandle],
+) -> ProgramHandle {
+    let fingerprint = programs.fingerprint(budget, modules, 0, None).unwrap();
+    let found = programs
+        .find(budget, fingerprint, modules, 0, None)
+        .unwrap();
+    assert_eq!(found, None);
+    let prepared = programs.reserve(budget, fingerprint).unwrap();
+    programs.insert(
+        prepared,
+        ProgramRecord {
+            modules: modules.to_vec(),
+            entry: 0,
+            implicit_prelude: None,
+            fingerprint,
+            position: 0,
+        },
+    )
+}
+
+/// A one-module program's fingerprint: its length, its module, its entry and fallback.
+const PROGRAM_FINGERPRINT: u64 = 1 + 1 + 1;
+/// `same_program` over one-module lists that differ: entry, length, the module.
+const PROGRAM_MISMATCH: u64 = 1 + 1 + 1;
+/// `same_program` over equal one-module lists: entry, length, the module, the fallback.
+const PROGRAM_MATCH: u64 = 1 + 1 + 1 + 1;
+
+#[test]
+fn colliding_programs_share_a_bucket_and_resolve_by_their_module_handles() {
+    let (_arenas, a, b) = two_modules();
+    let mut colliding = CollidingPrograms::default();
+    let first = insert_program(&mut colliding, &generous_control(), &[a]);
+    let budget = generous_control();
+    let second = insert_program(&mut colliding, &budget, &[b]);
+    assert_ne!(first, second);
+    assert_eq!(colliding.buckets.len(), 1);
+    // The fingerprint and bucket lookup, the first program's visit, resolution
+    // and differing comparison, then the slot's retirement and the existing
+    // bucket's lookup; the slot and bucket already have room.
+    assert_eq!(
+        budget.usage(),
+        usage(
+            PROGRAM_FINGERPRINT + (8 + 1) + (1 + 1 + PROGRAM_MISMATCH) + 1 + (8 + 1),
+            0
+        )
+    );
+
+    let mut plain = Programs::<RandomState>::default();
+    insert_program(&mut plain, &generous_control(), &[a]);
+    let budget = generous_control();
+    insert_program(&mut plain, &budget, &[b]);
+    assert_eq!(plain.buckets.len(), 2);
+    // No candidate to compare, and a fresh bucket's retirement and first slots.
+    assert_eq!(
+        budget.usage(),
+        usage(
+            PROGRAM_FINGERPRINT + (8 + 1) + 1 + (8 + 1) + 1,
+            4 * LOGICAL_SLOT_BYTES
+        )
+    );
+
+    for (modules, found, work) in [
+        (
+            [a],
+            first,
+            PROGRAM_FINGERPRINT + (8 + 1) + (1 + 1 + PROGRAM_MATCH),
+        ),
+        (
+            [b],
+            second,
+            PROGRAM_FINGERPRINT + (8 + 1) + (1 + 1 + PROGRAM_MISMATCH) + (1 + 1 + PROGRAM_MATCH),
+        ),
+    ] {
+        let budget = generous_control();
+        assert_eq!(find_program(&colliding, &budget, &modules), Some(found));
+        assert_eq!(budget.usage(), usage(work, 0));
+    }
+
+    assert!(colliding.release(first).is_some());
+    let budget = generous_control();
+    assert_eq!(find_program(&colliding, &budget, &[b]), Some(second));
+    assert_eq!(
+        budget.usage(),
+        usage(PROGRAM_FINGERPRINT + (8 + 1) + (1 + 1 + PROGRAM_MATCH), 0)
+    );
+    assert_eq!(find_program(&colliding, &generous_control(), &[a]), None);
+    assert!(colliding.release(second).is_some());
+    assert_eq!(colliding.buckets.len(), 0);
 }
 
 /// A module over its source, both owned by the fixture's root alone.
