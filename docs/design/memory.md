@@ -194,13 +194,16 @@ the current production scheduler deliberately uses one OS thread.
 Correctness alone is not the performance gate. The first seven-workload VM comparison
 missed every 1.5× row by 26×–790× even where counters proved zero hot-loop allocation or
 near-total reuse. ADR-0086 consequently assigned the gate to general native execution.
-The retained five-sample schema-3 Cranelift comparison now holds all seven rows with
-matching checksums, exact counters, mechanically verified native loop/recursion coverage,
-clean source revision, toolchain and artifact identities, and every raw measurement.
-Recursive aggregate storage is state-local, but the compiled program reuses one
-ownership-released high-water field buffer; this representation reuse is outside guest heap
-accounting and is governed by ADR-0107. See
-[the benchmark record and rerun requirements](../../benchmarks/memory/RESULTS.md).
+The five-sample schema-3 Cranelift comparison retained on 2026-09-02 held all seven rows
+with matching checksums, exact counters, mechanically verified native loop/recursion
+coverage, clean source revision, toolchain and artifact identities, and every raw
+measurement. Recursive aggregate storage belongs to one native state at a time: a
+continuation suspended by a scheduler yield or a spawn handoff carries its arena to the
+state that resumes it, and every other native entry starts a fresh arena. The compiled
+program reuses one ownership-released high-water field buffer; this representation reuse
+is outside guest heap accounting and is governed by ADR-0107.
+[The benchmark record](../../benchmarks/memory/RESULTS.md) holds every later run,
+including rows outside the threshold, and the rerun requirements.
 
 ## Benchmark gate (must pass before the package boundary)
 
