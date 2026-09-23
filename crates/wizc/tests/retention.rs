@@ -204,14 +204,8 @@ struct Withdrawals {
 /// input and one spare program input while a candidate is prepared or was
 /// just discarded.
 ///
-/// Between operations the database's arenas hold only what memoized phase
-/// results own: one source and one module record per live input text, so at
-/// most the active and spare version of each input plus the one version whose
-/// replaced memos Salsa retires at the next revision, and for texts the file
-/// name, spelling and module name of each input beside those source texts.
-/// Roots, roles and programs belong to requests, so none survives one. Arena
-/// capacity never shrinks, so it must stop growing once warm, and the free
-/// list never holds more slots than the capacity has beyond the live records.
+/// Between operations the arenas hold only what memoized phases own: at most the active,
+/// spare and one retiring version per input plus its three names; the rest die with a request.
 fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static str> {
     if now.source_inputs != first.source_inputs {
         return Some("source inputs");

@@ -95,6 +95,7 @@ pub(super) struct ModuleTexts {
 
 /// Live records, returned slots and reserved slots of one database's arenas.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct ArenaCounts {
     pub texts: usize,
     pub sources: usize,

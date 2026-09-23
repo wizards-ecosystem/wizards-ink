@@ -1,7 +1,6 @@
 //! Roots own records; releasing a root releases what only it kept alive.
 
 use std::collections::HashSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use crate::compiler_control::CompilerError;
@@ -112,7 +111,7 @@ impl ScopedRoot {
 
 impl Drop for ScopedRoot {
     fn drop(&mut self) {
-        let _ = catch_unwind(AssertUnwindSafe(|| self.store.release_root(self.root)));
+        self.store.release_root(self.root);
     }
 }
 

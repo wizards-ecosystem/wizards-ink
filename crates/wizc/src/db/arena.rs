@@ -168,7 +168,8 @@ impl<T> Arena<T> {
         Ok(())
     }
 
-    /// Unmetered access for bookkeeping the record's own bucket position.
+    /// Unmetered access for bookkeeping the budget already admitted: bucket
+    /// positions and root membership.
     pub(super) fn update(&mut self, handle: Handle<T>) -> Option<&mut T> {
         self.record_mut(handle)
             .and_then(|record| record.value.as_mut())

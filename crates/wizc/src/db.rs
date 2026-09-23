@@ -100,7 +100,6 @@ pub(crate) trait Db: salsa::Database {
     fn arena_store(&self) -> &Arc<accounting::ArenaStore>;
 }
 
-// Memos release the arena records they own, so the storage drops first.
 #[salsa::db]
 #[derive(Default)]
 pub(crate) struct SalsaDatabase {
