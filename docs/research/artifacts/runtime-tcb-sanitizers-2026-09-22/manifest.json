@@ -17,13 +17,13 @@
     "unsafe-coverage": {
       "log": "unsafe-coverage.txt",
       "sha256": "4e8b4eade33d9eacaf4af6e6a08c01c085b34936a639b38f1fa877a250d7ea7a",
-      "commit": "89a4efb27db4ec7f1e925da97707679ca0221cef",
-      "command": "cargo llvm-cov --lcov --output-path target/miri-scope.lcov -p wizc --lib --locked -- $(python3 scripts/miri_scope.py --filters); python3 scripts/miri_scope.py --check target/miri-scope.lcov",
+      "commit": "86c5dee27d0e415105e23839a2ddabf2b2c5b442",
+      "command": "cargo llvm-cov --lcov --output-path target/miri-scope.lcov -p wizc --lib --locked -- \"${filters[@]}\"; python3 scripts/miri_scope.py --check target/miri-scope.lcov, with filters read from python3 scripts/miri_scope.py --filters as the workflow reads them",
       "toolchain": "rustc 1.97.1 (8bab26f4f 2026-07-14); cargo-llvm-cov 0.9.0; Python 3.14.4",
-      "started": "2026-09-23T04:09:43Z",
-      "finished": "2026-09-23T04:10:48Z",
-      "wall_clock_seconds": 65,
-      "tests_run": 23,
+      "started": "2026-09-23T04:39:16Z",
+      "finished": "2026-09-23T04:40:14Z",
+      "wall_clock_seconds": 58,
+      "tests_run": 26,
       "result": "26 of 26 unsafe blocks reached; 2 unsafe impl items listed",
       "exit_status": 0
     },
@@ -40,7 +40,8 @@
       "harness_reported_seconds": 125.33,
       "tests_run": 23,
       "result": "23 passed; 0 failed; 0 ignored",
-      "exit_status": 0
+      "exit_status": 0,
+      "status": "the 23 tests that compile no program, at 89a4efb; superseded by the full-set rerun below once it finishes"
     },
     "asan-wizc": {
       "log": "asan-wizc.log",
@@ -57,21 +58,14 @@
       "exit_status": 0
     }
   },
-  "measurements_not_retained_as_logs": {
-    "program_running_literal_tests_under_miri": {
-      "tests": [
-        "interp::heap::literal_tests::a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once",
-        "interp::heap::literal_tests::cancelled_and_panicking_machines_leave_literal_counts_alone",
-        "interp::heap::literal_tests::sixty_four_threads_and_sixty_four_machines_share_one_node_per_text"
-      ],
-      "native_seconds_windows_gnu": [
-        0.27,
-        0.3,
-        0.39
-      ],
-      "attempt_1": "test phase from 2026-09-23T02:40:09Z at 288e3d8; a_thousand_loads unfinished when the session was closed at 03:07:33Z, after 25 minutes on that test",
-      "attempt_2": "test phase from 2026-09-23T03:24:41Z at 255ffa9; the 22 tests before a_thousand_loads finished by 03:26:06Z; a_thousand_loads unfinished when stopped at 04:09:38Z, after 43 minutes on that test; command wall clock 2707 seconds",
-      "raw_logs": "kept outside the repository with the task's working files (miri-measure-attempt.log, miri-measure-timeline.log)"
-    }
+  "rerun": {
+    "status": "in progress at this checkpoint",
+    "commit": "ccefd3ccfc7ca0efc29a45bf5c2b738251fab918",
+    "started": "2026-09-23T04:45:48Z",
+    "command": "cargo +nightly miri test -p wizc --lib --locked -- \"${filters[@]}\" --test-threads=1, every interp::heap:: test included, MIRIFLAGS unset",
+    "log": "task-records/2026-09-22-round-2/miri-scope-rerun.log and miri-scope-rerun-timeline.log, outside the repository until retained here"
+  },
+  "earlier_attempts_under_load": {
+    "note": "two full-set attempts at 288e3d8 and 255ffa9 on 2026-09-23 shared the host with other builds and were stopped on a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once after 25 and 43 minutes on that test; not retained as logs"
   }
 }

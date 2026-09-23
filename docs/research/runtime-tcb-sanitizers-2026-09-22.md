@@ -16,10 +16,9 @@ merges, because both edit `crates/wizc/src/native.rs`.
 ## The Miri job runs a measured set
 
 The job in [`ci.yml`](../../.github/workflows/ci.yml) used to run
-`cargo miri test -p wizc --lib --locked interp::`, and ADR-0146's migration section said
-the job was unchanged. The measurement of 2026-09-17, taken on the WSL runner at both the
-ADR's base and its implementation commit and retained outside the repository, showed that
-the command cannot finish inside the job:
+`cargo miri test -p wizc --lib --locked interp::`. The measurement of 2026-09-17, taken
+on the WSL runner at both the ADR's base and its implementation commit and retained
+outside the repository, showed that the command cannot finish inside the job:
 
 - The full `interp::` run reached 164 percent of the job's 21,600-second limit with a
   third of its tests still unrun, at the base commit and at the ADR-0146 commit alike.
@@ -30,8 +29,9 @@ the command cannot finish inside the job:
   two leaked literal allocations at the base commit, in 97 seconds. A set chosen by block
   coverage alone missed it, because a leak is a property of what stays reachable at exit,
   not of which lines ran.
-- Five tests that compile no Wizzy program reached all 24 unsafe blocks that Miri can
-  execute in 42 seconds:
+- Five tests that compile no Wizzy program reached, in 42 seconds, all 24 unsafe blocks
+  in the runtime-TCB files that the gate below names: `interp/heap.rs`,
+  `interp/value.rs`, `compiler_control/allocation.rs` and `check/types/unify.rs`.
   `interp::value::tests::list_window_laws_ignore_hidden_storage_and_handle_aliasing`
   reaches 14 of the heap's blocks;
   `check::types::unifier_tests::controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation`
@@ -40,37 +40,34 @@ the command cannot finish inside the job:
   `interp::heap::fault_tests::built_construction_after_reuse_completes_and_releases`,
   `interp::heap::literal_tests::a_candidate_for_a_rooted_text_is_freed_once_and_uncounted`
   and `interp::heap::tests::a_departing_machine_leaves_orphans_to_whoever_is_still_running`
-  reach the rest.
+  reach the rest. The crate carries unsafe blocks outside every gate as well:
+  `project/loading/access/directory/unix.rs` (17) and `windows.rs` (10), which wrap the
+  platform's directory handles, `native/continuation.rs` (1) and `native.rs` (28), which
+  the native-tier plan below takes up, and four test-only blocks in
+  `check/transaction/restore_slots/tests.rs`. None of those is counted in the 24.
 - Two reads were reached by no test at all: the `drain` and `reset` reads in the
   copy-on-write arm of `Heap::make_mut`, before `new_with` builds the detached node.
 
-The decision that follows is the one the job now encodes. Miri runs the `interp::heap::`
-tests, which keeps the leak check over every allocation path the heap owns, plus the two
-tests outside the heap that close the remaining blocks. It skips
-`every_recursive_heap_payload_drops_iteratively_on_a_small_stack` by name as before; it
-skips by name every test the crate marks `cfg_attr(miri, ignore)`, which are the ten
-fault tests that need a child process; and it skips by name the three `literal_tests`
-cases that compile and run a Wizzy program, for the cost measured below, which the plan
-had estimated at two to three minutes for the whole set and which turned out to exceed
-the job on its own. The set runs with `--test-threads=1`, and `MIRIFLAGS` stays unset,
-so the leak check stays on.
-
-The three cost skips are the one place this record departs from the contract's wording,
-which named every `interp::heap::` test. The named skip is the mechanism the job already
-used for one test sized for native speed, the three tests keep running natively in every
-`cargo test`, and every Miri-specific item of ADR-0146's acceptance, thread exit in
-either destructor order and the cross-thread load under the data-race detector, stays in
-the set. Deleting the three names from `SKIPPED` in `scripts/miri_scope.py` restores
-them; nothing else changes.
+The scope the job now encodes is the owner's decision of 2026-09-22, recorded in this
+round's request log: Miri runs every `interp::heap::` test, which keeps the leak check
+over every allocation path the heap owns and every literal test ADR-0146 names, plus the
+two tests outside the heap that close the remaining blocks. It skips by name every test
+the crate marks `cfg_attr(miri, ignore)`, which are the ten fault tests that need a
+child process, and nothing else. The set runs with `--test-threads=1`, and `MIRIFLAGS`
+stays unset, so the leak check stays on. The three `literal_tests` cases that compile
+and run a Wizzy program stay in the set: ADR-0146 records skipping them as refused by
+the owner, and their cost is measured below rather than avoided.
 
 [`scripts/miri_scope.py`](../../scripts/miri_scope.py) is the one source of that list.
 `--filters` prints the libtest arguments, one per line, and both steps of the job read
-them:
+them into an array, capturing the script's exit status first so a failed listing stops
+the step under `bash -e`:
 
 ```yaml
       - name: every unsafe block in the gated files is reached by the scoped set
         run: |
-          mapfile -t filters < <(python scripts/miri_scope.py --filters)
+          filters_text=$(python scripts/miri_scope.py --filters)
+          mapfile -t filters <<< "$filters_text"
           cargo llvm-cov --lcov --output-path target/miri-scope.lcov -p wizc --lib --locked -- "${filters[@]}"
           python scripts/miri_scope.py --check target/miri-scope.lcov
       - run: cargo miri setup
@@ -79,20 +76,24 @@ them:
           --skip every_single_byte_mutation_is_refused_or_canonical
       - name: the scoped interpreter set under Miri
         run: |
-          mapfile -t filters < <(python scripts/miri_scope.py --filters)
+          filters_text=$(python scripts/miri_scope.py --filters)
+          mapfile -t filters <<< "$filters_text"
           cargo miri test -p wizc --lib --locked -- "${filters[@]}" --test-threads=1
 ```
 
 The `wizrt` command is unchanged. The job installs `llvm-tools-preview` beside `miri`
 and pins `cargo-llvm-cov@0.9.0` through the same installer the `coverage` job uses.
+The earlier command's `--skip every_recursive_heap_payload_drops_iteratively_on_a_small_stack`
+is gone: that test lives in `interp::value::tests`, which no positional filter of the set
+selects, so the skip was inert.
 
 ## The coverage gate
 
 A scope chosen by hand can drift: a new unsafe block in the heap, or a test renamed out
 of the set, would leave Miri running something that no longer reaches what it is there
 for. `scripts/miri_scope.py --check <lcov>` closes that. It reads a native
-`cargo llvm-cov --lcov` report of the same filters, run in the same job in seconds before
-Miri starts, and parses the `unsafe` blocks of `crates/wizc/src/interp/heap.rs`,
+`cargo llvm-cov --lcov` report of the same filters, run in the same job before Miri
+starts, and parses the `unsafe` blocks of `crates/wizc/src/interp/heap.rs`,
 `crates/wizc/src/interp/value.rs`, `crates/wizc/src/compiler_control/allocation.rs` and
 `crates/wizc/src/check/types/unify.rs`. A block counts as reached when any line from its
 `unsafe` keyword to its closing brace has a nonzero count; the parser blanks comments and
@@ -109,11 +110,13 @@ the `tidy` job runs: a positive control in which every block is reached and each
 named, a negative control in which one block has zero counts and the check fails naming
 `src/heap.rs:16-22`, a missing file, a block with no counted lines, a malformed report,
 merged repeated records with Windows paths, the parser's handling of comments, string and
-character literals, lifetimes and nested block comments, and the skip list generated
-from `cfg_attr(miri, ignore)` attributes.
+character literals, lifetimes and nested block comments, the skip list generated from
+`cfg_attr(miri, ignore)` attributes and nothing else, and the presence of the three
+program-running literal tests in the set.
 
-The retained gate output at `89a4efb`, from the native run of the same 23 tests Miri
-executes (65 seconds on the runner),
+The retained gate output at `86c5dee`, from the native run of the same 26 tests Miri
+executes (58 seconds on the runner, started 04:39:16Z and finished 04:40:14Z on
+2026-09-23),
 [`unsafe-coverage.txt`](artifacts/runtime-tcb-sanitizers-2026-09-22/unsafe-coverage.txt),
 reads `26 of 26 unsafe blocks reached; 2 unsafe impl items listed`: the 23 blocks and
 two `unsafe impl` items in `heap.rs`, the two blocks in `allocation.rs`, the one block
@@ -141,49 +144,29 @@ adds two, both in the Miri set:
 
 ## The scoped Miri run
 
-The retained run is the job's second command as the workflow now writes it, on the WSL2
-Linux runner at `89a4efb`, with `MIRIFLAGS` unset:
+The run of the full set is in progress as this checkpoint is written. It started at
+04:45:48Z on 2026-09-23 at `ccefd3c`, whose `crates/wizc/src` is identical to
+`86c5dee`'s, detached on the WSL2 runner with `MIRIFLAGS` unset, and it writes its log
+and a per-test timeline to the round-2 task records outside the repository
+(`miri-scope-rerun.log` and `miri-scope-rerun-timeline.log`). Its argument vector is the
+workflow's, read from `scripts/miri_scope.py --filters` as the workflow reads it. When it
+finishes, its log replaces the retained `miri-scope.log`, the manifest binds it, and this
+section states the wall clock from the `started` and `finished` stamps, the per-test cost
+of the three program-running literal tests from the timeline, and the result.
 
-```
-cargo +nightly miri test -p wizc --lib --locked -- $(python3 scripts/miri_scope.py --filters) --test-threads=1
-```
-
-The toolchain was `rustc 1.100.0-nightly (0dfb098f3 2026-08-31)` with
-`miri 0.1.0 (0dfb098f3a 2026-08-31)`. The run started at 04:10:48Z and finished at
-04:12:30Z on 2026-09-23: 102 seconds of wall clock, against the ten-minute bound the
-contract set and the six-hour limit the job has. All 23 tests in the set passed, none
-failed, and the leak check found nothing. The harness line reads `finished in 125.33s`,
-longer than the wall clock, which is the virtual clock the scope evidence warned about;
-the stamps are the measurement. The log is retained as
-[`miri-scope.log`](artifacts/runtime-tcb-sanitizers-2026-09-22/miri-scope.log) and the
-coverage run of the same filters, one minute earlier at the same commit, as
-[`unsafe-coverage.txt`](artifacts/runtime-tcb-sanitizers-2026-09-22/unsafe-coverage.txt),
-both bound by
-[`manifest.json`](artifacts/runtime-tcb-sanitizers-2026-09-22/manifest.json) with their
-commands, toolchains, stamps and SHA-256 digests.
-
-The 23 are the ten inline `interp::heap::tests`, the two copy-on-write tests, the five
-fault-test scenarios that need no child process, the four `literal_tests` cases that
-compile no program (the lost candidate, thread exit in either order, the panicking
-thread and the concurrent load), and the two named tests outside the heap.
-
-### Why the three program-running literal tests are skipped
-
-`a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once`,
-`cancelled_and_panicking_machines_leave_literal_counts_alone` and
-`sixty_four_threads_and_sixty_four_machines_share_one_node_per_text` compile one Wizzy
-program through the public project API and run it on the VM. Natively they take 0.27,
-0.30 and 0.39 seconds on Windows GNU. Under Miri the first of them did not finish in two
-attempts on the runner: from 02:40Z at `288e3d8`, unfinished after 25 minutes when that
-session was closed by mistake, and from 03:26:06Z at `255ffa9`, unfinished after 43
-minutes when it was stopped at 04:09:38Z; the 22 tests that precede it in the set had
-finished in 85 seconds. A slowdown of five orders of magnitude on a program compile is
-the same shape the scope evidence found in the `interp::key` test, and the plan's
-estimate of two to three minutes for the whole set did not survive contact with it. The
-two attempts' logs and timelines are kept with the task's working files outside the
-repository, and the manifest records their numbers. Why the compile is that slow under
-Miri is not established here; it is a follow-up for the native-tier step, which runs the
-same machinery.
+What is retained meanwhile is the earlier run of the 23 tests that compile no program,
+at `89a4efb` on the same runner, as
+[`miri-scope.log`](artifacts/runtime-tcb-sanitizers-2026-09-22/miri-scope.log): started
+04:10:48Z, finished 04:12:30Z, 102 seconds of wall clock, 23 passed and none failed with
+the leak check on, and a harness line of `finished in 125.33s`, the virtual clock. It is
+evidence for the cheap part of the set only. Under load from other builds on the same
+host, two earlier attempts at the full set were stopped on
+`a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once` after 25 and
+43 minutes on that one test, which takes 0.27 seconds natively; the 2026-09-17
+measurement, with the shared compile memoized, put the three program-running tests at
+about 1,500, 399 and 18 seconds, so the quiet full-set run is expected to take roughly 30
+to 40 minutes, inside the job's 360-minute limit. The re-measurement decides, and the
+manifest's `rerun` entry points at it until then.
 
 ## The AddressSanitizer run
 
@@ -209,8 +192,13 @@ the manifest's SHA-256. The `interp::` source at `288e3d8` is byte-identical to 
 source at the commit this record lands in; the commits between them touch only the
 workflow, the scripts, an integration test and the documentation.
 
-The `asan` job that runs the same command nightly sits beside `miri` in `ci.yml`:
-nightly with `rust-src`, `RUSTFLAGS=-Zsanitizer=address`, and
+The 74 tests include every `literal_tests` case, program-running ones among them, so
+LeakSanitizer, whose root set includes `static` data as Miri's does, checked ADR-0146's
+leak claim over the same tests with a second tool, natively and in seconds.
+
+The `asan` job that runs the same command nightly sits beside `miri` in `ci.yml`, and
+the workflow's `run_soak` input names it: nightly with `rust-src`,
+`RUSTFLAGS=-Zsanitizer=address`, and
 `cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p wizc --lib --locked interp::`.
 The plan named `cfg_attr(sanitize = "address", ignore = "...")` for any test that cannot
 run under the sanitizer. That attribute cannot be used in this workspace: `cfg(sanitize)`
@@ -232,31 +220,32 @@ is its own binary and owns the process allocator, so it can.
 
 The allocator keeps a plan per thread. The plan names one layout, the layout of a `Ty`
 slot (`Layout::new::<MaybeUninit<Ty>>()`, 40 bytes at alignment 8 on the measured
-hosts), counts every `alloc` of that layout on the checking thread, acts once at the
-planned ordinal, and keeps counting that layout's allocations and frees plus the thread's
-net live bytes until every owner of the trial is dropped. Allocations of any other layout
-and every other thread pass through untouched, so the harness itself is never refused.
-Each trial builds a request, a database and the analyzed fixture with its prelude, then
-checks it through `project::check_modules_with_request`, then drops the request, the
-database and the result before the plan is read back.
+hosts), counts every block of that layout the checking thread creates and frees on every
+allocator path (`alloc`, `alloc_zeroed`, `dealloc`, and `realloc` as a free followed by
+a creation), acts once at the planned ordinal and only when that block is asked for
+through `alloc`, the path `prepare_box` takes, and keeps the thread's net live bytes
+until every owner of the trial is dropped. Allocations of any other layout and every
+other thread pass through untouched, so the harness itself is never refused. Each trial
+builds a request, a database and the analyzed fixture with its prelude, then checks it
+through `project::check_modules_with_request`, then drops the request, the database and
+the result before the plan is read back.
 
 The depth of the injection rests on a measurement at `61e2335`, taken with a temporary
 print in `prepare_box` that was not committed: a tiny check makes 731 allocations of the
 `Ty` layout on its thread, 727 of them the compiler allocator's reservations, and the
 rest are the memo boxes Salsa allocates with the same layout for the lexed, parsed,
 lowered and analyzed module at the start, plus one `reserve_vec` at the end. The success
-control therefore counts the layout's allocations, and the failure is injected a
-quarter, half and three quarters of the way through that count: deep inside inference,
-where hundreds of reservations already exist, and clear of the setup allocations that
-would abort the process at `handle_alloc_error` because Salsa makes them infallibly.
+control therefore counts the layout's blocks, and the failure is injected a quarter, half
+and three quarters of the way through that count: deep inside inference, where hundreds
+of reservations already exist, and clear of the setup allocations that would abort the
+process at `handle_alloc_error` because Salsa makes them infallibly.
 
-The four tests, each with a warm-up trial of its own kind so that one-time initialization
-of the unwinder and the runtime does not count as retention:
+The four tests:
 
 - `a_clean_check_publishes_and_retains_nothing`: the success control. The check
   succeeds, `poll` and `try_publish` return `Ok`, nothing was injected, the reservation
-  count is the same as the calibration run's, every granted reservation was released, and
-  the thread's net live bytes over the trial are zero.
+  count is the same as the calibration run's, every block created was freed, and the
+  thread's net live bytes over the trial are zero.
 - `an_allocation_failure_ends_at_the_compiler_allocator_boundary_and_stays_stopped`: at
   each of the three depths the check ends in `Err(CompilerError::AllocationFailed)`,
   whose code is `compiler-allocation-failed`; `poll` and `try_publish` both return the
@@ -272,27 +261,36 @@ of the unwinder and the runtime does not count as retention:
   A failure planned one past the count never fires, the check succeeds and publishes, and
   the plan reports that nothing was injected.
 
+No trial is discarded as a warm-up. A first draft ran one unmeasured trial of each kind
+before the measured ones, on the assumption that a first unwind or a first failure
+initializes something the runtime keeps. Measured on a fresh thread, with only that test
+in the process, the very first trial of each kind, clean, refused at the middle depth and
+cancelled at the middle depth, retains zero bytes and frees every block it created
+on Windows GNU and on the Linux runner alike: a clean trial creates and frees 793 blocks of the layout with net live bytes zero on every round, a refused trial at the middle depth counts 396 created against 395 freed with the refused block the difference, and a cancelled trial 396 against 396, from the first round onward, so the assumption was false and the draft's warm-ups are gone.
+
 All four pass on Windows GNU (`x86_64-pc-windows-gnu`, five consecutive runs) as part of
-`cargo test -p wizc`; the `test` matrix runs them on Linux and macOS. The exact
-live-bytes balance is the same plateau argument the retention gate makes: a trial that
-retained a partial owner, a leaked reservation or a partially built world would show a
-positive balance.
+`cargo test -p wizc`, and the `test` matrix is designed to run them on Linux and macOS
+as well; no hosted run exists yet. The exact live-bytes balance is the same plateau
+argument the retention gate makes: a trial that retained a partial owner, a leaked
+reservation or a partially built world would show a positive balance.
 
 ## ADR-0146's acceptance on the landed commit
 
-ADR-0146's acceptance opened with the full command,
+ADR-0146's acceptance opens with the full command,
 `cargo miri test -p wizc --lib --locked interp:: -- --skip every_recursive_heap_payload_drops_iteratively_on_a_small_stack`,
 "exactly as the CI `miri` job runs it, within that job's 360-minute default limit", and
-its migration section said "The CI `miri` job is unchanged." Both lines are superseded by
-the scope decision above, for the reason the measurement gives: the full command cannot
-complete inside the job, at the base or at the fix, so it never was evidence the job could
-produce. The record's leak claim is unchanged and is now checked by the scoped run, which
-keeps every heap allocation path, the literal root's publication, the lost-candidate
-path and both Miri-specific `literal_tests` cases the ADR named under Miri's leak check
-with no flag. The ADR itself is not edited here, because the
-decision it records is unchanged and the task that landed this evidence did not own the
-decision records; the supersession of its two measurement lines is recorded in this
-file, and a later editorial pass on the ADR can point at it.
+its migration section says "The CI `miri` job is unchanged." The job's scope changed by
+the owner's decision of 2026-09-22, recorded in this round's request log, on the
+measurement above: the full command cannot complete inside the job at the base or at
+the fix. The ADR's acceptance command is therefore now the scoped command the job runs,
+`cargo miri test -p wizc --lib --locked -- $(python scripts/miri_scope.py --filters) --test-threads=1`,
+within the same 360-minute limit, and its leak claim is checked exactly as the ADR
+states it: every literal test the ADR names stays in the Miri set with no `MIRIFLAGS`,
+the tests skipped are only the ten that need a child process, and the nightly `asan`
+job runs the same `literal_tests` under LeakSanitizer as a second check of the same
+claim. The ADR itself is not edited here, because a research record is evidence and not
+law; the decision it records is unchanged, and the owner's decision on the job's scope
+is what a later editorial pass on the ADR can cite.
 
 The ADR's other acceptance items pass on the landed commit as ordinary tests:
 
@@ -301,9 +299,9 @@ The ADR's other acceptance items pass on the landed commit as ordinary tests:
 | Thread exit, any destructor order | `interp::heap::literal_tests::a_literal_kept_in_a_thread_local_is_read_by_its_destructor_in_either_order`, in the Miri set |
 | Public path unchanged | `crates/wizc/tests/literal_roots.rs` |
 | Cross-thread sharing, data-race detector silent | `interp::heap::literal_tests::two_threads_loading_one_text_share_one_node`, in the Miri set |
-| Abnormal exits | `a_panicking_thread_leaves_its_literal_rooted`, `cancelled_and_panicking_machines_leave_literal_counts_alone`, the rooted-literal scenarios in `fault_tests.rs`, and `a_candidate_for_a_rooted_text_is_freed_once_and_uncounted` |
-| Counters | `interned_strings_use_the_immortal_count_without_rc_traffic` and `a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once` |
-| Bounded retention | `sixty_four_threads_and_sixty_four_machines_share_one_node_per_text` |
+| Abnormal exits | `a_panicking_thread_leaves_its_literal_rooted`, `cancelled_and_panicking_machines_leave_literal_counts_alone`, the rooted-literal scenarios in `fault_tests.rs`, and `a_candidate_for_a_rooted_text_is_freed_once_and_uncounted`, all in the Miri set except the child-process scenarios |
+| Counters | `interned_strings_use_the_immortal_count_without_rc_traffic` and `a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once`, in the Miri set |
+| Bounded retention | `sixty_four_threads_and_sixty_four_machines_share_one_node_per_text`, in the Miri set |
 | Lints and gates | The gate list at the end of this record |
 
 ## G-026's acceptance, item by item
@@ -317,6 +315,8 @@ The ADR's other acceptance items pass on the landed commit as ordinary tests:
 
 The row also relies on the scoped Miri job for its "expanded Miri" wording, which now
 means the measured set with its coverage gate rather than a run that could not finish.
+The row's evidence column in `ROADMAP.md` is outside this task's paths; its update to
+point at this record is pending the owner.
 
 ## The plan for the native tier
 
@@ -375,7 +375,8 @@ The steps, once `lane/native-sign` has merged and `native.rs` is quiet:
   are the reproducible part.
 - The runs are from one WSL2 Linux host with the nightly toolchain named in the manifest.
   No hosted runner has executed the `miri` or `asan` job with these steps; the workflow
-  is lint-clean under actionlint and its commands are the retained ones.
+  is lint-clean under actionlint and shellcheck, and the retained commands have the same
+  argument vector as the workflow's steps, read from the same script.
 - The compiler-allocator injection is exact about the layout and the depth, and the
   measurement shows the depths land on `prepare_box` reservations today; a future
   reservation of the same layout through `reserve_vec` at one of those depths would end
