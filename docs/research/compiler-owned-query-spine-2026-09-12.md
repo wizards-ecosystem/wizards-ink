@@ -1,11 +1,8 @@
 # Compiler-owned query spine proposal
 
-This proposal is not an accepted decision record. Accepting it requires a new ADR that
-supersedes only the Salsa implementation clause in ADR-0018.
+> **Accepted 2026-09-13 as [ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md).** The body below is the proposal as written on 2026-09-12; what has landed since is carried by its row in the [research index](README.md#current-records).
 
 - Proposed date: 2026-09-12
-- Accepted: [ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md),
-  2026-09-13; the migration status below records what has landed since
 - Would supersede: ADR-0018, **Compiler architecture**, only the requirement for a Salsa
   query spine
 - Reaffirms: the lossless syntax tree, resilient parser, arena AST, shared compiler
@@ -157,19 +154,6 @@ formatter, merge, REPL, and project helpers to scoped roots; remove Salsa and it
 characterization tests; then run the public incremental, cancellation, retention,
 compiler-budget, fuzz, documentation, and full workspace gates. No public compatibility
 migration is involved.
-
-Landed 2026-09-22, steps 1 and 2, in commits `4ae29c3` (arenas, interning, roots and
-handle-keyed accounting), `1d716d6` (the implicit prelude's release on a refused program
-admission) and `8cd9cec` (the arena counts on the session and the retention gate): `crates/wizc/src/db/arena.rs` holds the generational arenas with metered
-free lists, `db/intern.rs` the fingerprint-bucketed text interner whose identity is metered
-byte equality, `db/root.rs` the root sets and the scoped root that releases on any exit,
-and `db/accounting.rs` the database-owned store of text, source, module, program and role
-records behind one lease. Source, module, program, phase and role keys are scalar handle
-bundles; a request's registries still admit text without a database, keyed by fingerprint
-buckets over indexes rather than by text. Salsa still memoizes the four phases and the
-whole-program check, and each memoized phase result owns the records its key names until
-Salsa drops it, so `RootDatabase::arena_counts` and `Session::retained` report the
-memo-held population between operations. Steps 3 onward are unchanged.
 
 ## Acceptance
 
