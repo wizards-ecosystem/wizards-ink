@@ -1,0 +1,18 @@
+resource Marker {
+    name: String
+}
+
+fn close(value: Marker) uses io {
+    match value {
+        Marker(name: name) => print("closed {name}")
+    }
+}
+
+fn countdown(remaining: Int) -> Int {
+    if remaining == 0 { 7 } else { countdown(remaining - 1) }
+}
+
+fn main() uses io {
+    let held = Marker(name: "held")
+    print("{countdown(3)}")
+}

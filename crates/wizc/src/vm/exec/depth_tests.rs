@@ -3,6 +3,7 @@ use crate::execution::{ExecutionOptions, ResourceLimit};
 use crate::project::{self, ModuleData};
 
 mod cancellation;
+mod plans;
 
 const ENTRY: &str =
     include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/entry-01.wzi");
