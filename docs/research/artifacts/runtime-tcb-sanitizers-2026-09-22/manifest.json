@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "gate": "runtime-tcb-sanitizers",
+  "record": "docs/research/runtime-tcb-sanitizers-2026-09-22.md",
+  "host": {
+    "system": "Linux",
+    "kernel": "Linux 6.18.33.2-microsoft-standard-WSL2 x86_64",
+    "machine": "x86_64",
+    "cpus": 24,
+    "memory_kib": 20477616,
+    "runner": "the WSL2 Linux runner named by the milestone declaration of 2026-09-22"
+  },
+  "source_identity": {
+    "note": "crates/wizc/src is byte-identical from 288e3d8 through 89a4efb; the commits between them touch .github/workflows/ci.yml, scripts/, crates/wizc/tests/compiler_allocation_faults.rs and docs/"
+  },
+  "runs": {
+    "unsafe-coverage": {
+      "log": "unsafe-coverage.txt",
+      "sha256": "4e8b4eade33d9eacaf4af6e6a08c01c085b34936a639b38f1fa877a250d7ea7a",
+      "commit": "89a4efb27db4ec7f1e925da97707679ca0221cef",
+      "command": "cargo llvm-cov --lcov --output-path target/miri-scope.lcov -p wizc --lib --locked -- $(python3 scripts/miri_scope.py --filters); python3 scripts/miri_scope.py --check target/miri-scope.lcov",
+      "toolchain": "rustc 1.97.1 (8bab26f4f 2026-07-14); cargo-llvm-cov 0.9.0; Python 3.14.4",
+      "started": "2026-09-23T04:09:43Z",
+      "finished": "2026-09-23T04:10:48Z",
+      "wall_clock_seconds": 65,
+      "tests_run": 23,
+      "result": "26 of 26 unsafe blocks reached; 2 unsafe impl items listed",
+      "exit_status": 0
+    },
+    "miri-scope": {
+      "log": "miri-scope.log",
+      "sha256": "6cc9fca2b33c198dc3ae96cb6a959987208562016657292d1634ea6ccf5618bd",
+      "commit": "89a4efb27db4ec7f1e925da97707679ca0221cef",
+      "command": "cargo +nightly miri test -p wizc --lib --locked -- $(python3 scripts/miri_scope.py --filters) --test-threads=1",
+      "MIRIFLAGS": "unset",
+      "toolchain": "rustc 1.100.0-nightly (0dfb098f3 2026-08-31); miri 0.1.0 (0dfb098f3a 2026-08-31)",
+      "started": "2026-09-23T04:10:48Z",
+      "finished": "2026-09-23T04:12:30Z",
+      "wall_clock_seconds": 102,
+      "harness_reported_seconds": 125.33,
+      "tests_run": 23,
+      "result": "23 passed; 0 failed; 0 ignored",
+      "exit_status": 0
+    },
+    "asan-wizc": {
+      "log": "asan-wizc.log",
+      "sha256": "d417ed5d4ceb46e0eba3b45354d0a177852ae88e107f927a4ba4289d5af35d9d",
+      "commit": "288e3d83da6fa191035b721fb78a8f48e14c8523",
+      "command": "RUSTFLAGS=-Zsanitizer=address cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p wizc --lib --locked interp::",
+      "toolchain": "rustc 1.100.0-nightly (0dfb098f3 2026-08-31); cargo 1.100.0-nightly (e8cb624d5 2026-08-22); rust-src for nightly",
+      "started": "2026-09-23T03:07:34Z",
+      "finished": "2026-09-23T03:10:35Z",
+      "wall_clock_seconds": 181,
+      "tests_run": 74,
+      "result": "74 passed; 0 failed; 0 ignored; no sanitizer report",
+      "instrumentation_check": "the test binary carries __asan_init and 320 further __asan_ symbols; core, alloc, std and test compiled from library/",
+      "exit_status": 0
+    }
+  },
+  "measurements_not_retained_as_logs": {
+    "program_running_literal_tests_under_miri": {
+      "tests": [
+        "interp::heap::literal_tests::a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once",
+        "interp::heap::literal_tests::cancelled_and_panicking_machines_leave_literal_counts_alone",
+        "interp::heap::literal_tests::sixty_four_threads_and_sixty_four_machines_share_one_node_per_text"
+      ],
+      "native_seconds_windows_gnu": [
+        0.27,
+        0.3,
+        0.39
+      ],
+      "attempt_1": "test phase from 2026-09-23T02:40:09Z at 288e3d8; a_thousand_loads unfinished when the session was closed at 03:07:33Z, after 25 minutes on that test",
+      "attempt_2": "test phase from 2026-09-23T03:24:41Z at 255ffa9; the 22 tests before a_thousand_loads finished by 03:26:06Z; a_thousand_loads unfinished when stopped at 04:09:38Z, after 43 minutes on that test; command wall clock 2707 seconds",
+      "raw_logs": "kept outside the repository with the task's working files (miri-measure-attempt.log, miri-measure-timeline.log)"
+    }
+  }
+}
