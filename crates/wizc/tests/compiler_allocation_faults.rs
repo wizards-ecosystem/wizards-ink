@@ -4,12 +4,13 @@
 //! `prepare_box` in `compiler_control/allocation.rs` reserves storage through
 //! `std::alloc::alloc` and reports a null return through the operation's meter.
 //! This binary owns the process allocator, so it can refuse one reservation by
-//! layout: the planned event fires at the Nth `alloc` on the checking thread
+//! layout: the planned event fires at the Nth block on the checking thread
 //! whose layout is exactly a `Ty` slot's, the layout the checker reserves for
-//! every boxed type. The success control counts those allocations; a failure
-//! is then injected a quarter, half and three quarters of the way through the
-//! count, which is well past the memo boxes Salsa allocates with the same layout
-//! at the start and inside the checker's own reservations.
+//! every boxed type, and only when that block is asked for through `alloc`.
+//! The success control counts those blocks; a failure is then injected a
+//! quarter, half and three quarters of the way through the count, which is
+//! well past the memo boxes Salsa allocates with the same layout at the start
+//! and inside the checker's own reservations.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{Cell, RefCell};
@@ -26,8 +27,9 @@ enum Event {
     Cancel,
 }
 
-/// One thread's plan: act once, at the `at`th allocation of `layout`, and
-/// keep counting that layout's allocations and frees for the whole trial.
+/// One thread's plan: act once, at the `at`th block of `layout` the thread
+/// creates, and count that layout's blocks created and freed on every allocator
+/// path for the whole trial.
 #[derive(Clone, Copy)]
 struct Plan {
     layout: Layout,
@@ -56,21 +58,31 @@ fn with_plan<R>(update: impl FnOnce(&mut Plan) -> R) -> Option<R> {
     .flatten()
 }
 
-/// The event planned for this allocation, if it is the planned one.
-fn planned(layout: Layout) -> Option<Event> {
+/// A block of `size` at `align` comes into existence. The planned event fires
+/// only from `alloc`, the path `prepare_box` takes; zeroed and reallocated
+/// blocks of the layout are counted and never refused.
+fn created(size: usize, align: usize, refusable: bool) -> Option<Event> {
     with_plan(|plan| {
-        if plan.layout != layout {
+        if (plan.layout.size(), plan.layout.align()) != (size, align) {
             return None;
         }
         plan.seen += 1;
         let (event, at) = plan.event?;
-        if at != plan.seen {
+        if !refusable || at != plan.seen {
             return None;
         }
         plan.injected = true;
         Some(event)
     })
     .flatten()
+}
+
+fn released(layout: Layout) {
+    with_plan(|plan| {
+        if plan.layout == layout {
+            plan.freed += 1;
+        }
+    });
 }
 
 fn account(bytes: isize) {
@@ -90,7 +102,7 @@ struct Injecting;
 // unchanged; the bookkeeping is thread-local, allocation-free and never unwinds.
 unsafe impl GlobalAlloc for Injecting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        match planned(layout) {
+        match created(layout.size(), layout.align(), true) {
             Some(Event::Fail) => return std::ptr::null_mut(),
             Some(Event::Cancel) => cancel_operation(),
             None => {}
@@ -104,12 +116,8 @@ unsafe impl GlobalAlloc for Injecting {
     }
 
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        with_plan(|plan| {
-            plan.live -= layout.size() as isize;
-            if plan.layout == layout {
-                plan.freed += 1;
-            }
-        });
+        released(layout);
+        account(-(layout.size() as isize));
         // SAFETY: the caller preserves `System`'s allocation and layout.
         unsafe { System.dealloc(pointer, layout) }
     }
@@ -118,12 +126,15 @@ unsafe impl GlobalAlloc for Injecting {
         // SAFETY: the caller supplies `System`'s block, layout, and new size.
         let moved = unsafe { System.realloc(pointer, layout, new_size) };
         if !moved.is_null() {
+            released(layout);
+            created(new_size, layout.align(), false);
             account(new_size as isize - layout.size() as isize);
         }
         moved
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        created(layout.size(), layout.align(), false);
         // SAFETY: `GlobalAlloc` gives this method a valid layout.
         let pointer = unsafe { System.alloc_zeroed(layout) };
         if !pointer.is_null() {
@@ -233,7 +244,6 @@ fn a_clean_check_publishes_and_retains_nothing() {
 #[test]
 fn an_allocation_failure_ends_at_the_compiler_allocator_boundary_and_stays_stopped() {
     let count = reservations();
-    let _warm = check_under(Some((Event::Fail, count / 2)));
     for at in [count / 4, count / 2, count * 3 / 4] {
         let trial = check_under(Some((Event::Fail, at)));
         assert!(
@@ -258,7 +268,6 @@ fn an_allocation_failure_ends_at_the_compiler_allocator_boundary_and_stays_stopp
 #[test]
 fn a_cancellation_at_the_same_depth_ends_at_cancelled_with_the_same_cleanup() {
     let count = reservations();
-    let _warm = check_under(Some((Event::Cancel, count / 2)));
     let trial = check_under(Some((Event::Cancel, count / 2)));
     assert!(trial.plan.injected);
     assert_eq!(trial.checked, Err(CompilerError::Cancelled));
