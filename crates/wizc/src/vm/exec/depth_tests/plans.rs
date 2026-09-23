@@ -58,15 +58,29 @@ fn compile(source: &str) -> (Vec<ModuleData>, Checked, Program) {
     (modules, checked, program)
 }
 
-/// Stages `root` at `at` on a fresh machine, hands the native tier the staged
+/// A root frame pushed with `args` and stepped on the VM alone to `pc`.
+struct Staged {
+    root: BodyId,
+    args: Vec<Value>,
+    pc: usize,
+}
+
+fn staged(root: BodyId, pc: usize) -> Staged {
+    Staged {
+        root,
+        args: Vec::new(),
+        pc,
+    }
+}
+
+/// Stages the root on a fresh machine, hands the native tier the staged
 /// bytecode when asked, runs `body`, and returns what the program printed.
 fn exercise<R>(
     program: &Program,
     checked: &Checked,
     limit: u32,
     use_native: bool,
-    root: BodyId,
-    at: usize,
+    staged: Staged,
     body: impl FnOnce(&mut Vm<'_>, Site) -> R,
 ) -> (String, R) {
     #[cfg(not(target_family = "wasm"))]
@@ -82,7 +96,7 @@ fn exercise<R>(
         let result = {
             let mut vm = Vm::new_with_profile(program, checked, &mut driver, profile(limit))
                 .expect("valid profile");
-            let root_site = stage_at(&mut vm, root, Vec::new(), at);
+            let root_site = stage_at(&mut vm, staged.root, staged.args, staged.pc);
             #[cfg(not(target_family = "wasm"))]
             {
                 vm.native = native.as_ref();
@@ -132,11 +146,12 @@ fn stack(failure: &Panic) -> Vec<&str> {
 
 #[test]
 fn a_trap_at_a_pending_call_closes_its_taken_owners_before_its_plan() {
-    for (source, callee, taken, trace, normal) in [
+    for (source, callee, taken, returns, trace, normal) in [
         (
             TAKEN_OWNER_TRAP[0],
             "pair",
             0,
+            &[2, 1, 0][..],
             "closed first\nclosed outer\n",
             "entered\nafter\nclosed second\nclosed first\nclosed outer\n",
         ),
@@ -144,6 +159,7 @@ fn a_trap_at_a_pending_call_closes_its_taken_owners_before_its_plan() {
             TAKEN_OWNER_TRAP[1],
             "triple",
             1,
+            &[8, 2, 1, 0][..],
             "closed first\nclosed value\nclosed outer\n",
             "entered\nclosed value\nafter\nclosed second\nclosed first\nclosed outer\n",
         ),
@@ -151,8 +167,33 @@ fn a_trap_at_a_pending_call_closes_its_taken_owners_before_its_plan() {
         let (_, checked, program) = compile(source);
         let root = program.fns[named(&checked, "main").0 as usize];
         let call = call(&program, &checked, root, callee);
+        let PlanKind::PendingCall { resume } = kind(&program, program.body(root).unwind[call.pc])
+        else {
+            panic!("the call holds its argument owners before dispatch")
+        };
+        assert_eq!(slots(&program, resume), [2, 1, 0]);
         let writebacks = &program.writebacks[call.writebacks as usize];
         assert_eq!(writebacks.len(), 2);
+        // Step 1 keeps the checker's plan at each place span byte for byte;
+        // `triple`'s names the seated `value` temporary as well.
+        let tables = checked.tables(program.body(root).module);
+        for writeback in writebacks {
+            let place = tables.unwind_drops[&writeback.span]
+                .iter()
+                .map(|drop| CleanupDrop {
+                    slot: drop.slot,
+                    moved: drop.moved.clone(),
+                })
+                .collect();
+            assert_eq!(
+                program.cleanups[writeback.return_plan as usize],
+                CleanupPlan {
+                    entries: place,
+                    kind: PlanKind::Scope,
+                }
+            );
+            assert_eq!(slots(&program, writeback.return_plan), returns);
+        }
         let Root::Local(seconds) = writebacks[1].root else {
             panic!("the second inout argument lives in a local list")
         };
@@ -161,8 +202,7 @@ fn a_trap_at_a_pending_call_closes_its_taken_owners_before_its_plan() {
             &checked,
             3,
             false,
-            root,
-            call.pc,
+            staged(root, call.pc),
             |vm, root_site| {
                 let base = vm.frames[0].base;
                 vm.set_reg(
@@ -222,8 +262,7 @@ fn a_callee_failure_after_dispatch_runs_the_callers_resume_plan() {
             &checked,
             3,
             false,
-            root,
-            call.pc,
+            staged(root, call.pc),
             |vm, root_site| {
                 assert!(vm.step_instruction().expect("dispatch").is_none());
                 assert_eq!(vm.frames.len(), 2);
@@ -297,14 +336,22 @@ fn a_default_body_failure_runs_the_callers_pending_plan() {
     };
     let call = call(&program, &checked, root, "take");
     assert_eq!(call.pc, count + 1);
-    let (output, failure) = exercise(&program, &checked, 3, false, root, made, |vm, root_site| {
-        run_default(vm, &program, root, made).expect("the first default succeeds");
-        let failure = run_default(vm, &program, root, count).expect_err("the second default traps");
-        assert_eq!(failure.message, "division by zero");
-        assert_eq!(vm.frames.len(), 2);
-        assert_eq!(vm.frames[0].plan, program.body(root).unwind[count]);
-        unwind(vm, root_site, failure)
-    });
+    let (output, failure) = exercise(
+        &program,
+        &checked,
+        3,
+        false,
+        staged(root, made),
+        |vm, root_site| {
+            run_default(vm, &program, root, made).expect("the first default succeeds");
+            let failure =
+                run_default(vm, &program, root, count).expect_err("the second default traps");
+            assert_eq!(failure.message, "division by zero");
+            assert_eq!(vm.frames.len(), 2);
+            assert_eq!(vm.frames[0].plan, program.body(root).unwind[count]);
+            unwind(vm, root_site, failure)
+        },
+    );
     assert_eq!(failure.cause, FailureCause::Panic);
     assert_eq!(
         output,
@@ -316,10 +363,17 @@ fn a_default_body_failure_runs_the_callers_pending_plan() {
     let [made] = defaults(&program, root)[..] else {
         panic!("the explicit count leaves one default")
     };
-    let (output, result) = exercise(&program, &checked, 3, false, root, made, |vm, root_site| {
-        run_default(vm, &program, root, made).expect("the default succeeds");
-        vm.run_scheduled(root_site)
-    });
+    let (output, result) = exercise(
+        &program,
+        &checked,
+        3,
+        false,
+        staged(root, made),
+        |vm, root_site| {
+            run_default(vm, &program, root, made).expect("the default succeeds");
+            vm.run_scheduled(root_site)
+        },
+    );
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(
         output,
@@ -329,57 +383,68 @@ fn a_default_body_failure_runs_the_callers_pending_plan() {
 
 #[test]
 fn a_failed_writeback_switches_the_caller_to_its_return_plan() {
-    let (_, checked, program) = compile(RETURN_DELIVERY);
-    let root = program.fns[named(&checked, "main").0 as usize];
-    let call = call(&program, &checked, root, "transfer");
-    let [writeback] = program.writebacks[call.writebacks as usize].as_slice() else {
-        panic!("one inout argument")
-    };
-    let Root::Local(slot) = writeback.root else {
-        panic!("a local list owns this place")
-    };
-    let PlanKind::PendingCall { resume } = kind(&program, program.body(root).unwind[call.pc])
-    else {
-        panic!("the call holds its taken argument before dispatch")
-    };
-    assert!(matches!(
-        kind(&program, writeback.return_plan),
-        PlanKind::Scope
-    ));
-    assert_eq!(
-        writeback.return_plan, resume,
-        "this place plan is the call's"
-    );
-    let (output, failure) = exercise(
-        &program,
-        &checked,
-        2,
-        false,
-        root,
-        call.pc,
-        |vm, root_site| {
-            assert!(vm.step_instruction().expect("dispatch").is_none());
-            assert_eq!(vm.frames.len(), 2);
-            let base = vm.frames[0].base;
-            vm.set_reg(
-                base,
-                slot,
-                Value::List(WzList::from_values(std::iter::empty())),
-            );
-            while !(vm.frames.len() == 1 && vm.frames[0].deferred.is_some()) {
-                vm.step()
-                    .expect("the callee returns and the delivery starts");
-            }
-            assert_eq!(vm.frames[0].plan, writeback.return_plan);
-            assert!(vm.frames[0].taken.is_empty());
-            vm.run_scheduled(root_site)
-                .expect_err("the host-invalidated writeback fails")
-        },
-    );
-    assert_eq!(failure.cause, FailureCause::Panic);
-    assert!(failure.message.contains("out of bounds"), "{failure:?}");
-    assert_eq!(failure.suppressed.len(), 2);
-    assert_eq!(output, "closed argument\nclosed result\n");
+    // This fixture's place plan is the call's resume plan, so the second run
+    // names entry zero as the return plan to observe the switch itself.
+    for replaced in [false, true] {
+        let (_, checked, mut program) = compile(RETURN_DELIVERY);
+        let root = program.fns[named(&checked, "main").0 as usize];
+        let call = call(&program, &checked, root, "transfer");
+        assert_eq!(program.writebacks[call.writebacks as usize].len(), 1);
+        let writeback = program.writebacks[call.writebacks as usize][0];
+        let Root::Local(slot) = writeback.root else {
+            panic!("a local list owns this place")
+        };
+        let PlanKind::PendingCall { resume } = kind(&program, program.body(root).unwind[call.pc])
+        else {
+            panic!("the call holds its taken argument before dispatch")
+        };
+        assert!(matches!(
+            kind(&program, writeback.return_plan),
+            PlanKind::Scope
+        ));
+        assert_eq!(
+            writeback.return_plan, resume,
+            "this place plan is the call's"
+        );
+        let return_plan = if replaced {
+            program.writebacks[call.writebacks as usize][0].return_plan = 0;
+            assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+            assert_ne!(resume, 0);
+            0
+        } else {
+            resume
+        };
+        let (output, failure) = exercise(
+            &program,
+            &checked,
+            2,
+            false,
+            staged(root, call.pc),
+            |vm, root_site| {
+                assert!(vm.step_instruction().expect("dispatch").is_none());
+                assert_eq!(vm.frames.len(), 2);
+                assert_eq!(vm.frames[0].plan, resume);
+                let base = vm.frames[0].base;
+                vm.set_reg(
+                    base,
+                    slot,
+                    Value::List(WzList::from_values(std::iter::empty())),
+                );
+                while !(vm.frames.len() == 1 && vm.frames[0].deferred.is_some()) {
+                    vm.step()
+                        .expect("the callee returns and the delivery starts");
+                }
+                assert_eq!(vm.frames[0].plan, return_plan);
+                assert!(vm.frames[0].taken.is_empty());
+                vm.run_scheduled(root_site)
+                    .expect_err("the host-invalidated writeback fails")
+            },
+        );
+        assert_eq!(failure.cause, FailureCause::Panic);
+        assert!(failure.message.contains("out of bounds"), "{failure:?}");
+        assert_eq!(failure.suppressed.len(), 2);
+        assert_eq!(output, "closed argument\nclosed result\n");
+    }
     for &native in backends() {
         let (output, result) = run(RETURN_DELIVERY, 3, "main", native);
         assert!(result.is_ok(), "{result:?}");
@@ -407,7 +472,7 @@ fn cancellation_at_an_inserted_release_runs_the_realigned_plan() {
         let (_, checked, program) = compile(source);
         let root = program.fns[named(&checked, "main").0 as usize];
         let body = program.body(root);
-        let (staged, release, expected) = if after_call {
+        let (staged_at, release, expected) = if after_call {
             let call = body
                 .code
                 .iter()
@@ -443,8 +508,7 @@ fn cancellation_at_an_inserted_release_runs_the_realigned_plan() {
             &checked,
             3,
             false,
-            root,
-            staged,
+            staged(root, staged_at),
             |vm, root_site| {
                 while !(vm.frames.len() == 1 && vm.frames[0].pc == release) {
                     vm.step_instruction().expect("the value call returns");
@@ -496,8 +560,7 @@ fn a_native_trap_hands_the_frames_back_with_their_resume_plans() {
             &checked,
             3,
             true,
-            root,
-            call.pc,
+            staged(root, call.pc),
             |vm, root_site| {
                 // The native region runs the rest of the chain in one step.
                 let mut steps = 0;
@@ -558,8 +621,7 @@ fn a_native_resource_limit_hands_the_frames_back_with_their_resume_plans() {
         &checked,
         3,
         true,
-        root,
-        call.pc,
+        staged(root, call.pc),
         |vm, root_site| {
             let failure = vm
                 .step_instruction()
