@@ -58,12 +58,48 @@ pub struct Writeback {
     /// The place, so a trap on the way out points where a trap on the way in
     /// would have.
     pub span: Span,
+    /// The scope plan the caller runs when writing this parameter back fails.
+    pub return_plan: u32,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct CleanupDrop {
     pub slot: u32,
     pub moved: Vec<Vec<u32>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum PlanKind {
+    Scope,
+    /// The instruction holds argument owners it has taken so far; `resume` is
+    /// the scope plan that applies once it no longer does.
+    PendingCall {
+        resume: u32,
+    },
+}
+
+/// One interned abnormal-exit plan ([ADR-0147]). A pending-call plan runs the
+/// owners its call has taken, newest first, before its entries.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct CleanupPlan {
+    pub entries: Vec<CleanupDrop>,
+    pub kind: PlanKind,
+}
+
+impl CleanupPlan {
+    /// `Program.cleanups[0]`.
+    pub const EMPTY_SCOPE: Self = Self {
+        entries: Vec::new(),
+        kind: PlanKind::Scope,
+    };
+}
+
+/// A scope plan is its own resume plan.
+pub(crate) fn resume_plan(cleanups: &[CleanupPlan], plan: u32) -> u32 {
+    match cleanups[plan as usize].kind {
+        PlanKind::Scope => plan,
+        PlanKind::PendingCall { resume } => resume,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -327,8 +363,8 @@ pub struct Body {
     pub resource_masks: Vec<Vec<bool>>,
     /// Resource-mask index for each instruction.
     pub resource_states: Vec<u32>,
-    /// Pre-instruction caller cleanup during argument seating and defaults.
-    pub pending_call_drops: Vec<Option<u32>>,
+    /// The abnormal-exit plan each instruction names in `Program.cleanups`.
+    pub unwind: Vec<u32>,
     /// Maximum dead heap cells this activation may retain for same-frame reuse.
     pub reuse_capacity: u32,
     /// Slots that a non-escaping closure shares, so they live in cells.
@@ -350,7 +386,7 @@ pub struct Program {
     pub(crate) paths: Vec<Vec<Proj>>,
     pub(crate) captures: Vec<Vec<CaptureSrc>>,
     pub(crate) writebacks: Vec<Vec<Writeback>>,
-    pub(crate) cleanups: Vec<Vec<CleanupDrop>>,
+    pub(crate) cleanups: Vec<CleanupPlan>,
     /// Closure site → body, so calling a closure value finds its code.
     pub(crate) closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
     pub(crate) checked_identity: Option<Arc<()>>,
@@ -426,14 +462,6 @@ impl Program {
         }
         self.writebacks.push(writebacks);
         self.writebacks.len() as u32 - 1
-    }
-
-    pub(crate) fn intern_cleanup(&mut self, cleanup: Vec<CleanupDrop>) -> u32 {
-        if let Some(index) = self.cleanups.iter().position(|entry| *entry == cleanup) {
-            return index as u32;
-        }
-        self.cleanups.push(cleanup);
-        self.cleanups.len() as u32 - 1
     }
 }
 

@@ -173,7 +173,10 @@ struct Frame {
     deferred: Option<Box<Panic>>,
     /// Raw parameter window owned until the first instruction begins.
     entry_params: Option<usize>,
-    pending_call: Option<PendingCall>,
+    /// The abnormal-exit plan this frame runs now ([ADR-0147]).
+    plan: u32,
+    /// Argument owners the current call has taken so far, oldest first.
+    taken: Vec<Reg>,
     call_site: Site,
     #[cfg(not(target_family = "wasm"))]
     native: Option<crate::native::NativeState>,
@@ -181,11 +184,6 @@ struct Frame {
     native_resident: bool,
     #[cfg(not(target_family = "wasm"))]
     native_suppressed_pc: Option<usize>,
-}
-
-struct PendingCall {
-    drops: u32,
-    taken: Vec<Reg>,
 }
 
 struct Cleanup {
@@ -707,7 +705,8 @@ impl<'a> Vm<'a> {
             cleanup: None,
             deferred: None,
             entry_params: None,
-            pending_call: None,
+            plan: 0,
+            taken: Vec::new(),
             call_site: Site { module, span },
             #[cfg(not(target_family = "wasm"))]
             native: None,
@@ -822,7 +821,8 @@ impl<'a> Vm<'a> {
             cleanup: None,
             deferred: None,
             entry_params,
-            pending_call: None,
+            plan: 0,
+            taken: Vec::new(),
             call_site: site,
             #[cfg(not(target_family = "wasm"))]
             native: None,
@@ -1370,40 +1370,24 @@ impl<'a> Vm<'a> {
         });
     }
 
+    /// The unwinding frame's current plan: the argument owners it has taken,
+    /// newest first, then the plan's entries.
     fn unwind_cursor(&mut self, site: Site) -> FrameUnwind {
-        let pending = self
-            .frames
-            .last_mut()
-            .and_then(|frame| frame.pending_call.take());
-        let drops = match pending {
-            Some(pending) => pending
-                .taken
-                .into_iter()
-                .rev()
-                .map(|slot| CleanupDrop {
-                    slot,
-                    moved: Vec::new(),
-                })
-                .chain(
-                    self.program.cleanups[pending.drops as usize]
-                        .iter()
-                        .cloned(),
-                )
-                .collect(),
-            None => self
-                .checked
-                .tables(site.module)
-                .unwind_drops
-                .get(&site.span)
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|drop| CleanupDrop {
-                    slot: drop.slot,
-                    moved: drop.moved,
-                })
-                .collect(),
-        };
+        let frame = self.frames.last_mut().expect("frame being unwound");
+        let drops = std::mem::take(&mut frame.taken)
+            .into_iter()
+            .rev()
+            .map(|slot| CleanupDrop {
+                slot,
+                moved: Vec::new(),
+            })
+            .chain(
+                self.program.cleanups[frame.plan as usize]
+                    .entries
+                    .iter()
+                    .cloned(),
+            )
+            .collect();
         FrameUnwind {
             site,
             drops,
@@ -1411,6 +1395,13 @@ impl<'a> Vm<'a> {
             leaves: VecDeque::new(),
             arg: 0,
         }
+    }
+
+    /// The frame no longer holds the argument owners of its current plan.
+    fn resume_plan(&mut self, index: usize) {
+        let frame = &mut self.frames[index];
+        frame.plan = resume_plan(&self.program.cleanups, frame.plan);
+        frame.taken.clear();
     }
 
     fn entry_unwind_cursor(&mut self, site: Site) -> FrameUnwind {
@@ -1711,11 +1702,8 @@ impl<'a> Vm<'a> {
             .as_ref()
             .is_some_and(|cleanup| matches!(&cleanup.after, CleanupAfter::Delivery { .. }));
         if !delivering {
-            self.frames[index].pending_call =
-                info.pending_call_drops[pc].map(|drops| PendingCall {
-                    drops,
-                    taken: Vec::new(),
-                });
+            self.frames[index].plan = info.unwind[pc];
+            self.frames[index].taken.clear();
         }
         if self.fuel == 0 {
             self.fuel = FUEL;
@@ -1735,13 +1723,13 @@ impl<'a> Vm<'a> {
         #[cfg(not(target_family = "wasm"))]
         if let Some(native) = self.native {
             if self.frames[index].native_resident {
-                self.frames[index].pending_call = None;
+                self.resume_plan(index);
                 return self.step_native(index);
             }
             let suppressed = self.frames[index].native_suppressed_pc.take() == Some(pc);
             let supported = native.supports_region(body, pc);
             if supported && !suppressed {
-                self.frames[index].pending_call = None;
+                self.resume_plan(index);
                 self.import_native(index);
                 return self.step_native(index);
             }
@@ -2035,7 +2023,7 @@ impl<'a> Vm<'a> {
                 if starts {
                     let mut leaves = VecDeque::new();
                     let program = self.program;
-                    for drop in &program.cleanups[cleanup as usize] {
+                    for drop in &program.cleanups[cleanup as usize].entries {
                         let value = self.take_cleanup_reg(base, drop.slot);
                         leaves.extend(cleanup_plan(value, &self.checked.world, &drop.moved));
                     }
@@ -2218,6 +2206,7 @@ impl<'a> Vm<'a> {
                         root,
                         path,
                         span,
+                        ..
                     } = *writeback;
                     let mut target = self.take_root(index, root);
                     let projs = self.program.paths[path as usize].clone();
@@ -2225,11 +2214,9 @@ impl<'a> Vm<'a> {
                         self.take_projected(&mut target, &projs, base, Site { module, span });
                     self.write_root(root, target);
                     self.set_reg(base, start + param, taken?);
-                    if let Some(pending) = &mut self.frames[index].pending_call {
-                        pending.taken.push(start + param);
-                    }
+                    self.frames[index].taken.push(start + param);
                 }
-                self.frames[index].pending_call = None;
+                self.resume_plan(index);
                 return self.call(
                     index,
                     base,
@@ -2621,9 +2608,10 @@ impl<'a> Vm<'a> {
                 let caller = frame
                     .caller
                     .expect("a nested continuation retains its caller");
-                let parent = &self.frames[at - 1];
+                let parent = &mut self.frames[at - 1];
                 assert_eq!(parent.body, caller.body);
                 assert_eq!(parent.pc, caller.pc as usize);
+                let parent_base = parent.base;
                 let caller_info = self.program.body(caller.body);
                 assert!(
                     matches!(caller_info.code[caller.call_pc as usize],
@@ -2631,6 +2619,11 @@ impl<'a> Vm<'a> {
                     if dst == caller.dst && start == caller.arg_start && count == caller.arg_count),
                     "handoff retains the original call delivery"
                 );
+                parent.plan = resume_plan(
+                    &self.program.cleanups,
+                    caller_info.unwind[caller.call_pc as usize],
+                );
+                parent.taken.clear();
                 let site = Site {
                     module: caller_info.module,
                     span: caller_info.spans[caller.call_pc as usize],
@@ -2643,7 +2636,7 @@ impl<'a> Vm<'a> {
                 });
                 let ret = Ret {
                     dst: caller.dst,
-                    caller_base: parent.base,
+                    caller_base: parent_base,
                     writebacks: 0,
                     named: true,
                     cache_const: None,
@@ -2693,17 +2686,14 @@ impl<'a> Vm<'a> {
             }
         }
         let active = self.frames.last_mut().expect("an exported continuation");
-        active.pending_call = self
+        active.plan = self
             .program
             .body(active.body)
-            .pending_call_drops
+            .unwind
             .get(active.pc)
             .copied()
-            .flatten()
-            .map(|drops| PendingCall {
-                drops,
-                taken: Vec::new(),
-            });
+            .unwrap_or(0);
+        active.taken.clear();
         self.frames.len() - 1
     }
 
@@ -2724,9 +2714,9 @@ impl<'a> Vm<'a> {
             frame.cache_const,
         );
         let entries = self.program.writebacks[writebacks as usize].clone();
-        let finals: Vec<(Root, u32, Span, Value)> = entries
+        let finals: Vec<(Writeback, Value)> = entries
             .into_iter()
-            .map(|w| (w.root, w.path, w.span, self.take_cleanup_reg(base, w.param)))
+            .map(|w| (w, self.take_cleanup_reg(base, w.param)))
             .collect();
         let retired = self.pop_frame();
         if let Some(id) = cache_const {
@@ -2740,24 +2730,26 @@ impl<'a> Vm<'a> {
             return Ok(value);
         }
         let mut finals = finals.into_iter();
-        while let Some((root, path, at, final_value)) = finals.next() {
+        while let Some((writeback, final_value)) = finals.next() {
             let frame = self.frames.len() - 1;
             let caller_frame = self.frames.last().expect("caller");
             let caller = caller_frame.base;
             let module = self.program.body(caller_frame.body).module;
+            let at = writeback.span;
             // The callee can invalidate the place it was handed (shortening
             // the list the inout argument pointed into) so writing back is a
             // second chance to trap, not a formality.
             if let Err(failure) = self.write_place(
                 frame,
-                root,
-                path,
+                writeback.root,
+                writeback.path,
                 final_value,
                 caller,
                 Site { module, span: at },
             ) {
+                self.frames[frame].plan = writeback.return_plan;
                 let mut owned = vec![failure.value];
-                owned.extend(finals.map(|(_, _, _, value)| value));
+                owned.extend(finals.map(|(_, value)| value));
                 let pending = self.materialize(value);
                 let cleanup = self.finish_delivery(
                     DeliveryTarget {
@@ -3885,6 +3877,10 @@ impl<'a> Vm<'a> {
                         frame.pc = state.pc() as usize;
                         if frame.pc != 0 {
                             frame.entry_params = None;
+                            frame.plan = resume_plan(
+                                &self.program.cleanups,
+                                self.program.body(frame.body).unwind[frame.pc],
+                            );
                         }
                         frame.native = Some(state);
                         frame.native_resident = true;

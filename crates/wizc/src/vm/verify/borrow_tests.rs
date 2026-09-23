@@ -2,7 +2,7 @@ use super::*;
 use crate::check::types::{FnId, ModuleId};
 use crate::span::Span;
 
-use super::super::code::{CleanupDrop, Writeback};
+use super::super::code::{CleanupDrop, CleanupPlan, PlanKind, Writeback};
 
 const STALE: &str = "a borrowed slot retains its original live owner";
 const OWNED: &str = "an owning operation has an owned slot";
@@ -22,7 +22,7 @@ fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
         result_scalar: None,
         resource_masks: vec![Vec::new()],
         resource_states: vec![0; code.len()],
-        pending_call_drops: vec![None; code.len()],
+        unwind: vec![0; code.len()],
         reuse_capacity: 0,
         cells: Vec::new(),
         spans: vec![Span::new(0, 0); code.len()],
@@ -35,12 +35,13 @@ fn program(bodies: Vec<Body>) -> Program {
         fns: (0..bodies.len() as u32).map(BodyId).collect(),
         bodies,
         writebacks: vec![Vec::new()],
+        cleanups: vec![CleanupPlan::EMPTY_SCOPE],
         ..Program::default()
     }
 }
 
 fn check(program: &Program) -> Result<(), ExecutionError> {
-    verify(program, &vec![Vec::new(); program.bodies.len()])
+    verify(program)
 }
 
 fn refuses(program: &Program, body: u32, pc: u32, invariant: &'static str) {
@@ -58,6 +59,13 @@ fn drop_slot(slot: Reg) -> CleanupDrop {
     CleanupDrop {
         slot,
         moved: Vec::new(),
+    }
+}
+
+fn scope(entries: Vec<CleanupDrop>) -> CleanupPlan {
+    CleanupPlan {
+        entries,
+        kind: PlanKind::Scope,
     }
 }
 
@@ -299,15 +307,22 @@ fn cleanup_and_pending_cleanup_require_owned_slots() {
                 if pending {
                     Op::Unit(3)
                 } else {
-                    Op::Cleanup(2, 0)
+                    Op::Cleanup(2, 1)
                 },
                 Op::Unit(3),
                 Op::Return(3),
             ],
         )]);
-        program.cleanups = vec![vec![drop_slot(1)]];
+        program.cleanups.push(CleanupPlan {
+            entries: vec![drop_slot(1)],
+            kind: if pending {
+                PlanKind::PendingCall { resume: 0 }
+            } else {
+                PlanKind::Scope
+            },
+        });
         if pending {
-            program.bodies[0].pending_call_drops[2] = Some(0);
+            program.bodies[0].unwind[2] = 1;
         }
         assert_eq!(check(&program), Ok(()));
         program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
@@ -328,9 +343,9 @@ fn releasing_a_cell_preserves_its_borrows_but_cleanup_consumes_its_payload() {
         ],
     )]);
     program.bodies[0].cells = vec![0];
-    program.cleanups = vec![vec![drop_slot(0)]];
+    program.cleanups.push(scope(vec![drop_slot(0)]));
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].code[1] = Op::Cleanup(3, 0);
+    program.bodies[0].code[1] = Op::Cleanup(3, 1);
     refuses(&program, 0, 2, STALE);
 }
 
@@ -497,7 +512,7 @@ fn a_named_return_cannot_be_delivered_over_its_borrowed_owner() {
 fn callee_owned_demands_propagate_through_forwarding_functions() {
     let mut program = program(vec![
         returning_caller(2),
-        body(2, 1, vec![Op::Cleanup(1, 0), Op::Unit(1), Op::Return(1)]),
+        body(2, 1, vec![Op::Cleanup(1, 1), Op::Unit(1), Op::Return(1)]),
         body(
             3,
             1,
@@ -508,7 +523,7 @@ fn callee_owned_demands_propagate_through_forwarding_functions() {
             ],
         ),
     ]);
-    program.cleanups = vec![vec![drop_slot(0)]];
+    program.cleanups.push(scope(vec![drop_slot(0)]));
     program.bodies[0].code[1] = Op::Dup(1, 0);
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
@@ -519,9 +534,9 @@ fn callee_owned_demands_propagate_through_forwarding_functions() {
 fn cell_parameters_materialize_admitted_borrows() {
     let mut program = program(vec![
         returning_caller(1),
-        body(2, 1, vec![Op::Cleanup(1, 0), Op::Unit(1), Op::Return(1)]),
+        body(2, 1, vec![Op::Cleanup(1, 1), Op::Unit(1), Op::Return(1)]),
     ]);
-    program.cleanups = vec![vec![drop_slot(0)]];
+    program.cleanups.push(scope(vec![drop_slot(0)]));
     program.bodies[1].cells = vec![0];
     program.bodies[0].code[3] = Op::Int(0, 2);
     assert_eq!(check(&program), Ok(()));
@@ -634,6 +649,7 @@ fn normal_writeback_extraction_requires_an_owned_parameter() {
         root: Root::Local(0),
         path: 0,
         span: Span::new(0, 0),
+        return_plan: 0,
     }]);
     assert_eq!(check(&program), Ok(()));
     program.bodies[1].code[1] = Op::Borrow(0, Root::Local(1));

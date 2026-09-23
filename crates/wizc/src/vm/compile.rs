@@ -77,10 +77,11 @@ fn compile_validated(
                 .collect(),
             // Index 0 of the writeback table is the shared empty entry.
             writebacks: vec![Vec::new()],
-            cleanups: Vec::new(),
+            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
             ..Program::default()
         },
+        plans: HashMap::from([(CleanupPlan::EMPTY_SCOPE, 0)]),
         frames: Vec::new(),
         work: Vec::new(),
         pending: Vec::new(),
@@ -126,35 +127,9 @@ fn compile_validated(
     while let Some(job) = compiler.pending.pop() {
         compiler.compile_pending(job);
     }
-    // A trapping instruction hands the checker's unwind plan its owners, so
-    // those registers are still in use there however dead normal flow makes
-    // them look.
-    let unwinding: Vec<Vec<Reg>> = compiler
-        .program
-        .bodies
-        .iter()
-        .map(|body| {
-            let plans = &compiler.checked.tables(body.module).unwind_drops;
-            let mut slots: Vec<Reg> = body
-                .spans
-                .iter()
-                .filter_map(|span| plans.get(span))
-                .flatten()
-                .map(|drop| drop.slot)
-                .collect();
-            slots.extend(body.pending_call_drops.iter().flatten().flat_map(|index| {
-                compiler.program.cleanups[*index as usize]
-                    .iter()
-                    .map(|drop| drop.slot)
-            }));
-            slots.sort_unstable();
-            slots.dedup();
-            slots
-        })
-        .collect();
-    crate::vm::verify::verify(&compiler.program, &unwinding)?;
-    crate::vm::memory::optimize(&mut compiler.program, &unwinding);
-    crate::vm::verify::verify(&compiler.program, &unwinding)?;
+    crate::vm::verify::verify(&compiler.program)?;
+    crate::vm::memory::optimize(&mut compiler.program);
+    crate::vm::verify::verify(&compiler.program)?;
     Ok(compiler.program)
 }
 
@@ -235,7 +210,7 @@ struct FrameBuilder {
     resources: Vec<bool>,
     resource_masks: HashMap<Vec<bool>, u32>,
     resource_states: Vec<u32>,
-    pending_call_drops: Vec<Option<u32>>,
+    unwind: Vec<u32>,
     loops: Vec<LoopCtx>,
     scopes: u32,
 }
@@ -251,6 +226,8 @@ struct Compiler<'a> {
     checked: &'a Checked,
     units: &'a [ModuleUnit<'a>],
     program: Program,
+    /// Every interned plan, so an emit finds its plan without a scan.
+    plans: HashMap<CleanupPlan, u32>,
     frames: Vec<FrameBuilder>,
     work: Vec<walk::Step<'a>>,
     pending: Vec<Pending>,
@@ -275,7 +252,7 @@ impl<'a> Compiler<'a> {
             result_scalar: None,
             resource_masks: Vec::new(),
             resource_states: Vec::new(),
-            pending_call_drops: Vec::new(),
+            unwind: Vec::new(),
             reuse_capacity: 0,
             cells: Vec::new(),
             code: Vec::new(),
@@ -307,6 +284,11 @@ impl<'a> Compiler<'a> {
     }
 
     fn emit(&mut self, op: Op, span: Span) -> usize {
+        let plan = self.scope_plan(span);
+        self.emit_planned(op, span, plan)
+    }
+
+    fn emit_planned(&mut self, op: Op, span: Span, plan: u32) -> usize {
         let assigned = op.assigned_reg();
         let hinted_scalar = assigned
             .and_then(|reg| self.take_scalar_hint(reg))
@@ -469,7 +451,7 @@ impl<'a> Compiler<'a> {
         frame.code.push(op);
         frame.spans.push(span);
         frame.resource_states.push(state);
-        frame.pending_call_drops.push(None);
+        frame.unwind.push(plan);
         frame.scalar_results.push(scalar_result);
         frame.code.len() - 1
     }
@@ -765,7 +747,7 @@ impl<'a> Compiler<'a> {
                 .unwrap_or_default(),
             resource_masks: HashMap::new(),
             resource_states: Vec::new(),
-            pending_call_drops: Vec::new(),
+            unwind: Vec::new(),
             loops: Vec::new(),
             scopes: 0,
             param_bounds,
@@ -809,7 +791,7 @@ impl<'a> Compiler<'a> {
             target.resource_masks[state as usize] = resources;
         }
         target.resource_states = frame.resource_states;
-        target.pending_call_drops = frame.pending_call_drops;
+        target.unwind = frame.unwind;
         target.reuse_capacity = frame.code.len() as u32;
         target.cells = cells;
         target.code = frame.code;
@@ -914,14 +896,17 @@ impl<'a> Compiler<'a> {
         let Some(drops) = self.tables(module).drops.get(&at).cloned() else {
             return;
         };
-        let cleanup = drops
+        let entries = drops
             .into_iter()
             .map(|drop| CleanupDrop {
                 slot: drop.slot,
                 moved: drop.moved,
             })
             .collect();
-        let cleanup = self.program.intern_cleanup(cleanup);
+        let cleanup = self.intern_plan(CleanupPlan {
+            entries,
+            kind: PlanKind::Scope,
+        });
         let mark = self.mark();
         let arg = self.temp();
         self.emit(Op::Cleanup(arg, cleanup), at);

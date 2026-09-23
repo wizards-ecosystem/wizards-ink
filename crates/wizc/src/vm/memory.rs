@@ -5,7 +5,10 @@
 //! use of an owned value into a transfer. The runtime therefore sees the
 //! precise dup/drop boundary instead of guessing from an `Rc` count.
 
-use super::code::{Body, Callee, CaptureSrc, Op, Program, Proj, Reg, Root};
+use super::code::{
+    Body, Callee, CaptureSrc, CleanupPlan, Op, PlanKind, Program, Proj, Reg, Root, Writeback,
+    resume_plan,
+};
 
 #[cfg(test)]
 mod oracle;
@@ -34,23 +37,14 @@ pub(crate) fn live_in(program: &Program, body: &Body) -> Vec<Vec<bool>> {
     solve_liveness(&body.code, &flows, body.registers as usize).0
 }
 
-/// `unwinding` names, per body, the registers some unwind plan in it owns.
-pub(crate) fn optimize(program: &mut Program, unwinding: &[Vec<Reg>]) {
+pub(crate) fn optimize(program: &mut Program) {
     let paths = &program.paths;
     let captures = &program.captures;
     let cleanups = &program.cleanups;
     let writebacks = &program.writebacks;
 
-    for (index, body) in program.bodies.iter_mut().enumerate() {
-        let mut unwound = unwinding.get(index).cloned().unwrap_or_default();
-        unwound.extend(
-            body.pending_call_drops
-                .iter()
-                .flatten()
-                .flat_map(|plan| cleanups[*plan as usize].iter().map(|drop| drop.slot)),
-        );
-        unwound.sort_unstable();
-        unwound.dedup();
+    for body in program.bodies.iter_mut() {
+        let unwound = plan_owned_registers(cleanups, writebacks, body);
         let flows: Vec<Flow> = body
             .code
             .iter()
@@ -63,7 +57,7 @@ pub(crate) fn optimize(program: &mut Program, unwinding: &[Vec<Reg>]) {
             .code
             .iter()
             .filter_map(|op| match op {
-                Op::Cleanup(_, cleanup) => Some(&cleanups[*cleanup as usize]),
+                Op::Cleanup(_, cleanup) => Some(&cleanups[*cleanup as usize].entries),
                 _ => None,
             })
             .flatten()
@@ -117,11 +111,46 @@ pub(crate) fn optimize(program: &mut Program, unwinding: &[Vec<Reg>]) {
     }
 }
 
+/// The registers a body's plans own: the entries of every instruction's plan,
+/// of each pending-call plan's resume plan, and of each writeback's return
+/// plan. A trapping instruction hands them to its plan, so they stay in use
+/// however dead normal flow makes them look.
+fn plan_owned_registers(
+    cleanups: &[CleanupPlan],
+    writebacks: &[Vec<Writeback>],
+    body: &Body,
+) -> Vec<Reg> {
+    let resumes = body.unwind.iter().map(|&plan| resume_plan(cleanups, plan));
+    let returns = body
+        .code
+        .iter()
+        .filter_map(|op| match *op {
+            Op::Call(_, _, _, _, table) => Some(table),
+            _ => None,
+        })
+        .flat_map(|table| {
+            writebacks[table as usize]
+                .iter()
+                .map(|entry| entry.return_plan)
+        });
+    let mut owned: Vec<Reg> = body
+        .unwind
+        .iter()
+        .copied()
+        .chain(resumes)
+        .chain(returns)
+        .flat_map(|plan| cleanups[plan as usize].entries.iter().map(|drop| drop.slot))
+        .collect();
+    owned.sort_unstable();
+    owned.dedup();
+    owned
+}
+
 fn borrow_call_arguments(
     body: &mut Body,
     flows: &[Flow],
     live_out: &[Vec<bool>],
-    writebacks: &[Vec<super::code::Writeback>],
+    writebacks: &[Vec<Writeback>],
 ) {
     let entries = branch_entries(&body.code);
     for load in 0..body.code.len() {
@@ -215,8 +244,8 @@ fn borrow_projection_bases(
     body: &mut Body,
     paths: &[Vec<Proj>],
     captures: &[Vec<CaptureSrc>],
-    cleanups: &[Vec<super::code::CleanupDrop>],
-    writebacks: &[Vec<super::code::Writeback>],
+    cleanups: &[CleanupPlan],
+    writebacks: &[Vec<Writeback>],
     live_out: &[Vec<bool>],
 ) {
     let flows: Vec<Flow> = body
@@ -247,7 +276,7 @@ fn borrow_projection_bases(
                 || consumes(body.code[consumer], owner, captures)
                 || matches!(body.code[consumer], Op::IterTake(_, src, _) if src == owner)
                 || matches!(body.code[consumer], Op::Cleanup(_, plan)
-                    if cleanups[plan as usize].iter().any(|drop| drop.slot == owner))
+                    if cleanups[plan as usize].entries.iter().any(|drop| drop.slot == owner))
             {
                 break;
             }
@@ -274,8 +303,8 @@ fn insert_releases(
     body: &mut Body,
     paths: &[Vec<Proj>],
     captures: &[Vec<CaptureSrc>],
-    cleanups: &[Vec<super::code::CleanupDrop>],
-    writebacks: &[Vec<super::code::Writeback>],
+    cleanups: &[CleanupPlan],
+    writebacks: &[Vec<Writeback>],
     unwound: &[Reg],
 ) {
     if body.code.is_empty() {
@@ -388,16 +417,26 @@ fn insert_releases(
     let old_spans = std::mem::take(&mut body.spans);
     let old_resource_states = std::mem::take(&mut body.resource_states);
     let old_scalar_results = std::mem::take(&mut body.scalar_results);
-    let old_pending_call_drops = std::mem::take(&mut body.pending_call_drops);
+    let old_unwind = std::mem::take(&mut body.unwind);
     debug_assert_eq!(old_code.len(), old_spans.len());
     debug_assert_eq!(old_code.len(), old_resource_states.len());
     debug_assert_eq!(old_code.len(), old_scalar_results.len());
-    debug_assert_eq!(old_code.len(), old_pending_call_drops.len());
+    debug_assert_eq!(old_code.len(), old_unwind.len());
+    // An inserted instruction runs with the argument owners of a pending
+    // instruction it precedes, and otherwise with the resume plan of the
+    // instruction it follows.
+    let inserted_plan = |from: usize, before: usize| {
+        old_unwind
+            .get(before)
+            .copied()
+            .filter(|&plan| matches!(cleanups[plan as usize].kind, PlanKind::PendingCall { .. }))
+            .unwrap_or_else(|| resume_plan(cleanups, old_unwind[from]))
+    };
     body.code.reserve(end as usize);
     body.spans.reserve(end as usize);
     body.resource_states.reserve(end as usize);
     body.scalar_results.reserve(end as usize);
-    body.pending_call_drops.reserve(end as usize);
+    body.unwind.reserve(end as usize);
     for (pc, (op, span)) in old_code
         .iter()
         .copied()
@@ -408,14 +447,14 @@ fn insert_releases(
         body.spans.push(span);
         body.resource_states.push(old_resource_states[pc]);
         body.scalar_results.push(old_scalar_results[pc]);
-        body.pending_call_drops.push(old_pending_call_drops[pc]);
+        body.unwind.push(old_unwind[pc]);
+        let plan = inserted_plan(pc, pc + 1);
         for &reg in &after[pc] {
             body.code.push(Op::Release(reg));
             body.spans.push(span);
             body.resource_states.push(old_resource_states[pc]);
             body.scalar_results.push(None);
-            body.pending_call_drops
-                .push(old_pending_call_drops.get(pc + 1).copied().flatten());
+            body.unwind.push(plan);
         }
     }
     for pc in 0..old_code.len() {
@@ -429,28 +468,25 @@ fn insert_releases(
             | Op::JumpIfIntGe(_, _, target) => target,
             _ => unreachable!("only a conditional has a split target edge"),
         };
-        let pending = old_pending_call_drops
-            .get(target as usize)
-            .copied()
-            .flatten();
+        let plan = inserted_plan(pc, target as usize);
         for &reg in &target_edges[pc] {
             body.code.push(Op::Release(reg));
             body.spans.push(span);
             body.resource_states.push(old_resource_states[pc]);
             body.scalar_results.push(None);
-            body.pending_call_drops.push(pending);
+            body.unwind.push(plan);
         }
         body.code
             .push(Op::Jump(remap_target(target, &mapping, end)));
         body.spans.push(span);
         body.resource_states.push(old_resource_states[pc]);
         body.scalar_results.push(None);
-        body.pending_call_drops.push(pending);
+        body.unwind.push(plan);
     }
     debug_assert_eq!(body.code.len(), body.spans.len());
     debug_assert_eq!(body.code.len(), body.resource_states.len());
     debug_assert_eq!(body.code.len(), body.scalar_results.len());
-    debug_assert_eq!(body.code.len(), body.pending_call_drops.len());
+    debug_assert_eq!(body.code.len(), body.unwind.len());
     debug_assert_eq!(body.code.len(), end as usize);
 }
 
@@ -595,8 +631,8 @@ fn flow(
     op: &Op,
     paths: &[Vec<Proj>],
     captures: &[Vec<CaptureSrc>],
-    cleanups: &[Vec<super::code::CleanupDrop>],
-    writebacks: &[Vec<super::code::Writeback>],
+    cleanups: &[CleanupPlan],
+    writebacks: &[Vec<Writeback>],
 ) -> Flow {
     let mut flow = Flow::default();
     let mut use_reg = |reg| push_once(&mut flow.uses, reg);
@@ -700,7 +736,7 @@ fn flow(
         Op::Cleanup(reg, cleanup) => {
             use_reg(reg);
             def_reg(reg);
-            for drop in &cleanups[cleanup as usize] {
+            for drop in &cleanups[cleanup as usize].entries {
                 use_reg(drop.slot);
             }
         }
@@ -897,7 +933,7 @@ mod tests {
             result_scalar: None,
             resource_masks: vec![Vec::new()],
             resource_states: vec![0; code.len()],
-            pending_call_drops: vec![None; code.len()],
+            unwind: vec![0; code.len()],
             reuse_capacity: code.len() as u32,
             cells: Vec::new(),
             spans: vec![Span::new(0, 0); code.len()],
@@ -912,9 +948,10 @@ mod tests {
                 3,
                 vec![Op::Load(1, Root::Local(0)), Op::Dup(2, 1), Op::Return(2)],
             )],
+            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
-        optimize(&mut program, &[]);
+        optimize(&mut program);
 
         assert!(matches!(program.bodies[0].code[0], Op::TakeLoad(1, _)));
         assert!(matches!(program.bodies[0].code[1], Op::Move(2, 1)));
@@ -927,10 +964,11 @@ mod tests {
                 2,
                 vec![Op::Str(0, 0), Op::Format(1, 0, 0), Op::Return(1)],
             )],
+            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
 
-        optimize(&mut program, &[]);
+        optimize(&mut program);
 
         assert_eq!(
             program.bodies[0].code,
@@ -956,11 +994,12 @@ mod tests {
                 ],
             )],
             paths: vec![vec![Proj::Index(2)]],
+            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
         program.bodies[0].params = 1;
 
-        optimize(&mut program, &[]);
+        optimize(&mut program);
 
         assert!(matches!(
             program.bodies[0].code[0],
@@ -989,9 +1028,10 @@ mod tests {
                 bodies: vec![caller],
                 paths: vec![vec![Proj::Index(2)]],
                 writebacks: vec![Vec::new()],
+                cleanups: vec![CleanupPlan::EMPTY_SCOPE],
                 ..Program::default()
             };
-            optimize(&mut program, &[]);
+            optimize(&mut program);
             assert!(matches!(program.bodies[0].code[0], Op::Load(..)));
         }
     }
@@ -1009,6 +1049,7 @@ mod tests {
         Program {
             bodies: vec![caller],
             writebacks: vec![Vec::new()],
+            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         }
     }
@@ -1016,7 +1057,7 @@ mod tests {
     #[test]
     fn a_call_argument_borrows_its_stable_owner_through_seating() {
         let mut program = argument_program(vec![Op::Int(4, 7)]);
-        optimize(&mut program, &[]);
+        optimize(&mut program);
         assert_eq!(program.bodies[0].code[0], Op::Borrow(1, Root::Local(0)));
         assert!(program.bodies[0].code.contains(&Op::Move(2, 1)));
         assert!(!program.bodies[0].code.contains(&Op::Release(0)));
@@ -1041,7 +1082,7 @@ mod tests {
             vec![Op::JumpIfFalse(0, 2)],
         ] {
             let mut program = argument_program(between);
-            optimize(&mut program, &[]);
+            optimize(&mut program);
             assert!(!matches!(program.bodies[0].code[0], Op::Borrow(..)));
         }
     }
@@ -1050,12 +1091,12 @@ mod tests {
     fn call_argument_borrowing_refuses_cells_and_resource_owners() {
         let mut cell = argument_program(Vec::new());
         cell.bodies[0].cells.push(0);
-        optimize(&mut cell, &[]);
+        optimize(&mut cell);
         assert!(matches!(cell.bodies[0].code[0], Op::Load(..)));
 
         let mut resource = argument_program(Vec::new());
         resource.bodies[0].resource_masks[0] = vec![true];
-        optimize(&mut resource, &[]);
+        optimize(&mut resource);
         assert!(matches!(resource.bodies[0].code[0], Op::Load(..)));
     }
 
@@ -1081,8 +1122,9 @@ mod tests {
                 root: Root::Local(4),
                 path: 0,
                 span: Span::new(0, 0),
+                return_plan: 0,
             }]);
-            optimize(&mut program, &[]);
+            optimize(&mut program);
             assert!(!matches!(program.bodies[0].code[0], Op::Borrow(..)));
         }
     }
@@ -1094,8 +1136,8 @@ mod tests {
         program.bodies[0].spans.push(Span::new(0, 0));
         program.bodies[0].resource_states.push(0);
         program.bodies[0].scalar_results.push(None);
-        program.bodies[0].pending_call_drops.push(None);
-        optimize(&mut program, &[]);
+        program.bodies[0].unwind.push(0);
+        optimize(&mut program);
         assert!(matches!(program.bodies[0].code[0], Op::Load(..)));
     }
 
@@ -1106,11 +1148,12 @@ mod tests {
                 2,
                 vec![Op::Int(0, 7), Op::Format(1, 0, 0), Op::Return(1)],
             )],
+            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
         program.bodies[0].scalar[0] = true;
 
-        optimize(&mut program, &[]);
+        optimize(&mut program);
 
         assert!(
             !program.bodies[0]
@@ -1135,10 +1178,11 @@ mod tests {
                     Op::Return(3),
                 ],
             )],
+            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
 
-        optimize(&mut program, &[]);
+        optimize(&mut program);
 
         let code = &program.bodies[0].code;
         let Op::JumpIfFalse(_, target) = code[2] else {

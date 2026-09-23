@@ -3,7 +3,7 @@ use crate::ast::{ClosureId, ItemId};
 use crate::check::types::{FnId, ModuleId};
 use crate::span::Span;
 
-use super::super::code::{CleanupDrop, Writeback};
+use super::super::code::{CleanupDrop, CleanupPlan, PlanKind, Writeback};
 
 fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
     Body {
@@ -19,7 +19,7 @@ fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
         result_scalar: None,
         resource_masks: vec![Vec::new()],
         resource_states: vec![0; code.len()],
-        pending_call_drops: vec![None; code.len()],
+        unwind: vec![0; code.len()],
         reuse_capacity: 0,
         cells: Vec::new(),
         spans: vec![Span::new(0, 0); code.len()],
@@ -32,12 +32,13 @@ fn program(registers: u32, params: u32, code: Vec<Op>) -> Program {
         bodies: vec![body(registers, params, code)],
         fns: vec![BodyId(0)],
         writebacks: vec![Vec::new()],
+        cleanups: vec![CleanupPlan::EMPTY_SCOPE],
         ..Program::default()
     }
 }
 
 fn check(program: &Program) -> Result<(), ExecutionError> {
-    verify(program, &vec![Vec::new(); program.bodies.len()])
+    verify(program)
 }
 
 fn refuses(program: &Program, pc: u32) {
@@ -229,6 +230,7 @@ fn inout_program(code: Vec<Op>) -> Program {
         root: Root::Local(0),
         path: 0,
         span: Span::new(0, 0),
+        return_plan: 0,
     }]);
     program
 }
@@ -287,6 +289,7 @@ fn a_writeback_parameter_cannot_name_multiple_destinations() {
         root: Root::Local(3),
         path: 0,
         span: Span::new(0, 0),
+        return_plan: 0,
     });
     assert_eq!(check(&program), Ok(()));
     program.writebacks[1][1].param = 0;
@@ -302,10 +305,13 @@ fn a_writeback_parameter_cannot_name_multiple_destinations() {
 
 fn cleanup_program(params: u32, code: Vec<Op>) -> Program {
     let mut program = program(2, params, code);
-    program.cleanups.push(vec![CleanupDrop {
-        slot: 0,
-        moved: Vec::new(),
-    }]);
+    program.cleanups.push(CleanupPlan {
+        entries: vec![CleanupDrop {
+            slot: 0,
+            moved: Vec::new(),
+        }],
+        kind: PlanKind::Scope,
+    });
     program
 }
 
@@ -314,23 +320,23 @@ fn cleanup_reads_owners_without_reading_or_guaranteeing_its_scratch() {
     assert_eq!(
         check(&cleanup_program(
             1,
-            vec![Op::Cleanup(1, 0), Op::Unit(1), Op::Return(1)]
+            vec![Op::Cleanup(1, 1), Op::Unit(1), Op::Return(1)]
         )),
         Ok(())
     );
     refuses(
-        &cleanup_program(1, vec![Op::Cleanup(1, 0), Op::Return(1)]),
+        &cleanup_program(1, vec![Op::Cleanup(1, 1), Op::Return(1)]),
         1,
     );
     refuses(
-        &cleanup_program(0, vec![Op::Cleanup(1, 0), Op::Unit(1), Op::Return(1)]),
+        &cleanup_program(0, vec![Op::Cleanup(1, 1), Op::Unit(1), Op::Return(1)]),
         0,
     );
 }
 
 #[test]
 fn cleanup_consumes_plain_owners_and_retains_created_cells() {
-    let mut program = cleanup_program(1, vec![Op::Cleanup(1, 0), Op::Return(0)]);
+    let mut program = cleanup_program(1, vec![Op::Cleanup(1, 1), Op::Return(0)]);
     refuses(&program, 1);
     program.bodies[0].cells = vec![0];
     assert_eq!(check(&program), Ok(()));
@@ -339,7 +345,6 @@ fn cleanup_consumes_plain_owners_and_retains_created_cells() {
 #[test]
 fn empty_cleanup_preserves_the_scratch_initialization_state() {
     let mut initialized = program(1, 1, vec![Op::Cleanup(0, 0), Op::Return(0)]);
-    initialized.cleanups.push(Vec::new());
     assert_eq!(check(&initialized), Ok(()));
     initialized.bodies[0].params = 0;
     refuses(&initialized, 1);
@@ -624,15 +629,15 @@ fn possible_cleanup_calls_clear_a_borrowed_scratch_tag() {
         3,
         vec![
             Op::Borrow(1, Root::Local(2)),
-            Op::Cleanup(1, 0),
+            Op::Cleanup(1, 1),
             Op::TakeReadPath(3, 1, 0),
             Op::Dup(3, 1),
             Op::Return(3),
         ],
     );
-    program.cleanups.push(Vec::new());
+    program.cleanups.push(CleanupPlan::EMPTY_SCOPE);
     assert_eq!(check(&program), Ok(()));
-    program.cleanups[0].push(CleanupDrop {
+    program.cleanups[1].entries.push(CleanupDrop {
         slot: 0,
         moved: Vec::new(),
     });

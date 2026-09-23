@@ -11,7 +11,9 @@ mod place_tests;
 
 use crate::interp::ExecutionError;
 
-use super::code::{Body, BodyId, Callee, CaptureSrc, Op, Program, Proj, Reg, Root};
+use super::code::{
+    Body, BodyId, Callee, CaptureSrc, CleanupPlan, Op, PlanKind, Program, Proj, Reg, Root,
+};
 
 #[derive(Clone, Copy, Default)]
 struct Site {
@@ -43,7 +45,7 @@ impl Site {
     }
 }
 
-pub(super) fn verify(program: &Program, unwinding: &[Vec<Reg>]) -> Result<(), ExecutionError> {
+pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     let site = Site::default();
     site.require(
         u32::try_from(program.bodies.len()).is_ok(),
@@ -54,8 +56,8 @@ pub(super) fn verify(program: &Program, unwinding: &[Vec<Reg>]) -> Result<(), Ex
         "writeback entry zero is empty",
     )?;
     site.require(
-        unwinding.len() == program.bodies.len(),
-        "unwinding metadata aligns with bodies",
+        program.cleanups.first() == Some(&CleanupPlan::EMPTY_SCOPE),
+        "plan entry zero is the empty scope plan",
     )?;
     for body in program
         .fns
@@ -98,9 +100,9 @@ pub(super) fn verify(program: &Program, unwinding: &[Vec<Reg>]) -> Result<(), Ex
             captures: std::cell::Cell::new(0),
         };
         verifier.metadata()?;
-        verifier.regs(&unwinding[index])?;
         for (pc, &op) in body.code.iter().enumerate() {
             verifier.site.pc = Some(pc as u32);
+            verifier.instruction_plan(body.unwind[pc])?;
             verifier.op(op)?;
         }
         captures.push(verifier.captures.get());
@@ -150,9 +152,12 @@ impl BodyVerifier<'_> {
         self.site.require(
             body.code.len() == body.spans.len()
                 && body.code.len() == body.scalar_results.len()
-                && body.code.len() == body.resource_states.len()
-                && body.code.len() == body.pending_call_drops.len(),
+                && body.code.len() == body.resource_states.len(),
             "instruction metadata aligns with code",
+        )?;
+        self.site.require(
+            body.code.len() == body.unwind.len(),
+            "instruction plans align with code",
         )?;
         for mask in &body.resource_masks {
             self.site.require(
@@ -170,16 +175,6 @@ impl BodyVerifier<'_> {
                 state,
                 "a resource state names an existing mask",
             )?;
-        }
-        for &plan in body.pending_call_drops.iter().flatten() {
-            let drops = self.site.get(
-                &self.program.cleanups,
-                plan,
-                "a pending call names an existing cleanup plan",
-            )?;
-            for drop in drops {
-                self.reg(drop.slot)?;
-            }
         }
         for &cell in &body.cells {
             self.reg(cell)?;
@@ -205,6 +200,40 @@ impl BodyVerifier<'_> {
     fn regs(&self, regs: &[Reg]) -> Result<(), ExecutionError> {
         for &reg in regs {
             self.reg(reg)?;
+        }
+        Ok(())
+    }
+
+    fn plan(&self, index: u32, invariant: &'static str) -> Result<&CleanupPlan, ExecutionError> {
+        let plan = self.site.get(&self.program.cleanups, index, invariant)?;
+        for drop in &plan.entries {
+            self.site.require(
+                drop.slot < self.body.registers,
+                "a plan slot lies within its frame",
+            )?;
+        }
+        Ok(plan)
+    }
+
+    fn scope_plan(
+        &self,
+        index: u32,
+        existing: &'static str,
+        scope: &'static str,
+    ) -> Result<(), ExecutionError> {
+        let plan = self.plan(index, existing)?;
+        self.site
+            .require(matches!(plan.kind, PlanKind::Scope), scope)
+    }
+
+    fn instruction_plan(&self, index: u32) -> Result<(), ExecutionError> {
+        let plan = self.plan(index, "an instruction names an existing plan")?;
+        if let PlanKind::PendingCall { resume } = plan.kind {
+            self.scope_plan(
+                resume,
+                "a resume plan names an existing plan",
+                "a resume plan is a scope plan",
+            )?;
         }
         Ok(())
     }
@@ -366,14 +395,11 @@ impl BodyVerifier<'_> {
             }
             Op::Cleanup(reg, index) => {
                 self.reg(reg)?;
-                let cleanup = self.site.get(
-                    &self.program.cleanups,
+                self.scope_plan(
                     index,
                     "a cleanup index names an existing plan",
+                    "a structural cleanup names a scope plan",
                 )?;
-                for drop in cleanup {
-                    self.reg(drop.slot)?;
-                }
             }
             Op::List(dst, start, count)
             | Op::Tuple(dst, start, count)
@@ -487,6 +513,11 @@ impl BodyVerifier<'_> {
                     )?;
                     self.root(writeback.root)?;
                     self.path(writeback.path)?;
+                    self.scope_plan(
+                        writeback.return_plan,
+                        "a return plan names an existing plan",
+                        "a return plan is a scope plan",
+                    )?;
                 }
             }
             Op::CallDefault(dst, body) => {

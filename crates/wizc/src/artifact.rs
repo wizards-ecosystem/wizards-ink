@@ -390,7 +390,7 @@ fn lower_instruction(
             if program
                 .cleanups
                 .get(cleanup as usize)
-                .is_some_and(Vec::is_empty) =>
+                .is_some_and(|plan| plan.entries.is_empty()) =>
         {
             I::Nop
         }
@@ -629,7 +629,7 @@ mod tests {
             result_scalar: Some(ScalarType::Unit),
             resource_masks: Vec::new(),
             resource_states: vec![0; code.len()],
-            pending_call_drops: vec![None; code.len()],
+            unwind: vec![0; code.len()],
             reuse_capacity: 0,
             cells: Vec::new(),
             spans: vec![Span::new(0, 0); code.len()],

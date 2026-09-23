@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, VecDeque};
 
 use super::borrows::{Provenance, Summary};
 use super::places::{Places, Slots};
-use super::{Body, Callee, CaptureSrc, ExecutionError, Op, Program, Proj, Reg, Root, Site};
+use super::{
+    Body, Callee, CaptureSrc, ExecutionError, Op, PlanKind, Program, Proj, Reg, Root, Site,
+};
 
 #[derive(Clone)]
 struct State {
@@ -362,13 +364,14 @@ impl State {
                 self.write(dst);
             }
             Op::Cleanup(scratch, plan) => {
-                for drop in &program.cleanups[plan as usize] {
+                let entries = &program.cleanups[plan as usize].entries;
+                for drop in entries {
                     self.read(drop.slot, site)?;
                     self.slot(drop.slot).owned(summary, site)?;
                     self.invalidate(drop.slot);
                     self.take(drop.slot, site)?;
                 }
-                if !program.cleanups[plan as usize].is_empty() {
+                if !entries.is_empty() {
                     self.invalidate_cells();
                     self.invalidate(scratch);
                     self.borrowed[scratch as usize / 64] &= !(1 << (scratch % 64));
@@ -634,8 +637,9 @@ fn verify_body(
                 pc: Some(pc as u32),
                 ..site
             };
-            if let Some(plan) = body.pending_call_drops[pc] {
-                for drop in &program.cleanups[plan as usize] {
+            let plan = &program.cleanups[body.unwind[pc] as usize];
+            if let PlanKind::PendingCall { .. } = plan.kind {
+                for drop in &plan.entries {
                     state.read(drop.slot, site)?;
                     state.slot(drop.slot).owned(&mut summary, site)?;
                 }
