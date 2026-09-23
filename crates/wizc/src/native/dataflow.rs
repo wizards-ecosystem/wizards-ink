@@ -146,6 +146,83 @@ pub(super) fn kills(op: Op, program: &Program) -> Vec<Reg> {
     killed
 }
 
+pub(super) fn writes(op: Op, program: &Program, reg: Reg) -> bool {
+    let mut hit = false;
+    each_kill(op, program, |killed| hit |= killed == reg);
+    hit
+}
+
+pub(super) fn reaches_without_write(
+    body: &Body,
+    program: &Program,
+    from: usize,
+    target: usize,
+    reg: Reg,
+) -> bool {
+    let mut seen = vec![false; body.code.len()];
+    let mut work = vec![from];
+    while let Some(pc) = work.pop() {
+        if pc == target {
+            return true;
+        }
+        if pc >= body.code.len() || mem::replace(&mut seen[pc], true) {
+            continue;
+        }
+        if writes(body.code[pc], program, reg) {
+            continue;
+        }
+        work.extend(op_successors(body, pc));
+    }
+    false
+}
+
+pub(super) fn entry_reaches_without_write(
+    body: &Body,
+    program: &Program,
+    before: usize,
+    reg: Reg,
+) -> bool {
+    reaches_without_write(body, program, 0, before, reg)
+}
+
+/// Every write of `reg`, producer or not, with a path to `before` that
+/// writes it no further.
+pub(super) fn reaching_writes(
+    body: &Body,
+    program: &Program,
+    before: usize,
+    reg: Reg,
+) -> Vec<(usize, Op)> {
+    body.code
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(at, op)| {
+            writes(*op, program, reg)
+                && op_successors(body, *at)
+                    .into_iter()
+                    .any(|successor| reaches_without_write(body, program, successor, before, reg))
+        })
+        .collect()
+}
+
+/// The one write reaching `before`, and only when it produces `reg`.
+pub(super) fn unique_reaching_assignment(
+    body: &Body,
+    program: &Program,
+    before: usize,
+    reg: Reg,
+) -> Option<(usize, Op)> {
+    if entry_reaches_without_write(body, program, before, reg) {
+        return None;
+    }
+    let writes = reaching_writes(body, program, before, reg);
+    let [(at, op)] = writes.as_slice() else {
+        return None;
+    };
+    (op.assigned_reg() == Some(reg)).then_some((*at, *op))
+}
+
 pub(super) fn reverse_postorder(body: &Body) -> Vec<usize> {
     let len = body.code.len();
     let mut order = Vec::with_capacity(len);

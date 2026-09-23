@@ -30,7 +30,10 @@ mod dataflow;
 mod preparation;
 mod sign;
 use calls::emit_call_request;
-use dataflow::{forward, kills, op_successors};
+use dataflow::{
+    entry_reaches_without_write, forward, kills, op_successors, reaching_writes,
+    unique_reaching_assignment,
+};
 use sign::{RangeGuards, SignFacts};
 
 use preparation::{borrowed_list_origin, scalar_kind_at};
@@ -4618,7 +4621,7 @@ fn scalar_closure_plan(
         .into_iter()
         .map(|(reg, moved)| {
             (!outer.cells.contains(&reg))
-                .then(|| scalar_kind_at(outer, pc, reg))
+                .then(|| scalar_kind_at(outer, program, pc, reg))
                 .flatten()
                 .map(|kind| (reg, moved, kind))
         })
@@ -4800,11 +4803,13 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                 }
                 Op::Project(dst, src, _) => {
                     outgoing[dst as usize] = outgoing[src as usize]
-                        && (relaxed_projections || scalar_kind_at(body, pc, dst).is_none());
+                        && (relaxed_projections
+                            || scalar_kind_at(body, program, pc, dst).is_none());
                 }
                 Op::TakeProject(dst, src, _) => {
                     outgoing[dst as usize] = outgoing[src as usize]
-                        && (relaxed_projections || scalar_kind_at(body, pc, dst).is_none());
+                        && (relaxed_projections
+                            || scalar_kind_at(body, program, pc, dst).is_none());
                     outgoing[src as usize] = false;
                 }
                 Op::VariantRef(dst, _, _)
@@ -4854,9 +4859,9 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                 return false;
             }
             visiting.push((body_id, before, reg));
-            let Some((pc, op)) = unique_reaching_assignment(body, before, reg) else {
-                return reaching_assignments(body, before, reg).is_empty()
-                    && entry_reaches_without_assignment(body, before, reg)
+            let Some((pc, op)) = unique_reaching_assignment(body, program, before, reg) else {
+                return reaching_writes(body, program, before, reg).is_empty()
+                    && entry_reaches_without_write(body, program, before, reg)
                     && (reg < body.params)
                     && parameters[body_id.0 as usize][reg as usize] == DirectParameterKind::Tree;
             };
@@ -4876,7 +4881,8 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                     reg = src;
                 }
                 Op::Load(_, Root::Local(local)) | Op::TakeLoad(_, Root::Local(local)) => {
-                    let Some((store_pc, store)) = unique_reaching_assignment(body, pc, local)
+                    let Some((store_pc, store)) =
+                        unique_reaching_assignment(body, program, pc, local)
                     else {
                         return false;
                     };
@@ -5329,36 +5335,10 @@ fn function_callees(program: &Program, body: BodyId) -> Vec<BodyId> {
         .collect()
 }
 
-fn assigned_reg(op: Op) -> Option<Reg> {
-    op.assigned_reg()
-}
-
-fn reaches_without_assignment(body: &Body, from: usize, target: usize, reg: Reg) -> bool {
-    let mut seen = vec![false; body.code.len()];
-    let mut work = vec![from];
-    while let Some(pc) = work.pop() {
-        if pc == target {
-            return true;
-        }
-        if pc >= body.code.len() || std::mem::replace(&mut seen[pc], true) {
-            continue;
-        }
-        if assigned_reg(body.code[pc]) == Some(reg) {
-            continue;
-        }
-        work.extend(op_successors(body, pc));
-    }
-    false
-}
-
-fn entry_reaches_without_assignment(body: &Body, before: usize, reg: Reg) -> bool {
-    reaches_without_assignment(body, 0, before, reg)
-}
-
 fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
     fn transfer(body: &Body, program: &Program, op: Op, input: &[bool]) -> Vec<bool> {
         let mut state = input.to_vec();
-        if let Some(dst) = assigned_reg(op) {
+        if let Some(dst) = op.assigned_reg() {
             state[dst as usize] = !body.scalar[dst as usize];
         }
         match op {
@@ -5488,31 +5468,6 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
     states
 }
 
-fn reaching_assignments(body: &Body, before: usize, reg: Reg) -> Vec<(usize, Op)> {
-    body.code
-        .iter()
-        .copied()
-        .enumerate()
-        .filter(|(at, op)| {
-            assigned_reg(*op) == Some(reg)
-                && op_successors(body, *at)
-                    .into_iter()
-                    .any(|successor| reaches_without_assignment(body, successor, before, reg))
-        })
-        .collect()
-}
-
-fn unique_reaching_assignment(body: &Body, before: usize, reg: Reg) -> Option<(usize, Op)> {
-    if entry_reaches_without_assignment(body, before, reg) {
-        return None;
-    }
-    let assignments = reaching_assignments(body, before, reg);
-    let [assignment] = assignments.as_slice() else {
-        return None;
-    };
-    Some(*assignment)
-}
-
 fn guaranteed_tree_value(
     body: &Body,
     mut before: usize,
@@ -5521,7 +5476,7 @@ fn guaranteed_tree_value(
     body_functions: &[Option<FuncRef>],
 ) -> bool {
     for _ in 0..body.code.len() {
-        let Some((pc, op)) = unique_reaching_assignment(body, before, reg) else {
+        let Some((pc, op)) = unique_reaching_assignment(body, program, before, reg) else {
             return false;
         };
         match op {
@@ -5540,7 +5495,8 @@ fn guaranteed_tree_value(
                 reg = src;
             }
             Op::Load(_, Root::Local(local)) | Op::TakeLoad(_, Root::Local(local)) => {
-                let Some((store_pc, store)) = unique_reaching_assignment(body, pc, local) else {
+                let Some((store_pc, store)) = unique_reaching_assignment(body, program, pc, local)
+                else {
                     return false;
                 };
                 let source = match store {
@@ -5579,8 +5535,8 @@ fn can_reach(body: &Body, from: usize, target: usize) -> bool {
     false
 }
 
-fn borrowed_list_owner(body: &Body, before: usize, reg: Reg) -> Option<Reg> {
-    borrowed_list_origin(body, before, reg).map(|(_, owner)| owner)
+fn borrowed_list_owner(body: &Body, program: &Program, before: usize, reg: Reg) -> Option<Reg> {
+    borrowed_list_origin(body, program, before, reg).map(|(_, owner)| owner)
 }
 
 fn invalidates_list_root(op: Op, owner: Reg, program: &Program) -> bool {
@@ -5607,7 +5563,7 @@ fn native_list_guards(
     for (pc, op) in body.code.iter().copied().enumerate() {
         let (owner, path) = match op {
             Op::TakeReadPath(_, src, path) => {
-                let Some(owner) = borrowed_list_owner(body, pc, src) else {
+                let Some(owner) = borrowed_list_owner(body, program, pc, src) else {
                     continue;
                 };
                 (owner, path)
@@ -5655,7 +5611,7 @@ fn native_list_guards(
         }
         guarded[pc] = Some(owner);
         if let Op::TakeReadPath(_, borrowed, _) = op
-            && let Some((at, _)) = borrowed_list_origin(body, pc, borrowed)
+            && let Some((at, _)) = borrowed_list_origin(body, program, pc, borrowed)
         {
             guarded_borrows[at] = true;
         }
@@ -5755,7 +5711,8 @@ fn collect_tree_schemas(program: &Program) -> (Vec<TreeSchema>, Vec<Vec<u8>>) {
                 schema_tags.push(
                     (start..start + fields)
                         .map(|reg| {
-                            scalar_kind_at(body, pc, reg).map_or(SLOT_TREE_OBJECT, ScalarKind::tag)
+                            scalar_kind_at(body, program, pc, reg)
+                                .map_or(SLOT_TREE_OBJECT, ScalarKind::tag)
                                 as u8
                         })
                         .collect(),
@@ -6047,6 +6004,7 @@ fn direct_guarded_returns(body: &Body, schemas: &[TreeSchema]) -> Vec<DirectGuar
 
 fn fused_struct_projects(
     body: &Body,
+    program: &Program,
     native: &[bool],
     entries: &[bool],
 ) -> (Vec<Option<FusedStruct>>, Vec<bool>) {
@@ -6060,7 +6018,7 @@ fn fused_struct_projects(
         predecessors.as_slice() == [pc - 1]
     }
 
-    fn scalar_shuffle(body: &Body, pc: usize, forbidden: [Reg; 3]) -> bool {
+    fn scalar_shuffle(body: &Body, program: &Program, pc: usize, forbidden: [Reg; 3]) -> bool {
         let (dst, src) = match body.code[pc] {
             Op::Dup(dst, src)
             | Op::Move(dst, src)
@@ -6072,7 +6030,7 @@ fn fused_struct_projects(
         };
         !forbidden.contains(&dst)
             && !forbidden.contains(&src)
-            && scalar_kind_at(body, pc, src).is_some()
+            && scalar_kind_at(body, program, pc, src).is_some()
     }
 
     let mut fused = vec![None; body.code.len()];
@@ -6118,7 +6076,7 @@ fn fused_struct_projects(
                 || (pc..=project_pc).any(|at| !native[at] || skipped[at])
                 || (store_pc..=project_pc)
                     .any(|at| entries[at] || !only_fallthrough_predecessor(body, at))
-                || (middle == 1 && !scalar_shuffle(body, pc + 2, [local, taken, project]))
+                || (middle == 1 && !scalar_shuffle(body, program, pc + 2, [local, taken, project]))
             {
                 continue;
             }
@@ -6303,7 +6261,7 @@ fn compile_body(
     let guards = RangeGuards::analyze(body, program);
     let (list_guards, guarded_lists, guarded_borrows) =
         native_list_guards(body, program, entries, &sign);
-    let (fused_structs, struct_skipped) = fused_struct_projects(body, native, entries);
+    let (fused_structs, struct_skipped) = fused_struct_projects(body, program, native, entries);
     let (fused_pairs, pair_skipped) = if direct {
         (vec![None; body.code.len()], vec![false; body.code.len()])
     } else {
@@ -7536,12 +7494,12 @@ fn direct_scalar_kind_at(
     mut reg: Reg,
 ) -> Option<ScalarKind> {
     for _ in 0..context.body.code.len().max(1) {
-        if let Some(kind) =
-            context.kinds[reg as usize].or_else(|| scalar_kind_at(context.body, before, reg))
+        if let Some(kind) = context.kinds[reg as usize]
+            .or_else(|| scalar_kind_at(context.body, context.program, before, reg))
         {
             return Some(kind);
         }
-        let (pc, op) = unique_reaching_assignment(context.body, before, reg)?;
+        let (pc, op) = unique_reaching_assignment(context.body, context.program, before, reg)?;
         if let Some(kind) = context.body.scalar_results.get(pc).copied().flatten() {
             return Some(kind.into());
         }
@@ -7559,7 +7517,8 @@ fn direct_scalar_kind_at(
                 reg = src;
             }
             Op::Load(_, Root::Local(local)) | Op::TakeLoad(_, Root::Local(local)) => {
-                let (store, op) = unique_reaching_assignment(context.body, pc, local)?;
+                let (store, op) =
+                    unique_reaching_assignment(context.body, context.program, pc, local)?;
                 let source = match op {
                     Op::Store(Root::Local(_), source) | Op::TakeStore(Root::Local(_), source) => {
                         source
@@ -7598,7 +7557,7 @@ fn emit_tree_take_project(
     let result_kind = context.body.scalar_results[pc].map(ScalarKind::from);
     let projected_tag = result_kind
         .or(context.kinds[dst as usize])
-        .or_else(|| scalar_kind_at(context.body, pc, dst))
+        .or_else(|| scalar_kind_at(context.body, context.program, pc, dst))
         .map_or(SLOT_TREE_OBJECT, ScalarKind::tag);
     if field != 0 || result_kind.is_some() {
         let field_pointer =
@@ -10290,7 +10249,7 @@ mod tests {
             2,
         );
         let loop_body = &loop_program.bodies[0];
-        let assignments = reaching_assignments(loop_body, 1, 0)
+        let assignments = reaching_writes(loop_body, &loop_program, 1, 0)
             .into_iter()
             .map(|(pc, _)| pc)
             .collect::<Vec<_>>();
@@ -10299,18 +10258,26 @@ mod tests {
         assert!(facts.nonnegative_at(1, 0));
         assert_eq!(facts.upper_bound_at(1, 0), None);
 
-        let mut branch_body = program(vec![Op::JumpIfTrue(1, 2), Op::Int(0, 0), Op::Return(0)], 2)
-            .bodies
-            .pop()
-            .expect("branch body");
-        branch_body.params = 2;
-        assert!(entry_reaches_without_assignment(&branch_body, 2, 0));
-        assert_eq!(unique_reaching_assignment(&branch_body, 2, 0), None);
+        let mut branch_program =
+            program(vec![Op::JumpIfTrue(1, 2), Op::Int(0, 0), Op::Return(0)], 2);
+        branch_program.bodies[0].params = 2;
+        let branch_body = &branch_program.bodies[0];
+        assert!(entry_reaches_without_write(
+            branch_body,
+            &branch_program,
+            2,
+            0
+        ));
+        assert_eq!(
+            unique_reaching_assignment(branch_body, &branch_program, 2, 0),
+            None
+        );
 
+        let branch_body = &mut branch_program.bodies[0];
         branch_body.scalar_types[0] = None;
         branch_body.scalar_results[1] = Some(ScalarType::Float);
         branch_body.code[1] = Op::Float(0, 0.0);
-        assert!(scalar_kind_at(&branch_body, 2, 0).is_none());
+        assert!(scalar_kind_at(&branch_program.bodies[0], &branch_program, 2, 0).is_none());
     }
 
     #[test]
@@ -10332,7 +10299,7 @@ mod tests {
 
     #[test]
     fn borrowed_list_origins_merge_control_flow_predecessors() {
-        let body = program(
+        let program = program(
             vec![
                 Op::Borrow(2, Root::Local(0)),
                 Op::JumpIfTrue(3, 4),
@@ -10341,12 +10308,11 @@ mod tests {
                 Op::Return(2),
             ],
             4,
-        )
-        .bodies
-        .pop()
-        .expect("body");
-
-        assert_eq!(borrowed_list_origin(&body, 4, 2), None);
+        );
+        assert_eq!(
+            borrowed_list_origin(&program.bodies[0], &program, 4, 2),
+            None
+        );
     }
 
     #[test]

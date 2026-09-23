@@ -357,3 +357,64 @@ fn kills_cover_every_written_register_of_every_instruction() {
         }
     }
 }
+
+#[test]
+fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
+    use crate::check::types::FnId;
+    use crate::span::Span;
+    use crate::vm::code::{CleanupDrop, Writeback};
+    let at = |writes: Vec<(usize, Op)>| writes.into_iter().map(|(pc, _)| pc).collect::<Vec<_>>();
+    let mut with_writeback = program(
+        vec![
+            Op::Int(0, 5),
+            Op::Call(1, Callee::Fn(FnId(0)), 2, 0, 1),
+            Op::Return(0),
+        ],
+        3,
+    );
+    with_writeback.paths = vec![Vec::new()];
+    with_writeback.writebacks = vec![
+        Vec::new(),
+        vec![Writeback {
+            param: 0,
+            root: Root::Local(0),
+            path: 0,
+            span: Span::new(0, 0),
+        }],
+    ];
+    let body = &with_writeback.bodies[0];
+    assert_eq!(at(reaching_writes(body, &with_writeback, 1, 0)), [0]);
+    assert_eq!(at(reaching_writes(body, &with_writeback, 2, 0)), [1]);
+    assert_eq!(
+        unique_reaching_assignment(body, &with_writeback, 1, 0),
+        Some((0, Op::Int(0, 5)))
+    );
+    assert_eq!(
+        unique_reaching_assignment(body, &with_writeback, 2, 0),
+        None
+    );
+    assert!(!entry_reaches_without_write(body, &with_writeback, 2, 0));
+    assert!(entry_reaches_without_write(body, &with_writeback, 0, 0));
+
+    for write in [
+        Op::TakePlace(1, Root::Local(0), 0),
+        Op::TupleWrite(Root::Local(0), 0, 1, 0),
+        Op::Release(0),
+        Op::Move(1, 0),
+        Op::Cleanup(1, 0),
+    ] {
+        let mut fixture = program(vec![Op::Int(0, 5), write, Op::Return(0)], 2);
+        fixture.paths = vec![Vec::new()];
+        fixture.cleanups = vec![vec![CleanupDrop {
+            slot: 0,
+            moved: Vec::new(),
+        }]];
+        let body = &fixture.bodies[0];
+        assert_eq!(at(reaching_writes(body, &fixture, 2, 0)), [1], "{write:?}");
+        assert_eq!(
+            unique_reaching_assignment(body, &fixture, 2, 0),
+            None,
+            "{write:?}"
+        );
+    }
+}

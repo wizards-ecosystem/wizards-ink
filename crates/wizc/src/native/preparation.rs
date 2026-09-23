@@ -17,7 +17,12 @@ enum ScalarStep {
     Merge(ScalarFrame),
 }
 
-pub(super) fn scalar_kind_at(body: &Body, before: usize, reg: Reg) -> Option<ScalarKind> {
+pub(super) fn scalar_kind_at(
+    body: &Body,
+    program: &Program,
+    before: usize,
+    reg: Reg,
+) -> Option<ScalarKind> {
     #[cfg(feature = "stack-profile")]
     crate::stack_profile::sample("native.proof.scalar");
     let mut visiting = HashSet::new();
@@ -37,8 +42,8 @@ pub(super) fn scalar_kind_at(body: &Body, before: usize, reg: Reg) -> Option<Sca
                 if !visiting.insert(query) {
                     return None;
                 }
-                let definitions = reaching_assignments(body, before, reg).into_iter();
-                let found = if entry_reaches_without_assignment(body, before, reg) {
+                let definitions = reaching_writes(body, program, before, reg).into_iter();
+                let found = if entry_reaches_without_write(body, program, before, reg) {
                     if reg >= body.params {
                         return None;
                     }
@@ -58,6 +63,9 @@ pub(super) fn scalar_kind_at(body: &Body, before: usize, reg: Reg) -> Option<Sca
                     result = frame.found;
                     continue;
                 };
+                if op.assigned_reg() != Some(frame.query.1) {
+                    return None;
+                }
                 pending.push(ScalarStep::Merge(frame));
                 result = if let Some(kind) = body.scalar_results[at] {
                     Some(kind.into())
@@ -123,6 +131,7 @@ pub(super) fn scalar_kind_at(body: &Body, before: usize, reg: Reg) -> Option<Sca
 
 pub(super) fn borrowed_list_origin(
     body: &Body,
+    program: &Program,
     mut before: usize,
     mut reg: Reg,
 ) -> Option<(usize, Reg)> {
@@ -133,7 +142,7 @@ pub(super) fn borrowed_list_origin(
         if !visiting.insert((before, reg)) {
             return None;
         }
-        let (at, op) = unique_reaching_assignment(body, before, reg)?;
+        let (at, op) = unique_reaching_assignment(body, program, before, reg)?;
         match op {
             Op::Borrow(_, Root::Local(owner)) => return Some((at, owner)),
             Op::Dup(_, src) | Op::Move(_, src) => {
