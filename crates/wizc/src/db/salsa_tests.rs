@@ -210,6 +210,33 @@ fn a_program_check_leaves_only_memo_owned_records_behind() {
     drop(db);
 }
 
+/// After the first cycle both texts have inputs and memos, so every later
+/// cycle is pure reuse: no record moves and no slot is freed.
+#[test]
+fn edit_and_revert_cycles_keep_every_arena_count_at_its_first_cycle_value() {
+    use crate::api::Session;
+    use crate::project::analyze_source;
+
+    let original = "fn main() {}\n";
+    let edited = "fn main() { let changed = 1 }\n";
+    let mut session = Session::from_modules(
+        vec![analyze_source("main", "main.wzi", original.to_string()).unwrap()],
+        0,
+    )
+    .unwrap();
+    let mut first = None;
+    for cycle in 1..=6 {
+        assert!(session.edit("main.wzi", edited.to_string()).unwrap());
+        assert!(session.edit("main.wzi", original.to_string()).unwrap());
+        let counts = session.retained().arenas;
+        assert_eq!((counts.roots, counts.roles, counts.programs), (0, 0, 0));
+        match first {
+            None => first = Some(counts),
+            Some(expected) => assert_eq!(counts, expected, "cycle {cycle}"),
+        }
+    }
+}
+
 #[test]
 fn checked_cache_replacement_and_database_drop_preserve_external_results() {
     let mut db = SalsaDatabase::default();
