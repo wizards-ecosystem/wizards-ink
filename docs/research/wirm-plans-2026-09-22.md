@@ -365,6 +365,36 @@ Without the memo, `emit` rebuilt and hashed the span's plan for every instructio
 the base did only at seats and calls; the memo restores the base's cost within the noise of
 this measurement. These are single-machine, shared-load numbers and not a general claim.
 
+## Gates
+
+Every gate below ran at `d90c707` on the Windows GNU host, from the worktree root with
+`CARGO_BUILD_JOBS=3`; the commit that adds this section changes nothing else. The logs are
+in the retained evidence under `gates-d90c707/`.
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| formatting | `cargo fmt --all -- --check` | clean |
+| Clippy | `cargo clippy --all-targets --locked -- -D warnings` | clean |
+| Clippy with the stack profile | `cargo clippy --all-targets --locked --features stack-profile -- -D warnings` | clean |
+| Clippy for wasm32 | `cargo clippy -p wizc --target wasm32-unknown-unknown --locked -- -D warnings` | clean |
+| VM library tests | `cargo test -p wizc --lib vm::` | 132 passed |
+| focused integration suites | `cargo test -p wizc --test vm --test resources --test differential --test corpus --test fixtures --test termination --test concurrency --test call_depth_defaults --test call_depth_children --test call_depth_portable --test call_depth_artifact` | 261 passed; 2 ignored, the two `differential` soaks |
+| complete suite | `cargo test --workspace --locked --no-fail-fast` | 2,821 passed, 0 failed, 3 ignored, in 78 test binaries and three doc-test runs; the ignored tests are the two `differential` soaks and `the_rehearsal_passes_its_own_tests_on_both_backends` |
+| documentation tests | `cargo test -p wizc --test law --test docs --test links` | 27 passed |
+| agent reference | `node scripts/generate_agent_reference.mjs --check` | clean |
+| site check | `node scripts/check.mjs` from `site/` with `MSYS_NO_PATHCONV=1`, `site/node_modules` a temporary junction to the main checkout's | 40 script tests passed; 45 Astro files, 0 errors, 0 warnings |
+| change contract | the round's trusted checker against this lane's contract | 33 changed paths, all within the declared paths |
+
+An earlier run of the complete suite, at `b5720ec`, stopped at `core_law` with Windows error
+0xc0000142 (a DLL-initialization failure under memory pressure) after 13 binaries; this run
+completed every binary.
+
+The retained memory gate has not run for this change. `./benchmarks/memory/run.ps1 -Samples 3`
+refuses on every commit since `583a4a2`, because the native arena tier prints a different
+`alloc_churn` result from the VM's; the fix is in progress on `lane/native-yield`. This
+lane's memory gate runs on a throwaway merge of this branch with that fix, so the unchanged
+retain, clone and allocation counts ADR-0147's acceptance asks for are not shown yet.
+
 ## Retained evidence
 
 The probe branch `probe/wirm-plans` holds the probe code (`f0c568a`, `4cab460`) and is not
