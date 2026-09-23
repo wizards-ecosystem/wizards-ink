@@ -434,6 +434,7 @@ impl Arenas {
         }
         let mut owned = Vec::new();
         let mut owned_capacity = 0;
+        let mut owned_prelude = None;
         let prepared = (|| {
             reserve_vec(budget, &mut owned, &mut owned_capacity, modules.len())?;
             for &module in modules {
@@ -443,6 +444,7 @@ impl Arenas {
             }
             if let Some(prelude) = implicit_prelude {
                 self.modules.retain(budget, prelude)?;
+                owned_prelude = Some(prelude);
             }
             self.programs.reserve(budget, fingerprint)
         })();
@@ -452,13 +454,13 @@ impl Arenas {
                 ProgramRecord {
                     modules: owned,
                     entry,
-                    implicit_prelude,
+                    implicit_prelude: owned_prelude,
                     fingerprint,
                     position: 0,
                 },
             )),
             Err(error) => {
-                for module in owned {
+                for module in owned.into_iter().chain(owned_prelude) {
                     self.release_module(module);
                 }
                 Err(error)

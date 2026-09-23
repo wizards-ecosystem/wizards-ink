@@ -29,8 +29,8 @@ fn text(value: &str) -> Arc<str> {
     Arc::from(value)
 }
 
-/// Retains one program over one module over one source over two texts, plus
-/// a role, and returns the program handle.
+/// Retains one program over one module and its implicit prelude, both over
+/// one source over two texts, plus a role, and returns the program handle.
 fn chain(
     store: &ArenaStore,
     budget: &dyn Budget,
@@ -45,7 +45,15 @@ fn chain(
         source,
         false,
     )?;
-    let program = store.retain_program(budget, root, &[module], 0, None)?;
+    let prelude = store.retain_module(
+        budget,
+        root,
+        &text("prelude"),
+        &text("prelude"),
+        source,
+        true,
+    )?;
+    let program = store.retain_program(budget, root, &[module], 0, Some(prelude))?;
     store.retain_role(
         budget,
         root,
@@ -60,9 +68,9 @@ fn chain(
 }
 
 const CHAIN: ArenaCounts = ArenaCounts {
-    texts: 5,
+    texts: 6,
     sources: 1,
-    modules: 1,
+    modules: 2,
     programs: 1,
     roles: 1,
     roots: 1,
