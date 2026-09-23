@@ -31,8 +31,8 @@ mod preparation;
 mod sign;
 use calls::emit_call_request;
 use dataflow::{
-    entry_reaches_without_write, forward, kills, op_successors, reaching_writes,
-    unique_reaching_assignment,
+    entry_reaches_without_assignment, entry_reaches_without_write, forward, kills, op_successors,
+    reaching_assignments, reaching_writes, unique_reaching_assignment,
 };
 use sign::{RangeGuards, SignFacts};
 
@@ -4621,7 +4621,7 @@ fn scalar_closure_plan(
         .into_iter()
         .map(|(reg, moved)| {
             (!outer.cells.contains(&reg))
-                .then(|| scalar_kind_at(outer, program, pc, reg))
+                .then(|| scalar_kind_at(outer, pc, reg))
                 .flatten()
                 .map(|kind| (reg, moved, kind))
         })
@@ -4803,13 +4803,11 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                 }
                 Op::Project(dst, src, _) => {
                     outgoing[dst as usize] = outgoing[src as usize]
-                        && (relaxed_projections
-                            || scalar_kind_at(body, program, pc, dst).is_none());
+                        && (relaxed_projections || scalar_kind_at(body, pc, dst).is_none());
                 }
                 Op::TakeProject(dst, src, _) => {
                     outgoing[dst as usize] = outgoing[src as usize]
-                        && (relaxed_projections
-                            || scalar_kind_at(body, program, pc, dst).is_none());
+                        && (relaxed_projections || scalar_kind_at(body, pc, dst).is_none());
                     outgoing[src as usize] = false;
                 }
                 Op::VariantRef(dst, _, _)
@@ -5711,8 +5709,7 @@ fn collect_tree_schemas(program: &Program) -> (Vec<TreeSchema>, Vec<Vec<u8>>) {
                 schema_tags.push(
                     (start..start + fields)
                         .map(|reg| {
-                            scalar_kind_at(body, program, pc, reg)
-                                .map_or(SLOT_TREE_OBJECT, ScalarKind::tag)
+                            scalar_kind_at(body, pc, reg).map_or(SLOT_TREE_OBJECT, ScalarKind::tag)
                                 as u8
                         })
                         .collect(),
@@ -6004,7 +6001,6 @@ fn direct_guarded_returns(body: &Body, schemas: &[TreeSchema]) -> Vec<DirectGuar
 
 fn fused_struct_projects(
     body: &Body,
-    program: &Program,
     native: &[bool],
     entries: &[bool],
 ) -> (Vec<Option<FusedStruct>>, Vec<bool>) {
@@ -6018,7 +6014,7 @@ fn fused_struct_projects(
         predecessors.as_slice() == [pc - 1]
     }
 
-    fn scalar_shuffle(body: &Body, program: &Program, pc: usize, forbidden: [Reg; 3]) -> bool {
+    fn scalar_shuffle(body: &Body, pc: usize, forbidden: [Reg; 3]) -> bool {
         let (dst, src) = match body.code[pc] {
             Op::Dup(dst, src)
             | Op::Move(dst, src)
@@ -6030,7 +6026,7 @@ fn fused_struct_projects(
         };
         !forbidden.contains(&dst)
             && !forbidden.contains(&src)
-            && scalar_kind_at(body, program, pc, src).is_some()
+            && scalar_kind_at(body, pc, src).is_some()
     }
 
     let mut fused = vec![None; body.code.len()];
@@ -6076,7 +6072,7 @@ fn fused_struct_projects(
                 || (pc..=project_pc).any(|at| !native[at] || skipped[at])
                 || (store_pc..=project_pc)
                     .any(|at| entries[at] || !only_fallthrough_predecessor(body, at))
-                || (middle == 1 && !scalar_shuffle(body, program, pc + 2, [local, taken, project]))
+                || (middle == 1 && !scalar_shuffle(body, pc + 2, [local, taken, project]))
             {
                 continue;
             }
@@ -6261,7 +6257,7 @@ fn compile_body(
     let guards = RangeGuards::analyze(body, program);
     let (list_guards, guarded_lists, guarded_borrows) =
         native_list_guards(body, program, entries, &sign);
-    let (fused_structs, struct_skipped) = fused_struct_projects(body, program, native, entries);
+    let (fused_structs, struct_skipped) = fused_struct_projects(body, native, entries);
     let (fused_pairs, pair_skipped) = if direct {
         (vec![None; body.code.len()], vec![false; body.code.len()])
     } else {
@@ -7494,8 +7490,8 @@ fn direct_scalar_kind_at(
     mut reg: Reg,
 ) -> Option<ScalarKind> {
     for _ in 0..context.body.code.len().max(1) {
-        if let Some(kind) = context.kinds[reg as usize]
-            .or_else(|| scalar_kind_at(context.body, context.program, before, reg))
+        if let Some(kind) =
+            context.kinds[reg as usize].or_else(|| scalar_kind_at(context.body, before, reg))
         {
             return Some(kind);
         }
@@ -7557,7 +7553,7 @@ fn emit_tree_take_project(
     let result_kind = context.body.scalar_results[pc].map(ScalarKind::from);
     let projected_tag = result_kind
         .or(context.kinds[dst as usize])
-        .or_else(|| scalar_kind_at(context.body, context.program, pc, dst))
+        .or_else(|| scalar_kind_at(context.body, pc, dst))
         .map_or(SLOT_TREE_OBJECT, ScalarKind::tag);
     if field != 0 || result_kind.is_some() {
         let field_pointer =
@@ -10249,7 +10245,7 @@ mod tests {
             2,
         );
         let loop_body = &loop_program.bodies[0];
-        let assignments = reaching_writes(loop_body, &loop_program, 1, 0)
+        let assignments = reaching_assignments(loop_body, 1, 0)
             .into_iter()
             .map(|(pc, _)| pc)
             .collect::<Vec<_>>();
@@ -10277,7 +10273,7 @@ mod tests {
         branch_body.scalar_types[0] = None;
         branch_body.scalar_results[1] = Some(ScalarType::Float);
         branch_body.code[1] = Op::Float(0, 0.0);
-        assert!(scalar_kind_at(&branch_program.bodies[0], &branch_program, 2, 0).is_none());
+        assert!(scalar_kind_at(&branch_program.bodies[0], 2, 0).is_none());
     }
 
     #[test]

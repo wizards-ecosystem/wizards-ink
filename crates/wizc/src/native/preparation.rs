@@ -17,12 +17,7 @@ enum ScalarStep {
     Merge(ScalarFrame),
 }
 
-pub(super) fn scalar_kind_at(
-    body: &Body,
-    program: &Program,
-    before: usize,
-    reg: Reg,
-) -> Option<ScalarKind> {
+pub(super) fn scalar_kind_at(body: &Body, before: usize, reg: Reg) -> Option<ScalarKind> {
     #[cfg(feature = "stack-profile")]
     crate::stack_profile::sample("native.proof.scalar");
     let mut visiting = HashSet::new();
@@ -42,8 +37,8 @@ pub(super) fn scalar_kind_at(
                 if !visiting.insert(query) {
                     return None;
                 }
-                let definitions = reaching_writes(body, program, before, reg).into_iter();
-                let found = if entry_reaches_without_write(body, program, before, reg) {
+                let definitions = reaching_assignments(body, before, reg).into_iter();
+                let found = if entry_reaches_without_assignment(body, before, reg) {
                     if reg >= body.params {
                         return None;
                     }
@@ -63,9 +58,6 @@ pub(super) fn scalar_kind_at(
                     result = frame.found;
                     continue;
                 };
-                if op.assigned_reg() != Some(frame.query.1) {
-                    return None;
-                }
                 pending.push(ScalarStep::Merge(frame));
                 result = if let Some(kind) = body.scalar_results[at] {
                     Some(kind.into())

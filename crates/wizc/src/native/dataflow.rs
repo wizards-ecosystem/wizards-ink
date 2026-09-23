@@ -152,13 +152,7 @@ pub(super) fn writes(op: Op, program: &Program, reg: Reg) -> bool {
     hit
 }
 
-pub(super) fn reaches_without_write(
-    body: &Body,
-    program: &Program,
-    from: usize,
-    target: usize,
-    reg: Reg,
-) -> bool {
+fn reaches_without(body: &Body, from: usize, target: usize, blocks: &dyn Fn(Op) -> bool) -> bool {
     let mut seen = vec![false; body.code.len()];
     let mut work = vec![from];
     while let Some(pc) = work.pop() {
@@ -168,12 +162,38 @@ pub(super) fn reaches_without_write(
         if pc >= body.code.len() || mem::replace(&mut seen[pc], true) {
             continue;
         }
-        if writes(body.code[pc], program, reg) {
+        if blocks(body.code[pc]) {
             continue;
         }
         work.extend(op_successors(body, pc));
     }
     false
+}
+
+fn reaching(body: &Body, before: usize, blocks: &dyn Fn(Op) -> bool) -> Vec<(usize, Op)> {
+    body.code
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(at, op)| {
+            blocks(*op)
+                && op_successors(body, *at)
+                    .into_iter()
+                    .any(|successor| reaches_without(body, successor, before, blocks))
+        })
+        .collect()
+}
+
+/// Whether entry reaches `before` with no instruction assigning `reg`. The
+/// kind proofs ask this: they describe the value a register last carried and
+/// read past the instructions that consume it.
+pub(super) fn entry_reaches_without_assignment(body: &Body, before: usize, reg: Reg) -> bool {
+    reaches_without(body, 0, before, &|op| op.assigned_reg() == Some(reg))
+}
+
+/// Every assignment of `reg` with a path to `before` that assigns it no further.
+pub(super) fn reaching_assignments(body: &Body, before: usize, reg: Reg) -> Vec<(usize, Op)> {
+    reaching(body, before, &|op| op.assigned_reg() == Some(reg))
 }
 
 pub(super) fn entry_reaches_without_write(
@@ -182,7 +202,7 @@ pub(super) fn entry_reaches_without_write(
     before: usize,
     reg: Reg,
 ) -> bool {
-    reaches_without_write(body, program, 0, before, reg)
+    reaches_without(body, 0, before, &|op| writes(op, program, reg))
 }
 
 /// Every write of `reg`, producer or not, with a path to `before` that
@@ -193,20 +213,11 @@ pub(super) fn reaching_writes(
     before: usize,
     reg: Reg,
 ) -> Vec<(usize, Op)> {
-    body.code
-        .iter()
-        .copied()
-        .enumerate()
-        .filter(|(at, op)| {
-            writes(*op, program, reg)
-                && op_successors(body, *at)
-                    .into_iter()
-                    .any(|successor| reaches_without_write(body, program, successor, before, reg))
-        })
-        .collect()
+    reaching(body, before, &|op| writes(op, program, reg))
 }
 
-/// The one write reaching `before`, and only when it produces `reg`.
+/// The one write reaching `before`, and only when it produces `reg`: the
+/// producer of the live value, which a consumed register no longer has.
 pub(super) fn unique_reaching_assignment(
     body: &Body,
     program: &Program,

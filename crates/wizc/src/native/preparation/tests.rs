@@ -29,7 +29,7 @@ fn dependency_chains_use_the_default_stack_for_every_preparation_proof() {
         code.push(Op::Return(DEPTH));
         let program = without_scalar_annotations(code, DEPTH + 1);
         let body = &program.bodies[0];
-        assert!(scalar_kind_at(body, &program, before, DEPTH) == Some(ScalarKind::Int));
+        assert!(scalar_kind_at(body, before, DEPTH) == Some(ScalarKind::Int));
 
         let mut code = vec![Op::Borrow(1, Root::Local(0))];
         for reg in 2..=DEPTH {
@@ -48,7 +48,7 @@ fn dependency_chains_use_the_default_stack_for_every_preparation_proof() {
             borrowed_list_origin(body, &program, before, DEPTH),
             Some((0, 0))
         );
-        assert!(scalar_kind_at(body, &program, before, DEPTH).is_none());
+        assert!(scalar_kind_at(body, before, DEPTH).is_none());
     })
     .join()
     .expect("native preparation uses the ordinary thread stack");
@@ -69,7 +69,7 @@ fn shared_dependencies_are_revisited_after_each_predecessor() {
         ],
         4,
     );
-    assert!(scalar_kind_at(&program.bodies[0], &program, 7, 2) == Some(ScalarKind::Int));
+    assert!(scalar_kind_at(&program.bodies[0], 7, 2) == Some(ScalarKind::Int));
     program.bodies[0].code[6] = Op::Float(2, 4.0);
-    assert!(scalar_kind_at(&program.bodies[0], &program, 7, 2).is_none());
+    assert!(scalar_kind_at(&program.bodies[0], 7, 2).is_none());
 }
