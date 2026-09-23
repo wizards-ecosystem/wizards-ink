@@ -1,14 +1,17 @@
 # Nonnegative analysis review and reply draft
 
-- Date: 2026-09-19
-- Lifecycle: study
-- Status: correspondence draft and technical review, not an accepted design change
+- Date: 2026-09-19; implementation record added 2026-09-22
+- Lifecycle: implementation record
+- Status: the review's proposed direction is implemented; the correspondence draft is retained as written
 
 This note records what the proposed reply to Dominic Kennedy means, which conclusions are
 supported by Wizzy's current semantics and implementation, and which question remains open.
 The short answer is that Dominic's overflow example does not wrap in Wizzy, but it still
 exposes the need to state arithmetic and trap behavior inside the analysis. It does not
-resolve whether the current loop handling is sound.
+resolve whether the loop handling it reviewed is sound. The [implementation
+record](#implementation-record-2026-09-22) at the end says what replaced that loop
+handling on 2026-09-22; the sections before it describe the code as reviewed on
+2026-09-19.
 
 ## What to understand before sending the reply
 
@@ -280,6 +283,232 @@ The first three claims are current implemented behavior. Claims four and six ide
 the existing proof is incomplete, not a demonstrated miscompilation. Claim five is an
 implementation direction available in the current backend. Claims seven and eight explain
 the reasoning behind the reply.
+
+## Implementation record (2026-09-22)
+
+The proposed direction above is implemented. The native tier's sign proof is a forward
+fixed point over the body's control-flow graph, computed once per body on one dataflow
+engine that the other native register analyses now share, checked against an independent
+concrete model, and the native `IncrementInt` lowering traps on overflow unless a range
+guard is proven for that step. The evidence class for every claim in this section is
+`tested` unless it says otherwise. The commits, on `lane/native-sign` from `61e2335`:
+
+| Commit | Change |
+| --- | --- |
+| `d43205a` | `memory_workloads_compile_natively_with_hot_paths` compiles the seven memory workloads natively, asserts `require_native_hot_paths`, and reports `NativeProgram::compile` timings under `--nocapture` |
+| `650502a` | `crates/wizc/src/native/dataflow.rs`: `op_successors` moved, `reverse_postorder`, and the generic `forward` fixed point; `preserved_registers` runs on it |
+| `208fedf` | `kills`, the one exhaustive kill set, and the direct-parameter analysis on `forward` with its generic arm through `kills` |
+| `0cda39c` | `crates/wizc/src/native/sign.rs`: `SignFacts`; every consumer switched; the active-query `nonnegative_at` and `nonnegative_remainder_bound` deleted from `preparation.rs`; the concrete oracle |
+| `9d3d8de` | `RangeGuards` and the checked `IncrementInt` lowering |
+| `1a5c92b` | `reaching_writes`, `entry_reaches_without_write` and `unique_reaching_assignment` answer from the kill set; `program` threaded to `scalar_kind_at` and `borrowed_list_origin` |
+| the last two commits on the lane | The refused memory gate's RESULTS.md entry, then this record and the index row |
+
+### The engine
+
+`forward(body, entry, transfer, join)` computes the state before every instruction that
+pc 0 can reach and leaves `None` at every instruction it cannot. It sweeps the reverse
+postorder of the reachable graph over a pending set: every outgoing state of an
+instruction is computed before any is joined, so an instruction that is its own successor
+reads its old state, and a state can rise at a join only through a backedge, which keeps
+widening deterministic. The sweep count is a `#[cfg(test)]` field that the tests bound. The
+tests in `native/dataflow/tests.rs` show the fixpoint equals a naive round-robin solver's
+on branch, loop and nested-loop bodies, that unreachable code has no state, that the
+reverse postorder visits every reachable instruction once with headers first, and that a
+straight body takes one sweep, one loop two, and two nested loops three.
+
+`preserved_registers` and `direct_parameter_analysis::states` are the same functions with
+their hand-rolled worklists replaced by `forward`; a temporary comparison over every
+standalone fixture program that checks cleanly (221 programs, 2,582 bodies) found both unchanged on every
+body. The direct-parameter analysis's generic arm now clears every register the kill set
+names instead of only `Op::assigned_reg`; the comparison found no fixture where that
+changes a parameter kind.
+
+### The kill set
+
+`kills(op, program)` is one exhaustive `match` with no wildcard arm, so a new opcode fails
+to compile rather than silently killing nothing. It names every register whose value the
+instruction may change:
+
+- the ordinary destination of every producing instruction, `Store` and `TakeStore` to a
+  local, and the register `IncrementInt` steps;
+- every `Root::Local` writeback root of a `Call`, whatever the path, because the VM takes
+  the place at call time and writes the callee's final value back on return;
+- the local root of every place write, whatever the path: `WritePath`, `TakeWritePath`,
+  `TupleWrite` and `TakePlace`;
+- every consumed source: `Move`, `TakeLoad`, `TakeStore`, `TakeReadPath`, `TakeProject`,
+  `TakeSome`, `TakeWritePath`'s value, `TupleWrite`'s tuple, `IterTake`'s collection,
+  `Release`, `Return`, `Panic`, `Spawn`'s thunk, the windows of `List`, `Tuple`, `Concat`,
+  `MapLit` and `Call`, and a `Closure`'s `LocalMove` captures;
+- `Cleanup`'s carried register, which `drive_frame_cleanup` rewrites before each close
+  call, and every slot of its plan.
+
+Pure reads kill nothing: `CheckPlace`, the jumps, `Dup`, `Load`, `Borrow`, `Some`,
+`Format`, `Project`, `ReadPath`, `ReadPlace`, `IterElem`, `IterLen`, and a `Callee::Value`
+register. `kills_cover_every_written_register_of_every_instruction` pins the set per
+variant and checks it contains every `assigned_reg`. Over-approximation is always sound
+for the consumers below, so where the VM reads a window (`Concat`, `Spawn`) the set still
+kills it.
+
+### The sign facts
+
+`SignFacts::analyze(body, program)` runs `forward` over one `u64` per register: `UNKNOWN`
+(`u64::MAX`), or a bound `h <= i64::MAX` meaning the register holds an `Int` in `0..=h`
+whenever the instruction is reached without an earlier trap. The entry state is all
+unknown, so a parameter or an uninitialized register proves nothing. The transformers read
+their sources from the state before the instruction:
+
+| Instruction | Normal successor | Trap |
+| --- | --- | --- |
+| `Int(dst, v)`, `v >= 0` | `dst: [0, v]` | none |
+| `Dup`, `Load`, `Borrow`, `Store` through a local | copies the source | none |
+| `Move`, `TakeLoad`, `TakeStore` through a local | copies the source, then the source is unknown | none |
+| `AddInt`, `MulInt`, both sources bounded | `[0, min(ha + hb, MAX)]`, `[0, min(ha * hb, MAX)]` | overflow traps before the write |
+| `AddIntImm`, `MulIntImm` with `v >= 0`, bounded source | `[0, min(h + v, MAX)]`, `[0, min(h * v, MAX)]` | overflow traps before the write |
+| `SubIntImm` with `v <= 0`, bounded source | `[0, min(h + abs(v), MAX)]` | overflow traps before the write |
+| `RemIntImm` with `v > 0`, bounded source | `[0, v - 1]` (not `min(h, v - 1)`, so `x = (x % 8) + 1` loops settle) | none for `v > 0` |
+| `IncrementInt` on a bounded register | `[0, min(h + 1, MAX)]` | overflow traps before the write |
+| everything else | every register in `kills` becomes unknown | as the instruction defines |
+
+After every instruction every cell register (`body.cells`) becomes unknown, because a
+non-escaping closure may write it across any call. A trapping instruction has no normal
+successor state to justify, which is the boundary Dominic's example asked for: `Int.MAX +
+7` traps at the addition and the remainder's fact describes only executions that reach it.
+`Borrow` copies because the native lowering copies a scalar-kinded borrow (`copy_reg`),
+which is the code the fact serves.
+
+The join keeps a fact only when every reachable predecessor establishes it: an unknown on
+either side is unknown, otherwise the larger bound. A per-instruction-and-register rise
+counter widens to `i64::MAX` after three rises, so `x = x + 1` keeps nonnegativity and
+loses only the bound. `nonnegative_at(pc, reg)` is true for any bound; `upper_bound_at`
+answers `None` at `i64::MAX`, so the unchecked native list index, the `AddIntImm` and
+`MulIntImm` overflow-trap elisions and the map capacity hint fall back to their dynamic
+checks rather than consuming a bound that adds nothing.
+
+The loop-review example proves `nonnegative_at(9, 1)` with `r0` a `Bool` parameter and
+converges in 7 sweeps; the `Int(2, -1)` variant and the
+uninitialized-parameter variant are refused
+(`the_loop_review_example_proves_the_remainder_source`,
+`a_negative_literal_on_the_other_branch_is_refused`,
+`an_uninitialized_incoming_parameter_is_refused`). The adversarial fixtures in
+`native/sign/tests.rs` cover call writebacks with empty and non-empty paths, consumed call
+arguments, tuple writes and taken places, cleanup and release, register reuse across
+branches (a fact belongs to the instruction, not the register), a negation on one branch
+of the alternation, cells, taken sources, nested loops, and unreachable code.
+
+### The range guards
+
+`RangeGuards::analyze` runs `forward` over one flag per `JumpIfIntGe(index, limit, _)`
+site: the flag holds when the site's fall-through edge was taken and neither register has
+been written since. The transfer is edge-sensitive: a kill of either register clears the
+flag, the guard's own fall-through edge sets it and its taken edge clears it, and when the
+target is the next instruction both edges reach the same successor and the flag stays
+false. The join is conjunction. A guard whose index or limit is a cell never holds.
+`step_fits(pc, reg)` licenses the unchecked increment at `pc` when a holding guard has
+`reg` as its index, since then `reg < limit <= i64::MAX`.
+
+The native `IncrementInt` lowering emits `iadd_imm_s` only under `step_fits`; otherwise
+`sadd_overflow` with `trap_if(AddOverflow)`, exactly as `AddIntImm` does. Every `for`
+shape `vm/compile/loops.rs` emits still elides the check: the exclusive range loop, the
+list loop, the tombstoned map loop with `IterAdvance` at the top, `continue` to the step,
+`break` to the end, and the `for inout` writeback loop
+(`every_compiled_loop_form_licenses_its_step`). The guards die when the body writes the
+index or the limit, including through a call writeback or by consuming it as an argument,
+do not survive the exit edge, and survive `continue` and a tombstoned header.
+
+### The disagreement found and fixed
+
+Before this change the native `IncrementInt` lowering emitted `iadd_imm_s` with no
+overflow branch while the VM traps (`vm/exec.rs`, "Int overflow in `+`"). The hand-built
+`[Int(0, i64::MAX), IncrementInt(0, 2), Return(0)]` returned `i64::MIN` natively. Compiled
+source could not reach it because the range loop's guard holds at every step, but the
+elision was assumed rather than licensed. It now traps at pc 1 with `AddOverflow`, the same
+site as the VM (`an_unguarded_increment_traps_where_the_vm_does`), while the guarded
+increment still runs unchecked up to exactly `i64::MAX`
+(`a_guarded_increment_keeps_the_unchecked_step_up_to_the_largest_int`). Dominic's
+example traps at pc 2 with `AddOverflow` and never reaches the remainder
+(`dominics_overflow_example_traps_at_the_addition`); the loop-review program's negative
+variant returns `-1` natively, not `7`; and a source-level `inout` writeback followed by
+`% 8` prints the same `-6` on the VM and natively
+(`an_inout_writeback_followed_by_a_remainder_agrees_between_the_vm_and_native`).
+
+### The concrete oracle
+
+`random_programs_never_contradict_a_claimed_fact` in `native/sign/tests.rs` is an
+interpreter over the integer subset with the VM's trapping semantics: `checked_*` for
+`Add`, `Sub`, `Mul` and their immediate forms, division and remainder by zero trap,
+`(MIN, -1)` gives remainder `0` and traps on division as the native lowering does,
+`NegInt` traps on `MIN`, `IncrementInt` traps on overflow, `Panic` traps, and a `Call` is
+an external write to `dst` and to every `Root::Local` writeback root, each drawn from
+`{MIN, -1, 0, 1, 7, MAX - 1, MAX}` by forking the execution, with the argument window
+becoming uninitialized. Reading an uninitialized register marks the execution malformed and
+discards it; a 200-step budget discards a runaway execution; and at most 256 executions
+are explored per program. Every recorded pre-instruction state is checked, including the
+state before a trapping instruction: `nonnegative_at(pc, r)` implies an `Int` at least
+`0`, `upper_bound_at(pc, r) == Some(h)` implies at most `h`, `step_fits` at an
+`IncrementInt` implies the value is below `i64::MAX`, and an instruction analyzed as
+unreachable never executes.
+
+Programs come from a seeded splitmix64 generator, 4 to 24 instructions over 3 to 6
+registers, with loops in the exclusive-range shape and optional writes to the index or the
+limit, branches taken both ways, calls with a writeback to a random local, moves, takes,
+borrows, releases and comparisons; parameters range exhaustively over the seven values
+above and `{false, true}`. The run covers 1,024 programs across four seeds
+(`0x5EED_0001` to `0x5EED_0004`), 720,572 pre-instruction states, and found no claimed
+fact contradicted; 102,924 of 108,007 non-malformed executions completed, and the
+test requires at least half. The seed and program index are in every failure message.
+
+### The gate record
+
+`cargo fmt --all`, `cargo clippy --all-targets --locked -- -D warnings` with and without
+`--features stack-profile`, `cargo test --workspace --locked`, the documentation tests
+(`law`, `docs`, `links`), `cargo run -p wizc --example stack_profile --features
+stack-profile` and the site check were clean at `the lane's final commit`.
+
+The memory gate was run as `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate -Out
+benchmarks/memory/gate-2026-09-22.json` on the clean tree at `1a5c92b`, and the runner
+refused it before any timing: `memory_bench` reported `instrumented execution changed
+benchmark output` on `alloc_churn`, sample 1. That refusal is the runner's own check that
+the uncounted native run prints what the counted run prints, and it fails on the base
+commit `61e2335` and on `e912df1` in exactly the same way, so no gate record exists for
+this change; [benchmarks/memory/RESULTS.md](../../benchmarks/memory/RESULTS.md) records
+the refused run and what was established about it. In short: `alloc_churn` prints
+`7060302700` on the VM and under counters (where tracking disables the tree arena tier)
+and `5116105088` on the arena tier; a first-parent bisection of `12e15648..e912df1` through
+each commit's own `memory_bench` names `583a4a2` (2026-09-05, "Implement declared
+guest-call budgets and native continuations") as the first bad commit; three rounds of
+depth 10 already fail, the third round contributing `3` (its root alone) instead of
+`1222826`; and with the VM's fuel quantum raised so the native chain never yields, every
+shape agrees, which places the defect in the direct call chain's yield-and-resume path.
+That path (`native/continuation.rs`, `vm/exec.rs`) is outside this change's paths and its
+defect predates it by seventeen days; the gate stays a blocked acceptance until the
+runtime-tcb lane repairs it. The seven workloads still compile natively and hold
+`require_native_hot_paths` after this change (`memory_workloads_compile_natively_with_hot_paths`).
+
+`NativeProgram::compile` over the seven memory workloads, release profile, median of five,
+before and after this change:
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| recursive allocation churn | 11.50 ms | 13.76 ms |
+| unique COW mutation | 4.63 ms | 7.14 ms |
+| shared COW mutation | 8.31 ms | 7.60 ms |
+| 100k green-thread fan-out | 7.88 ms | 7.37 ms |
+| one-million-node deep drop | 4.54 ms | 8.09 ms |
+| same-frame reuse | 4.21 ms | 3.17 ms |
+| list/map churn | 8.16 ms | 12.44 ms |
+
+The machine was shared with three other build agents during both measurements, so these
+are one machine's figures, not a variance claim; the sign and guard analyses add one
+forward fixed point each per compiled body, and the backward helpers now consult the kill
+set rather than `Op::assigned_reg`.
+
+### What this does not settle
+
+The verification-boundary question to Dominic stays open: the transformers and the solver
+are tested, not mechanized. `scalar_kind_at` and `borrowed_list_origin` keep their
+conservative active-query cycle rules; they now consult the kill set, so a reaching write
+that is not a producer yields `None`. A register's fact stays per instruction, as ADR-0107
+requires; no SSA conversion was made.
 
 ## Sources reviewed
 
