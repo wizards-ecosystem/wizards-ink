@@ -14,6 +14,138 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
     }
 }
 
+/// Every register whose value the instruction may change: destinations,
+/// writeback roots, place roots, consumed sources and cleanup slots.
+fn local(root: Root) -> Option<Reg> {
+    match root {
+        Root::Local(reg) => Some(reg),
+        Root::Capture(_) => None,
+    }
+}
+
+fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
+    match op {
+        Op::Int(dst, _)
+        | Op::Float(dst, _)
+        | Op::Bool(dst, _)
+        | Op::Str(dst, _)
+        | Op::Unit(dst)
+        | Op::Dup(dst, _)
+        | Op::FnRef(dst, _)
+        | Op::BuiltinRef(dst, _)
+        | Op::StructCtorRef(dst, _)
+        | Op::VariantRef(dst, _, _)
+        | Op::ConstRef(dst, _)
+        | Op::Load(dst, _)
+        | Op::Borrow(dst, _)
+        | Op::AddInt(dst, _, _)
+        | Op::SubInt(dst, _, _)
+        | Op::MulInt(dst, _, _)
+        | Op::DivInt(dst, _, _)
+        | Op::RemInt(dst, _, _)
+        | Op::AddIntImm(dst, _, _)
+        | Op::SubIntImm(dst, _, _)
+        | Op::MulIntImm(dst, _, _)
+        | Op::DivIntImm(dst, _, _)
+        | Op::RemIntImm(dst, _, _)
+        | Op::NegInt(dst, _)
+        | Op::AddFloat(dst, _, _)
+        | Op::SubFloat(dst, _, _)
+        | Op::MulFloat(dst, _, _)
+        | Op::DivFloat(dst, _, _)
+        | Op::RemFloat(dst, _, _)
+        | Op::NegFloat(dst, _)
+        | Op::Not(dst, _)
+        | Op::Eq(dst, _, _)
+        | Op::Ne(dst, _, _)
+        | Op::Lt(dst, _, _)
+        | Op::Le(dst, _, _)
+        | Op::Gt(dst, _, _)
+        | Op::Ge(dst, _, _)
+        | Op::IncrementInt(dst, _)
+        | Op::Set(dst)
+        | Op::Deque(dst)
+        | Op::ReadPath(dst, _, _)
+        | Op::ReadPlace(dst, _, _)
+        | Op::Project(dst, _, _)
+        | Op::CallDefault(dst, _)
+        | Op::Format(dst, _, _)
+        | Op::IsVariant(dst, _, _, _)
+        | Op::Some(dst, _)
+        | Op::None(dst)
+        | Op::IterLen(dst, _)
+        | Op::IterAdvance(dst, _)
+        | Op::IterElem(dst, _, _) => kill(dst),
+        Op::Move(dst, src)
+        | Op::TakeReadPath(dst, src, _)
+        | Op::TakeProject(dst, src, _)
+        | Op::TakeSome(dst, src)
+        | Op::IterTake(dst, src, _)
+        | Op::Spawn(dst, src) => {
+            kill(dst);
+            kill(src);
+        }
+        Op::Release(reg) | Op::Return(reg) | Op::Panic(reg) => kill(reg),
+        Op::TakeLoad(dst, root) | Op::TakePlace(dst, root, _) => {
+            kill(dst);
+            local(root).into_iter().for_each(&mut kill);
+        }
+        Op::Store(root, _) | Op::WritePath(root, _, _) => {
+            local(root).into_iter().for_each(&mut kill);
+        }
+        Op::TakeStore(root, src)
+        | Op::TakeWritePath(root, _, src)
+        | Op::TupleWrite(root, _, src, _) => {
+            kill(src);
+            local(root).into_iter().for_each(&mut kill);
+        }
+        Op::Cleanup(reg, plan) => {
+            kill(reg);
+            for drop in &program.cleanups[plan as usize] {
+                kill(drop.slot);
+            }
+        }
+        Op::List(dst, start, count)
+        | Op::Tuple(dst, start, count)
+        | Op::Concat(dst, start, count) => {
+            kill(dst);
+            (start..start + count).for_each(&mut kill);
+        }
+        Op::MapLit(dst, start, pairs, _) => {
+            kill(dst);
+            (start..start + pairs * 2).for_each(&mut kill);
+        }
+        Op::Closure(dst, _, captures) => {
+            kill(dst);
+            for source in &program.captures[captures as usize] {
+                if let CaptureSrc::LocalMove(reg) = *source {
+                    kill(reg);
+                }
+            }
+        }
+        Op::Call(dst, _, start, count, writebacks) => {
+            kill(dst);
+            (start..start + count).for_each(&mut kill);
+            for writeback in &program.writebacks[writebacks as usize] {
+                local(writeback.root).into_iter().for_each(&mut kill);
+            }
+        }
+        Op::Jump(_)
+        | Op::JumpIfFalse(_, _)
+        | Op::JumpIfTrue(_, _)
+        | Op::JumpIfIntGe(_, _, _)
+        | Op::CheckPlace(_, _)
+        | Op::ScopeEnter
+        | Op::ScopeExit => {}
+    }
+}
+
+pub(super) fn kills(op: Op, program: &Program) -> Vec<Reg> {
+    let mut killed = Vec::new();
+    each_kill(op, program, |reg| killed.push(reg));
+    killed
+}
+
 pub(super) fn reverse_postorder(body: &Body) -> Vec<usize> {
     let len = body.code.len();
     let mut order = Vec::with_capacity(len);

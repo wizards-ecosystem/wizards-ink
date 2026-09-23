@@ -29,7 +29,7 @@ mod continuation;
 mod dataflow;
 mod preparation;
 use calls::emit_call_request;
-use dataflow::{forward, op_successors};
+use dataflow::{forward, kills, op_successors};
 
 use preparation::{
     borrowed_list_origin, nonnegative_at, nonnegative_remainder_bound, scalar_kind_at,
@@ -4779,18 +4779,8 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
         for (reg, kind) in parameters[body_id.0 as usize].iter().copied().enumerate() {
             entry[reg] = kind == DirectParameterKind::Tree;
         }
-        let mut incoming = vec![None; body.code.len()];
-        if !body.code.is_empty() {
-            incoming[0] = Some(entry);
-        }
-        let mut work = (!body.code.is_empty())
-            .then_some(0)
-            .into_iter()
-            .collect::<Vec<_>>();
-        while let Some(pc) = work.pop() {
-            let Some(mut outgoing) = incoming[pc].clone() else {
-                continue;
-            };
+        let transfer = |pc: usize, _: usize, input: &Vec<bool>| {
+            let mut outgoing = input.clone();
             match body.code[pc] {
                 Op::Dup(dst, src) | Op::Load(dst, Root::Local(src)) => {
                     outgoing[dst as usize] = outgoing[src as usize];
@@ -4827,37 +4817,24 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                 }
                 Op::Release(reg) => outgoing[reg as usize] = false,
                 op => {
-                    if let Some(dst) = assigned_reg(op) {
-                        outgoing[dst as usize] = false;
+                    for reg in kills(op, program) {
+                        outgoing[reg as usize] = false;
                     }
                 }
             }
-            for successor in op_successors(body, pc) {
-                if successor >= body.code.len() {
-                    continue;
-                }
-                let changed = match &mut incoming[successor] {
-                    Some(current) => {
-                        let mut changed = false;
-                        for (current, next) in current.iter_mut().zip(&outgoing) {
-                            if *current && !*next {
-                                *current = false;
-                                changed = true;
-                            }
-                        }
-                        changed
-                    }
-                    slot @ None => {
-                        *slot = Some(outgoing.clone());
-                        true
-                    }
-                };
-                if changed {
-                    work.push(successor);
+            outgoing
+        };
+        let join = |_: usize, current: &mut Vec<bool>, next: &Vec<bool>| {
+            let mut changed = false;
+            for (current, next) in current.iter_mut().zip(next) {
+                if *current && !*next {
+                    *current = false;
+                    changed = true;
                 }
             }
-        }
-        incoming
+            changed
+        };
+        forward(body, entry, transfer, join).before
     }
 
     fn tree_argument(

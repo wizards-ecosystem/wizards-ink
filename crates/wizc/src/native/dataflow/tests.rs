@@ -216,3 +216,144 @@ fn an_instruction_that_loops_to_itself_reads_its_old_state() {
     assert_eq!(fixpoint.before, vec![Some(0), Some(3), None]);
     assert!(visits <= 6, "{visits} transfers");
 }
+
+#[test]
+fn kills_cover_every_written_register_of_every_instruction() {
+    use crate::check::types::{BuiltinId, ConstId, EnumId, FnId, StructId};
+    use crate::span::Span;
+    use crate::vm::code::{CleanupDrop, Writeback};
+    let mut program = program(Vec::new(), 8);
+    program.paths = vec![Vec::new(), vec![Proj::Field(0)]];
+    program.writebacks = vec![
+        Vec::new(),
+        vec![
+            Writeback {
+                param: 0,
+                root: Root::Local(6),
+                path: 1,
+                span: Span::new(0, 0),
+            },
+            Writeback {
+                param: 1,
+                root: Root::Capture(0),
+                path: 0,
+                span: Span::new(0, 0),
+            },
+        ],
+    ];
+    program.cleanups = vec![vec![
+        CleanupDrop {
+            slot: 5,
+            moved: Vec::new(),
+        },
+        CleanupDrop {
+            slot: 6,
+            moved: Vec::new(),
+        },
+    ]];
+    program.captures = vec![vec![
+        CaptureSrc::LocalMove(4),
+        CaptureSrc::LocalCopy(5),
+        CaptureSrc::LocalShared(6),
+        CaptureSrc::CaptureMove(0),
+    ]];
+    let cases: Vec<(Op, Vec<Reg>)> = vec![
+        (Op::Int(1, 0), vec![1]),
+        (Op::Float(1, 0.0), vec![1]),
+        (Op::Bool(1, true), vec![1]),
+        (Op::Str(1, 0), vec![1]),
+        (Op::Unit(1), vec![1]),
+        (Op::Dup(1, 2), vec![1]),
+        (Op::Move(1, 2), vec![1, 2]),
+        (Op::Release(2), vec![2]),
+        (Op::FnRef(1, FnId(0)), vec![1]),
+        (Op::BuiltinRef(1, BuiltinId(0)), vec![1]),
+        (Op::StructCtorRef(1, StructId(0)), vec![1]),
+        (Op::VariantRef(1, EnumId(0), 0), vec![1]),
+        (Op::ConstRef(1, ConstId(0)), vec![1]),
+        (Op::Load(1, Root::Local(2)), vec![1]),
+        (Op::Load(1, Root::Capture(0)), vec![1]),
+        (Op::Borrow(1, Root::Local(2)), vec![1]),
+        (Op::TakeLoad(1, Root::Local(2)), vec![1, 2]),
+        (Op::TakeLoad(1, Root::Capture(0)), vec![1]),
+        (Op::Store(Root::Local(2), 1), vec![2]),
+        (Op::Store(Root::Capture(0), 1), vec![]),
+        (Op::TakeStore(Root::Local(2), 1), vec![1, 2]),
+        (Op::TakeStore(Root::Capture(0), 1), vec![1]),
+        (Op::AddInt(1, 2, 3), vec![1]),
+        (Op::SubInt(1, 2, 3), vec![1]),
+        (Op::MulInt(1, 2, 3), vec![1]),
+        (Op::DivInt(1, 2, 3), vec![1]),
+        (Op::RemInt(1, 2, 3), vec![1]),
+        (Op::AddIntImm(1, 2, 0), vec![1]),
+        (Op::SubIntImm(1, 2, 0), vec![1]),
+        (Op::MulIntImm(1, 2, 0), vec![1]),
+        (Op::DivIntImm(1, 2, 1), vec![1]),
+        (Op::RemIntImm(1, 2, 1), vec![1]),
+        (Op::NegInt(1, 2), vec![1]),
+        (Op::AddFloat(1, 2, 3), vec![1]),
+        (Op::SubFloat(1, 2, 3), vec![1]),
+        (Op::MulFloat(1, 2, 3), vec![1]),
+        (Op::DivFloat(1, 2, 3), vec![1]),
+        (Op::RemFloat(1, 2, 3), vec![1]),
+        (Op::NegFloat(1, 2), vec![1]),
+        (Op::Not(1, 2), vec![1]),
+        (Op::Eq(1, 2, 3), vec![1]),
+        (Op::Ne(1, 2, 3), vec![1]),
+        (Op::Lt(1, 2, 3), vec![1]),
+        (Op::Le(1, 2, 3), vec![1]),
+        (Op::Gt(1, 2, 3), vec![1]),
+        (Op::Ge(1, 2, 3), vec![1]),
+        (Op::Jump(0), vec![]),
+        (Op::JumpIfFalse(1, 0), vec![]),
+        (Op::JumpIfTrue(1, 0), vec![]),
+        (Op::JumpIfIntGe(1, 2, 0), vec![]),
+        (Op::IncrementInt(1, 0), vec![1]),
+        (Op::Return(1), vec![1]),
+        (Op::Cleanup(1, 0), vec![1, 5, 6]),
+        (Op::List(1, 2, 2), vec![1, 2, 3]),
+        (Op::Tuple(1, 2, 2), vec![1, 2, 3]),
+        (Op::Set(1), vec![1]),
+        (Op::Deque(1), vec![1]),
+        (Op::MapLit(1, 2, 2, false), vec![1, 2, 3, 4, 5]),
+        (Op::Closure(1, BodyId(0), 0), vec![1, 4]),
+        (Op::ReadPath(1, 2, 0), vec![1]),
+        (Op::TakeReadPath(1, 2, 0), vec![1, 2]),
+        (Op::ReadPlace(1, 2, 0), vec![1]),
+        (Op::WritePath(Root::Local(2), 0, 1), vec![2]),
+        (Op::WritePath(Root::Capture(0), 0, 1), vec![]),
+        (Op::TakeWritePath(Root::Local(2), 0, 1), vec![1, 2]),
+        (Op::TupleWrite(Root::Local(2), 0, 1, 0), vec![1, 2]),
+        (Op::CheckPlace(Root::Local(2), 0), vec![]),
+        (Op::TakePlace(1, Root::Local(2), 0), vec![1, 2]),
+        (Op::Project(1, 2, 0), vec![1]),
+        (Op::TakeProject(1, 2, 0), vec![1, 2]),
+        (Op::Call(1, Callee::Fn(FnId(0)), 2, 2, 0), vec![1, 2, 3]),
+        (Op::Call(1, Callee::Value(7), 2, 2, 1), vec![1, 2, 3, 6]),
+        (Op::CallDefault(1, BodyId(0)), vec![1]),
+        (Op::Concat(1, 2, 2), vec![1, 2, 3]),
+        (Op::Format(1, 2, 0), vec![1]),
+        (Op::IsVariant(1, 2, EnumId(0), 0), vec![1]),
+        (Op::Some(1, 2), vec![1]),
+        (Op::TakeSome(1, 2), vec![1, 2]),
+        (Op::None(1), vec![1]),
+        (Op::IterLen(1, 2), vec![1]),
+        (Op::IterAdvance(1, 2), vec![1]),
+        (Op::IterElem(1, 2, 3), vec![1]),
+        (Op::IterTake(1, 2, 3), vec![1, 2]),
+        (Op::Panic(1), vec![1]),
+        (Op::Spawn(1, 2), vec![1, 2]),
+        (Op::ScopeEnter, vec![]),
+        (Op::ScopeExit, vec![]),
+    ];
+    for (op, mut expected) in cases {
+        let mut killed = kills(op, &program);
+        killed.sort_unstable();
+        killed.dedup();
+        expected.sort_unstable();
+        assert_eq!(killed, expected, "{op:?}");
+        if let Some(dst) = op.assigned_reg() {
+            assert!(killed.contains(&dst), "{op:?} hides its destination");
+        }
+    }
+}
