@@ -1,0 +1,1116 @@
+{
+  "configuration": {
+    "afl_execution_timeout_milliseconds": 30000,
+    "afl_memory_limit": "none",
+    "afl_queue_order": "sequential",
+    "afl_random_seed": 1,
+    "build_timeout_seconds": 900.0,
+    "cargo_configuration": {
+      "after": {
+        "cargo_home": "/home/limb06/.cargo",
+        "cargo_home_evidence_local": false,
+        "cargo_home_source": "HOME/.cargo",
+        "external_config": [
+          {
+            "path": "/.cargo/config",
+            "status": "absent"
+          },
+          {
+            "path": "/.cargo/config.toml",
+            "status": "absent"
+          },
+          {
+            "path": "/home/.cargo/config",
+            "status": "absent"
+          },
+          {
+            "path": "/home/.cargo/config.toml",
+            "status": "absent"
+          },
+          {
+            "path": "/home/limb06/.cargo/config",
+            "status": "absent"
+          },
+          {
+            "path": "/home/limb06/.cargo/config.toml",
+            "status": "absent"
+          },
+          {
+            "path": "/home/limb06/wzk/.cargo/config",
+            "status": "absent"
+          },
+          {
+            "path": "/home/limb06/wzk/.cargo/config.toml",
+            "status": "absent"
+          }
+        ],
+        "external_config_policy": "must-be-absent",
+        "repository_config": [
+          {
+            "path": ".cargo/config.toml",
+            "status": "absent"
+          },
+          {
+            "path": ".cargo/config",
+            "status": "absent"
+          }
+        ]
+      },
+      "before": {
+        "cargo_home": "/home/limb06/.cargo",
+        "cargo_home_evidence_local": false,
+        "cargo_home_source": "HOME/.cargo",
+        "external_config": [
+          {
+            "path": "/.cargo/config",
+            "status": "absent"
+          },
+          {
+            "path": "/.cargo/config.toml",
+            "status": "absent"
+          },
+          {
+            "path": "/home/.cargo/config",
+            "status": "absent"
+          },
+          {
+            "path": "/home/.cargo/config.toml",
+            "status": "absent"
+          },
+          {
+            "path": "/home/limb06/.cargo/config",
+            "status": "absent"
+          },
+          {
+            "path": "/home/limb06/.cargo/config.toml",
+            "status": "absent"
+          },
+          {
+            "path": "/home/limb06/wzk/.cargo/config",
+            "status": "absent"
+          },
+          {
+            "path": "/home/limb06/wzk/.cargo/config.toml",
+            "status": "absent"
+          }
+        ],
+        "external_config_policy": "must-be-absent",
+        "repository_config": [
+          {
+            "path": ".cargo/config.toml",
+            "status": "absent"
+          },
+          {
+            "path": ".cargo/config",
+            "status": "absent"
+          }
+        ]
+      },
+      "stable": true
+    },
+    "cmin_timeout_seconds": 600.0,
+    "complete_matrix": false,
+    "controlled_environment": {
+      "AFL_NO_UI": "1",
+      "AFL_SKIP_CPUFREQ": "1",
+      "CARGO_INCREMENTAL": "0",
+      "CARGO_NET_OFFLINE": "true",
+      "CARGO_TARGET_DIR": "/home/limb06/wzk/gates/target/fuzz-matrix/build",
+      "CARGO_TERM_COLOR": "never",
+      "HOME": "/home/limb06",
+      "LANG": "C",
+      "LC_ALL": "C",
+      "NO_COLOR": "1",
+      "PATH": "/home/limb06/.cargo/bin:/home/limb06/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Users/isaac/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/local/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Users/isaac/bin:/mnt/c/Program Files (x86)/VMware/VMware Workstation/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/libnvvp:/mnt/c/Program Files/Microsoft/jdk-21.0.5.11-hotspot/bin:/mnt/c/Program Files/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/java8path:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/libnvvp:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/Git/cmd:/mnt/c/ProgramData/chocolatey/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Program Files/dotnet:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/mnt/c/Program Files/Microsoft SQL Server/Client SDK/ODBC/170/Tools/Binn:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5:/mnt/c/WINDOWS/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/nodejs:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files/GitHub CLI:/mnt/c/Program Files/Go/bin:/mnt/c/Users/isaac/AppData/Local/agy/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Launcher:/mnt/c/Users/isaac/.cargo/bin:/mnt/c/Users/isaac/miniconda3:/mnt/c/Users/isaac/miniconda3/Library/mingw-w64/bin:/mnt/c/Users/isaac/miniconda3/Library/usr/bin:/mnt/c/Users/isaac/miniconda3/Library/bin:/mnt/c/Users/isaac/miniconda3/Scripts:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/GitHubDesktop/bin:/mnt/c/Users/isaac/.dotnet/tools:/mnt/c/Users/isaac/AppData/Local/Programs/Ollama:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Local/Python/bin:/mnt/c/Users/isaac/Documents/aigame/engine:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Links:/mnt/c/Users/isaac/AppData/Local/Programs/cursor/resources/app/bin:/mnt/c/Users/isaac/AppData/Local/pnpm:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:/mnt/c/Users/isaac/go/bin:/mnt/c/Program Files/Git/usr/bin/vendor_perl:/mnt/c/Program Files/Git/usr/bin/core_perl",
+      "RUST_BACKTRACE": "0",
+      "TZ": "UTC"
+    },
+    "fuzz_process_timeout_seconds": 330.0,
+    "fuzz_seconds_per_target": 300,
+    "maximum_fuzzer_stats_bytes": 65536,
+    "maximum_retained_log_bytes": 1048576,
+    "process_group_drain_grace_seconds": 0.25,
+    "replay_repetitions": 2,
+    "replay_timeout_seconds": 10.0,
+    "stream_drain_timeout_seconds": 0.5,
+    "targets": [
+      "compiler_budgets"
+    ]
+  },
+  "evidence_class": "tested",
+  "gate": "afl-fuzz-matrix",
+  "platform": {
+    "core_pattern": {
+      "path": "/proc/sys/kernel/core_pattern",
+      "pattern": "core",
+      "sha256": "d1e6e9f24df974e4c75706d8dd4728911b230bb7162cdfe2689ef4b487263835"
+    },
+    "machine": "x86_64",
+    "system": "Linux"
+  },
+  "provenance": {
+    "runner_sha256": "1eeec5b18839db6180fdfb0e245125bd47430866c4273625b5546ae050e15790",
+    "source_commit": "d44141f7efe9bac60f2845b5a167b047b224cfb5",
+    "source_sha256": "a61a1b3f905ae8036f1c6e48352116c720efdebd70da3a21255ab3b1dc244c08",
+    "source_sha256_after": "a61a1b3f905ae8036f1c6e48352116c720efdebd70da3a21255ab3b1dc244c08",
+    "sources_after": "sources-after.json",
+    "sources_before": "sources-before.json",
+    "sources_stable": true,
+    "working_tree_status": ""
+  },
+  "python": {
+    "executable": "/home/limb06/.local/bin/python3.13",
+    "python3_on_controlled_path": "/usr/bin/python3",
+    "version": "3.13.7"
+  },
+  "schema_version": 4,
+  "status": "pass",
+  "targets": [
+    {
+      "afl_stats": {
+        "bytes": 1622,
+        "duration": {
+          "requested_seconds": 300,
+          "run_time_seconds": 300
+        },
+        "fields": {
+          "bitmap_cvg": "24.61%",
+          "corpus_count": "198",
+          "corpus_favored": "11",
+          "corpus_found": "192",
+          "corpus_imported": "0",
+          "cur_item": "3",
+          "cycles_done": "0",
+          "exec_timeout": "34",
+          "execs_done": "13150",
+          "execs_per_sec": "43.83",
+          "last_update": "1789697773",
+          "max_depth": "2",
+          "pending_favs": "10",
+          "pending_total": "196",
+          "run_time": "300",
+          "saved_crashes": "0",
+          "saved_hangs": "0",
+          "stability": "99.11%",
+          "start_time": "1789697473"
+        },
+        "path": "targets/compiler_budgets/afl-output/default/fuzzer_stats",
+        "sha256": "04886976b887e57a30cc3edc3b08e5cf1c756239e8a6ca752be5aa7256d8e3b8"
+      },
+      "build": {
+        "argv": [
+          "cargo",
+          "afl",
+          "build",
+          "--manifest-path",
+          "/home/limb06/wzk/gates/fuzz/Cargo.toml",
+          "--locked",
+          "--bin",
+          "compiler_budgets"
+        ],
+        "exit_code": 0,
+        "forced_process_group_cleanup": false,
+        "harness": {
+          "bytes": 220343512,
+          "executable": true,
+          "path": "build/debug/compiler_budgets",
+          "sha256": "2f1cda0a8fd1b914d9ed019d05d0ec09992c77dc7d618945fa130d191ca8f380"
+        },
+        "log": "targets/compiler_budgets/build.log",
+        "log_bytes": 3394,
+        "log_bytes_retained": 3394,
+        "log_bytes_total": 3394,
+        "log_sha256": "ce25f1120d158da54e500d6da5af1b4ca3e3a1c4657a993fc69565635bd43c15",
+        "log_truncated": false,
+        "process_group_cleanup_required": false,
+        "process_group_drain": {
+          "drain_seconds": 0.0,
+          "drained_within_grace": true,
+          "grace_seconds": 0.25,
+          "members_at_leader_exit": false
+        },
+        "seconds": 163.573,
+        "spawn_error": null,
+        "stream_drain_timed_out": false,
+        "stream_error": null,
+        "termination_signal": null,
+        "timed_out": false
+      },
+      "corpus_minimization": {
+        "argv": [
+          "cargo",
+          "afl",
+          "cmin",
+          "-i",
+          "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/corpus-input",
+          "-o",
+          "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/minimized-corpus",
+          "-m",
+          "none",
+          "-t",
+          "30000",
+          "--",
+          "/home/limb06/wzk/gates/target/fuzz-matrix/build/debug/compiler_budgets"
+        ],
+        "cwd": "/home/limb06/wzk/gates",
+        "environment": {
+          "AFL_NO_UI": "1",
+          "AFL_SKIP_CPUFREQ": "1",
+          "CARGO_INCREMENTAL": "0",
+          "CARGO_NET_OFFLINE": "true",
+          "CARGO_TARGET_DIR": "/home/limb06/wzk/gates/target/fuzz-matrix/build",
+          "CARGO_TERM_COLOR": "never",
+          "HOME": "/home/limb06",
+          "LANG": "C",
+          "LC_ALL": "C",
+          "NO_COLOR": "1",
+          "PATH": "/home/limb06/.cargo/bin:/home/limb06/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Users/isaac/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/local/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Users/isaac/bin:/mnt/c/Program Files (x86)/VMware/VMware Workstation/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/libnvvp:/mnt/c/Program Files/Microsoft/jdk-21.0.5.11-hotspot/bin:/mnt/c/Program Files/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/java8path:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/libnvvp:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/Git/cmd:/mnt/c/ProgramData/chocolatey/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Program Files/dotnet:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/mnt/c/Program Files/Microsoft SQL Server/Client SDK/ODBC/170/Tools/Binn:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5:/mnt/c/WINDOWS/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/nodejs:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files/GitHub CLI:/mnt/c/Program Files/Go/bin:/mnt/c/Users/isaac/AppData/Local/agy/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Launcher:/mnt/c/Users/isaac/.cargo/bin:/mnt/c/Users/isaac/miniconda3:/mnt/c/Users/isaac/miniconda3/Library/mingw-w64/bin:/mnt/c/Users/isaac/miniconda3/Library/usr/bin:/mnt/c/Users/isaac/miniconda3/Library/bin:/mnt/c/Users/isaac/miniconda3/Scripts:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/GitHubDesktop/bin:/mnt/c/Users/isaac/.dotnet/tools:/mnt/c/Users/isaac/AppData/Local/Programs/Ollama:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Local/Python/bin:/mnt/c/Users/isaac/Documents/aigame/engine:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Links:/mnt/c/Users/isaac/AppData/Local/Programs/cursor/resources/app/bin:/mnt/c/Users/isaac/AppData/Local/pnpm:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:/mnt/c/Users/isaac/go/bin:/mnt/c/Program Files/Git/usr/bin/vendor_perl:/mnt/c/Program Files/Git/usr/bin/core_perl",
+          "RUST_BACKTRACE": "0",
+          "TZ": "UTC"
+        },
+        "exit_code": 0,
+        "forced_process_group_cleanup": false,
+        "input": {
+          "file_count": 6,
+          "files": [
+            {
+              "bytes": 172,
+              "name": "137a56cda0de2137f0df7a3f48b3a202937aa7c3fe70c12451ae786bdb9f1838",
+              "sha256": "137a56cda0de2137f0df7a3f48b3a202937aa7c3fe70c12451ae786bdb9f1838"
+            },
+            {
+              "bytes": 1071,
+              "name": "212fe28d830e7440c5178b6ab9f588f5b3ef8b70bda24ef695cc47428ca61941",
+              "sha256": "212fe28d830e7440c5178b6ab9f588f5b3ef8b70bda24ef695cc47428ca61941"
+            },
+            {
+              "bytes": 72,
+              "name": "58b9af3d8c53460b8e3b696e1e9cf3401c4262e3013d274ad278aa5ecaab19cc",
+              "sha256": "58b9af3d8c53460b8e3b696e1e9cf3401c4262e3013d274ad278aa5ecaab19cc"
+            },
+            {
+              "bytes": 236,
+              "name": "6e8ecdced244d32ecd989f41f578a640e5b8725bdade17698d9a84b3f8a1aea4",
+              "sha256": "6e8ecdced244d32ecd989f41f578a640e5b8725bdade17698d9a84b3f8a1aea4"
+            },
+            {
+              "bytes": 172,
+              "name": "8887126d462b92c95a21786898324ac45f55cec7b9c32b3f49ae9be0c402cc7c",
+              "sha256": "8887126d462b92c95a21786898324ac45f55cec7b9c32b3f49ae9be0c402cc7c"
+            },
+            {
+              "bytes": 9,
+              "name": "936d26a8e9d60d52ec65d7a04c003bbbd14a79a985ff9f7ce45532d706798d73",
+              "sha256": "936d26a8e9d60d52ec65d7a04c003bbbd14a79a985ff9f7ce45532d706798d73"
+            }
+          ],
+          "path": "targets/compiler_budgets/corpus-input",
+          "sha256": "41487e6aeb302e068e88c77b036f473639b6cddaefe86a126348dcc79c3061fe"
+        },
+        "input_unchanged": true,
+        "log": "targets/compiler_budgets/cmin.log",
+        "log_bytes": 999,
+        "log_bytes_retained": 999,
+        "log_bytes_total": 999,
+        "log_sha256": "adabb51929bf26b23406b5251f34d45066e6b4e3d2fd3995a344fd904ab39014",
+        "log_truncated": false,
+        "output": {
+          "file_count": 6,
+          "files": [
+            {
+              "bytes": 172,
+              "name": "137a56cda0de2137f0df7a3f48b3a202937aa7c3fe70c12451ae786bdb9f1838",
+              "sha256": "137a56cda0de2137f0df7a3f48b3a202937aa7c3fe70c12451ae786bdb9f1838"
+            },
+            {
+              "bytes": 1071,
+              "name": "212fe28d830e7440c5178b6ab9f588f5b3ef8b70bda24ef695cc47428ca61941",
+              "sha256": "212fe28d830e7440c5178b6ab9f588f5b3ef8b70bda24ef695cc47428ca61941"
+            },
+            {
+              "bytes": 72,
+              "name": "58b9af3d8c53460b8e3b696e1e9cf3401c4262e3013d274ad278aa5ecaab19cc",
+              "sha256": "58b9af3d8c53460b8e3b696e1e9cf3401c4262e3013d274ad278aa5ecaab19cc"
+            },
+            {
+              "bytes": 236,
+              "name": "6e8ecdced244d32ecd989f41f578a640e5b8725bdade17698d9a84b3f8a1aea4",
+              "sha256": "6e8ecdced244d32ecd989f41f578a640e5b8725bdade17698d9a84b3f8a1aea4"
+            },
+            {
+              "bytes": 172,
+              "name": "8887126d462b92c95a21786898324ac45f55cec7b9c32b3f49ae9be0c402cc7c",
+              "sha256": "8887126d462b92c95a21786898324ac45f55cec7b9c32b3f49ae9be0c402cc7c"
+            },
+            {
+              "bytes": 9,
+              "name": "936d26a8e9d60d52ec65d7a04c003bbbd14a79a985ff9f7ce45532d706798d73",
+              "sha256": "936d26a8e9d60d52ec65d7a04c003bbbd14a79a985ff9f7ce45532d706798d73"
+            }
+          ],
+          "path": "targets/compiler_budgets/minimized-corpus",
+          "sha256": "41487e6aeb302e068e88c77b036f473639b6cddaefe86a126348dcc79c3061fe"
+        },
+        "output_subset_of_input": true,
+        "process_group_cleanup_required": false,
+        "process_group_drain": {
+          "drain_seconds": 0.0,
+          "drained_within_grace": true,
+          "grace_seconds": 0.25,
+          "members_at_leader_exit": false
+        },
+        "seconds": 1.398,
+        "spawn_error": null,
+        "status": "pass",
+        "stream_drain_timed_out": false,
+        "stream_error": null,
+        "termination_signal": null,
+        "timed_out": false,
+        "tracked_corpus_mutation": "none; minimized output stays under target/ for review"
+      },
+      "findings": [],
+      "fuzz": {
+        "argv": [
+          "cargo",
+          "afl",
+          "fuzz",
+          "-i",
+          "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/input",
+          "-o",
+          "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/afl-output",
+          "-s",
+          "1",
+          "-Z",
+          "-m",
+          "none",
+          "-t",
+          "30000+",
+          "-V",
+          "300",
+          "--",
+          "/home/limb06/wzk/gates/target/fuzz-matrix/build/debug/compiler_budgets"
+        ],
+        "exit_code": 0,
+        "forced_process_group_cleanup": false,
+        "log": "targets/compiler_budgets/fuzz.log",
+        "log_bytes": 37793,
+        "log_bytes_retained": 37793,
+        "log_bytes_total": 37793,
+        "log_sha256": "f4bcddbeae9e6fb3c37ab90896a3e0f89d5ba5a96fbef33ee30da58a86c2889d",
+        "log_truncated": false,
+        "process_group_cleanup_required": false,
+        "process_group_drain": {
+          "drain_seconds": 0.0,
+          "drained_within_grace": true,
+          "grace_seconds": 0.25,
+          "members_at_leader_exit": false
+        },
+        "seconds": 303.891,
+        "spawn_error": null,
+        "stream_drain_timed_out": false,
+        "stream_error": null,
+        "termination_signal": null,
+        "timed_out": false
+      },
+      "name": "compiler_budgets",
+      "replay_records": [
+        {
+          "kind": "corpus",
+          "outputs_deterministic": true,
+          "path": "fuzz/corpus/compiler_budgets/max-empty-source",
+          "runs": [
+            {
+              "argv": [
+                "/home/limb06/wzk/gates/target/fuzz-matrix/build/debug/compiler_budgets"
+              ],
+              "cwd": "/home/limb06/wzk/gates",
+              "environment": {
+                "AFL_NO_UI": "1",
+                "AFL_SKIP_CPUFREQ": "1",
+                "CARGO_INCREMENTAL": "0",
+                "CARGO_NET_OFFLINE": "true",
+                "CARGO_TARGET_DIR": "/home/limb06/wzk/gates/target/fuzz-matrix/build",
+                "CARGO_TERM_COLOR": "never",
+                "HOME": "/home/limb06",
+                "LANG": "C",
+                "LC_ALL": "C",
+                "NO_COLOR": "1",
+                "PATH": "/home/limb06/.cargo/bin:/home/limb06/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Users/isaac/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/local/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Users/isaac/bin:/mnt/c/Program Files (x86)/VMware/VMware Workstation/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/libnvvp:/mnt/c/Program Files/Microsoft/jdk-21.0.5.11-hotspot/bin:/mnt/c/Program Files/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/java8path:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/libnvvp:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/Git/cmd:/mnt/c/ProgramData/chocolatey/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Program Files/dotnet:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/mnt/c/Program Files/Microsoft SQL Server/Client SDK/ODBC/170/Tools/Binn:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5:/mnt/c/WINDOWS/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/nodejs:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files/GitHub CLI:/mnt/c/Program Files/Go/bin:/mnt/c/Users/isaac/AppData/Local/agy/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Launcher:/mnt/c/Users/isaac/.cargo/bin:/mnt/c/Users/isaac/miniconda3:/mnt/c/Users/isaac/miniconda3/Library/mingw-w64/bin:/mnt/c/Users/isaac/miniconda3/Library/usr/bin:/mnt/c/Users/isaac/miniconda3/Library/bin:/mnt/c/Users/isaac/miniconda3/Scripts:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/GitHubDesktop/bin:/mnt/c/Users/isaac/.dotnet/tools:/mnt/c/Users/isaac/AppData/Local/Programs/Ollama:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Local/Python/bin:/mnt/c/Users/isaac/Documents/aigame/engine:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Links:/mnt/c/Users/isaac/AppData/Local/Programs/cursor/resources/app/bin:/mnt/c/Users/isaac/AppData/Local/pnpm:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:/mnt/c/Users/isaac/go/bin:/mnt/c/Program Files/Git/usr/bin/vendor_perl:/mnt/c/Program Files/Git/usr/bin/core_perl",
+                "RUST_BACKTRACE": "0",
+                "TZ": "UTC"
+              },
+              "exit_code": 0,
+              "forced_process_group_cleanup": false,
+              "log": "targets/compiler_budgets/replay-001-1.log",
+              "log_bytes": 0,
+              "log_bytes_retained": 0,
+              "log_bytes_total": 0,
+              "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "log_truncated": false,
+              "process_group_cleanup_required": false,
+              "process_group_drain": {
+                "drain_seconds": 0.0,
+                "drained_within_grace": true,
+                "grace_seconds": 0.25,
+                "members_at_leader_exit": false
+              },
+              "seconds": 0.113,
+              "spawn_error": null,
+              "stdin": "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/input/936d26a8e9d60d52ec65d7a04c003bbbd14a79a985ff9f7ce45532d706798d73",
+              "stream_drain_timed_out": false,
+              "stream_error": null,
+              "termination_signal": null,
+              "timed_out": false
+            },
+            {
+              "argv": [
+                "/home/limb06/wzk/gates/target/fuzz-matrix/build/debug/compiler_budgets"
+              ],
+              "cwd": "/home/limb06/wzk/gates",
+              "environment": {
+                "AFL_NO_UI": "1",
+                "AFL_SKIP_CPUFREQ": "1",
+                "CARGO_INCREMENTAL": "0",
+                "CARGO_NET_OFFLINE": "true",
+                "CARGO_TARGET_DIR": "/home/limb06/wzk/gates/target/fuzz-matrix/build",
+                "CARGO_TERM_COLOR": "never",
+                "HOME": "/home/limb06",
+                "LANG": "C",
+                "LC_ALL": "C",
+                "NO_COLOR": "1",
+                "PATH": "/home/limb06/.cargo/bin:/home/limb06/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Users/isaac/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/local/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Users/isaac/bin:/mnt/c/Program Files (x86)/VMware/VMware Workstation/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/libnvvp:/mnt/c/Program Files/Microsoft/jdk-21.0.5.11-hotspot/bin:/mnt/c/Program Files/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/java8path:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/libnvvp:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/Git/cmd:/mnt/c/ProgramData/chocolatey/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Program Files/dotnet:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/mnt/c/Program Files/Microsoft SQL Server/Client SDK/ODBC/170/Tools/Binn:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5:/mnt/c/WINDOWS/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/nodejs:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files/GitHub CLI:/mnt/c/Program Files/Go/bin:/mnt/c/Users/isaac/AppData/Local/agy/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Launcher:/mnt/c/Users/isaac/.cargo/bin:/mnt/c/Users/isaac/miniconda3:/mnt/c/Users/isaac/miniconda3/Library/mingw-w64/bin:/mnt/c/Users/isaac/miniconda3/Library/usr/bin:/mnt/c/Users/isaac/miniconda3/Library/bin:/mnt/c/Users/isaac/miniconda3/Scripts:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/GitHubDesktop/bin:/mnt/c/Users/isaac/.dotnet/tools:/mnt/c/Users/isaac/AppData/Local/Programs/Ollama:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Local/Python/bin:/mnt/c/Users/isaac/Documents/aigame/engine:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Links:/mnt/c/Users/isaac/AppData/Local/Programs/cursor/resources/app/bin:/mnt/c/Users/isaac/AppData/Local/pnpm:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:/mnt/c/Users/isaac/go/bin:/mnt/c/Program Files/Git/usr/bin/vendor_perl:/mnt/c/Program Files/Git/usr/bin/core_perl",
+                "RUST_BACKTRACE": "0",
+                "TZ": "UTC"
+              },
+              "exit_code": 0,
+              "forced_process_group_cleanup": false,
+              "log": "targets/compiler_budgets/replay-001-2.log",
+              "log_bytes": 0,
+              "log_bytes_retained": 0,
+              "log_bytes_total": 0,
+              "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "log_truncated": false,
+              "process_group_cleanup_required": false,
+              "process_group_drain": {
+                "drain_seconds": 0.0,
+                "drained_within_grace": true,
+                "grace_seconds": 0.25,
+                "members_at_leader_exit": false
+              },
+              "seconds": 0.113,
+              "spawn_error": null,
+              "stdin": "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/input/936d26a8e9d60d52ec65d7a04c003bbbd14a79a985ff9f7ce45532d706798d73",
+              "stream_drain_timed_out": false,
+              "stream_error": null,
+              "termination_signal": null,
+              "timed_out": false
+            }
+          ],
+          "sha256": "936d26a8e9d60d52ec65d7a04c003bbbd14a79a985ff9f7ce45532d706798d73",
+          "status": "pass"
+        },
+        {
+          "kind": "corpus",
+          "outputs_deterministic": true,
+          "path": "fuzz/corpus/compiler_budgets/max-profile",
+          "runs": [
+            {
+              "argv": [
+                "/home/limb06/wzk/gates/target/fuzz-matrix/build/debug/compiler_budgets"
+              ],
+              "cwd": "/home/limb06/wzk/gates",
+              "environment": {
+                "AFL_NO_UI": "1",
+                "AFL_SKIP_CPUFREQ": "1",
+                "CARGO_INCREMENTAL": "0",
+                "CARGO_NET_OFFLINE": "true",
+                "CARGO_TARGET_DIR": "/home/limb06/wzk/gates/target/fuzz-matrix/build",
+                "CARGO_TERM_COLOR": "never",
+                "HOME": "/home/limb06",
+                "LANG": "C",
+                "LC_ALL": "C",
+                "NO_COLOR": "1",
+                "PATH": "/home/limb06/.cargo/bin:/home/limb06/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Users/isaac/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/local/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Users/isaac/bin:/mnt/c/Program Files (x86)/VMware/VMware Workstation/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/libnvvp:/mnt/c/Program Files/Microsoft/jdk-21.0.5.11-hotspot/bin:/mnt/c/Program Files/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/java8path:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/libnvvp:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/Git/cmd:/mnt/c/ProgramData/chocolatey/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Program Files/dotnet:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/mnt/c/Program Files/Microsoft SQL Server/Client SDK/ODBC/170/Tools/Binn:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5:/mnt/c/WINDOWS/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/nodejs:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files/GitHub CLI:/mnt/c/Program Files/Go/bin:/mnt/c/Users/isaac/AppData/Local/agy/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Launcher:/mnt/c/Users/isaac/.cargo/bin:/mnt/c/Users/isaac/miniconda3:/mnt/c/Users/isaac/miniconda3/Library/mingw-w64/bin:/mnt/c/Users/isaac/miniconda3/Library/usr/bin:/mnt/c/Users/isaac/miniconda3/Library/bin:/mnt/c/Users/isaac/miniconda3/Scripts:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/GitHubDesktop/bin:/mnt/c/Users/isaac/.dotnet/tools:/mnt/c/Users/isaac/AppData/Local/Programs/Ollama:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Local/Python/bin:/mnt/c/Users/isaac/Documents/aigame/engine:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Links:/mnt/c/Users/isaac/AppData/Local/Programs/cursor/resources/app/bin:/mnt/c/Users/isaac/AppData/Local/pnpm:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:/mnt/c/Users/isaac/go/bin:/mnt/c/Program Files/Git/usr/bin/vendor_perl:/mnt/c/Program Files/Git/usr/bin/core_perl",
+                "RUST_BACKTRACE": "0",
+                "TZ": "UTC"
+              },
+              "exit_code": 0,
+              "forced_process_group_cleanup": false,
+              "log": "targets/compiler_budgets/replay-002-1.log",
+              "log_bytes": 0,
+              "log_bytes_retained": 0,
+              "log_bytes_total": 0,
+              "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "log_truncated": false,
+              "process_group_cleanup_required": false,
+              "process_group_drain": {
+                "drain_seconds": 0.0,
+                "drained_within_grace": true,
+                "grace_seconds": 0.25,
+                "members_at_leader_exit": false
+              },
+              "seconds": 0.143,
+              "spawn_error": null,
+              "stdin": "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/input/6e8ecdced244d32ecd989f41f578a640e5b8725bdade17698d9a84b3f8a1aea4",
+              "stream_drain_timed_out": false,
+              "stream_error": null,
+              "termination_signal": null,
+              "timed_out": false
+            },
+            {
+              "argv": [
+                "/home/limb06/wzk/gates/target/fuzz-matrix/build/debug/compiler_budgets"
+              ],
+              "cwd": "/home/limb06/wzk/gates",
+              "environment": {
+                "AFL_NO_UI": "1",
+                "AFL_SKIP_CPUFREQ": "1",
+                "CARGO_INCREMENTAL": "0",
+                "CARGO_NET_OFFLINE": "true",
+                "CARGO_TARGET_DIR": "/home/limb06/wzk/gates/target/fuzz-matrix/build",
+                "CARGO_TERM_COLOR": "never",
+                "HOME": "/home/limb06",
+                "LANG": "C",
+                "LC_ALL": "C",
+                "NO_COLOR": "1",
+                "PATH": "/home/limb06/.cargo/bin:/home/limb06/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Users/isaac/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/local/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Users/isaac/bin:/mnt/c/Program Files (x86)/VMware/VMware Workstation/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/libnvvp:/mnt/c/Program Files/Microsoft/jdk-21.0.5.11-hotspot/bin:/mnt/c/Program Files/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/java8path:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/libnvvp:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/Git/cmd:/mnt/c/ProgramData/chocolatey/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Program Files/dotnet:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/mnt/c/Program Files/Microsoft SQL Server/Client SDK/ODBC/170/Tools/Binn:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5:/mnt/c/WINDOWS/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/nodejs:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files/GitHub CLI:/mnt/c/Program Files/Go/bin:/mnt/c/Users/isaac/AppData/Local/agy/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Launcher:/mnt/c/Users/isaac/.cargo/bin:/mnt/c/Users/isaac/miniconda3:/mnt/c/Users/isaac/miniconda3/Library/mingw-w64/bin:/mnt/c/Users/isaac/miniconda3/Library/usr/bin:/mnt/c/Users/isaac/miniconda3/Library/bin:/mnt/c/Users/isaac/miniconda3/Scripts:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/GitHubDesktop/bin:/mnt/c/Users/isaac/.dotnet/tools:/mnt/c/Users/isaac/AppData/Local/Programs/Ollama:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Local/Python/bin:/mnt/c/Users/isaac/Documents/aigame/engine:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Links:/mnt/c/Users/isaac/AppData/Local/Programs/cursor/resources/app/bin:/mnt/c/Users/isaac/AppData/Local/pnpm:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:/mnt/c/Users/isaac/go/bin:/mnt/c/Program Files/Git/usr/bin/vendor_perl:/mnt/c/Program Files/Git/usr/bin/core_perl",
+                "RUST_BACKTRACE": "0",
+                "TZ": "UTC"
+              },
+              "exit_code": 0,
+              "forced_process_group_cleanup": false,
+              "log": "targets/compiler_budgets/replay-002-2.log",
+              "log_bytes": 0,
+              "log_bytes_retained": 0,
+              "log_bytes_total": 0,
+              "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "log_truncated": false,
+              "process_group_cleanup_required": false,
+              "process_group_drain": {
+                "drain_seconds": 0.0,
+                "drained_within_grace": true,
+                "grace_seconds": 0.25,
+                "members_at_leader_exit": false
+              },
+              "seconds": 0.143,
+              "spawn_error": null,
+              "stdin": "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/input/6e8ecdced244d32ecd989f41f578a640e5b8725bdade17698d9a84b3f8a1aea4",
+              "stream_drain_timed_out": false,
+              "stream_error": null,
+              "termination_signal": null,
+              "timed_out": false
+            }
+          ],
+          "sha256": "6e8ecdced244d32ecd989f41f578a640e5b8725bdade17698d9a84b3f8a1aea4",
+          "status": "pass"
+        },
+        {
+          "kind": "corpus",
+          "outputs_deterministic": true,
+          "path": "fuzz/corpus/compiler_budgets/mixed-structural-limits",
+          "runs": [
+            {
+              "argv": [
+                "/home/limb06/wzk/gates/target/fuzz-matrix/build/debug/compiler_budgets"
+              ],
+              "cwd": "/home/limb06/wzk/gates",
+              "environment": {
+                "AFL_NO_UI": "1",
+                "AFL_SKIP_CPUFREQ": "1",
+                "CARGO_INCREMENTAL": "0",
+                "CARGO_NET_OFFLINE": "true",
+                "CARGO_TARGET_DIR": "/home/limb06/wzk/gates/target/fuzz-matrix/build",
+                "CARGO_TERM_COLOR": "never",
+                "HOME": "/home/limb06",
+                "LANG": "C",
+                "LC_ALL": "C",
+                "NO_COLOR": "1",
+                "PATH": "/home/limb06/.cargo/bin:/home/limb06/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Users/isaac/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/local/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Users/isaac/bin:/mnt/c/Program Files (x86)/VMware/VMware Workstation/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/libnvvp:/mnt/c/Program Files/Microsoft/jdk-21.0.5.11-hotspot/bin:/mnt/c/Program Files/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/java8path:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/libnvvp:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/Git/cmd:/mnt/c/ProgramData/chocolatey/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Program Files/dotnet:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/mnt/c/Program Files/Microsoft SQL Server/Client SDK/ODBC/170/Tools/Binn:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5:/mnt/c/WINDOWS/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/nodejs:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files/GitHub CLI:/mnt/c/Program Files/Go/bin:/mnt/c/Users/isaac/AppData/Local/agy/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Launcher:/mnt/c/Users/isaac/.cargo/bin:/mnt/c/Users/isaac/miniconda3:/mnt/c/Users/isaac/miniconda3/Library/mingw-w64/bin:/mnt/c/Users/isaac/miniconda3/Library/usr/bin:/mnt/c/Users/isaac/miniconda3/Library/bin:/mnt/c/Users/isaac/miniconda3/Scripts:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/GitHubDesktop/bin:/mnt/c/Users/isaac/.dotnet/tools:/mnt/c/Users/isaac/AppData/Local/Programs/Ollama:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Local/Python/bin:/mnt/c/Users/isaac/Documents/aigame/engine:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Links:/mnt/c/Users/isaac/AppData/Local/Programs/cursor/resources/app/bin:/mnt/c/Users/isaac/AppData/Local/pnpm:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:/mnt/c/Users/isaac/go/bin:/mnt/c/Program Files/Git/usr/bin/vendor_perl:/mnt/c/Program Files/Git/usr/bin/core_perl",
+                "RUST_BACKTRACE": "0",
+                "TZ": "UTC"
+              },
+              "exit_code": 0,
+              "forced_process_group_cleanup": false,
+              "log": "targets/compiler_budgets/replay-003-1.log",
+              "log_bytes": 0,
+              "log_bytes_retained": 0,
+              "log_bytes_total": 0,
+              "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "log_truncated": false,
+              "process_group_cleanup_required": false,
+              "process_group_drain": {
+                "drain_seconds": 0.0,
+                "drained_within_grace": true,
+                "grace_seconds": 0.25,
+                "members_at_leader_exit": false
+              },
+              "seconds": 0.064,
+              "spawn_error": null,
+              "stdin": "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/input/8887126d462b92c95a21786898324ac45f55cec7b9c32b3f49ae9be0c402cc7c",
+              "stream_drain_timed_out": false,
+              "stream_error": null,
+              "termination_signal": null,
+              "timed_out": false
+            },
+            {
+              "argv": [
+                "/home/limb06/wzk/gates/target/fuzz-matrix/build/debug/compiler_budgets"
+              ],
+              "cwd": "/home/limb06/wzk/gates",
+              "environment": {
+                "AFL_NO_UI": "1",
+                "AFL_SKIP_CPUFREQ": "1",
+                "CARGO_INCREMENTAL": "0",
+                "CARGO_NET_OFFLINE": "true",
+                "CARGO_TARGET_DIR": "/home/limb06/wzk/gates/target/fuzz-matrix/build",
+                "CARGO_TERM_COLOR": "never",
+                "HOME": "/home/limb06",
+                "LANG": "C",
+                "LC_ALL": "C",
+                "NO_COLOR": "1",
+                "PATH": "/home/limb06/.cargo/bin:/home/limb06/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Users/isaac/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/local/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Users/isaac/bin:/mnt/c/Program Files (x86)/VMware/VMware Workstation/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/libnvvp:/mnt/c/Program Files/Microsoft/jdk-21.0.5.11-hotspot/bin:/mnt/c/Program Files/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/java8path:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/libnvvp:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/Git/cmd:/mnt/c/ProgramData/chocolatey/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Program Files/dotnet:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/mnt/c/Program Files/Microsoft SQL Server/Client SDK/ODBC/170/Tools/Binn:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5:/mnt/c/WINDOWS/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/nodejs:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files/GitHub CLI:/mnt/c/Program Files/Go/bin:/mnt/c/Users/isaac/AppData/Local/agy/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Launcher:/mnt/c/Users/isaac/.cargo/bin:/mnt/c/Users/isaac/miniconda3:/mnt/c/Users/isaac/miniconda3/Library/mingw-w64/bin:/mnt/c/Users/isaac/miniconda3/Library/usr/bin:/mnt/c/Users/isaac/miniconda3/Library/bin:/mnt/c/Users/isaac/miniconda3/Scripts:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/GitHubDesktop/bin:/mnt/c/Users/isaac/.dotnet/tools:/mnt/c/Users/isaac/AppData/Local/Programs/Ollama:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Local/Python/bin:/mnt/c/Users/isaac/Documents/aigame/engine:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Links:/mnt/c/Users/isaac/AppData/Local/Programs/cursor/resources/app/bin:/mnt/c/Users/isaac/AppData/Local/pnpm:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:/mnt/c/Users/isaac/go/bin:/mnt/c/Program Files/Git/usr/bin/vendor_perl:/mnt/c/Program Files/Git/usr/bin/core_perl",
+                "RUST_BACKTRACE": "0",
+                "TZ": "UTC"
+              },
+              "exit_code": 0,
+              "forced_process_group_cleanup": false,
+              "log": "targets/compiler_budgets/replay-003-2.log",
+              "log_bytes": 0,
+              "log_bytes_retained": 0,
+              "log_bytes_total": 0,
+              "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "log_truncated": false,
+              "process_group_cleanup_required": false,
+              "process_group_drain": {
+                "drain_seconds": 0.0,
+                "drained_within_grace": true,
+                "grace_seconds": 0.25,
+                "members_at_leader_exit": false
+              },
+              "seconds": 0.07,
+              "spawn_error": null,
+              "stdin": "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/input/8887126d462b92c95a21786898324ac45f55cec7b9c32b3f49ae9be0c402cc7c",
+              "stream_drain_timed_out": false,
+              "stream_error": null,
+              "termination_signal": null,
+              "timed_out": false
+            }
+          ],
+          "sha256": "8887126d462b92c95a21786898324ac45f55cec7b9c32b3f49ae9be0c402cc7c",
+          "status": "pass"
+        },
+        {
+          "kind": "corpus",
+          "outputs_deterministic": true,
+          "path": "fuzz/corpus/compiler_budgets/recovery-profile",
+          "runs": [
+            {
+              "argv": [
+                "/home/limb06/wzk/gates/target/fuzz-matrix/build/debug/compiler_budgets"
+              ],
+              "cwd": "/home/limb06/wzk/gates",
+              "environment": {
+                "AFL_NO_UI": "1",
+                "AFL_SKIP_CPUFREQ": "1",
+                "CARGO_INCREMENTAL": "0",
+                "CARGO_NET_OFFLINE": "true",
+                "CARGO_TARGET_DIR": "/home/limb06/wzk/gates/target/fuzz-matrix/build",
+                "CARGO_TERM_COLOR": "never",
+                "HOME": "/home/limb06",
+                "LANG": "C",
+                "LC_ALL": "C",
+                "NO_COLOR": "1",
+                "PATH": "/home/limb06/.cargo/bin:/home/limb06/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Users/isaac/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/local/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Users/isaac/bin:/mnt/c/Program Files (x86)/VMware/VMware Workstation/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/libnvvp:/mnt/c/Program Files/Microsoft/jdk-21.0.5.11-hotspot/bin:/mnt/c/Program Files/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/java8path:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/libnvvp:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/Git/cmd:/mnt/c/ProgramData/chocolatey/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Program Files/dotnet:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/mnt/c/Program Files/Microsoft SQL Server/Client SDK/ODBC/170/Tools/Binn:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5:/mnt/c/WINDOWS/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/nodejs:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files/GitHub CLI:/mnt/c/Program Files/Go/bin:/mnt/c/Users/isaac/AppData/Local/agy/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Launcher:/mnt/c/Users/isaac/.cargo/bin:/mnt/c/Users/isaac/miniconda3:/mnt/c/Users/isaac/miniconda3/Library/mingw-w64/bin:/mnt/c/Users/isaac/miniconda3/Library/usr/bin:/mnt/c/Users/isaac/miniconda3/Library/bin:/mnt/c/Users/isaac/miniconda3/Scripts:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/GitHubDesktop/bin:/mnt/c/Users/isaac/.dotnet/tools:/mnt/c/Users/isaac/AppData/Local/Programs/Ollama:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Local/Python/bin:/mnt/c/Users/isaac/Documents/aigame/engine:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Links:/mnt/c/Users/isaac/AppData/Local/Programs/cursor/resources/app/bin:/mnt/c/Users/isaac/AppData/Local/pnpm:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:/mnt/c/Users/isaac/go/bin:/mnt/c/Program Files/Git/usr/bin/vendor_perl:/mnt/c/Program Files/Git/usr/bin/core_perl",
+                "RUST_BACKTRACE": "0",
+                "TZ": "UTC"
+              },
+              "exit_code": 0,
+              "forced_process_group_cleanup": false,
+              "log": "targets/compiler_budgets/replay-004-1.log",
+              "log_bytes": 0,
+              "log_bytes_retained": 0,
+              "log_bytes_total": 0,
+              "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "log_truncated": false,
+              "process_group_cleanup_required": false,
+              "process_group_drain": {
+                "drain_seconds": 0.0,
+                "drained_within_grace": true,
+                "grace_seconds": 0.25,
+                "members_at_leader_exit": false
+              },
+              "seconds": 0.125,
+              "spawn_error": null,
+              "stdin": "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/input/58b9af3d8c53460b8e3b696e1e9cf3401c4262e3013d274ad278aa5ecaab19cc",
+              "stream_drain_timed_out": false,
+              "stream_error": null,
+              "termination_signal": null,
+              "timed_out": false
+            },
+            {
+              "argv": [
+                "/home/limb06/wzk/gates/target/fuzz-matrix/build/debug/compiler_budgets"
+              ],
+              "cwd": "/home/limb06/wzk/gates",
+              "environment": {
+                "AFL_NO_UI": "1",
+                "AFL_SKIP_CPUFREQ": "1",
+                "CARGO_INCREMENTAL": "0",
+                "CARGO_NET_OFFLINE": "true",
+                "CARGO_TARGET_DIR": "/home/limb06/wzk/gates/target/fuzz-matrix/build",
+                "CARGO_TERM_COLOR": "never",
+                "HOME": "/home/limb06",
+                "LANG": "C",
+                "LC_ALL": "C",
+                "NO_COLOR": "1",
+                "PATH": "/home/limb06/.cargo/bin:/home/limb06/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Users/isaac/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/local/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Users/isaac/bin:/mnt/c/Program Files (x86)/VMware/VMware Workstation/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/libnvvp:/mnt/c/Program Files/Microsoft/jdk-21.0.5.11-hotspot/bin:/mnt/c/Program Files/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/java8path:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/libnvvp:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/Git/cmd:/mnt/c/ProgramData/chocolatey/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Program Files/dotnet:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/mnt/c/Program Files/Microsoft SQL Server/Client SDK/ODBC/170/Tools/Binn:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5:/mnt/c/WINDOWS/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/nodejs:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files/GitHub CLI:/mnt/c/Program Files/Go/bin:/mnt/c/Users/isaac/AppData/Local/agy/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Launcher:/mnt/c/Users/isaac/.cargo/bin:/mnt/c/Users/isaac/miniconda3:/mnt/c/Users/isaac/miniconda3/Library/mingw-w64/bin:/mnt/c/Users/isaac/miniconda3/Library/usr/bin:/mnt/c/Users/isaac/miniconda3/Library/bin:/mnt/c/Users/isaac/miniconda3/Scripts:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/GitHubDesktop/bin:/mnt/c/Users/isaac/.dotnet/tools:/mnt/c/Users/isaac/AppData/Local/Programs/Ollama:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Local/Python/bin:/mnt/c/Users/isaac/Documents/aigame/engine:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Links:/mnt/c/Users/isaac/AppData/Local/Programs/cursor/resources/app/bin:/mnt/c/Users/isaac/AppData/Local/pnpm:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:/mnt/c/Users/isaac/go/bin:/mnt/c/Program Files/Git/usr/bin/vendor_perl:/mnt/c/Program Files/Git/usr/bin/core_perl",
+                "RUST_BACKTRACE": "0",
+                "TZ": "UTC"
+              },
+              "exit_code": 0,
+              "forced_process_group_cleanup": false,
+              "log": "targets/compiler_budgets/replay-004-2.log",
+              "log_bytes": 0,
+              "log_bytes_retained": 0,
+              "log_bytes_total": 0,
+              "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "log_truncated": false,
+              "process_group_cleanup_required": false,
+              "process_group_drain": {
+                "drain_seconds": 0.0,
+                "drained_within_grace": true,
+                "grace_seconds": 0.25,
+                "members_at_leader_exit": false
+              },
+              "seconds": 0.127,
+              "spawn_error": null,
+              "stdin": "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/input/58b9af3d8c53460b8e3b696e1e9cf3401c4262e3013d274ad278aa5ecaab19cc",
+              "stream_drain_timed_out": false,
+              "stream_error": null,
+              "termination_signal": null,
+              "timed_out": false
+            }
+          ],
+          "sha256": "58b9af3d8c53460b8e3b696e1e9cf3401c4262e3013d274ad278aa5ecaab19cc",
+          "status": "pass"
+        },
+        {
+          "kind": "corpus",
+          "outputs_deterministic": true,
+          "path": "fuzz/corpus/compiler_budgets/tight-materialization",
+          "runs": [
+            {
+              "argv": [
+                "/home/limb06/wzk/gates/target/fuzz-matrix/build/debug/compiler_budgets"
+              ],
+              "cwd": "/home/limb06/wzk/gates",
+              "environment": {
+                "AFL_NO_UI": "1",
+                "AFL_SKIP_CPUFREQ": "1",
+                "CARGO_INCREMENTAL": "0",
+                "CARGO_NET_OFFLINE": "true",
+                "CARGO_TARGET_DIR": "/home/limb06/wzk/gates/target/fuzz-matrix/build",
+                "CARGO_TERM_COLOR": "never",
+                "HOME": "/home/limb06",
+                "LANG": "C",
+                "LC_ALL": "C",
+                "NO_COLOR": "1",
+                "PATH": "/home/limb06/.cargo/bin:/home/limb06/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Users/isaac/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/local/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Users/isaac/bin:/mnt/c/Program Files (x86)/VMware/VMware Workstation/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/libnvvp:/mnt/c/Program Files/Microsoft/jdk-21.0.5.11-hotspot/bin:/mnt/c/Program Files/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/java8path:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/libnvvp:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/Git/cmd:/mnt/c/ProgramData/chocolatey/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Program Files/dotnet:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/mnt/c/Program Files/Microsoft SQL Server/Client SDK/ODBC/170/Tools/Binn:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5:/mnt/c/WINDOWS/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/nodejs:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files/GitHub CLI:/mnt/c/Program Files/Go/bin:/mnt/c/Users/isaac/AppData/Local/agy/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Launcher:/mnt/c/Users/isaac/.cargo/bin:/mnt/c/Users/isaac/miniconda3:/mnt/c/Users/isaac/miniconda3/Library/mingw-w64/bin:/mnt/c/Users/isaac/miniconda3/Library/usr/bin:/mnt/c/Users/isaac/miniconda3/Library/bin:/mnt/c/Users/isaac/miniconda3/Scripts:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/GitHubDesktop/bin:/mnt/c/Users/isaac/.dotnet/tools:/mnt/c/Users/isaac/AppData/Local/Programs/Ollama:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Local/Python/bin:/mnt/c/Users/isaac/Documents/aigame/engine:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Links:/mnt/c/Users/isaac/AppData/Local/Programs/cursor/resources/app/bin:/mnt/c/Users/isaac/AppData/Local/pnpm:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:/mnt/c/Users/isaac/go/bin:/mnt/c/Program Files/Git/usr/bin/vendor_perl:/mnt/c/Program Files/Git/usr/bin/core_perl",
+                "RUST_BACKTRACE": "0",
+                "TZ": "UTC"
+              },
+              "exit_code": 0,
+              "forced_process_group_cleanup": false,
+              "log": "targets/compiler_budgets/replay-005-1.log",
+              "log_bytes": 0,
+              "log_bytes_retained": 0,
+              "log_bytes_total": 0,
+              "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "log_truncated": false,
+              "process_group_cleanup_required": false,
+              "process_group_drain": {
+                "drain_seconds": 0.0,
+                "drained_within_grace": true,
+                "grace_seconds": 0.25,
+                "members_at_leader_exit": false
+              },
+              "seconds": 0.053,
+              "spawn_error": null,
+              "stdin": "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/input/212fe28d830e7440c5178b6ab9f588f5b3ef8b70bda24ef695cc47428ca61941",
+              "stream_drain_timed_out": false,
+              "stream_error": null,
+              "termination_signal": null,
+              "timed_out": false
+            },
+            {
+              "argv": [
+                "/home/limb06/wzk/gates/target/fuzz-matrix/build/debug/compiler_budgets"
+              ],
+              "cwd": "/home/limb06/wzk/gates",
+              "environment": {
+                "AFL_NO_UI": "1",
+                "AFL_SKIP_CPUFREQ": "1",
+                "CARGO_INCREMENTAL": "0",
+                "CARGO_NET_OFFLINE": "true",
+                "CARGO_TARGET_DIR": "/home/limb06/wzk/gates/target/fuzz-matrix/build",
+                "CARGO_TERM_COLOR": "never",
+                "HOME": "/home/limb06",
+                "LANG": "C",
+                "LC_ALL": "C",
+                "NO_COLOR": "1",
+                "PATH": "/home/limb06/.cargo/bin:/home/limb06/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Users/isaac/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/local/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Users/isaac/bin:/mnt/c/Program Files (x86)/VMware/VMware Workstation/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/libnvvp:/mnt/c/Program Files/Microsoft/jdk-21.0.5.11-hotspot/bin:/mnt/c/Program Files/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/java8path:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/libnvvp:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/Git/cmd:/mnt/c/ProgramData/chocolatey/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Program Files/dotnet:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/mnt/c/Program Files/Microsoft SQL Server/Client SDK/ODBC/170/Tools/Binn:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5:/mnt/c/WINDOWS/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/nodejs:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files/GitHub CLI:/mnt/c/Program Files/Go/bin:/mnt/c/Users/isaac/AppData/Local/agy/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Launcher:/mnt/c/Users/isaac/.cargo/bin:/mnt/c/Users/isaac/miniconda3:/mnt/c/Users/isaac/miniconda3/Library/mingw-w64/bin:/mnt/c/Users/isaac/miniconda3/Library/usr/bin:/mnt/c/Users/isaac/miniconda3/Library/bin:/mnt/c/Users/isaac/miniconda3/Scripts:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/GitHubDesktop/bin:/mnt/c/Users/isaac/.dotnet/tools:/mnt/c/Users/isaac/AppData/Local/Programs/Ollama:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Local/Python/bin:/mnt/c/Users/isaac/Documents/aigame/engine:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Links:/mnt/c/Users/isaac/AppData/Local/Programs/cursor/resources/app/bin:/mnt/c/Users/isaac/AppData/Local/pnpm:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:/mnt/c/Users/isaac/go/bin:/mnt/c/Program Files/Git/usr/bin/vendor_perl:/mnt/c/Program Files/Git/usr/bin/core_perl",
+                "RUST_BACKTRACE": "0",
+                "TZ": "UTC"
+              },
+              "exit_code": 0,
+              "forced_process_group_cleanup": false,
+              "log": "targets/compiler_budgets/replay-005-2.log",
+              "log_bytes": 0,
+              "log_bytes_retained": 0,
+              "log_bytes_total": 0,
+              "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "log_truncated": false,
+              "process_group_cleanup_required": false,
+              "process_group_drain": {
+                "drain_seconds": 0.0,
+                "drained_within_grace": true,
+                "grace_seconds": 0.25,
+                "members_at_leader_exit": false
+              },
+              "seconds": 0.054,
+              "spawn_error": null,
+              "stdin": "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/input/212fe28d830e7440c5178b6ab9f588f5b3ef8b70bda24ef695cc47428ca61941",
+              "stream_drain_timed_out": false,
+              "stream_error": null,
+              "termination_signal": null,
+              "timed_out": false
+            }
+          ],
+          "sha256": "212fe28d830e7440c5178b6ab9f588f5b3ef8b70bda24ef695cc47428ca61941",
+          "status": "pass"
+        },
+        {
+          "kind": "corpus",
+          "outputs_deterministic": true,
+          "path": "fuzz/corpus/compiler_budgets/zero-profile",
+          "runs": [
+            {
+              "argv": [
+                "/home/limb06/wzk/gates/target/fuzz-matrix/build/debug/compiler_budgets"
+              ],
+              "cwd": "/home/limb06/wzk/gates",
+              "environment": {
+                "AFL_NO_UI": "1",
+                "AFL_SKIP_CPUFREQ": "1",
+                "CARGO_INCREMENTAL": "0",
+                "CARGO_NET_OFFLINE": "true",
+                "CARGO_TARGET_DIR": "/home/limb06/wzk/gates/target/fuzz-matrix/build",
+                "CARGO_TERM_COLOR": "never",
+                "HOME": "/home/limb06",
+                "LANG": "C",
+                "LC_ALL": "C",
+                "NO_COLOR": "1",
+                "PATH": "/home/limb06/.cargo/bin:/home/limb06/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Users/isaac/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/local/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Users/isaac/bin:/mnt/c/Program Files (x86)/VMware/VMware Workstation/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/libnvvp:/mnt/c/Program Files/Microsoft/jdk-21.0.5.11-hotspot/bin:/mnt/c/Program Files/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/java8path:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/libnvvp:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/Git/cmd:/mnt/c/ProgramData/chocolatey/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Program Files/dotnet:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/mnt/c/Program Files/Microsoft SQL Server/Client SDK/ODBC/170/Tools/Binn:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5:/mnt/c/WINDOWS/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/nodejs:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files/GitHub CLI:/mnt/c/Program Files/Go/bin:/mnt/c/Users/isaac/AppData/Local/agy/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Launcher:/mnt/c/Users/isaac/.cargo/bin:/mnt/c/Users/isaac/miniconda3:/mnt/c/Users/isaac/miniconda3/Library/mingw-w64/bin:/mnt/c/Users/isaac/miniconda3/Library/usr/bin:/mnt/c/Users/isaac/miniconda3/Library/bin:/mnt/c/Users/isaac/miniconda3/Scripts:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/GitHubDesktop/bin:/mnt/c/Users/isaac/.dotnet/tools:/mnt/c/Users/isaac/AppData/Local/Programs/Ollama:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Local/Python/bin:/mnt/c/Users/isaac/Documents/aigame/engine:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Links:/mnt/c/Users/isaac/AppData/Local/Programs/cursor/resources/app/bin:/mnt/c/Users/isaac/AppData/Local/pnpm:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:/mnt/c/Users/isaac/go/bin:/mnt/c/Program Files/Git/usr/bin/vendor_perl:/mnt/c/Program Files/Git/usr/bin/core_perl",
+                "RUST_BACKTRACE": "0",
+                "TZ": "UTC"
+              },
+              "exit_code": 0,
+              "forced_process_group_cleanup": false,
+              "log": "targets/compiler_budgets/replay-006-1.log",
+              "log_bytes": 0,
+              "log_bytes_retained": 0,
+              "log_bytes_total": 0,
+              "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "log_truncated": false,
+              "process_group_cleanup_required": false,
+              "process_group_drain": {
+                "drain_seconds": 0.0,
+                "drained_within_grace": true,
+                "grace_seconds": 0.25,
+                "members_at_leader_exit": false
+              },
+              "seconds": 0.054,
+              "spawn_error": null,
+              "stdin": "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/input/137a56cda0de2137f0df7a3f48b3a202937aa7c3fe70c12451ae786bdb9f1838",
+              "stream_drain_timed_out": false,
+              "stream_error": null,
+              "termination_signal": null,
+              "timed_out": false
+            },
+            {
+              "argv": [
+                "/home/limb06/wzk/gates/target/fuzz-matrix/build/debug/compiler_budgets"
+              ],
+              "cwd": "/home/limb06/wzk/gates",
+              "environment": {
+                "AFL_NO_UI": "1",
+                "AFL_SKIP_CPUFREQ": "1",
+                "CARGO_INCREMENTAL": "0",
+                "CARGO_NET_OFFLINE": "true",
+                "CARGO_TARGET_DIR": "/home/limb06/wzk/gates/target/fuzz-matrix/build",
+                "CARGO_TERM_COLOR": "never",
+                "HOME": "/home/limb06",
+                "LANG": "C",
+                "LC_ALL": "C",
+                "NO_COLOR": "1",
+                "PATH": "/home/limb06/.cargo/bin:/home/limb06/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Users/isaac/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/local/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Users/isaac/bin:/mnt/c/Program Files (x86)/VMware/VMware Workstation/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/libnvvp:/mnt/c/Program Files/Microsoft/jdk-21.0.5.11-hotspot/bin:/mnt/c/Program Files/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/java8path:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/libnvvp:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/Git/cmd:/mnt/c/ProgramData/chocolatey/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Program Files/dotnet:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/mnt/c/Program Files/Microsoft SQL Server/Client SDK/ODBC/170/Tools/Binn:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5:/mnt/c/WINDOWS/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/nodejs:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files/GitHub CLI:/mnt/c/Program Files/Go/bin:/mnt/c/Users/isaac/AppData/Local/agy/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Launcher:/mnt/c/Users/isaac/.cargo/bin:/mnt/c/Users/isaac/miniconda3:/mnt/c/Users/isaac/miniconda3/Library/mingw-w64/bin:/mnt/c/Users/isaac/miniconda3/Library/usr/bin:/mnt/c/Users/isaac/miniconda3/Library/bin:/mnt/c/Users/isaac/miniconda3/Scripts:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/GitHubDesktop/bin:/mnt/c/Users/isaac/.dotnet/tools:/mnt/c/Users/isaac/AppData/Local/Programs/Ollama:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Local/Python/bin:/mnt/c/Users/isaac/Documents/aigame/engine:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Links:/mnt/c/Users/isaac/AppData/Local/Programs/cursor/resources/app/bin:/mnt/c/Users/isaac/AppData/Local/pnpm:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:/mnt/c/Users/isaac/go/bin:/mnt/c/Program Files/Git/usr/bin/vendor_perl:/mnt/c/Program Files/Git/usr/bin/core_perl",
+                "RUST_BACKTRACE": "0",
+                "TZ": "UTC"
+              },
+              "exit_code": 0,
+              "forced_process_group_cleanup": false,
+              "log": "targets/compiler_budgets/replay-006-2.log",
+              "log_bytes": 0,
+              "log_bytes_retained": 0,
+              "log_bytes_total": 0,
+              "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "log_truncated": false,
+              "process_group_cleanup_required": false,
+              "process_group_drain": {
+                "drain_seconds": 0.0,
+                "drained_within_grace": true,
+                "grace_seconds": 0.25,
+                "members_at_leader_exit": false
+              },
+              "seconds": 0.055,
+              "spawn_error": null,
+              "stdin": "/home/limb06/wzk/gates/target/fuzz-matrix/targets/compiler_budgets/input/137a56cda0de2137f0df7a3f48b3a202937aa7c3fe70c12451ae786bdb9f1838",
+              "stream_drain_timed_out": false,
+              "stream_error": null,
+              "termination_signal": null,
+              "timed_out": false
+            }
+          ],
+          "sha256": "137a56cda0de2137f0df7a3f48b3a202937aa7c3fe70c12451ae786bdb9f1838",
+          "status": "pass"
+        }
+      ],
+      "seeds": [
+        {
+          "cmin_staged": "targets/compiler_budgets/corpus-input/936d26a8e9d60d52ec65d7a04c003bbbd14a79a985ff9f7ce45532d706798d73",
+          "kind": "corpus",
+          "path": "fuzz/corpus/compiler_budgets/max-empty-source",
+          "sha256": "936d26a8e9d60d52ec65d7a04c003bbbd14a79a985ff9f7ce45532d706798d73",
+          "staged": "targets/compiler_budgets/input/936d26a8e9d60d52ec65d7a04c003bbbd14a79a985ff9f7ce45532d706798d73"
+        },
+        {
+          "cmin_staged": "targets/compiler_budgets/corpus-input/6e8ecdced244d32ecd989f41f578a640e5b8725bdade17698d9a84b3f8a1aea4",
+          "kind": "corpus",
+          "path": "fuzz/corpus/compiler_budgets/max-profile",
+          "sha256": "6e8ecdced244d32ecd989f41f578a640e5b8725bdade17698d9a84b3f8a1aea4",
+          "staged": "targets/compiler_budgets/input/6e8ecdced244d32ecd989f41f578a640e5b8725bdade17698d9a84b3f8a1aea4"
+        },
+        {
+          "cmin_staged": "targets/compiler_budgets/corpus-input/8887126d462b92c95a21786898324ac45f55cec7b9c32b3f49ae9be0c402cc7c",
+          "kind": "corpus",
+          "path": "fuzz/corpus/compiler_budgets/mixed-structural-limits",
+          "sha256": "8887126d462b92c95a21786898324ac45f55cec7b9c32b3f49ae9be0c402cc7c",
+          "staged": "targets/compiler_budgets/input/8887126d462b92c95a21786898324ac45f55cec7b9c32b3f49ae9be0c402cc7c"
+        },
+        {
+          "cmin_staged": "targets/compiler_budgets/corpus-input/58b9af3d8c53460b8e3b696e1e9cf3401c4262e3013d274ad278aa5ecaab19cc",
+          "kind": "corpus",
+          "path": "fuzz/corpus/compiler_budgets/recovery-profile",
+          "sha256": "58b9af3d8c53460b8e3b696e1e9cf3401c4262e3013d274ad278aa5ecaab19cc",
+          "staged": "targets/compiler_budgets/input/58b9af3d8c53460b8e3b696e1e9cf3401c4262e3013d274ad278aa5ecaab19cc"
+        },
+        {
+          "cmin_staged": "targets/compiler_budgets/corpus-input/212fe28d830e7440c5178b6ab9f588f5b3ef8b70bda24ef695cc47428ca61941",
+          "kind": "corpus",
+          "path": "fuzz/corpus/compiler_budgets/tight-materialization",
+          "sha256": "212fe28d830e7440c5178b6ab9f588f5b3ef8b70bda24ef695cc47428ca61941",
+          "staged": "targets/compiler_budgets/input/212fe28d830e7440c5178b6ab9f588f5b3ef8b70bda24ef695cc47428ca61941"
+        },
+        {
+          "cmin_staged": "targets/compiler_budgets/corpus-input/137a56cda0de2137f0df7a3f48b3a202937aa7c3fe70c12451ae786bdb9f1838",
+          "kind": "corpus",
+          "path": "fuzz/corpus/compiler_budgets/zero-profile",
+          "sha256": "137a56cda0de2137f0df7a3f48b3a202937aa7c3fe70c12451ae786bdb9f1838",
+          "staged": "targets/compiler_budgets/input/137a56cda0de2137f0df7a3f48b3a202937aa7c3fe70c12451ae786bdb9f1838"
+        }
+      ],
+      "status": "pass",
+      "suggested_minimization_commands": {
+        "cwd": "/home/limb06/wzk/gates",
+        "environment": {
+          "AFL_NO_UI": "1",
+          "AFL_SKIP_CPUFREQ": "1",
+          "CARGO_INCREMENTAL": "0",
+          "CARGO_NET_OFFLINE": "true",
+          "CARGO_TARGET_DIR": "/home/limb06/wzk/gates/target/fuzz-matrix/build",
+          "CARGO_TERM_COLOR": "never",
+          "HOME": "/home/limb06",
+          "LANG": "C",
+          "LC_ALL": "C",
+          "NO_COLOR": "1",
+          "PATH": "/home/limb06/.cargo/bin:/home/limb06/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/usr/lib/wsl/lib:/mnt/c/Users/isaac/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/local/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Program Files/Git/mingw64/bin:/mnt/c/Program Files/Git/usr/bin:/mnt/c/Users/isaac/bin:/mnt/c/Program Files (x86)/VMware/VMware Workstation/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.6/libnvvp:/mnt/c/Program Files/Microsoft/jdk-21.0.5.11-hotspot/bin:/mnt/c/Program Files/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/java8path:/mnt/c/Program Files (x86)/Common Files/Oracle/Java/javapath:/mnt/c/Program Files (x86)/Razer Chroma SDK/bin:/mnt/c/Program Files/Razer Chroma SDK/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/bin:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5/libnvvp:/mnt/c/Program Files (x86)/Razer/ChromaBroadcast/bin:/mnt/c/Program Files/Razer/ChromaBroadcast/bin:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/Git/cmd:/mnt/c/ProgramData/chocolatey/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Program Files/dotnet:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Program Files/Microsoft SQL Server/150/Tools/Binn:/mnt/c/Program Files/Microsoft SQL Server/Client SDK/ODBC/170/Tools/Binn:/mnt/c/Program Files (x86)/NVIDIA Corporation/PhysX/Common:/mnt/c/Program Files/NVIDIA GPU Computing Toolkit/CUDA/v12.5:/mnt/c/WINDOWS/system32/config/systemprofile/AppData/Local/Microsoft/WindowsApps:/mnt/c/Program Files/nodejs:/mnt/c/WINDOWS/system32:/mnt/c/WINDOWS:/mnt/c/WINDOWS/System32/Wbem:/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0:/mnt/c/WINDOWS/System32/OpenSSH:/mnt/c/Program Files/NVIDIA Corporation/NVIDIA App/NvDLISR:/mnt/c/Program Files/GitHub CLI:/mnt/c/Program Files/Go/bin:/mnt/c/Users/isaac/AppData/Local/agy/bin:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312/Scripts:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Python312:/mnt/c/Users/isaac/AppData/Local/Programs/Python/Launcher:/mnt/c/Users/isaac/.cargo/bin:/mnt/c/Users/isaac/miniconda3:/mnt/c/Users/isaac/miniconda3/Library/mingw-w64/bin:/mnt/c/Users/isaac/miniconda3/Library/usr/bin:/mnt/c/Users/isaac/miniconda3/Library/bin:/mnt/c/Users/isaac/miniconda3/Scripts:/mnt/c/Users/isaac/AppData/Local/Microsoft/WindowsApps:/mnt/c/Users/isaac/AppData/Local/GitHubDesktop/bin:/mnt/c/Users/isaac/.dotnet/tools:/mnt/c/Users/isaac/AppData/Local/Programs/Ollama:/mnt/c/Users/isaac/AppData/Roaming/npm:/mnt/c/Users/isaac/AppData/Local/Programs/Microsoft VS Code/bin:/mnt/c/Users/isaac/AppData/Local/Python/bin:/mnt/c/Users/isaac/Documents/aigame/engine:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Links:/mnt/c/Users/isaac/AppData/Local/Programs/cursor/resources/app/bin:/mnt/c/Users/isaac/AppData/Local/pnpm:/mnt/c/Users/isaac/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:/mnt/c/Users/isaac/go/bin:/mnt/c/Program Files/Git/usr/bin/vendor_perl:/mnt/c/Program Files/Git/usr/bin/core_perl",
+          "RUST_BACKTRACE": "0",
+          "TZ": "UTC"
+        },
+        "execution_status": "not-run",
+        "tmin": [],
+        "tracked_corpus_mutation": "none; review minimized artifacts before copying them"
+      }
+    }
+  ],
+  "tools": {
+    "cargo_afl": {
+      "argv": [
+        "cargo",
+        "afl",
+        "--version"
+      ],
+      "exit_code": 0,
+      "expected_version": "0.18.2",
+      "forced_process_group_cleanup": false,
+      "log": "cargo-afl-version.log",
+      "log_bytes": 39,
+      "log_bytes_retained": 39,
+      "log_bytes_total": 39,
+      "log_sha256": "0cda088964eefe9e0fd3183f87d8ad2713303bce67e93a213f79b931dbd0ac73",
+      "log_truncated": false,
+      "process_group_cleanup_required": false,
+      "process_group_drain": {
+        "drain_seconds": 0.0,
+        "drained_within_grace": true,
+        "grace_seconds": 0.25,
+        "members_at_leader_exit": false
+      },
+      "seconds": 0.09,
+      "spawn_error": null,
+      "stream_drain_timed_out": false,
+      "stream_error": null,
+      "termination_signal": null,
+      "timed_out": false,
+      "version": "cargo-afl 0.18.2 (AFL++ version 4.40c)"
+    },
+    "rustc": {
+      "argv": [
+        "rustc",
+        "-vV"
+      ],
+      "exit_code": 0,
+      "forced_process_group_cleanup": false,
+      "log": "rustc-version.log",
+      "log_bytes": 196,
+      "log_bytes_retained": 196,
+      "log_bytes_total": 196,
+      "log_sha256": "b2bdf493bcf6d1dc55181a0efc2774b6d9cf7bf5c8dcc5bed592c994b2ad38c4",
+      "log_truncated": false,
+      "process_group_cleanup_required": false,
+      "process_group_drain": {
+        "drain_seconds": 0.0,
+        "drained_within_grace": true,
+        "grace_seconds": 0.25,
+        "members_at_leader_exit": false
+      },
+      "seconds": 0.07,
+      "spawn_error": null,
+      "stream_drain_timed_out": false,
+      "stream_error": null,
+      "termination_signal": null,
+      "timed_out": false,
+      "version": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: x86_64-unknown-linux-gnu\nrelease: 1.97.1\nLLVM version: 22.1.6"
+    }
+  }
+}

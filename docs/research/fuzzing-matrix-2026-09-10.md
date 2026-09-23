@@ -240,8 +240,14 @@ advisories and the closed license set also cover the independent workspace. The
 The retained 2026-09-13 reports meet G-025's local conditions at one pinned revision.
 Every target has a retained `cargo afl cmin` run, the qualification records that no crash,
 hang, or invariant failure occurred, and the complete source-bound local qualification
-passes. Neither local run stands in for a hosted nightly soak. G-025 is not held. It
-remains open until the CI-equivalent per-target jobs pass at a pinned revision and the
-owner declares the row held. The scheduled workflow has not run this runner. Any crash,
-hang, or invariant failure a later run retains must be reproduced deterministically,
-reduced with `cargo afl tmin`, and promoted to `fuzz/regressions/<target>/` first.
+passes. On 2026-09-17 the seven per-target jobs ran as `ci.yml` defines them, one job per
+target, on the CI-equivalent Linux runner at `d44141f`, each exiting 0 with no saved crash
+or hang, an executed `cmin` that kept every tracked seed, and a stable source identity; the
+reports are retained under
+[`artifacts/fuzz-nightly-d44141f/`](artifacts/fuzz-nightly-d44141f/manifest.json). The
+owner declared G-025 held on that evidence on 2026-09-22
+([declaration](milestone-declarations-2026-09-22.md)), with the CI-equivalent runner named
+as the WSL Linux runner because hosted runners are out of scope; no hosted runner has
+executed the matrix. The matrix stays permanent: any crash, hang, or invariant failure a
+later run retains must be reproduced deterministically, reduced with `cargo afl tmin`, and
+promoted to `fuzz/regressions/<target>/` first.

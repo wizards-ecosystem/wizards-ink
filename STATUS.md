@@ -97,9 +97,11 @@ restrictions; hosted platform qualification remains open.
   two deterministic direct replays through construction, normal retirement, answer
   preparation and publication on the frozen source. This focused replay is not the
   seven-target AFL qualification, which passed locally with a 300-second campaign at one
-  pinned revision on 2026-09-13 and saved no crash or hang
-  ([fuzzing record](docs/research/fuzzing-matrix-2026-09-10.md)); hosted stress
-  qualification remains open. Producer-side
+  pinned revision on 2026-09-13, and again as the seven nightly per-target jobs on the
+  CI-equivalent Linux runner at `d44141f` on 2026-09-17, saving no crash or hang
+  ([fuzzing record](docs/research/fuzzing-matrix-2026-09-10.md)); G-025 is held on that
+  evidence ([declaration](docs/research/milestone-declarations-2026-09-22.md)), and no
+  hosted runner has executed the matrix. Producer-side
   retirement admission and controlled normal retirement are implemented and tested for
   completed and partially completed `Checked` graphs, including their result shells,
   transferred nested owners, recoverable rejection and terminal publication. A temporary

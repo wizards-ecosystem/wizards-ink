@@ -40,14 +40,15 @@ anything; the prefixes bound what it may write.
 | --- | --- | --- | --- | --- |
 | oracles | crates/wizc/src/vm/verify.rs crates/wizc/src/vm/verify/ crates/wizc/tests/core_oracle.rs crates/wizc/tests/scalar_oracle.rs crates/wizc/tests/differential.rs crates/wizc/tests/properties.rs crates/wizc/tests/call_depth_oracle.rs crates/wizc/tests/core_reference/ crates/wizc/tests/shrink/ scripts/scalar_oracle_vectors.py docs/research/semantic-oracles-2026-09-05.md | G-023 | pass-contracts core-index | G-023 is held |
 | spine | crates/wizc/src/db.rs crates/wizc/src/db/ crates/wizc/src/api.rs crates/wizc/src/api/ crates/wizc/src/compiler_control.rs crates/wizc/src/compiler_control/ crates/wzi/src/ crates/wizc/tests/incremental.rs crates/wizc/tests/retention.rs crates/wizc/tests/resilience.rs crates/wizc/tests/queries.rs scripts/compiler_memory_gate.py scripts/test_compiler_memory_gate.py benchmarks/scale/ docs/research/compiler-budgets-2026-09-06.md docs/research/compiler-owned-query-spine-2026-09-12.md docs/research/module-structure-plan-2026-09-12.md | G-024, G-028 | lowering lowering-driver | G-024 and G-028 are both held |
-| fuzzing | fuzz/ scripts/fuzz_matrix.py scripts/test_fuzz_matrix.py docs/research/fuzzing-matrix-2026-09-10.md | G-025 | none | G-025 is held |
 | runtime-tcb | crates/wizc/src/interp/ crates/wizc/src/native.rs crates/wizc/src/native/ crates/wizc/src/project/loading/access/directory/ crates/wizrt/ crates/wizc/tests/memory.rs crates/wizc/tests/in_place.rs crates/wizc/tests/type_drop.rs benchmarks/memory/ | G-026 | allocator allocator-parts ci-workflow | G-026 is held |
 | audit | evals/ docs/research/audit-suite-integration-2026-09-05.md | G-110 | none | G-110 is held |
 
-A sixth lane is drawn and not activated: **launch** would own `docs/launch/` without its two
+The fuzzing lane retired on 2026-09-22 when G-025 held
+([declaration](research/milestone-declarations-2026-09-22.md)); `fuzz/`, its runner and its
+record returned to the owner. A fifth lane is drawn and not activated: **launch** would own `docs/launch/` without its two
 reserved files, `site/src/content/docs/`, `site/src/pages/`, and `README.md`, and work
 G-123, G-130 and G-131. Activating it means moving those three ids out of the parked table
-into a lane row. Five technical lanes suit three to five contributors; the sixth exists so
+into a lane row. Four technical lanes suit three to four contributors; the fifth exists so
 the owner can trade one for the documentation work without redesigning anything.
 
 ## Shared surfaces
@@ -67,7 +68,7 @@ released loan is deleted, because a loan nobody holds changes no grant.
 | lowering-driver | crates/wizc/src/lower.rs | The lowering driver, for the same two rows as the passes it drives | spine | G-024 |
 | allocator | crates/wizc/src/compiler_control/allocation.rs | Every budgeted path in the compiler charges through it, and G-026 owns its invariants and fault injection | runtime-tcb | G-026 |
 | allocator-parts | crates/wizc/src/compiler_control/allocation/ | The allocator internals, for the same row | runtime-tcb | G-026 |
-| ci-workflow | .github/workflows/ci.yml | G-026 adds the Miri and sanitizer jobs; G-025 reads the fuzz matrix jobs and asks for the hold when it needs to change them | runtime-tcb | G-026 |
+| ci-workflow | .github/workflows/ci.yml | G-026 adds the Miri and sanitizer jobs; the fuzz matrix jobs are the owner's since G-025 held | runtime-tcb | G-026 |
 
 ### Requesting and releasing one
 
