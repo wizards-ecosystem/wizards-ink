@@ -710,22 +710,32 @@ fn a_clause_must_be_spelled_canonically() {
 /// A deep call chain settles in one pass over the graph, not one pass per level.
 #[test]
 fn the_fixpoint_is_not_quadratic_in_call_depth() {
-    let mut source = String::from(include_str!(
-        "fixtures/embedded/templates/effects/the_fixpoint_is_not_quadratic_in_call_depth-01.wzi"
-    ));
-    for level in 1..600 {
-        source.push_str(&format!(
-            include_str!("fixtures/embedded/templates/effects/the_fixpoint_is_not_quadratic_in_call_depth-02.wzi"),
-            level - 1,
-            level = level
+    fn chain(levels: usize) -> String {
+        let mut source = String::from(include_str!(
+            "fixtures/embedded/templates/effects/the_fixpoint_is_not_quadratic_in_call_depth-01.wzi"
         ));
+        for level in 1..levels {
+            source.push_str(&format!(
+                include_str!("fixtures/embedded/templates/effects/the_fixpoint_is_not_quadratic_in_call_depth-02.wzi"),
+                level - 1,
+                level = level
+            ));
+        }
+        source
     }
-    let started = std::time::Instant::now();
-    clean(&source);
-    let elapsed = started.elapsed();
+    fn checked_in(source: &str) -> std::time::Duration {
+        let started = std::time::Instant::now();
+        clean(source);
+        started.elapsed()
+    }
+    checked_in(&chain(300));
+    let shallow = checked_in(&chain(300));
+    let deep = checked_in(&chain(600));
+    // Doubling the depth doubles linear work and quadruples quadratic work; the bound
+    // sits between them so machine speed and scheduling cannot decide the result.
     assert!(
-        elapsed < std::time::Duration::from_secs(3),
-        "600-deep chain took {elapsed:?}"
+        deep < shallow * 3 + std::time::Duration::from_millis(250),
+        "300-deep chain took {shallow:?}, 600-deep chain took {deep:?}"
     );
 }
 
