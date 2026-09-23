@@ -3,6 +3,7 @@ use super::*;
 #[cfg(test)]
 pub(super) mod tests;
 
+/// No wildcard arm, so a new opcode must say where control goes.
 pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
     match body.code[pc] {
         Op::Jump(target) | Op::IncrementInt(_, target) => vec![target as usize],
@@ -10,12 +11,83 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
             vec![pc + 1, target as usize]
         }
         Op::Return(_) | Op::Panic(_) => Vec::new(),
-        _ => vec![pc + 1],
+        Op::Int(..)
+        | Op::Float(..)
+        | Op::Bool(..)
+        | Op::Str(..)
+        | Op::Unit(..)
+        | Op::Dup(..)
+        | Op::Move(..)
+        | Op::Release(..)
+        | Op::FnRef(..)
+        | Op::BuiltinRef(..)
+        | Op::StructCtorRef(..)
+        | Op::VariantRef(..)
+        | Op::ConstRef(..)
+        | Op::Load(..)
+        | Op::Borrow(..)
+        | Op::TakeLoad(..)
+        | Op::Store(..)
+        | Op::TakeStore(..)
+        | Op::AddInt(..)
+        | Op::SubInt(..)
+        | Op::MulInt(..)
+        | Op::DivInt(..)
+        | Op::RemInt(..)
+        | Op::AddIntImm(..)
+        | Op::SubIntImm(..)
+        | Op::MulIntImm(..)
+        | Op::DivIntImm(..)
+        | Op::RemIntImm(..)
+        | Op::NegInt(..)
+        | Op::AddFloat(..)
+        | Op::SubFloat(..)
+        | Op::MulFloat(..)
+        | Op::DivFloat(..)
+        | Op::RemFloat(..)
+        | Op::NegFloat(..)
+        | Op::Not(..)
+        | Op::Eq(..)
+        | Op::Ne(..)
+        | Op::Lt(..)
+        | Op::Le(..)
+        | Op::Gt(..)
+        | Op::Ge(..)
+        | Op::Cleanup(..)
+        | Op::List(..)
+        | Op::Tuple(..)
+        | Op::Set(..)
+        | Op::Deque(..)
+        | Op::MapLit(..)
+        | Op::Closure(..)
+        | Op::ReadPath(..)
+        | Op::TakeReadPath(..)
+        | Op::ReadPlace(..)
+        | Op::WritePath(..)
+        | Op::TakeWritePath(..)
+        | Op::TupleWrite(..)
+        | Op::CheckPlace(..)
+        | Op::TakePlace(..)
+        | Op::Project(..)
+        | Op::TakeProject(..)
+        | Op::Call(..)
+        | Op::CallDefault(..)
+        | Op::Concat(..)
+        | Op::Format(..)
+        | Op::IsVariant(..)
+        | Op::Some(..)
+        | Op::TakeSome(..)
+        | Op::None(..)
+        | Op::IterLen(..)
+        | Op::IterAdvance(..)
+        | Op::IterElem(..)
+        | Op::IterTake(..)
+        | Op::Spawn(..)
+        | Op::ScopeEnter
+        | Op::ScopeExit => vec![pc + 1],
     }
 }
 
-/// Every register whose value the instruction may change: destinations,
-/// writeback roots, place roots, consumed sources and cleanup slots.
 fn local(root: Root) -> Option<Reg> {
     match root {
         Root::Local(reg) => Some(reg),
@@ -140,13 +212,16 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
     }
 }
 
+/// Every register whose value the instruction may change: destinations,
+/// writeback roots, place roots, consumed sources and cleanup slots. The VM
+/// only reads `Spawn`'s thunk and `Concat`'s window; they are killed anyway.
 pub(super) fn kills(op: Op, program: &Program) -> Vec<Reg> {
     let mut killed = Vec::new();
     each_kill(op, program, |reg| killed.push(reg));
     killed
 }
 
-pub(super) fn writes(op: Op, program: &Program, reg: Reg) -> bool {
+fn writes(op: Op, program: &Program, reg: Reg) -> bool {
     let mut hit = false;
     each_kill(op, program, |killed| hit |= killed == reg);
     hit
@@ -234,7 +309,7 @@ pub(super) fn unique_reaching_assignment(
     (op.assigned_reg() == Some(reg)).then_some((*at, *op))
 }
 
-pub(super) fn reverse_postorder(body: &Body) -> Vec<usize> {
+fn reverse_postorder(body: &Body) -> Vec<usize> {
     let len = body.code.len();
     let mut order = Vec::with_capacity(len);
     if len == 0 {

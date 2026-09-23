@@ -317,7 +317,9 @@ edges keeps its exact join. The sweep count is a `#[cfg(test)]` field that the t
 tests in `native/dataflow/tests.rs` show the fixpoint equals a naive round-robin solver's
 on branch, loop and nested-loop bodies, that unreachable code has no state, that the
 reverse postorder visits every reachable instruction once with headers first, and that a
-straight body takes one sweep, one loop two, and two nested loops three.
+straight body takes one sweep, one loop two, and two nested loops three. `op_successors`,
+which every analysis on the engine walks, has no wildcard arm, so a new opcode must state
+where control goes before it compiles.
 
 `preserved_registers` and `direct_parameter_analysis::states` are the same functions with
 their hand-rolled worklists replaced by `forward`; a temporary comparison over every

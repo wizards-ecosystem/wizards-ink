@@ -4,7 +4,7 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
-pub(super) const UNKNOWN: u64 = u64::MAX;
+const UNKNOWN: u64 = u64::MAX;
 const LARGEST: u64 = i64::MAX as u64;
 const RISES_BEFORE_WIDENING: u32 = 3;
 
