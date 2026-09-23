@@ -20,9 +20,6 @@ pub(super) struct SourceRegistry<S = RandomState> {
     files: Vec<FileEntry>,
     files_capacity: u64,
     file_buckets: Buckets<u32>,
-    aliases: Vec<AliasEntry>,
-    aliases_capacity: u64,
-    alias_buckets: Buckets<u32>,
     hasher: S,
 }
 
@@ -30,11 +27,6 @@ struct FileEntry {
     file: Arc<str>,
     versions: Vec<Arc<str>>,
     versions_capacity: u64,
-}
-
-struct AliasEntry {
-    spelling: Arc<str>,
-    file: u32,
 }
 
 enum FilePlan {
@@ -52,9 +44,6 @@ impl<S: Default> Default for SourceRegistry<S> {
             files: Vec::new(),
             files_capacity: 0,
             file_buckets: Buckets::default(),
-            aliases: Vec::new(),
-            aliases_capacity: 0,
-            alias_buckets: Buckets::default(),
             hasher: S::default(),
         }
     }
@@ -75,16 +64,6 @@ impl Request {
             .check_source_bytes(bytes(&self.control, text)?)?;
         let mut sources = self.source_registry()?;
         sources.admit(&self.control, path, text)
-    }
-
-    pub(in crate::db) fn admitted_source(
-        &self,
-        path: &str,
-        text: &str,
-    ) -> Result<AdmittedSource, CompilerError> {
-        self.poll()?;
-        let sources = self.source_registry()?;
-        sources.guard(&self.control, path, text)
     }
 
     /// Admits `file` to this request and interns it under the request's root
@@ -122,21 +101,6 @@ impl<S: BuildHasher> SourceRegistry<S> {
         Ok(None)
     }
 
-    fn find_alias(
-        &self,
-        budget: &dyn Budget,
-        fingerprint: u64,
-        spelling: &str,
-    ) -> Result<Option<u32>, CompilerError> {
-        for &index in self.alias_buckets.candidates(budget, fingerprint)? {
-            budget.work(1)?;
-            if text_eq(budget, &self.aliases[index as usize].spelling, spelling)? {
-                return Ok(Some(index));
-            }
-        }
-        Ok(None)
-    }
-
     fn find_version(
         &self,
         budget: &dyn Budget,
@@ -150,28 +114,6 @@ impl<S: BuildHasher> SourceRegistry<S> {
             }
         }
         Ok(None)
-    }
-
-    fn guard(
-        &self,
-        budget: &dyn Budget,
-        path: &str,
-        text: &str,
-    ) -> Result<AdmittedSource, CompilerError> {
-        let spelling = fingerprint(budget, &self.hasher, path)?;
-        let alias = self
-            .find_alias(budget, spelling, path)?
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        budget.work(1)?;
-        let file = self.aliases[alias as usize].file;
-        let version = self
-            .find_version(budget, file, text)?
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        let entry = &self.files[file as usize];
-        Ok(AdmittedSource {
-            file: entry.file.clone(),
-            text: entry.versions[version].clone(),
-        })
     }
 
     fn admit(
@@ -188,8 +130,6 @@ impl<S: BuildHasher> SourceRegistry<S> {
             Some(file) => self.find_version(budget, file, text)?,
             None => None,
         };
-        let alias_fingerprint = fingerprint(budget, &self.hasher, path)?;
-        let existing_alias = self.find_alias(budget, alias_fingerprint, path)?;
         if existing_version.is_none() {
             budget.charge(CompilerUsage {
                 operation_source_bytes: bytes(budget, text)?,
@@ -207,12 +147,6 @@ impl<S: BuildHasher> SourceRegistry<S> {
         let version_text = match (existing_file, existing_version) {
             (Some(file), Some(version)) => self.files[file as usize].versions[version].clone(),
             _ => retain_text(budget, text)?,
-        };
-        let alias_text = if existing_alias.is_none() {
-            record(budget, 2)?;
-            Some(retain_text(budget, path)?)
-        } else {
-            None
         };
         let file_plan = match existing_file {
             Some(file) => {
@@ -243,30 +177,16 @@ impl<S: BuildHasher> SourceRegistry<S> {
                 }
             }
         };
-        let alias_slot = if existing_alias.is_none() {
-            let required = next_len(budget, self.aliases.len())?;
-            u32::try_from(required).map_err(|_| budget.overflow_error())?;
-            reserve_vec(
-                budget,
-                &mut self.aliases,
-                &mut self.aliases_capacity,
-                required,
-            )?;
-            Some(self.alias_buckets.reserve(budget, alias_fingerprint)?)
-        } else {
-            None
-        };
         budget.work(1)?;
         budget.poll()?;
         drop(canonical);
-        let file = match file_plan {
+        match file_plan {
             FilePlan::Existing(file) => {
                 if existing_version.is_none() {
                     self.files[file as usize]
                         .versions
                         .push(version_text.clone());
                 }
-                file
             }
             FilePlan::Fresh {
                 slot,
@@ -281,13 +201,7 @@ impl<S: BuildHasher> SourceRegistry<S> {
                     versions_capacity,
                 });
                 self.file_buckets.insert(slot, file);
-                file
             }
-        };
-        if let (Some(spelling), Some(slot)) = (alias_text, alias_slot) {
-            let alias = u32::try_from(self.aliases.len()).expect("reserved alias indexes fit");
-            self.aliases.push(AliasEntry { spelling, file });
-            self.alias_buckets.insert(slot, alias);
         }
         Ok(AdmittedSource {
             file: file_text,
@@ -296,13 +210,8 @@ impl<S: BuildHasher> SourceRegistry<S> {
     }
 
     #[cfg(test)]
-    pub(super) fn counts(&self) -> (usize, usize, u64, u64) {
-        (
-            self.files.len(),
-            self.aliases.len(),
-            self.files_capacity,
-            self.aliases_capacity,
-        )
+    pub(super) fn counts(&self) -> (usize, u64) {
+        (self.files.len(), self.files_capacity)
     }
 
     #[cfg(test)]

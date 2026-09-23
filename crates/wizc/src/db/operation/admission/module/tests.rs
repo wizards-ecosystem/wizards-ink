@@ -1,13 +1,11 @@
 use std::hash::BuildHasherDefault;
 
 use super::*;
-use crate::compiler_control::{
-    CompilerControl, CompilerLimits, CompilerProfile, CompilerRequest, LOGICAL_SLOT_BYTES,
-};
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerRequest};
 use crate::db::intern::tests::Collision;
 use crate::db::operation::source::tests::{
     FOUR_SLOTS, FRESH_BUCKET_WORK, ONE_BYTE_VERSION, RECORD_STORAGE, bill, copied, empty_admission,
-    empty_spelling_guard, five_files, known_empty_spelling,
+    five_files, known_empty_spelling,
 };
 
 fn request(work: u64, storage: u64) -> CompilerRequest {
@@ -93,19 +91,7 @@ fn empty_module_admission_and_duplicate_have_independent_exact_bills() {
             RECORD_STORAGE,
         ))
         .unwrap();
-    // The source's guard, then the file, the identity and the version.
-    let guard_usage = bill(
-        empty_spelling_guard(1 + 1)
-            + KNOWN_EMPTY_FILE_WORK
-            + EMPTY_IDENTITY_WORK
-            + EMPTY_VERSION_WORK,
-        0,
-    );
-    let total = first_usage
-        .checked_add(duplicate_usage)
-        .unwrap()
-        .checked_add(guard_usage)
-        .unwrap();
+    let total = first_usage.checked_add(duplicate_usage).unwrap();
     let exact = request(total.work, total.storage);
     let first = exact.module_admission("", "", "", false).unwrap();
     assert_eq!(exact.control().usage(), first_usage);
@@ -113,18 +99,19 @@ fn empty_module_admission_and_duplicate_have_independent_exact_bills() {
     assert_eq!(first, duplicate);
     assert!(Arc::ptr_eq(&first.name, &duplicate.name));
     assert!(Arc::ptr_eq(&first.original_path, &duplicate.original_path));
-    assert_eq!(exact.admitted_module("", "", "", false).unwrap(), first);
     assert_eq!(exact.control().usage(), total);
     exact.try_publish().unwrap();
 
-    let stopped_guard = request(first_usage.work + guard_usage.work - 1, first_usage.storage);
-    stopped_guard.module_admission("", "", "", false).unwrap();
-    let error = stopped_guard
-        .admitted_module("", "", "", false)
+    let stopped_duplicate = request(total.work - 1, total.storage);
+    stopped_duplicate
+        .module_admission("", "", "", false)
+        .unwrap();
+    let error = stopped_duplicate
+        .module_admission("", "", "", false)
         .unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
-    assert_eq!(stopped_guard.module_registry().unwrap().files(), 1);
-    assert_eq!(stopped_guard.try_publish(), Err(error));
+    assert_eq!(stopped_duplicate.module_registry().unwrap().files(), 1);
+    assert_eq!(stopped_duplicate.try_publish(), Err(error));
 
     for (work, storage) in [
         (first_usage.work - 1, first_usage.storage),
@@ -176,31 +163,6 @@ fn names_origins_and_source_versions_preserve_distinct_cardinality() {
     assert_eq!(
         request.control().usage(),
         first_usage.checked_add(changed_usage).unwrap()
-    );
-}
-
-#[test]
-fn guard_uses_metered_source_value_identity_across_distinct_arcs() {
-    let request = generous();
-    let first = request.module_admission("", "x", "", false).unwrap();
-    let source = AdmittedSource {
-        file: Arc::from(first.source.file.as_ref()),
-        text: Arc::from(first.source.text.as_ref()),
-    };
-    assert!(!Arc::ptr_eq(&first.source.text, &source.text));
-    let before = request.control().usage();
-    let guarded = request
-        .module_registry()
-        .unwrap()
-        .guard(request.control(), source, "", "", false)
-        .unwrap();
-    assert_eq!(guarded, first);
-    assert!(Arc::ptr_eq(&guarded.source.text, &first.source.text));
-    let charged = request.control().usage().checked_sub(before).unwrap();
-    assert_eq!(charged.storage, 0);
-    assert_eq!(
-        charged.work,
-        ("p\0".len() as u64 + 2) + 9 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 3
     );
 }
 
@@ -295,72 +257,64 @@ fn empty_source(file: &str) -> AdmittedSource {
 }
 
 /// A registry holding module `main` and then module `mail`, and the second admission's bill.
-fn two_files<S: BuildHasher + Default>() -> (ModuleRegistry<S>, CompilerUsage) {
+fn two_files<S: BuildHasher + Default>(
+    main: &AdmittedSource,
+    mail: &AdmittedSource,
+) -> (ModuleRegistry<S>, CompilerUsage) {
     let mut modules = ModuleRegistry::<S>::default();
     let setup = CompilerControl::new(CompilerProfile::default());
     modules
-        .admit(
-            &setup,
-            empty_source("p\0main.wzi"),
-            "main.wzi",
-            "main",
-            false,
-        )
+        .admit(&setup, main.clone(), "main.wzi", "main", false)
         .unwrap();
     let budget = CompilerControl::new(CompilerProfile::default());
     modules
-        .admit(
-            &budget,
-            empty_source("p\0mail.wzi"),
-            "mail.wzi",
-            "mail",
-            false,
-        )
+        .admit(&budget, mail.clone(), "mail.wzi", "mail", false)
         .unwrap();
     (modules, budget.usage())
 }
 
 #[test]
 fn colliding_module_files_resolve_by_metered_byte_equality() {
-    let (colliding, colliding_bill) = two_files::<BuildHasherDefault<Collision>>();
-    let (plain, plain_bill) = two_files::<RandomState>();
+    let main = empty_source("p\0main.wzi");
+    let mail = empty_source("p\0mail.wzi");
+    let (mut colliding, colliding_bill) = two_files::<BuildHasherDefault<Collision>>(&main, &mail);
+    let (plain, plain_bill) = two_files::<RandomState>(&main, &mail);
     assert_eq!((colliding.files(), colliding.buckets.len()), (2, 1));
     assert_eq!((plain.files(), plain.buckets.len()), (2, 2));
     // Colliding, the admission visits the other canonical file and compares it
     // up to its sixth byte; spread, it opens a bucket instead, a retired shell
     // and four slots.
     assert_eq!(colliding_bill.work, plain_bill.work + (1 + (1 + 2 * 6)) - 1);
-    assert_eq!(
-        colliding_bill.storage + 4 * LOGICAL_SLOT_BYTES,
-        plain_bill.storage
-    );
+    assert_eq!(colliding_bill.storage + FOUR_SLOTS, plain_bill.storage);
 
-    // The file's fingerprint and bucket lookup, a visit and comparison per file
-    // up to the match, then the identity's visit, four-byte name and origin,
-    // and the version's visit, eight-byte spelling and empty text.
-    for (file, path, name, files) in [
-        ("p\0main.wzi", "main.wzi", "main", 1 + (1 + 2 * 10)),
+    // Readmitting a module finds its file by comparison: the entry, the file's
+    // fingerprint and lookup, a visit and comparison per file up to the match,
+    // the identity's visit, four-byte name and origin, the version's visit,
+    // eight-byte spelling and shared text, and the receipt's record.
+    for (source, path, name, files) in [
+        (&main, "main.wzi", "main", 1 + (1 + 2 * 10)),
         (
-            "p\0mail.wzi",
+            &mail,
             "mail.wzi",
             "mail",
             (1 + (1 + 2 * 6)) + (1 + (1 + 2 * 10)),
         ),
     ] {
         let budget = CompilerControl::new(CompilerProfile::default());
-        let guarded = colliding
-            .guard(&budget, empty_source(file), path, name, false)
+        let admitted = colliding
+            .admit(&budget, source.clone(), path, name, false)
             .unwrap();
         assert_eq!(
-            (guarded.source.file.as_ref(), guarded.name.as_ref()),
-            (file, name)
+            (admitted.source.file.as_ref(), admitted.name.as_ref()),
+            (source.file.as_ref(), name)
         );
         assert_eq!(
             budget.usage(),
-            CompilerUsage {
-                work: (10 + 2) + (8 + 1) + files + (1 + (1 + 2 * 4) + 1) + (1 + (1 + 2 * 8) + 1),
-                ..CompilerUsage::default()
-            }
+            bill(
+                1 + (10 + 2) + 9 + files + (1 + (1 + 2 * 4) + 1) + (1 + (1 + 2 * 8) + 1) + 1,
+                RECORD_STORAGE,
+            )
         );
     }
+    assert_eq!(colliding.capacities(1).2, vec![(1, 4)]);
 }

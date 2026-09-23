@@ -8,59 +8,17 @@ use crate::syntax::lexer::{self, Lexed};
 use crate::syntax::parser::{self, Parsed};
 
 use super::accounting::{CompletedPhase, PhaseDependencies, PhaseKey, PhaseValue, SourceHandle};
-use super::operation;
 use super::phase::{self, PhaseMeter};
-use super::{Db, ModuleFile, SourceFile};
+use super::{Db, ModuleFile, SourceFile, input, operation};
 
-/// The reads make the input a dependency of the calling query even when the
-/// operation already knows its handle.
 fn source_key(db: &dyn Db, file: SourceFile) -> SourceHandle {
-    let (path, text) = (file.path(db), file.text(db));
-    if let Some(source) = operation::outcome(db, operation::cached_source(db, file)) {
-        return source;
-    }
-    let active = operation::context(db);
-    let admitted = operation::outcome(db, active.request.admitted_source(path, text));
-    let source = operation::outcome(
-        db,
-        active.bound.store().retain_source(
-            active.request.control(),
-            active.bound.root(),
-            &admitted.file,
-            &admitted.text,
-        ),
-    );
-    operation::outcome(db, operation::cache_source(db, file, source));
-    source
+    input::depend_on_source(db, file);
+    operation::outcome(db, operation::seeded_source(db, file))
 }
 
-/// The view's reads make the module a dependency of the calling query, as in
-/// `source_key`.
 fn module_key(db: &dyn Db, module: ModuleFile) -> PhaseKey {
-    let active = operation::context(db);
-    let view = operation::outcome(db, super::input::module_view(&active.request, db, module));
-    let (handle, source) = match operation::outcome(db, operation::cached_module(db, module)) {
-        Some(known) => known,
-        None => {
-            let admitted = operation::outcome(
-                db,
-                active
-                    .request
-                    .admitted_module(view.path, view.text, view.name, view.is_prelude),
-            );
-            let (handle, source) = operation::outcome(
-                db,
-                operation::retain_admitted_module(
-                    active.bound.store(),
-                    active.request.control(),
-                    active.bound.root(),
-                    &admitted,
-                ),
-            );
-            operation::outcome(db, operation::cache_module(db, module, handle, source));
-            (handle, source)
-        }
-    };
+    input::depend_on_module(db, module);
+    let (handle, source) = operation::outcome(db, operation::seeded_module(db, module));
     PhaseKey::Analyze {
         module: handle,
         source,

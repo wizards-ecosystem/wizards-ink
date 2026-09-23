@@ -4,7 +4,7 @@ use super::*;
 use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_SLOT_BYTES};
 use crate::db::operation::source::AdmittedSource;
 use crate::db::operation::source::tests::{
-    FOUR_SLOTS, FRESH_BUCKET_WORK, RECORD_STORAGE, bill, folding,
+    FOUR_SLOTS, FRESH_BUCKET_WORK, RECORD_STORAGE, bill, folding, fresh_file,
 };
 use crate::db::{SalsaDatabase, SourceFile};
 
@@ -169,10 +169,10 @@ fn module_and_target_registry_leases_are_independent() {
         .unwrap();
     drop(modules);
 
-    let guarded = request
+    let readmitted = request
         .module_registry()
         .unwrap()
-        .guard(
+        .admit(
             request.control(),
             module.source.clone(),
             "main.wzi",
@@ -180,7 +180,8 @@ fn module_and_target_registry_leases_are_independent() {
             false,
         )
         .unwrap();
-    assert_eq!(guarded, module);
+    drop(targets);
+    assert_eq!(readmitted, module);
     assert_eq!(target.modules.as_ref(), [module]);
 }
 
@@ -316,20 +317,14 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
     // "a.wzi" as "p\0a.wzi": five scanned bytes, two leading scans, the prefix,
     // six offsets, and the component's check, folding and seven bytes copied
     // into eight.
-    let canonical = 5 + 2 + (1 + 2) + 6 + 1 + folding(5) + file;
-    // The source's admission: the entry, the canonical form, the file's and the
-    // spelling's fingerprints and lookups, three records with the file's and
-    // the spelling's copies, the tables' first slots, two fresh buckets, and
-    // the commit.
-    let source = bill(
-        1 + canonical + (file + 2) + 9 + (5 + 2) + 9 + 3 + file + 5 + 2 * FRESH_BUCKET_WORK + 1,
-        8 + 3 * RECORD_STORAGE + file + 5 + 3 * FOUR_SLOTS + 2 * 2 * FOUR_SLOTS,
-    );
-    // The target's first record and its loop's first visit, then the module's
-    // entry and its file's fingerprint and lookup.
-    let started = bill(1 + 1, 64)
-        .checked_add(source)
-        .and_then(|usage| usage.checked_add(bill(1 + (file + 2) + 9, 0)))
+    let canonical = bill(5 + 2 + (1 + 2) + 6 + 1 + folding(5) + file, 8);
+    // The target's first record and its loop's first visit.
+    let target_start = bill(1 + 1, 64);
+    // The module's entry, and its file's fingerprint and lookup.
+    let module_lookup = bill(1 + (file + 2) + 9, 0);
+    let started = target_start
+        .checked_add(fresh_file(canonical, file, true))
+        .and_then(|usage| usage.checked_add(module_lookup))
         .unwrap();
 
     let modules = request(0, 1);
@@ -339,26 +334,33 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
     ));
     assert_eq!(modules.control.usage(), started);
 
-    // With a module allowed it takes four records with the name's and the
-    // spelling's copies, its file's fingerprint again, the first slots of its
-    // versions, identities, file table and bucket map, a fresh bucket, and the
-    // commit; the target then takes its ordered slots and the push, the loop's
-    // closing visit, a record of one slot and its counts, and fingerprints its
-    // one module (length and entry, the module's visit, four texts' lengths and
-    // bytes, its origin, the fallback) and looks it up before refusing it.
-    let module = CompilerUsage {
+    // The rest of the module: four records with the name's and the spelling's
+    // copies, the file's fingerprint again, a fresh bucket and the commit, with
+    // the first slots of its versions, identities, bucket, file table and
+    // bucket map.
+    let module_rest = CompilerUsage {
         work: 4 + 1 + 5 + (file + 2) + FRESH_BUCKET_WORK + 1,
         storage: 4 * RECORD_STORAGE + 1 + 5 + 5 * FOUR_SLOTS,
         modules: 1,
         ..CompilerUsage::default()
     };
-    let target = bill(
-        (1 + 1 + 1 + (1 + 1)) + (2 + (1 + ((1 + 1) + (1 + 5) + (1 + file) + 1 + 1)) + 1) + 9,
+    // The rest of the target: its ordered slots and the push, the loop's
+    // closing visit, a record of one slot and its counts.
+    let target_rest = bill(
+        1 + 1 + 1 + (1 + 1),
         FOUR_SLOTS + (64 + LOGICAL_SLOT_BYTES) + LOGICAL_SLOT_BYTES,
     );
+    // The target's fingerprint (length and entry, the module's visit, four
+    // texts' lengths and bytes, its origin, the fallback) and lookup, before
+    // its cardinality refuses it.
+    let target_lookup = bill(
+        2 + (1 + ((1 + 1) + (1 + 5) + (1 + file) + 1 + 1)) + 1 + 9,
+        0,
+    );
     let refused = started
-        .checked_add(module)
-        .and_then(|usage| usage.checked_add(target))
+        .checked_add(module_rest)
+        .and_then(|usage| usage.checked_add(target_rest))
+        .and_then(|usage| usage.checked_add(target_lookup))
         .unwrap();
     for _ in 0..2 {
         let targets = request(1, 0);

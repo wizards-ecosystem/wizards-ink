@@ -155,22 +155,10 @@ impl Request {
         self.module_registry()?
             .admit(self.control(), source, path, name, is_prelude)
     }
-
-    pub(in crate::db) fn admitted_module(
-        &self,
-        path: &str,
-        text: &str,
-        name: &str,
-        is_prelude: bool,
-    ) -> Result<AdmittedModule, CompilerError> {
-        let source = self.admitted_source(path, text)?;
-        self.module_registry()?
-            .guard(self.control(), source, path, name, is_prelude)
-    }
 }
 
 /// Retains an admitted module and its source under one root.
-pub(in crate::db) fn retain_admitted_module(
+fn retain_admitted_module(
     store: &ArenaStore,
     budget: &dyn Budget,
     root: RootHandle,

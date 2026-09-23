@@ -42,14 +42,16 @@ fn source_phase(
     query: fn(&dyn Db, SourceFile) -> Arc<CompletedPhase>,
 ) -> Arc<CompletedPhase> {
     let request = request();
-    let admitted = request
-        .source_admission(file.path(db), file.text(db))
-        .unwrap();
+    let (canonical, source) = request.admit_source_input(db, file).unwrap();
     let role = AnalysisRole {
-        root: admitted.file,
+        root: canonical,
         purpose: AnalysisPurpose::Check,
     };
-    let phase = operation::run(db, &request, &role, || query(db, file)).unwrap();
+    let phase = operation::run(db, &request, &role, || {
+        operation::outcome(db, operation::seed_source(db, file, source));
+        query(db, file)
+    })
+    .unwrap();
     request.try_publish().unwrap();
     phase
 }
@@ -242,7 +244,9 @@ fn warm_phase_calls_cost_the_same_work_for_any_source_length() {
             root: Arc::from("main.wzi"),
             purpose: AnalysisPurpose::Check,
         };
+        let (_, source) = warm.admit_source_input(&db, file).unwrap();
         let known = operation::run(&db, &warm, &role, || {
+            operation::outcome(&db, operation::seed_source(&db, file, source));
             super::lex(&db, file);
             let before = warm.control().usage();
             super::lex(&db, file);
@@ -251,6 +255,33 @@ fn warm_phase_calls_cost_the_same_work_for_any_source_length() {
         .unwrap();
         assert_eq!(known, usage(KNOWN_PHASE_WORK, 0), "{} bytes", text.len());
     }
+}
+
+#[test]
+fn an_operation_refuses_an_input_it_was_not_seeded_with() {
+    let db = SalsaDatabase::default();
+    let file = source(&db, "main.wzi", "");
+    let setup = request();
+    let module = ModuleFile::new(&setup, &db, file, "main".into()).unwrap();
+    setup.try_publish().unwrap();
+    let role = AnalysisRole {
+        root: Arc::from("main.wzi"),
+        purpose: AnalysisPurpose::Check,
+    };
+    for analyze in [false, true] {
+        let unseeded = request();
+        unseeded.admit_module_input(&db, module).unwrap();
+        let result = operation::run(&db, &unseeded, &role, || {
+            if analyze {
+                super::analyze(&db, module);
+            } else {
+                super::lex(&db, file);
+            }
+        });
+        assert_eq!(result, Err(CompilerError::Invalidated), "analyze {analyze}");
+        assert_eq!(unseeded.try_publish(), Err(CompilerError::Invalidated));
+    }
+    assert_eq!(db.query_counts(), crate::db::QueryCounts::default());
 }
 
 #[test]

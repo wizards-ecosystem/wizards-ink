@@ -17,8 +17,6 @@ use super::accounting::{AnalysisRole, ArenaStore, Ledger, ModuleHandle, RoleHand
 use super::root::{RootHandle, ScopedRoot};
 use super::{Db, ModuleFile, SourceFile};
 
-pub(super) use admission::retain_admitted_module;
-
 const INPUT_KEY_BYTES: u64 = 8;
 
 #[derive(Clone)]
@@ -408,8 +406,9 @@ pub struct OperationContext {
     inputs: RefCell<Inputs>,
 }
 
-/// The arena handles of the inputs this operation admitted. No input changes
-/// while an operation holds the database, so a known input needs no guard.
+/// The arena handles of the inputs an operation is seeded with when its
+/// request admits them. No input changes while an operation holds the
+/// database, so a seeded input needs no further validation.
 #[derive(Default)]
 struct Inputs {
     sources: HashMap<SourceFile, SourceHandle>,
@@ -527,25 +526,40 @@ pub(super) fn context(db: &dyn Db) -> Active {
     db.operation_context().active()
 }
 
-pub(super) fn cached_source(
-    db: &dyn Db,
-    file: SourceFile,
-) -> Result<Option<SourceHandle>, CompilerError> {
-    context(db).request.control.lookup(INPUT_KEY_BYTES)?;
-    let inputs = db.operation_context().inputs.borrow();
-    Ok(inputs.sources.get(&file).copied())
+/// The handle of a source input this operation was seeded with; any other
+/// input is refused.
+pub(super) fn seeded_source(db: &dyn Db, file: SourceFile) -> Result<SourceHandle, CompilerError> {
+    let control = context(db).request.control;
+    control.lookup(INPUT_KEY_BYTES)?;
+    let seeded = db
+        .operation_context()
+        .inputs
+        .borrow()
+        .sources
+        .get(&file)
+        .copied();
+    seeded.ok_or_else(|| control.stop_error(CompilerError::Invalidated))
 }
 
-pub(super) fn cached_module(
+/// The handles of a module input this operation was seeded with; any other
+/// input is refused.
+pub(super) fn seeded_module(
     db: &dyn Db,
     module: ModuleFile,
-) -> Result<Option<(ModuleHandle, SourceHandle)>, CompilerError> {
-    context(db).request.control.lookup(INPUT_KEY_BYTES)?;
-    let inputs = db.operation_context().inputs.borrow();
-    Ok(inputs.modules.get(&module).copied())
+) -> Result<(ModuleHandle, SourceHandle), CompilerError> {
+    let control = context(db).request.control;
+    control.lookup(INPUT_KEY_BYTES)?;
+    let seeded = db
+        .operation_context()
+        .inputs
+        .borrow()
+        .modules
+        .get(&module)
+        .copied();
+    seeded.ok_or_else(|| control.stop_error(CompilerError::Invalidated))
 }
 
-pub(super) fn cache_source(
+pub(super) fn seed_source(
     db: &dyn Db,
     file: SourceFile,
     source: SourceHandle,
@@ -560,8 +574,8 @@ pub(super) fn cache_source(
     remember(&control, sources, sources_capacity, file, source)
 }
 
-/// Records a module and the source file it reads.
-pub(super) fn cache_module(
+/// Seeds a module and the source file it reads.
+pub(super) fn seed_module(
     db: &dyn Db,
     module: ModuleFile,
     handle: ModuleHandle,
@@ -1190,32 +1204,22 @@ mod tests {
     }
 
     #[test]
-    fn an_operation_forgets_the_inputs_it_knew_when_it_ends() {
+    fn an_operation_forgets_the_inputs_it_was_seeded_with_when_it_ends() {
         let db = SalsaDatabase::default();
         let setup = Request::new(CompilerProfile::default());
         let file =
             crate::db::SourceFile::new(&setup, &db, "main.wzi".into(), String::new()).unwrap();
         let request = Request::new(CompilerProfile::default());
-        let bound = request.bind(&db).unwrap();
-        let source = bound
-            .store()
-            .retain_source(
-                request.control(),
-                bound.root(),
-                &Arc::from("main.wzi"),
-                &Arc::from(""),
-            )
-            .unwrap();
-        let known = run(&db, &request, &role(), || {
-            assert_eq!(outcome(&db, cached_source(&db, file)), None);
-            outcome(&db, cache_source(&db, file, source));
-            outcome(&db, cached_source(&db, file))
+        let (_, source) = request.admit_source_input(&db, file).unwrap();
+        let seeded = run(&db, &request, &role(), || {
+            outcome(&db, seed_source(&db, file, source));
+            outcome(&db, seeded_source(&db, file))
         });
-        assert_eq!(known, Ok(Some(source)));
+        assert_eq!(seeded, Ok(source));
         let next = run(&db, &request, &role(), || {
-            outcome(&db, cached_source(&db, file))
+            db.operation_context().inputs.borrow().sources.len()
         });
-        assert_eq!(next, Ok(None));
+        assert_eq!(next, Ok(0));
     }
 
     #[salsa::input]

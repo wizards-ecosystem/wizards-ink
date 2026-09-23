@@ -284,48 +284,6 @@ impl<S: BuildHasher> ModuleRegistry<S> {
         Ok(admitted)
     }
 
-    pub(super) fn guard(
-        &self,
-        budget: &dyn Budget,
-        source: AdmittedSource,
-        path: &str,
-        name: &str,
-        is_prelude: bool,
-    ) -> Result<AdmittedModule, CompilerError> {
-        let fingerprint = fingerprint(budget, &self.hasher, &source.file)?;
-        if let Some(file) = self.find_file(budget, fingerprint, &source.file)? {
-            let entry = &self.files[file as usize];
-            for identity in &entry.identities {
-                budget.work(1)?;
-                if !text_eq(budget, &identity.name, name)? {
-                    continue;
-                }
-                budget.work(1)?;
-                if identity.is_prelude != is_prelude {
-                    continue;
-                }
-                for version in &identity.versions {
-                    budget.work(1)?;
-                    if !text_eq(budget, &version.original_path, path)? {
-                        continue;
-                    }
-                    if text_eq(budget, &version.text, &source.text)? {
-                        return Ok(AdmittedModule {
-                            name: identity.name.clone(),
-                            original_path: version.original_path.clone(),
-                            source: AdmittedSource {
-                                file: entry.file.clone(),
-                                text: version.text.clone(),
-                            },
-                            is_prelude,
-                        });
-                    }
-                }
-            }
-        }
-        Err(budget.stop_error(CompilerError::Invalidated))
-    }
-
     #[cfg(test)]
     pub(super) fn files(&self) -> usize {
         self.files.len()

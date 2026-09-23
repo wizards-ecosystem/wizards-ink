@@ -37,12 +37,16 @@ fn usage(work: u64, storage: u64) -> CompilerUsage {
 
 fn analysis_phase(db: &SalsaDatabase, module: ModuleFile) -> Arc<CompletedPhase> {
     let request = generous_request();
-    let admitted = request.input_module_admission(db, module).unwrap();
+    let (admitted, handle, source) = request.admit_module_input(db, module).unwrap();
     let role = AnalysisRole {
         root: admitted.source.file,
         purpose: AnalysisPurpose::Check,
     };
-    let phase = operation::run(db, &request, &role, || super::analyze(db, module)).unwrap();
+    let phase = operation::run(db, &request, &role, || {
+        operation::outcome(db, operation::seed_module(db, module, handle, source));
+        super::analyze(db, module)
+    })
+    .unwrap();
     request.try_publish().unwrap();
     phase
 }
@@ -107,13 +111,18 @@ fn role(purpose: AnalysisPurpose) -> AnalysisRole {
     }
 }
 
+/// Runs the analysis memo itself in an operation seeded with `module`.
 fn direct_analysis(
     db: &SalsaDatabase,
     request: &CompilerRequest,
     role: &AnalysisRole,
     module: ModuleFile,
 ) -> Result<Arc<ModuleData>, CompilerError> {
-    let phase = operation::run(db, request, role, || analyze_memo(db, module))?;
+    let (_, handle, source) = request.admit_module_input(db, module)?;
+    let phase = operation::run(db, request, role, || {
+        operation::outcome(db, operation::seed_module(db, module, handle, source));
+        analyze_memo(db, module)
+    })?;
     Ok(Arc::clone(analyzed(&phase)))
 }
 
@@ -407,8 +416,9 @@ fn a_known_module_is_validated_in_constant_work_for_any_source_length() {
         let db = SalsaDatabase::default();
         let input = module(&db, "main.wzi", "main", text);
         let request = generous_request();
-        request.input_module_admission(&db, input).unwrap();
+        let (_, handle, source) = request.admit_module_input(&db, input).unwrap();
         let known = operation::run(&db, &request, &role(AnalysisPurpose::Check), || {
+            operation::outcome(&db, operation::seed_module(&db, input, handle, source));
             super::analyze(&db, input);
             let before = request.control().usage();
             super::analyze(&db, input);

@@ -31,7 +31,7 @@ fn source_phase(
     source: SourceHandle,
     phase: fn(&dyn Db, SourceFile) -> Arc<CompletedPhase>,
 ) -> Arc<CompletedPhase> {
-    operation::outcome(db, operation::cache_source(db, file, source));
+    operation::outcome(db, operation::seed_source(db, file, source));
     phase(db, file)
 }
 
@@ -41,7 +41,7 @@ fn module_phase(
     handle: ModuleHandle,
     source: SourceHandle,
 ) -> Arc<CompletedPhase> {
-    operation::outcome(db, operation::cache_module(db, module, handle, source));
+    operation::outcome(db, operation::seed_module(db, module, handle, source));
     frontend::analyze(db, module)
 }
 
@@ -191,7 +191,7 @@ impl Request {
         let (_, inputs) = self.admit_program_inputs(db, program, implicit_prelude)?;
         operation::run(db, self, role, || {
             for &(module, handle, source) in &inputs {
-                operation::outcome(db, operation::cache_module(db, module, handle, source));
+                operation::outcome(db, operation::seed_module(db, module, handle, source));
             }
             for module in program.files(db) {
                 analyze_attached(db, *module);
