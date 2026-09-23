@@ -165,9 +165,21 @@ class FilterTests(unittest.TestCase):
             self.assertEqual(
                 filters(root),
                 list(miri_scope.TESTS)
-                + ["--skip", miri_scope.SKIPPED[0]]
+                + [part for name in miri_scope.SKIPPED for part in ("--skip", name)]
                 + ["--skip", "ignored_then_panics", "--skip", "spawns_a_child"],
             )
+
+    def test_the_program_running_literal_tests_are_skipped_for_their_cost(self):
+        for name in (
+            "a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once",
+            "cancelled_and_panicking_machines_leave_literal_counts_alone",
+            "sixty_four_threads_and_sixty_four_machines_share_one_node_per_text",
+        ):
+            self.assertIn(name, miri_scope.SKIPPED)
+        literal = miri_scope.ROOT / "crates/wizc/src/interp/heap/literal_tests.rs"
+        text = literal.read_text(encoding="utf-8")
+        for name in miri_scope.SKIPPED[1:]:
+            self.assertIn(f"fn {name}(", text)
 
     def test_the_command_line_prints_one_argument_per_line(self):
         out = io.StringIO()
