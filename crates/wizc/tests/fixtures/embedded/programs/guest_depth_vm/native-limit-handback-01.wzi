@@ -16,3 +16,9 @@ fn main() uses io {
     let held = Marker(name: "held")
     print("{countdown(3)}")
 }
+
+fn reentered(remaining: Int) uses io {
+    let held = Marker(name: "held")
+    let seven = countdown(0)
+    print("{countdown(remaining) + seven}")
+}

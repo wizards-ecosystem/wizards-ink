@@ -21,3 +21,9 @@ fn trapping() uses io {
     let held = Marker(name: "held")
     print("{divide(7, 0)}")
 }
+
+fn reentered(denominator: Int) uses io {
+    let held = Marker(name: "held")
+    let numerator = divide(7, 1)
+    print("{numerator / denominator}")
+}

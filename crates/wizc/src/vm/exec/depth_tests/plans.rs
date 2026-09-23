@@ -541,6 +541,59 @@ fn cancellation_at_an_inserted_release_runs_the_realigned_plan() {
     }
 }
 
+/// The pcs of `root`'s calls to `callee`, in code order.
+#[cfg(not(target_family = "wasm"))]
+fn call_sites(program: &Program, checked: &Checked, root: BodyId, callee: &str) -> Vec<usize> {
+    let id = named(checked, callee);
+    program
+        .body(root)
+        .code
+        .iter()
+        .enumerate()
+        .filter_map(|(pc, op)| {
+            matches!(op, Op::Call(_, Callee::Fn(target), ..) if *target == id).then_some(pc)
+        })
+        .collect()
+}
+
+/// Stages `reentered(argument)` at `first`, the call its native region
+/// follows, and lets the VM alone run that call, so the next step enters
+/// native code at the instruction after it: a `let` store, which names no
+/// plan while `held` is live in register 1, after the parameter.
+#[cfg(not(target_family = "wasm"))]
+fn reenter<R>(
+    program: &Program,
+    checked: &Checked,
+    root: BodyId,
+    first: usize,
+    argument: i64,
+    body: impl FnOnce(&mut Vm<'_>, Site) -> R,
+) -> (String, R) {
+    let native = crate::native::NativeProgram::compile(program).expect("native compilation");
+    assert!(native.supports_region(root, first + 1));
+    let entry = resume_plan(&program.cleanups, program.body(root).unwind[first + 1]);
+    assert!(slots(program, entry).is_empty());
+    exercise(
+        program,
+        checked,
+        3,
+        true,
+        Staged {
+            root,
+            args: vec![Value::Int(argument)],
+            pc: first,
+        },
+        |vm, root_site| {
+            let native = vm.native.take();
+            while !(vm.frames.len() == 1 && vm.frames[0].pc == first + 1) {
+                vm.step_instruction().expect("the call returns on the VM");
+            }
+            vm.native = native;
+            body(vm, root_site)
+        },
+    )
+}
+
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn a_native_trap_hands_the_frames_back_with_their_resume_plans() {
@@ -605,6 +658,36 @@ fn a_native_trap_hands_the_frames_back_with_their_resume_plans() {
             assert_eq!(output, normal);
         }
     }
+
+    // Entered after a call the VM ran, the root runs native code on the empty
+    // plan of a `let` store; only the handback gives the trapping root the
+    // plan of its division, which names `held`.
+    let (_, checked, program) = compile(NATIVE_TRAP[0]);
+    let root = program.fns[named(&checked, "reentered").0 as usize];
+    let [first] = call_sites(&program, &checked, root, "divide")[..] else {
+        panic!("the region follows one call to divide")
+    };
+    let (output, failure) = reenter(&program, &checked, root, first, 0, |vm, root_site| {
+        let failure = vm
+            .step_instruction()
+            .expect_err("the root divides by zero inside native code");
+        assert_eq!(failure.message, "division by zero");
+        assert_eq!(vm.frames.len(), 1);
+        let frame = &vm.frames[0];
+        assert!(!frame.native_resident);
+        assert!(matches!(program.body(root).code[frame.pc], Op::DivInt(..)));
+        assert_eq!(frame.plan, program.body(root).unwind[frame.pc]);
+        assert_eq!(slots(&program, frame.plan), [1]);
+        unwind(vm, root_site, failure)
+    });
+    assert_eq!(failure.cause, FailureCause::Panic);
+    assert!(stack(&failure).is_empty());
+    assert_eq!(output, "closed held\n");
+    let (output, result) = reenter(&program, &checked, root, first, 1, |vm, root_site| {
+        vm.run_scheduled(root_site)
+    });
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(output, "7\nclosed held\n");
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -666,4 +749,31 @@ fn a_native_resource_limit_hands_the_frames_back_with_their_resume_plans() {
             assert_eq!(output, normal);
         }
     }
+
+    // Entered after a call the VM ran, the root runs native code on the empty
+    // plan of a `let` store; only the handback gives the root, retained as
+    // the caller of the refused chain, the plan naming `held`.
+    let root = program.fns[named(&checked, "reentered").0 as usize];
+    let [first, second] = call_sites(&program, &checked, root, "countdown")[..] else {
+        panic!("the region follows one call to countdown and makes another")
+    };
+    let (output, failure) = reenter(&program, &checked, root, first, 3, |vm, root_site| {
+        let failure = vm
+            .step_instruction()
+            .expect_err("the fourth entry exceeds three inside native code");
+        limit(&failure, 3, 4);
+        assert_eq!(vm.frames.len(), 4);
+        assert!(vm.frames.iter().all(|frame| !frame.native_resident));
+        let held = resume_plan(&program.cleanups, program.body(root).unwind[second]);
+        assert_eq!(vm.frames[0].plan, held);
+        assert_eq!(slots(&program, held), [1]);
+        unwind(vm, root_site, failure)
+    });
+    assert_eq!(limit(&failure, 3, 4).callee.name, "countdown");
+    assert_eq!(output, "closed held\n");
+    let (output, result) = reenter(&program, &checked, root, first, 1, |vm, root_site| {
+        vm.run_scheduled(root_site)
+    });
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(output, "14\nclosed held\n");
 }
