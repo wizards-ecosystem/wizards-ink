@@ -9,7 +9,9 @@ now belongs to the access's loop region and runs on every entry into it.
 
 - Date: 2026-09-23
 - Lifecycle: implementation record
-- Change: `fbe9a73` on `lane/list-guards`, based on `1458d1c` (`lane/native-sign`)
+- Change: `fbe9a73` (the repair and its tests) and `91e6592` (two of those tests extended
+  to the programs existing tests run), on `lane/list-guards` from `1458d1c`
+  (`lane/native-sign`)
 - Evidence classes: `tested` unless a paragraph says otherwise
 
 ## What a list guard licenses
@@ -146,17 +148,22 @@ The last test is the success path: its guard passes, so the unchecked accesses r
 both loop entries and every resumption after a yield. The failing guards in the others are
 the abnormal exit. In `crates/wizc/src/native.rs`'s test module:
 
-- `loops_keep_their_unchecked_list_accesses`: every native list access inside a loop of
-  `cow_unique` and of the nine programs above still skips its checks, and `cow_unique`
-  keeps exactly three unchecked accesses under one guard (owner register 0, length 4,096).
+- `loops_keep_their_unchecked_list_accesses`: in the four programs whose loops existing
+  tests run with unchecked list accesses, which the corpus comparison below identifies
+  (`cow_unique` and the `vm` fixtures `native_regions_mutate_unique_integer_lists_with_exact_counters-01`,
+  `native_regions_preserve_scheduler_turns_across_vm_exits-01` and
+  `native_scalar_regions_cross_generic_vm_boundaries-01`), and in the nine programs above,
+  every native list access inside a loop of the program's own functions still skips its
+  checks, and `cow_unique` keeps exactly three unchecked accesses under one guard (owner
+  register 0, length 4,096).
 - `every_native_path_to_an_unchecked_access_runs_its_guard`: for every body of the nine
-  programs, the seven memory workloads and `examples/v0.1`, a search over (instruction,
-  guard holds) states from every resume point, following native edges, running the entry
-  guards and clearing the flag at any instruction that invalidates the owner, never
-  reaches an unchecked access with the flag clear. At `fbe9a73` it covers 14 unchecked
-  accesses (11 in the nine programs, 3 in `cow_unique`) and requires at least that many.
-  The search reuses the regions, entries and owner test it checks, so it checks the
-  placement argument, not the owner test; the agreement tests check behavior.
+  programs, the three `vm` fixtures, the seven memory workloads and `examples/v0.1`, a
+  search over (instruction, guard holds) states from every resume point, following native
+  edges, running the entry guards and clearing the flag at any instruction that
+  invalidates the owner, never reaches an unchecked access with the flag clear. It covers
+  exactly 19 unchecked accesses: 11 in the nine programs, 3 in `cow_unique` and 5 in the
+  fixtures. The search reuses the regions, entries and owner test it checks, so it checks
+  the placement argument, not the owner test; the agreement tests check behavior.
 - `only_borrows_place_checks_and_element_stores_keep_a_list_guard`: the owner test on 24
   instructions, including a write to the owner as destination, a copy by `Dup`, `Load`,
   `Store` and a closure capture, a call that consumes it, and an element store whose index
@@ -168,9 +175,9 @@ the abnormal exit. In `crates/wizc/src/native.rs`'s test module:
 
 The control ran in an isolated copy of the tree at `fbe9a73` (a `git archive` extract under
 the worktree's ignored `target/`, not a worktree), with `crates/wizc/src/native.rs`
-replaced by the base's and only the `mod list_guard_tests;` declaration added. Each test
-ran alone with `cargo test -p wizc --lib --locked native::list_guard_tests::<name> --
---exact`:
+replaced by the base's and only the `mod list_guard_tests;` declaration added;
+`list_guard_tests.rs` has not changed since. Each test ran alone with `cargo test -p wizc
+--lib --locked native::list_guard_tests::<name> -- --exact`:
 
 | Test | Result with the base's placement |
 | --- | --- |
