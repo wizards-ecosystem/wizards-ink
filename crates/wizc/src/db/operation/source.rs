@@ -342,4 +342,4 @@ pub(super) fn retain_text(budget: &dyn Budget, text: &str) -> Result<Arc<str>, C
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

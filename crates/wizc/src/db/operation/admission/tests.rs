@@ -1,8 +1,11 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::compiler_control::{CompilerLimits, CompilerProfile};
+use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_SLOT_BYTES};
 use crate::db::operation::source::AdmittedSource;
+use crate::db::operation::source::tests::{
+    FOUR_SLOTS, FRESH_BUCKET_WORK, RECORD_STORAGE, bill, folding,
+};
 use crate::db::{SalsaDatabase, SourceFile};
 
 fn request(modules: u64, program_targets: u64) -> Request {
@@ -309,21 +312,62 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
     let db = SalsaDatabase::default();
     let a = module(&db, "a");
     let program = program(&db, vec![a], 0);
+    let file = "p\0a.wzi".len() as u64;
+    // "a.wzi" as "p\0a.wzi": five scanned bytes, two leading scans, the prefix,
+    // six offsets, and the component's check, folding and seven bytes copied
+    // into eight.
+    let canonical = 5 + 2 + (1 + 2) + 6 + 1 + folding(5) + file;
+    // The source's admission: the entry, the canonical form, the file's and the
+    // spelling's fingerprints and lookups, three records with the file's and
+    // the spelling's copies, the tables' first slots, two fresh buckets, and
+    // the commit.
+    let source = bill(
+        1 + canonical + (file + 2) + 9 + (5 + 2) + 9 + 3 + file + 5 + 2 * FRESH_BUCKET_WORK + 1,
+        8 + 3 * RECORD_STORAGE + file + 5 + 3 * FOUR_SLOTS + 2 * 2 * FOUR_SLOTS,
+    );
+    // The target's first record and its loop's first visit, then the module's
+    // entry and its file's fingerprint and lookup.
+    let started = bill(1 + 1, 64)
+        .checked_add(source)
+        .and_then(|usage| usage.checked_add(bill(1 + (file + 2) + 9, 0)))
+        .unwrap();
+
     let modules = request(0, 1);
     assert!(matches!(
         modules.admit_program_inputs(&db, program, None),
         Err(CompilerError::BudgetExceeded { .. })
     ));
-    assert_eq!(modules.control.usage().modules, 0);
-    let targets = request(1, 0);
-    assert!(matches!(
-        targets.admit_program_inputs(&db, program, None),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-    assert_eq!(targets.control.usage().program_targets, 0);
-    let again = request(1, 0);
-    assert!(again.admit_program_inputs(&db, program, None).is_err());
-    assert_eq!(again.control.usage(), targets.control.usage());
+    assert_eq!(modules.control.usage(), started);
+
+    // With a module allowed it takes four records with the name's and the
+    // spelling's copies, its file's fingerprint again, the first slots of its
+    // versions, identities, file table and bucket map, a fresh bucket, and the
+    // commit; the target then takes its ordered slots and the push, the loop's
+    // closing visit, a record of one slot and its counts, and fingerprints its
+    // one module (length and entry, the module's visit, four texts' lengths and
+    // bytes, its origin, the fallback) and looks it up before refusing it.
+    let module = CompilerUsage {
+        work: 4 + 1 + 5 + (file + 2) + FRESH_BUCKET_WORK + 1,
+        storage: 4 * RECORD_STORAGE + 1 + 5 + 5 * FOUR_SLOTS,
+        modules: 1,
+        ..CompilerUsage::default()
+    };
+    let target = bill(
+        (1 + 1 + 1 + (1 + 1)) + (2 + (1 + ((1 + 1) + (1 + 5) + (1 + file) + 1 + 1)) + 1) + 9,
+        FOUR_SLOTS + (64 + LOGICAL_SLOT_BYTES) + LOGICAL_SLOT_BYTES,
+    );
+    let refused = started
+        .checked_add(module)
+        .and_then(|usage| usage.checked_add(target))
+        .unwrap();
+    for _ in 0..2 {
+        let targets = request(1, 0);
+        assert!(matches!(
+            targets.admit_program_inputs(&db, program, None),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+        assert_eq!(targets.control.usage(), refused);
+    }
     assert_eq!(db.query_counts(), Default::default());
     assert_eq!(db.arena_store().counts(), Default::default());
 }

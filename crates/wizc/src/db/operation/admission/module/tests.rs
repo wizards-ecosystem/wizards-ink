@@ -5,6 +5,10 @@ use crate::compiler_control::{
     CompilerControl, CompilerLimits, CompilerProfile, CompilerRequest, LOGICAL_SLOT_BYTES,
 };
 use crate::db::intern::tests::Collision;
+use crate::db::operation::source::tests::{
+    FOUR_SLOTS, FRESH_BUCKET_WORK, ONE_BYTE_VERSION, RECORD_STORAGE, bill, copied, empty_admission,
+    empty_spelling_guard, five_files, known_empty_spelling,
+};
 
 fn request(work: u64, storage: u64) -> CompilerRequest {
     CompilerRequest::new(
@@ -22,29 +26,81 @@ fn generous() -> CompilerRequest {
     request(1_000_000, 1_000_000)
 }
 
-fn measured() -> (CompilerUsage, CompilerUsage, CompilerUsage) {
-    let request = generous();
-    request.module_admission("", "", "", false).unwrap();
-    let first = request.control().usage();
-    request.clone().module_admission("", "", "", false).unwrap();
-    let duplicate = request.control().usage().checked_sub(first).unwrap();
-    request.admitted_module("", "", "", false).unwrap();
-    let guard = request
-        .control()
-        .usage()
-        .checked_sub(first)
-        .unwrap()
-        .checked_sub(duplicate)
-        .unwrap();
-    (first, duplicate, guard)
+/// Finding the known file "p\0": its fingerprint, its bucket's lookup, and its
+/// visit and comparison.
+const KNOWN_EMPTY_FILE_WORK: u64 = (2 + 2) + (9 + 1 + (1 + 2 * 2));
+/// An identity named "" with the requested origin: its visit, its name's
+/// comparison and its origin.
+const EMPTY_IDENTITY_WORK: u64 = 1 + 1 + 1;
+/// A version spelled "" holding the same text: its visit, its spelling's
+/// comparison and the text's identity.
+const EMPTY_VERSION_WORK: u64 = 1 + 1 + 1;
+/// An identity with a one-byte name that differs from the requested one-byte
+/// name: its visit and the comparison up to that byte.
+const ONE_BYTE_NAME_WORK: u64 = 1 + (1 + 2);
+
+/// A module under a fresh file of `file` canonical bytes, named by `name` bytes
+/// and spelled by `path` bytes: the entry, the file's fingerprint and lookup,
+/// four records with the name's and spelling's copies, the file's fingerprint
+/// again for its fresh bucket, and the commit, with the first slots of its
+/// identity's versions, the file's identities and its bucket, and of the file
+/// table and bucket map when they are `opened` here.
+fn fresh_module(file: u64, name: u64, path: u64, opened: bool) -> CompilerUsage {
+    CompilerUsage {
+        work: 1 + (file + 2) + 9 + 4 + name + path + (file + 2) + FRESH_BUCKET_WORK + 1,
+        storage: 4 * RECORD_STORAGE
+            + name
+            + path
+            + 3 * FOUR_SLOTS
+            + if opened { 2 * FOUR_SLOTS } else { 0 },
+        modules: 1,
+        ..CompilerUsage::default()
+    }
+}
+
+/// A new identity under the known file "p\0": the entry, the file, the walk
+/// over its identities, three records with the name's copy, the identity's
+/// first version slots, and the commit.
+fn new_identity(identity_walk: u64, name: u64) -> CompilerUsage {
+    CompilerUsage {
+        work: 1 + KNOWN_EMPTY_FILE_WORK + identity_walk + 3 + name + 1,
+        storage: 3 * RECORD_STORAGE + name + FOUR_SLOTS,
+        modules: 1,
+        ..CompilerUsage::default()
+    }
+}
+
+/// A new version of the known identity "" under "p\0": the entry, the file,
+/// the identity, the walk over its versions, two records and the commit.
+fn new_version(version_walk: u64) -> CompilerUsage {
+    bill(
+        1 + KNOWN_EMPTY_FILE_WORK + EMPTY_IDENTITY_WORK + version_walk + 2 + 1,
+        2 * RECORD_STORAGE,
+    )
 }
 
 #[test]
 fn empty_module_admission_and_duplicate_have_independent_exact_bills() {
-    let (first_usage, duplicate_usage, guard_usage) = measured();
-    assert_eq!(first_usage.modules, 1);
-    assert_eq!(duplicate_usage.modules, 0);
-    assert_eq!(guard_usage.storage, 0);
+    // The empty source's admission, then its module under the fresh file.
+    let first_usage = empty_admission()
+        .checked_add(fresh_module(2, 0, 0, true))
+        .unwrap();
+    // The source again, then the entry, the file, the identity, the version
+    // and the receipt's record.
+    let duplicate_usage = known_empty_spelling(1 + 1)
+        .checked_add(bill(
+            1 + KNOWN_EMPTY_FILE_WORK + EMPTY_IDENTITY_WORK + EMPTY_VERSION_WORK + 1,
+            RECORD_STORAGE,
+        ))
+        .unwrap();
+    // The source's guard, then the file, the identity and the version.
+    let guard_usage = bill(
+        empty_spelling_guard(1 + 1)
+            + KNOWN_EMPTY_FILE_WORK
+            + EMPTY_IDENTITY_WORK
+            + EMPTY_VERSION_WORK,
+        0,
+    );
     let total = first_usage
         .checked_add(duplicate_usage)
         .unwrap()
@@ -86,14 +142,24 @@ fn empty_module_admission_and_duplicate_have_independent_exact_bills() {
 
 #[test]
 fn names_origins_and_source_versions_preserve_distinct_cardinality() {
-    for (name, origin) in [("x", false), ("", true)] {
+    let first_usage = empty_admission()
+        .checked_add(fresh_module(2, 0, 0, true))
+        .unwrap();
+    // "x" is walked past on its length; "" matches its name and differs in
+    // origin.
+    for (name, origin, identity_walk) in [("x", false, 1 + 1), ("", true, EMPTY_IDENTITY_WORK)] {
         let request = generous();
         let first = request.module_admission("", "", "", false).unwrap();
         let second = request.module_admission("", "", name, origin).unwrap();
         assert_ne!(first, second);
         assert_eq!(first.source, second.source);
-        assert_eq!(request.control().usage().modules, 2);
-        assert_eq!(request.control().usage().operation_source_bytes, 0);
+        let second_usage = known_empty_spelling(1 + 1)
+            .checked_add(new_identity(identity_walk, name.len() as u64))
+            .unwrap();
+        assert_eq!(
+            request.control().usage(),
+            first_usage.checked_add(second_usage).unwrap()
+        );
     }
     let request = generous();
     let first = request.module_admission("", "", "", false).unwrap();
@@ -101,8 +167,16 @@ fn names_origins_and_source_versions_preserve_distinct_cardinality() {
     assert_ne!(first, changed);
     assert!(Arc::ptr_eq(&first.name, &changed.name));
     assert!(Arc::ptr_eq(&first.original_path, &changed.original_path));
-    assert_eq!(request.control().usage().modules, 1);
-    assert_eq!(request.control().usage().operation_source_bytes, 1);
+    // The empty version is walked past on its length and "x" copied; the
+    // module's version holds another text.
+    let changed_usage = known_empty_spelling(1 + 1)
+        .checked_add(copied(1))
+        .and_then(|usage| usage.checked_add(new_version(EMPTY_VERSION_WORK)))
+        .unwrap();
+    assert_eq!(
+        request.control().usage(),
+        first_usage.checked_add(changed_usage).unwrap()
+    );
 }
 
 #[test]
@@ -122,10 +196,10 @@ fn guard_uses_metered_source_value_identity_across_distinct_arcs() {
         .unwrap();
     assert_eq!(guarded, first);
     assert!(Arc::ptr_eq(&guarded.source.text, &first.source.text));
-    let bill = request.control().usage().checked_sub(before).unwrap();
-    assert_eq!(bill.storage, 0);
+    let charged = request.control().usage().checked_sub(before).unwrap();
+    assert_eq!(charged.storage, 0);
     assert_eq!(
-        bill.work,
+        charged.work,
         ("p\0".len() as u64 + 2) + 9 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 3
     );
 }
@@ -136,13 +210,24 @@ fn identity_and_version_capacities_grow_without_refund_or_partial_membership() {
     for name in ["a", "b", "c", "d", "e"] {
         exact.module_admission("", "", name, false).unwrap();
     }
-    let measured = exact.control().usage();
-    assert_eq!(measured.modules, 5);
+    // Each later one-byte name walks the identities before it, a visit and a
+    // differing byte each; the fifth also moves four identities into eight slots.
+    let mut expected = empty_admission()
+        .checked_add(fresh_module(2, 1, 0, true))
+        .unwrap();
+    for known in 1..=4 {
+        expected = expected
+            .checked_add(known_empty_spelling(1 + 1))
+            .and_then(|usage| usage.checked_add(new_identity(known * ONE_BYTE_NAME_WORK, 1)))
+            .unwrap();
+    }
+    expected = expected.checked_add(bill(4, FOUR_SLOTS)).unwrap();
+    assert_eq!(exact.control().usage(), expected);
     let (_, identities_capacity, versions) = exact.module_registry().unwrap().capacities(0);
     assert_eq!(identities_capacity, 8);
     assert_eq!(versions.len(), 5);
 
-    let stopped = request(measured.work - 1, measured.storage);
+    let stopped = request(expected.work - 1, expected.storage);
     for name in ["a", "b", "c", "d"] {
         stopped.module_admission("", "", name, false).unwrap();
     }
@@ -153,7 +238,7 @@ fn identity_and_version_capacities_grow_without_refund_or_partial_membership() {
     let (_, identities_capacity, versions) = stopped.module_registry().unwrap().capacities(0);
     assert_eq!(identities_capacity, 8);
     assert_eq!(versions.len(), 4);
-    assert_eq!(stopped.control().usage().storage, measured.storage);
+    assert_eq!(stopped.control().usage().storage, expected.storage);
 
     let versions_request = generous();
     for text in ["a", "b", "c", "d", "e"] {
@@ -161,8 +246,22 @@ fn identity_and_version_capacities_grow_without_refund_or_partial_membership() {
             .module_admission("", text, "", false)
             .unwrap();
     }
-    assert_eq!(versions_request.control().usage().modules, 1);
-    assert_eq!(versions_request.control().usage().operation_source_bytes, 5);
+    // Each later one-byte text walks the source's versions before it, a visit
+    // and a differing byte each, and the module's, a visit, spelling and text
+    // identity each; the fifth moves four of each into eight slots.
+    let mut expected = empty_admission()
+        .checked_add(copied(1))
+        .and_then(|usage| usage.checked_add(fresh_module(2, 0, 0, true)))
+        .unwrap();
+    for known in 1..=4 {
+        expected = expected
+            .checked_add(known_empty_spelling(known * ONE_BYTE_VERSION))
+            .and_then(|usage| usage.checked_add(copied(1)))
+            .and_then(|usage| usage.checked_add(new_version(known * EMPTY_VERSION_WORK)))
+            .unwrap();
+    }
+    expected = expected.checked_add(bill(2 * 4, 2 * FOUR_SLOTS)).unwrap();
+    assert_eq!(versions_request.control().usage(), expected);
     let (_, _, versions) = versions_request.module_registry().unwrap().capacities(0);
     assert_eq!(versions, vec![(5, 8)]);
 }
@@ -173,7 +272,16 @@ fn canonical_module_files_grow_in_metered_buckets() {
     for path in ["aa", "bb", "cc", "dd", "ee"] {
         request.module_admission(path, "", "", false).unwrap();
     }
-    assert_eq!(request.control().usage().modules, 5);
+    // Each module takes a fresh four-byte file spelled by two bytes; the first
+    // opens the file table and bucket map, and the fifth moves both from four
+    // slots into eight.
+    let mut expected = five_files()
+        .checked_add(bill(2 * 4, 2 * FOUR_SLOTS + 2 * FOUR_SLOTS))
+        .unwrap();
+    for _ in 0..5 {
+        expected = expected.checked_add(fresh_module(4, 0, 2, false)).unwrap();
+    }
+    assert_eq!(request.control().usage(), expected);
     let state = request.module_registry().unwrap();
     assert_eq!(state.files(), 5);
     assert_eq!(state.capacities(0).0, 8);

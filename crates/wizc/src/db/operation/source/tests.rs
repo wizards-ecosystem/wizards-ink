@@ -16,20 +16,84 @@ fn request(work: u64, storage: u64) -> Request {
     )
 }
 
-fn measured_admission() -> (CompilerUsage, CompilerUsage) {
-    let request = Request::new(CompilerProfile::default());
-    request.source_admission("", "").unwrap();
-    let admission = request.control.usage();
-    request.admitted_source("", "").unwrap();
-    (
-        admission,
-        request.control.usage().checked_sub(admission).unwrap(),
+pub(in crate::db::operation) fn bill(work: u64, storage: u64) -> CompilerUsage {
+    CompilerUsage {
+        work,
+        storage,
+        ..CompilerUsage::default()
+    }
+}
+
+/// A new text of `bytes` bytes: its copy's work and storage, and its source bytes.
+pub(in crate::db::operation) fn copied(bytes: u64) -> CompilerUsage {
+    CompilerUsage {
+        work: bytes,
+        storage: bytes,
+        operation_source_bytes: bytes,
+        ..CompilerUsage::default()
+    }
+}
+
+/// A Windows file key folds ASCII case, one unit per component byte.
+pub(in crate::db::operation) fn folding(bytes: u64) -> u64 {
+    if cfg!(windows) { bytes } else { 0 }
+}
+
+/// A record: one unit of work and a node with two slots.
+pub(in crate::db::operation) const RECORD_STORAGE: u64 = 64 + 2 * LOGICAL_SLOT_BYTES;
+/// The first growth of any table or map, to four slots.
+pub(in crate::db::operation) const FOUR_SLOTS: u64 = 4 * LOGICAL_SLOT_BYTES;
+/// A bucket opened in a map with room: the lookup and the shell's retirement.
+pub(in crate::db::operation) const FRESH_BUCKET_WORK: u64 = (8 + 1) + 1;
+/// "" as "p\0": two leading scans, the prefix's retirement and two bytes
+/// copied into four, and one empty component.
+pub(in crate::db::operation) const EMPTY_CANONICAL_WORK: u64 = 2 + (1 + 2) + (1 + 1);
+pub(in crate::db::operation) const EMPTY_CANONICAL_STORAGE: u64 = 4;
+
+/// Admitting "" with an empty text into an empty registry: the entry, the
+/// canonical form, the file's and the spelling's fingerprints and lookups,
+/// three records with the file's copy, the file table's, its versions' and the
+/// spelling table's first slots, two fresh buckets with their maps' first
+/// slots, and the commit.
+pub(in crate::db::operation) fn empty_admission() -> CompilerUsage {
+    let file = "p\0".len() as u64;
+    bill(
+        1 + EMPTY_CANONICAL_WORK + (file + 2) + 9 + 2 + 9 + 3 + file + 2 * FRESH_BUCKET_WORK + 1,
+        EMPTY_CANONICAL_STORAGE + 3 * RECORD_STORAGE + file + 3 * FOUR_SLOTS + 2 * 2 * FOUR_SLOTS,
     )
 }
 
+/// Readmitting "" beside the walk over its versions: the entry, the
+/// canonical form, the file's fingerprint, lookup, visit and two-byte
+/// comparison, the spelling's fingerprint, lookup, visit and empty comparison,
+/// the receipt's record, and the commit.
+pub(in crate::db::operation) fn known_empty_spelling(version_walk: u64) -> CompilerUsage {
+    bill(
+        1 + EMPTY_CANONICAL_WORK
+            + 4
+            + (9 + 1 + (1 + 2 * 2))
+            + version_walk
+            + 2
+            + (9 + 1 + 1)
+            + 1
+            + 1,
+        EMPTY_CANONICAL_STORAGE + RECORD_STORAGE,
+    )
+}
+
+/// Guarding "": the spelling's fingerprint, lookup, visit and empty
+/// comparison, its file, and the walk over the file's versions.
+pub(in crate::db::operation) fn empty_spelling_guard(version_walk: u64) -> u64 {
+    2 + (9 + 1 + 1) + 1 + version_walk
+}
+
+/// A one-byte version's visit and comparison, equal or differing at its byte.
+pub(in crate::db::operation) const ONE_BYTE_VERSION: u64 = 1 + (1 + 2);
+
 #[test]
 fn empty_admission_has_an_independent_exact_bill_and_stops_before_insertion() {
-    let (admission, guard) = measured_admission();
+    let admission = empty_admission();
+    let guard = bill(empty_spelling_guard(1 + 1), 0);
     let exact = request(
         admission.work + guard.work,
         admission.storage + guard.storage,
@@ -142,31 +206,40 @@ fn reentrant_and_concurrent_source_registry_leases_invalidate_the_request() {
 fn repeated_admission_and_versions_share_request_storage_without_refunding() {
     let request = Request::new(CompilerProfile::default());
     let first = request.source_admission("", "x").unwrap();
-    let first_usage = request.control.usage();
-    assert_eq!(first_usage.operation_source_bytes, 1);
+    let mut expected = empty_admission().checked_add(copied(1)).unwrap();
+    assert_eq!(request.control.usage(), expected);
     let repeated = request.clone().source_admission("", "x").unwrap();
     assert!(Arc::ptr_eq(&first.text, &repeated.text));
-    let repeated_usage = request.control.usage();
-    assert_eq!(repeated_usage.operation_source_bytes, 1);
-    assert!(repeated_usage.storage > first_usage.storage);
+    // The known version is found, so nothing is copied or charged as source.
+    expected = expected
+        .checked_add(known_empty_spelling(ONE_BYTE_VERSION))
+        .unwrap();
+    assert_eq!(request.control.usage(), expected);
     let changed = request.source_admission("", "y").unwrap();
     assert!(Arc::ptr_eq(&first.file, &changed.file));
     assert!(!Arc::ptr_eq(&first.text, &changed.text));
-    let changed_usage = request.control.usage();
-    assert_eq!(changed_usage.operation_source_bytes, 2);
-    assert!(changed_usage.storage > repeated_usage.storage);
+    // "x" differs at its byte, and "y" is copied into the versions' free slots.
+    expected = expected
+        .checked_add(known_empty_spelling(ONE_BYTE_VERSION))
+        .and_then(|usage| usage.checked_add(copied(1)))
+        .unwrap();
+    assert_eq!(request.control.usage(), expected);
     let sources = request.source_registry().unwrap();
     assert_eq!(sources.counts(), (1, 1, 4, 4));
     assert_eq!(sources.version_capacity(0), 4);
     drop(sources);
     let before = request.control.usage();
     assert_eq!(request.admitted_source("", "x").unwrap(), first);
-    let first_guard = request.control.usage().checked_sub(before).unwrap();
+    assert_eq!(
+        request.control.usage().checked_sub(before).unwrap(),
+        bill(empty_spelling_guard(ONE_BYTE_VERSION), 0)
+    );
     let before = request.control.usage();
     assert_eq!(request.admitted_source("", "y").unwrap(), changed);
-    let second_guard = request.control.usage().checked_sub(before).unwrap();
-    assert_eq!(first_guard.storage, 0);
-    assert_eq!(second_guard.work - first_guard.work, 4);
+    assert_eq!(
+        request.control.usage().checked_sub(before).unwrap(),
+        bill(empty_spelling_guard(2 * ONE_BYTE_VERSION), 0)
+    );
     let before = request.control.usage();
     assert!(request.cancel_handle().cancel());
     assert_eq!(
@@ -184,22 +257,62 @@ fn canonical_aliases_retain_exact_spelling_guards_and_fresh_inputs_require_admis
     assert_eq!(first, alias);
     assert!(Arc::ptr_eq(&first.file, &alias.file));
     assert!(Arc::ptr_eq(&first.text, &alias.text));
-    assert_eq!(request.control.usage().operation_source_bytes, 0);
+    let file = "p\0empty.wzi".len() as u64;
+    // "empty.wzi" as "p\0empty.wzi": nine scanned bytes, two leading scans,
+    // the prefix, ten offsets, the component's check and folding, and eleven
+    // bytes copied into eleven.
+    let direct = 9 + 2 + (1 + 2) + 10 + 1 + folding(9) + file;
+    // The first admission: the entry, the canonical form, the file's and the
+    // spelling's fingerprints and lookups, three records with the file's and the
+    // spelling's copies, two fresh buckets, and the commit.
+    let first_bill = bill(
+        1 + direct + (file + 2) + 9 + (9 + 2) + 9 + 3 + file + 9 + 2 * FRESH_BUCKET_WORK + 1,
+        (4 + 7) + 3 * RECORD_STORAGE + file + 9 + 3 * FOUR_SLOTS + 2 * 2 * FOUR_SLOTS,
+    );
+    // "./empty.wzi" scans two more bytes, visits twelve offsets and skips its
+    // "." component.
+    let aliased = 11 + 2 + (1 + 2) + 12 + (1 + 1) + 1 + folding(9) + file;
+    // The alias: the entry, the canonical form, the file's fingerprint, lookup,
+    // visit and comparison, the empty version's, its own spelling's fingerprint
+    // and lookup, two records with the spelling's copy, a fresh bucket in a map
+    // with room, and the commit.
+    let alias_bill = bill(
+        1 + aliased
+            + (file + 2)
+            + (9 + 1 + (1 + 2 * file))
+            + (1 + 1)
+            + (11 + 2)
+            + 9
+            + 2
+            + 11
+            + FRESH_BUCKET_WORK
+            + 1,
+        (4 + 7) + 2 * RECORD_STORAGE + 11 + FOUR_SLOTS,
+    );
+    assert_eq!(
+        request.control.usage(),
+        first_bill.checked_add(alias_bill).unwrap()
+    );
     assert_eq!(request.source_registry().unwrap().counts(), (1, 2, 4, 4));
-    let before = request.control.usage();
-    assert_eq!(request.admitted_source("empty.wzi", "").unwrap(), first);
-    let direct = request.control.usage().checked_sub(before).unwrap();
-    let before = request.control.usage();
-    assert_eq!(request.admitted_source("./empty.wzi", "").unwrap(), first);
-    let aliased = request.control.usage().checked_sub(before).unwrap();
-    assert_eq!(aliased.work - direct.work, 2 + 2 * 2);
+    // A guard: the spelling's fingerprint, lookup, visit and comparison, its
+    // file, and the empty version's visit and comparison.
+    for (spelling, bytes) in [("empty.wzi", 9), ("./empty.wzi", 11)] {
+        let before = request.control.usage();
+        assert_eq!(request.admitted_source(spelling, "").unwrap(), first);
+        assert_eq!(
+            request.control.usage().checked_sub(before).unwrap(),
+            bill((bytes + 2) + (9 + 1 + (1 + 2 * bytes)) + 1 + (1 + 1), 0)
+        );
+    }
     let before = request.control.usage();
     assert_eq!(
         request.admitted_source("././empty.wzi", ""),
         Err(CompilerError::Invalidated)
     );
-    let refused = request.control.usage().checked_sub(before).unwrap();
-    assert!(refused.work < aliased.work);
+    assert_eq!(
+        request.control.usage().checked_sub(before).unwrap(),
+        bill((13 + 2) + 9, 0)
+    );
     let fresh = Request::new(CompilerProfile::default());
     assert_eq!(
         fresh.admitted_source("empty.wzi", ""),
@@ -239,14 +352,23 @@ fn retained_versions_files_and_aliases_grow_in_metered_steps_without_partial_mem
     for text in ["a", "b", "c", "d", "e"] {
         versions.source_admission("", text).unwrap();
     }
-    let measured = versions.control.usage();
-    assert_eq!(measured.operation_source_bytes, 5);
+    // Each later one-byte version walks the versions before it and is copied;
+    // the fifth also moves four versions into eight slots.
+    let mut expected = empty_admission().checked_add(copied(1)).unwrap();
+    for known in 1..=4 {
+        expected = expected
+            .checked_add(known_empty_spelling(known * ONE_BYTE_VERSION))
+            .and_then(|usage| usage.checked_add(copied(1)))
+            .unwrap();
+    }
+    expected = expected.checked_add(bill(4, FOUR_SLOTS)).unwrap();
+    assert_eq!(versions.control.usage(), expected);
     let state = versions.source_registry().unwrap();
     assert_eq!(state.counts(), (1, 1, 4, 4));
     assert_eq!(state.version_capacity(0), 8);
     drop(state);
 
-    let stopped = request(measured.work - 1, measured.storage);
+    let stopped = request(expected.work - 1, expected.storage);
     for text in ["a", "b", "c", "d"] {
         stopped.source_admission("", text).unwrap();
     }
@@ -257,15 +379,38 @@ fn retained_versions_files_and_aliases_grow_in_metered_steps_without_partial_mem
     let state = stopped.source_registry().unwrap();
     assert_eq!(state.version_capacity(0), 8);
     assert!(state.admitted_versions(0) == 4);
-    assert_eq!(stopped.control.usage().storage, measured.storage);
+    assert_eq!(stopped.control.usage().storage, expected.storage);
     drop(state);
 
     let files = Request::new(CompilerProfile::default());
     for path in ["aa", "bb", "cc", "dd", "ee"] {
         files.source_admission(path, "").unwrap();
     }
+    assert_eq!(files.control.usage(), five_files());
     let state = files.source_registry().unwrap();
     assert_eq!(state.counts(), (5, 5, 8, 8));
+}
+
+/// Admitting "aa" through "ee" with empty texts into one registry. Each
+/// spelling becomes a four-byte file: two scanned bytes, two leading scans,
+/// the prefix, three offsets, and the component's check, folding and two bytes
+/// copied beside the prefix. Each admission pays the entry, the canonical form,
+/// the file's and the spelling's fingerprints and lookups, three records with
+/// the file's and the spelling's copies, the versions' first slots, two fresh
+/// buckets and the commit; the first also opens the file and spelling tables
+/// and both bucket maps, and the fifth moves those four from four slots to eight.
+pub(in crate::db::operation) fn five_files() -> CompilerUsage {
+    let canonical = 2 + 2 + (1 + 2) + 3 + 1 + folding(2) + 2;
+    let file = "p\0aa".len() as u64;
+    let each = bill(
+        1 + canonical + (file + 2) + 9 + (2 + 2) + 9 + 3 + file + 2 + 2 * FRESH_BUCKET_WORK + 1,
+        4 + 3 * RECORD_STORAGE + file + 2 + FOUR_SLOTS + 2 * FOUR_SLOTS,
+    );
+    let mut total = bill(4 * 4, 2 * 4 * FOUR_SLOTS);
+    for _ in 0..5 {
+        total = total.checked_add(each).unwrap();
+    }
+    total
 }
 
 /// A registry holding `main.wzi` and then `mail.wzi`, and the second admission's bill.
