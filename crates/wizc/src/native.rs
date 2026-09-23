@@ -26,8 +26,10 @@ use crate::vm::code::{Body, BodyId, Callee, CaptureSrc, Op, Proj, Reg, Root, Sca
 
 mod calls;
 mod continuation;
+mod dataflow;
 mod preparation;
 use calls::emit_call_request;
+use dataflow::{forward, op_successors};
 
 use preparation::{
     borrowed_list_origin, nonnegative_at, nonnegative_remainder_bound, scalar_kind_at,
@@ -5348,17 +5350,6 @@ fn function_callees(program: &Program, body: BodyId) -> Vec<BodyId> {
         .collect()
 }
 
-fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
-    match body.code[pc] {
-        Op::Jump(target) | Op::IncrementInt(_, target) => vec![target as usize],
-        Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
-            vec![pc + 1, target as usize]
-        }
-        Op::Return(_) | Op::Panic(_) => Vec::new(),
-        _ => vec![pc + 1],
-    }
-}
-
 fn assigned_reg(op: Op) -> Option<Reg> {
     op.assigned_reg()
 }
@@ -5481,11 +5472,8 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
     }
 
     let registers = body.registers as usize;
-    let mut states = vec![vec![false; registers]; body.code.len()];
-    if states.is_empty() {
-        return states;
-    }
-    for (slot, scalar) in states[0]
+    let mut entry = vec![false; registers];
+    for (slot, scalar) in entry
         .iter_mut()
         .zip(&body.scalar)
         .take(body.params as usize)
@@ -5493,33 +5481,26 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
         *slot = !*scalar;
     }
     for &reg in &body.cells {
-        states[0][reg as usize] = true;
+        entry[reg as usize] = true;
     }
-    let mut out = vec![vec![false; registers]; body.code.len()];
-    let mut queued = vec![false; body.code.len()];
-    let mut reached = vec![false; body.code.len()];
-    let mut work = std::collections::VecDeque::from([0]);
-    queued[0] = true;
-    reached[0] = true;
-    while let Some(pc) = work.pop_front() {
-        queued[pc] = false;
-        let next = transfer(body, program, body.code[pc], &states[pc]);
-        out[pc] = next;
-        for successor in op_successors(body, pc) {
-            if successor >= body.code.len() {
-                continue;
-            }
+    let states = forward(
+        body,
+        entry,
+        |pc, _, input| transfer(body, program, body.code[pc], input),
+        |_, current, incoming| {
             let mut changed = false;
-            for (slot, incoming) in states[successor].iter_mut().zip(&out[pc]) {
+            for (slot, incoming) in current.iter_mut().zip(incoming) {
                 changed |= *incoming && !*slot;
                 *slot |= *incoming;
             }
-            let first = !std::mem::replace(&mut reached[successor], true);
-            if (changed || first) && !std::mem::replace(&mut queued[successor], true) {
-                work.push_back(successor);
-            }
-        }
-    }
+            changed
+        },
+    );
+    let mut states: Vec<Vec<bool>> = states
+        .before
+        .into_iter()
+        .map(|state| state.unwrap_or_else(|| vec![false; registers]))
+        .collect();
     for state in &mut states {
         for &reg in &body.cells {
             state[reg as usize] = true;
@@ -10822,6 +10803,7 @@ mod tests {
             Err("test has recursion without complete direct native lowering".to_string())
         );
     }
+
     #[test]
     #[allow(
         clippy::print_stdout,
