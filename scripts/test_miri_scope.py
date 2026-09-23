@@ -127,29 +127,31 @@ def fixture():
 
 
 class FilterTests(unittest.TestCase):
-    def test_the_set_is_the_heap_module_and_the_two_named_tests_with_the_skip_kept(self):
+    def test_the_set_is_the_heap_module_and_the_two_named_tests(self):
         arguments = filters()
-        self.assertEqual(arguments[0], "interp::heap::")
-        self.assertIn(
-            "interp::value::tests::list_window_laws_ignore_hidden_storage_and_handle_aliasing",
-            arguments,
-        )
-        self.assertIn(
-            "check::types::unifier_tests::"
-            "controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation",
-            arguments,
-        )
         self.assertEqual(
-            arguments[3:5],
-            ["--skip", "every_recursive_heap_payload_drops_iteratively_on_a_small_stack"],
+            arguments[:3],
+            [
+                "interp::heap::",
+                "interp::value::tests::list_window_laws_ignore_hidden_storage_and_handle_aliasing",
+                "check::types::unifier_tests::"
+                "controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation",
+            ],
         )
         self.assertNotIn("interp::", arguments)
+        for name in (
+            "a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once",
+            "cancelled_and_panicking_machines_leave_literal_counts_alone",
+            "sixty_four_threads_and_sixty_four_machines_share_one_node_per_text",
+            "every_recursive_heap_payload_drops_iteratively_on_a_small_stack",
+        ):
+            self.assertNotIn(name, arguments)
 
-    def test_every_test_ignored_under_miri_is_skipped_by_name(self):
+    def test_every_test_ignored_under_miri_is_skipped_by_name_and_nothing_else_is(self):
         arguments = filters()
         skipped = [name for flag, name in zip(arguments, arguments[1:]) if flag == "--skip"]
         self.assertIn("fresh_built_allocation_failure_aborts_before_building", skipped)
-        self.assertEqual(len(skipped), len(set(skipped)))
+        self.assertEqual(skipped, miri_scope.miri_ignored_tests(miri_scope.ROOT))
         self.assertEqual(
             arguments,
             list(miri_scope.TESTS) + [part for name in skipped for part in ("--skip", name)],
@@ -165,21 +167,8 @@ class FilterTests(unittest.TestCase):
             self.assertEqual(
                 filters(root),
                 list(miri_scope.TESTS)
-                + [part for name in miri_scope.SKIPPED for part in ("--skip", name)]
                 + ["--skip", "ignored_then_panics", "--skip", "spawns_a_child"],
             )
-
-    def test_the_program_running_literal_tests_are_skipped_for_their_cost(self):
-        for name in (
-            "a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once",
-            "cancelled_and_panicking_machines_leave_literal_counts_alone",
-            "sixty_four_threads_and_sixty_four_machines_share_one_node_per_text",
-        ):
-            self.assertIn(name, miri_scope.SKIPPED)
-        literal = miri_scope.ROOT / "crates/wizc/src/interp/heap/literal_tests.rs"
-        text = literal.read_text(encoding="utf-8")
-        for name in miri_scope.SKIPPED[1:]:
-            self.assertIn(f"fn {name}(", text)
 
     def test_the_command_line_prints_one_argument_per_line(self):
         out = io.StringIO()

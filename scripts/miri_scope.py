@@ -32,15 +32,6 @@ TESTS = (
     "check::types::unifier_tests::"
     "controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation",
 )
-# The last three compile and run a Wizzy program, which costs a third of a second
-# natively and more than the whole job under Miri; the research record of 2026-09-22
-# retains the measurement.
-SKIPPED = (
-    "every_recursive_heap_payload_drops_iteratively_on_a_small_stack",
-    "a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once",
-    "cancelled_and_panicking_machines_leave_literal_counts_alone",
-    "sixty_four_threads_and_sixty_four_machines_share_one_node_per_text",
-)
 FILES = (
     "crates/wizc/src/interp/heap.rs",
     "crates/wizc/src/interp/value.rs",
@@ -77,7 +68,7 @@ def miri_ignored_tests(root: Path) -> list[str]:
 
 def filters(root: Path = ROOT) -> list[str]:
     arguments = list(TESTS)
-    for name in list(SKIPPED) + miri_ignored_tests(root):
+    for name in miri_ignored_tests(root):
         arguments += ["--skip", name]
     return arguments
 

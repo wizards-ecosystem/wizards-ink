@@ -7,7 +7,7 @@ on:
   workflow_call:
     inputs:
       run_soak:
-        description: "Run the nightly fuzz, memory, Miri, and release soak gates"
+        description: "Run the nightly fuzz, memory, Miri, AddressSanitizer, and release soak gates"
         required: false
         type: boolean
         default: false
@@ -332,10 +332,10 @@ jobs:
 
   # Miri covers the aliasing rules the heap and detached runtime rely on. Cranelift
   # cannot run under it, and a full `interp::` run outgrows the job, so the
-  # interpreter runs a measured set: the `interp::heap::` tests that compile no
-  # program plus the two tests that reach the remaining unsafe blocks.
-  # `scripts/miri_scope.py` owns that list, and native coverage of the same set
-  # proves first that it still reaches every unsafe block in the gated files.
+  # interpreter runs a measured set: every `interp::heap::` test plus the two tests
+  # that reach the remaining unsafe blocks. `scripts/miri_scope.py` owns that list,
+  # and native coverage of the same set proves first that it still reaches every
+  # unsafe block in the gated files.
   miri:
     if: github.event_name == 'schedule' || inputs.run_soak
     runs-on: ubuntu-latest
@@ -356,7 +356,8 @@ jobs:
           python-version: "3.13.7"
       - name: every unsafe block in the gated files is reached by the scoped set
         run: |
-          mapfile -t filters < <(python scripts/miri_scope.py --filters)
+          filters_text=$(python scripts/miri_scope.py --filters)
+          mapfile -t filters <<< "$filters_text"
           cargo llvm-cov --lcov --output-path target/miri-scope.lcov -p wizc --lib --locked -- "${filters[@]}"
           python scripts/miri_scope.py --check target/miri-scope.lcov
       - run: cargo miri setup
@@ -365,7 +366,8 @@ jobs:
           --skip every_single_byte_mutation_is_refused_or_canonical
       - name: the scoped interpreter set under Miri
         run: |
-          mapfile -t filters < <(python scripts/miri_scope.py --filters)
+          filters_text=$(python scripts/miri_scope.py --filters)
+          mapfile -t filters <<< "$filters_text"
           cargo miri test -p wizc --lib --locked -- "${filters[@]}" --test-threads=1
 
   # AddressSanitizer over the interpreter on Linux, with the standard library
