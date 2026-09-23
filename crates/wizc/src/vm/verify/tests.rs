@@ -208,18 +208,23 @@ fn refuses_malformed_plan_tables_beside_valid_plans() {
 
 #[test]
 fn refuses_structural_cleanups_and_return_plans_that_are_not_scope_plans() {
-    let mut cleanup = program(vec![Op::Cleanup(0, 1), Op::Unit(0), Op::Return(0)]);
-    cleanup.cleanups.push(CleanupPlan::EMPTY_SCOPE);
-    assert_eq!(verify_program(&cleanup), Ok(()));
-    cleanup.cleanups[1] = pending_plan(0);
-    assert_eq!(
-        verify_program(&cleanup),
-        Err(ExecutionError::InvalidBytecode {
-            body: Some(0),
-            pc: Some(0),
-            invariant: "a structural cleanup names a scope plan",
-        })
-    );
+    for (plan, invariant) in [
+        (pending_plan(0), "a structural cleanup names a scope plan"),
+        (scope_plan(1), "a plan slot lies within its frame"),
+    ] {
+        let mut cleanup = program(vec![Op::Cleanup(0, 1), Op::Unit(0), Op::Return(0)]);
+        cleanup.cleanups.push(CleanupPlan::EMPTY_SCOPE);
+        assert_eq!(verify_program(&cleanup), Ok(()));
+        cleanup.cleanups[1] = plan;
+        assert_eq!(
+            verify_program(&cleanup),
+            Err(ExecutionError::InvalidBytecode {
+                body: Some(0),
+                pc: Some(0),
+                invariant,
+            })
+        );
+    }
 
     type Change = fn(&mut Program);
     let cases: &[(Change, &str)] = &[
