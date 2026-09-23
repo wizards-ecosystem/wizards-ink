@@ -736,6 +736,10 @@ impl Drop for TreeStorage {
     }
 }
 
+/// The tree arena a suspended native continuation's values live in.
+#[derive(Clone)]
+pub(crate) struct NativeArena(Rc<RefCell<TreeStorage>>);
+
 #[repr(C)]
 struct TreeView {
     fields: *mut i64,
@@ -1755,6 +1759,23 @@ impl NativeState {
         };
         state.refresh_tree_view();
         state
+    }
+
+    pub(crate) fn arena(&self) -> NativeArena {
+        NativeArena(self.tree_storage.clone())
+    }
+
+    /// Resumes a suspended continuation's arena in this fresh state.
+    pub(crate) fn adopt_arena(&mut self, arena: NativeArena) {
+        assert!(
+            self.call_frames.is_empty()
+                && self.objects.is_empty()
+                && self.tree_storage.borrow().fields.is_empty()
+                && self.tree_view.field_len == 0,
+            "only a fresh native state adopts a continuation's arena"
+        );
+        self.tree_storage = arena.0;
+        self.refresh_tree_view();
     }
 
     pub(crate) fn pc(&self) -> u32 {

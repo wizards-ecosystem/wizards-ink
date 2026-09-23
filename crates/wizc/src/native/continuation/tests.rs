@@ -402,3 +402,120 @@ fn native_closure_handoff_resumes_compiled_state_without_replaying_capture_prelo
     assert_eq!(depth.active(), 1);
     depth.retire(root);
 }
+
+/// `Struct 77` wrapped `count` times around an empty variant, built in a loop.
+fn wrapped_chain(count: i64) -> Program {
+    let mut program = scalar_program(
+        vec![
+            Op::VariantRef(0, EnumId(0), 1),
+            Op::Int(1, 0),
+            Op::Int(2, count),
+            Op::JumpIfIntGe(1, 2, 7),
+            Op::Move(3, 0),
+            Op::Call(0, Callee::Struct(StructId(77)), 3, 1, 0),
+            Op::IncrementInt(1, 3),
+            Op::Return(0),
+        ],
+        4,
+    );
+    let body = &mut program.bodies[0];
+    body.name = "chain".into();
+    body.scalar = vec![false, true, true, false];
+    body.scalar_types = vec![None, Some(ScalarType::Int), Some(ScalarType::Int), None];
+    body.scalar_results = vec![
+        None,
+        Some(ScalarType::Int),
+        Some(ScalarType::Int),
+        None,
+        None,
+        None,
+        Some(ScalarType::Int),
+        None,
+    ];
+    body.result_scalar = None;
+    program.writebacks.push(Vec::new());
+    program
+}
+
+fn suspended_chain(native: &NativeProgram) -> (NativeArena, NativeContinuationFrame) {
+    let mut state = native.start_region(BodyId(0)).expect("chain region");
+    let mut depth = CallDepth::new(profile(1));
+    let root = depth.admit().expect("root admission");
+    let (chunk, _) = native
+        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 1)
+        .expect("suspend the chain");
+    assert!(matches!(chunk, NativeChunk::Yielded));
+    depth.retire(root);
+    let arena = state.arena();
+    let mut frames = state.into_continuation().frames;
+    assert_eq!(frames.len(), 1);
+    (arena, frames.pop().expect("suspended chain"))
+}
+
+fn resumed_chain(
+    native: &NativeProgram,
+    frame: NativeContinuationFrame,
+    arena: Option<NativeArena>,
+) -> NativeState {
+    let mut state = native.start_region(frame.body).expect("resumed chain");
+    state.set_pc(frame.pc as usize);
+    if let Some(arena) = arena {
+        state.adopt_arena(arena);
+    }
+    for (reg, slot) in frame.slots.into_iter().enumerate() {
+        match slot {
+            NativeSlot::Uninit => {}
+            NativeSlot::Scalar(value) => state.write(reg as Reg, value),
+            NativeSlot::Owned(object) => state.write_native_object(reg as Reg, object),
+            NativeSlot::Opaque | NativeSlot::Borrowed { .. } => {
+                panic!("the chain keeps owned and scalar slots")
+            }
+        }
+    }
+    state
+}
+
+#[test]
+fn a_suspended_continuation_resumes_its_trees_in_their_arena() {
+    let program = wrapped_chain(3);
+    let native = NativeProgram::compile(&program).expect("native tree chain");
+    let mut depth = CallDepth::new(profile(1));
+    let root = depth.admit().expect("root admission");
+
+    let (arena, frame) = suspended_chain(&native);
+    assert_eq!(frame.pc, 3);
+    let NativeSlot::Owned(NativeObject::Tree(suspended)) = &frame.slots[0] else {
+        panic!("the suspended chain is a tree in its arena")
+    };
+    let handle = suspended.handle;
+    let storage = arena.0.clone();
+    let mut state = resumed_chain(&native, frame, Some(arena));
+    assert!(Rc::ptr_eq(&state.tree_storage, &storage));
+    assert_eq!(state.registers[..2], [handle, SLOT_TREE_OBJECT]);
+    let (chunk, _) = native
+        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
+        .expect("resume in the arena");
+    assert!(matches!(chunk, NativeChunk::VmFallback));
+    assert_eq!(state.pc(), 7);
+    let mut value = state.take_owned(0).expect("the finished chain");
+    for _ in 0..3 {
+        let GuestValue::Struct { id, fields } = value else {
+            panic!("each iteration wraps the chain")
+        };
+        assert_eq!(id, StructId(77));
+        value = fields.as_slice()[0].clone();
+    }
+    assert!(matches!(value, GuestValue::Enum { variant: 1, .. }));
+
+    let (_, frame) = suspended_chain(&native);
+    let mut state = resumed_chain(&native, frame, None);
+    assert_eq!(state.registers[1], SLOT_OBJECT);
+    let (chunk, _) = native
+        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
+        .expect("resume in a fresh arena");
+    assert!(matches!(chunk, NativeChunk::VmFallback));
+    assert_eq!(state.pc(), 5);
+    assert_eq!(state.tree_view.field_len, 0);
+    assert!(state.take_owned(3).is_some());
+    depth.retire(root);
+}

@@ -181,6 +181,8 @@ struct Frame {
     native_resident: bool,
     #[cfg(not(target_family = "wasm"))]
     native_suppressed_pc: Option<usize>,
+    #[cfg(not(target_family = "wasm"))]
+    native_arena: Option<crate::native::NativeArena>,
 }
 
 struct PendingCall {
@@ -715,6 +717,8 @@ impl<'a> Vm<'a> {
             native_resident: false,
             #[cfg(not(target_family = "wasm"))]
             native_suppressed_pc: None,
+            #[cfg(not(target_family = "wasm"))]
+            native_arena: None,
         });
         let result = self.run_scheduled(Site { module, span });
         Rc::make_mut(&mut self.stack).pop();
@@ -830,6 +834,8 @@ impl<'a> Vm<'a> {
             native_resident: false,
             #[cfg(not(target_family = "wasm"))]
             native_suppressed_pc: None,
+            #[cfg(not(target_family = "wasm"))]
+            native_arena: None,
         });
         for (index, slot) in args.into_iter().enumerate() {
             let index = index as u32;
@@ -2421,14 +2427,12 @@ impl<'a> Vm<'a> {
                 };
                 let handle = state.publish_spawn(spawn.dst);
                 state.resume_spawn(spawn.pc + 1);
-                self.frames[index].native = Some(state);
-                self.export_native(index);
+                self.suspend_native(index, state);
                 self.register_native_task(prepared, spawn.body, spawn.captures, handle, site);
                 Ok(None)
             }
             NativeChunk::Yielded => {
-                self.frames[index].native = Some(state);
-                self.export_native(index);
+                self.suspend_native(index, state);
                 Ok(None)
             }
             NativeChunk::VmFallback => {
@@ -2503,6 +2507,9 @@ impl<'a> Vm<'a> {
         });
         state.set_pc(pc);
         state.clear_all();
+        if let Some(arena) = self.frames[index].native_arena.take() {
+            state.adopt_arena(arena);
+        }
         let body_info = self.program.body(body);
         let registers = body_info.registers as usize;
         for reg in 0..registers {
@@ -2583,6 +2590,18 @@ impl<'a> Vm<'a> {
         let frame = &mut self.frames[index];
         frame.native = Some(state);
         frame.native_resident = true;
+    }
+
+    /// Exports a suspended continuation whose frames resume in its tree
+    /// arena, so a yield leaves every live tree in its representation.
+    #[cfg(not(target_family = "wasm"))]
+    fn suspend_native(&mut self, index: usize, state: crate::native::NativeState) {
+        let arena = state.arena();
+        self.frames[index].native = Some(state);
+        self.export_native(index);
+        for frame in &mut self.frames[index..] {
+            frame.native_arena = Some(arena.clone());
+        }
     }
 
     #[cfg(not(target_family = "wasm"))]
