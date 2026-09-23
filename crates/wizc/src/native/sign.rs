@@ -140,3 +140,78 @@ fn join(
     }
     changed
 }
+
+/// Per `JumpIfIntGe(index, limit, _)` site: whether its fall-through edge was
+/// taken with neither register written since, so `index < limit <= i64::MAX`.
+pub(super) struct RangeGuards {
+    sites: Vec<(usize, Reg, Reg)>,
+    before: Vec<Option<Vec<bool>>>,
+    #[cfg(test)]
+    pub(super) sweeps: usize,
+}
+
+impl RangeGuards {
+    pub(super) fn analyze(body: &Body, program: &Program) -> Self {
+        let sites: Vec<_> = body
+            .code
+            .iter()
+            .enumerate()
+            .filter_map(|(pc, op)| match *op {
+                Op::JumpIfIntGe(index, limit, _) => Some((pc, index, limit)),
+                _ => None,
+            })
+            .collect();
+        let fixpoint = forward(
+            body,
+            vec![false; sites.len()],
+            |pc, successor, input| {
+                let mut state = input.clone();
+                let op = body.code[pc];
+                let killed = kills(op, program);
+                for (site, (_, index, limit)) in sites.iter().enumerate() {
+                    if killed.contains(index) || killed.contains(limit) {
+                        state[site] = false;
+                    }
+                }
+                if let Op::JumpIfIntGe(index, limit, target) = op {
+                    let site = sites
+                        .iter()
+                        .position(|(at, _, _)| *at == pc)
+                        .expect("every range guard is a site");
+                    state[site] = successor == pc + 1
+                        && target as usize != pc + 1
+                        && !body.cells.contains(&index)
+                        && !body.cells.contains(&limit);
+                }
+                state
+            },
+            |_, current, incoming| {
+                let mut changed = false;
+                for (current, incoming) in current.iter_mut().zip(incoming) {
+                    if *current && !*incoming {
+                        *current = false;
+                        changed = true;
+                    }
+                }
+                changed
+            },
+        );
+        Self {
+            sites,
+            before: fixpoint.before,
+            #[cfg(test)]
+            sweeps: fixpoint.sweeps,
+        }
+    }
+
+    /// Whether `reg + 1` fits before the instruction at `pc`.
+    pub(super) fn step_fits(&self, pc: usize, reg: Reg) -> bool {
+        let Some(Some(state)) = self.before.get(pc) else {
+            return false;
+        };
+        self.sites
+            .iter()
+            .zip(state)
+            .any(|((_, index, _), holds)| *holds && *index == reg)
+    }
+}

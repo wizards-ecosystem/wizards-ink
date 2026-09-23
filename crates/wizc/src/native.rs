@@ -31,7 +31,7 @@ mod preparation;
 mod sign;
 use calls::emit_call_request;
 use dataflow::{forward, kills, op_successors};
-use sign::SignFacts;
+use sign::{RangeGuards, SignFacts};
 
 use preparation::{borrowed_list_origin, scalar_kind_at};
 
@@ -3664,6 +3664,7 @@ struct EmitContext<'a> {
     guarded_lists: &'a [Option<Reg>],
     guarded_borrows: &'a [bool],
     sign: &'a SignFacts,
+    guards: &'a RangeGuards,
     program: &'a Program,
     tree_schemas: &'a [TreeSchema],
     tree_schema_tags: &'a [Vec<u8>],
@@ -6299,6 +6300,7 @@ fn compile_body(
         tree_read_only,
     } = plan;
     let sign = SignFacts::analyze(body, program);
+    let guards = RangeGuards::analyze(body, program);
     let (list_guards, guarded_lists, guarded_borrows) =
         native_list_guards(body, program, entries, &sign);
     let (fused_structs, struct_skipped) = fused_struct_projects(body, native, entries);
@@ -6481,6 +6483,7 @@ fn compile_body(
             guarded_lists: &guarded_lists,
             guarded_borrows: &guarded_borrows,
             sign: &sign,
+            guards: &guards,
             program,
             tree_schemas,
             tree_schema_tags,
@@ -7440,7 +7443,21 @@ fn emit_op(
         }
         Op::IncrementInt(reg, target) => {
             let value = load_reg(builder, regs, reg);
-            let value = builder.ins().iadd_imm_s(value, 1);
+            let value = if context.guards.step_fits(pc, reg) {
+                builder.ins().iadd_imm_s(value, 1)
+            } else {
+                let one = builder.ins().iconst(types::I64, 1);
+                let (value, overflow) = builder.ins().sadd_overflow(value, one);
+                trap_if(
+                    builder,
+                    regs,
+                    overflow,
+                    exit,
+                    pc,
+                    NativeTrapKind::AddOverflow,
+                );
+                value
+            };
             store_reg(builder, regs, reg, value, ScalarKind::Int);
             emit_backedge(
                 builder,
