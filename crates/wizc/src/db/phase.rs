@@ -84,12 +84,17 @@ impl<'db> PhaseMeter<'db> {
     }
 
     pub(crate) fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.charge_recorded(usage)?;
+        self.db.unwind_if_revision_cancelled();
+        Ok(())
+    }
+
+    fn charge_recorded(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         let exclusive =
             self.bound
                 .ledger()?
                 .precharge_with(&self.phase_control, &self.account, usage)?;
         self.exclusive.set(exclusive);
-        self.db.unwind_if_revision_cancelled();
         Ok(())
     }
 
@@ -114,17 +119,23 @@ impl<'db> PhaseMeter<'db> {
     }
 
     pub(crate) fn poll(&self) -> Result<(), CompilerError> {
-        self.phase_control.poll()?;
-        self.request.control().poll()?;
+        self.poll_controls()?;
         self.db.unwind_if_revision_cancelled();
         Ok(())
+    }
+
+    fn poll_controls(&self) -> Result<(), CompilerError> {
+        self.phase_control.poll()?;
+        self.request.control().poll()
     }
 
     pub(super) fn resolve_module(
         &self,
         module: ModuleHandle,
     ) -> Result<ModuleTexts, CompilerError> {
-        self.bound.store().resolve_module(self, module)
+        let texts = self.bound.store().resolve_module(&Recorded(self), module)?;
+        self.db.unwind_if_revision_cancelled();
+        Ok(texts)
     }
 
     pub(super) fn finish(
@@ -133,7 +144,11 @@ impl<'db> PhaseMeter<'db> {
         dependencies: PhaseDependencies,
     ) -> Result<Arc<CompletedPhase>, CompilerError> {
         self.poll()?;
-        let owner = self.bound.store().retain_phase(&self, self.key)?;
+        let owner = self
+            .bound
+            .store()
+            .retain_phase(&Recorded(&self), self.key)?;
+        self.db.unwind_if_revision_cancelled();
         let node = CompletedPhase::new(owner, value, self.exclusive.get(), dependencies);
         self.bound.ledger()?.admit(self.role, node)
     }
@@ -163,6 +178,28 @@ impl crate::compiler_control::materialize::Budget for PhaseMeter<'_> {
 
     fn overflow_error(&self) -> CompilerError {
         self.overflow_error()
+    }
+}
+
+/// The meter as the budget of a store operation: it records and polls but never
+/// unwinds, so a revision cancellation surfaces only after the lease returns.
+struct Recorded<'a, 'db>(&'a PhaseMeter<'db>);
+
+impl Budget for Recorded<'_, '_> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.0.charge_recorded(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.0.poll_controls()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.0.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.0.overflow_error()
     }
 }
 

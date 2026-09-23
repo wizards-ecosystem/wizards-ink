@@ -899,6 +899,49 @@ fn completed_phases_own_their_records_until_they_drop() {
     drop(control);
 }
 
+/// A module over its source, both owned by the fixture's root alone.
+fn analyze_key(fixture: &Fixture) -> PhaseKey {
+    let source = fixture.source("main.wzi", "");
+    let module = fixture.module("main", "main.wzi", source, false);
+    PhaseKey::Analyze { module, source }
+}
+
+fn analyze_retention_boundaries() -> (usize, usize) {
+    let fixture = Fixture::new();
+    let key = analyze_key(&fixture);
+    let probe = ProbeBudget::new(generous_control(), Fault::None);
+    drop(fixture.store.retain_phase(&probe, key).unwrap());
+    (probe.charges.get(), probe.polls.get())
+}
+
+#[test]
+fn a_cancelled_or_unwound_analyze_retention_returns_the_module_and_source_owners() {
+    let (charges, polls) = analyze_retention_boundaries();
+    let faults =
+        ProbeBudget::faults(charges, polls).chain((1..=charges).map(Fault::PanicAfterCharge));
+    for fault in faults {
+        let fixture = Fixture::new();
+        let key = analyze_key(&fixture);
+        let Fixture {
+            control,
+            store,
+            root,
+        } = fixture;
+        let probe = ProbeBudget::new(generous_control(), fault);
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            store.retain_phase(&probe, key).map(drop)
+        }));
+        match fault {
+            Fault::PanicAfterCharge(_) => assert!(result.is_err()),
+            _ => assert_eq!(result.unwrap(), Err(CompilerError::Cancelled)),
+        }
+        drop(root);
+        let counts = store.counts();
+        assert_eq!((counts.texts, counts.sources, counts.modules), (0, 0, 0));
+        drop(ScopedRoot::new(Arc::clone(&store), &control).unwrap());
+    }
+}
+
 #[test]
 fn a_reused_slot_never_matches_a_key_from_before_its_release() {
     let fixture = Fixture::new();

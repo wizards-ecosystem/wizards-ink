@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use super::*;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
-use crate::db::accounting::{AnalysisPurpose, AnalysisRole, ArenaCounts};
+use crate::db::accounting::{
+    AnalysisPurpose, AnalysisRole, ArenaCounts, RELEASE_ON_LEASING_THREAD,
+};
 use crate::db::arena::tests::{Fault, ProbeBudget};
 
 fn control(work: u64, storage: u64) -> CompilerControl {
@@ -312,21 +314,85 @@ fn cancellation_between_admission_and_the_arena_move_leaves_no_live_record() {
 }
 
 #[test]
-fn a_panic_inside_a_store_operation_poisons_the_store_and_stops_later_users() {
+fn a_panic_inside_a_store_operation_keeps_the_store_usable_and_releases_what_it_took() {
     let (charges, _) = chain_boundaries();
-    let store = Arc::new(ArenaStore::default());
-    let probe = ProbeBudget::new(generous(), Fault::PanicAfterCharge(charges));
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        let root = ScopedRoot::new(Arc::clone(&store), &probe).unwrap();
-        let _ = chain(&store, &probe, root.root());
-    }));
-    assert!(result.is_err());
-    let later = generous();
+    for target in 1..=charges {
+        let store = Arc::new(ArenaStore::default());
+        let probe = ProbeBudget::new(generous(), Fault::PanicAfterCharge(target));
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let root = ScopedRoot::new(Arc::clone(&store), &probe).unwrap();
+            let _ = chain(&store, &probe, root.root());
+        }));
+        assert!(result.is_err(), "charge {target}");
+        let counts = store.counts();
+        assert_eq!(
+            (
+                counts.texts,
+                counts.sources,
+                counts.modules,
+                counts.programs,
+                counts.roles,
+                counts.roots
+            ),
+            (0, 0, 0, 0, 0, 0),
+            "charge {target}"
+        );
+        let root = ScopedRoot::new(Arc::clone(&store), &generous()).unwrap();
+        chain(&store, &generous(), root.root()).unwrap();
+        assert_eq!(store.counts(), CHAIN, "charge {target}");
+    }
+}
+
+/// Releases a root of the store it meters from inside that store's lease.
+struct Releasing<'a> {
+    control: &'a CompilerControl,
+    store: &'a ArenaStore,
+    root: Cell<Option<RootHandle>>,
+}
+
+impl Budget for Releasing<'_> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        if let Some(root) = self.root.take() {
+            self.store.release_root(root);
+        }
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.stop_error(self.control.budget_error())
+    }
+}
+
+#[test]
+fn a_release_on_the_leasing_thread_fails_loudly() {
+    let store = ArenaStore::default();
+    let control = generous();
+    let other = store.create_root(&control).unwrap();
+    let releasing = Releasing {
+        control: &control,
+        store: &store,
+        root: Cell::new(Some(other)),
+    };
+    let payload = catch_unwind(AssertUnwindSafe(|| store.create_root(&releasing)))
+        .expect_err("the release panics instead of waiting");
     assert_eq!(
-        ScopedRoot::new(Arc::clone(&store), &later).err(),
-        Some(CompilerError::Invalidated)
+        payload.downcast_ref::<String>().map(String::as_str),
+        Some(RELEASE_ON_LEASING_THREAD)
     );
-    assert_eq!(later.stop_reason(), Some(CompilerError::Invalidated));
+    assert_eq!(store.counts().roots, 1);
+    store.release_root(other);
+    let root = store.create_root(&control).unwrap();
+    assert_eq!(store.counts().roots, 1);
+    store.release_root(root);
+    assert_eq!(store.counts().roots, 0);
 }
 
 #[test]

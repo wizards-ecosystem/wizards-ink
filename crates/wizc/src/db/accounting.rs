@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash, Hasher, RandomState};
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::ThreadId;
 
 use crate::compiler_control::materialize::{
     Budget, Prepaid, RetirementPermit, next_len, reserve_map, reserve_vec,
@@ -281,6 +282,70 @@ struct Arenas {
     roots: RootSet,
 }
 
+#[derive(Clone, Copy)]
+enum Taken {
+    Text(TextHandle),
+    Owned(Owned),
+}
+
+/// References an operation has taken and not yet handed on. Dropping it, on an
+/// error return or an unwind, releases them newest first.
+struct Taking<'a> {
+    arenas: &'a mut Arenas,
+    held: [Option<Taken>; 3],
+    modules: Vec<ModuleHandle>,
+}
+
+impl<'a> Taking<'a> {
+    fn new(arenas: &'a mut Arenas) -> Self {
+        Self {
+            arenas,
+            held: [None; 3],
+            modules: Vec::new(),
+        }
+    }
+
+    fn hold(&mut self, taken: Taken) {
+        let free = self
+            .held
+            .iter_mut()
+            .find(|slot| slot.is_none())
+            .expect("an operation holds at most three references");
+        *free = Some(taken);
+    }
+
+    fn claim_text(
+        &mut self,
+        budget: &dyn Budget,
+        fingerprint: u64,
+        text: &Arc<str>,
+        found: Option<TextHandle>,
+    ) -> Result<TextHandle, CompilerError> {
+        let handle = self.arenas.texts.claim(budget, fingerprint, text, found)?;
+        self.hold(Taken::Text(handle));
+        Ok(handle)
+    }
+
+    /// The held references now belong to the record the operation built.
+    fn hand_on(mut self) {
+        self.held = [None; 3];
+    }
+}
+
+impl Drop for Taking<'_> {
+    fn drop(&mut self) {
+        for taken in self.held.iter_mut().rev().filter_map(Option::take) {
+            match taken {
+                Taken::Text(text) => self.arenas.texts.release(text),
+                Taken::Owned(owned) => self.arenas.release_owned(owned),
+            }
+        }
+        while let Some(module) = self.modules.pop() {
+            self.arenas.release_module(module);
+        }
+    }
+}
+
 impl Arenas {
     /// A second text of one record may have appeared when the first was
     /// inserted, when the two are equal, so a miss is looked up again.
@@ -313,27 +378,18 @@ impl Arenas {
             self.sources.retain(budget, source)?;
             return Ok(source);
         }
-        let file = self
-            .texts
-            .claim(budget, file_fingerprint, file, found_file)?;
-        let text = match self
-            .refind(budget, text_fingerprint, text, found_text)
-            .and_then(|found| self.texts.claim(budget, text_fingerprint, text, found))
-        {
-            Ok(text) => text,
-            Err(error) => {
-                self.texts.release(file);
-                return Err(error);
-            }
-        };
-        match self.sources.insert(budget, SourceRecord { file, text }) {
-            Ok(source) => Ok(source),
-            Err(error) => {
-                self.texts.release(text);
-                self.texts.release(file);
-                Err(error)
-            }
-        }
+        let mut taking = Taking::new(self);
+        let file = taking.claim_text(budget, file_fingerprint, file, found_file)?;
+        let found_text = taking
+            .arenas
+            .refind(budget, text_fingerprint, text, found_text)?;
+        let text = taking.claim_text(budget, text_fingerprint, text, found_text)?;
+        let source = taking
+            .arenas
+            .sources
+            .insert(budget, SourceRecord { file, text })?;
+        taking.hand_on();
+        Ok(source)
     }
 
     fn release_source(&mut self, source: SourceHandle) {
@@ -369,27 +425,17 @@ impl Arenas {
             self.modules.retain(budget, module)?;
             return Ok(module);
         }
-        let name = self
-            .texts
-            .claim(budget, name_fingerprint, name, found_name)?;
-        let original_path = match self
-            .refind(budget, path_fingerprint, original_path, found_path)
-            .and_then(|found| {
-                self.texts
-                    .claim(budget, path_fingerprint, original_path, found)
-            }) {
-            Ok(original_path) => original_path,
-            Err(error) => {
-                self.texts.release(name);
-                return Err(error);
-            }
-        };
-        if let Err(error) = self.sources.retain(budget, source) {
-            self.texts.release(original_path);
-            self.texts.release(name);
-            return Err(error);
-        }
-        match self.modules.insert(
+        let mut taking = Taking::new(self);
+        let name = taking.claim_text(budget, name_fingerprint, name, found_name)?;
+        let found_path =
+            taking
+                .arenas
+                .refind(budget, path_fingerprint, original_path, found_path)?;
+        let original_path =
+            taking.claim_text(budget, path_fingerprint, original_path, found_path)?;
+        taking.arenas.sources.retain(budget, source)?;
+        taking.hold(Taken::Owned(Owned::Source(source)));
+        let module = taking.arenas.modules.insert(
             budget,
             ModuleRecord {
                 name,
@@ -397,15 +443,9 @@ impl Arenas {
                 source,
                 is_prelude,
             },
-        ) {
-            Ok(module) => Ok(module),
-            Err(error) => {
-                self.release_source(source);
-                self.texts.release(original_path);
-                self.texts.release(name);
-                Err(error)
-            }
-        }
+        )?;
+        taking.hand_on();
+        Ok(module)
     }
 
     fn release_module(&mut self, module: ModuleHandle) {
@@ -433,40 +473,31 @@ impl Arenas {
             self.programs.arena.retain(budget, program)?;
             return Ok(program);
         }
-        let mut owned = Vec::new();
-        let mut owned_capacity = 0;
-        let mut owned_prelude = None;
-        let prepared = (|| {
-            reserve_vec(budget, &mut owned, &mut owned_capacity, modules.len())?;
-            for &module in modules {
-                budget.work(1)?;
-                self.modules.retain(budget, module)?;
-                owned.push(module);
-            }
-            if let Some(prelude) = implicit_prelude {
-                self.modules.retain(budget, prelude)?;
-                owned_prelude = Some(prelude);
-            }
-            self.programs.reserve(budget, fingerprint)
-        })();
-        match prepared {
-            Ok(prepared) => Ok(self.programs.insert(
-                prepared,
-                ProgramRecord {
-                    modules: owned,
-                    entry,
-                    implicit_prelude: owned_prelude,
-                    fingerprint,
-                    position: 0,
-                },
-            )),
-            Err(error) => {
-                for module in owned.into_iter().chain(owned_prelude) {
-                    self.release_module(module);
-                }
-                Err(error)
-            }
+        let mut taking = Taking::new(self);
+        let mut capacity = 0;
+        reserve_vec(budget, &mut taking.modules, &mut capacity, modules.len())?;
+        for &module in modules {
+            budget.work(1)?;
+            taking.arenas.modules.retain(budget, module)?;
+            taking.modules.push(module);
         }
+        if let Some(prelude) = implicit_prelude {
+            taking.arenas.modules.retain(budget, prelude)?;
+            taking.hold(Taken::Owned(Owned::Module(prelude)));
+        }
+        let prepared = taking.arenas.programs.reserve(budget, fingerprint)?;
+        let owned = std::mem::take(&mut taking.modules);
+        taking.hand_on();
+        Ok(self.programs.insert(
+            prepared,
+            ProgramRecord {
+                modules: owned,
+                entry,
+                implicit_prelude,
+                fingerprint,
+                position: 0,
+            },
+        ))
     }
 
     fn release_program(&mut self, program: ProgramHandle) {
@@ -510,34 +541,28 @@ impl Arenas {
             self.roles.retain(budget, handle)?;
             return Ok(handle);
         }
-        let root = self
-            .texts
-            .claim(budget, root_fingerprint, &role.root, found_root)?;
+        let mut taking = Taking::new(self);
+        let root = taking.claim_text(budget, root_fingerprint, &role.root, found_root)?;
         let purpose = match selection {
             None => known_purpose.expect("a role without a selection names its purpose"),
             Some((selection, fingerprint, found)) => {
-                match self
-                    .refind(budget, fingerprint, selection, found)
-                    .and_then(|found| self.texts.claim(budget, fingerprint, selection, found))
-                {
-                    Ok(selection) => RolePurpose::Speculation(selection),
-                    Err(error) => {
-                        self.texts.release(root);
-                        return Err(error);
-                    }
-                }
+                let found = taking
+                    .arenas
+                    .refind(budget, fingerprint, selection, found)?;
+                RolePurpose::Speculation(taking.claim_text(
+                    budget,
+                    fingerprint,
+                    selection,
+                    found,
+                )?)
             }
         };
-        match self.roles.insert(budget, RoleRecord { root, purpose }) {
-            Ok(handle) => Ok(handle),
-            Err(error) => {
-                if let RolePurpose::Speculation(selection) = purpose {
-                    self.texts.release(selection);
-                }
-                self.texts.release(root);
-                Err(error)
-            }
-        }
+        let handle = taking
+            .arenas
+            .roles
+            .insert(budget, RoleRecord { root, purpose })?;
+        taking.hand_on();
+        Ok(handle)
     }
 
     fn release_role(&mut self, role: RoleHandle) {
@@ -557,17 +582,12 @@ impl Arenas {
         root: RootHandle,
         owned: Owned,
     ) -> Result<(), CompilerError> {
-        match self.roots.adopt(budget, root, owned) {
-            Ok(true) => Ok(()),
-            Ok(false) => {
-                self.release_owned(owned);
-                Ok(())
-            }
-            Err(error) => {
-                self.release_owned(owned);
-                Err(error)
-            }
+        let mut taking = Taking::new(self);
+        taking.hold(Taken::Owned(owned));
+        if taking.arenas.roots.adopt(budget, root, owned)? {
+            taking.hand_on();
         }
+        Ok(())
     }
 
     fn release_owned(&mut self, owned: Owned) {
@@ -593,11 +613,11 @@ impl Arenas {
                 self.sources.retain(budget, source)
             }
             PhaseKey::Analyze { module, source } => {
-                self.modules.retain(budget, module)?;
-                if let Err(error) = self.sources.retain(budget, source) {
-                    self.release_module(module);
-                    return Err(error);
-                }
+                let mut taking = Taking::new(self);
+                taking.arenas.modules.retain(budget, module)?;
+                taking.hold(Taken::Owned(Owned::Module(module)));
+                taking.arenas.sources.retain(budget, source)?;
+                taking.hand_on();
                 Ok(())
             }
         }
@@ -659,8 +679,7 @@ impl Arenas {
 
 enum StoreArenas {
     Ready(Box<Arenas>),
-    Leased,
-    Poisoned,
+    Leased(ThreadId),
 }
 
 struct StoreState {
@@ -668,17 +687,23 @@ struct StoreState {
     counts: ArenaCounts,
 }
 
+pub(super) const RELEASE_ON_LEASING_THREAD: &str =
+    "an arena release on the thread that holds the store's lease would wait for itself";
+
 /// One database's arenas. Metered work runs on a lease with the mutex
-/// released; releases wait for the lease, and they charge nothing.
+/// released; releases wait for the lease, and they charge nothing. Every
+/// operation releases what it took before it fails or unwinds, so a lease
+/// always returns the arenas whole.
 pub(crate) struct ArenaStore {
     state: Mutex<StoreState>,
     returned: Condvar,
+    #[cfg(test)]
+    inside_next_lease: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 struct StoreLease<'a> {
     store: &'a ArenaStore,
     arenas: Option<Box<Arenas>>,
-    unwinding_at_start: bool,
 }
 
 impl Deref for StoreLease<'_> {
@@ -697,20 +722,16 @@ impl DerefMut for StoreLease<'_> {
 
 impl Drop for StoreLease<'_> {
     fn drop(&mut self) {
-        let arenas = self.arenas.take();
+        let Some(arenas) = self.arenas.take() else {
+            return;
+        };
         let mut state = self
             .store
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let panicked_inside = std::thread::panicking() && !self.unwinding_at_start;
-        state.arenas = match arenas {
-            Some(arenas) if !panicked_inside => {
-                state.counts = arenas.counts();
-                StoreArenas::Ready(arenas)
-            }
-            _ => StoreArenas::Poisoned,
-        };
+        state.counts = arenas.counts();
+        state.arenas = StoreArenas::Ready(arenas);
         drop(state);
         self.store.returned.notify_all();
     }
@@ -724,6 +745,8 @@ impl Default for ArenaStore {
                 counts: ArenaCounts::default(),
             }),
             returned: Condvar::new(),
+            #[cfg(test)]
+            inside_next_lease: Mutex::new(None),
         }
     }
 }
@@ -738,40 +761,46 @@ impl ArenaStore {
 
     fn lease(&self, budget: &dyn Budget) -> Result<StoreLease<'_>, CompilerError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        match std::mem::replace(&mut state.arenas, StoreArenas::Leased) {
-            StoreArenas::Ready(arenas) => Ok(StoreLease {
-                store: self,
-                arenas: Some(arenas),
-                unwinding_at_start: std::thread::panicking(),
-            }),
-            StoreArenas::Leased => Err(budget.stop_error(CompilerError::Invalidated)),
-            StoreArenas::Poisoned => {
-                state.arenas = StoreArenas::Poisoned;
-                Err(budget.stop_error(CompilerError::Invalidated))
+        let leased = StoreArenas::Leased(std::thread::current().id());
+        let arenas = match std::mem::replace(&mut state.arenas, leased) {
+            StoreArenas::Ready(arenas) => arenas,
+            holder @ StoreArenas::Leased(_) => {
+                state.arenas = holder;
+                drop(state);
+                return Err(budget.stop_error(CompilerError::Invalidated));
             }
-        }
+        };
+        drop(state);
+        let lease = StoreLease {
+            store: self,
+            arenas: Some(arenas),
+        };
+        #[cfg(test)]
+        self.run_inside_lease();
+        Ok(lease)
     }
 
-    fn lease_for_release(&self) -> Option<StoreLease<'_>> {
+    fn lease_for_release(&self) -> StoreLease<'_> {
+        let current = std::thread::current().id();
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
-            match std::mem::replace(&mut state.arenas, StoreArenas::Leased) {
+            match std::mem::replace(&mut state.arenas, StoreArenas::Leased(current)) {
                 StoreArenas::Ready(arenas) => {
-                    return Some(StoreLease {
+                    return StoreLease {
                         store: self,
                         arenas: Some(arenas),
-                        unwinding_at_start: std::thread::panicking(),
-                    });
+                    };
                 }
-                StoreArenas::Leased => {
+                StoreArenas::Leased(holder) => {
+                    state.arenas = StoreArenas::Leased(holder);
+                    if holder == current {
+                        drop(state);
+                        panic!("{RELEASE_ON_LEASING_THREAD}");
+                    }
                     state = self
                         .returned
                         .wait(state)
                         .unwrap_or_else(PoisonError::into_inner);
-                }
-                StoreArenas::Poisoned => {
-                    state.arenas = StoreArenas::Poisoned;
-                    return None;
                 }
             }
         }
@@ -782,9 +811,7 @@ impl ArenaStore {
     }
 
     pub(super) fn release_root(&self, root: RootHandle) {
-        if let Some(mut arenas) = self.lease_for_release() {
-            arenas.release_root(root);
-        }
+        self.lease_for_release().release_root(root);
     }
 
     pub(super) fn retain_source(
@@ -863,14 +890,26 @@ impl ArenaStore {
     }
 
     fn release_phase(&self, key: PhaseKey) {
-        if let Some(mut arenas) = self.lease_for_release() {
-            arenas.release_phase(key);
-        }
+        self.lease_for_release().release_phase(key);
     }
 
     #[cfg(test)]
     pub(super) fn mutex_is_available(&self) -> bool {
         self.state.try_lock().is_ok()
+    }
+
+    /// Runs `work` on the leasing thread as soon as the next metered lease is out.
+    #[cfg(test)]
+    pub(super) fn inside_next_lease(&self, work: impl FnOnce() + Send + 'static) {
+        *self.inside_next_lease.lock().unwrap() = Some(Box::new(work));
+    }
+
+    #[cfg(test)]
+    fn run_inside_lease(&self) {
+        let work = self.inside_next_lease.lock().unwrap().take();
+        if let Some(work) = work {
+            work();
+        }
     }
 }
 
