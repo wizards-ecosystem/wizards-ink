@@ -262,7 +262,9 @@ fn target_identity_keeps_order_multiplicity_entry_and_fallback() {
     let a = module(&db, "a");
     let b = module(&db, "b");
     let admit = |files, entry, fallback| {
-        request.admit_program_inputs(&db, program(&db, files, entry), fallback)
+        request
+            .admit_program_inputs(&db, program(&db, files, entry), fallback)
+            .map(|(program, _)| program)
     };
     let first = admit(vec![a, b], 0, None).unwrap();
     let spare = admit(vec![module(&db, "a"), module(&db, "b")], 0, None).unwrap();

@@ -12,6 +12,9 @@ pub(super) mod target;
 
 pub(in crate::db) use module::AdmittedModule;
 
+/// A module input and its module and source handles in one database.
+pub(in crate::db) type ModuleInput = (ModuleFile, ModuleHandle, SourceHandle);
+
 impl Request {
     fn module_registry(&self) -> Result<RequestLease<module::ModuleRegistry>, CompilerError> {
         RequestLease::take(&self.control, &self.modules)
@@ -21,17 +24,18 @@ impl Request {
         RequestLease::take(&self.control, &self.targets)
     }
 
-    /// Admits a program's inputs to this request and to the database's arenas.
+    /// Admits a program's inputs to this request and to the database's arenas,
+    /// returning the program and every module input with its handles.
     pub(in crate::db) fn admit_program_inputs(
         &self,
         db: &dyn Db,
         program: Program,
         implicit_prelude: Option<ModuleFile>,
-    ) -> Result<ProgramHandle, CompilerError> {
+    ) -> Result<(ProgramHandle, Vec<ModuleInput>), CompilerError> {
         self.poll()?;
         let files = program.files(db);
         let entry = program.entry(db);
-        let implicit_prelude = implicit_prelude
+        let admitted_prelude = implicit_prelude
             .map(|module| self.input_module_admission(db, module))
             .transpose()?;
         let admitted = self.admit_target(
@@ -39,25 +43,56 @@ impl Request {
                 .iter()
                 .map(|module| self.input_module_admission(db, *module)),
             entry,
-            implicit_prelude,
+            admitted_prelude,
         )?;
-        let bound = self.bind(db)?;
         let control = self.control();
+        if admitted.modules.len() != files.len() {
+            return Err(control.stop_error(CompilerError::Invalidated));
+        }
+        let bound = self.bind(db)?;
         let store = bound.store();
         let root = bound.root();
         let mut modules = Vec::new();
         let mut capacity = 0;
-        control.reserve_vec(&mut modules, &mut capacity, admitted.modules.len())?;
-        for module in admitted.modules.iter() {
+        control.reserve_vec(&mut modules, &mut capacity, files.len())?;
+        let mut inputs = Vec::new();
+        let mut inputs_capacity = 0;
+        let input_count = files
+            .len()
+            .checked_add(usize::from(implicit_prelude.is_some()))
+            .ok_or_else(|| control.overflow_error())?;
+        control.reserve_vec(&mut inputs, &mut inputs_capacity, input_count)?;
+        for (file, module) in files.iter().zip(admitted.modules.iter()) {
             control.work(1)?;
-            modules.push(retain_admitted_module(store, control, root, module)?.0);
+            let (handle, source) = retain_admitted_module(store, control, root, module)?;
+            modules.push(handle);
+            inputs.push((*file, handle, source));
         }
-        let prelude = admitted
-            .implicit_prelude
-            .as_ref()
-            .map(|module| retain_admitted_module(store, control, root, module).map(|pair| pair.0))
-            .transpose()?;
-        store.retain_program(control, root, &modules, admitted.entry, prelude)
+        let prelude = match (implicit_prelude, admitted.implicit_prelude.as_ref()) {
+            (Some(file), Some(module)) => {
+                let (handle, source) = retain_admitted_module(store, control, root, module)?;
+                inputs.push((file, handle, source));
+                Some(handle)
+            }
+            (None, None) => None,
+            _ => return Err(control.stop_error(CompilerError::Invalidated)),
+        };
+        let program = store.retain_program(control, root, &modules, admitted.entry, prelude)?;
+        Ok((program, inputs))
+    }
+
+    /// Admits `module` to this request and interns it, with its source, under
+    /// the request's root in `db`.
+    pub(in crate::db) fn admit_module_input(
+        &self,
+        db: &dyn Db,
+        module: ModuleFile,
+    ) -> Result<(AdmittedModule, ModuleHandle, SourceHandle), CompilerError> {
+        let admitted = self.input_module_admission(db, module)?;
+        let bound = self.bind(db)?;
+        let (handle, source) =
+            retain_admitted_module(bound.store(), self.control(), bound.root(), &admitted)?;
+        Ok((admitted, handle, source))
     }
 
     pub(in crate::db) fn input_module_admission(

@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use crate::compiler_control::materialize::{Budget, next_len, reserve_vec, text_eq};
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
+use crate::db::accounting::SourceHandle;
 use crate::db::intern::{Buckets, fingerprint};
+use crate::db::{Db, SourceFile};
 
 use super::{Request, RequestLease};
 
@@ -83,6 +85,24 @@ impl Request {
         self.poll()?;
         let sources = self.source_registry()?;
         sources.guard(&self.control, path, text)
+    }
+
+    /// Admits `file` to this request and interns it under the request's root
+    /// in `db`, returning its canonical file and its source handle.
+    pub(in crate::db) fn admit_source_input(
+        &self,
+        db: &dyn Db,
+        file: SourceFile,
+    ) -> Result<(Arc<str>, SourceHandle), CompilerError> {
+        let admitted = self.source_admission(file.path(db), file.text(db))?;
+        let bound = self.bind(db)?;
+        let source = bound.store().retain_source(
+            &self.control,
+            bound.root(),
+            &admitted.file,
+            &admitted.text,
+        )?;
+        Ok((admitted.file, source))
     }
 }
 

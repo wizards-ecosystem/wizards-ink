@@ -401,6 +401,32 @@ fn analysis_roles_pay_retained_materializations_after_a_late_stopped_request() {
 }
 
 #[test]
+fn a_known_module_is_validated_in_constant_work_for_any_source_length() {
+    let long = "w".repeat(4_096);
+    for text in ["", long.as_str()] {
+        let db = SalsaDatabase::default();
+        let input = module(&db, "main.wzi", "main", text);
+        let request = generous_request();
+        request.input_module_admission(&db, input).unwrap();
+        let known = operation::run(&db, &request, &role(AnalysisPurpose::Check), || {
+            super::analyze(&db, input);
+            let before = request.control().usage();
+            super::analyze(&db, input);
+            request.control().usage().checked_sub(before).unwrap()
+        })
+        .unwrap();
+        // The module cache lookup, then the ledger's role and phase lookups,
+        // its entry visit and the retained result.
+        assert_eq!(
+            known,
+            usage((8 + 1) + (8 + 1) + (8 + 1) + 1 + 1, 0),
+            "{} bytes",
+            text.len()
+        );
+    }
+}
+
+#[test]
 fn import_occurrences_belong_to_the_shared_lowering_not_module_naming() {
     let source =
         "import std.io as console\nimport missing as missing\nimport missing as repeated\n";

@@ -12,13 +12,16 @@ use super::operation;
 use super::phase::{self, PhaseMeter};
 use super::{Db, ModuleFile, SourceFile};
 
+/// The reads make the input a dependency of the calling query even when the
+/// operation already knows its handle.
 fn source_key(db: &dyn Db, file: SourceFile) -> SourceHandle {
+    let (path, text) = (file.path(db), file.text(db));
+    if let Some(source) = operation::outcome(db, operation::cached_source(db, file)) {
+        return source;
+    }
     let active = operation::context(db);
-    let admitted = operation::outcome(
-        db,
-        active.request.admitted_source(file.path(db), file.text(db)),
-    );
-    operation::outcome(
+    let admitted = operation::outcome(db, active.request.admitted_source(path, text));
+    let source = operation::outcome(
         db,
         active.bound.store().retain_source(
             active.request.control(),
@@ -26,28 +29,42 @@ fn source_key(db: &dyn Db, file: SourceFile) -> SourceHandle {
             &admitted.file,
             &admitted.text,
         ),
-    )
+    );
+    operation::outcome(db, operation::cache_source(db, file, source));
+    source
 }
 
+/// The view's reads make the module a dependency of the calling query, as in
+/// `source_key`.
 fn module_key(db: &dyn Db, module: ModuleFile) -> PhaseKey {
     let active = operation::context(db);
     let view = operation::outcome(db, super::input::module_view(&active.request, db, module));
-    let admitted = operation::outcome(
-        db,
-        active
-            .request
-            .admitted_module(view.path, view.text, view.name, view.is_prelude),
-    );
-    let (module, source) = operation::outcome(
-        db,
-        operation::retain_admitted_module(
-            active.bound.store(),
-            active.request.control(),
-            active.bound.root(),
-            &admitted,
-        ),
-    );
-    PhaseKey::Analyze { module, source }
+    let (handle, source) = match operation::outcome(db, operation::cached_module(db, module)) {
+        Some(known) => known,
+        None => {
+            let admitted = operation::outcome(
+                db,
+                active
+                    .request
+                    .admitted_module(view.path, view.text, view.name, view.is_prelude),
+            );
+            let (handle, source) = operation::outcome(
+                db,
+                operation::retain_admitted_module(
+                    active.bound.store(),
+                    active.request.control(),
+                    active.bound.root(),
+                    &admitted,
+                ),
+            );
+            operation::outcome(db, operation::cache_module(db, module, handle, source));
+            (handle, source)
+        }
+    };
+    PhaseKey::Analyze {
+        module: handle,
+        source,
+    }
 }
 
 pub(super) fn lex(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {

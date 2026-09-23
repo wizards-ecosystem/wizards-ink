@@ -8,6 +8,7 @@ use crate::project::{self, ModuleData};
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 
+use super::accounting::{CompletedPhase, ModuleHandle, SourceHandle};
 use super::operation::{self, Request};
 use super::{AnalysisPurpose, AnalysisRole, Db, ModuleFile, Program, SourceFile, frontend};
 
@@ -23,6 +24,27 @@ fn role(root: Arc<str>) -> AnalysisRole {
     }
 }
 
+/// Runs a source phase in an operation that already knows the admitted input.
+fn source_phase(
+    db: &dyn Db,
+    file: SourceFile,
+    source: SourceHandle,
+    phase: fn(&dyn Db, SourceFile) -> Arc<CompletedPhase>,
+) -> Arc<CompletedPhase> {
+    operation::outcome(db, operation::cache_source(db, file, source));
+    phase(db, file)
+}
+
+fn module_phase(
+    db: &dyn Db,
+    module: ModuleFile,
+    handle: ModuleHandle,
+    source: SourceHandle,
+) -> Arc<CompletedPhase> {
+    operation::outcome(db, operation::cache_module(db, module, handle, source));
+    frontend::analyze(db, module)
+}
+
 fn with_result_handle<S, T>(
     request: &Request,
     operation: impl FnOnce() -> Result<S, CompilerError>,
@@ -36,10 +58,14 @@ fn with_result_handle<S, T>(
 impl Request {
     pub(crate) fn lex(&self, db: &dyn Db, file: SourceFile) -> Result<Arc<Lexed>, CompilerError> {
         operation::require_detached(self)?;
-        let admitted = self.source_admission(file.path(db), file.text(db))?;
+        let (canonical, source) = self.admit_source_input(db, file)?;
         with_result_handle(
             self,
-            || operation::run(db, self, &role(admitted.file), || frontend::lex(db, file)),
+            || {
+                operation::run(db, self, &role(canonical), || {
+                    source_phase(db, file, source, frontend::lex)
+                })
+            },
             |phase| frontend::lexed(phase),
         )
     }
@@ -51,10 +77,14 @@ impl Request {
         role: &AnalysisRole,
     ) -> Result<Arc<Lexed>, CompilerError> {
         operation::require_detached(self)?;
-        self.admit_source(file.path(db), file.text(db))?;
+        let (_, source) = self.admit_source_input(db, file)?;
         with_result_handle(
             self,
-            || operation::run(db, self, role, || frontend::lex(db, file)),
+            || {
+                operation::run(db, self, role, || {
+                    source_phase(db, file, source, frontend::lex)
+                })
+            },
             |phase| frontend::lexed(phase),
         )
     }
@@ -65,10 +95,14 @@ impl Request {
         file: SourceFile,
     ) -> Result<Arc<Parsed>, CompilerError> {
         operation::require_detached(self)?;
-        let admitted = self.source_admission(file.path(db), file.text(db))?;
+        let (canonical, source) = self.admit_source_input(db, file)?;
         with_result_handle(
             self,
-            || operation::run(db, self, &role(admitted.file), || frontend::parse(db, file)),
+            || {
+                operation::run(db, self, &role(canonical), || {
+                    source_phase(db, file, source, frontend::parse)
+                })
+            },
             |phase| frontend::parsed(phase),
         )
     }
@@ -79,10 +113,14 @@ impl Request {
         file: SourceFile,
     ) -> Result<Arc<Lowered>, CompilerError> {
         operation::require_detached(self)?;
-        let admitted = self.source_admission(file.path(db), file.text(db))?;
+        let (canonical, source) = self.admit_source_input(db, file)?;
         with_result_handle(
             self,
-            || operation::run(db, self, &role(admitted.file), || frontend::lower(db, file)),
+            || {
+                operation::run(db, self, &role(canonical), || {
+                    source_phase(db, file, source, frontend::lower)
+                })
+            },
             |phase| frontend::lowered(phase),
         )
     }
@@ -94,12 +132,12 @@ impl Request {
         module: ModuleFile,
     ) -> Result<Arc<ModuleData>, CompilerError> {
         operation::require_detached(self)?;
-        let admitted = self.input_module_admission(db, module)?;
+        let (admitted, handle, source) = self.admit_module_input(db, module)?;
         with_result_handle(
             self,
             || {
                 operation::run(db, self, &role(admitted.source.file), || {
-                    frontend::analyze(db, module)
+                    module_phase(db, module, handle, source)
                 })
             },
             |phase| frontend::analyzed(phase),
@@ -113,10 +151,10 @@ impl Request {
         role: &AnalysisRole,
     ) -> Result<Arc<ModuleData>, CompilerError> {
         operation::require_detached(self)?;
-        self.input_module_admission(db, module)?;
+        let (_, handle, source) = self.admit_module_input(db, module)?;
         with_result_handle(
             self,
-            || operation::run(db, self, role, || frontend::analyze(db, module)),
+            || operation::run(db, self, role, || module_phase(db, module, handle, source)),
             |phase| frontend::analyzed(phase),
         )
     }
@@ -150,8 +188,11 @@ impl Request {
         } else {
             Some(project::prelude_input(self, db)?)
         };
-        self.admit_program_inputs(db, program, implicit_prelude)?;
+        let (_, inputs) = self.admit_program_inputs(db, program, implicit_prelude)?;
         operation::run(db, self, role, || {
+            for &(module, handle, source) in &inputs {
+                operation::outcome(db, operation::cache_module(db, module, handle, source));
+            }
             for module in program.files(db) {
                 analyze_attached(db, *module);
             }

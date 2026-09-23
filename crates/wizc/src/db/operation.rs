@@ -8,16 +8,18 @@ use std::ops::{Deref, DerefMut};
 use std::panic::{AssertUnwindSafe, resume_unwind};
 use std::sync::{Arc, Mutex};
 
-use crate::compiler_control::materialize::{Budget, RetirementPermit, next_len};
+use crate::compiler_control::materialize::{Budget, RetirementPermit, next_len, reserve_map};
 use crate::compiler_control::{
     CompilerAnswer, CompilerControl, CompilerError, CompilerProfile, CompilerUsage,
 };
 
-use super::Db;
-use super::accounting::{AnalysisRole, ArenaStore, Ledger, RoleHandle};
+use super::accounting::{AnalysisRole, ArenaStore, Ledger, ModuleHandle, RoleHandle, SourceHandle};
 use super::root::{RootHandle, ScopedRoot};
+use super::{Db, ModuleFile, SourceFile};
 
 pub(super) use admission::retain_admitted_module;
+
+const INPUT_KEY_BYTES: u64 = 8;
 
 #[derive(Clone)]
 pub struct Request {
@@ -403,6 +405,17 @@ pub(super) struct Active {
 #[doc(hidden)]
 pub struct OperationContext {
     active: RefCell<Option<Active>>,
+    inputs: RefCell<Inputs>,
+}
+
+/// The arena handles of the inputs this operation admitted. No input changes
+/// while an operation holds the database, so a known input needs no guard.
+#[derive(Default)]
+struct Inputs {
+    sources: HashMap<SourceFile, SourceHandle>,
+    sources_capacity: u64,
+    modules: HashMap<ModuleFile, (ModuleHandle, SourceHandle)>,
+    modules_capacity: u64,
 }
 
 struct Entered<'a> {
@@ -444,6 +457,7 @@ impl OperationContext {
 impl Drop for Entered<'_> {
     fn drop(&mut self) {
         self.context.active.borrow_mut().take();
+        self.context.inputs.take();
     }
 }
 
@@ -511,6 +525,84 @@ pub(super) fn finish_success<T>(
 
 pub(super) fn context(db: &dyn Db) -> Active {
     db.operation_context().active()
+}
+
+pub(super) fn cached_source(
+    db: &dyn Db,
+    file: SourceFile,
+) -> Result<Option<SourceHandle>, CompilerError> {
+    context(db).request.control.lookup(INPUT_KEY_BYTES)?;
+    let inputs = db.operation_context().inputs.borrow();
+    Ok(inputs.sources.get(&file).copied())
+}
+
+pub(super) fn cached_module(
+    db: &dyn Db,
+    module: ModuleFile,
+) -> Result<Option<(ModuleHandle, SourceHandle)>, CompilerError> {
+    context(db).request.control.lookup(INPUT_KEY_BYTES)?;
+    let inputs = db.operation_context().inputs.borrow();
+    Ok(inputs.modules.get(&module).copied())
+}
+
+pub(super) fn cache_source(
+    db: &dyn Db,
+    file: SourceFile,
+    source: SourceHandle,
+) -> Result<(), CompilerError> {
+    let control = context(db).request.control;
+    let mut inputs = db.operation_context().inputs.borrow_mut();
+    let Inputs {
+        sources,
+        sources_capacity,
+        ..
+    } = &mut *inputs;
+    remember(&control, sources, sources_capacity, file, source)
+}
+
+/// Records a module and the source file it reads.
+pub(super) fn cache_module(
+    db: &dyn Db,
+    module: ModuleFile,
+    handle: ModuleHandle,
+    source: SourceHandle,
+) -> Result<(), CompilerError> {
+    let control = context(db).request.control;
+    let file = module.source(db);
+    let mut inputs = db.operation_context().inputs.borrow_mut();
+    let Inputs {
+        sources,
+        sources_capacity,
+        modules,
+        modules_capacity,
+    } = &mut *inputs;
+    remember(
+        &control,
+        modules,
+        modules_capacity,
+        module,
+        (handle, source),
+    )?;
+    remember(&control, sources, sources_capacity, file, source)
+}
+
+fn remember<K: Copy + Eq + Hash, V: Copy + Eq>(
+    budget: &dyn Budget,
+    known: &mut HashMap<K, V>,
+    capacity: &mut u64,
+    key: K,
+    value: V,
+) -> Result<(), CompilerError> {
+    budget.lookup(INPUT_KEY_BYTES)?;
+    match known.get(&key) {
+        Some(existing) if *existing == value => return Ok(()),
+        Some(_) => return Err(budget.stop_error(CompilerError::Invalidated)),
+        None => {}
+    }
+    let required = next_len(budget, known.len())?;
+    reserve_map(budget, known, capacity, required)?;
+    known.insert(key, value);
+    Ok(())
 }
 
 pub(super) fn outcome<T>(db: &dyn Db, result: Result<T, CompilerError>) -> T {
@@ -1009,6 +1101,121 @@ mod tests {
         );
         assert_eq!(failed.poll(), Err(CompilerError::Invalidated));
         assert_eq!(failed.try_publish(), Err(CompilerError::Invalidated));
+    }
+
+    fn limited(work: u64, storage: u64) -> CompilerControl {
+        CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn a_remembered_input_grows_the_cache_exactly_and_refuses_one_unit_short() {
+        use crate::compiler_control::LOGICAL_SLOT_BYTES;
+
+        let exact = limited(8 + 1, 4 * LOGICAL_SLOT_BYTES);
+        let mut known = HashMap::new();
+        let mut capacity = 0;
+        remember(&exact, &mut known, &mut capacity, 1_u32, 7_u32).unwrap();
+        assert_eq!((known.len(), capacity), (1, 4));
+        assert_eq!(
+            exact.usage(),
+            CompilerUsage {
+                work: 8 + 1,
+                storage: 4 * LOGICAL_SLOT_BYTES,
+                ..CompilerUsage::default()
+            }
+        );
+        let again = limited(8 + 1, 0);
+        remember(&again, &mut known, &mut capacity, 1, 7).unwrap();
+        assert_eq!((known.len(), capacity), (1, 4));
+
+        for (work, storage) in [
+            (8, 4 * LOGICAL_SLOT_BYTES),
+            (8 + 1, 4 * LOGICAL_SLOT_BYTES - 1),
+        ] {
+            let short = limited(work, storage);
+            let mut known = HashMap::<u32, u32>::new();
+            let mut capacity = 0;
+            let error = remember(&short, &mut known, &mut capacity, 1, 7).unwrap_err();
+            assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+            assert_eq!((known.len(), capacity), (0, 0));
+            assert_eq!(short.poll(), Err(error));
+        }
+    }
+
+    #[test]
+    fn a_conflicting_input_handle_invalidates_and_keeps_the_first() {
+        let control = CompilerControl::new(CompilerProfile::default());
+        let mut known = HashMap::new();
+        let mut capacity = 0;
+        remember(&control, &mut known, &mut capacity, 1_u32, 7_u32).unwrap();
+        assert_eq!(
+            remember(&control, &mut known, &mut capacity, 1, 8),
+            Err(CompilerError::Invalidated)
+        );
+        assert_eq!(known.get(&1), Some(&7));
+        assert_eq!(control.poll(), Err(CompilerError::Invalidated));
+    }
+
+    #[test]
+    fn cancellation_or_a_panic_at_each_input_cache_boundary_leaves_no_entry() {
+        use crate::db::arena::tests::{Fault, ProbeBudget};
+
+        let generous = || CompilerControl::new(CompilerProfile::default());
+        let probe = ProbeBudget::new(generous(), Fault::None);
+        remember(&probe, &mut HashMap::new(), &mut 0, 1_u32, 7_u32).unwrap();
+        let (charges, polls) = (probe.charges.get(), probe.polls.get());
+        let faults =
+            ProbeBudget::faults(charges, polls).chain((1..=charges).map(Fault::PanicAfterCharge));
+        for fault in faults {
+            let probe = ProbeBudget::new(generous(), fault);
+            let mut known = HashMap::<u32, u32>::new();
+            let mut capacity = 0;
+            let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                remember(&probe, &mut known, &mut capacity, 1, 7)
+            }));
+            match fault {
+                Fault::PanicAfterCharge(_) => assert!(result.is_err()),
+                _ => assert_eq!(result.unwrap(), Err(CompilerError::Cancelled)),
+            }
+            assert!(known.is_empty());
+        }
+    }
+
+    #[test]
+    fn an_operation_forgets_the_inputs_it_knew_when_it_ends() {
+        let db = SalsaDatabase::default();
+        let setup = Request::new(CompilerProfile::default());
+        let file =
+            crate::db::SourceFile::new(&setup, &db, "main.wzi".into(), String::new()).unwrap();
+        let request = Request::new(CompilerProfile::default());
+        let bound = request.bind(&db).unwrap();
+        let source = bound
+            .store()
+            .retain_source(
+                request.control(),
+                bound.root(),
+                &Arc::from("main.wzi"),
+                &Arc::from(""),
+            )
+            .unwrap();
+        let known = run(&db, &request, &role(), || {
+            assert_eq!(outcome(&db, cached_source(&db, file)), None);
+            outcome(&db, cache_source(&db, file, source));
+            outcome(&db, cached_source(&db, file))
+        });
+        assert_eq!(known, Ok(Some(source)));
+        let next = run(&db, &request, &role(), || {
+            outcome(&db, cached_source(&db, file))
+        });
+        assert_eq!(next, Ok(None));
     }
 
     #[salsa::input]
