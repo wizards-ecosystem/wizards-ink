@@ -12,7 +12,7 @@ stopped at `alloc_churn` sample 1 with the Wizzy runner's own
 entry retains the refusal rather than a table, because a refused gate is a result.
 
 What was established, on Windows 10.0.26200 x64 with the same toolchains as the
-2026-09-02 record:
+2026-09-02 record, in local runs whose logs were not retained:
 
 - `alloc_churn` prints `7060302700` on the VM and in the counted run, where tracking
   disables the native tree arena tier, and `5116105088` on the arena tier. No test in
@@ -31,8 +31,9 @@ What was established, on Windows 10.0.26200 x64 with the same toolchains as the
   quantum's sparse yields. The work that differs with the quantum is the scheduler's turn
   between two native slices, which drains earlier rounds' dead trees while a live tree
   sits in the same arena; that overlap is the likely mechanism and is not confirmed. The
-  defect is in the direct call chain's yield-and-resume path, which the change under
-  test does not touch.
+  fuel runs point to the direct call chain's yield-and-resume path as the place of the
+  defect; that is an inference from them, not an established cause, and the change under
+  test does not touch that path.
 
 The change under test still compiles all seven workloads natively with
 `require_native_hot_paths` held (`memory_workloads_compile_natively_with_hot_paths` in

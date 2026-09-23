@@ -1,6 +1,6 @@
 # Nonnegative analysis review and reply draft
 
-- Date: 2026-09-19; implementation record added 2026-09-22
+- Date: 2026-09-19; implementation record added 2026-09-22 and revised after review on 2026-09-23
 - Lifecycle: implementation record
 - Status: the review's proposed direction is implemented; the correspondence draft is retained as written
 
@@ -291,7 +291,12 @@ fixed point over the body's control-flow graph, computed once per body on one da
 engine that the other native register analyses now share, checked against an independent
 concrete model, and the native `IncrementInt` lowering traps on overflow unless a range
 guard is proven for that step. The evidence class for every claim in this section is
-`tested` unless it says otherwise. The commits, on `lane/native-sign` from `61e2335`:
+`tested` unless it says otherwise, and the claim names its evidence: a committed test, or a
+retained probe. A retained probe ran once as a temporary test module, was never committed,
+and is kept with its source, logs and a `MANIFEST.sha256` in the round's task records under
+`2026-09-22-round-2/evidence-native-sign/`, outside this repository. The analysis holds for
+bytecode the verifier admits; the rules it takes from the verifier are stated below. The
+commits, on `lane/native-sign` from `61e2335`:
 
 | Commit | Change |
 | --- | --- |
@@ -301,8 +306,18 @@ guard is proven for that step. The evidence class for every claim in this sectio
 | `0cda39c` | `crates/wizc/src/native/sign.rs`: `SignFacts`; every consumer switched; the active-query `nonnegative_at` and `nonnegative_remainder_bound` deleted from `preparation.rs`; the concrete oracle |
 | `9d3d8de` | `RangeGuards` and the checked `IncrementInt` lowering |
 | `1a5c92b` | `reaching_writes`, `entry_reaches_without_write` and `unique_reaching_assignment` answer from the kill set; `program` threaded to `borrowed_list_origin` |
+| `f702f98` | The refused memory gate's `RESULTS.md` entry, this record and the index row |
 | `8aa8406` | `scalar_kind_at` back on reaching assignments after the differential corpus showed why (below); one traversal serves both write predicates |
-| the last two commits on the lane | The refused memory gate's RESULTS.md entry, then this record and the index row |
+| `1458d1c` | This record's account of why the kind proofs stay on reaching assignments |
+| `15f540c` | Widening counts only the rises that arrive over a retreating edge, so a loop-free merge keeps its bound |
+| `a141097` | `op_successors` matches every opcode; the engine's helpers are private to their users |
+| `f1bab77` | The engine keeps states at block entries; `SignFacts` keeps those entries and each instruction's changes |
+| the two commits after `f1bab77` | This record's corrections after review, the `RESULTS.md` wording, and then the gate record |
+
+`1a5c92b` and `f702f98` fail `native_regions_agree_on_generated_programs` in
+`crates/wizc/tests/differential.rs` with a native crash that `8aa8406` fixes (see [what this
+does not settle](#what-this-does-not-settle)); a bisection through this lane should
+`git bisect skip` both.
 
 ### The engine
 
@@ -327,11 +342,15 @@ opcode must state where control goes before it compiles.
 
 `preserved_registers` and `direct_parameter_analysis::states` are the same functions with
 their hand-rolled worklists replaced by `forward`, reading their per-instruction states
-back through `replay`; a temporary comparison over every
-standalone fixture program that checks cleanly (221 programs, 2,582 bodies) found both unchanged on every
-body. The direct-parameter analysis's generic arm now clears every register the kill set
-names instead of only `Op::assigned_reg`; the comparison found no fixture where that
-changes a parameter kind.
+back through `replay`. The direct-parameter analysis's generic arm now clears every
+register the kill set names instead of only `Op::assigned_reg`. That both still give the
+base results rests on a retained probe, not a committed test. It compares each with a
+verbatim copy of its `61e2335` implementation over every program it can compile: the
+fixture programs under `crates/wizc/tests/fixtures`, the `examples/` corpus, the memory
+workloads and the self-hosting rehearsal, 589 programs and 5,055 bodies. It found no
+difference in `preserved_registers` on any body, and none in any parameter kind, at
+`1458d1c` and again at `f1bab77`. A first comparison on 2026-09-22 reported 221 programs
+and 2,582 bodies; it was not retained and its selection is not known.
 
 ### The kill set
 
@@ -347,17 +366,34 @@ instruction may change:
   `TupleWrite` and `TakePlace`;
 - every consumed source: `Move`, `TakeLoad`, `TakeStore`, `TakeReadPath`, `TakeProject`,
   `TakeSome`, `TakeWritePath`'s value, `TupleWrite`'s tuple, `IterTake`'s collection,
-  `Release`, `Return`, `Panic`, `Spawn`'s thunk, the windows of `List`, `Tuple`, `Concat`,
-  `MapLit` and `Call`, and a `Closure`'s `LocalMove` captures;
+  `Release`, `Return`, `Panic`, the windows of `List`, `Tuple`, `MapLit` and `Call`, and a
+  `Closure`'s `LocalMove` captures;
 - `Cleanup`'s carried register, which `drive_frame_cleanup` rewrites before each close
   call, and every slot of its plan.
 
 Pure reads kill nothing: `CheckPlace`, the jumps, `Dup`, `Load`, `Borrow`, `Some`,
 `Format`, `Project`, `ReadPath`, `ReadPlace`, `IterElem`, `IterLen`, and a `Callee::Value`
 register. `kills_cover_every_written_register_of_every_instruction` pins the set per
-variant and checks it contains every `assigned_reg`. Over-approximation is always sound
-for the consumers below, so where the VM reads a window (`Concat`, `Spawn`) the set still
-kills it.
+variant and checks it contains every `assigned_reg`. Some kills are conservative: the VM
+only reads `Spawn`'s thunk and `Concat`'s window, and leaves a persistent slot of a REPL
+frame in place on `TakeLoad` and `Release`, but the set kills them anyway. A spurious kill
+only removes facts, so it is sound for every consumer below.
+
+### The verifier rules the analysis relies on
+
+The analysis describes executions of bytecode the verifier admits, and two of the
+verifier's rules carry part of its soundness. The first is that a writeback's parameter
+lies inside the argument window: the verifier requires `param < count` for every
+writeback of a `Call` ([`vm/verify.rs`](../../crates/wizc/src/vm/verify.rs)). At the call
+the VM writes the taken place into the argument register `start + param`, so the kill of
+the window covers that register only because of this rule. The second is that a borrow is
+invalidated once its lender is written. `Borrow(dst, Root::Local(src))` gives the VM a
+reference that later reads resolve through `src`, while the transformer copies `src`'s
+bound into `dst`. They agree because the verifier marks a borrow stale when its lender is
+written or taken and refuses any read of a stale borrow
+([`vm/verify/borrows.rs`](../../crates/wizc/src/vm/verify/borrows.rs),
+[`vm/verify/initialization.rs`](../../crates/wizc/src/vm/verify/initialization.rs)), so
+every read of `dst` sees the value `src` held at the borrow.
 
 ### The sign facts
 
@@ -384,7 +420,8 @@ non-escaping closure may write it across any call. A trapping instruction has no
 successor state to justify, which is the boundary Dominic's example asked for: `Int.MAX +
 7` traps at the addition and the remainder's fact describes only executions that reach it.
 `Borrow` copies because the native lowering copies a scalar-kinded borrow (`copy_reg`),
-which is the code the fact serves.
+which is the code the fact serves; the VM's reference agrees with that copy by the
+verifier's borrow rule above.
 
 The join keeps a fact only when every reachable predecessor establishes it: an unknown on
 either side is unknown, otherwise the larger bound. A counter per block entry and register
@@ -393,10 +430,10 @@ of the rises that arrive over a retreating edge widens to `i64::MAX` after three
 counted, so a loop-free merge keeps its largest bound: four arms setting a register to 1,
 2, 3 and 4 give 4 (`a_loop_free_merge_keeps_its_largest_bound`), where counting every rise,
 as the first version of this change did, widened that merge to `i64::MAX`.
-`nonnegative_at(pc, reg)` is true for any bound; `upper_bound_at`
-answers `None` at `i64::MAX`, so the unchecked native list index, the `AddIntImm` and
-`MulIntImm` overflow-trap elisions and the map capacity hint fall back to their dynamic
-checks rather than consuming a bound that adds nothing.
+`nonnegative_at(pc, reg)` is true for any bound; `upper_bound_at` answers `None` at
+`i64::MAX`, so the unchecked native list index, the `AddIntImm` and `MulIntImm`
+overflow-trap elisions and the map capacity hint fall back to their dynamic checks rather
+than consuming a bound that adds nothing.
 
 `SignFacts` keeps the engine's block-entry states and, for each instruction inside a
 block, only the bounds its transfer changes. A query walks back from the instruction to its
@@ -405,6 +442,17 @@ It therefore holds one bound per register for each block plus one per changed bo
 rather than one per instruction and register: a straight body of 2,000 literals keeps one
 entry state and 2,000 changes
 (`a_straight_body_keeps_one_entry_state_and_each_instructions_changes`).
+
+The first version kept one bound per instruction and register. The retained probe measured
+the bytes `SignFacts` holds on each of its 5,055 bodies. The largest is `table` in two
+memory fixtures, 7,202 instructions over 2,401 registers in a single block: 138,508,864
+bytes at `1458d1c` and 756,106 at `f1bab77`; over all bodies the total fell from
+300,184,720 bytes to 12,999,235. `NativeProgram::compile` does not compile `table` today,
+but nothing in the native tier limits the size of a body it compiles, so the representation
+is what bounds the footprint. The largest body the native tier compiles in that set, 693
+instructions over 42 registers in 100 blocks, holds 74,213 bytes, where the first version
+held 249,480. `preserved_registers` and the direct-parameter analysis still return one flag
+per instruction and register, as they did before this change.
 
 The loop-review example proves `nonnegative_at(9, 1)` with `r0` a `Bool` parameter and
 converges in 7 sweeps; the `Int(2, -1)` variant and the
@@ -449,8 +497,9 @@ increment still runs unchecked up to exactly `i64::MAX`
 (`a_guarded_increment_keeps_the_unchecked_step_up_to_the_largest_int`). Dominic's
 example traps at pc 2 with `AddOverflow` and never reaches the remainder
 (`dominics_overflow_example_traps_at_the_addition`); the loop-review program's negative
-variant returns `-1` natively, not `7`; and a source-level `inout` writeback followed by
-`% 8` prints the same `-6` on the VM and natively
+variant returns `-1` natively, not `7`; and a source-level `inout` writeback that makes a
+local `-6`, followed by a three-iteration loop adding that local `% 8`, prints the same
+`-18` on the VM and natively
 (`an_inout_writeback_followed_by_a_remainder_agrees_between_the_vm_and_native`).
 
 ### The concrete oracle
@@ -458,17 +507,17 @@ variant returns `-1` natively, not `7`; and a source-level `inout` writeback fol
 `random_programs_never_contradict_a_claimed_fact` in `native/sign/tests.rs` is an
 interpreter over the integer subset with the VM's trapping semantics: `checked_*` for
 `Add`, `Sub`, `Mul` and their immediate forms, division and remainder by zero trap,
-`(MIN, -1)` gives remainder `0` and traps on division as the native lowering does,
+`(MIN, -1)` gives remainder `0` and traps on division as the VM does,
 `NegInt` traps on `MIN`, `IncrementInt` traps on overflow, `Panic` traps, and a `Call` is
 an external write to `dst` and to every `Root::Local` writeback root, each drawn from
 `{MIN, -1, 0, 1, 7, MAX - 1, MAX}` by forking the execution, with the argument window
 becoming uninitialized. Reading an uninitialized register marks the execution malformed and
 discards it; a 200-step budget discards a runaway execution; and at most 256 executions
-are explored per program. Every recorded pre-instruction state is checked, including the
-state before a trapping instruction: `nonnegative_at(pc, r)` implies an `Int` at least
-`0`, `upper_bound_at(pc, r) == Some(h)` implies at most `h`, `step_fits` at an
-`IncrementInt` implies the value is below `i64::MAX`, and an instruction analyzed as
-unreachable never executes.
+are explored for each assignment of the parameters. Every recorded pre-instruction state
+is checked, including the state before a trapping instruction: `nonnegative_at(pc, r)`
+implies an `Int` at least `0`, `upper_bound_at(pc, r) == Some(h)` implies at most `h`,
+`step_fits` at an `IncrementInt` implies the value is below `i64::MAX`, and an instruction
+analyzed as unreachable never executes.
 
 Programs come from a seeded splitmix64 generator, 4 to 24 instructions over 3 to 6
 registers, with loops in the exclusive-range shape and optional writes to the index or the
@@ -479,35 +528,57 @@ above and `{false, true}`. The run covers 1,024 programs across four seeds
 fact contradicted; 102,924 of 108,007 non-malformed executions completed, and the
 test requires at least half. The seed and program index are in every failure message.
 
+The oracle has three limits. It copies on `Borrow` exactly as the analysis does, so it
+cannot see a disagreement with the VM's reference; that agreement rests on the verifier's
+borrow rule. It runs programs the verifier would reject, such as a call with an empty
+argument window and a writeback, so it neither needs nor tests the verifier's rules. And its
+generator emits only the integer subset with calls, moves, takes, borrows and releases:
+place writes, `TupleWrite`, `TakePlace`, `Cleanup`, the `List`, `Tuple`, `Concat` and
+`MapLit` windows, `Closure`, `Spawn` and the take projections never occur in a generated
+program, so their kill arms rest on the hand-written per-instruction expectations of
+`kills_cover_every_written_register_of_every_instruction`. Extending the generator to those
+shapes is not small, since it needs a model of aggregates, places, closures, tasks and
+cleanup plans. It would also not be independent evidence: the model's write sets would come
+from the same reading of `vm/exec.rs` as those expectations. Independent evidence would be a
+trace of the registers the VM itself writes over the corpus, which needs instrumentation in
+`crates/wizc/src/vm/`, outside this change.
+
 ### The gate record
 
-`cargo fmt --all`, `cargo clippy --all-targets --locked -- -D warnings` with and without
-`--features stack-profile`, `cargo test --workspace --locked`, the documentation tests
-(`law`, `docs`, `links`), `cargo run -p wizc --example stack_profile --features
-stack-profile` and the site check were clean at `the lane's final commit`.
+On 2026-09-23 at `1458d1c`, before the review corrections, every command below exited 0 on
+Windows, run one at a time on one target directory:
 
-The memory gate was run as `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate -Out
-benchmarks/memory/gate-2026-09-22.json` on the clean tree at `1a5c92b`, and the runner
-refused it before any timing: `memory_bench` reported `instrumented execution changed
-benchmark output` on `alloc_churn`, sample 1. That refusal is the runner's own check that
-the uncounted native run prints what the counted run prints, and it fails on the base
-commit `61e2335` and on `e912df1` in exactly the same way, so no gate record exists for
-this change; [benchmarks/memory/RESULTS.md](../../benchmarks/memory/RESULTS.md) records
-the refused run and what was established about it. In short: `alloc_churn` prints
-`7060302700` on the VM and under counters (where tracking disables the tree arena tier)
-and `5116105088` on the arena tier; a first-parent bisection of `12e15648..e912df1` through
-each commit's own `memory_bench` names `583a4a2` (2026-09-05, "Implement declared
-guest-call budgets and native continuations") as the first bad commit; three rounds of
-depth 10 already fail, the third round contributing `3` (its root alone) instead of
-`1222826`; and with the VM's fuel quantum raised so the native chain never yields, every
-shape agrees, which places the defect in the direct call chain's yield-and-resume path.
-That path (`native/continuation.rs`, `vm/exec.rs`) is outside this change's paths and its
-defect predates it by seventeen days; the gate stays a blocked acceptance until the
-runtime-tcb lane repairs it. The seven workloads still compile natively and hold
-`require_native_hot_paths` after this change (`memory_workloads_compile_natively_with_hot_paths`).
+| Command | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | no difference |
+| `cargo clippy --all-targets --locked -- -D warnings`, and the same with `--features stack-profile` | no warning |
+| `cargo test -p wizc --lib native::` | 96 passed |
+| `cargo test -p wizc --test differential --test scalar_oracle --test vm --test in_place --test memory --test execution_contract --test call_depth_oracle --test determinism` | 176 passed, 2 ignored soaks |
+| `cargo test -p wizc --features stack-profile` | 2,526 passed, 3 ignored |
+| `cargo run -p wizc --example stack_profile --features stack-profile -- <report path>` | a report that passes the checks `scripts/stack_profile.py` applies, with `native.proof.sign` sampled beside `native.proof.scalar` |
+| `cargo test --workspace --locked` | 2,851 passed, 3 ignored |
+| `cargo test -p wizc --test law --test docs --test links` | 27 passed |
+| `node scripts/check.mjs` in `site/` | 40 tests passed; `astro check` reports no error, warning or hint |
+| `node scripts/generate_agent_reference.mjs --check` | the reference is current |
+
+The ignored tests are the two long differential soaks and the self-hosting rehearsal's
+nightly run. The `stack_profile` example writes its report to its first argument and exits
+with an error when it has none.
+
+The memory gate, `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate -Out
+benchmarks/memory/gate-2026-09-22.json`, was refused before any timing on the clean tree at
+`1a5c92b`: the runner's own check that the counted run prints what the uncounted native run
+prints failed on `alloc_churn`, and the base commit `61e2335` fails it the same way. The
+[refused-run entry in benchmarks/memory/RESULTS.md](../../benchmarks/memory/RESULTS.md#refused-run-2026-09-22-no-record)
+records the run, the bisection and what is not yet confirmed. No gate record exists for this
+change: the gate stays a blocked acceptance item until the `alloc_churn` repair on
+`lane/native-yield` lets it run. The seven workloads still compile natively and hold
+`require_native_hot_paths` after this change
+(`memory_workloads_compile_natively_with_hot_paths`).
 
 `NativeProgram::compile` over the seven memory workloads, release profile, median of five,
-before and after this change:
+measured on 2026-09-22 on the base analyses and on the first implementation, at a commit
+before `8aa8406` that was not recorded:
 
 | Workload | Before | After |
 | --- | ---: | ---: |
@@ -522,7 +593,8 @@ before and after this change:
 The machine was shared with three other build agents during both measurements, so these
 are one machine's figures, not a variance claim; the sign and guard analyses add one
 forward fixed point each per compiled body, and the backward helpers now consult the kill
-set rather than `Op::assigned_reg`.
+set rather than `Op::assigned_reg`. The block-entry representation of `f1bab77` has not
+been timed; the memory gate's release build is where to time it.
 
 ### What this does not settle
 
@@ -537,11 +609,18 @@ it on the kill set too, and `native_regions_agree_on_generated_programs` in
 `crates/wizc/tests/differential.rs` crashed the native tier on a generated program:
 `emit_tree_take_project` and `collect_tree_schemas` ask `scalar_kind_at` about the kind a
 register last carried, reading past the move or argument window that consumed it, and
-map an unproven kind to a tree-object tag, so the refusal turned a projected `Int` of
-`2147483648` into a handle that `TreeAggregate::into_value` decoded out of bounds. Those
-two consumers should take the field's kind from the schema rather than from the
-destination register's history; that is tree-tier work outside this change. A register's
-fact stays per instruction, as ADR-0107 requires; no SSA conversion was made.
+map an unproven kind to the tree-object tag `SLOT_TREE_OBJECT`, so the refusal turned a
+projected `Int` of `2147483648` into a handle that `TreeAggregate::into_value` decoded out
+of bounds. That mapping is against
+[ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md),
+under which an unproven producer stays tagged and absence of proof disables the
+optimization. The observed failure was a bounds-checked panic in Rust, but
+`tree_field_pointer`, which JIT code uses to address a tree field, computes the address
+from such a handle with no check. The repair is for the two consumers to take the field's
+kind from the schema and to refuse the tree tag without a proof. It is not part of this
+change: it is to be delivered under a runtime-tcb lane contract ([docs/lanes.md](../lanes.md))
+after the round's runtime-tcb step C3, pending the owner's decision. A register's fact stays
+per instruction, as ADR-0107 requires; no SSA conversion was made.
 
 ## Sources reviewed
 
@@ -556,5 +635,8 @@ fact stays per instruction, as ADR-0107 requires; no SSA conversion was made.
   POPL 2026.
 - [ADR-0013: Numeric Semantics](../decisions/0013-numeric-semantics.md).
 - [ADR-0107: Native Optimization Follows Pointwise Proofs and Ownership](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md).
-- [`nonnegative_at` and the other native preparation proofs](../../crates/wizc/src/native/preparation.rs).
+- [`SignFacts` and `RangeGuards`](../../crates/wizc/src/native/sign.rs), which replaced the
+  reviewed `nonnegative_at`, and [the dataflow engine and kill set](../../crates/wizc/src/native/dataflow.rs).
+- [The native preparation proofs that remain](../../crates/wizc/src/native/preparation.rs),
+  where the reviewed `nonnegative_at` lived.
 - [Native integer and power-of-two lowering](../../crates/wizc/src/native.rs).
