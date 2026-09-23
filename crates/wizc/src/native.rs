@@ -10822,4 +10822,54 @@ mod tests {
             Err("test has recursion without complete direct native lowering".to_string())
         );
     }
+    #[test]
+    #[allow(
+        clippy::print_stdout,
+        reason = "the compile timings are this test's report under --nocapture"
+    )]
+    fn memory_workloads_compile_natively_with_hot_paths() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/memory");
+        let repetitions = if cfg!(debug_assertions) { 1 } else { 5 };
+        for case in [
+            "alloc_churn",
+            "cow_unique",
+            "cow_shared",
+            "green_fanout",
+            "deep_drop",
+            "frame_reuse",
+            "list_map_churn",
+        ] {
+            let path = root.join(format!("{case}.wzi"));
+            let source = std::fs::read_to_string(&path).expect("workload source");
+            let module = crate::project::analyze_source("main", &path.to_string_lossy(), source)
+                .expect("workload analyzes");
+            let session =
+                crate::api::Session::from_modules(vec![module], 0).expect("workload session");
+            assert!(
+                session.diagnostics().expect("diagnostics").is_empty(),
+                "{case} checks"
+            );
+            let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+            let program = crate::vm::compile(&session.checked, &units).expect("workload compiles");
+            let mut samples = Vec::new();
+            let mut native = None;
+            for _ in 0..repetitions {
+                let started = std::time::Instant::now();
+                let compiled = NativeProgram::compile(&program).expect("workload lowers natively");
+                samples.push(started.elapsed());
+                native = Some(compiled);
+            }
+            samples.sort();
+            let main = session.checked.main_fn().expect("workload main");
+            let main_body = program.fn_body(main).expect("workload main body");
+            native
+                .expect("at least one compile")
+                .require_native_hot_paths(&program, main_body)
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+            println!(
+                "{case}: NativeProgram::compile median {:?} over {repetitions} runs",
+                samples[samples.len() / 2]
+            );
+        }
+    }
 }
