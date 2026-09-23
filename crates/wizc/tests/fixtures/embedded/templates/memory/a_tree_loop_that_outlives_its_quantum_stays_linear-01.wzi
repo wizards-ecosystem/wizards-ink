@@ -1,0 +1,17 @@
+struct Node {
+    next: Node?
+}
+
+fn build(count: Int) -> Node {
+    var node = Node(next: None)
+    for _ in 0..count {
+        node = Node(next: Some(node))
+    }
+    node
+}
+
+fn main() uses io {
+    let node = build(__COUNT__)
+    let deep = node.next != None
+    print("{deep}")
+}

@@ -1,0 +1,17 @@
+struct Node {
+    next: Node?
+}
+
+fn chain(count: Int) -> Int {
+    var node = Node(next: None)
+    var links = 0
+    for _ in 0..count {
+        node = Node(next: Some(node))
+        links += 1
+    }
+    links + 9223372036854775807
+}
+
+fn main() uses io {
+    print("{chain(20000)}")
+}

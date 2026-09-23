@@ -264,3 +264,161 @@ fn a_panicking_program_retires_its_survivors_through_bounded_turns() {
     assert!(result.is_err(), "the panic must escape");
     assert_teardown_was_bounded(&counters);
 }
+
+/// What one run of a program shows its host.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Debug, PartialEq)]
+struct Observed {
+    stdout: String,
+    stderr: String,
+    failure: Option<String>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn observe(
+    session: &Session,
+    program: &wizc::vm::Program,
+    native: Option<&wizc::native::NativeProgram>,
+) -> Observed {
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let main = session.checked.main_fn().expect("program main");
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let failure = {
+        let mut driver = wizc::runtime::ProductionDriver::new(
+            Vec::new(),
+            wizc::interp::eval::TEST_SEED,
+            &mut stdout,
+            &mut stderr,
+        );
+        let mut machine = match native {
+            Some(native) => {
+                wizc::vm::Vm::new_native(program, &session.checked, &mut driver, native)
+            }
+            None => wizc::vm::Vm::new(program, &session.checked, &mut driver),
+        }
+        .expect("program matches its check");
+        machine
+            .call_named_fn(main)
+            .err()
+            .map(|panic| wizc::interp::render_panic(&panic, &units))
+    };
+    Observed {
+        stdout: String::from_utf8(stdout).expect("utf-8 output"),
+        stderr: String::from_utf8(stderr).expect("utf-8 errors"),
+        failure,
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn compiled(source: &str) -> (Session, wizc::vm::Program, wizc::native::NativeProgram) {
+    let session = session(source);
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let program = wizc::vm::compile(&session.checked, &units).expect("program compiles");
+    let native = wizc::native::NativeProgram::compile(&program).expect("program lowers natively");
+    let main = session.checked.main_fn().expect("program main");
+    native
+        .require_native_hot_paths(&program, program.fn_body(main).expect("main body"))
+        .expect("the hot path is native");
+    (session, program, native)
+}
+
+/// Runs a program on the VM, natively, and natively with counters, which turn
+/// the tree arena tier off, at the scheduler's own quantum.
+#[cfg(not(target_family = "wasm"))]
+fn agreed(source: &str, label: &str) -> Observed {
+    let (session, program, native) = compiled(source);
+    let vm = observe(&session, &program, None);
+    let arena = observe(&session, &program, Some(&native));
+    wizc::memory::reset_runtime_counters();
+    let counted = observe(&session, &program, Some(&native));
+    wizc::memory::stop_runtime_counters();
+    assert_eq!(arena, vm, "{label}");
+    assert_eq!(counted, vm, "{label}");
+    vm
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn every_memory_workload_agrees_natively_and_on_the_vm() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/memory");
+    let mut workloads: Vec<_> = std::fs::read_dir(&root)
+        .expect("memory workloads")
+        .map(|entry| entry.expect("workload entry").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "wzi"))
+        .collect();
+    workloads.sort();
+    assert_eq!(workloads.len(), 7, "{workloads:?}");
+    for path in workloads {
+        let label = path.display().to_string();
+        let observed = agreed(
+            &std::fs::read_to_string(&path).expect("workload source"),
+            &label,
+        );
+        assert_eq!(observed.failure, None, "{label}");
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_trap_after_a_suspended_tree_loop_matches_the_vm() {
+    let observed = agreed(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_trap_after_a_suspended_tree_loop_matches_the_vm-01.wzi"
+        ),
+        "trap",
+    );
+    assert_eq!(observed.stdout, "");
+    let failure = observed.failure.expect("the chain traps");
+    assert!(
+        failure.starts_with("panic: Int overflow in `+`\n"),
+        "{failure}"
+    );
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_cancelled_task_with_a_suspended_tree_loop_matches_the_vm() {
+    let observed = agreed(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_cancelled_task_with_a_suspended_tree_loop_matches_the_vm-01.wzi"
+        ),
+        "cancellation",
+    );
+    assert_eq!(observed.stdout, "");
+    let failure = observed.failure.expect("the failing child re-raises");
+    assert!(
+        failure.starts_with("panic: child failed after 199990000\n"),
+        "{failure}"
+    );
+}
+
+/// A native tree loop that yields keeps its arena, so each quantum costs the
+/// same whatever the chain has grown to.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_tree_loop_that_outlives_its_quantum_stays_linear() {
+    fn native_run(count: usize) -> std::time::Duration {
+        let (session, program, native) = compiled(
+            &include_str!(
+                "fixtures/embedded/templates/memory/a_tree_loop_that_outlives_its_quantum_stays_linear-01.wzi"
+            )
+            .replace("__COUNT__", &count.to_string()),
+        );
+        let started = std::time::Instant::now();
+        let observed = observe(&session, &program, Some(&native));
+        let elapsed = started.elapsed();
+        assert_eq!(observed.stdout, "true\n");
+        assert_eq!(observed.failure, None);
+        elapsed
+    }
+    native_run(8_000);
+    let short = native_run(8_000);
+    let long = native_run(16_000);
+    // Both chains cross several quanta. Doubling the length doubles linear work and
+    // quadruples quadratic work; the bound sits between them.
+    assert!(
+        long < short * 3 + std::time::Duration::from_millis(250),
+        "8,000 links took {short:?}, 16,000 links took {long:?}"
+    );
+}
