@@ -2,16 +2,19 @@
 
 Lifecycle: implementation record.
 
-This record retains the evidence that ADR-0145 migration step 1, as amended by
-[ADR-0147](../decisions/0147-an-abnormal-exit-plan-follows-the-frame.md), landed as a
-behavior-preserving representation change on base `61e2335`: every VM instruction names its
-abnormal-exit plan in program data, every `inout` writeback names its return plan, the
-runtime's span-keyed lookup into the checker's `unwind_drops` and `Body.pending_call_drops`
-are gone, and the `unwinding` argument of the validator and the ownership pass is removed.
-An abnormal-exit plan is the ordered list of owners a frame closes when it leaves an
-instruction by a trap, a panic, a resource limit or a cancellation; the change moves where
-the runtime finds that list, not what the list says. The ADRs remain law; this page is
-evidence and its dated caveats.
+This record retains the evidence for ADR-0145 migration step 1, as amended by
+[ADR-0147](../decisions/0147-an-abnormal-exit-plan-follows-the-frame.md), implemented on base
+`61e2335`: every VM instruction names its abnormal-exit plan in program data, every `inout`
+writeback names its return plan, the runtime's span-keyed lookup into the checker's
+`unwind_drops` and `Body.pending_call_drops` are gone, and the `unwinding` argument of the
+validator and the ownership pass is removed. An abnormal-exit plan is the ordered list of
+owners a frame closes when it leaves an instruction by a trap, a panic, a resource limit or a
+cancellation; the change moves where the runtime finds that list, not what the list says.
+That the change preserves behavior is `tested` over the complete test suite, not proved: two
+isolated probes found the plan chosen at every abnormal exit the suite reaches equal to the
+base commit's choice, and every program both commits compile in the suite lowered to
+identical bytecode and plans, but exits and programs the suite does not reach are not
+covered. The ADRs remain law; this page is evidence and its dated caveats.
 
 ## What the program states now
 
@@ -27,12 +30,14 @@ Lowering gives every instruction the checker's unwind plan at its span, or entry
 the checker names none; an argument seat, `CallDefault` or `Call` gets a pending-call plan
 whose resume plan is that scope plan; a writeback's return plan is the scope plan at its
 place span, byte for byte the plan the base looked up by that span. The compiler interns
-plans through a hash map and memoizes each body's scope plan by span, so an emit costs one
-lookup where the base's `intern_cleanup` scanned the plan table. The one `Call` the base
-emitted without a pending plan, the `Range` constructor in
-[`vm/compile/expr.rs`](../../crates/wizc/src/vm/compile/expr.rs), now names the scope plan
-of its span; a scope plan is its own resume plan, so that instruction runs the same plan
-before and after dispatch, which is what the base's span lookup ran.
+plans through a hash map and memoizes each body's scope plan by span. The base's plain
+`emit` resolved no plan; only its pending emits (seats, `CallDefault` and `Call`) called
+`intern_cleanup`, which scanned the plan table. Now every emit resolves a plan, a memo
+lookup when its span was seen before; the [lowering-time section](#lowering-time-on-the-corpus)
+measures the cost. The one `Call` the base emitted without a pending plan, the `Range`
+constructor in [`vm/compile/expr.rs`](../../crates/wizc/src/vm/compile/expr.rs), now names
+the scope plan of its span; a scope plan is its own resume plan, so that instruction runs
+the same plan before and after dispatch, which is what the base's span lookup ran.
 
 The runtime keeps one plan and one list of taken argument owners per frame
 ([`vm/exec.rs`](../../crates/wizc/src/vm/exec.rs)). The plan is set to `Body.unwind` at the
@@ -42,10 +47,23 @@ checkpoint, so a cancellation there sees the instruction's plan; to the resume p
 writing a parameter back fails; when native code hands frames back, to `Body.unwind` at the
 active frame's instruction and to the resume plan of each retained caller's `Call`; a native
 child root entered past its first instruction takes the resume plan of the instruction it
-resumes at. `CallDefault` keeps its pending-call plan while the default body runs. An
-abnormal exit runs the taken owners newest first, then the current plan's entries; a frame
-whose first instruction has not started runs its parameters, as before. The panic keeps its
-site for diagnostics and for the close calls cleanup makes.
+resumes at. `CallDefault` keeps its pending-call plan while the default body runs. A `Call`
+records the owners it takes from its `inout` places only while its plan is a pending-call
+plan, and an abnormal exit runs those taken owners newest first, then the current plan's
+entries. Under a scope plan the call records none and the plan runs as listed, which is how
+ADR-0147 defines a scope plan; lowering gives no `Call` with writebacks a scope plan, but the
+validator admits one, and a test below runs it. A frame whose first instruction has not
+started runs its parameters, as before. The panic keeps its site for diagnostics and for the
+close calls cleanup makes.
+
+One exit keeps the base's plan against the letter of ADR-0147. When a builtin's `inout`
+result cannot be written back (`finish_builtin` in `vm/exec.rs`), the caller keeps the
+resume plan it took at dispatch and never reads the writeback's return plan. That is the
+plan the base ran there, where it keyed the exit by the call site, so step 1 preserves it;
+ADR-0147 sets the plan to the return plan whenever writing a parameter back fails, and the
+conflict is left for the owner. No test reaches this exit, and the review that found it
+argues it is unreachable: the `Op::Call` arm takes the place before the builtin runs, and a
+Rust builtin cannot shorten the container it was handed.
 
 The ownership pass ([`vm/memory.rs`](../../crates/wizc/src/vm/memory.rs)) computes the
 registers a body's plans own from the program: the entries of every instruction's plan, of
@@ -53,8 +71,9 @@ each pending-call plan's resume plan, and of each writeback's return plan. A `Re
 inserted after an instruction takes the next instruction's plan when that is a pending-call
 plan, otherwise the resume plan of the instruction it follows; a `Release` or `Jump` on a
 split branch edge takes the target's plan when pending, otherwise the resume plan of the
-branch. The validator's seven new refusals are listed in the
-[oracle record](semantic-oracles-2026-09-05.md#program-owned-abnormal-exit-plans-2026-09-22).
+branch. The validator's plan checks, nine invariant strings, are listed in the
+[oracle record](semantic-oracles-2026-09-05.md#program-owned-abnormal-exit-plans-2026-09-22);
+they check the table's shape, not which owners a plan names.
 
 ## Plan identity at every abnormal exit
 
@@ -94,7 +113,11 @@ still holds its pending-call plan, as ADR-0147 says it must. The totals are not 
 baseline's totals because the suite is not the baseline's suite: tests landed between
 `2d9efaf` and `61e2335`, and this change adds the transition tests below, each of which
 reaches abnormal exits. Zero differences is the result the acceptance asks for; the totals
-are recorded so the next probe can be read against this one.
+are recorded so the next probe can be read against this one. The probe ran before the
+review fixes of 2026-09-23, so the tests added then, and the rule that a `Call` records
+taken owners only under a pending-call plan, are not in these totals. That rule changes no
+lowered program: the only `Call` lowering gives a scope plan, the `Range` constructor, has
+no writebacks.
 
 ## Bytecode and realignment identity
 
@@ -108,29 +131,35 @@ the call span at the base, the resume plan at the change), every writeback's ret
 (the checker plan at its span at the base), the body's plan-owned register set, and the
 ownership pass's realignment counters. Inserted `Release` and `Jump` instructions are
 dumped like any other, so their effective plans are compared too. A dump file is named by
-a hash of the program's sources and a hash of its content, so two sides agree exactly when
-they produce the same file names. The base ran from a clean extraction of `61e2335` with
-only the hook applied (2,812 passed, 0 failed, 3 ignored). The change ran twice: on the
-probe branch, and again with the hook applied uncommitted on the final code of
-`lane/wirm-plans` after the span memo landed, with the same result.
+a hash of the program's sources (its source key) and a hash of its content. The base ran
+from a clean extraction of `61e2335` with only the hook applied (2,812 passed, 0 failed, 3
+ignored). The change ran twice: on the probe branch, and again with the hook applied
+uncommitted on the final lowering code of `lane/wirm-plans` after the span memo landed
+(`5c719df`), with the same result; that run passed 2,819 tests and failed one,
+`every_indexed_research_report_exists`, because the index row had been written before this
+record. No lowering, ownership-pass or validator source changed after `5c719df`.
 
 | Measure | Base | Change |
 | --- | ---: | ---: |
 | distinct source keys compiled by the suite | 2,536 | 2,546 |
-| distinct dump contents | 2,499 | 2,509 |
-| source keys with identical dumps on both sides | 2,498 | 2,498 |
-| source keys whose dumps differ | 0 | 0 |
-| source keys seen on one side only, whose content the other side also compiled | 38 | 38 |
-| dump contents with no counterpart on the other side | 0 | 10 |
+| distinct dump contents (distinct programs) | 2,499 | 2,509 |
+| source keys on both sides, dumps byte-identical | 2,498 | 2,498 |
+| source keys on both sides, dumps differing | 0 | 0 |
+| source keys on one side only, whose dump the other side produced under another key | 38 | 38 |
+| source keys on one side only, whose dump the other side never produced | 0 | 10 |
 
-The ten contents with no base counterpart are the ten fixture programs this change adds
-under `guest_depth_vm/`, which did not exist at the base. Every program the base compiles
-is compiled identically at the change: same code, same spans, same plan at every
-instruction including every inserted `Release` and edge `Jump`, same post-dispatch plan at
-every `Call`, same return plan at every writeback, and the same plan-owned register set.
-Of the 16,476 writebacks in the 2,509 distinct change programs, 2,517 have a return plan
-that differs from the call's resume plan (ADR-0147 counted 18,747 and 2,886 on its own
-suite); each is the base's writeback-place plan, retained as ADR-0147 requires.
+The ten change-only programs are the ten fixture programs this change adds under
+`guest_depth_vm/`, which did not exist at the base; two of them gained a function after the
+probe (see the abnormal-exit tests) and have no base counterpart either way. A source key
+depends on the paths the test harness gives a program, so the 38 one-sided keys on each
+side are renamed keys: each of their dumps is byte-identical to one the other side produced.
+Every program the base compiles is therefore compiled identically at the change: same code,
+same spans, same plan at every instruction including every inserted `Release` and edge
+`Jump`, same post-dispatch plan at every `Call`, same return plan at every writeback, and
+the same plan-owned register set. Of the 16,476 writebacks in the 2,509 distinct change
+programs, 2,517 have a return plan that differs from the call's resume plan, each by
+exactly one added slot (ADR-0147 counted 18,747 and 2,886 on its own suite); each is the
+base's writeback-place plan, retained as ADR-0147 requires.
 
 Realignment counters were recorded by both sides with one definition each, summed over
 every compilation the suite performed and over the distinct programs it compiled:
@@ -151,75 +180,134 @@ every compilation the suite performed and over the distinct programs it compiled
 The per-program columns differ only by the ten new fixtures; for every program both sides
 compile, the counters are embedded in the identical dumps and therefore equal. Every
 `Release` inserted after a pending instruction follows a `Call`, as ADR-0147 states: on both
-sides the count after a pending instruction equals the sum of the two after-`Call` rows. The
-ADR-0147 baseline named 25,944 releases after a `Call` whose next instruction is not
-pending, 18,643 releases before a pending instruction and 21 pending edge targets. That
-probe's counting rule is not retained, so the first two are compared by magnitude only; the
-21 pending edge targets are reproduced exactly.
+sides the count after a pending instruction equals the sum of the two after-`Call` rows.
+
+ADR-0147's baseline at `2d9efaf` gave 25,944 releases after a `Call` whose next instruction
+is not pending, 18,643 releases before a pending instruction and 21 pending edge targets.
+Only the 21 is reproduced. The first number is near this probe's 26,549 per compilation (2
+percent more) and 23,114 per program (11 percent fewer). The second is reproduced by no
+counter this probe recorded: 31,126 per compilation and 28,731 per program are 67 and 54
+percent more than 18,643, and the count over distinct source keys in the probe report,
+29,055 at the base, does not match it either. The baseline probe's counting rule and suite
+were not retained, so the difference cannot be traced, and the realignment claim here rests
+on the exact identity between base and change, not on agreement with the baseline.
 
 ## Abnormal-exit tests
 
 [`vm/exec/depth_tests/plans.rs`](../../crates/wizc/src/vm/exec/depth_tests/plans.rs) stages
 each transition on real bytecode, asserts the frame's plan at the exit, runs the unwind, and
-runs the same program to a normal exit, on both backends where the program is eligible:
+runs the same program to a normal exit, on both backends where the program is eligible.
+What each test observes:
 
-- a trap at a pending `Call` before dispatch with a taken owner, invalidating the second
+- A trap at a pending `Call` before dispatch with a taken owner, invalidating the second
   `inout` place after the first was taken (`taken-owner-trap-01`, and `-02` with a seated
-  value argument between the taken owner and the scope owners);
-- a callee failure after dispatch, by value and through an `inout` place
-  (`callee-failure-after-dispatch-01`, `-02`);
-- a `CallDefault` body failure and a `CallDefault` body that succeeds, on the two default
+  value argument between the taken owner and the scope owners). The frame holds the call's
+  pending-call plan and the first place's window register as its taken owner, and the unwind
+  closes that owner before the plan. The same test asserts that each writeback's return plan
+  equals the checker's plan at its place span, byte for byte; in `-02` that plan is
+  `[8, 2, 1, 0]`, which names the seated `value` temporary, against the call's resume plan
+  `[2, 1, 0]`.
+- A trap at a `Call` whose plan is a scope plan: `taken-owner-trap-01` with the call's plan
+  replaced by its resume plan, which the validator admits. The frame records no taken owner
+  and the unwind closes only the plan's entries; the owner already taken is dropped without
+  its close call, which is what a plan that omits a live owner does, and ADR-0145 section 8
+  is to refuse such a plan at step 5. The same program exits normally.
+- A callee failure after dispatch, by value and through an `inout` place
+  (`callee-failure-after-dispatch-01`, `-02`). The caller holds the resume plan, a scope
+  plan distinct from its pending-call plan, with no taken owners.
+- A `CallDefault` body failure and a `CallDefault` body that succeeds, on the two default
   fixtures [`tests/call_depth_defaults.rs`](../../crates/wizc/tests/call_depth_defaults.rs)
-  already runs end to end, with the caller's pending-call plan asserted while the default
-  runs;
-- a writeback that fails after return, with the caller's plan asserted equal to the
-  writeback's return plan at the delivery, beside the retained
-  `a_failed_writeback_retains_callee_depth_through_owned_return_cleanup`;
-- cancellation at an inserted `Release` after a `Call` and at one before a pending seat
-  (`release-cancellation-01`, `-02`);
-- a native trap and a native resource limit handed back to the VM, with the retained
-  callers' plans asserted equal to the resume plans of their calls
-  (`native-trap-handback-01`, `-02`, `native-limit-handback-01`, `-02`).
+  already runs end to end. The caller keeps its pending-call plan while each default runs.
+- A writeback that fails after return (`return-delivery-01`, invalidated by the host while
+  the callee runs). At the delivery the caller's plan is the writeback's return plan. That
+  fixture's return plan equals the call's resume plan, so the switch cannot show there; a
+  second run replaces the return plan with entry zero, which the validator admits, and
+  observes the caller's plan change from the resume plan to entry zero. The retained
+  `a_failed_writeback_retains_callee_depth_through_owned_return_cleanup` covers the same
+  exit's call-depth accounting.
+- Cancellation at an inserted `Release` after a `Call` and at one before a pending seat
+  (`release-cancellation-01`, `-02`). The frame holds the realigned plan.
+- A native trap and a native resource limit handed back to the VM
+  (`native-trap-handback-01`, `-02`, `native-limit-handback-01`, `-02`). Each retained
+  caller's plan equals the resume plan of its call. Two cases make the handback's own
+  assignments observable, because the root enters native code on a plan other than the one
+  the handback gives it: the VM runs a first call, and the root re-enters native code at the
+  `let` store after it, whose span has no checker plan, so its plan there is entry zero. In
+  `native-trap-handback-01` the root then divides by zero in its own native region, and the
+  handback gives it the plan of the division; in `native-limit-handback-01` the root calls
+  `countdown` natively until the fourth entry is refused, and the handback gives the root, as
+  the retained caller, the resume plan of that call. Both plans name `held`, and each case has
+  an argument that exits normally.
 
-The fixtures live under
+The handback's assignments to nested native frames stay unobservable. A native call target
+must be a direct body, which has no register that may hold a resource, so every plan in
+those frames has no entries and resumes to entry zero, which a pushed frame already holds
+(`argued` from the native tier's eligibility rule). They are kept because ADR-0147
+specifies them. In `native-trap-handback-02` the root's region ends at the `relay` call,
+which is not a native call target, so the root's plan there comes from the VM's own `Call`
+arm. The fixtures live under
 [`guest_depth_vm/`](../../crates/wizc/tests/fixtures/embedded/programs/guest_depth_vm/).
 
 ## Negative controls
 
-Each control was applied alone and uncommitted on the probe branch; the VM library tests
-and the `vm`, `resources`, `differential`, `concurrency`, `termination` and four
-`call_depth` integration suites were then run unchanged.
+Each control changes one production line and is caught, or not, by tests that were not
+changed for it. Controls (a) and (c), and the first run of (b), were applied alone and
+uncommitted on the probe branch; the VM library tests and the `vm`, `resources`,
+`differential`, `concurrency`, `termination` and four `call_depth` integration suites were
+then run unchanged. The second run of (b), after the review, used an extraction of
+`81217f7` (`git archive`) under the worktree's build directory, outside any branch, with the
+VM library tests; the same extraction without the change passes all 132 of them.
 
 - **A `Call`'s resume plan pointed at its pending-call plan.** Applied literally (the
   pending-call plan resumes with itself), the validator refuses every program with a call
   before it runs: `a resume plan is a scope plan`, reported at the first pending
   instruction of the first fixture (body 1, instruction 4). Applied as the nearest
   admissible variant (a scope plan with the pending-call entries, so the caller closes its
-  argument window after dispatch), ten unchanged tests fail: the runtime's `an initialized
-  slot is materialized` assertion in
-  `refused_transferred_arguments_close_without_copyout_or_body_effects`,
+  argument window after dispatch), ten unchanged tests fail. Eight stop at the runtime's
+  `an initialized slot is materialized` assertion (`vm/exec.rs` line 1139 on the probe
+  branch): `refused_transferred_arguments_close_without_copyout_or_body_effects`,
   `cleanup_is_exempt_while_explicit_close_and_helpers_count`,
   `resource_ownership_crosses_the_call_boundary_before_admission_and_entry_fuel`,
   `cancellation_distinguishes_context_order_from_transferred_parameter_order`,
-  `a_call_depth_panic_closes_transferred_arguments`,
+  `a_callee_failure_after_dispatch_runs_the_callers_resume_plan`, and, in the `resources`
+  suite, `a_call_depth_panic_closes_transferred_arguments`,
   `a_trapping_value_builtin_closes_linear_arguments` and
-  `value_builtin_cleanup_preserves_primary_and_pending_result`, and the plan assertions in
-  `defaults_and_named_arguments_keep_source_acquisition_order`,
-  `a_callee_failure_after_dispatch_runs_the_callers_resume_plan` and
+  `value_builtin_cleanup_preserves_primary_and_pending_result`. Two fail a plan assertion:
+  `defaults_and_named_arguments_keep_source_acquisition_order` and
   `cancellation_at_an_inserted_release_runs_the_realigned_plan`.
-- **A writeback's return plan pointed at the call's resume plan.** No unchanged test fails.
+- **A writeback's return plan pointed at the call's resume plan.** On the probe branch no
+  unchanged test failed: the 131 VM library tests and the nine integration suites passed.
   The return plan is consulted only when a writeback fails after its callee returned, and
-  the one test that reaches that exit, `return-delivery-01`, has a place plan equal to the
-  call's resume plan. The bytecode probe catches the control: 2,517 writeback return plans
-  differ from the base. The experiment below records what the retained place plan does
-  where it differs.
+  the one fixture a code search finds driven to that exit, `return-delivery-01` (used by two
+  tests, both through host invalidation), has a place plan equal to the call's resume plan.
+  The review added the lowering assertion described above for that reason. At `81217f7` the
+  control fails one unchanged test,
+  `a_trap_at_a_pending_call_closes_its_taken_owners_before_its_plan`: the first `triple`
+  writeback's return plan is `[2, 1, 0]`, the call's resume plan, where the checker's plan
+  at the place span is `[8, 2, 1, 0]`. The other 131 VM library tests pass.
 - **An inserted `Release` given the plan of the instruction before it.** The validator
   refuses every program in which a `Release` follows a `Call`: the release then names the
   pending-call plan whose window registers the call consumed, and the initialization
   analysis reports `a register read is definitely initialized` (body 4, instruction 15 of
-  the first fixture). Forty-one unchanged tests fail, among them `value_semantics_agree`,
-  `existing_checked_programs_preserve_structural_contracts`, every depth test and the
-  compile tests.
+  the first fixture). 234 unchanged tests fail: 38 VM library tests (all ten top-level
+  call-depth tests, the three cancellation tests, the seven plan tests of that commit, eight
+  lowering tests, six machine tests and four validator tests, among them
+  `existing_checked_programs_preserve_structural_contracts`); every test of the `vm` suite
+  (102, among them `value_semantics_agree`), of `termination` (9) and of
+  `call_depth_defaults` (3), and the one test of each of `call_depth_artifact`,
+  `call_depth_children` and `call_depth_portable`; 51 of 76 in `resources`; 25 of 31 in
+  `concurrency`; and 3 of the 7 `differential` tests that run.
+
+In the `81217f7` extraction, each of four further deletions, applied alone, fails exactly
+one unchanged test, which shows the review's new assertions observe the lines they target.
+Removing the switch to the return plan on a failed writeback fails
+`a_failed_writeback_switches_the_caller_to_its_return_plan` (the caller's plan at the
+delivery stays `7`, the resume plan, where the replaced return plan is `0`). Removing the
+handback's assignment to a retained caller fails
+`a_native_resource_limit_hands_the_frames_back_with_their_resume_plans`. Removing its
+assignment to the active frame fails
+`a_native_trap_hands_the_frames_back_with_their_resume_plans`. Recording taken owners under
+every plan kind fails `a_trap_at_a_scope_plan_call_runs_its_entries_as_listed`.
 
 ## A retained place plan that names a consumed temporary
 
@@ -229,8 +317,8 @@ whose place plan differs from the call's resume plan all have the same shape in 
 the place plan names one extra register, the temporary of a by-value argument evaluated
 before the `inout` place. That temporary is moved into the argument window before the
 call dispatches and consumed by the callee, so at the time the return plan runs it is
-uninitialized. A temporary experiment, identical on the scratch copy of the base and on
-the change, wrote
+uninitialized. A temporary experiment, run on the scratch copy of the base and on the
+change, wrote
 
 ```wzi
 fn take(supplied: Marker, borrowed: inout Marker) uses io {
@@ -248,13 +336,17 @@ staged the call, emptied `values` while `take` ran so the writeback fails, and r
 delivery. On both trees the place plan is `[3, 0]` against a call plan of `[0]`, register 3
 is uninitialized when the writeback fails, and the machine stops at
 `internal error: entered unreachable code: an initialized slot is materialized`
-(`vm/exec.rs`, `materialize`). No test in the suite reaches this exit; the plan-identity
-probe confirms the change runs the same plan the base runs. This is the case ADR-0147's
-revisit clause names, "a writeback return plan disagrees with the post-call state", now
-with a reproduction: it belongs to the step-5 decision on return plans, and a superseding
-record decides whether return plans become the call's resume plans. The experiment source
-is retained beside the probe outputs; it is not a committed test, because a test that
-asserts an internal assertion is not a test of a decided behavior.
+(`vm/exec.rs`, `materialize`). That the two trees run the same plan there rests on the
+experiment itself and on the bytecode probe, which found every writeback's return plan
+equal to the base's place plan in every program both sides compile; the plan-identity probe
+never reached this exit. A code search finds one fixture driven to a failed writeback after
+return, `return-delivery-01`, used by two tests, and its place plan equals the call's resume
+plan, so no test runs a lowered return plan that differs from the resume plan. This is the
+case ADR-0147's revisit clause names, "a writeback return plan disagrees with the post-call
+state", now with a reproduction: it belongs to the step-5 decision on return plans, and a
+superseding record decides whether return plans become the call's resume plans. The
+experiment source is retained with the evidence; it is not a committed test, because a test
+that asserts an internal assertion is not a test of a decided behavior.
 
 ## Lowering time on the corpus
 
@@ -273,21 +365,29 @@ Without the memo, `emit` rebuilt and hashed the span's plan for every instructio
 the base did only at seats and calls; the memo restores the base's cost within the noise of
 this measurement. These are single-machine, shared-load numbers and not a general claim.
 
-## Retained outputs
+## Retained evidence
 
 The probe branch `probe/wirm-plans` holds the probe code (`f0c568a`, `4cab460`) and is not
-merged. The probe outputs, the base-side hook as a patch against the clean extraction, the
-control logs, the experiment sources and the timing logs were retained under the
-worktree's `target/probe/` at the time of writing; that directory is build output and not
-part of the repository, so this record carries the counts.
+merged. The durable evidence is retained with the round's task records in the private
+records mirror, in `2026-09-22-round-2/evidence-wirm-plans/`, with a `MANIFEST.sha256` of
+every file: the plan-identity tables, the probe report, the per-compilation counter logs,
+the suite and gate logs, the control logs of both runs, the base-side hook as a patch
+against the clean extraction, the experiment and timing sources and logs, the scripts that
+recomputed this record's numbers, and the two probe commits as `git format-patch` output.
+The dumps themselves, about 70 MB for each of five runs, were not copied.
 
 ## Limits
 
 - The probes establish identity with the base for the abnormal exits and the programs the
   suite reaches; they are not a proof over all programs.
-- The realignment counters are compared with the ADR-0147 baseline by magnitude, because
-  that probe's counting rule is not retained; the identity between base and change is exact.
+- ADR-0147's realignment baseline is reproduced only in its 21 pending edge targets; the
+  identity between base and change is exact.
+- The validator checks the plan table's shape. A plan that names a register uninitialized at
+  its exit is admitted and stops the VM at the `materialize` assertion, and a plan that
+  omits a live owner is admitted and drops that owner without its close call; both belong
+  to ADR-0145 section 8.
+- A failed builtin writeback keeps the resume plan where ADR-0147's text names the return
+  plan, as recorded above.
+- The handback's assignments to nested native frames are not observable with today's native
+  tier.
 - The tree walker keeps its span-keyed lookup, per ADR-0147.
-- Control (b) is unobserved by the unchanged suite. That is a coverage fact about failed
-  writebacks after return, recorded above with its cause, not evidence that either plan is
-  right.

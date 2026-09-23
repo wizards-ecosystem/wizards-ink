@@ -461,7 +461,9 @@ consuming iteration, and capture-window containment, in ordinary WIR-M frames. S
 properties need explicit moves in the bytecode and remain outside:
 
 - Owner disposition. It needs exact owner facts at every instruction and the trap-site
-  cleanup plans inside `Program`.
+  cleanup plans inside `Program`. **Note, 2026-09-22:** the trap-site plans are now inside
+  `Program` ([below](#program-owned-abnormal-exit-plans-2026-09-22)); the exact owner
+  facts are still missing, and ADR-0145's later migration steps deliver them.
 - Partial moves out of locals. They lower as a copying `Load` followed by a projection, and
   only a cleanup plan's moved paths record them.
 - Declared capture arity.
@@ -478,8 +480,12 @@ allocation and convergence cost has not been measured.
 The validator now checks the plan table that [ADR-0147](../decisions/0147-an-abnormal-exit-plan-follows-the-frame.md)
 puts in the program, in place of the separate unwind metadata the base passed beside it.
 `Program.cleanups` holds every plan, each a list of entries and a kind, and `Body.unwind`
-names one plan per instruction. Seven new refusals use the existing internal
-bytecode-invariant error with body and instruction position:
+names one plan per instruction. Nine new invariant strings use the existing internal
+bytecode-invariant error. Each reports the body and the instruction whose plan, resume plan,
+return plan or cleanup it concerns, except two: `plan entry zero is the empty scope plan` is
+a fact of the program's plan table and reports neither, like the existing
+`writeback entry zero is empty`, and `instruction plans align with code` reports the body
+alone, like the existing `instruction metadata aligns with code`.
 
 - `instruction plans align with code`: `Body.unwind` has one entry per instruction.
 - `an instruction names an existing plan`: every entry indexes the plan table.
@@ -494,8 +500,19 @@ bytecode-invariant error with body and instruction position:
 - `a plan slot lies within its frame`: every entry of an instruction plan, a resume plan, a
   return plan or a structural cleanup names a register of the body.
 
+These checks cover the table's shape: that each plan exists, has the right kind and names
+registers of its frame. They do not decide which owners a plan names. A scope, resume or
+return plan that names a register uninitialized at its exit is admitted, and if that exit
+runs, the VM stops at its internal assertion `an initialized slot is materialized`; the
+[implementation record](wirm-plans-2026-09-22.md#a-retained-place-plan-that-names-a-consumed-temporary)
+reproduces this for the compiled return plans that name a consumed temporary. A plan that
+omits a live owner is admitted too, and drops that owner without its close call. Both
+belong to the move-path dataflow of ADR-0145 section 8.
+
 The [fixtures](../../crates/wizc/src/vm/verify/tests.rs) pair each refusal with valid
-bytecode that differs in one plan-table field, and the earlier initialization, borrow and
+bytecode that differs in one plan-table field. That includes an out-of-frame slot in a
+structural `Cleanup` plan, which the base reported as `a register lies within its frame`
+and which is now `a plan slot lies within its frame`. The earlier initialization, borrow and
 place fixtures keep their assertions and refusal positions with their plan indices shifted
 by one where a plan was pushed at the reserved entry zero. The `unwinding` argument of the
 validator and of the ownership pass is gone: both read the plans from the program. The
