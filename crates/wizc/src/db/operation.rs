@@ -1203,23 +1203,56 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Copy, Debug)]
+    enum Exit {
+        Success,
+        Error,
+        Cancellation,
+        Panic,
+    }
+
     #[test]
-    fn an_operation_forgets_the_inputs_it_was_seeded_with_when_it_ends() {
-        let db = SalsaDatabase::default();
-        let setup = Request::new(CompilerProfile::default());
-        let file =
-            crate::db::SourceFile::new(&setup, &db, "main.wzi".into(), String::new()).unwrap();
-        let request = Request::new(CompilerProfile::default());
-        let (_, source) = request.admit_source_input(&db, file).unwrap();
-        let seeded = run(&db, &request, &role(), || {
-            outcome(&db, seed_source(&db, file, source));
-            outcome(&db, seeded_source(&db, file))
-        });
-        assert_eq!(seeded, Ok(source));
-        let next = run(&db, &request, &role(), || {
-            db.operation_context().inputs.borrow().sources.len()
-        });
-        assert_eq!(next, Ok(0));
+    fn an_operation_forgets_the_inputs_it_was_seeded_with_however_it_ends() {
+        for exit in [Exit::Success, Exit::Error, Exit::Cancellation, Exit::Panic] {
+            let db = SalsaDatabase::default();
+            let setup = Request::new(CompilerProfile::default());
+            let file =
+                crate::db::SourceFile::new(&setup, &db, "main.wzi".into(), String::new()).unwrap();
+            let first = Request::new(CompilerProfile::default());
+            let (_, source) = first.admit_source_input(&db, file).unwrap();
+            let ended = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                run(&db, &first, &role(), || {
+                    outcome(&db, seed_source(&db, file, source));
+                    assert_eq!(outcome(&db, seeded_source(&db, file)), source);
+                    match exit {
+                        Exit::Success => {}
+                        Exit::Error => outcome(&db, Err::<(), _>(CompilerError::Invalidated)),
+                        Exit::Cancellation => {
+                            assert!(first.cancel_handle().cancel());
+                            outcome(&db, first.poll());
+                        }
+                        Exit::Panic => panic!("the operation panics"),
+                    }
+                })
+            }));
+            match exit {
+                Exit::Success => assert_eq!(ended.unwrap(), Ok(())),
+                Exit::Error => assert_eq!(ended.unwrap(), Err(CompilerError::Invalidated)),
+                Exit::Cancellation => assert_eq!(ended.unwrap(), Err(CompilerError::Cancelled)),
+                Exit::Panic => assert!(ended.is_err()),
+            }
+            let next = Request::new(CompilerProfile::default());
+            let inputs = run(&db, &next, &role(), || {
+                let inputs = db.operation_context().inputs.borrow();
+                (
+                    inputs.sources.len(),
+                    inputs.sources_capacity,
+                    inputs.modules.len(),
+                    inputs.modules_capacity,
+                )
+            });
+            assert_eq!(inputs, Ok((0, 0, 0, 0)), "{exit:?}");
+        }
     }
 
     #[salsa::input]
