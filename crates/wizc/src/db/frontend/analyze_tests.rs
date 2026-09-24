@@ -1,3 +1,4 @@
+use super::tests::{KNOWN_PHASE_WORK, warm_role_work};
 use super::*;
 use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerRequest, CompilerUsage};
 use crate::db::SalsaDatabase;
@@ -425,11 +426,35 @@ fn a_known_module_is_validated_in_constant_work_for_any_source_length() {
             request.control().usage().checked_sub(before).unwrap()
         })
         .unwrap();
-        // The module cache lookup, then the ledger's role and phase lookups,
-        // its entry visit and the retained result.
+        assert_eq!(known, usage(KNOWN_PHASE_WORK, 0), "{} bytes", text.len());
+    }
+}
+
+#[test]
+fn a_warm_module_analysis_costs_the_same_beyond_admission_for_any_source_length() {
+    let long = "w".repeat(4_096);
+    for text in ["", long.as_str()] {
+        let db = SalsaDatabase::default();
+        let input = module(&db, "empty.wzi", "empty", text);
+        let warm = generous_request();
+        let role = role(AnalysisPurpose::Check);
+        warm.analyze_in(&db, input, &role).unwrap();
+        let before = warm.control().usage();
+        warm.analyze_in(&db, input, &role).unwrap();
+        let called = warm.control().usage().checked_sub(before).unwrap();
+        let before = warm.control().usage();
+        warm.admit_module_input(&db, input).unwrap();
+        let admission = warm.control().usage().checked_sub(before).unwrap();
+        // Beyond admission: the result handle's slot and retirement, the
+        // binding visit, the role over "p\0empty.wzi", the module's and its
+        // source's seeds (a lookup each and each map's first four slots), and
+        // the known phase.
         assert_eq!(
-            known,
-            usage((8 + 1) + (8 + 1) + (8 + 1) + 1 + 1, 0),
+            called.checked_sub(admission).unwrap(),
+            usage(
+                1 + 1 + warm_role_work("p\0empty.wzi".len() as u64) + 2 * 9 + KNOWN_PHASE_WORK,
+                8 + 2 * 4 * 8
+            ),
             "{} bytes",
             text.len()
         );

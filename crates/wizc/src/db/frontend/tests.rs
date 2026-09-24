@@ -205,41 +205,60 @@ fn actual_empty_lowering_replays_its_exclusive_and_shared_dependency_bills() {
     }
 }
 
-/// A phase call on an input the operation already knows: the cache lookup,
+/// A phase call on an input the operation was seeded with: the seed's lookup,
 /// then the ledger's role and phase lookups, its entry visit and the retained
 /// result.
-const KNOWN_PHASE_WORK: u64 = (8 + 1) + (8 + 1) + (8 + 1) + 1 + 1;
+pub(in crate::db) const KNOWN_PHASE_WORK: u64 = (8 + 1) + (8 + 1) + (8 + 1) + 1 + 1;
+
+/// A role's warm retention over a root of `root` bytes that the arena already
+/// holds: the fingerprint, bucket lookup, candidate visit, resolution and byte
+/// comparison, the purpose, the role lookup and retention, then the request
+/// root's membership visit and lookup.
+pub(in crate::db) fn warm_role_work(root: u64) -> u64 {
+    (root + 2) + 9 + 1 + 1 + (1 + 2 * root) + 1 + 9 + 2 + (1 + 9)
+}
+
+/// A request entry point over one source input.
+type SourceCall = fn(&CompilerRequest, &SalsaDatabase, SourceFile) -> Result<(), CompilerError>;
 
 #[test]
 fn warm_phase_calls_cost_the_same_work_for_any_source_length() {
+    let calls: [(&str, SourceCall); 2] = [
+        ("lex", |request, db, file| request.lex(db, file).map(drop)),
+        ("lower_source", |request, db, file| {
+            request.lower_source(db, file).map(drop)
+        }),
+    ];
     let long = "w".repeat(4_096);
     for text in ["", long.as_str()] {
+        for (name, call) in calls {
+            let db = SalsaDatabase::default();
+            let file = source(&db, "main.wzi", text);
+            let warm = request();
+            call(&warm, &db, file).unwrap();
+            let before = warm.control().usage();
+            call(&warm, &db, file).unwrap();
+            let called = warm.control().usage().checked_sub(before).unwrap();
+            let before = warm.control().usage();
+            warm.admit_source_input(&db, file).unwrap();
+            let admission = warm.control().usage().checked_sub(before).unwrap();
+            // Beyond admission: the result handle's slot and retirement, the
+            // binding visit, the role over "p\0main.wzi", the seed's lookup and
+            // its map's first four slots, and the known phase.
+            assert_eq!(
+                called.checked_sub(admission).unwrap(),
+                usage(
+                    1 + 1 + warm_role_work("p\0main.wzi".len() as u64) + 9 + KNOWN_PHASE_WORK,
+                    8 + 4 * 8
+                ),
+                "{name}, {} bytes",
+                text.len()
+            );
+        }
+
         let db = SalsaDatabase::default();
         let file = source(&db, "main.wzi", text);
         let warm = request();
-        warm.lex(&db, file).unwrap();
-        let before = warm.control().usage();
-        warm.lex(&db, file).unwrap();
-        let call = warm.control().usage().checked_sub(before).unwrap();
-        let before = warm.control().usage();
-        warm.admit_source_input(&db, file).unwrap();
-        let admission = warm.control().usage().checked_sub(before).unwrap();
-        // The role's warm retention over its canonical root: the fingerprint,
-        // bucket lookup, candidate visit, resolution and byte comparison, the
-        // purpose, the role lookup and retention, then the root's membership
-        // visit and lookup.
-        let root = "p\0main.wzi".len() as u64;
-        let role = (root + 2) + 9 + 1 + 1 + (1 + 2 * root) + 1 + 9 + 2 + (1 + 9);
-        // Beyond admission: the result handle's slot and retirement, the
-        // binding visit, the role, the input cache's first four slots and its
-        // lookup, and the known phase.
-        assert_eq!(
-            call.checked_sub(admission).unwrap(),
-            usage(1 + 1 + role + 9 + KNOWN_PHASE_WORK, 8 + 4 * 8),
-            "{} bytes",
-            text.len()
-        );
-
         let role = AnalysisRole {
             root: Arc::from("main.wzi"),
             purpose: AnalysisPurpose::Check,

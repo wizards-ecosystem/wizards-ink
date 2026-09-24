@@ -473,4 +473,50 @@ mod tests {
         assert!(!selected.get());
         assert_eq!(Arc::strong_count(&value), 1);
     }
+
+    #[test]
+    fn a_warm_program_check_costs_the_same_beyond_admission_for_any_source_length() {
+        use crate::db::frontend::tests::{KNOWN_PHASE_WORK, warm_role_work};
+
+        let long = "w".repeat(4_096);
+        for text in ["", long.as_str()] {
+            let db = crate::db::SalsaDatabase::default();
+            let setup = Request::new(CompilerProfile::default());
+            let file = SourceFile::new(&setup, &db, "main.wzi".into(), text.into()).unwrap();
+            let module = ModuleFile::new(&setup, &db, file, "main".into()).unwrap();
+            let program = Program::new(&setup, &db, vec![module], 0).unwrap();
+            setup.try_publish().unwrap();
+            let role = role(Arc::from(project::file_key("main.wzi")));
+            let warm = Request::new(CompilerProfile::default());
+            warm.check_program_in(&db, program, &role).unwrap();
+            let before = warm.usage();
+            warm.check_program_in(&db, program, &role).unwrap();
+            let called = warm.usage().checked_sub(before).unwrap();
+            let before = warm.usage();
+            let prelude = project::prelude_input(&warm, &db).unwrap();
+            warm.admit_program_inputs(&db, program, Some(prelude))
+                .unwrap();
+            let admission = warm.usage().checked_sub(before).unwrap();
+            // Beyond admission: the result handle's slot and retirement, the
+            // binding visit, the role over "p\0main.wzi", the seeds of the module
+            // and the implicit prelude (a lookup each in the module and source
+            // maps, and each map's first four slots), the two known analyses,
+            // and the check result's handle.
+            assert_eq!(
+                called.checked_sub(admission).unwrap(),
+                CompilerUsage {
+                    work: 1
+                        + 1
+                        + warm_role_work("p\0main.wzi".len() as u64)
+                        + 4 * 9
+                        + 2 * KNOWN_PHASE_WORK
+                        + 1,
+                    storage: LOGICAL_SLOT_BYTES + 2 * 4 * LOGICAL_SLOT_BYTES + LOGICAL_SLOT_BYTES,
+                    ..CompilerUsage::default()
+                },
+                "{} bytes",
+                text.len()
+            );
+        }
+    }
 }

@@ -202,7 +202,7 @@ fn module_value(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 mod analyze_tests;
