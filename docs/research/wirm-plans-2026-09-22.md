@@ -51,8 +51,12 @@ resumes at. `CallDefault` keeps its pending-call plan while the default body run
 records the owners it takes from its `inout` places only while its plan is a pending-call
 plan, and an abnormal exit runs those taken owners newest first, then the current plan's
 entries. Under a scope plan the call records none and the plan runs as listed, which is how
-ADR-0147 defines a scope plan; lowering gives no `Call` with writebacks a scope plan, but the
-validator admits one, and a test below runs it. A frame whose first instruction has not
+ADR-0147 defines a scope plan. Lowering gives every `Call` with writebacks a pending-call
+plan, and the validator refuses one that names a scope plan
+(`a call with writebacks names a pending-call plan`): an owner taken from one place before
+the take from the next traps is named by no plan, so under a scope plan it would be dropped
+without its close call, and no check of a plan against the state at an instruction sees it,
+because it exists only inside the instruction. A frame whose first instruction has not
 started runs its parameters, as before. The panic keeps its site for diagnostics and for the
 close calls cleanup makes.
 
@@ -71,7 +75,7 @@ each pending-call plan's resume plan, and of each writeback's return plan. A `Re
 inserted after an instruction takes the next instruction's plan when that is a pending-call
 plan, otherwise the resume plan of the instruction it follows; a `Release` or `Jump` on a
 split branch edge takes the target's plan when pending, otherwise the resume plan of the
-branch. The validator's plan checks, nine invariant strings, are listed in the
+branch. The validator's plan checks, ten invariant strings, are listed in the
 [oracle record](semantic-oracles-2026-09-05.md#program-owned-abnormal-exit-plans-2026-09-22);
 they check the table's shape, not which owners a plan names.
 
@@ -207,11 +211,14 @@ What each test observes:
   equals the checker's plan at its place span, byte for byte; in `-02` that plan is
   `[8, 2, 1, 0]`, which names the seated `value` temporary, against the call's resume plan
   `[2, 1, 0]`.
-- A trap at a `Call` whose plan is a scope plan: `taken-owner-trap-01` with the call's plan
-  replaced by its resume plan, which the validator admits. The frame records no taken owner
-  and the unwind closes only the plan's entries; the owner already taken is dropped without
-  its close call, which is what a plan that omits a live owner does, and ADR-0145 section 8
-  is to refuse such a plan at step 5. The same program exits normally.
+- A `Call` whose plan is a scope plan. With writebacks it is refused: `taken-owner-trap-01`
+  with the call's plan replaced by its resume plan fails validation with
+  `a call with writebacks names a pending-call plan` at that call. Without writebacks it is
+  admitted, the shape the `Range` constructor has: in `native-trap-handback-01` on the VM,
+  each `divide` call, which seats no owner, is given its resume plan; the caller holds that
+  one plan before and after dispatch, the callee's division trap unwinds the caller with it,
+  and the other root exits normally. The refusal's own fixture, beside a valid scope-plan call
+  without writebacks, is in the validator tests.
 - A callee failure after dispatch, by value and through an `inout` place
   (`callee-failure-after-dispatch-01`, `-02`). The caller holds the resume plan, a scope
   plan distinct from its pending-call plan, with no taken owners.
@@ -307,7 +314,9 @@ handback's assignment to a retained caller fails
 `a_native_resource_limit_hands_the_frames_back_with_their_resume_plans`. Removing its
 assignment to the active frame fails
 `a_native_trap_hands_the_frames_back_with_their_resume_plans`. Recording taken owners under
-every plan kind fails `a_trap_at_a_scope_plan_call_runs_its_entries_as_listed`.
+every plan kind failed `a_trap_at_a_scope_plan_call_runs_its_entries_as_listed`, the test of
+that commit. The validator now refuses the program that test ran, and the test was replaced
+by the refusal test described above, so no admitted program observes that runtime rule.
 
 ## A retained place plan that names a consumed temporary
 
@@ -369,7 +378,10 @@ this measurement. These are single-machine, shared-load numbers and not a genera
 
 Every gate below ran at `d90c707` on the Windows GNU host, from the worktree root with
 `CARGO_BUILD_JOBS=3`; the commit that adds this section changes nothing else. The logs are
-in the retained evidence under `gates-d90c707/`.
+in the retained evidence under `gates-d90c707/`. These runs predate `47a4360`, which added
+the refusal `a call with writebacks names a pending-call plan` after the second review;
+only the VM library tests, strict Clippy for `wizc` and the documentation tests have run at
+a head that includes it.
 
 | Gate | Command | Result |
 | --- | --- | --- |

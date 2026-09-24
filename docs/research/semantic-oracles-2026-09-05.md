@@ -480,7 +480,7 @@ allocation and convergence cost has not been measured.
 The validator now checks the plan table that [ADR-0147](../decisions/0147-an-abnormal-exit-plan-follows-the-frame.md)
 puts in the program, in place of the separate unwind metadata the base passed beside it.
 `Program.cleanups` holds every plan, each a list of entries and a kind, and `Body.unwind`
-names one plan per instruction. Nine new invariant strings use the existing internal
+names one plan per instruction. Ten new invariant strings use the existing internal
 bytecode-invariant error. Each reports the body and the instruction whose plan, resume plan,
 return plan or cleanup it concerns, except two: `plan entry zero is the empty scope plan` is
 a fact of the program's plan table and reports neither, like the existing
@@ -497,6 +497,10 @@ alone, like the existing `instruction metadata aligns with code`.
   writeback's return plan likewise.
 - `a structural cleanup names a scope plan`: an `Op::Cleanup` closes a scope plan, never a
   pending-call plan.
+- `a call with writebacks names a pending-call plan`: a `Call` that takes owners from `inout`
+  places names a pending-call plan, because a scope plan runs no owner the call has taken; an
+  owner taken before a later take traps exists only inside the instruction, where no check
+  of a plan against the state at an instruction sees it.
 - `a plan slot lies within its frame`: every entry of an instruction plan, a resume plan, a
   return plan or a structural cleanup names a register of the body.
 
