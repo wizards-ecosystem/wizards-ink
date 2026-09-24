@@ -496,6 +496,7 @@ fn a_revision_cancelled_while_the_store_lease_is_held_unwinds_after_the_lease_re
         let store = Arc::clone(db.arena_store());
         let token = db.cancellation_token();
         let request = request();
+        let before = Cell::new(CompilerUsage::default());
         let unwound = catch_unwind(AssertUnwindSafe(|| {
             operation::run(&db, &request, &role(AnalysisPurpose::Check), || {
                 let (meter, lower) = analysis_meter(&db, file);
@@ -504,6 +505,7 @@ fn a_revision_cancelled_while_the_store_lease_is_held_unwinds_after_the_lease_re
                         scope.spawn(|| token.cancel());
                     });
                 });
+                before.set(request.control().usage());
                 let returned = call_store(meter, lower, call);
                 panic!("{call:?} returned {returned:?} from a cancelled revision")
             })
@@ -517,6 +519,19 @@ fn a_revision_cancelled_while_the_store_lease_is_held_unwinds_after_the_lease_re
             "{call:?}"
         );
         assert_eq!(request.control().stop_reason(), None, "{call:?}");
+        // The whole store bill came before the unwind, so the operation ran to its
+        // end and returned the lease: five resolutions, or two retentions of two
+        // units each. A budget that unwound at its revision check would stop after
+        // its first unit.
+        let store_bill = match call {
+            StoreCall::Resolve => 5,
+            StoreCall::Finish => 2 * 2,
+        };
+        assert_eq!(
+            request.control().usage().checked_sub(before.get()),
+            Some(usage(store_bill, 0)),
+            "{call:?}"
+        );
         drop((db, request));
         assert_released_and_usable(&store);
     }

@@ -417,8 +417,10 @@ fn retention_stops_with_the_store_mutex_unlocked() {
     assert_eq!(store.counts().sources, 0);
 }
 
+/// Tries a second store operation, budgeted by `inner`, inside its own lease.
 struct Reentrant<'a> {
     control: &'a CompilerControl,
+    inner: CompilerControl,
     store: &'a ArenaStore,
     observed: RefCell<Option<Result<RootHandle, CompilerError>>>,
 }
@@ -426,8 +428,7 @@ struct Reentrant<'a> {
 impl Budget for Reentrant<'_> {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         if self.observed.borrow().is_none() {
-            let inner = generous();
-            *self.observed.borrow_mut() = Some(self.store.create_root(&inner));
+            *self.observed.borrow_mut() = Some(self.store.create_root(&self.inner));
         }
         self.control.charge(usage)
     }
@@ -451,6 +452,7 @@ fn a_store_operation_inside_another_is_refused_as_invalidated() {
     let control = generous();
     let reentrant = Reentrant {
         control: &control,
+        inner: generous(),
         store: &store,
         observed: RefCell::new(None),
     };
@@ -462,6 +464,38 @@ fn a_store_operation_inside_another_is_refused_as_invalidated() {
     assert_eq!(store.counts().roots, 1);
     store.release_root(root);
     assert_eq!(store.counts().roots, 0);
+}
+
+#[test]
+fn a_refused_lease_stops_its_budget_with_the_store_mutex_unlocked() {
+    let store = Arc::new(ArenaStore::default());
+    let control = generous();
+    let inner = generous();
+    let observed = Arc::new(AtomicBool::new(false));
+    let callback_observed = Arc::clone(&observed);
+    let callback_store = Arc::clone(&store);
+    let _registration = inner
+        .register_signal(move || {
+            callback_observed.store(callback_store.mutex_is_available(), Ordering::SeqCst);
+        })
+        .unwrap();
+    let reentrant = Reentrant {
+        control: &control,
+        inner,
+        store: &store,
+        observed: RefCell::new(None),
+    };
+    let root = store.create_root(&reentrant).unwrap();
+    assert_eq!(
+        reentrant.observed.borrow().clone(),
+        Some(Err(CompilerError::Invalidated))
+    );
+    assert_eq!(
+        reentrant.inner.stop_reason(),
+        Some(CompilerError::Invalidated)
+    );
+    assert!(observed.load(Ordering::SeqCst));
+    store.release_root(root);
 }
 
 struct Blocking<'a> {
