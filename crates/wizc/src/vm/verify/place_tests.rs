@@ -217,6 +217,11 @@ fn an_inout_writeback_cannot_hand_a_hole_to_its_callee() {
         span: Span::new(0, 0),
         return_plan: 0,
     }]);
+    program.cleanups.push(CleanupPlan {
+        entries: Vec::new(),
+        kind: PlanKind::PendingCall { resume: 0 },
+    });
+    program.bodies[0].unwind[1] = 1;
     assert_eq!(check(&program), Ok(()));
     program.writebacks[1][0].path = 0;
     refuses(&program, 0, 1, HOLE);

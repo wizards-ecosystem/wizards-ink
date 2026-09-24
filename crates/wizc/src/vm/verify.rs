@@ -102,7 +102,7 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
         verifier.metadata()?;
         for (pc, &op) in body.code.iter().enumerate() {
             verifier.site.pc = Some(pc as u32);
-            verifier.instruction_plan(body.unwind[pc])?;
+            verifier.instruction_plan(body.unwind[pc], op)?;
             verifier.op(op)?;
         }
         captures.push(verifier.captures.get());
@@ -226,16 +226,26 @@ impl BodyVerifier<'_> {
             .require(matches!(plan.kind, PlanKind::Scope), scope)
     }
 
-    fn instruction_plan(&self, index: u32) -> Result<(), ExecutionError> {
+    fn instruction_plan(&self, index: u32, op: Op) -> Result<(), ExecutionError> {
         let plan = self.plan(index, "an instruction names an existing plan")?;
-        if let PlanKind::PendingCall { resume } = plan.kind {
-            self.scope_plan(
+        match plan.kind {
+            PlanKind::PendingCall { resume } => self.scope_plan(
                 resume,
                 "a resume plan names an existing plan",
                 "a resume plan is a scope plan",
-            )?;
+            ),
+            // A scope plan runs no owner the call has taken from its places.
+            PlanKind::Scope => match op {
+                Op::Call(.., writebacks) => self.site.require(
+                    self.program
+                        .writebacks
+                        .get(writebacks as usize)
+                        .is_none_or(Vec::is_empty),
+                    "a call with writebacks names a pending-call plan",
+                ),
+                _ => Ok(()),
+            },
         }
-        Ok(())
     }
 
     fn window(&self, start: Reg, count: u32) -> Result<(), ExecutionError> {

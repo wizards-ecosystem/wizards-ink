@@ -651,6 +651,11 @@ fn normal_writeback_extraction_requires_an_owned_parameter() {
         span: Span::new(0, 0),
         return_plan: 0,
     }]);
+    program.cleanups.push(CleanupPlan {
+        entries: Vec::new(),
+        kind: PlanKind::PendingCall { resume: 0 },
+    });
+    program.bodies[0].unwind[2] = 1;
     assert_eq!(check(&program), Ok(()));
     program.bodies[1].code[1] = Op::Borrow(0, Root::Local(1));
     refuses(&program, 1, 3, OWNED);

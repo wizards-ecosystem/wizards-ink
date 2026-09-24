@@ -1,6 +1,6 @@
 use super::*;
 use crate::ast::{ClosureId, ItemId};
-use crate::check::types::{BuiltinId, ModuleId};
+use crate::check::types::{BuiltinId, ModuleId, StructId};
 use crate::check::world::Builtin;
 use crate::project;
 use crate::span::Span;
@@ -109,8 +109,8 @@ fn pending_plan(resume: u32) -> CleanupPlan {
     }
 }
 
-/// One builtin call writing parameter zero back to local zero: the smallest
-/// program with a return plan.
+/// One builtin call writing parameter zero back to local zero, under the
+/// pending-call plan at index 1: the smallest program with a return plan.
 fn writeback_program() -> Program {
     let mut program = program(vec![
         Op::Call(1, Callee::Builtin(BuiltinId(0)), 1, 1, 1),
@@ -121,6 +121,8 @@ fn writeback_program() -> Program {
     body.registers = 2;
     body.scalar = vec![false; 2];
     body.scalar_types = vec![None; 2];
+    body.unwind[0] = 1;
+    program.cleanups.push(pending_plan(0));
     program.builtins.push(Builtin::ListPush);
     program.paths.push(Vec::new());
     program.writebacks.push(vec![Writeback {
@@ -229,20 +231,17 @@ fn refuses_structural_cleanups_and_return_plans_that_are_not_scope_plans() {
     type Change = fn(&mut Program);
     let cases: &[(Change, &str)] = &[
         (
-            |program| {
-                program.cleanups.push(pending_plan(0));
-                program.writebacks[1][0].return_plan = 1;
-            },
+            |program| program.writebacks[1][0].return_plan = 1,
             "a return plan is a scope plan",
         ),
         (
-            |program| program.writebacks[1][0].return_plan = 1,
+            |program| program.writebacks[1][0].return_plan = 2,
             "a return plan names an existing plan",
         ),
         (
             |program| {
                 program.cleanups.push(scope_plan(2));
-                program.writebacks[1][0].return_plan = 1;
+                program.writebacks[1][0].return_plan = 2;
             },
             "a plan slot lies within its frame",
         ),
@@ -257,6 +256,38 @@ fn refuses_structural_cleanups_and_return_plans_that_are_not_scope_plans() {
                 body: Some(0),
                 pc: Some(0),
                 invariant,
+            })
+        );
+    }
+}
+
+#[test]
+fn refuses_a_scope_plan_at_a_call_with_writebacks_beside_one_without() {
+    // The `Range` constructor's shape: no writebacks, so a scope plan is admitted.
+    let constructor = program(vec![
+        Op::Call(0, Callee::Struct(StructId(0)), 0, 0, 0),
+        Op::Return(0),
+    ]);
+    assert_eq!(verify_program(&constructor), Ok(()));
+
+    type Change = fn(&mut Program);
+    let cases: &[Change] = &[
+        |program| program.bodies[0].unwind[0] = 0,
+        |program| {
+            program.cleanups.push(scope_plan(0));
+            program.bodies[0].unwind[0] = 2;
+        },
+    ];
+    for &change in cases {
+        let mut program = writeback_program();
+        assert_eq!(verify_program(&program), Ok(()));
+        change(&mut program);
+        assert_eq!(
+            verify_program(&program),
+            Err(ExecutionError::InvalidBytecode {
+                body: Some(0),
+                pc: Some(0),
+                invariant: "a call with writebacks names a pending-call plan",
             })
         );
     }

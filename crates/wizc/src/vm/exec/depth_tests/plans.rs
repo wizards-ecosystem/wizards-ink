@@ -236,59 +236,79 @@ fn a_trap_at_a_pending_call_closes_its_taken_owners_before_its_plan() {
 }
 
 #[test]
-fn a_trap_at_a_scope_plan_call_runs_its_entries_as_listed() {
-    // Lowering gives every writing-back call a pending-call plan, but the
-    // validator admits a scope plan there, which runs without taken owners.
+fn a_call_names_a_scope_plan_only_without_writebacks() {
+    // Under a scope plan, an owner taken from the first place before the second
+    // take traps would be named by no plan and dropped unclosed.
     let (_, checked, mut program) = compile(TAKEN_OWNER_TRAP[0]);
     let root = program.fns[named(&checked, "main").0 as usize];
-    let call = call(&program, &checked, root, "pair");
-    let PlanKind::PendingCall { resume } = kind(&program, program.body(root).unwind[call.pc])
+    let pair = call(&program, &checked, root, "pair");
+    let PlanKind::PendingCall { resume } = kind(&program, program.body(root).unwind[pair.pc])
     else {
         panic!("lowering gives the call a pending-call plan")
     };
-    program.bodies[root.0 as usize].unwind[call.pc] = resume;
+    program.bodies[root.0 as usize].unwind[pair.pc] = resume;
+    assert_eq!(
+        crate::vm::verify::verify(&program),
+        Err(crate::interp::ExecutionError::InvalidBytecode {
+            body: Some(root.0),
+            pc: Some(pair.pc as u32),
+            invariant: "a call with writebacks names a pending-call plan",
+        })
+    );
+
+    // A call that seats no owner and writes nothing back may name its scope
+    // plan, as the `Range` constructor does; that plan is its own resume plan.
+    let (_, checked, mut program) = compile(NATIVE_TRAP[0]);
+    let mut calls = Vec::new();
+    for name in ["trapping", "main"] {
+        let root = program.fns[named(&checked, name).0 as usize];
+        let call = call(&program, &checked, root, "divide");
+        let pending = program.body(root).unwind[call.pc];
+        let PlanKind::PendingCall { resume } = kind(&program, pending) else {
+            panic!("lowering gives the call a pending-call plan")
+        };
+        assert_eq!(slots(&program, pending), slots(&program, resume));
+        program.bodies[root.0 as usize].unwind[call.pc] = resume;
+        calls.push((root, call.pc, call.target, resume));
+    }
     assert_eq!(crate::vm::verify::verify(&program), Ok(()));
-    let Root::Local(seconds) = program.writebacks[call.writebacks as usize][1].root else {
-        panic!("the second inout argument lives in a local list")
-    };
+    let (root, pc, target, plan) = calls[0];
     let (output, failure) = exercise(
         &program,
         &checked,
         3,
         false,
-        staged(root, call.pc),
+        staged(root, pc),
         |vm, root_site| {
-            let base = vm.frames[0].base;
-            vm.set_reg(
-                base,
-                seconds,
-                Value::List(WzList::from_values(std::iter::empty())),
-            );
-            let failure = vm
-                .step_instruction()
-                .expect_err("taking the second place traps after the first was taken");
-            assert!(failure.message.contains("out of bounds"), "{failure:?}");
-            let frame = &vm.frames[0];
-            assert_eq!(frame.plan, resume);
-            assert!(frame.taken.is_empty());
+            assert!(vm.step_instruction().expect("dispatch").is_none());
+            assert_eq!(vm.frames.len(), 2);
+            assert_eq!(vm.frames[1].body, target);
+            assert_eq!(vm.frames[0].plan, plan);
+            assert!(vm.frames[0].taken.is_empty());
+            let failure = loop {
+                match vm.step_instruction() {
+                    Ok(_) => assert_eq!(vm.frames.len(), 2, "the callee fails in place"),
+                    Err(failure) => break failure,
+                }
+            };
+            assert_eq!(failure.message, "division by zero");
             unwind(vm, root_site, failure)
         },
     );
     assert_eq!(failure.cause, FailureCause::Panic);
-    assert_eq!(output, "closed outer\n");
+    assert_eq!(stack(&failure), ["divide"]);
+    assert_eq!(output, "closed held\n");
+    let (root, pc, _, _) = calls[1];
     let (output, result) = exercise(
         &program,
         &checked,
         3,
         false,
-        staged(root, call.pc),
+        staged(root, pc),
         |vm, root_site| vm.run_scheduled(root_site),
     );
     assert!(result.is_ok(), "{result:?}");
-    assert_eq!(
-        output,
-        "entered\nafter\nclosed second\nclosed first\nclosed outer\n"
-    );
+    assert_eq!(output, "7\nclosed held\n");
 }
 
 #[test]

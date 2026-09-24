@@ -220,8 +220,20 @@ fn aggregate_windows_are_consumed_but_concat_windows_are_read() {
     );
 }
 
+/// Body 0 writes parameter zero of body 1 back to local zero; each such call
+/// runs under the empty pending-call plan at index 1.
 fn inout_program(code: Vec<Op>) -> Program {
     let mut program = program(4, 1, code);
+    let caller = &mut program.bodies[0];
+    for (pc, op) in caller.code.iter().enumerate() {
+        if matches!(op, Op::Call(.., 1)) {
+            caller.unwind[pc] = 1;
+        }
+    }
+    program.cleanups.push(CleanupPlan {
+        entries: Vec::new(),
+        kind: PlanKind::PendingCall { resume: 0 },
+    });
     program.bodies.push(body(2, 2, vec![Op::Return(0)]));
     program.fns.push(BodyId(1));
     program.paths.push(Vec::new());
