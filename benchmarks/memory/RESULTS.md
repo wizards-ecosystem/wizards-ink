@@ -39,6 +39,77 @@ The change under test still compiles all seven workloads natively with
 `crates/wizc/src/native.rs`), and its `NativeProgram::compile` timings are in the
 implementation record. The 2026-09-02 record below stays the last retained gate.
 
+## Source-bound run, 2026-09-23 (schema 3)
+
+**Every output equals its reference and the instrumented check passes, and four rows miss
+the 1.5× threshold.** Five samples, retained record in
+[gate-2026-09-23.json](gate-2026-09-23.json), measured at `2026-09-23T17:21:50.6917341Z`
+from clean commit `b3a2f790a07bda0b3a34ae37c1ff06e1c12d343c` and tree
+`3bf37af5ad581d99237067e142d756930d83f895` by `./benchmarks/memory/run.ps1 -Samples 5
+-RequireGate -Out benchmarks/memory/gate-2026-09-23.json`, which exits 1 because the gate
+does not hold. Its SHA-256 is
+`c76ebdd961f2694c8962e2ee9d54ec6aef0c97708ac34a2bf7a38f205c5acd70`.
+
+This run establishes the cause of the refused run above and supersedes that entry's
+"likely mechanism" line. [The native yield record](../../docs/research/native-yield-2026-09-23.md)
+traces the wrong `alloc_churn` answer to a native tree proof that trusted a call result
+across a scheduler yield. It also covers the arena that a resumed continuation did not
+keep, the repair of both, and the tests.
+
+| Workload | Wizzy native | Go | Ratio | 1.5× gate | 2026-09-02 ratio |
+| --- | ---: | ---: | ---: | --- | ---: |
+| recursive allocation churn | 87.864066 ms | 5.820927 ms | 15.095× | miss | 0.802× |
+| unique COW mutation | 1.995430 ms | 0.803069 ms | 2.485× | miss | 1.260× |
+| shared COW mutation | 3.211674 ms | 7.494767 ms | 0.429× | pass | 0.363× |
+| 100k green-thread fan-out | 458.881800 ms | 84.499466 ms | 5.431× | miss | 0.895× |
+| one-million-node deep drop | 5.695972 ms | 20.933650 ms | 0.272× | pass | 0.226× |
+| same-frame reuse | 13.086685 ms | 8.342023 ms | 1.569× | miss | 1.284× |
+| list/map churn | 3.451487 ms | 2.798458 ms | 1.233× | pass | 1.282× |
+
+The run used the same machine and toolchains as the 2026-09-02 record: Windows
+10.0.26200 x64, 13th Gen Intel Core i7-13700KF, `rustc 1.97.1 (8bab26f4f 2026-07-14)`,
+`cargo 1.97.1 (c980f4866 2026-06-30)`, and `go version go1.27.0 windows/amd64`. Other work
+shared the machine during the run, and Go's own medians rose with it. Go's `alloc_churn`
+median is 5.821 ms here, against 2.559 ms on 2026-09-02. The ratios carry that load, so
+they are source-bound evidence from one machine, not a general speed claim.
+
+**This change moved two rows.** The table below gives interleaved medians of five samples
+each, taken on 2026-09-24 with the base runner at `1458d1c` and the gated runner at
+`b3a2f79` alternating per round:
+
+| Workload | Base `1458d1c` | This change | Base output |
+| --- | ---: | ---: | --- |
+| recursive allocation churn | 1128.562900 ms | 73.691775 ms | `5116105088`, wrong |
+| unique COW mutation | 1.627693 ms | 1.617755 ms | matches |
+| shared COW mutation | 2.578485 ms | 2.514136 ms | matches |
+| 100k green-thread fan-out | 391.594800 ms | 400.243000 ms | matches |
+| one-million-node deep drop | not run | 6.878121 ms | not run |
+| same-frame reuse | 17.952478 ms | 18.438042 ms | matches |
+| list/map churn | 3.918825 ms | 4.174023 ms | matches |
+
+The committed runner refuses `alloc_churn` at the base. The base runner used here
+therefore carries one uncommitted change: it prints its report even when the counted run
+disagrees. The native `deep_drop` becomes quadratic at the base after its first yield (the
+native yield record has the scaling). Its million-node run did not finish within 240 s at
+`61e2335`, so it was not run at `1458d1c`. The other five rows are unchanged within this
+session's noise.
+
+**The four rows outside 1.5× predate this change, and this entry does not attribute them.**
+Before the repair, at `61e2335`, the native `alloc_churn` ran in 42 to 43 ms per iteration
+when the scheduler quantum was raised so that nothing yields. The 2026-09-02 record has
+2.051 ms. Neither yields nor this repair causes the gap.
+
+Every guest counter equals the 2026-09-02 record except the deferred-drop turn accounting,
+which [ADR-0140](../../docs/decisions/0140-teardown-retires-through-bounded-synthetic-turns.md)
+changed when teardown began retiring through bounded synthetic turns:
+
+- In `alloc_churn`, `green_fanout` and `deep_drop`, `unbudgeted_drained` falls to 0 and
+  `deferred_turns` rises.
+- In `green_fanout`, `max_deferred_batch` becomes the 256-value budget.
+
+One other counter differs: `green_fanout`'s `peak_pooled` is 39 against 40. The cost is
+therefore in execution, not allocation.
+
 ## Source-bound run, 2026-09-02 (schema 3)
 
 **All seven rows hold.** Five samples, retained record in
