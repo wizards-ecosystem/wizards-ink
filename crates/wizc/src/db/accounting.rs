@@ -289,7 +289,7 @@ enum Taken {
 }
 
 /// References an operation has taken and not yet handed on. Dropping it, on an
-/// error return or an unwind, releases them newest first.
+/// error return or an unwind, releases them.
 struct Taking<'a> {
     arenas: &'a mut Arenas,
     held: [Option<Taken>; 3],
@@ -326,21 +326,23 @@ impl<'a> Taking<'a> {
         Ok(handle)
     }
 
-    /// The held references now belong to the record the operation built.
-    fn hand_on(mut self) {
+    /// Every reference now belongs to the record the operation built; a
+    /// program's module list comes back for its record.
+    fn hand_on(mut self) -> Vec<ModuleHandle> {
         self.held = [None; 3];
+        std::mem::take(&mut self.modules)
     }
 }
 
 impl Drop for Taking<'_> {
     fn drop(&mut self) {
-        for taken in self.held.iter_mut().rev().filter_map(Option::take) {
+        for taken in self.held.iter_mut().filter_map(Option::take) {
             match taken {
                 Taken::Text(text) => self.arenas.texts.release(text),
                 Taken::Owned(owned) => self.arenas.release_owned(owned),
             }
         }
-        while let Some(module) = self.modules.pop() {
+        for module in std::mem::take(&mut self.modules) {
             self.arenas.release_module(module);
         }
     }
@@ -486,8 +488,7 @@ impl Arenas {
             taking.hold(Taken::Owned(Owned::Module(prelude)));
         }
         let prepared = taking.arenas.programs.reserve(budget, fingerprint)?;
-        let owned = std::mem::take(&mut taking.modules);
-        taking.hand_on();
+        let owned = taking.hand_on();
         Ok(self.programs.insert(
             prepared,
             ProgramRecord {
