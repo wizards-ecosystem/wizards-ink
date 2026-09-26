@@ -1,0 +1,29 @@
+struct Node {
+    next: Node?
+}
+
+fn chain(count: Int) -> Int {
+    var node = Node(next: None)
+    var links = 0
+    for _ in 0..count {
+        node = Node(next: Some(node))
+        links += 1
+    }
+    links
+}
+
+fn boom(steps: Int) -> Int {
+    var total = 0
+    for step in 0..steps {
+        total += step
+    }
+    panic("child failed after {total}")
+}
+
+fn main() uses io {
+    scope {
+        let links = spawn chain(2000000)
+        let _ = spawn boom(20000)
+        print("{links.join()}")
+    }
+}

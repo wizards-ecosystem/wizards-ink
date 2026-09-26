@@ -738,6 +738,10 @@ impl Drop for TreeStorage {
     }
 }
 
+/// The tree arena a suspended native continuation's values live in.
+#[derive(Clone)]
+pub(crate) struct NativeArena(Rc<RefCell<TreeStorage>>);
+
 #[repr(C)]
 struct TreeView {
     fields: *mut i64,
@@ -1759,6 +1763,23 @@ impl NativeState {
         state
     }
 
+    pub(crate) fn arena(&self) -> NativeArena {
+        NativeArena(self.tree_storage.clone())
+    }
+
+    /// Resumes a suspended continuation's arena in this fresh state.
+    pub(crate) fn adopt_arena(&mut self, arena: NativeArena) {
+        assert!(
+            self.call_frames.is_empty()
+                && self.objects.is_empty()
+                && self.tree_storage.borrow().fields.is_empty()
+                && self.tree_view.field_len == 0,
+            "only a fresh native state adopts a continuation's arena"
+        );
+        self.tree_storage = arena.0;
+        self.refresh_tree_view();
+    }
+
     pub(crate) fn pc(&self) -> u32 {
         self.call_frames
             .first()
@@ -1873,24 +1894,6 @@ impl NativeState {
             _ => SLOT_BORROWED,
         };
         true
-    }
-
-    pub(crate) fn clear_all(&mut self) {
-        assert!(self.call_frames.is_empty() && self.ownership.is_none());
-        self.body = self.root_body;
-        self.summary = None;
-        self.objects.clear();
-        self.views.clear();
-        self.free_objects.clear();
-        self.sync_tree_storage();
-        {
-            let mut tree = self.tree_storage.borrow_mut();
-            tree.fields.clear();
-        }
-        self.refresh_tree_view();
-        for slot in self.registers.as_chunks_mut::<2>().0.iter_mut() {
-            slot[1] = SLOT_UNINIT;
-        }
     }
 
     pub(crate) fn take_owned(&mut self, reg: Reg) -> Option<GuestValue> {
@@ -3681,6 +3684,7 @@ struct EmitContext<'a> {
     fused_pairs: &'a [Option<FusedAggregatePair>],
     fused_tree_wrappers: &'a [Option<FusedTreeWrapper>],
     body_functions: &'a [Option<FuncRef>],
+    entries: &'a [bool],
     direct: bool,
 }
 
@@ -5465,28 +5469,60 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
     states
 }
 
+/// Whether a path from `producer` to `before` that keeps `reg` passes a native
+/// region entry: native code entered there holds `reg` as the VM passed it.
+fn entry_intervenes(
+    body: &Body,
+    program: &Program,
+    entries: &[bool],
+    producer: usize,
+    before: usize,
+    reg: Reg,
+) -> bool {
+    let mut seen = vec![[false; 2]; body.code.len()];
+    let mut work: Vec<_> = op_successors(body, producer)
+        .into_iter()
+        .map(|pc| (pc, false))
+        .collect();
+    while let Some((pc, entered)) = work.pop() {
+        let Some(&entry) = entries.get(pc) else {
+            continue;
+        };
+        let entered = entered || entry;
+        if pc == before && entered {
+            return true;
+        }
+        if std::mem::replace(&mut seen[pc][usize::from(entered)], true)
+            || kills(body.code[pc], program).contains(&reg)
+        {
+            continue;
+        }
+        work.extend(
+            op_successors(body, pc)
+                .into_iter()
+                .map(|next| (next, entered)),
+        );
+    }
+    false
+}
+
 fn guaranteed_tree_value(
     body: &Body,
+    program: &Program,
+    entries: &[bool],
     mut before: usize,
     mut reg: Reg,
-    program: &Program,
-    body_functions: &[Option<FuncRef>],
 ) -> bool {
     for _ in 0..body.code.len() {
         let Some((pc, op)) = unique_reaching_assignment(body, program, before, reg) else {
             return false;
         };
+        if entry_intervenes(body, program, entries, pc, before, reg) {
+            return false;
+        }
         match op {
             Op::VariantRef(..)
             | Op::Call(_, Callee::Struct(_) | Callee::Variant(_, _), _, _, 0) => return true,
-            Op::Call(_, Callee::Fn(id), _, _, 0) => {
-                return program
-                    .fns
-                    .get(id.0 as usize)
-                    .filter(|body| program.body(**body).result_scalar.is_none())
-                    .and_then(|body| body_functions.get(body.0 as usize))
-                    .is_some_and(Option::is_some);
-            }
             Op::Dup(_, src) | Op::Move(_, src) => {
                 before = pc;
                 reg = src;
@@ -5496,6 +5532,9 @@ fn guaranteed_tree_value(
                 else {
                     return false;
                 };
+                if entry_intervenes(body, program, entries, store_pc, pc, local) {
+                    return false;
+                }
                 let source = match store {
                     Op::Store(Root::Local(_), source) | Op::TakeStore(Root::Local(_), source) => {
                         source
@@ -6548,6 +6587,7 @@ fn compile_body(
             fused_pairs: &fused_pairs,
             fused_tree_wrappers: &fused_tree_wrappers,
             body_functions: &body_functions,
+            entries,
             direct,
         };
         if blocks.is_empty() {
@@ -7819,7 +7859,7 @@ fn emit_tree_construct_schema(
         tree_schemas,
         tree_schema_tags,
         program,
-        body_functions,
+        entries,
         ..
     } = context;
     let storage_schema =
@@ -7858,7 +7898,7 @@ fn emit_tree_construct_schema(
     let mut valid = builder.ins().iconst(types::I8, 1);
     for (reg, expected) in (start..start + count).zip(expected_tags.iter().copied()) {
         if expected != SLOT_TREE_OBJECT as u8
-            || guaranteed_tree_value(body, pc, reg, program, body_functions)
+            || guaranteed_tree_value(body, program, entries, pc, reg)
         {
             continue;
         }
@@ -10666,6 +10706,144 @@ mod tests {
 
         state.retire_calls(&mut depth);
         depth.retire(root);
+    }
+
+    /// `node` returns `Struct 77 { leaf() }`; `leaf` returns an empty variant.
+    fn wrapped_call_result() -> Program {
+        let mut leaf = program(vec![Op::VariantRef(0, EnumId(0), 1), Op::Return(0)], 1)
+            .bodies
+            .pop()
+            .expect("leaf body");
+        leaf.name = "leaf".to_string();
+        leaf.scalar = vec![false];
+        leaf.scalar_types = vec![None];
+        leaf.scalar_results = vec![None; 2];
+        leaf.result_scalar = None;
+        let mut node = program(
+            vec![
+                Op::Call(0, Callee::Fn(FnId(0)), 1, 0, 0),
+                Op::Move(1, 0),
+                Op::Call(2, Callee::Struct(StructId(77)), 1, 1, 0),
+                Op::Return(2),
+            ],
+            3,
+        )
+        .bodies
+        .pop()
+        .expect("node body");
+        node.name = "node".to_string();
+        node.scalar = vec![false; 3];
+        node.scalar_types = vec![None; 3];
+        node.scalar_results = vec![None; 4];
+        node.result_scalar = None;
+        Program {
+            bodies: vec![leaf, node],
+            fns: vec![BodyId(0)],
+            writebacks: vec![Vec::new()],
+            ..Program::default()
+        }
+    }
+
+    #[test]
+    fn a_call_result_the_vm_delivered_is_checked_before_tree_construction() {
+        let program = wrapped_call_result();
+        let native = NativeProgram::compile(&program).expect("compile wrapped call");
+        assert!(native.supports_region(BodyId(1), 1));
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
+        let callee = native.start_region(BodyId(0)).expect("callee region");
+        let delivered = TreeAggregate::import_value(
+            callee.tree_storage.clone(),
+            callee.tree_schemas.clone(),
+            callee.tree_schema_tags.clone(),
+            GuestValue::Enum {
+                id: EnumId(0),
+                variant: 1,
+                payload: Heap::from_values(std::iter::empty()),
+            },
+        )
+        .expect("the callee's arena holds its result");
+        let mut state = native.start_region(BodyId(1)).expect("caller region");
+        state.set_pc(1);
+        state.write_native_object(0, NativeObject::Tree(delivered));
+        assert_eq!(state.registers[1], SLOT_OBJECT);
+        state.tree_storage.borrow_mut().fields.reserve(4);
+        state.refresh_tree_view();
+
+        let (chunk, fuel) = native
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
+            .expect("run the resumed caller");
+        assert!(matches!(chunk, NativeChunk::VmFallback));
+        assert_eq!(fuel, 8);
+        assert_eq!(state.pc(), 2);
+        assert_eq!(state.tree_view.field_len, 0);
+        assert!(matches!(
+            state.take_owned(1),
+            Some(GuestValue::Enum { variant: 1, .. })
+        ));
+
+        state.retire_calls(&mut depth);
+        depth.retire(root);
+    }
+
+    #[test]
+    fn a_call_result_delivered_in_the_same_state_constructs_in_its_arena() {
+        let program = wrapped_call_result();
+        let native = NativeProgram::compile(&program).expect("compile wrapped call");
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
+        let mut state = native.start_region(BodyId(1)).expect("caller region");
+        state.tree_storage.borrow_mut().fields.reserve(4);
+        state.refresh_tree_view();
+
+        let (chunk, _) = native
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
+            .expect("run the caller");
+        assert!(matches!(chunk, NativeChunk::VmFallback));
+        assert_eq!(state.pc(), 3);
+        assert_eq!(state.tree_view.field_len, 1);
+        let Some(GuestValue::Struct { id, fields }) = state.take_owned(2) else {
+            panic!("the caller constructs its struct natively")
+        };
+        assert_eq!(id, StructId(77));
+        assert!(matches!(
+            fields.as_slice(),
+            [GuestValue::Enum { variant: 1, .. }]
+        ));
+
+        state.retire_calls(&mut depth);
+        depth.retire(root);
+    }
+
+    #[test]
+    fn tree_proofs_stop_at_native_region_entries() {
+        let mut constructed = program(
+            vec![
+                Op::VariantRef(0, EnumId(0), 1),
+                Op::Move(1, 0),
+                Op::Call(2, Callee::Struct(StructId(77)), 1, 1, 0),
+                Op::Return(2),
+            ],
+            3,
+        );
+        constructed.writebacks.push(Vec::new());
+        let body = &constructed.bodies[0];
+        let proof = |entries: &[bool]| guaranteed_tree_value(body, &constructed, entries, 2, 1);
+        assert!(proof(&[true, false, false, false]));
+        assert!(!proof(&[true, true, false, false]));
+        assert!(!proof(&[true, false, true, false]));
+
+        let called = wrapped_call_result();
+        let native = NativeProgram::compile(&called).expect("compile wrapped call");
+        let entries = &native.bodies[1].as_ref().expect("compiled caller").entries;
+        assert_eq!(entries.as_slice(), [true, true, false, false]);
+        assert!(!guaranteed_tree_value(
+            &called.bodies[1],
+            &called,
+            entries,
+            2,
+            1
+        ));
     }
 
     #[test]

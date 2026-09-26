@@ -402,3 +402,259 @@ fn native_closure_handoff_resumes_compiled_state_without_replaying_capture_prelo
     assert_eq!(depth.active(), 1);
     depth.retire(root);
 }
+
+/// `Struct 77` wrapped `count` times around an empty variant, built in a loop.
+fn wrapped_chain(count: i64) -> Program {
+    let mut program = scalar_program(
+        vec![
+            Op::VariantRef(0, EnumId(0), 1),
+            Op::Int(1, 0),
+            Op::Int(2, count),
+            Op::JumpIfIntGe(1, 2, 7),
+            Op::Move(3, 0),
+            Op::Call(0, Callee::Struct(StructId(77)), 3, 1, 0),
+            Op::IncrementInt(1, 3),
+            Op::Return(0),
+        ],
+        4,
+    );
+    let body = &mut program.bodies[0];
+    body.name = "chain".into();
+    body.scalar = vec![false, true, true, false];
+    body.scalar_types = vec![None, Some(ScalarType::Int), Some(ScalarType::Int), None];
+    body.scalar_results = vec![
+        None,
+        Some(ScalarType::Int),
+        Some(ScalarType::Int),
+        None,
+        None,
+        None,
+        Some(ScalarType::Int),
+        None,
+    ];
+    body.result_scalar = None;
+    program.writebacks.push(Vec::new());
+    program
+}
+
+fn suspended_chain(native: &NativeProgram) -> (NativeArena, NativeContinuationFrame) {
+    let mut state = native.start_region(BodyId(0)).expect("chain region");
+    let mut depth = CallDepth::new(profile(1));
+    let root = depth.admit().expect("root admission");
+    let (chunk, _) = native
+        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 1)
+        .expect("suspend the chain");
+    assert!(matches!(chunk, NativeChunk::Yielded));
+    depth.retire(root);
+    let arena = state.arena();
+    let mut frames = state.into_continuation().frames;
+    assert_eq!(frames.len(), 1);
+    (arena, frames.pop().expect("suspended chain"))
+}
+
+fn resumed_chain(
+    native: &NativeProgram,
+    frame: NativeContinuationFrame,
+    arena: Option<NativeArena>,
+) -> NativeState {
+    let mut state = native.start_region(frame.body).expect("resumed chain");
+    state.set_pc(frame.pc as usize);
+    if let Some(arena) = arena {
+        state.adopt_arena(arena);
+    }
+    for (reg, slot) in frame.slots.into_iter().enumerate() {
+        match slot {
+            NativeSlot::Uninit => {}
+            NativeSlot::Scalar(value) => state.write(reg as Reg, value),
+            NativeSlot::Owned(object) => state.write_native_object(reg as Reg, object),
+            NativeSlot::Opaque | NativeSlot::Borrowed { .. } => {
+                panic!("the chain keeps owned and scalar slots")
+            }
+        }
+    }
+    state
+}
+
+#[test]
+fn an_adopted_arena_keeps_tree_handles_and_a_fresh_one_refuses_before_mutation() {
+    let program = wrapped_chain(3);
+    let native = NativeProgram::compile(&program).expect("native tree chain");
+    let mut depth = CallDepth::new(profile(1));
+    let root = depth.admit().expect("root admission");
+
+    let (arena, frame) = suspended_chain(&native);
+    assert_eq!(frame.pc, 3);
+    let NativeSlot::Owned(NativeObject::Tree(suspended)) = &frame.slots[0] else {
+        panic!("the suspended chain is a tree in its arena")
+    };
+    let handle = suspended.handle;
+    let storage = arena.0.clone();
+    let mut state = resumed_chain(&native, frame, Some(arena));
+    assert!(Rc::ptr_eq(&state.tree_storage, &storage));
+    assert_eq!(state.registers[..2], [handle, SLOT_TREE_OBJECT]);
+    let (chunk, _) = native
+        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
+        .expect("resume in the arena");
+    assert!(matches!(chunk, NativeChunk::VmFallback));
+    assert_eq!(state.pc(), 7);
+    let mut value = state.take_owned(0).expect("the finished chain");
+    for _ in 0..3 {
+        let GuestValue::Struct { id, fields } = value else {
+            panic!("each iteration wraps the chain")
+        };
+        assert_eq!(id, StructId(77));
+        value = fields.as_slice()[0].clone();
+    }
+    assert!(matches!(value, GuestValue::Enum { variant: 1, .. }));
+
+    let (_, frame) = suspended_chain(&native);
+    let mut state = resumed_chain(&native, frame, None);
+    assert_eq!(state.registers[1], SLOT_OBJECT);
+    let (chunk, _) = native
+        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
+        .expect("resume in a fresh arena");
+    assert!(matches!(chunk, NativeChunk::VmFallback));
+    assert_eq!(state.pc(), 5);
+    assert_eq!(state.tree_view.field_len, 0);
+    assert!(state.take_owned(3).is_some());
+    depth.retire(root);
+}
+
+const LINEAR_TEMPLATE: &str = include_str!(
+    "../../../tests/fixtures/embedded/templates/memory/a_tree_loop_that_outlives_its_quantum_stays_linear-01.wzi"
+);
+
+fn template(links: u32, depth: u32, calls: u32) -> String {
+    LINEAR_TEMPLATE
+        .replace("__COUNT__", &links.to_string())
+        .replace("__DEPTH__", &depth.to_string())
+        .replace("__CALLS__", &calls.to_string())
+}
+
+/// What a run through the VM shows, and the capacity of the largest tree
+/// arena buffer its native program got back. Without the arena handoff every
+/// resume starts a fresh arena, so no arena outgrows one quantum's trees.
+#[derive(Debug, PartialEq)]
+struct Run {
+    stdout: String,
+    failure: Option<String>,
+    arena_capacity: usize,
+}
+
+fn run_through_vm(source: &str, profile: ExecutionProfile, native_tier: bool) -> Run {
+    let module =
+        crate::project::analyze_source("main", "main.wzi", source.to_string()).expect("analyzes");
+    let session = crate::api::Session::from_modules(vec![module], 0).expect("program session");
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let program = crate::vm::compile(&session.checked, &units).expect("program compiles");
+    let native = NativeProgram::compile(&program).expect("program lowers natively");
+    let main = session.checked.main_fn().expect("program main");
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let failure = {
+        let mut driver = crate::runtime::ProductionDriver::new(
+            Vec::new(),
+            crate::interp::eval::TEST_SEED,
+            &mut stdout,
+            &mut stderr,
+        );
+        let mut vm = if native_tier {
+            crate::vm::Vm::new_native_with_profile(
+                &program,
+                &session.checked,
+                &mut driver,
+                &native,
+                profile,
+            )
+        } else {
+            crate::vm::Vm::new_with_profile(&program, &session.checked, &mut driver, profile)
+        }
+        .expect("program matches its check");
+        vm.call_named_fn(main)
+            .err()
+            .map(|panic| crate::interp::render_panic(&panic, &units))
+    };
+    let arena_capacity = native
+        .tree_field_pool
+        .borrow()
+        .buffer
+        .as_ref()
+        .map_or(0, Vec::capacity);
+    Run {
+        stdout: String::from_utf8(stdout).expect("utf-8 output"),
+        failure,
+        arena_capacity,
+    }
+}
+
+/// Runs natively and on the VM, which must agree, and returns the native run.
+fn agreed(source: &str, profile: ExecutionProfile) -> Run {
+    let native = run_through_vm(source, profile, true);
+    let vm = run_through_vm(source, profile, false);
+    assert_eq!((&native.stdout, &native.failure), (&vm.stdout, &vm.failure));
+    native
+}
+
+#[test]
+fn a_suspended_continuation_resumes_its_trees_in_their_arena() {
+    let run = agreed(&template(20_000, 1, 0), ExecutionProfile::default());
+    assert_eq!(run.stdout, "true 1\n");
+    assert!(run.arena_capacity >= 20_000, "{run:?}");
+}
+
+#[test]
+fn every_frame_of_a_suspended_recursion_resumes_in_its_arena() {
+    let run = agreed(&template(0, 15, 100), ExecutionProfile::default());
+    assert_eq!(run.stdout, "false 101\n");
+    assert_eq!(run.failure, None);
+    assert!(run.arena_capacity >= 131_070, "{run:?}");
+}
+
+#[test]
+fn a_resource_limit_after_a_resumed_recursion_unwinds_in_its_arena() {
+    let run = agreed(&template(0, 15, 100), profile(64));
+    assert_eq!(run.stdout, "");
+    let failure = run
+        .failure
+        .as_deref()
+        .expect("the descent exceeds the limit");
+    assert!(
+        failure.starts_with("resource limit reached: guest-call-depth (limit 64, attempted 65)\n"),
+        "{failure}"
+    );
+    assert!(run.arena_capacity >= 131_070, "{run:?}");
+}
+
+#[test]
+fn a_trap_after_a_suspended_tree_loop_unwinds_in_its_arena() {
+    let run = agreed(
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/memory/a_trap_after_a_suspended_tree_loop_matches_the_vm-01.wzi"
+        ),
+        ExecutionProfile::default(),
+    );
+    let failure = run.failure.as_deref().expect("the chain traps");
+    assert!(
+        failure.starts_with("panic: Int overflow in `+`\n"),
+        "{failure}"
+    );
+    assert!(run.arena_capacity >= 20_000, "{run:?}");
+}
+
+#[test]
+fn a_cancelled_task_with_a_suspended_tree_loop_unwinds_in_its_arena() {
+    let run = agreed(
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/memory/a_cancelled_task_with_a_suspended_tree_loop_matches_the_vm-01.wzi"
+        ),
+        ExecutionProfile::default(),
+    );
+    let failure = run.failure.as_deref().expect("the failing child re-raises");
+    assert!(
+        failure.starts_with("panic: child failed after 199990000\n"),
+        "{failure}"
+    );
+    // Without the handoff one quantum's links fit a 4,096-field buffer, and a
+    // finished chain needs 2,000,001 fields.
+    assert!((8_000..2_000_000).contains(&run.arena_capacity), "{run:?}");
+}
