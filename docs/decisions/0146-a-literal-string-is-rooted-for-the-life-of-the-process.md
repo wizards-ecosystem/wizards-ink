@@ -293,6 +293,12 @@ order:
 
 The CI `miri` job is unchanged.
 
+> **Scope note, 2026-09-26.** The CI `miri` job has since changed: by the owner's decision of
+> 2026-09-22 it runs the scoped set that `scripts/miri_scope.py` names, which keeps this
+> record's literal tests, instead of every `interp::` test, for the reasons in the
+> [runtime TCB record](../research/runtime-tcb-sanitizers-2026-09-22.md). This note changes
+> nothing this record decides.
+
 ## Acceptance
 
 - `cargo miri test -p wizc --lib --locked interp:: -- --skip every_recursive_heap_payload_drops_iteratively_on_a_small_stack`

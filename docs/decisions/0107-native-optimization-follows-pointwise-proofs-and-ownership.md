@@ -92,6 +92,14 @@ representation storage may be reused only when its ownership has ended.**
   geometric growth before inserting, so one large key cannot turn one entry into an
   unrelated multi-gigabyte allocation.
 
+> **Ownership note, 2026-09-26.** A native continuation suspended by a scheduler yield or a
+> spawn handoff holds its tree arena in a record on its VM frame until exactly one state
+> resumes it and adopts the arena, so an arena has one holder at a time and live states still
+> never share a buffer ([native yield record](../research/native-yield-2026-09-23.md)). The
+> owner decided the same day that such an arena is reclaimed at safe points, when no tree
+> from it is live in the continuation's frames; that change is not yet delivered. This note
+> changes nothing else this record decides.
+
 ## Rationale
 
 Instruction-local facts match SSA's proof boundary even though WIR-M uses reusable
