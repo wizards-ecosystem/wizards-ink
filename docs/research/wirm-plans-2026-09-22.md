@@ -332,6 +332,14 @@ every plan kind failed `a_trap_at_a_scope_plan_call_runs_its_entries_as_listed`,
 that commit. The validator now refuses the program that test ran, and the test was replaced
 by the refusal test described above, so no admitted program observes that runtime rule.
 
+In an extraction of `fcaf76c`, deleting that refusal from the validator, so that a scope
+plan at a `Call` with writebacks is admitted, fails exactly the two unchanged tests that
+cover it: `refuses_a_scope_plan_at_a_call_with_writebacks_beside_one_without`, whose
+writeback call is admitted where the refusal at body 0, instruction 0 is expected, and
+`a_call_names_a_scope_plan_only_without_writebacks`, whose edited `taken-owner-trap-01` is
+admitted where the refusal at its `pair` call (body 2, instruction 20) is expected. The other
+132 VM library tests pass, and the same extraction without the deletion passes all 134.
+
 ## A retained place plan that names a consumed temporary
 
 ADR-0147 keeps each writeback's return plan equal to the base's writeback-place plan and
@@ -390,12 +398,9 @@ this measurement. These are single-machine, shared-load numbers and not a genera
 
 ## Gates
 
-Every gate below ran at `d90c707` on the Windows GNU host, from the worktree root with
-`CARGO_BUILD_JOBS=3`; the commit that adds this section changes nothing else. The logs are
-in the retained evidence under `gates-d90c707/`. These runs predate `47a4360`, which added
-the refusal `a call with writebacks names a pending-call plan` after the second review;
-only the VM library tests, strict Clippy for `wizc` and the documentation tests have run at
-a head that includes it.
+Every gate below ran at `fcaf76c`, the code head, on the Windows GNU host, from the worktree
+root with `CARGO_BUILD_JOBS=3`; the commit that adds this section changes nothing else. The
+logs are in the retained evidence under `gates-fcaf76c/`.
 
 | Gate | Command | Result |
 | --- | --- | --- |
@@ -403,21 +408,22 @@ a head that includes it.
 | Clippy | `cargo clippy --all-targets --locked -- -D warnings` | clean |
 | Clippy with the stack profile | `cargo clippy --all-targets --locked --features stack-profile -- -D warnings` | clean |
 | Clippy for wasm32 | `cargo clippy -p wizc --target wasm32-unknown-unknown --locked -- -D warnings` | clean |
-| VM library tests | `cargo test -p wizc --lib vm::` | 132 passed |
-| focused integration suites | `cargo test -p wizc --test vm --test resources --test differential --test corpus --test fixtures --test termination --test concurrency --test call_depth_defaults --test call_depth_children --test call_depth_portable --test call_depth_artifact` | 261 passed; 2 ignored, the two `differential` soaks |
-| complete suite | `cargo test --workspace --locked --no-fail-fast` | 2,821 passed, 0 failed, 3 ignored, in 78 test binaries and three doc-test runs; the ignored tests are the two `differential` soaks and `the_rehearsal_passes_its_own_tests_on_both_backends` |
+| VM library tests | `cargo test -p wizc --lib vm::` | 134 passed |
+| complete suite | `cargo test --workspace --locked --no-fail-fast` | 2,823 passed, 0 failed, 3 ignored, in 78 test binaries and three doc-test runs; the ignored tests are the two `differential` soaks and `the_rehearsal_passes_its_own_tests_on_both_backends` |
 | documentation tests | `cargo test -p wizc --test law --test docs --test links` | 27 passed |
 | agent reference | `node scripts/generate_agent_reference.mjs --check` | clean |
-| site check | `node scripts/check.mjs` from `site/` with `MSYS_NO_PATHCONV=1`, `site/node_modules` a temporary junction to the main checkout's | 40 script tests passed; 45 Astro files, 0 errors, 0 warnings |
-| change contract | the round's trusted checker against this lane's contract | 33 changed paths, all within the declared paths |
+| site check | `node scripts/check.mjs` from `site/` with `MSYS_NO_PATHCONV=1`, `site/node_modules` a temporary junction to the main checkout's | 40 script tests passed; 45 Astro files, 0 errors, 0 warnings, 0 hints |
+| change contract | the round's trusted checker against this lane's contract as amended on 2026-09-26 | 33 changed paths, all within the declared paths |
 
-An earlier run of the complete suite, at `b5720ec`, stopped at `core_law` with Windows error
-0xc0000142 (a DLL-initialization failure under memory pressure) after 13 binaries; this run
-completed every binary.
+The complete suite includes the `vm`, `resources`, `differential`, `corpus`, `fixtures`,
+`termination`, `concurrency` and four `call_depth` integration suites that earlier heads ran
+on their own. An earlier run of the complete suite, at `b5720ec`, stopped at `core_law` with
+Windows error 0xc0000142 (a DLL-initialization failure under memory pressure) after 13
+binaries; this run completed every binary.
 
 The retained memory gate has not run for this change. `./benchmarks/memory/run.ps1 -Samples 3`
 refuses on every commit since `583a4a2`, because the native arena tier prints a different
-`alloc_churn` result from the VM's; the fix is in progress on `lane/native-yield`. This
+`alloc_churn` result from the VM's; the fix is on `lane/native-yield`, not yet on `main`. This
 lane's memory gate runs on a throwaway merge of this branch with that fix, so the unchanged
 retain, clone and allocation counts ADR-0147's acceptance asks for are not shown yet.
 
