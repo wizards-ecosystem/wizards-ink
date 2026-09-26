@@ -1894,24 +1894,6 @@ impl NativeState {
         true
     }
 
-    pub(crate) fn clear_all(&mut self) {
-        assert!(self.call_frames.is_empty() && self.ownership.is_none());
-        self.body = self.root_body;
-        self.summary = None;
-        self.objects.clear();
-        self.views.clear();
-        self.free_objects.clear();
-        self.sync_tree_storage();
-        {
-            let mut tree = self.tree_storage.borrow_mut();
-            tree.fields.clear();
-        }
-        self.refresh_tree_view();
-        for slot in self.registers.as_chunks_mut::<2>().0.iter_mut() {
-            slot[1] = SLOT_UNINIT;
-        }
-    }
-
     pub(crate) fn take_owned(&mut self, reg: Reg) -> Option<GuestValue> {
         self.take_native_object(reg).map(NativeObject::into_value)
     }

@@ -2499,14 +2499,12 @@ impl<'a> Vm<'a> {
             let frame = &self.frames[index];
             (frame.body, frame.base, frame.pc)
         };
-        let mut state = self.frames[index].native.take().unwrap_or_else(|| {
-            self.native
-                .expect("a native region requires a native program")
-                .start_region(body)
-                .expect("a supported native region has compiled state")
-        });
+        let mut state = self
+            .native
+            .expect("a native region requires a native program")
+            .start_region(body)
+            .expect("a supported native region has compiled state");
         state.set_pc(pc);
-        state.clear_all();
         if let Some(arena) = self.frames[index].native_arena.take() {
             state.adopt_arena(arena);
         }
