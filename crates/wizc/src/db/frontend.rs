@@ -7,25 +7,22 @@ use crate::project::{AnalysisIdentity, ModuleData};
 use crate::syntax::lexer::{self, Lexed};
 use crate::syntax::parser::{self, Parsed};
 
-use super::accounting::{
-    CompletedPhase, ModuleKey, PhaseDependencies, PhaseKey, PhaseValue, SourceKey,
-};
-use super::operation;
+use super::accounting::{CompletedPhase, PhaseDependencies, PhaseKey, PhaseValue, SourceHandle};
 use super::phase::{self, PhaseMeter};
-use super::{Db, ModuleFile, SourceFile};
+use super::{Db, ModuleFile, SourceFile, input, operation};
 
-fn source_key(db: &dyn Db, file: SourceFile) -> SourceKey {
-    let (request, _) = operation::context(db);
-    operation::outcome(db, request.source_key_guard(file.path(db), file.text(db)))
+fn source_key(db: &dyn Db, file: SourceFile) -> SourceHandle {
+    input::depend_on_source(db, file);
+    operation::outcome(db, operation::seeded_source(db, file))
 }
 
-fn module_key(db: &dyn Db, module: ModuleFile) -> ModuleKey {
-    let (request, _) = operation::context(db);
-    let view = operation::outcome(db, super::input::module_view(&request, db, module));
-    operation::outcome(
-        db,
-        request.module_key_guard(view.path, view.text, view.name, view.is_prelude),
-    )
+fn module_key(db: &dyn Db, module: ModuleFile) -> PhaseKey {
+    input::depend_on_module(db, module);
+    let (handle, source) = operation::outcome(db, operation::seeded_module(db, module));
+    PhaseKey::Analyze {
+        module: handle,
+        source,
+    }
 }
 
 pub(super) fn lex(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
@@ -47,9 +44,7 @@ pub(super) fn lower(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
 }
 
 pub(super) fn analyze(db: &dyn Db, module: ModuleFile) -> Arc<CompletedPhase> {
-    phase::get_or_memo(db, PhaseKey::Analyze(module_key(db, module)), || {
-        analyze_memo(db, module)
-    })
+    phase::get_or_memo(db, module_key(db, module), || analyze_memo(db, module))
 }
 
 pub(super) fn lexed(node: &CompletedPhase) -> &Arc<Lexed> {
@@ -154,14 +149,13 @@ fn lower_memo(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
 #[salsa::tracked(returns(clone), no_eq)]
 fn analyze_memo(db: &dyn Db, module: ModuleFile) -> Arc<CompletedPhase> {
     db.query_counters().analyze.fetch_add(1, Ordering::Relaxed);
-    let input = module_key(db, module);
-    let key = PhaseKey::Analyze(input.clone());
+    let key = module_key(db, module);
     if let Some(node) = phase::retained(db, &key) {
         node
     } else {
         let meter = operation::outcome(db, PhaseMeter::begin(db, key));
         let dependency = lower(db, module.source(db));
-        let value = operation::outcome(db, module_value(&meter, &input, &dependency));
+        let value = operation::outcome(db, module_value(&meter, key, &dependency));
         operation::outcome(
             db,
             meter.finish(
@@ -174,37 +168,41 @@ fn analyze_memo(db: &dyn Db, module: ModuleFile) -> Arc<CompletedPhase> {
 
 fn module_value(
     meter: &PhaseMeter<'_>,
-    input: &ModuleKey,
+    key: PhaseKey,
     lower: &CompletedPhase,
 ) -> Result<ModuleData, CompilerError> {
+    let PhaseKey::Analyze { module, .. } = key else {
+        return Err(meter.stop_error(CompilerError::Invalidated));
+    };
     let PhaseDependencies::Lower { lex, parse } = &lower.dependencies else {
         return Err(meter.stop_error(CompilerError::Invalidated));
     };
     meter.work(1)?;
     meter.nodes(2)?;
     meter.storage(9 * LOGICAL_SLOT_BYTES)?;
-    let name = meter.copy_text(&input.name)?;
-    let path = meter.copy_text(&input.original_path)?;
-    let source = meter.copy_text(&input.source.text)?;
+    let texts = meter.resolve_module(module)?;
+    let name = meter.copy_text(&texts.name)?;
+    let path = meter.copy_text(&texts.path)?;
+    let source = meter.copy_text(&texts.text)?;
     meter.poll()?;
     Ok(ModuleData::from_analysis(
         name,
         path,
         source,
         AnalysisIdentity::new(
-            Arc::clone(&input.name),
-            Arc::clone(&input.original_path),
-            Arc::clone(&input.source.text),
+            texts.name,
+            texts.path,
+            texts.text,
             Arc::clone(lexed(lex)),
             Arc::clone(parsed(parse)),
             Arc::clone(lowered(lower)),
         ),
-        input.is_prelude,
+        texts.is_prelude,
     ))
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 mod analyze_tests;

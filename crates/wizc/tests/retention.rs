@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use wizc::api::{RetainedCounts, Session};
+use wizc::api::{ArenaCounts, RetainedCounts, Session};
 use wizc::compiler_control::{
     CancellationHandle, CompilerLimits, CompilerProfile, CompilerRequest,
 };
@@ -203,6 +203,9 @@ struct Withdrawals {
 /// program inputs, and trait tables, and keeps at most one spare per source
 /// input and one spare program input while a candidate is prepared or was
 /// just discarded.
+///
+/// Between operations the arenas hold only what memoized phases own: at most the active,
+/// spare and one retiring version per input plus its three names; the rest die with a request.
 fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static str> {
     if now.source_inputs != first.source_inputs {
         return Some("source inputs");
@@ -218,6 +221,38 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
     }
     if now.trait_tables != first.trait_tables {
         return Some("trait tables");
+    }
+    let arenas = now.arenas;
+    let versions = 2 * first.source_inputs + 1;
+    if arenas.roots != 0 {
+        return Some("arena roots");
+    }
+    if arenas.roles != 0 {
+        return Some("arena roles");
+    }
+    if arenas.programs != 0 {
+        return Some("arena programs");
+    }
+    if arenas.sources > versions {
+        return Some("arena sources");
+    }
+    if arenas.modules > versions {
+        return Some("arena modules");
+    }
+    if arenas.texts > 3 * first.source_inputs + versions {
+        return Some("arena texts");
+    }
+    if arenas.logical_capacity != first.arenas.logical_capacity {
+        return Some("arena logical capacity");
+    }
+    let live = arenas.texts
+        + arenas.sources
+        + arenas.modules
+        + arenas.programs
+        + arenas.roles
+        + arenas.roots;
+    if (arenas.free_slots + live) as u64 > arenas.logical_capacity {
+        return Some("arena free slots");
     }
     None
 }
@@ -301,11 +336,14 @@ impl Measurement {
         out.push_str("\"samples\":[");
         for (index, sample) in self.samples.iter().enumerate() {
             let separator = if index == 0 { "" } else { "," };
+            let arenas = sample.retained.arenas;
             let _ = write!(
                 out,
                 "{separator}{{\"operations\":{},\"liveBytes\":{},\"sourceInputs\":{},\
                  \"spareSourceInputs\":{},\"programInputs\":{},\"spareProgramInputs\":{},\
-                 \"traitTables\":{}}}",
+                 \"traitTables\":{},\"arenaTexts\":{},\"arenaSources\":{},\"arenaModules\":{},\
+                 \"arenaPrograms\":{},\"arenaRoles\":{},\"arenaRoots\":{},\"arenaFreeSlots\":{},\
+                 \"arenaLogicalCapacity\":{}}}",
                 sample.operations,
                 sample.live_bytes,
                 sample.retained.source_inputs,
@@ -313,6 +351,14 @@ impl Measurement {
                 sample.retained.program_inputs,
                 sample.retained.spare_program_inputs,
                 sample.retained.trait_tables,
+                arenas.texts,
+                arenas.sources,
+                arenas.modules,
+                arenas.programs,
+                arenas.roles,
+                arenas.roots,
+                arenas.free_slots,
+                arenas.logical_capacity,
             );
         }
         out.push_str("]}");
@@ -721,12 +767,23 @@ fn withdrawal_is_classified_by_the_phase_it_reaches() {
     assert_eq!(session.revision(&file).unwrap(), Some(before + 2));
 }
 
+/// A warmed session at every arena bound, so one more of anything trips it.
 const WARMED: RetainedCounts = RetainedCounts {
     source_inputs: 10,
     spare_source_inputs: 1,
     program_inputs: 1,
     spare_program_inputs: 1,
     trait_tables: 5,
+    arenas: ArenaCounts {
+        texts: 3 * 10 + 21,
+        sources: 21,
+        modules: 21,
+        programs: 0,
+        roles: 0,
+        roots: 0,
+        free_slots: 3,
+        logical_capacity: 51 + 21 + 21 + 3,
+    },
 };
 
 fn synthetic(
@@ -789,7 +846,7 @@ type Grow = fn(&mut RetainedCounts);
 /// Every owner dimension the session reports is gated, and the failure names it.
 #[test]
 fn every_retained_owner_dimension_is_gated() {
-    let grown: [(&str, Grow); 5] = [
+    let grown: [(&str, Grow); 13] = [
         ("source inputs", |counts| counts.source_inputs += 1),
         ("spare source inputs", |counts| {
             counts.spare_source_inputs = counts.source_inputs + 1
@@ -799,6 +856,16 @@ fn every_retained_owner_dimension_is_gated() {
             counts.spare_program_inputs = 2
         }),
         ("trait tables", |counts| counts.trait_tables += 1),
+        ("arena texts", |counts| counts.arenas.texts += 1),
+        ("arena sources", |counts| counts.arenas.sources += 1),
+        ("arena modules", |counts| counts.arenas.modules += 1),
+        ("arena programs", |counts| counts.arenas.programs = 1),
+        ("arena roles", |counts| counts.arenas.roles = 1),
+        ("arena roots", |counts| counts.arenas.roots = 1),
+        ("arena free slots", |counts| counts.arenas.free_slots += 1),
+        ("arena logical capacity", |counts| {
+            counts.arenas.logical_capacity += 1
+        }),
     ];
     for (owner, grow) in grown {
         let measurement = synthetic(
@@ -826,6 +893,16 @@ fn a_large_but_bounded_retained_state_passes() {
         program_inputs: 1,
         spare_program_inputs: 1,
         trait_tables: 5,
+        arenas: ArenaCounts {
+            texts: 400,
+            sources: 200,
+            modules: 200,
+            programs: 0,
+            roles: 0,
+            roots: 0,
+            free_slots: 24,
+            logical_capacity: 1024,
+        },
     };
     assert!(synthetic(|_| 512 * 1_048_576, |_| wide).plateaus().is_ok());
 }

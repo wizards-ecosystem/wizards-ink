@@ -1,26 +1,52 @@
-use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
-use crate::compiler_control::materialize::{Budget, reserve_map, reserve_vec, text_eq};
+use crate::compiler_control::materialize::{Budget, next_len, reserve_vec, text_eq};
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
-use crate::db::accounting::SourceKey;
+use crate::db::accounting::SourceHandle;
+use crate::db::intern::{Buckets, fingerprint};
+use crate::db::{Db, SourceFile};
 
 use super::{Request, RequestLease};
 
-#[derive(Default)]
-pub(super) struct SourceRegistry {
-    files: HashMap<Arc<str>, Versions>,
-    aliases: HashMap<Arc<str>, Arc<str>>,
-    file_capacity: u64,
-    alias_capacity: u64,
-    file_hash_work: u64,
-    alias_hash_work: u64,
+/// One admitted source: the canonical file it belongs to and its exact text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::db) struct AdmittedSource {
+    pub(in crate::db) file: Arc<str>,
+    pub(in crate::db) text: Arc<str>,
 }
 
-#[derive(Default)]
-struct Versions {
-    values: Vec<Arc<str>>,
-    capacity: u64,
+pub(super) struct SourceRegistry<S = RandomState> {
+    files: Vec<FileEntry>,
+    files_capacity: u64,
+    file_buckets: Buckets<u32>,
+    hasher: S,
+}
+
+struct FileEntry {
+    file: Arc<str>,
+    versions: Vec<Arc<str>>,
+    versions_capacity: u64,
+}
+
+enum FilePlan {
+    Existing(u32),
+    Fresh {
+        slot: crate::db::intern::BucketSlot<u32>,
+        versions: Vec<Arc<str>>,
+        versions_capacity: u64,
+    },
+}
+
+impl<S: Default> Default for SourceRegistry<S> {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            files_capacity: 0,
+            file_buckets: Buckets::default(),
+            hasher: S::default(),
+        }
+    }
 }
 
 impl Request {
@@ -28,11 +54,11 @@ impl Request {
         RequestLease::take(&self.control, &self.sources)
     }
 
-    pub(in crate::db) fn source_key(
+    pub(in crate::db) fn source_admission(
         &self,
         path: &str,
         text: &str,
-    ) -> Result<SourceKey, CompilerError> {
+    ) -> Result<AdmittedSource, CompilerError> {
         self.poll()?;
         self.control
             .check_source_bytes(bytes(&self.control, text)?)?;
@@ -40,44 +66,54 @@ impl Request {
         sources.admit(&self.control, path, text)
     }
 
-    pub(in crate::db) fn source_key_guard(
+    /// Admits `file` to this request and interns it under the request's root
+    /// in `db`, returning its canonical file and its source handle.
+    pub(in crate::db) fn admit_source_input(
         &self,
-        path: &str,
-        text: &str,
-    ) -> Result<SourceKey, CompilerError> {
-        self.poll()?;
-        let sources = self.source_registry()?;
-        sources.guard(&self.control, path, text)
+        db: &dyn Db,
+        file: SourceFile,
+    ) -> Result<(Arc<str>, SourceHandle), CompilerError> {
+        let admitted = self.source_admission(file.path(db), file.text(db))?;
+        let bound = self.bind(db)?;
+        let source = bound.store().retain_source(
+            &self.control,
+            bound.root(),
+            &admitted.file,
+            &admitted.text,
+        )?;
+        Ok((admitted.file, source))
     }
 }
 
-impl SourceRegistry {
-    fn guard(
+impl<S: BuildHasher> SourceRegistry<S> {
+    fn find_file(
         &self,
         budget: &dyn Budget,
-        path: &str,
-        text: &str,
-    ) -> Result<SourceKey, CompilerError> {
-        budget.lookup(bytes(budget, path)?)?;
-        let file = self
-            .aliases
-            .get(path)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        budget.lookup(bytes(budget, file)?)?;
-        let versions = self
-            .files
-            .get(file)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        for previous in &versions.values {
+        fingerprint: u64,
+        file: &str,
+    ) -> Result<Option<u32>, CompilerError> {
+        for &index in self.file_buckets.candidates(budget, fingerprint)? {
             budget.work(1)?;
-            if text_eq(budget, previous, text)? {
-                return Ok(SourceKey {
-                    file: file.clone(),
-                    text: previous.clone(),
-                });
+            if text_eq(budget, &self.files[index as usize].file, file)? {
+                return Ok(Some(index));
             }
         }
-        Err(budget.stop_error(CompilerError::Invalidated))
+        Ok(None)
+    }
+
+    fn find_version(
+        &self,
+        budget: &dyn Budget,
+        file: u32,
+        text: &str,
+    ) -> Result<Option<usize>, CompilerError> {
+        for (index, version) in self.files[file as usize].versions.iter().enumerate() {
+            budget.work(1)?;
+            if text_eq(budget, version, text)? {
+                return Ok(Some(index));
+            }
+        }
+        Ok(None)
     }
 
     fn admit(
@@ -85,143 +121,112 @@ impl SourceRegistry {
         budget: &CompilerControl,
         path: &str,
         text: &str,
-    ) -> Result<SourceKey, CompilerError> {
+    ) -> Result<AdmittedSource, CompilerError> {
         budget.work(1)?;
         let canonical = crate::project::file_key_with_budget(budget, path)?;
-        budget.lookup(bytes(budget, &canonical)?)?;
-        let previous = self.files.get_key_value(canonical.as_str());
-        let mut matching = None;
-        if let Some((_, versions)) = previous {
-            for index in 0..versions.values.len() {
-                budget.work(1)?;
-                if text_eq(budget, &versions.values[index], text)? {
-                    matching = Some(index);
-                    break;
-                }
-            }
-        }
-        budget.lookup(bytes(budget, path)?)?;
-        let new_alias = !self.aliases.contains_key(path);
-        let new_file = previous.is_none();
-        let new_version = matching.is_none();
-        if new_version {
+        let file_fingerprint = fingerprint(budget, &self.hasher, &canonical)?;
+        let existing_file = self.find_file(budget, file_fingerprint, &canonical)?;
+        let existing_version = match existing_file {
+            Some(file) => self.find_version(budget, file, text)?,
+            None => None,
+        };
+        if existing_version.is_none() {
             budget.charge(CompilerUsage {
                 operation_source_bytes: bytes(budget, text)?,
                 ..CompilerUsage::default()
             })?;
         }
         record(budget, 2)?;
-        let file = match previous {
-            Some((file, _)) => file.clone(),
+        let file_text = match existing_file {
+            Some(file) => self.files[file as usize].file.clone(),
             None => {
-                record(budget, 1)?;
-                record(budget, 0)?;
+                record(budget, 2)?;
                 retain_text(budget, &canonical)?
             }
         };
-        let text = match matching {
-            Some(index) => previous.expect("matched source file").1.values[index].clone(),
-            None => retain_text(budget, text)?,
+        let version_text = match (existing_file, existing_version) {
+            (Some(file), Some(version)) => self.files[file as usize].versions[version].clone(),
+            _ => retain_text(budget, text)?,
         };
-        let alias = if new_alias {
-            record(budget, 2)?;
-            Some(retain_text(budget, path)?)
-        } else {
-            None
+        let file_plan = match existing_file {
+            Some(file) => {
+                if existing_version.is_none() {
+                    let entry = &mut self.files[file as usize];
+                    let required = next_len(budget, entry.versions.len())?;
+                    reserve_vec(
+                        budget,
+                        &mut entry.versions,
+                        &mut entry.versions_capacity,
+                        required,
+                    )?;
+                }
+                FilePlan::Existing(file)
+            }
+            None => {
+                let required = next_len(budget, self.files.len())?;
+                u32::try_from(required).map_err(|_| budget.overflow_error())?;
+                reserve_vec(budget, &mut self.files, &mut self.files_capacity, required)?;
+                let slot = self.file_buckets.reserve(budget, file_fingerprint)?;
+                let mut versions = Vec::new();
+                let mut versions_capacity = 0;
+                reserve_vec(budget, &mut versions, &mut versions_capacity, 1)?;
+                FilePlan::Fresh {
+                    slot,
+                    versions,
+                    versions_capacity,
+                }
+            }
         };
-        let next_file_hash_work = if new_file {
-            add(budget, self.file_hash_work, hash_work(budget, &canonical)?)?
-        } else {
-            self.file_hash_work
-        };
-        let next_alias_hash_work = if new_alias {
-            add(budget, self.alias_hash_work, hash_work(budget, path)?)?
-        } else {
-            self.alias_hash_work
-        };
-        if new_alias {
-            let required = next_len(budget, self.aliases.len())?;
-            reserve_keys(
-                budget,
-                &mut self.aliases,
-                &mut self.alias_capacity,
-                required,
-                self.alias_hash_work,
-            )?;
-        }
-        let fresh = if new_file {
-            let mut versions = Versions::default();
-            let required = next_len(budget, self.files.len())?;
-            reserve_keys(
-                budget,
-                &mut self.files,
-                &mut self.file_capacity,
-                required,
-                self.file_hash_work,
-            )?;
-            reserve_vec(budget, &mut versions.values, &mut versions.capacity, 1)?;
-            Some(versions)
-        } else {
-            None
-        };
-        if !new_file && new_version {
-            budget.lookup(bytes(budget, &canonical)?)?;
-            let versions = self
-                .files
-                .get_mut(canonical.as_str())
-                .expect("admitted file");
-            let required = next_len(budget, versions.values.len())?;
-            reserve_vec(
-                budget,
-                &mut versions.values,
-                &mut versions.capacity,
-                required,
-            )?;
-        }
-        if new_file || new_version {
-            budget.work(1)?;
-            budget.lookup(bytes(budget, &canonical)?)?;
-        }
-        if new_alias {
-            budget.lookup(bytes(budget, path)?)?;
-        }
         budget.work(1)?;
         budget.poll()?;
         drop(canonical);
-        if let Some(mut fresh) = fresh {
-            fresh.values.push(text.clone());
-            self.files.insert(file.clone(), fresh);
-        } else if new_version {
-            self.files
-                .get_mut(file.as_ref())
-                .expect("admitted file")
-                .values
-                .push(text.clone());
+        match file_plan {
+            FilePlan::Existing(file) => {
+                if existing_version.is_none() {
+                    self.files[file as usize]
+                        .versions
+                        .push(version_text.clone());
+                }
+            }
+            FilePlan::Fresh {
+                slot,
+                mut versions,
+                versions_capacity,
+            } => {
+                versions.push(version_text.clone());
+                let file = u32::try_from(self.files.len()).expect("reserved file indexes fit");
+                self.files.push(FileEntry {
+                    file: file_text.clone(),
+                    versions,
+                    versions_capacity,
+                });
+                self.file_buckets.insert(slot, file);
+            }
         }
-        if let Some(alias) = alias {
-            self.aliases.insert(alias, file.clone());
-        }
-        self.file_hash_work = next_file_hash_work;
-        self.alias_hash_work = next_alias_hash_work;
-        Ok(SourceKey { file, text })
+        Ok(AdmittedSource {
+            file: file_text,
+            text: version_text,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn counts(&self) -> (usize, u64) {
+        (self.files.len(), self.files_capacity)
+    }
+
+    #[cfg(test)]
+    pub(super) fn version_capacity(&self, file: usize) -> u64 {
+        self.files[file].versions_capacity
+    }
+
+    #[cfg(test)]
+    pub(super) fn admitted_versions(&self, file: usize) -> usize {
+        self.files[file].versions.len()
     }
 }
 
 pub(super) fn bytes(budget: &dyn Budget, text: &str) -> Result<u64, CompilerError> {
     u64::try_from(text.len()).map_err(|_| budget.overflow_error())
-}
-
-pub(super) fn add(budget: &dyn Budget, left: u64, right: u64) -> Result<u64, CompilerError> {
-    left.checked_add(right)
-        .ok_or_else(|| budget.overflow_error())
-}
-
-pub(super) fn next_len(budget: &dyn Budget, length: usize) -> Result<usize, CompilerError> {
-    length.checked_add(1).ok_or_else(|| budget.overflow_error())
-}
-
-pub(super) fn hash_work(budget: &dyn Budget, text: &str) -> Result<u64, CompilerError> {
-    add(budget, 1, bytes(budget, text)?)
 }
 
 pub(super) fn record(budget: &dyn Budget, references: u64) -> Result<(), CompilerError> {
@@ -245,19 +250,5 @@ pub(super) fn retain_text(budget: &dyn Budget, text: &str) -> Result<Arc<str>, C
     Ok(Arc::from(text))
 }
 
-pub(super) fn reserve_keys<V>(
-    budget: &dyn Budget,
-    values: &mut HashMap<Arc<str>, V>,
-    capacity: &mut u64,
-    required: usize,
-    hash_work: u64,
-) -> Result<(), CompilerError> {
-    let required_u64 = u64::try_from(required).map_err(|_| budget.overflow_error())?;
-    if required_u64 > *capacity {
-        budget.work(hash_work)?;
-    }
-    reserve_map(budget, values, capacity, required)
-}
-
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

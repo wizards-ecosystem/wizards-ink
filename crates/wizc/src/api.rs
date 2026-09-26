@@ -29,6 +29,7 @@ use crate::compiler_control::materialize::{
     retire_aggregate_owner, retire_owned_text, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+pub use crate::db::ArenaCounts;
 use crate::db::{AnalysisPurpose, AnalysisRole};
 use crate::db::{ModuleFile, Program, QueryCounts, SourceFile};
 use crate::diagnostics::Diagnostic;
@@ -73,7 +74,8 @@ pub struct Session {
 
 /// Application-owned session counts exposed to retention measurements.
 ///
-/// Salsa-owned inputs, memos, revisions, and database state are excluded.
+/// Salsa-owned inputs, memos, revisions, and database state are excluded,
+/// except through the arena records its memoized phase results own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[doc(hidden)]
 pub struct RetainedCounts {
@@ -82,6 +84,7 @@ pub struct RetainedCounts {
     pub program_inputs: usize,
     pub spare_program_inputs: usize,
     pub trait_tables: usize,
+    pub arenas: ArenaCounts,
 }
 
 /// A point in a file, as an editor thinks of it.
@@ -458,6 +461,7 @@ impl Session {
             program_inputs: 1,
             spare_program_inputs: usize::from(self.program.has_spare()),
             trait_tables: self.checked.world().trait_table_entries(),
+            arenas: self.db.arena_counts(),
         }
     }
 

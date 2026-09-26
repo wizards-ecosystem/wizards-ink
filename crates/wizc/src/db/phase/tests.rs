@@ -1,20 +1,22 @@
 use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
 
 use super::*;
 use crate::ast::Module;
-use crate::compiler_control::CompilerLimits;
+use crate::compiler_control::{CompilerLimits, CompilerProfile};
 use crate::db::SalsaDatabase;
 use crate::db::SourceFile;
-use crate::db::accounting::{AnalysisPurpose, SourceKey};
+use crate::db::accounting::{AnalysisPurpose, AnalysisRole, ArenaStore, SourceHandle};
 use crate::lower::Lowered;
+use crate::project::{AnalysisIdentity, ModuleData};
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::{Child, Node, NodeId, SyntaxTree};
-use salsa::Setter;
+use salsa::{Database, Setter};
 
 fn request() -> Request {
     Request::new(CompilerLimits::default().validate().unwrap())
@@ -34,11 +36,24 @@ fn role(purpose: AnalysisPurpose) -> AnalysisRole {
     }
 }
 
-fn key(db: &dyn Db, file: SourceFile, phase: fn(SourceKey) -> PhaseKey) -> PhaseKey {
-    phase(SourceKey {
-        file: Arc::from(file.path(db).as_str()),
-        text: Arc::from(file.text(db).as_str()),
-    })
+/// Admits the input's text to the active request and keys it in the arena.
+fn key(db: &dyn Db, file: SourceFile, phase: fn(SourceHandle) -> PhaseKey) -> PhaseKey {
+    let active = operation::context(db);
+    let admitted = operation::outcome(
+        db,
+        active
+            .request
+            .source_admission(file.path(db), file.text(db)),
+    );
+    phase(operation::outcome(
+        db,
+        active.bound.store().retain_source(
+            active.request.control(),
+            active.bound.root(),
+            &admitted.file,
+            &admitted.text,
+        ),
+    ))
 }
 
 fn usage(work: u64, storage: u64) -> CompilerUsage {
@@ -49,14 +64,15 @@ fn usage(work: u64, storage: u64) -> CompilerUsage {
     }
 }
 
+/// Each phase's declared bill plus the two units its record retention costs.
 fn assert_lower_dag(node: &CompletedPhase) {
-    assert_eq!(node.exclusive, usage(5, 40));
+    assert_eq!(node.exclusive, usage(5 + 2, 40));
     let PhaseDependencies::Lower { lex, parse } = &node.dependencies else {
         panic!("lowering returned another dependency topology")
     };
-    assert_eq!(lex.exclusive, usage(2, 16));
+    assert_eq!(lex.exclusive, usage(2 + 2, 16));
     assert!(matches!(&lex.dependencies, PhaseDependencies::Lex));
-    assert_eq!(parse.exclusive, usage(3, 24));
+    assert_eq!(parse.exclusive, usage(3 + 2, 24));
     let PhaseDependencies::Parse { lex: parse_lex } = &parse.dependencies else {
         panic!("parser returned another dependency topology")
     };
@@ -73,6 +89,25 @@ fn parse_phase(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
 
 fn lower_phase(db: &dyn Db, file: SourceFile) -> Arc<CompletedPhase> {
     get_or_memo(db, key(db, file, PhaseKey::Lower), || lower_memo(db, file))
+}
+
+fn retained_phase(
+    db: &dyn Db,
+    request: &Request,
+    role: &AnalysisRole,
+    node: &CompletedPhase,
+) -> Arc<CompletedPhase> {
+    let bound = request.bind(db).unwrap();
+    let role = bound
+        .store()
+        .retain_role(request.control(), bound.root(), role)
+        .unwrap();
+    bound
+        .ledger()
+        .unwrap()
+        .lookup(role, node.key())
+        .unwrap()
+        .unwrap()
 }
 
 // These fixed payload builders exercise phase accounting, not frontend semantics.
@@ -184,11 +219,16 @@ fn a_warm_parent_admits_all_children_without_double_billing_shared_dependencies(
     let PhaseDependencies::Lower { lex, parse } = &result.dependencies else {
         panic!("lowering returned another dependency topology")
     };
+    let bound = warm.bind(&db).unwrap();
+    let role = bound
+        .store()
+        .retain_role(warm.control(), bound.root(), &role)
+        .unwrap();
     for child in [lex, parse] {
-        let retained = warm
+        let retained = bound
             .ledger()
             .unwrap()
-            .lookup(&role, &child.key)
+            .lookup(role, child.key())
             .unwrap()
             .unwrap();
         assert!(Arc::ptr_eq(&retained, child));
@@ -228,11 +268,16 @@ fn sequential_roles_share_the_owner_but_each_owe_the_full_dag() {
     let first = operation::run(&db, &request, &check, || lower_phase(&db, file)).unwrap();
     assert_lower_dag(&first);
     let counts = db.query_counts();
+    let bound = request.bind(&db).unwrap();
+    let discovery_handle = bound
+        .store()
+        .retain_role(request.control(), bound.root(), &discovery)
+        .unwrap();
     assert!(
-        request
+        bound
             .ledger()
             .unwrap()
-            .lookup(&discovery, &first.key)
+            .lookup(discovery_handle, first.key())
             .unwrap()
             .is_none()
     );
@@ -242,10 +287,10 @@ fn sequential_roles_share_the_owner_but_each_owe_the_full_dag() {
         panic!("lowering returned another dependency topology")
     };
     for node in [lex, parse, &second] {
-        let retained = request
+        let retained = bound
             .ledger()
             .unwrap()
-            .lookup(&discovery, &node.key)
+            .lookup(discovery_handle, node.key())
             .unwrap()
             .unwrap();
         assert!(Arc::ptr_eq(&retained, node));
@@ -314,4 +359,224 @@ fn cancellation_keeps_completed_children_pure_and_a_retry_owes_their_bill() {
         ),
         (1, 1, 1)
     );
+    let lookup = retained_phase(&db, &retry, &role, &lowered);
+    assert!(Arc::ptr_eq(&lookup, &lowered));
+}
+
+/// The two store calls a phase meter makes, both of which lease the store.
+#[derive(Clone, Copy, Debug)]
+enum StoreCall {
+    Resolve,
+    Finish,
+}
+
+/// Begins an analysis of `file` whose key names a module over the lowered source.
+fn analysis_meter(db: &dyn Db, file: SourceFile) -> (PhaseMeter<'_>, Arc<CompletedPhase>) {
+    let lower = lower_phase(db, file);
+    let PhaseKey::Lower(source) = lower.key() else {
+        panic!("lowering returned another key")
+    };
+    let active = operation::context(db);
+    let module = operation::outcome(
+        db,
+        active.bound.store().retain_module(
+            active.request.control(),
+            active.bound.root(),
+            &Arc::from("ordinary"),
+            &Arc::from("ordinary.wzi"),
+            source,
+            false,
+        ),
+    );
+    let key = PhaseKey::Analyze { module, source };
+    (operation::outcome(db, PhaseMeter::begin(db, key)), lower)
+}
+
+fn call_store(
+    meter: PhaseMeter<'_>,
+    lower: Arc<CompletedPhase>,
+    call: StoreCall,
+) -> Result<(), CompilerError> {
+    let PhaseKey::Analyze { module, .. } = meter.key else {
+        panic!("the meter analyzes a module")
+    };
+    match call {
+        StoreCall::Resolve => meter.resolve_module(module).map(drop),
+        StoreCall::Finish => {
+            let (PhaseValue::Lower(lowered), PhaseDependencies::Lower { lex, parse }) =
+                (&lower.value, &lower.dependencies)
+            else {
+                panic!("lowering returned another phase")
+            };
+            let (PhaseValue::Lex(lexed), PhaseValue::Parse(parsed)) = (&lex.value, &parse.value)
+            else {
+                panic!("lowering depends on other phases")
+            };
+            let identity = AnalysisIdentity::new(
+                Arc::from("ordinary"),
+                Arc::from("ordinary.wzi"),
+                Arc::from("a"),
+                Arc::clone(lexed),
+                Arc::clone(parsed),
+                Arc::clone(lowered),
+            );
+            let value = ModuleData::from_analysis(
+                "ordinary".into(),
+                "ordinary.wzi".into(),
+                "a".into(),
+                identity,
+                false,
+            );
+            meter
+                .finish(
+                    PhaseValue::Analyze(Arc::new(value)),
+                    PhaseDependencies::Analyze {
+                        lower: Arc::clone(&lower),
+                    },
+                )
+                .map(drop)
+        }
+    }
+}
+
+/// With the database and every request gone nothing holds a record, and the
+/// store still leases.
+fn assert_released_and_usable(store: &ArenaStore) {
+    let counts = store.counts();
+    assert_eq!(
+        (
+            counts.texts,
+            counts.sources,
+            counts.modules,
+            counts.programs,
+            counts.roles,
+            counts.roots
+        ),
+        (0, 0, 0, 0, 0, 0)
+    );
+    let control = CompilerControl::new(CompilerProfile::default());
+    let root = store.create_root(&control).unwrap();
+    store.release_root(root);
+}
+
+#[test]
+fn cancellation_delivered_while_the_store_lease_is_held_surfaces_as_an_error() {
+    for call in [StoreCall::Resolve, StoreCall::Finish] {
+        let db = SalsaDatabase::default();
+        let file = input_source(&db, "ordinary.wzi", "a");
+        let store = Arc::clone(db.arena_store());
+        let cancelled = request();
+        let handle = cancelled.cancel_handle();
+        let result = operation::run(&db, &cancelled, &role(AnalysisPurpose::Check), || {
+            let (meter, lower) = analysis_meter(&db, file);
+            let before = store.counts();
+            store.inside_next_lease(move || {
+                std::thread::scope(|scope| {
+                    scope.spawn(|| assert!(handle.cancel()));
+                });
+            });
+            assert_eq!(
+                call_store(meter, lower, call),
+                Err(CompilerError::Cancelled),
+                "{call:?}"
+            );
+            assert_eq!(store.counts(), before, "{call:?}");
+        });
+        assert_eq!(result, Err(CompilerError::Cancelled), "{call:?}");
+        drop((db, cancelled));
+        assert_released_and_usable(&store);
+    }
+}
+
+#[test]
+fn a_revision_cancelled_while_the_store_lease_is_held_unwinds_after_the_lease_returns() {
+    for call in [StoreCall::Resolve, StoreCall::Finish] {
+        let db = SalsaDatabase::default();
+        let file = input_source(&db, "ordinary.wzi", "a");
+        let store = Arc::clone(db.arena_store());
+        let token = db.cancellation_token();
+        let request = request();
+        let before = Cell::new(CompilerUsage::default());
+        let unwound = catch_unwind(AssertUnwindSafe(|| {
+            operation::run(&db, &request, &role(AnalysisPurpose::Check), || {
+                let (meter, lower) = analysis_meter(&db, file);
+                store.inside_next_lease(move || {
+                    std::thread::scope(|scope| {
+                        scope.spawn(|| token.cancel());
+                    });
+                });
+                before.set(request.control().usage());
+                let returned = call_store(meter, lower, call);
+                panic!("{call:?} returned {returned:?} from a cancelled revision")
+            })
+        }));
+        let payload = unwound.expect_err("a cancelled revision unwinds");
+        assert!(
+            matches!(
+                payload.downcast_ref::<salsa::Cancelled>(),
+                Some(salsa::Cancelled::Local)
+            ),
+            "{call:?}"
+        );
+        assert_eq!(request.control().stop_reason(), None, "{call:?}");
+        // The whole store bill came before the unwind, so the operation ran to its
+        // end and returned the lease: five resolutions, or two retentions of two
+        // units each. A budget that unwound at its revision check would stop after
+        // its first unit.
+        let store_bill = match call {
+            StoreCall::Resolve => 5,
+            StoreCall::Finish => 2 * 2,
+        };
+        assert_eq!(
+            request.control().usage().checked_sub(before.get()),
+            Some(usage(store_bill, 0)),
+            "{call:?}"
+        );
+        drop((db, request));
+        assert_released_and_usable(&store);
+    }
+}
+
+#[test]
+fn a_meter_budgets_a_store_call_without_unwinding_on_a_cancelled_revision() {
+    let db = SalsaDatabase::default();
+    let file = input_source(&db, "ordinary.wzi", "a");
+    let request = request();
+    let unwound = catch_unwind(AssertUnwindSafe(|| {
+        operation::run(&db, &request, &role(AnalysisPurpose::Check), || {
+            let meter =
+                operation::outcome(&db, PhaseMeter::begin(&db, key(&db, file, PhaseKey::Lex)));
+            db.cancellation_token().cancel();
+            let store_budget = Recorded(&meter);
+            assert_eq!(Budget::charge(&store_budget, usage(1, 8)), Ok(()));
+            assert_eq!(Budget::poll(&store_budget), Ok(()));
+            assert_eq!(meter.exclusive.get(), usage(1, 8));
+            let returned = meter.charge(usage(1, 8));
+            panic!("a phase charge returned {returned:?} from a cancelled revision")
+        })
+    }));
+    let payload = unwound.expect_err("a cancelled revision unwinds");
+    assert!(matches!(
+        payload.downcast_ref::<salsa::Cancelled>(),
+        Some(salsa::Cancelled::Local)
+    ));
+}
+
+#[test]
+fn memoized_phases_keep_their_records_alive_across_requests() {
+    let db = SalsaDatabase::default();
+    let file = input_source(&db, "ordinary.wzi", "a");
+    let role = role(AnalysisPurpose::Check);
+    let cold = request();
+    let original = operation::run(&db, &cold, &role, || lower_phase(&db, file)).unwrap();
+    drop(cold);
+    let counts = db.arena_store().counts();
+    assert_eq!((counts.sources, counts.roots, counts.roles), (1, 0, 0));
+    let warm = request();
+    let again = operation::run(&db, &warm, &role, || lower_phase(&db, file)).unwrap();
+    assert_eq!(again.key(), original.key());
+    assert!(Arc::ptr_eq(&again, &original));
+    drop((warm, again, original));
+    assert_eq!(db.arena_store().counts().sources, 1);
+    drop(db);
 }

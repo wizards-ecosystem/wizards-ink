@@ -42,12 +42,16 @@ fn source_phase(
     query: fn(&dyn Db, SourceFile) -> Arc<CompletedPhase>,
 ) -> Arc<CompletedPhase> {
     let request = request();
-    let source = request.source_key(file.path(db), file.text(db)).unwrap();
+    let (canonical, source) = request.admit_source_input(db, file).unwrap();
     let role = AnalysisRole {
-        root: source.file,
+        root: canonical,
         purpose: AnalysisPurpose::Check,
     };
-    let phase = operation::run(db, &request, &role, || query(db, file)).unwrap();
+    let phase = operation::run(db, &request, &role, || {
+        operation::outcome(db, operation::seed_source(db, file, source));
+        query(db, file)
+    })
+    .unwrap();
     request.try_publish().unwrap();
     phase
 }
@@ -60,8 +64,21 @@ fn parse_dag_usage(node: &CompletedPhase) -> CompilerUsage {
     lex.exclusive.checked_add(node.exclusive).unwrap()
 }
 
+/// The lexer and parser bills of an empty source, each with its phase's
+/// two-unit record retention.
+const PARSE_DAG: CompilerUsage = CompilerUsage {
+    work: 15 + 2 * 2,
+    storage: 960,
+    operation_source_bytes: 0,
+    modules: 0,
+    import_edges: 0,
+    program_targets: 0,
+    diagnostics: 0,
+    answer_bytes: 0,
+};
+
 fn assert_parse_dag(node: &CompletedPhase) {
-    assert_eq!(parse_dag_usage(node), usage(15, 960));
+    assert_eq!(parse_dag_usage(node), PARSE_DAG);
 }
 
 fn assert_lower_dag(node: &CompletedPhase) {
@@ -73,11 +90,11 @@ fn assert_lower_dag(node: &CompletedPhase) {
     };
     assert!(Arc::ptr_eq(lex, parse_lex));
     let parse_usage = parse_dag_usage(parse);
-    assert_eq!(parse_usage, usage(15, 960));
-    assert_eq!(node.exclusive, usage(2, 128));
+    assert_eq!(parse_usage, PARSE_DAG);
+    assert_eq!(node.exclusive, usage(2 + 2, 128));
     assert_eq!(
         parse_usage.checked_add(node.exclusive).unwrap(),
-        usage(17, 1088)
+        usage(17 + 3 * 2, 1088)
     );
 }
 
@@ -186,4 +203,121 @@ fn actual_empty_lowering_replays_its_exclusive_and_shared_dependency_bills() {
         assert_eq!(cold.try_publish(), Err(cold_error));
         assert_eq!(warm.try_publish(), Err(warm_error));
     }
+}
+
+/// A phase call on an input the operation was seeded with: the seed's lookup,
+/// then the ledger's role and phase lookups, its entry visit and the retained
+/// result.
+pub(in crate::db) const KNOWN_PHASE_WORK: u64 = (8 + 1) + (8 + 1) + (8 + 1) + 1 + 1;
+
+/// A role's warm retention over a root of `root` bytes that the arena already
+/// holds: the fingerprint, bucket lookup, candidate visit, resolution and byte
+/// comparison, the purpose, the role lookup and retention, then the request
+/// root's membership visit and lookup.
+pub(in crate::db) fn warm_role_work(root: u64) -> u64 {
+    (root + 2) + 9 + 1 + 1 + (1 + 2 * root) + 1 + 9 + 2 + (1 + 9)
+}
+
+/// A request entry point over one source input.
+type SourceCall = fn(&CompilerRequest, &SalsaDatabase, SourceFile) -> Result<(), CompilerError>;
+
+#[test]
+fn warm_phase_calls_cost_the_same_work_for_any_source_length() {
+    let calls: [(&str, SourceCall); 2] = [
+        ("lex", |request, db, file| request.lex(db, file).map(drop)),
+        ("lower_source", |request, db, file| {
+            request.lower_source(db, file).map(drop)
+        }),
+    ];
+    let long = "w".repeat(4_096);
+    for text in ["", long.as_str()] {
+        for (name, call) in calls {
+            let db = SalsaDatabase::default();
+            let file = source(&db, "main.wzi", text);
+            let warm = request();
+            call(&warm, &db, file).unwrap();
+            let before = warm.control().usage();
+            call(&warm, &db, file).unwrap();
+            let called = warm.control().usage().checked_sub(before).unwrap();
+            let before = warm.control().usage();
+            warm.admit_source_input(&db, file).unwrap();
+            let admission = warm.control().usage().checked_sub(before).unwrap();
+            // Beyond admission: the result handle's slot and retirement, the
+            // binding visit, the role over "p\0main.wzi", the seed's lookup and
+            // its map's first four slots, and the known phase.
+            assert_eq!(
+                called.checked_sub(admission).unwrap(),
+                usage(
+                    1 + 1 + warm_role_work("p\0main.wzi".len() as u64) + 9 + KNOWN_PHASE_WORK,
+                    8 + 4 * 8
+                ),
+                "{name}, {} bytes",
+                text.len()
+            );
+        }
+
+        let db = SalsaDatabase::default();
+        let file = source(&db, "main.wzi", text);
+        let warm = request();
+        let role = AnalysisRole {
+            root: Arc::from("main.wzi"),
+            purpose: AnalysisPurpose::Check,
+        };
+        let (_, source) = warm.admit_source_input(&db, file).unwrap();
+        let known = operation::run(&db, &warm, &role, || {
+            operation::outcome(&db, operation::seed_source(&db, file, source));
+            super::lex(&db, file);
+            let before = warm.control().usage();
+            super::lex(&db, file);
+            warm.control().usage().checked_sub(before).unwrap()
+        })
+        .unwrap();
+        assert_eq!(known, usage(KNOWN_PHASE_WORK, 0), "{} bytes", text.len());
+    }
+}
+
+#[test]
+fn an_operation_refuses_an_input_it_was_not_seeded_with() {
+    let db = SalsaDatabase::default();
+    let file = source(&db, "main.wzi", "");
+    let setup = request();
+    let module = ModuleFile::new(&setup, &db, file, "main".into()).unwrap();
+    setup.try_publish().unwrap();
+    let role = AnalysisRole {
+        root: Arc::from("main.wzi"),
+        purpose: AnalysisPurpose::Check,
+    };
+    for analyze in [false, true] {
+        let unseeded = request();
+        unseeded.admit_module_input(&db, module).unwrap();
+        let result = operation::run(&db, &unseeded, &role, || {
+            if analyze {
+                super::analyze(&db, module);
+            } else {
+                super::lex(&db, file);
+            }
+        });
+        assert_eq!(result, Err(CompilerError::Invalidated), "analyze {analyze}");
+        assert_eq!(unseeded.try_publish(), Err(CompilerError::Invalidated));
+    }
+    assert_eq!(db.query_counts(), crate::db::QueryCounts::default());
+}
+
+#[test]
+fn source_records_outlive_the_requests_that_admitted_them_while_memos_hold_them() {
+    let db = SalsaDatabase::default();
+    let file = source(&db, "empty.wzi", "");
+    let cold = request();
+    let lexed = cold.lex(&db, file).unwrap();
+    cold.try_publish().unwrap();
+    drop(cold);
+    let counts = db.arena_store().counts();
+    assert_eq!(
+        (counts.sources, counts.texts, counts.roots, counts.roles),
+        (1, 2, 0, 0)
+    );
+    drop(lexed);
+    assert_eq!(db.arena_store().counts().sources, 1);
+    let root = crate::RootDatabase::default();
+    assert_eq!(root.arena_counts(), Default::default());
 }

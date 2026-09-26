@@ -191,6 +191,53 @@ fn cancelled_checked_program_request_does_not_run_the_check_query() {
 }
 
 #[test]
+fn a_program_check_leaves_only_memo_owned_records_behind() {
+    let db = SalsaDatabase::default();
+    let (_, program) = setup_program(&db, "fn main() {}\n");
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let checked = request
+        .checked_program_in(&db, program, &check_role())
+        .unwrap();
+    let during = db.arena_store().counts();
+    assert_eq!((during.roots, during.roles, during.programs), (1, 1, 1));
+    request.try_publish().unwrap();
+    drop(request);
+    let after = db.arena_store().counts();
+    assert_eq!((after.roots, after.roles, after.programs), (0, 0, 0));
+    assert_eq!((after.sources, after.modules), (2, 2));
+    assert_eq!(after.logical_capacity, during.logical_capacity);
+    drop(checked);
+    drop(db);
+}
+
+/// After the first cycle both texts have inputs and memos, so every later
+/// cycle is pure reuse: no record moves and no slot is freed.
+#[test]
+fn edit_and_revert_cycles_keep_every_arena_count_at_its_first_cycle_value() {
+    use crate::api::Session;
+    use crate::project::analyze_source;
+
+    let original = "fn main() {}\n";
+    let edited = "fn main() { let changed = 1 }\n";
+    let mut session = Session::from_modules(
+        vec![analyze_source("main", "main.wzi", original.to_string()).unwrap()],
+        0,
+    )
+    .unwrap();
+    let mut first = None;
+    for cycle in 1..=6 {
+        assert!(session.edit("main.wzi", edited.to_string()).unwrap());
+        assert!(session.edit("main.wzi", original.to_string()).unwrap());
+        let counts = session.retained().arenas;
+        assert_eq!((counts.roots, counts.roles, counts.programs), (0, 0, 0));
+        match first {
+            None => first = Some(counts),
+            Some(expected) => assert_eq!(counts, expected, "cycle {cycle}"),
+        }
+    }
+}
+
+#[test]
 fn checked_cache_replacement_and_database_drop_preserve_external_results() {
     let mut db = SalsaDatabase::default();
     let (source, program) = setup_program(&db, "fn main() {}\n");

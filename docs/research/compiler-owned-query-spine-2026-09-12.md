@@ -1,7 +1,6 @@
 # Compiler-owned query spine proposal
 
-This proposal is not an accepted decision record. Accepting it requires a new ADR that
-supersedes only the Salsa implementation clause in ADR-0018.
+> **Accepted 2026-09-13 as [ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md).** The body below is the proposal as written on 2026-09-12; what has landed since is carried by its row in the [research index](README.md#current-records).
 
 - Proposed date: 2026-09-12
 - Would supersede: ADR-0018, **Compiler architecture**, only the requirement for a Salsa
