@@ -36,7 +36,6 @@ fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) ->
         bodies: vec![body(registers, params, code)],
         fns: vec![BodyId(0)],
         writebacks: vec![Vec::new()],
-        cleanups: vec![CleanupPlan::EMPTY_SCOPE],
         paths,
         ..Program::default()
     }

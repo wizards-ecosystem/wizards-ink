@@ -672,7 +672,6 @@ mod tests {
                     fns: vec![BodyId(1), BodyId(2), BodyId(0)],
                     strings: vec!["a".into(), "z".into(), "a".into()],
                     writebacks: vec![Vec::new()],
-                    cleanups: vec![crate::vm::code::CleanupPlan::EMPTY_SCOPE],
                     ..crate::vm::Program::default()
                 },
                 BodyId(1),
@@ -696,7 +695,6 @@ mod tests {
                     fns: vec![BodyId(0), BodyId(1), BodyId(2)],
                     strings: vec!["z".into(), "a".into(), "a".into()],
                     writebacks: vec![Vec::new()],
-                    cleanups: vec![crate::vm::code::CleanupPlan::EMPTY_SCOPE],
                     ..crate::vm::Program::default()
                 },
                 BodyId(0),

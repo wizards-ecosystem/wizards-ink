@@ -9800,7 +9800,6 @@ mod tests {
             }],
             strings: vec!["fallback boundary".to_string()],
             writebacks: vec![Vec::new()],
-            cleanups: vec![crate::vm::code::CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
         let native = NativeProgram::compile(&program).expect("compile fused packed wrappers");
@@ -9899,7 +9898,6 @@ mod tests {
                 code,
             }],
             writebacks: vec![Vec::new()],
-            cleanups: vec![crate::vm::code::CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
         let native = NativeProgram::compile(&program).expect("compile aggregate equality");
@@ -10122,7 +10120,6 @@ mod tests {
                 spans: vec![Span::new(0, 0); code.len()],
                 code,
             }],
-            cleanups: vec![crate::vm::code::CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         }
     }
@@ -10400,7 +10397,6 @@ mod tests {
         let program = Program {
             bodies: vec![recursive, mutating, caller],
             fns: vec![BodyId(0), BodyId(1)],
-            cleanups: vec![crate::vm::code::CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
         assert_eq!(
@@ -10450,7 +10446,6 @@ mod tests {
             bodies: vec![target, caller],
             fns: vec![BodyId(0)],
             writebacks: vec![Vec::new()],
-            cleanups: vec![crate::vm::code::CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
 
@@ -10500,7 +10495,6 @@ mod tests {
             fns: vec![BodyId(0)],
             strings: vec!["unused".to_string()],
             writebacks: vec![Vec::new()],
-            cleanups: vec![crate::vm::code::CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
         let native = NativeProgram::compile(&program).expect("compile fallback boundary");
@@ -10589,7 +10583,6 @@ mod tests {
             fns: vec![BodyId(0)],
             strings: vec!["boundary".to_string()],
             writebacks: vec![Vec::new()],
-            cleanups: vec![crate::vm::code::CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
         let native = NativeProgram::compile(&program).expect("compile tree guard");

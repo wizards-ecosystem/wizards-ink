@@ -948,7 +948,6 @@ mod tests {
                 3,
                 vec![Op::Load(1, Root::Local(0)), Op::Dup(2, 1), Op::Return(2)],
             )],
-            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
         optimize(&mut program);
@@ -964,7 +963,6 @@ mod tests {
                 2,
                 vec![Op::Str(0, 0), Op::Format(1, 0, 0), Op::Return(1)],
             )],
-            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
 
@@ -994,7 +992,6 @@ mod tests {
                 ],
             )],
             paths: vec![vec![Proj::Index(2)]],
-            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
         program.bodies[0].params = 1;
@@ -1028,7 +1025,6 @@ mod tests {
                 bodies: vec![caller],
                 paths: vec![vec![Proj::Index(2)]],
                 writebacks: vec![Vec::new()],
-                cleanups: vec![CleanupPlan::EMPTY_SCOPE],
                 ..Program::default()
             };
             optimize(&mut program);
@@ -1049,7 +1045,6 @@ mod tests {
         Program {
             bodies: vec![caller],
             writebacks: vec![Vec::new()],
-            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         }
     }
@@ -1148,7 +1143,6 @@ mod tests {
                 2,
                 vec![Op::Int(0, 7), Op::Format(1, 0, 0), Op::Return(1)],
             )],
-            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
         program.bodies[0].scalar[0] = true;
@@ -1178,7 +1172,6 @@ mod tests {
                     Op::Return(3),
                 ],
             )],
-            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             ..Program::default()
         };
 

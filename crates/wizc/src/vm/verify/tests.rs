@@ -29,7 +29,6 @@ fn program(code: Vec<Op>) -> Program {
         }],
         fns: vec![BodyId(0)],
         writebacks: vec![Vec::new()],
-        cleanups: vec![CleanupPlan::EMPTY_SCOPE],
         ..Program::default()
     }
 }
@@ -133,6 +132,14 @@ fn writeback_program() -> Program {
         return_plan: 0,
     }]);
     program
+}
+
+#[test]
+fn the_default_program_holds_both_entry_zero_invariants() {
+    let program = Program::default();
+    assert_eq!(program.writebacks, vec![Vec::new()]);
+    assert_eq!(program.cleanups, vec![CleanupPlan::EMPTY_SCOPE]);
+    assert_eq!(verify_program(&program), Ok(()));
 }
 
 #[test]

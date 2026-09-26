@@ -26,6 +26,17 @@ frame. Entry zero is the empty scope plan and every fresh frame starts on it. `B
 names one plan per instruction, and each `Writeback` carries `return_plan`, the scope plan
 the caller runs when writing that parameter back fails after the callee returned.
 
+Both entry-zero facts the validator requires, `writeback entry zero is empty` and
+`plan entry zero is the empty scope plan`, hold by construction: `Program`'s `Default`
+creates the writeback table with its empty entry and the plan table with the empty scope
+plan, and a unit test checks that the default program passes both checks. Lowering and every
+hand-built test program start from those tables; a test that needs a malformed entry zero
+sets it explicitly. This is the owner's decision A3 of 2026-09-26, taken because a derived
+`Default` left both tables empty: lowering patched them, each hand-built test program had to
+patch them again, and one that did not, the composite program in
+[`native/continuation/tests.rs`](../../crates/wizc/src/native/continuation/tests.rs), had an
+empty plan table.
+
 Lowering gives every instruction the checker's unwind plan at its span, or entry zero when
 the checker names none; an argument seat, `CallDefault` or `Call` gets a pending-call plan
 whose resume plan is that scope plan; a writeback's return plan is the scope plan at its
@@ -194,7 +205,10 @@ counter this probe recorded: 31,126 per compilation and 28,731 per program are 6
 percent more than 18,643, and the count over distinct source keys in the probe report,
 29,055 at the base, does not match it either. The baseline probe's counting rule and suite
 were not retained, so the difference cannot be traced, and the realignment claim here rests
-on the exact identity between base and change, not on agreement with the baseline.
+on the exact identity between base and change, not on agreement with the baseline. The owner
+amended this lane's acceptance to match on 2026-09-26 (decision A5): the release and pending
+edge-target counts must be identical at base and change by the same counter, as the tables
+above show, and ADR-0147's 18,643 is reproduced by no retained counter.
 
 ## Abnormal-exit tests
 

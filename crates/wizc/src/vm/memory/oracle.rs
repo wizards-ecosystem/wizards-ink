@@ -44,7 +44,6 @@ fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) ->
         }],
         paths,
         writebacks: vec![Vec::new()],
-        cleanups: vec![CleanupPlan::EMPTY_SCOPE],
         ..Program::default()
     }
 }

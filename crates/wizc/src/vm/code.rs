@@ -374,7 +374,7 @@ pub struct Body {
     pub spans: Vec<Span>,
 }
 
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub struct Program {
     pub(crate) bodies: Vec<Body>,
     pub(crate) builtins: Vec<Builtin>,
@@ -392,6 +392,29 @@ pub struct Program {
     pub(crate) checked_identity: Option<Arc<()>>,
     #[cfg(not(target_family = "wasm"))]
     pub(crate) identity: Arc<()>,
+}
+
+/// Entry zero of the writeback and plan tables is the shared empty entry the validator requires.
+impl Default for Program {
+    fn default() -> Self {
+        Self {
+            bodies: Vec::new(),
+            builtins: Vec::new(),
+            fns: Vec::new(),
+            tests: Vec::new(),
+            consts: Vec::new(),
+            strings: Vec::new(),
+            specs: Vec::new(),
+            paths: Vec::new(),
+            captures: Vec::new(),
+            writebacks: vec![Vec::new()],
+            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
+            closure_bodies: std::collections::HashMap::new(),
+            checked_identity: None,
+            #[cfg(not(target_family = "wasm"))]
+            identity: Arc::new(()),
+        }
+    }
 }
 
 /// Where one capture of a closure comes from, and how it is held.

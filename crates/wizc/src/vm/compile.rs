@@ -75,9 +75,6 @@ fn compile_validated(
                 .iter()
                 .map(|builtin| builtin.kind)
                 .collect(),
-            // Index 0 of the writeback table is the shared empty entry.
-            writebacks: vec![Vec::new()],
-            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
             ..Program::default()
         },
