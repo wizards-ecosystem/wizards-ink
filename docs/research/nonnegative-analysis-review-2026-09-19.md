@@ -312,7 +312,8 @@ commits, on `lane/native-sign` from `61e2335`:
 | `15f540c` | Widening counts only the rises that arrive over a retreating edge, so a loop-free merge keeps its bound |
 | `a141097` | `op_successors` matches every opcode; the engine's helpers are private to their users |
 | `f1bab77` | The engine keeps states at block entries; `SignFacts` keeps those entries and each instruction's changes |
-| the two commits after `f1bab77` | This record's corrections after review, the `RESULTS.md` wording, and then the gate record |
+| `6e249e2` | This record's corrections after the first review, and the `RESULTS.md` wording |
+| the commit that adds this row | This record's corrections after the second review: the `argued` claims labeled, the retained comparison of the sign answers, the query cost, and the compile timings of the final code |
 
 `1a5c92b` and `f702f98` fail `native_regions_agree_on_generated_programs` in
 `crates/wizc/tests/differential.rs` with a native crash that `8aa8406` fixes (see [what this
@@ -331,7 +332,14 @@ every outgoing state of a block is computed before any is joined, so a block tha
 own successor reads its old state. The join is told whether its edge is retreating, meaning
 its target does not come after its source in the reverse postorder. Every cycle contains a
 retreating edge, so an analysis that widens only there still terminates, while a merge of
-forward edges keeps its exact join. The sweep count is a `#[cfg(test)]` field that the
+forward edges keeps its exact join. That termination on every graph, irreducible ones
+included, is `argued`, not `tested`: the tests below bound the sweeps on a few bodies and
+the concrete oracle generates only structured flow. The argument is that the retreating
+edges are exactly the depth-first back edges and self-loops, so removing them leaves the
+reverse postorder topological and every cycle keeps one; a join only raises; a block entry
+and register can rise over retreating edges at most four times before it is unknown; and a
+new sweep needs a retreating change. The lane's second review checked it and is retained in
+the same task records. The sweep count is a `#[cfg(test)]` field that the
 tests bound. The tests in `native/dataflow/tests.rs` show the replayed states equal a naive
 per-instruction round-robin solver's on branch, loop and nested-loop bodies, that
 unreachable code has no state, that a straight body of 1,000 instructions keeps one entry
@@ -345,9 +353,12 @@ their hand-rolled worklists replaced by `forward`, reading their per-instruction
 back through `replay`. The direct-parameter analysis's generic arm now clears every
 register the kill set names instead of only `Op::assigned_reg`. That both still give the
 base results rests on a retained probe, not a committed test. It compares each with a
-verbatim copy of its `61e2335` implementation over every program it can compile: the
-fixture programs under `crates/wizc/tests/fixtures`, the `examples/` corpus, the memory
-workloads and the self-hosting rehearsal, 589 programs and 5,055 bodies. It found no
+verbatim copy of its `61e2335` implementation over every program it can compile from this
+selection: the fixture programs under `crates/wizc/tests/fixtures/embedded/programs` and
+`crates/wizc/tests/fixtures/float` (998 of the 1,252 fixture sources; `projects`,
+`templates`, `layout-inputs`, `syntax-errors` and `g027` are not read), `examples/v0.1`,
+`v0.2`, `v0.3` and `site` (not `future`), the memory workloads in `benchmarks/memory`, and
+the `generated/selfhost` rehearsal, 589 programs and 5,055 bodies. It found no
 difference in `preserved_registers` on any body, and none in any parameter kind, at
 `1458d1c` and again at `f1bab77`. A first comparison on 2026-09-22 reported 221 programs
 and 2,582 bodies; it was not retained and its selection is not known.
@@ -393,7 +404,10 @@ bound into `dst`. They agree because the verifier marks a borrow stale when its 
 written or taken and refuses any read of a stale borrow
 ([`vm/verify/borrows.rs`](../../crates/wizc/src/vm/verify/borrows.rs),
 [`vm/verify/initialization.rs`](../../crates/wizc/src/vm/verify/initialization.rs)), so
-every read of `dst` sees the value `src` held at the borrow.
+every read of `dst` sees the value `src` held at the borrow. Both dependencies are `argued`
+from the verifier and VM code cited here, not `tested`: no test runs the analysis on
+bytecode that breaks either rule, and the concrete oracle below does not model the
+verifier.
 
 ### The sign facts
 
@@ -420,8 +434,8 @@ non-escaping closure may write it across any call. A trapping instruction has no
 successor state to justify, which is the boundary Dominic's example asked for: `Int.MAX +
 7` traps at the addition and the remainder's fact describes only executions that reach it.
 `Borrow` copies because the native lowering copies a scalar-kinded borrow (`copy_reg`),
-which is the code the fact serves; the VM's reference agrees with that copy by the
-verifier's borrow rule above.
+which is the code the fact serves; that the VM's reference agrees with that copy is
+`argued` from the verifier's borrow rule above.
 
 The join keeps a fact only when every reachable predecessor establishes it: an unknown on
 either side is unknown, otherwise the larger bound. A counter per block entry and register
@@ -442,6 +456,20 @@ It therefore holds one bound per register for each block plus one per changed bo
 rather than one per instruction and register: a straight body of 2,000 literals keeps one
 entry state and 2,000 changes
 (`a_straight_body_keeps_one_entry_state_and_each_instructions_changes`).
+
+That this representation answers every query exactly as one state per instruction did is
+`tested` over the probe's selection by a second retained probe, run on 2026-09-26 at
+`6e249e2`, whose crate sources are `f1bab77`'s. It builds `15f540c`'s per-instruction
+engine and `sign.rs` as verbatim copies beside the current ones and compares
+`nonnegative_at`, `upper_bound_at` and `RangeGuards::step_fits` at every pc from 0 to the
+body's length and every register, over the same 589 programs and 5,055 bodies: 111,437,991
+answers, none different, and the same sweep count for every body. The answers are not
+trivial: 109,672 nonnegative facts, 32,627 finite bounds, 45,719 holding guards, and a
+licensed step at all 3,096 `IncrementInt` sites; 2,493 bodies take more than one sweep. The
+corpus is compiled source, so on arbitrary graphs, a loop header at pc 0 or an irreducible
+cycle for instance, the equality is `argued`: every transfer is monotone and both engines
+sweep the blocks in the same order and join the same values at each block entry, which the
+lane's second review checked with a model of both engines on 173,000 random bodies.
 
 The first version kept one bound per instruction and register. The retained probe measured
 the bytes `SignFacts` holds on each of its 5,055 bodies. The largest is `table` in two
@@ -576,25 +604,34 @@ change: the gate stays a blocked acceptance item until the `alloc_churn` repair 
 `require_native_hot_paths` after this change
 (`memory_workloads_compile_natively_with_hot_paths`).
 
-`NativeProgram::compile` over the seven memory workloads, release profile, median of five,
-measured on 2026-09-22 on the base analyses and on the first implementation, at a commit
-before `8aa8406` that was not recorded:
+`NativeProgram::compile` over the seven memory workloads is timed by
+`memory_workloads_compile_natively_with_hot_paths` itself, not by the memory gate: in the
+release profile it compiles each workload five times and prints the median under
+`--nocapture`
+(`cargo test -p wizc --release --lib native::tests::memory_workloads_compile_natively_with_hot_paths -- --nocapture`).
+The first two columns were measured on 2026-09-22, on the base analyses and on the first
+implementation at a commit before `8aa8406` that was not recorded. The last three were
+measured on 2026-09-26, one after another: the final code at `6e249e2`, the base analyses
+with `d43205a`'s native sources in the tree, and the final code again. The 2026-09-26 logs
+are retained with the probe evidence.
 
-| Workload | Before | After |
-| --- | ---: | ---: |
-| recursive allocation churn | 11.50 ms | 13.76 ms |
-| unique COW mutation | 4.63 ms | 7.14 ms |
-| shared COW mutation | 8.31 ms | 7.60 ms |
-| 100k green-thread fan-out | 7.88 ms | 7.37 ms |
-| one-million-node deep drop | 4.54 ms | 8.09 ms |
-| same-frame reuse | 4.21 ms | 3.17 ms |
-| list/map churn | 8.16 ms | 12.44 ms |
+| Workload | 09-22 base | 09-22 first implementation | 09-26 final | 09-26 base (`d43205a`) | 09-26 final, again |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| recursive allocation churn | 11.50 ms | 13.76 ms | 8.48 ms | 9.23 ms | 8.29 ms |
+| unique COW mutation | 4.63 ms | 7.14 ms | 3.72 ms | 3.78 ms | 3.74 ms |
+| shared COW mutation | 8.31 ms | 7.60 ms | 5.14 ms | 5.60 ms | 5.37 ms |
+| 100k green-thread fan-out | 7.88 ms | 7.37 ms | 4.63 ms | 4.99 ms | 4.90 ms |
+| one-million-node deep drop | 4.54 ms | 8.09 ms | 4.19 ms | 4.49 ms | 4.31 ms |
+| same-frame reuse | 4.21 ms | 3.17 ms | 2.87 ms | 2.80 ms | 2.58 ms |
+| list/map churn | 8.16 ms | 12.44 ms | 6.28 ms | 6.93 ms | 6.17 ms |
 
-The machine was shared with three other build agents during both measurements, so these
-are one machine's figures, not a variance claim; the sign and guard analyses add one
-forward fixed point each per compiled body, and the backward helpers now consult the kill
-set rather than `Op::assigned_reg`. The block-entry representation of `f1bab77` has not
-been timed; the memory gate's release build is where to time it.
+The machine was shared with other build agents during every measurement, so these are one
+machine's figures, not a variance claim. On 2026-09-26 no final median exceeded the base
+median beside it by more than 3 percent, while the 2026-09-22 columns differ from each other
+and from the later ones by more than that, so the analyses add no cost that stands out
+from this host's variation. The sign and guard analyses add one forward fixed point each
+per compiled body, `replay` applies every transfer once more, and the backward helpers
+consult the kill set rather than `Op::assigned_reg`.
 
 ### What this does not settle
 
@@ -618,9 +655,14 @@ optimization. The observed failure was a bounds-checked panic in Rust, but
 `tree_field_pointer`, which JIT code uses to address a tree field, computes the address
 from such a handle with no check. The repair is for the two consumers to take the field's
 kind from the schema and to refuse the tree tag without a proof. It is not part of this
-change: it is to be delivered under a runtime-tcb lane contract ([docs/lanes.md](../lanes.md))
-after the round's runtime-tcb step C3, pending the owner's decision. A register's fact stays
+change: it is to be delivered under a runtime-tcb lane contract ([docs/lanes.md](../lanes.md)),
+after the G-026 work that brings the native heap paths under Miri
+([ROADMAP.md](../../ROADMAP.md)), pending the owner's decision. A register's fact stays
 per instruction, as ADR-0107 requires; no SSA conversion was made.
+
+A `SignFacts` query walks back from its instruction to the block entry, so Q queried
+instructions in one straight block of L instructions cost O(Q x L) steps; emission has no
+sequential accessor that would make each query constant.
 
 ## Sources reviewed
 
