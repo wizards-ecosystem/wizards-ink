@@ -398,27 +398,37 @@ fn a_cancelled_task_with_a_suspended_tree_loop_matches_the_vm() {
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn a_tree_loop_that_outlives_its_quantum_stays_linear() {
-    fn native_run(count: usize) -> std::time::Duration {
-        let (session, program, native) = compiled(
+    use std::time::{Duration, Instant};
+
+    let chain = |count: usize| {
+        compiled(
             &include_str!(
                 "fixtures/embedded/templates/memory/a_tree_loop_that_outlives_its_quantum_stays_linear-01.wzi"
             )
-            .replace("__COUNT__", &count.to_string()),
-        );
-        let started = std::time::Instant::now();
-        let observed = observe(&session, &program, Some(&native));
-        let elapsed = started.elapsed();
-        assert_eq!(observed.stdout, "true\n");
-        assert_eq!(observed.failure, None);
-        elapsed
+            .replace("__COUNT__", &count.to_string())
+            .replace("__DEPTH__", "1")
+            .replace("__CALLS__", "0"),
+        )
+    };
+    let time =
+        |(session, program, native): &(Session, wizc::vm::Program, wizc::native::NativeProgram)| {
+            let started = Instant::now();
+            let observed = observe(session, program, Some(native));
+            let elapsed = started.elapsed();
+            assert_eq!(observed.stdout, "true 1\n");
+            assert_eq!(observed.failure, None);
+            elapsed
+        };
+    let short = chain(2_000_000);
+    let long = chain(4_000_000);
+    let (mut short_time, mut long_time) = (Duration::MAX, Duration::MAX);
+    for _ in 0..5 {
+        short_time = short_time.min(time(&short));
+        long_time = long_time.min(time(&long));
     }
-    native_run(8_000);
-    let short = native_run(8_000);
-    let long = native_run(16_000);
-    // Both chains cross several quanta. Doubling the length doubles linear work and
-    // quadruples quadratic work; the bound sits between them.
+    // Doubling the chain doubles linear work and quadruples quadratic work.
     assert!(
-        long < short * 3 + std::time::Duration::from_millis(250),
-        "8,000 links took {short:?}, 16,000 links took {long:?}"
+        long_time < short_time * 3 + Duration::from_millis(2),
+        "2,000,000 links took {short_time:?}, 4,000,000 links took {long_time:?}"
     );
 }

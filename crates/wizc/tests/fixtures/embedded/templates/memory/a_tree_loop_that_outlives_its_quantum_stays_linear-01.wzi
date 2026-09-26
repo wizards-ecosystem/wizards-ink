@@ -2,6 +2,11 @@ struct Node {
     next: Node?
 }
 
+struct Pair {
+    left: Pair?
+    right: Pair?
+}
+
 fn build(count: Int) -> Node {
     var node = Node(next: None)
     for _ in 0..count {
@@ -10,8 +15,34 @@ fn build(count: Int) -> Node {
     node
 }
 
+fn tree(depth: Int) -> Pair {
+    if depth == 0 {
+        Pair(left: None, right: None)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 1)))
+    }
+}
+
+fn descend(calls: Int) -> Int {
+    if calls == 0 {
+        0
+    } else {
+        descend(calls - 1) + 1
+    }
+}
+
+fn grow(depth: Int, calls: Int) -> Int {
+    let pair = tree(depth)
+    let extra = descend(calls)
+    if pair.left != None {
+        extra + 1
+    } else {
+        extra
+    }
+}
+
 fn main() uses io {
     let node = build(__COUNT__)
     let deep = node.next != None
-    print("{deep}")
+    print("{deep} {grow(__DEPTH__, __CALLS__)}")
 }
