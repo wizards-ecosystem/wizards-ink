@@ -3,7 +3,7 @@ use crate::check::types::FnId;
 use crate::native::dataflow::tests::round_robin;
 use crate::native::tests::program;
 use crate::span::Span;
-use crate::vm::code::{CleanupDrop, Writeback};
+use crate::vm::code::{CleanupDrop, CleanupPlan, PlanKind, Writeback};
 
 fn scalar_results(code: &[Op]) -> Vec<Option<ScalarType>> {
     code.iter()
@@ -61,6 +61,7 @@ fn writeback(root: Reg, path: u32) -> Vec<Writeback> {
         root: Root::Local(root),
         path,
         span: Span::new(0, 0),
+        return_plan: 0,
     }]
 }
 
@@ -347,7 +348,7 @@ fn cleanup_and_release_kill_their_slots() {
             Op::Int(0, 5),
             Op::Int(1, 5),
             Op::Int(2, 5),
-            Op::Cleanup(1, 0),
+            Op::Cleanup(1, 1),
             Op::Release(2),
             Op::Return(0),
         ],
@@ -355,10 +356,16 @@ fn cleanup_and_release_kill_their_slots() {
         0,
         &[],
     );
-    program.cleanups = vec![vec![CleanupDrop {
-        slot: 0,
-        moved: Vec::new(),
-    }]];
+    program.cleanups = vec![
+        CleanupPlan::EMPTY_SCOPE,
+        CleanupPlan {
+            entries: vec![CleanupDrop {
+                slot: 0,
+                moved: Vec::new(),
+            }],
+            kind: PlanKind::Scope,
+        },
+    ];
     let facts = facts(&program);
     assert_eq!(facts.upper_bound_at(3, 0), Some(5));
     assert!(!facts.nonnegative_at(4, 0));

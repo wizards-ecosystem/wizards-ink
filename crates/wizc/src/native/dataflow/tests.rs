@@ -254,7 +254,7 @@ fn an_instruction_that_loops_to_itself_reads_its_old_state() {
 fn kills_cover_every_written_register_of_every_instruction() {
     use crate::check::types::{BuiltinId, ConstId, EnumId, FnId, StructId};
     use crate::span::Span;
-    use crate::vm::code::{CleanupDrop, Writeback};
+    use crate::vm::code::{CleanupDrop, CleanupPlan, PlanKind, Writeback};
     let mut program = program(Vec::new(), 8);
     program.paths = vec![Vec::new(), vec![Proj::Field(0)]];
     program.writebacks = vec![
@@ -265,25 +265,33 @@ fn kills_cover_every_written_register_of_every_instruction() {
                 root: Root::Local(6),
                 path: 1,
                 span: Span::new(0, 0),
+                return_plan: 0,
             },
             Writeback {
                 param: 1,
                 root: Root::Capture(0),
                 path: 0,
                 span: Span::new(0, 0),
+                return_plan: 0,
             },
         ],
     ];
-    program.cleanups = vec![vec![
-        CleanupDrop {
-            slot: 5,
-            moved: Vec::new(),
+    program.cleanups = vec![
+        CleanupPlan::EMPTY_SCOPE,
+        CleanupPlan {
+            entries: vec![
+                CleanupDrop {
+                    slot: 5,
+                    moved: Vec::new(),
+                },
+                CleanupDrop {
+                    slot: 6,
+                    moved: Vec::new(),
+                },
+            ],
+            kind: PlanKind::Scope,
         },
-        CleanupDrop {
-            slot: 6,
-            moved: Vec::new(),
-        },
-    ]];
+    ];
     program.captures = vec![vec![
         CaptureSrc::LocalMove(4),
         CaptureSrc::LocalCopy(5),
@@ -343,7 +351,7 @@ fn kills_cover_every_written_register_of_every_instruction() {
         (Op::JumpIfIntGe(1, 2, 0), vec![]),
         (Op::IncrementInt(1, 0), vec![1]),
         (Op::Return(1), vec![1]),
-        (Op::Cleanup(1, 0), vec![1, 5, 6]),
+        (Op::Cleanup(1, 1), vec![1, 5, 6]),
         (Op::List(1, 2, 2), vec![1, 2, 3]),
         (Op::Tuple(1, 2, 2), vec![1, 2, 3]),
         (Op::Set(1), vec![1]),
@@ -395,7 +403,7 @@ fn kills_cover_every_written_register_of_every_instruction() {
 fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
     use crate::check::types::FnId;
     use crate::span::Span;
-    use crate::vm::code::{CleanupDrop, Writeback};
+    use crate::vm::code::{CleanupDrop, CleanupPlan, PlanKind, Writeback};
     let at = |writes: Vec<(usize, Op)>| writes.into_iter().map(|(pc, _)| pc).collect::<Vec<_>>();
     let mut with_writeback = program(
         vec![
@@ -413,6 +421,7 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
             root: Root::Local(0),
             path: 0,
             span: Span::new(0, 0),
+            return_plan: 0,
         }],
     ];
     let body = &with_writeback.bodies[0];
@@ -434,14 +443,20 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
         Op::TupleWrite(Root::Local(0), 0, 1, 0),
         Op::Release(0),
         Op::Move(1, 0),
-        Op::Cleanup(1, 0),
+        Op::Cleanup(1, 1),
     ] {
         let mut fixture = program(vec![Op::Int(0, 5), write, Op::Return(0)], 2);
         fixture.paths = vec![Vec::new()];
-        fixture.cleanups = vec![vec![CleanupDrop {
-            slot: 0,
-            moved: Vec::new(),
-        }]];
+        fixture.cleanups = vec![
+            CleanupPlan::EMPTY_SCOPE,
+            CleanupPlan {
+                entries: vec![CleanupDrop {
+                    slot: 0,
+                    moved: Vec::new(),
+                }],
+                kind: PlanKind::Scope,
+            },
+        ];
         let body = &fixture.bodies[0];
         assert_eq!(at(reaching_writes(body, &fixture, 2, 0)), [1], "{write:?}");
         assert_eq!(

@@ -390,7 +390,7 @@ fn lower_instruction(
             if program
                 .cleanups
                 .get(cleanup as usize)
-                .is_some_and(Vec::is_empty) =>
+                .is_some_and(|plan| plan.entries.is_empty()) =>
         {
             I::Nop
         }
@@ -629,7 +629,7 @@ mod tests {
             result_scalar: Some(ScalarType::Unit),
             resource_masks: Vec::new(),
             resource_states: vec![0; code.len()],
-            pending_call_drops: vec![None; code.len()],
+            unwind: vec![0; code.len()],
             reuse_capacity: 0,
             cells: Vec::new(),
             spans: vec![Span::new(0, 0); code.len()],
@@ -671,7 +671,6 @@ mod tests {
                     bodies: vec![helper_b, entry, helper_a],
                     fns: vec![BodyId(1), BodyId(2), BodyId(0)],
                     strings: vec!["a".into(), "z".into(), "a".into()],
-                    writebacks: vec![Vec::new()],
                     ..crate::vm::Program::default()
                 },
                 BodyId(1),
@@ -694,7 +693,6 @@ mod tests {
                     bodies: vec![entry, helper_a, helper_b],
                     fns: vec![BodyId(0), BodyId(1), BodyId(2)],
                     strings: vec!["z".into(), "a".into(), "a".into()],
-                    writebacks: vec![Vec::new()],
                     ..crate::vm::Program::default()
                 },
                 BodyId(0),

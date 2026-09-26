@@ -1,0 +1,30 @@
+resource Marker {
+    name: String
+}
+
+fn close(value: Marker) uses io {
+    match value {
+        Marker(name: name) => print("closed {name}")
+    }
+}
+
+fn succeed(value: Marker) uses io {
+    print("entered")
+}
+
+fn fail(value: Marker) uses io {
+    print("entered")
+    panic("callee failed")
+}
+
+fn main() uses io {
+    let outer = Marker(name: "outer")
+    succeed(Marker(name: "value"))
+    print("after")
+}
+
+fn failing() uses io {
+    let outer = Marker(name: "outer")
+    fail(Marker(name: "value"))
+    print("after")
+}

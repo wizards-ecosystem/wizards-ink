@@ -5,7 +5,7 @@ use crate::check::types::{FnId, ModuleId};
 use crate::project;
 use crate::span::Span;
 
-use super::super::code::{CleanupDrop, Writeback};
+use super::super::code::{CleanupDrop, CleanupPlan, PlanKind, Writeback};
 
 const WINDOW: &str = "a closure capture window covers every capture its body uses";
 
@@ -23,7 +23,7 @@ fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
         result_scalar: None,
         resource_masks: vec![Vec::new()],
         resource_states: vec![0; code.len()],
-        pending_call_drops: vec![None; code.len()],
+        unwind: vec![0; code.len()],
         reuse_capacity: 0,
         cells: Vec::new(),
         spans: vec![Span::new(0, 0); code.len()],
@@ -35,14 +35,13 @@ fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) ->
     Program {
         bodies: vec![body(registers, params, code)],
         fns: vec![BodyId(0)],
-        writebacks: vec![Vec::new()],
         paths,
         ..Program::default()
     }
 }
 
 fn check(program: &Program) -> Result<(), ExecutionError> {
-    verify(program, &vec![Vec::new(); program.bodies.len()])
+    verify(program)
 }
 
 fn refuses(program: &Program, body: u32, pc: u32, invariant: &'static str) {
@@ -214,7 +213,13 @@ fn an_inout_writeback_cannot_hand_a_hole_to_its_callee() {
         root: Root::Local(0),
         path: 1,
         span: Span::new(0, 0),
+        return_plan: 0,
     }]);
+    program.cleanups.push(CleanupPlan {
+        entries: Vec::new(),
+        kind: PlanKind::PendingCall { resume: 0 },
+    });
+    program.bodies[0].unwind[1] = 1;
     assert_eq!(check(&program), Ok(()));
     program.writebacks[1][0].path = 0;
     refuses(&program, 0, 1, HOLE);
@@ -325,16 +330,19 @@ fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
         1,
         vec![
             Op::TakePlace(2, Root::Local(0), 0),
-            Op::Cleanup(3, 0),
+            Op::Cleanup(3, 1),
             Op::Unit(3),
             Op::Return(3),
         ],
         vec![field(0)],
     );
-    disposed.cleanups.push(vec![CleanupDrop {
-        slot: 0,
-        moved: Vec::new(),
-    }]);
+    disposed.cleanups.push(CleanupPlan {
+        entries: vec![CleanupDrop {
+            slot: 0,
+            moved: Vec::new(),
+        }],
+        kind: PlanKind::Scope,
+    });
     assert_eq!(check(&disposed), Ok(()));
 
     let mut closes = program(
@@ -343,17 +351,20 @@ fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
         vec![
             Op::TakePlace(2, Root::Local(0), 0),
             Op::WritePath(Root::Local(0), 0, 2),
-            Op::Cleanup(3, 0),
+            Op::Cleanup(3, 1),
             Op::Unit(3),
             Op::Return(3),
         ],
         vec![field(0)],
     );
     closes.bodies[0].cells = vec![0];
-    closes.cleanups.push(vec![CleanupDrop {
-        slot: 1,
-        moved: Vec::new(),
-    }]);
+    closes.cleanups.push(CleanupPlan {
+        entries: vec![CleanupDrop {
+            slot: 1,
+            moved: Vec::new(),
+        }],
+        kind: PlanKind::Scope,
+    });
     assert_eq!(check(&closes), Ok(()));
     closes.bodies[0].code.swap(1, 2);
     refuses(&closes, 0, 1, SHARED);

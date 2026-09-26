@@ -1,0 +1,20 @@
+resource Marker {
+    name: String
+}
+
+fn close(value: Marker) uses io {
+    match value {
+        Marker(name: name) => print("closed {name}")
+    }
+}
+
+fn show(text: String) uses io {
+    print(text)
+}
+
+fn main() uses io {
+    let outer = Marker(name: "outer")
+    let name = "wizzy"
+    show("hello {name}")
+    print("after")
+}

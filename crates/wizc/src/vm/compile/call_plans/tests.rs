@@ -51,15 +51,27 @@ fn defaults_and_named_arguments_keep_source_acquisition_order() {
             _ => None,
         })
         .unwrap();
-    let slots = |pc: usize| {
-        program.cleanups[body.pending_call_drops[pc].expect("pending owner plan") as usize]
+    let slots = |plan: &CleanupPlan| {
+        plan.entries
             .iter()
             .map(|drop| drop.slot)
             .collect::<Vec<_>>()
     };
+    // A seat, default or call holds its argument owners before dispatch and
+    // resumes with the checker's plan at its span after.
+    let plans = |pc: usize| {
+        let plan = &program.cleanups[body.unwind[pc] as usize];
+        let PlanKind::PendingCall { resume } = plan.kind else {
+            panic!("an instruction holding argument owners names a pending-call plan")
+        };
+        (slots(plan), slots(&program.cleanups[resume as usize]))
+    };
     assert_eq!(
-        slots(call_pc),
-        [start + 3, start + 2, start, start + 1, outer]
+        plans(call_pc),
+        (
+            vec![start + 3, start + 2, start, start + 1, outer],
+            vec![outer]
+        )
     );
     let defaults: Vec<_> = body
         .code
@@ -71,8 +83,14 @@ fn defaults_and_named_arguments_keep_source_acquisition_order() {
         })
         .collect();
     assert_eq!(defaults.len(), 2);
-    assert_eq!(slots(defaults[0].0), [start, start + 1, outer]);
-    assert_eq!(slots(defaults[1].0), [start + 2, start, start + 1, outer]);
+    assert_eq!(
+        plans(defaults[0].0),
+        (vec![start, start + 1, outer], vec![outer])
+    );
+    assert_eq!(
+        plans(defaults[1].0),
+        (vec![start + 2, start, start + 1, outer], vec![outer])
+    );
     for (_, _, default) in defaults {
         let body = program.body(default);
         assert_eq!(body.params, 0);
@@ -129,7 +147,9 @@ fn inout_arguments_stay_in_their_source_places_until_call() {
         panic!("local owner")
     };
     assert_eq!(writebacks[0].param, 1);
-    let plan = &program.cleanups[body.pending_call_drops[pc].unwrap() as usize];
+    let plan = &program.cleanups[body.unwind[pc] as usize];
+    assert!(matches!(plan.kind, PlanKind::PendingCall { .. }));
+    let plan = &plan.entries;
     assert_eq!(plan.len(), 3);
     assert_eq!(plan[0].slot, start);
     assert_eq!(plan[1].slot, borrowed);

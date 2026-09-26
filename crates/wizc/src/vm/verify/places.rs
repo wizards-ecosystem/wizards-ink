@@ -520,7 +520,7 @@ impl Places {
                 self.overwrite(dst);
             }
             Op::Cleanup(scratch, plan) => {
-                let drops = &program.cleanups[plan as usize];
+                let drops = &program.cleanups[plan as usize].entries;
                 for drop in drops {
                     self.overwrite(drop.slot);
                 }

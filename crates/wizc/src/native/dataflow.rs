@@ -173,7 +173,7 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
         }
         Op::Cleanup(reg, plan) => {
             kill(reg);
-            for drop in &program.cleanups[plan as usize] {
+            for drop in &program.cleanups[plan as usize].entries {
                 kill(drop.slot);
             }
         }

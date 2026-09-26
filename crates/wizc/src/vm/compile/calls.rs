@@ -174,6 +174,7 @@ impl<'a> Compiler<'a> {
                             root,
                             path,
                             span: at,
+                            return_plan: this.scope_plan(at),
                         });
                         this.call_arguments(state);
                     }),
@@ -215,6 +216,7 @@ impl<'a> Compiler<'a> {
                             root,
                             path,
                             span: at,
+                            return_plan: this.scope_plan(at),
                         });
                         state.given.push(slot);
                         this.call_arguments(state);

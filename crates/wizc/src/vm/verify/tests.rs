@@ -1,8 +1,10 @@
 use super::*;
 use crate::ast::{ClosureId, ItemId};
-use crate::check::types::ModuleId;
+use crate::check::types::{BuiltinId, ModuleId, StructId};
+use crate::check::world::Builtin;
 use crate::project;
 use crate::span::Span;
+use crate::vm::code::{CleanupDrop, Writeback};
 
 fn program(code: Vec<Op>) -> Program {
     Program {
@@ -19,14 +21,13 @@ fn program(code: Vec<Op>) -> Program {
             result_scalar: None,
             resource_masks: vec![Vec::new()],
             resource_states: vec![0; code.len()],
-            pending_call_drops: vec![None; code.len()],
+            unwind: vec![0; code.len()],
             reuse_capacity: 0,
             cells: Vec::new(),
             spans: vec![Span::new(0, 0); code.len()],
             code,
         }],
         fns: vec![BodyId(0)],
-        writebacks: vec![Vec::new()],
         ..Program::default()
     }
 }
@@ -50,7 +51,7 @@ fn compile_source(source: &str) -> Program {
 }
 
 fn verify_program(program: &Program) -> Result<(), ExecutionError> {
-    verify(program, &vec![Vec::new(); program.bodies.len()])
+    verify(program)
 }
 
 #[test]
@@ -89,26 +90,213 @@ fn constant_and_test_entries_cannot_assume_unsupplied_parameters() {
     }
 }
 
+fn scope_plan(slot: Reg) -> CleanupPlan {
+    CleanupPlan {
+        entries: vec![CleanupDrop {
+            slot,
+            moved: Vec::new(),
+        }],
+        kind: PlanKind::Scope,
+    }
+}
+
+fn pending_plan(resume: u32) -> CleanupPlan {
+    CleanupPlan {
+        entries: Vec::new(),
+        kind: PlanKind::PendingCall { resume },
+    }
+}
+
+/// One builtin call writing parameter zero back to local zero, under the
+/// pending-call plan at index 1: the smallest program with a return plan.
+fn writeback_program() -> Program {
+    let mut program = program(vec![
+        Op::Call(1, Callee::Builtin(BuiltinId(0)), 1, 1, 1),
+        Op::Return(1),
+    ]);
+    let body = &mut program.bodies[0];
+    body.params = 1;
+    body.registers = 2;
+    body.scalar = vec![false; 2];
+    body.scalar_types = vec![None; 2];
+    body.unwind[0] = 1;
+    program.cleanups.push(pending_plan(0));
+    program.builtins.push(Builtin::ListPush);
+    program.paths.push(Vec::new());
+    program.writebacks.push(vec![Writeback {
+        param: 0,
+        root: Root::Local(0),
+        path: 0,
+        span: Span::new(0, 0),
+        return_plan: 0,
+    }]);
+    program
+}
+
 #[test]
-fn unwinding_metadata_aligns_with_body_frames() {
-    let program = program(vec![Op::Unit(0), Op::Return(0)]);
-    assert_eq!(verify(&program, &[vec![0]]), Ok(()));
-    assert_eq!(
-        verify(&program, &[]),
-        Err(ExecutionError::InvalidBytecode {
-            body: None,
-            pc: None,
-            invariant: "unwinding metadata aligns with bodies",
-        })
-    );
-    assert_eq!(
-        verify(&program, &[vec![1]]),
-        Err(ExecutionError::InvalidBytecode {
-            body: Some(0),
-            pc: None,
-            invariant: "a register lies within its frame",
-        })
-    );
+fn the_default_program_holds_both_entry_zero_invariants() {
+    let program = Program::default();
+    assert_eq!(program.writebacks, vec![Vec::new()]);
+    assert_eq!(program.cleanups, vec![CleanupPlan::EMPTY_SCOPE]);
+    assert_eq!(verify_program(&program), Ok(()));
+}
+
+#[test]
+fn refuses_malformed_plan_tables_beside_valid_plans() {
+    type Change = fn(&mut Program);
+    let cases: &[(Change, &str, Option<u32>, Option<u32>)] = &[
+        (
+            |program| program.bodies[0].unwind.clear(),
+            "instruction plans align with code",
+            Some(0),
+            None,
+        ),
+        (
+            |program| program.bodies[0].unwind[1] = 2,
+            "an instruction names an existing plan",
+            Some(0),
+            Some(1),
+        ),
+        (
+            |program| program.cleanups[0] = scope_plan(0),
+            "plan entry zero is the empty scope plan",
+            None,
+            None,
+        ),
+        (
+            |program| program.cleanups[0] = pending_plan(0),
+            "plan entry zero is the empty scope plan",
+            None,
+            None,
+        ),
+        (
+            |program| program.cleanups[1] = pending_plan(1),
+            "a resume plan is a scope plan",
+            Some(0),
+            Some(0),
+        ),
+        (
+            |program| program.cleanups[1] = pending_plan(2),
+            "a resume plan names an existing plan",
+            Some(0),
+            Some(0),
+        ),
+        (
+            |program| program.cleanups[1] = scope_plan(1),
+            "a plan slot lies within its frame",
+            Some(0),
+            Some(0),
+        ),
+        (
+            |program| {
+                program.cleanups.push(scope_plan(1));
+                program.cleanups[1] = pending_plan(2);
+            },
+            "a plan slot lies within its frame",
+            Some(0),
+            Some(0),
+        ),
+    ];
+    for &(change, invariant, body, pc) in cases {
+        let mut program = program(vec![Op::Unit(0), Op::Return(0)]);
+        program.cleanups.push(pending_plan(0));
+        program.bodies[0].unwind[0] = 1;
+        assert_eq!(verify_program(&program), Ok(()));
+        change(&mut program);
+        assert_eq!(
+            verify_program(&program),
+            Err(ExecutionError::InvalidBytecode {
+                body,
+                pc,
+                invariant,
+            })
+        );
+    }
+}
+
+#[test]
+fn refuses_structural_cleanups_and_return_plans_that_are_not_scope_plans() {
+    for (plan, invariant) in [
+        (pending_plan(0), "a structural cleanup names a scope plan"),
+        (scope_plan(1), "a plan slot lies within its frame"),
+    ] {
+        let mut cleanup = program(vec![Op::Cleanup(0, 1), Op::Unit(0), Op::Return(0)]);
+        cleanup.cleanups.push(CleanupPlan::EMPTY_SCOPE);
+        assert_eq!(verify_program(&cleanup), Ok(()));
+        cleanup.cleanups[1] = plan;
+        assert_eq!(
+            verify_program(&cleanup),
+            Err(ExecutionError::InvalidBytecode {
+                body: Some(0),
+                pc: Some(0),
+                invariant,
+            })
+        );
+    }
+
+    type Change = fn(&mut Program);
+    let cases: &[(Change, &str)] = &[
+        (
+            |program| program.writebacks[1][0].return_plan = 1,
+            "a return plan is a scope plan",
+        ),
+        (
+            |program| program.writebacks[1][0].return_plan = 2,
+            "a return plan names an existing plan",
+        ),
+        (
+            |program| {
+                program.cleanups.push(scope_plan(2));
+                program.writebacks[1][0].return_plan = 2;
+            },
+            "a plan slot lies within its frame",
+        ),
+    ];
+    for &(change, invariant) in cases {
+        let mut program = writeback_program();
+        assert_eq!(verify_program(&program), Ok(()));
+        change(&mut program);
+        assert_eq!(
+            verify_program(&program),
+            Err(ExecutionError::InvalidBytecode {
+                body: Some(0),
+                pc: Some(0),
+                invariant,
+            })
+        );
+    }
+}
+
+#[test]
+fn refuses_a_scope_plan_at_a_call_with_writebacks_beside_one_without() {
+    // The `Range` constructor's shape: no writebacks, so a scope plan is admitted.
+    let constructor = program(vec![
+        Op::Call(0, Callee::Struct(StructId(0)), 0, 0, 0),
+        Op::Return(0),
+    ]);
+    assert_eq!(verify_program(&constructor), Ok(()));
+
+    type Change = fn(&mut Program);
+    let cases: &[Change] = &[
+        |program| program.bodies[0].unwind[0] = 0,
+        |program| {
+            program.cleanups.push(scope_plan(0));
+            program.bodies[0].unwind[0] = 2;
+        },
+    ];
+    for &change in cases {
+        let mut program = writeback_program();
+        assert_eq!(verify_program(&program), Ok(()));
+        change(&mut program);
+        assert_eq!(
+            verify_program(&program),
+            Err(ExecutionError::InvalidBytecode {
+                body: Some(0),
+                pc: Some(0),
+                invariant: "a call with writebacks names a pending-call plan",
+            })
+        );
+    }
 }
 
 #[test]

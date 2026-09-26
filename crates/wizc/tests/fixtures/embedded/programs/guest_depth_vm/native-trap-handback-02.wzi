@@ -1,0 +1,27 @@
+resource Marker {
+    name: String
+}
+
+fn close(value: Marker) uses io {
+    match value {
+        Marker(name: name) => print("closed {name}")
+    }
+}
+
+fn divide(numerator: Int, denominator: Int) -> Int {
+    numerator / denominator
+}
+
+fn relay(numerator: Int, denominator: Int) -> Int {
+    divide(numerator, denominator) + 1
+}
+
+fn main() uses io {
+    let held = Marker(name: "held")
+    print("{relay(7, 1)}")
+}
+
+fn trapping() uses io {
+    let held = Marker(name: "held")
+    print("{relay(7, 0)}")
+}

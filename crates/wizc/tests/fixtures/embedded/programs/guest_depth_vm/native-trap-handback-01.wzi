@@ -1,0 +1,29 @@
+resource Marker {
+    name: String
+}
+
+fn close(value: Marker) uses io {
+    match value {
+        Marker(name: name) => print("closed {name}")
+    }
+}
+
+fn divide(numerator: Int, denominator: Int) -> Int {
+    numerator / denominator
+}
+
+fn main() uses io {
+    let held = Marker(name: "held")
+    print("{divide(7, 1)}")
+}
+
+fn trapping() uses io {
+    let held = Marker(name: "held")
+    print("{divide(7, 0)}")
+}
+
+fn reentered(denominator: Int) uses io {
+    let held = Marker(name: "held")
+    let numerator = divide(7, 1)
+    print("{numerator / denominator}")
+}

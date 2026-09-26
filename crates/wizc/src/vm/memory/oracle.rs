@@ -8,7 +8,7 @@ use serde_json::{Value as Json, json};
 
 use crate::check::types::ModuleId;
 use crate::span::Span;
-use crate::vm::code::{Body, CleanupDrop, Op, Program, Proj, Root};
+use crate::vm::code::{Body, CleanupDrop, CleanupPlan, Op, PlanKind, Program, Proj, Root};
 
 struct Case {
     name: String,
@@ -34,7 +34,7 @@ fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) ->
             result_scalar: None,
             resource_masks: vec![vec![true; registers as usize]],
             resource_states: vec![0; length],
-            pending_call_drops: vec![None; length],
+            unwind: vec![0; length],
             reuse_capacity: length as u32,
             cells: Vec::new(),
             spans: (0..length)
@@ -43,7 +43,6 @@ fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) ->
             code,
         }],
         paths,
-        writebacks: vec![Vec::new()],
         ..Program::default()
     }
 }
@@ -180,12 +179,11 @@ fn a_snapshot_used_after_owner_replacement_is_never_a_projection_borrow() {
         ],
         vec![vec![Proj::Index(3)]],
     );
-    let unwinding = vec![Vec::new()];
-    crate::vm::verify::verify(&program, &unwinding).expect("valid snapshot input");
+    crate::vm::verify::verify(&program).expect("valid snapshot input");
     let before = reference::run(&decode(&program).unwrap(), 6, &inputs).unwrap();
     assert_eq!(before.observation, expected);
-    super::optimize(&mut program, &unwinding);
-    crate::vm::verify::verify(&program, &unwinding).expect("valid optimized snapshot");
+    super::optimize(&mut program);
+    crate::vm::verify::verify(&program).expect("valid optimized snapshot");
     let after = reference::run(&decode(&program).unwrap(), 6, &inputs).unwrap();
     assert_eq!(after.observation, expected);
     assert!(after.borrowed.is_empty());
@@ -237,24 +235,25 @@ fn cleanup(flag: bool, reverse: bool) -> Case {
             Op::JumpIfFalse(2, 9),
             Op::Int(7, 11),
             Op::Tuple(8, 6, 2),
-            Op::Cleanup(9, 0),
+            Op::Cleanup(9, 1),
             Op::Return(8),
             Op::Int(7, 22),
             Op::Tuple(8, 6, 2),
-            Op::Cleanup(9, 0),
+            Op::Cleanup(9, 1),
             Op::Return(8),
         ],
         Vec::new(),
     );
-    program.cleanups.push(
-        [5, 4]
+    program.cleanups.push(CleanupPlan {
+        entries: [5, 4]
             .into_iter()
             .map(|slot| CleanupDrop {
                 slot,
                 moved: Vec::new(),
             })
             .collect(),
-    );
+        kind: PlanKind::Scope,
+    });
     Case {
         name: format!("cleanup-{flag}-{reverse}"),
         family: "cleanup",
@@ -374,7 +373,7 @@ fn decode(program: &Program) -> Result<Vec<Instruction>, String> {
                     )
                 }
                 Op::Cleanup(scratch, plan) => {
-                    let owners = &program.cleanups[plan as usize];
+                    let owners = &program.cleanups[plan as usize].entries;
                     if owners.iter().any(|owner| !owner.moved.is_empty()) {
                         return Err("partial cleanup outside selected oracle subset".into());
                     }
@@ -441,15 +440,14 @@ fn ownership_pass_preserves_independent_values_and_cleanup() {
     let mut edge_directions = BTreeSet::new();
     for mut case in cases {
         *families.entry(case.family).or_insert(0) += 1;
-        let unwinding = vec![Vec::new()];
-        crate::vm::verify::verify(&case.program, &unwinding).expect("baseline structure");
+        crate::vm::verify::verify(&case.program).expect("baseline structure");
         let registers = case.program.bodies[0].registers as usize;
         let before_code = case.program.bodies[0].code.clone();
         let before = reference::run(&decode(&case.program).unwrap(), registers, &case.inputs)
             .unwrap_or_else(|error| panic!("{} baseline: {error}", case.name));
         assert_eq!(before.observation, case.expected, "{} baseline", case.name);
-        super::optimize(&mut case.program, &unwinding);
-        crate::vm::verify::verify(&case.program, &unwinding).expect("optimized structure");
+        super::optimize(&mut case.program);
+        crate::vm::verify::verify(&case.program).expect("optimized structure");
         let after_code = &case.program.bodies[0].code;
         assert_ne!(&before_code, after_code, "{} exercises the pass", case.name);
         let after_reference = decode(&case.program).expect("selected optimized opcodes");

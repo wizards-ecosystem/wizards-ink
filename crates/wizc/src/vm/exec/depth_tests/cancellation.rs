@@ -29,16 +29,16 @@ impl Boundary {
     }
 }
 
-struct Call {
-    pc: usize,
-    target: BodyId,
-    start: Reg,
+pub(super) struct Call {
+    pub(super) pc: usize,
+    pub(super) target: BodyId,
+    pub(super) start: Reg,
     count: u32,
-    writebacks: u32,
+    pub(super) writebacks: u32,
     site: Site,
 }
 
-fn call(program: &Program, checked: &Checked, root: BodyId, callee: &str) -> Call {
+pub(super) fn call(program: &Program, checked: &Checked, root: BodyId, callee: &str) -> Call {
     let id = named(checked, callee);
     let body = program.body(root);
     let found = body
@@ -67,6 +67,11 @@ fn call(program: &Program, checked: &Checked, root: BodyId, callee: &str) -> Cal
 }
 
 fn stage(vm: &mut Vm<'_>, root: BodyId, args: Vec<Value>, call: &Call) -> Site {
+    stage_at(vm, root, args, call.pc)
+}
+
+/// Pushes the root frame and steps it straight to `pc`.
+pub(super) fn stage_at(vm: &mut Vm<'_>, root: BodyId, args: Vec<Value>, pc: usize) -> Site {
     let body = vm.program.body(root);
     let root_site = Site {
         module: body.module,
@@ -91,7 +96,7 @@ fn stage(vm: &mut Vm<'_>, root: BodyId, args: Vec<Value>, call: &Call) -> Site {
         assert_eq!(vm.frames.len(), 1);
         let frame = &vm.frames[0];
         assert_eq!(frame.body, root);
-        if frame.pc == call.pc {
+        if frame.pc == pc {
             return root_site;
         }
         assert!(
