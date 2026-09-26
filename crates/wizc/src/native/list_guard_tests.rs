@@ -199,6 +199,27 @@ fn main() uses io {
 }
 ";
 
+pub(super) const CONTINUATION: &str = "fn same(values: List<Int>) -> List<Int> {
+    values
+}
+
+fn bump(n: Int) -> Int {
+    n + 1
+}
+
+fn main() uses io {
+    var xs = [1, 2, 3, 4, 5, 6, 7, 8]
+    var ys = [0]
+    var t = 0
+    for i in 0..100 {
+        ys = same(xs)
+        xs[i % 8] = i
+        t = bump(t)
+    }
+    print(\"{ys[3]} {xs[3]} {t}\")
+}
+";
+
 const OUT_OF_BOUNDS: &str = "index 2 is out of bounds (length 2)";
 
 #[test]
@@ -239,6 +260,15 @@ fn an_inner_loop_entered_from_its_outer_loop_traps_like_the_vm() {
 #[test]
 fn a_loop_entered_from_the_loop_before_it_traps_like_the_vm() {
     assert_eq!(trap(&agree(SEQUENTIAL)), OUT_OF_BOUNDS);
+}
+
+#[test]
+fn a_list_shared_by_a_call_result_is_copied_after_the_call_like_the_vm() {
+    assert_eq!(
+        agree(CONTINUATION).stdout,
+        "91 99 100
+"
+    );
 }
 
 #[test]

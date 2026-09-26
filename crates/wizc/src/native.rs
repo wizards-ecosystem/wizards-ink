@@ -11070,7 +11070,10 @@ mod tests {
                     continue;
                 }
                 let holds = holds && !invalidates_list_root(body.code[pc], owner, program);
-                for next in op_successors(body, pc) {
+                for next in op_successors(body, pc)
+                    .into_iter()
+                    .filter(|next| *next < body.code.len())
+                {
                     let entered = guards.regions[next] != guards.regions[pc] && runs_guard(next);
                     work.push((next, holds || entered));
                 }
@@ -11152,8 +11155,8 @@ mod tests {
     #[test]
     fn loops_keep_their_unchecked_list_accesses() {
         use super::list_guard_tests::{
-            IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT, SHORT_WITH_BRANCH,
-            SUMMED, SUMMED_WITH_BRANCH, compile,
+            CONTINUATION, IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT,
+            SHORT_WITH_BRANCH, SUMMED, SUMMED_WITH_BRANCH, compile,
         };
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let existing = ELIDING_PROGRAMS.map(|path| compile_file(&root.join(path)));
@@ -11167,6 +11170,7 @@ mod tests {
             NESTED,
             SEQUENTIAL,
             IN_BOUNDS,
+            CONTINUATION,
         ]
         .map(|source| compile(source).1);
         for (case, program) in existing.iter().chain(&fixtures).enumerate() {
@@ -11213,8 +11217,8 @@ mod tests {
     #[test]
     fn every_native_path_to_an_unchecked_access_runs_its_guard() {
         use super::list_guard_tests::{
-            IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT, SHORT_WITH_BRANCH,
-            SUMMED, SUMMED_WITH_BRANCH, compile,
+            CONTINUATION, IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT,
+            SHORT_WITH_BRANCH, SUMMED, SUMMED_WITH_BRANCH, compile,
         };
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut programs: Vec<_> = [
@@ -11227,6 +11231,7 @@ mod tests {
             NESTED,
             SEQUENTIAL,
             IN_BOUNDS,
+            CONTINUATION,
         ]
         .into_iter()
         .map(|source| compile(source).1)
@@ -11257,6 +11262,6 @@ mod tests {
                     .count();
             }
         }
-        assert_eq!(unchecked, 19, "unchecked accesses across the programs");
+        assert_eq!(unchecked, 20, "unchecked accesses across the programs");
     }
 }
