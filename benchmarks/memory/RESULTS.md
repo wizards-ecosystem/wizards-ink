@@ -73,7 +73,8 @@ shared the machine during the run, and Go's own medians rose with it. Go's `allo
 median is 5.821 ms here, against 2.559 ms on 2026-09-02. The ratios carry that load, so
 they are source-bound evidence from one machine, not a general speed claim.
 
-**This change moved two rows.** The table below gives interleaved medians of five samples
+**This change moved `alloc_churn`, and repaired `deep_drop`, which the base could not
+run.** The table below gives interleaved medians of five samples
 each, taken on 2026-09-24 with the base runner at `1458d1c` and the gated runner at
 `b3a2f79` alternating per round:
 
@@ -92,14 +93,23 @@ therefore carries one uncommitted change: it prints its report even when the cou
 disagrees. The native `deep_drop` becomes quadratic at the base after its first yield (the
 native yield record has the scaling). Its million-node run was observed not to finish
 within 240 s at `61e2335`, with no log retained, so it was not run at `1458d1c`. The other
-five rows are unchanged within this session's noise. The interleaved log and its script are
-retained outside the tree in the round-2 task record's `evidence-native-yield/` directory.
+five rows are unchanged within this session's noise. The `deep_drop` repair therefore
+rests on that unretained non-finish, the unretained scaling table in the native yield
+record, and the record's retained debug-build control. The interleaved log and its script
+are retained outside the tree in the round-2 task record's `evidence-native-yield/`
+directory.
 
-**Most of the gap in the four rows outside 1.5× predates this change, and this entry does
-not attribute it.** Before the repair, at `61e2335`, the native `alloc_churn` was observed
-to run in 42 to 43 ms per iteration when the scheduler quantum was raised so that nothing
-yields; that observation's log was not retained. The 2026-09-02 record has 2.051 ms. No
-retained measurement isolates the cost of yields or of this repair.
+**This entry does not attribute the four rows outside 1.5×.** What predates this change,
+row by row:
+
+- Unique COW mutation, 100k green-thread fan-out and same-frame reuse run equal at the base
+  and at this change in the interleaved table above, so their gap predates it.
+- Recursive allocation churn: before the repair, at `61e2335`, the native `alloc_churn` was
+  observed to run in 42 to 43 ms per iteration when the scheduler quantum was raised so
+  that nothing yields; that observation's log was not retained. The 2026-09-02 record has
+  2.051 ms, and this change measures 73.7 ms interleaved and 87.9 ms here, so the
+  observation covers about half of the gap. No retained measurement isolates the rest,
+  including the cost of yields or of this repair.
 
 Every guest counter equals the 2026-09-02 record except the deferred-drop turn accounting,
 which [ADR-0140](../../docs/decisions/0140-teardown-retires-through-bounded-synthetic-turns.md)

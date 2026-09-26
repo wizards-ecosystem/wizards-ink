@@ -151,15 +151,19 @@ arena.
 The owner accepted the arena handoff as within ADR-0107's decision clauses on 2026-09-26:
 every active state owns a distinct arena, simultaneously live states never share one, and
 a suspended continuation's arena has exactly one owning state at a time. Two points sit
-beside that reading for the owner's review:
+beside that reading, and the owner decided both on 2026-09-26:
 
 - **Growth.** A yielding native continuation keeps one append-only arena for its whole
-  life, as above. ADR-0107 bounds reuse, not the life of one arena.
+  life, as above. ADR-0107 bounds reuse, not the life of one arena. The owner decided that
+  a yielding continuation's arena growth will be reclaimed at safe points; that is a
+  follow-on contract, not this change.
 - **A new holder.** Between suspension and resumption the exported frames hold a record
   of the arena (`Frame.native_arena`), a holder ADR-0107 does not name. ADR-0107 returns
   storage "only when the final shared aggregate handle dies"; a frame that unwinds or
   finishes without importing keeps the arena alive past its last aggregate handle until
-  the frame drops. That delay is bounded by the frame's life.
+  the frame drops. That delay is bounded by the frame's life. The owner decided that
+  ADR-0107 will name the frame's arena record as a holder; that edit is made when this
+  change is integrated.
 
 ADR-0107's rationale and the design documents called the arena "state-local";
 [the memory design](../design/memory.md) now states the handoff.
@@ -176,9 +180,10 @@ The tests through the VM measure an arena by the buffer the compiled program's f
 holds after the run. The pool keeps the largest arena buffer released to it, so its
 capacity is at least the number of fields one arena held. A quantum builds at most 4,000
 links or tree nodes, so without the handoff, where every resume starts a fresh arena, no
-arena holds more than one quantum's trees. Each bound below is the whole structure's node
-count, or for the cancelled chain twice one quantum's links, which one quantum cannot reach
-even with a doubled buffer; the controls below confirm that runs without the handoff stay
+arena holds more than one quantum's trees. Each bound below is in fields: a chain link
+has one field and a tree node two, so a 20,000-link chain is 20,000 fields and a
+depth-15 tree of 65,535 nodes is 131,070. The cancelled chain's bound is 8,000 fields,
+twice one quantum's links. Without the handoff the controls below stay at 4,096 or 8,192,
 under every bound.
 
 | Test | Layer | What it shows |
@@ -188,10 +193,10 @@ under every bound.
 | `tree_proofs_stop_at_native_region_entries` | same | The proof holds with no entry between producer and use, fails at an entry on the way or at the use, and fails for the compiled caller's call result |
 | `an_adopted_arena_keeps_tree_handles_and_a_fresh_one_refuses_before_mutation` | `crates/wizc/src/native/continuation/tests.rs` | At the state level, with the import replayed by hand: a tree loop that yields and adopts its arena keeps its tree's exact handle and storage and finishes natively; given the same frame without the arena, it exits to the VM before any mutation |
 | `a_suspended_continuation_resumes_its_trees_in_their_arena` | same | Through the VM (`suspend_native`, `Frame.native_arena`, `import_native`): a 20,000-link chain that crosses five quanta prints the VM's output and ends in one arena of at least 20,000 fields |
-| `every_frame_of_a_suspended_recursion_resumes_in_its_arena` | same | A recursive builder of a depth-15 tree, 65,535 nodes, yields mid-recursion, prints the VM's output and ends in one arena of at least 65,535 fields, so every nested frame resumed in the arena |
-| `a_resource_limit_after_a_resumed_recursion_unwinds_in_its_arena` | same | The same builder under a call-depth limit of 64 builds its tree in one arena across its yields and then fails with the VM's resource-limit report |
+| `every_frame_of_a_suspended_recursion_resumes_in_its_arena` | same | A recursive builder of a depth-15 tree, 65,535 nodes, yields mid-recursion, prints the VM's output and ends in one arena of at least 131,070 fields, the whole tree; nested frames resume in the arena, and the root-only control fails it |
+| `a_resource_limit_after_a_resumed_recursion_unwinds_in_its_arena` | same | The same builder under a call-depth limit of 64 builds its tree in one arena of at least 131,070 fields across its yields and then fails with the VM's resource-limit report |
 | `a_trap_after_a_suspended_tree_loop_unwinds_in_its_arena` | same | An overflow trap after a 20,000-link loop gives the VM's failure, after the loop built its chain in one arena of at least 20,000 fields |
-| `a_cancelled_task_with_a_suspended_tree_loop_unwinds_in_its_arena` | same | A task cancelled inside a tree loop by a failing sibling gives the VM's failure, after its arena passed 8,000 fields, more than one quantum's links fill |
+| `a_cancelled_task_with_a_suspended_tree_loop_unwinds_in_its_arena` | same | A task cancelled inside a tree loop by a failing sibling gives the VM's failure, after its arena passed 8,000 fields, more than one quantum's links fill, and before it reached the 2,000,001 fields of a finished chain (its capacity is 32,768) |
 | `every_memory_workload_agrees_natively_and_on_the_vm` | `crates/wizc/tests/memory.rs` | Every `benchmarks/memory/*.wzi` workload prints the VM's output natively and in the counted run at the default quantum, with native hot paths required |
 | `a_tree_loop_that_outlives_its_quantum_stays_linear` | same | Over five interleaved runs each, the fastest 4,000,000-link run of a yielding tree loop takes less than three times the fastest 2,000,000-link run plus 2 ms; doubling the chain doubles linear work and quadruples quadratic work |
 | `a_trap_after_a_suspended_tree_loop_matches_the_vm` | same | The trap program gives the VM's output and failure natively and in the counted run; this shows agreement, not the arena path |
@@ -200,9 +205,8 @@ under every bound.
 The spawn handoff has no arena test, because its record cannot change what a run shows.
 It is reachable: a native loop that spawns suspends through `suspend_native`, the same call
 the yield takes. But native code constructs trees only in direct bodies, which cannot
-spawn, so the spawning frame builds nothing in the arena after it resumes. Probes that
-held a tree across a native spawn printed the VM's output, and their pool held one tree's
-buffer whether or not the record was used.
+spawn, so the spawning frame builds nothing in the arena after it resumes. A probe that
+held a tree across a native spawn printed the VM's output.
 
 The negative controls ran in isolated `git archive` exports of the tested commit, one
 edit at a time. With the base's tree proof restored in an export of `2e3fd7f`, meaning no
@@ -232,18 +236,23 @@ The memory gate ran to completion at this change on 2026-09-23. Every output equ
 reference and the instrumented check passes; the gate does not hold, because four rows
 miss the 1.5× threshold. [The benchmark record](../../benchmarks/memory/RESULTS.md) holds
 that run, every row against the 2026-09-02 record, and interleaved timings of the base and
-this change, which show the repair moving only `alloc_churn` and `deep_drop`.
+this change. Those timings show `alloc_churn` moving and the other five rows run at both
+unchanged. `deep_drop` was not run at the base; its repair rests on the unretained 240 s
+non-finish and scaling table above and on the retained debug-build arena control.
 
-- The native timings of four workloads miss the 1.5× threshold. The one observation of
-  where the gap comes from, not retained, says most of it predates this change: at
-  `61e2335`, before the repair, `alloc_churn` ran natively in 42 to 43 ms per iteration
-  with no yields at all (a quantum of 4e9), against 2.05 ms in the 2026-09-02 record. No
-  retained measurement isolates this repair's own cost, including the tag checks it
-  restores where a call result meets a construction. The guest allocation counters match
-  that record,
-  apart from the deferred-drop turn accounting that ADR-0140 changed at teardown. The tree
-  arena is representation storage outside those counters (ADR-0107), so matching counters
-  do not locate the cost. The regression is not attributed here.
+- The native timings of four workloads miss the 1.5× threshold.
+  - Unique COW mutation, green-thread fan-out and same-frame reuse run equal at the base
+    and at this change in the retained interleaved timings, so their gap predates it.
+  - For `alloc_churn`, an unretained observation at `61e2335`, before the repair, puts 42
+    to 43 ms per iteration with no yields at all (a quantum of 4e9) against 2.05 ms in the
+    2026-09-02 record. The change measures 73.7 ms interleaved and 87.9 ms in the gate, so
+    that observation covers about half of the gap. The rest is not isolated, including the
+    cost of yields and of the tag checks the repair restores where a call result meets a
+    construction.
+  - The guest allocation counters match that record, apart from the deferred-drop turn
+    accounting that ADR-0140 changed at teardown. The tree arena is representation
+    storage outside those counters (ADR-0107), so matching counters do not locate the
+    cost. The regression is not attributed here.
 - No test isolates that the fallback and return exits record no arena. The property holds
   by construction: only the yield and spawn handoff arms of `step_native` call
   `suspend_native`.
