@@ -26,12 +26,17 @@ use crate::vm::code::{Body, BodyId, Callee, CaptureSrc, Op, Proj, Reg, Root, Sca
 
 mod calls;
 mod continuation;
+mod dataflow;
 mod preparation;
+mod sign;
 use calls::emit_call_request;
-
-use preparation::{
-    borrowed_list_origin, nonnegative_at, nonnegative_remainder_bound, scalar_kind_at,
+use dataflow::{
+    entry_reaches_without_assignment, entry_reaches_without_write, forward, kills, op_successors,
+    reaching_assignments, reaching_writes, unique_reaching_assignment,
 };
+use sign::{RangeGuards, SignFacts};
+
+use preparation::{borrowed_list_origin, scalar_kind_at};
 
 type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
 
@@ -3661,6 +3666,8 @@ struct EmitContext<'a> {
     body: &'a Body,
     guarded_lists: &'a [Option<Reg>],
     guarded_borrows: &'a [bool],
+    sign: &'a SignFacts,
+    guards: &'a RangeGuards,
     program: &'a Program,
     tree_schemas: &'a [TreeSchema],
     tree_schema_tags: &'a [Vec<u8>],
@@ -4777,18 +4784,8 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
         for (reg, kind) in parameters[body_id.0 as usize].iter().copied().enumerate() {
             entry[reg] = kind == DirectParameterKind::Tree;
         }
-        let mut incoming = vec![None; body.code.len()];
-        if !body.code.is_empty() {
-            incoming[0] = Some(entry);
-        }
-        let mut work = (!body.code.is_empty())
-            .then_some(0)
-            .into_iter()
-            .collect::<Vec<_>>();
-        while let Some(pc) = work.pop() {
-            let Some(mut outgoing) = incoming[pc].clone() else {
-                continue;
-            };
+        let transfer = |pc: usize, _: usize, input: &Vec<bool>| {
+            let mut outgoing = input.clone();
             match body.code[pc] {
                 Op::Dup(dst, src) | Op::Load(dst, Root::Local(src)) => {
                     outgoing[dst as usize] = outgoing[src as usize];
@@ -4825,37 +4822,24 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                 }
                 Op::Release(reg) => outgoing[reg as usize] = false,
                 op => {
-                    if let Some(dst) = assigned_reg(op) {
-                        outgoing[dst as usize] = false;
+                    for reg in kills(op, program) {
+                        outgoing[reg as usize] = false;
                     }
                 }
             }
-            for successor in op_successors(body, pc) {
-                if successor >= body.code.len() {
-                    continue;
-                }
-                let changed = match &mut incoming[successor] {
-                    Some(current) => {
-                        let mut changed = false;
-                        for (current, next) in current.iter_mut().zip(&outgoing) {
-                            if *current && !*next {
-                                *current = false;
-                                changed = true;
-                            }
-                        }
-                        changed
-                    }
-                    slot @ None => {
-                        *slot = Some(outgoing.clone());
-                        true
-                    }
-                };
-                if changed {
-                    work.push(successor);
+            outgoing
+        };
+        let join = |_: usize, _: bool, current: &mut Vec<bool>, next: &Vec<bool>| {
+            let mut changed = false;
+            for (current, next) in current.iter_mut().zip(next) {
+                if *current && !*next {
+                    *current = false;
+                    changed = true;
                 }
             }
-        }
-        incoming
+            changed
+        };
+        forward(body, entry, transfer, join).states(transfer)
     }
 
     fn tree_argument(
@@ -4873,9 +4857,9 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                 return false;
             }
             visiting.push((body_id, before, reg));
-            let Some((pc, op)) = unique_reaching_assignment(body, before, reg) else {
-                return reaching_assignments(body, before, reg).is_empty()
-                    && entry_reaches_without_assignment(body, before, reg)
+            let Some((pc, op)) = unique_reaching_assignment(body, program, before, reg) else {
+                return reaching_writes(body, program, before, reg).is_empty()
+                    && entry_reaches_without_write(body, program, before, reg)
                     && (reg < body.params)
                     && parameters[body_id.0 as usize][reg as usize] == DirectParameterKind::Tree;
             };
@@ -4895,7 +4879,8 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                     reg = src;
                 }
                 Op::Load(_, Root::Local(local)) | Op::TakeLoad(_, Root::Local(local)) => {
-                    let Some((store_pc, store)) = unique_reaching_assignment(body, pc, local)
+                    let Some((store_pc, store)) =
+                        unique_reaching_assignment(body, program, pc, local)
                     else {
                         return false;
                     };
@@ -5348,47 +5333,10 @@ fn function_callees(program: &Program, body: BodyId) -> Vec<BodyId> {
         .collect()
 }
 
-fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
-    match body.code[pc] {
-        Op::Jump(target) | Op::IncrementInt(_, target) => vec![target as usize],
-        Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
-            vec![pc + 1, target as usize]
-        }
-        Op::Return(_) | Op::Panic(_) => Vec::new(),
-        _ => vec![pc + 1],
-    }
-}
-
-fn assigned_reg(op: Op) -> Option<Reg> {
-    op.assigned_reg()
-}
-
-fn reaches_without_assignment(body: &Body, from: usize, target: usize, reg: Reg) -> bool {
-    let mut seen = vec![false; body.code.len()];
-    let mut work = vec![from];
-    while let Some(pc) = work.pop() {
-        if pc == target {
-            return true;
-        }
-        if pc >= body.code.len() || std::mem::replace(&mut seen[pc], true) {
-            continue;
-        }
-        if assigned_reg(body.code[pc]) == Some(reg) {
-            continue;
-        }
-        work.extend(op_successors(body, pc));
-    }
-    false
-}
-
-fn entry_reaches_without_assignment(body: &Body, before: usize, reg: Reg) -> bool {
-    reaches_without_assignment(body, 0, before, reg)
-}
-
 fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
     fn transfer(body: &Body, program: &Program, op: Op, input: &[bool]) -> Vec<bool> {
         let mut state = input.to_vec();
-        if let Some(dst) = assigned_reg(op) {
+        if let Some(dst) = op.assigned_reg() {
             state[dst as usize] = !body.scalar[dst as usize];
         }
         match op {
@@ -5481,11 +5429,8 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
     }
 
     let registers = body.registers as usize;
-    let mut states = vec![vec![false; registers]; body.code.len()];
-    if states.is_empty() {
-        return states;
-    }
-    for (slot, scalar) in states[0]
+    let mut entry = vec![false; registers];
+    for (slot, scalar) in entry
         .iter_mut()
         .zip(&body.scalar)
         .take(body.params as usize)
@@ -5493,64 +5438,29 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
         *slot = !*scalar;
     }
     for &reg in &body.cells {
-        states[0][reg as usize] = true;
+        entry[reg as usize] = true;
     }
-    let mut out = vec![vec![false; registers]; body.code.len()];
-    let mut queued = vec![false; body.code.len()];
-    let mut reached = vec![false; body.code.len()];
-    let mut work = std::collections::VecDeque::from([0]);
-    queued[0] = true;
-    reached[0] = true;
-    while let Some(pc) = work.pop_front() {
-        queued[pc] = false;
-        let next = transfer(body, program, body.code[pc], &states[pc]);
-        out[pc] = next;
-        for successor in op_successors(body, pc) {
-            if successor >= body.code.len() {
-                continue;
-            }
-            let mut changed = false;
-            for (slot, incoming) in states[successor].iter_mut().zip(&out[pc]) {
-                changed |= *incoming && !*slot;
-                *slot |= *incoming;
-            }
-            let first = !std::mem::replace(&mut reached[successor], true);
-            if (changed || first) && !std::mem::replace(&mut queued[successor], true) {
-                work.push_back(successor);
-            }
+    let step =
+        |pc: usize, _: usize, input: &Vec<bool>| transfer(body, program, body.code[pc], input);
+    let fixpoint = forward(body, entry, step, |_, _, current, incoming| {
+        let mut changed = false;
+        for (slot, incoming) in current.iter_mut().zip(incoming) {
+            changed |= *incoming && !*slot;
+            *slot |= *incoming;
         }
-    }
+        changed
+    });
+    let mut states: Vec<Vec<bool>> = fixpoint
+        .states(step)
+        .into_iter()
+        .map(|state| state.unwrap_or_else(|| vec![false; registers]))
+        .collect();
     for state in &mut states {
         for &reg in &body.cells {
             state[reg as usize] = true;
         }
     }
     states
-}
-
-fn reaching_assignments(body: &Body, before: usize, reg: Reg) -> Vec<(usize, Op)> {
-    body.code
-        .iter()
-        .copied()
-        .enumerate()
-        .filter(|(at, op)| {
-            assigned_reg(*op) == Some(reg)
-                && op_successors(body, *at)
-                    .into_iter()
-                    .any(|successor| reaches_without_assignment(body, successor, before, reg))
-        })
-        .collect()
-}
-
-fn unique_reaching_assignment(body: &Body, before: usize, reg: Reg) -> Option<(usize, Op)> {
-    if entry_reaches_without_assignment(body, before, reg) {
-        return None;
-    }
-    let assignments = reaching_assignments(body, before, reg);
-    let [assignment] = assignments.as_slice() else {
-        return None;
-    };
-    Some(*assignment)
 }
 
 fn guaranteed_tree_value(
@@ -5561,7 +5471,7 @@ fn guaranteed_tree_value(
     body_functions: &[Option<FuncRef>],
 ) -> bool {
     for _ in 0..body.code.len() {
-        let Some((pc, op)) = unique_reaching_assignment(body, before, reg) else {
+        let Some((pc, op)) = unique_reaching_assignment(body, program, before, reg) else {
             return false;
         };
         match op {
@@ -5580,7 +5490,8 @@ fn guaranteed_tree_value(
                 reg = src;
             }
             Op::Load(_, Root::Local(local)) | Op::TakeLoad(_, Root::Local(local)) => {
-                let Some((store_pc, store)) = unique_reaching_assignment(body, pc, local) else {
+                let Some((store_pc, store)) = unique_reaching_assignment(body, program, pc, local)
+                else {
                     return false;
                 };
                 let source = match store {
@@ -5619,8 +5530,8 @@ fn can_reach(body: &Body, from: usize, target: usize) -> bool {
     false
 }
 
-fn borrowed_list_owner(body: &Body, before: usize, reg: Reg) -> Option<Reg> {
-    borrowed_list_origin(body, before, reg).map(|(_, owner)| owner)
+fn borrowed_list_owner(body: &Body, program: &Program, before: usize, reg: Reg) -> Option<Reg> {
+    borrowed_list_origin(body, program, before, reg).map(|(_, owner)| owner)
 }
 
 fn invalidates_list_root(op: Op, owner: Reg, program: &Program) -> bool {
@@ -5639,6 +5550,7 @@ fn native_list_guards(
     body: &Body,
     program: &Program,
     entries: &[bool],
+    sign: &SignFacts,
 ) -> (Vec<Vec<ListGuard>>, Vec<Option<Reg>>, Vec<bool>) {
     let mut guards = vec![Vec::<ListGuard>::new(); body.code.len()];
     let mut guarded = vec![None; body.code.len()];
@@ -5646,7 +5558,7 @@ fn native_list_guards(
     for (pc, op) in body.code.iter().copied().enumerate() {
         let (owner, path) = match op {
             Op::TakeReadPath(_, src, path) => {
-                let Some(owner) = borrowed_list_owner(body, pc, src) else {
+                let Some(owner) = borrowed_list_owner(body, program, pc, src) else {
                     continue;
                 };
                 (owner, path)
@@ -5657,8 +5569,9 @@ fn native_list_guards(
         let Some(index) = list_index(program, path) else {
             continue;
         };
-        let Some(minimum_len) =
-            nonnegative_remainder_bound(body, pc, index).and_then(|maximum| maximum.checked_add(1))
+        let Some(minimum_len) = sign
+            .upper_bound_at(pc, index)
+            .and_then(|maximum| maximum.checked_add(1))
         else {
             continue;
         };
@@ -5693,7 +5606,7 @@ fn native_list_guards(
         }
         guarded[pc] = Some(owner);
         if let Op::TakeReadPath(_, borrowed, _) = op
-            && let Some((at, _)) = borrowed_list_origin(body, pc, borrowed)
+            && let Some((at, _)) = borrowed_list_origin(body, program, pc, borrowed)
         {
             guarded_borrows[at] = true;
         }
@@ -6337,7 +6250,10 @@ fn compile_body(
         direct,
         tree_read_only,
     } = plan;
-    let (list_guards, guarded_lists, guarded_borrows) = native_list_guards(body, program, entries);
+    let sign = SignFacts::analyze(body, program);
+    let guards = RangeGuards::analyze(body, program);
+    let (list_guards, guarded_lists, guarded_borrows) =
+        native_list_guards(body, program, entries, &sign);
     let (fused_structs, struct_skipped) = fused_struct_projects(body, native, entries);
     let (fused_pairs, pair_skipped) = if direct {
         (vec![None; body.code.len()], vec![false; body.code.len()])
@@ -6517,6 +6433,8 @@ fn compile_body(
             body,
             guarded_lists: &guarded_lists,
             guarded_borrows: &guarded_borrows,
+            sign: &sign,
+            guards: &guards,
             program,
             tree_schemas,
             tree_schema_tags,
@@ -7284,7 +7202,9 @@ fn emit_op(
         Op::AddIntImm(dst, src, immediate) => {
             let value = load_reg(builder, regs, src);
             let proven = u64::try_from(immediate).ok().is_some_and(|immediate| {
-                nonnegative_remainder_bound(context.body, pc, src)
+                context
+                    .sign
+                    .upper_bound_at(pc, src)
                     .and_then(|bound| bound.checked_add(immediate))
                     .is_some_and(|bound| bound <= i64::MAX as u64)
             });
@@ -7324,7 +7244,9 @@ fn emit_op(
         Op::MulIntImm(dst, src, immediate) => {
             let value = load_reg(builder, regs, src);
             let proven = u64::try_from(immediate).ok().is_some_and(|immediate| {
-                nonnegative_remainder_bound(context.body, pc, src)
+                context
+                    .sign
+                    .upper_bound_at(pc, src)
                     .and_then(|bound| bound.checked_mul(immediate))
                     .is_some_and(|bound| bound <= i64::MAX as u64)
             });
@@ -7472,7 +7394,21 @@ fn emit_op(
         }
         Op::IncrementInt(reg, target) => {
             let value = load_reg(builder, regs, reg);
-            let value = builder.ins().iadd_imm_s(value, 1);
+            let value = if context.guards.step_fits(pc, reg) {
+                builder.ins().iadd_imm_s(value, 1)
+            } else {
+                let one = builder.ins().iconst(types::I64, 1);
+                let (value, overflow) = builder.ins().sadd_overflow(value, one);
+                trap_if(
+                    builder,
+                    regs,
+                    overflow,
+                    exit,
+                    pc,
+                    NativeTrapKind::AddOverflow,
+                );
+                value
+            };
             store_reg(builder, regs, reg, value, ScalarKind::Int);
             emit_backedge(
                 builder,
@@ -7556,7 +7492,7 @@ fn direct_scalar_kind_at(
         {
             return Some(kind);
         }
-        let (pc, op) = unique_reaching_assignment(context.body, before, reg)?;
+        let (pc, op) = unique_reaching_assignment(context.body, context.program, before, reg)?;
         if let Some(kind) = context.body.scalar_results.get(pc).copied().flatten() {
             return Some(kind.into());
         }
@@ -7574,7 +7510,8 @@ fn direct_scalar_kind_at(
                 reg = src;
             }
             Op::Load(_, Root::Local(local)) | Op::TakeLoad(_, Root::Local(local)) => {
-                let (store, op) = unique_reaching_assignment(context.body, pc, local)?;
+                let (store, op) =
+                    unique_reaching_assignment(context.body, context.program, pc, local)?;
                 let source = match op {
                     Op::Store(Root::Local(_), source) | Op::TakeStore(Root::Local(_), source) => {
                         source
@@ -8164,13 +8101,13 @@ fn borrow_reg(
 fn emit_list_index(
     builder: &mut FunctionBuilder<'_>,
     regs: &NativeRegisters,
-    body: &Body,
+    sign: &SignFacts,
     pc: usize,
     index: Reg,
     len: Value,
 ) -> (Value, Value) {
     let value = load_reg(builder, regs, index);
-    let out_of_bounds = match nonnegative_remainder_bound(body, pc, index) {
+    let out_of_bounds = match sign.upper_bound_at(pc, index) {
         Some(maximum) => {
             builder
                 .ins()
@@ -8225,7 +8162,7 @@ fn emit_int_list_check(
         state,
         regs,
         exit,
-        body,
+        sign,
         kinds,
         ..
     } = context;
@@ -8254,7 +8191,7 @@ fn emit_int_list_check(
     let len = builder
         .ins()
         .load(types::I64, MemFlagsData::trusted(), view, VIEW_LEN);
-    let (index, out_of_bounds) = emit_list_index(builder, regs, body, pc, index, len);
+    let (index, out_of_bounds) = emit_list_index(builder, regs, sign, pc, index, len);
     fallback_if(builder, regs, out_of_bounds, exit, pc);
 
     let data = builder
@@ -8277,7 +8214,7 @@ fn emit_int_list_read(
         state,
         regs,
         exit,
-        body,
+        sign,
         guarded_lists,
         helpers,
         kinds,
@@ -8330,7 +8267,7 @@ fn emit_int_list_read(
     let len = builder
         .ins()
         .load(types::I64, MemFlagsData::trusted(), view, VIEW_LEN);
-    let (index_value, out_of_bounds) = emit_list_index(builder, regs, body, pc, index, len);
+    let (index_value, out_of_bounds) = emit_list_index(builder, regs, sign, pc, index, len);
     let ready = builder.ins().icmp_imm_s(IntCC::Equal, out_of_bounds, 0);
     builder.ins().brif(ready, fast, &[], slow, &[]);
 
@@ -8389,7 +8326,7 @@ fn emit_int_list_write(
         state,
         regs,
         exit,
-        body,
+        sign,
         guarded_lists,
         helpers,
         kinds,
@@ -8441,7 +8378,7 @@ fn emit_int_list_write(
     let len = builder
         .ins()
         .load(types::I64, MemFlagsData::trusted(), view, VIEW_LEN);
-    let (index_value, out_of_bounds) = emit_list_index(builder, regs, body, pc, index, len);
+    let (index_value, out_of_bounds) = emit_list_index(builder, regs, sign, pc, index, len);
     let ready = builder.ins().icmp_imm_s(IntCC::Equal, out_of_bounds, 0);
     builder.ins().brif(ready, fast, &[], slow, &[]);
 
@@ -8493,7 +8430,7 @@ fn emit_int_map_write(
         state,
         regs,
         exit,
-        body,
+        sign,
         helpers,
         kinds,
         ..
@@ -8601,7 +8538,8 @@ fn emit_int_map_write(
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);
-    let capacity = nonnegative_remainder_bound(body, pc, key)
+    let capacity = sign
+        .upper_bound_at(pc, key)
         .and_then(|maximum| maximum.checked_add(1))
         .unwrap_or(0);
     let args = [
@@ -8975,14 +8913,14 @@ fn emit_div_imm(
     remainder: bool,
 ) {
     let EmitContext {
-        regs, exit, body, ..
+        regs, exit, sign, ..
     } = context;
     let (src, immediate) = operand;
     let lhs = load_reg(builder, regs, src);
     let magnitude = immediate.unsigned_abs();
     if magnitude.is_power_of_two() {
         let mask = builder.ins().iconst(types::I64, (magnitude - 1) as i64);
-        let nonnegative = nonnegative_at(body, pc, src);
+        let nonnegative = sign.nonnegative_at(pc, src);
         let (adjusted, bias) = if nonnegative {
             (lhs, builder.ins().iconst(types::I64, 0))
         } else {
@@ -10275,7 +10213,7 @@ mod tests {
 
     #[test]
     fn range_proofs_merge_every_control_flow_predecessor() {
-        let body = program(
+        let program = program(
             vec![
                 Op::Bool(1, true),
                 Op::Int(0, -1),
@@ -10286,18 +10224,15 @@ mod tests {
                 Op::Return(2),
             ],
             3,
-        )
-        .bodies
-        .pop()
-        .expect("body");
-
-        assert!(!nonnegative_at(&body, 5, 0));
-        assert_eq!(nonnegative_remainder_bound(&body, 5, 0), None);
+        );
+        let facts = SignFacts::analyze(&program.bodies[0], &program);
+        assert!(!facts.nonnegative_at(5, 0));
+        assert_eq!(facts.upper_bound_at(5, 0), None);
     }
 
     #[test]
     fn reaching_assignments_include_loop_backedges_and_entry_paths() {
-        let loop_body = program(
+        let loop_program = program(
             vec![
                 Op::Int(0, 0),
                 Op::AddIntImm(1, 0, 1),
@@ -10305,35 +10240,42 @@ mod tests {
                 Op::Return(1),
             ],
             2,
-        )
-        .bodies
-        .pop()
-        .expect("loop body");
-        let assignments = reaching_assignments(&loop_body, 1, 0)
+        );
+        let loop_body = &loop_program.bodies[0];
+        let assignments = reaching_assignments(loop_body, 1, 0)
             .into_iter()
             .map(|(pc, _)| pc)
             .collect::<Vec<_>>();
         assert_eq!(assignments, [0, 2]);
-        assert!(nonnegative_at(&loop_body, 1, 0));
-        assert_eq!(nonnegative_remainder_bound(&loop_body, 1, 0), None);
+        let facts = SignFacts::analyze(loop_body, &loop_program);
+        assert!(facts.nonnegative_at(1, 0));
+        assert_eq!(facts.upper_bound_at(1, 0), None);
 
-        let mut branch_body = program(vec![Op::JumpIfTrue(1, 2), Op::Int(0, 0), Op::Return(0)], 2)
-            .bodies
-            .pop()
-            .expect("branch body");
-        branch_body.params = 2;
-        assert!(entry_reaches_without_assignment(&branch_body, 2, 0));
-        assert_eq!(unique_reaching_assignment(&branch_body, 2, 0), None);
+        let mut branch_program =
+            program(vec![Op::JumpIfTrue(1, 2), Op::Int(0, 0), Op::Return(0)], 2);
+        branch_program.bodies[0].params = 2;
+        let branch_body = &branch_program.bodies[0];
+        assert!(entry_reaches_without_write(
+            branch_body,
+            &branch_program,
+            2,
+            0
+        ));
+        assert_eq!(
+            unique_reaching_assignment(branch_body, &branch_program, 2, 0),
+            None
+        );
 
+        let branch_body = &mut branch_program.bodies[0];
         branch_body.scalar_types[0] = None;
         branch_body.scalar_results[1] = Some(ScalarType::Float);
         branch_body.code[1] = Op::Float(0, 0.0);
-        assert!(scalar_kind_at(&branch_body, 2, 0).is_none());
+        assert!(scalar_kind_at(&branch_program.bodies[0], 2, 0).is_none());
     }
 
     #[test]
     fn loop_derived_remainders_keep_finite_bounds() {
-        let body = program(
+        let program = program(
             vec![
                 Op::Int(0, 0),
                 Op::RemIntImm(1, 0, 128),
@@ -10342,18 +10284,15 @@ mod tests {
                 Op::Return(2),
             ],
             3,
-        )
-        .bodies
-        .pop()
-        .expect("body");
-
-        assert!(nonnegative_at(&body, 1, 0));
-        assert_eq!(nonnegative_remainder_bound(&body, 2, 1), Some(127));
+        );
+        let facts = SignFacts::analyze(&program.bodies[0], &program);
+        assert!(facts.nonnegative_at(1, 0));
+        assert_eq!(facts.upper_bound_at(2, 1), Some(127));
     }
 
     #[test]
     fn borrowed_list_origins_merge_control_flow_predecessors() {
-        let body = program(
+        let program = program(
             vec![
                 Op::Borrow(2, Root::Local(0)),
                 Op::JumpIfTrue(3, 4),
@@ -10362,12 +10301,11 @@ mod tests {
                 Op::Return(2),
             ],
             4,
-        )
-        .bodies
-        .pop()
-        .expect("body");
-
-        assert_eq!(borrowed_list_origin(&body, 4, 2), None);
+        );
+        assert_eq!(
+            borrowed_list_origin(&program.bodies[0], &program, 4, 2),
+            None
+        );
     }
 
     #[test]
@@ -10821,5 +10759,56 @@ mod tests {
             native.require_native_hot_paths(&program, BodyId(0)),
             Err("test has recursion without complete direct native lowering".to_string())
         );
+    }
+
+    #[test]
+    #[allow(
+        clippy::print_stdout,
+        reason = "the compile timings are this test's report under --nocapture"
+    )]
+    fn memory_workloads_compile_natively_with_hot_paths() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/memory");
+        let repetitions = if cfg!(debug_assertions) { 1 } else { 5 };
+        for case in [
+            "alloc_churn",
+            "cow_unique",
+            "cow_shared",
+            "green_fanout",
+            "deep_drop",
+            "frame_reuse",
+            "list_map_churn",
+        ] {
+            let path = root.join(format!("{case}.wzi"));
+            let source = std::fs::read_to_string(&path).expect("workload source");
+            let module = crate::project::analyze_source("main", &path.to_string_lossy(), source)
+                .expect("workload analyzes");
+            let session =
+                crate::api::Session::from_modules(vec![module], 0).expect("workload session");
+            assert!(
+                session.diagnostics().expect("diagnostics").is_empty(),
+                "{case} checks"
+            );
+            let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+            let program = crate::vm::compile(&session.checked, &units).expect("workload compiles");
+            let mut samples = Vec::new();
+            let mut native = None;
+            for _ in 0..repetitions {
+                let started = std::time::Instant::now();
+                let compiled = NativeProgram::compile(&program).expect("workload lowers natively");
+                samples.push(started.elapsed());
+                native = Some(compiled);
+            }
+            samples.sort();
+            let main = session.checked.main_fn().expect("workload main");
+            let main_body = program.fn_body(main).expect("workload main body");
+            native
+                .expect("at least one compile")
+                .require_native_hot_paths(&program, main_body)
+                .unwrap_or_else(|error| panic!("{case}: {error}"));
+            println!(
+                "{case}: NativeProgram::compile median {:?} over {repetitions} runs",
+                samples[samples.len() / 2]
+            );
+        }
     }
 }

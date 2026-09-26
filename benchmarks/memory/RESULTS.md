@@ -1,5 +1,45 @@
 # Memory gate results
 
+## Refused run, 2026-09-22 (no record)
+
+**The runner refused the gate before any timing, and the refusal predates the change it
+was run for.** `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate -Out
+benchmarks/memory/gate-2026-09-22.json`, on the clean tree at `1a5c92b` (the native sign
+analysis change, [its implementation
+record](../../docs/research/nonnegative-analysis-review-2026-09-19.md#implementation-record-2026-09-22)),
+stopped at `alloc_churn` sample 1 with the Wizzy runner's own
+`instrumented execution changed benchmark output`. No JSON exists for this run, and this
+entry retains the refusal rather than a table, because a refused gate is a result.
+
+What was established, on Windows 10.0.26200 x64 with the same toolchains as the
+2026-09-02 record, in local runs whose logs were not retained:
+
+- `alloc_churn` prints `7060302700` on the VM and in the counted run, where tracking
+  disables the native tree arena tier, and `5116105088` on the arena tier. No test in
+  the suite compares a memory workload's native output with the VM's; only this runner
+  does, and it had not been run since 2026-09-02.
+- The refusal is identical on the base commit `61e2335` and on `e912df1`, the last
+  full-suite-green `main`. A first-parent bisection of `12e15648..e912df1`, building each
+  commit's own `memory_bench`, names `583a4a2` (2026-09-05, "Implement declared guest-call
+  budgets and native continuations") as the first bad commit; `03bca09` before it agrees.
+- Three rounds of depth 10 already disagree (`2619903` against `1397080`): the third
+  round contributes its root value `3` alone. Two rounds agree, and the shapes that fail
+  track cumulative work, not one tree.
+- With the VM's fuel quantum (`FUEL` in `vm/exec.rs`) raised so the native chain never
+  yields, every shape agrees, including the full workload; lowered to 7, so that the
+  chain yields constantly, every shape agrees as well. The failure needs the default
+  quantum's sparse yields. The work that differs with the quantum is the scheduler's turn
+  between two native slices, which drains earlier rounds' dead trees while a live tree
+  sits in the same arena; that overlap is the likely mechanism and is not confirmed. The
+  fuel runs point to the direct call chain's yield-and-resume path as the place of the
+  defect; that is an inference from them, not an established cause, and the change under
+  test does not touch that path.
+
+The change under test still compiles all seven workloads natively with
+`require_native_hot_paths` held (`memory_workloads_compile_natively_with_hot_paths` in
+`crates/wizc/src/native.rs`), and its `NativeProgram::compile` timings are in the
+implementation record. The 2026-09-02 record below stays the last retained gate.
+
 ## Source-bound run, 2026-09-02 (schema 3)
 
 **All seven rows hold.** Five samples, retained record in
