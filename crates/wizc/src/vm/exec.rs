@@ -2495,6 +2495,7 @@ impl<'a> Vm<'a> {
     fn import_native(&mut self, index: usize) {
         use crate::native::NativeValue;
 
+        debug_assert!(self.frames[index].native.is_none());
         let (body, base, pc) = {
             let frame = &self.frames[index];
             (frame.body, frame.base, frame.pc)

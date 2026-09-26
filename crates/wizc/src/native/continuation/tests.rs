@@ -607,7 +607,7 @@ fn every_frame_of_a_suspended_recursion_resumes_in_its_arena() {
     let run = agreed(&template(0, 15, 100), ExecutionProfile::default());
     assert_eq!(run.stdout, "false 101\n");
     assert_eq!(run.failure, None);
-    assert!(run.arena_capacity >= 65_535, "{run:?}");
+    assert!(run.arena_capacity >= 131_070, "{run:?}");
 }
 
 #[test]
@@ -622,7 +622,7 @@ fn a_resource_limit_after_a_resumed_recursion_unwinds_in_its_arena() {
         failure.starts_with("resource limit reached: guest-call-depth (limit 64, attempted 65)\n"),
         "{failure}"
     );
-    assert!(run.arena_capacity >= 65_535, "{run:?}");
+    assert!(run.arena_capacity >= 131_070, "{run:?}");
 }
 
 #[test]
@@ -654,7 +654,7 @@ fn a_cancelled_task_with_a_suspended_tree_loop_unwinds_in_its_arena() {
         failure.starts_with("panic: child failed after 199990000\n"),
         "{failure}"
     );
-    // A quantum builds at most 4,000 links, so even a doubled buffer of one
-    // quantum stays within 8,000 fields.
-    assert!(run.arena_capacity > 8_000, "{run:?}");
+    // Without the handoff one quantum's links fit a 4,096-field buffer, and a
+    // finished chain needs 2,000,001 fields.
+    assert!((8_000..2_000_000).contains(&run.arena_capacity), "{run:?}");
 }
