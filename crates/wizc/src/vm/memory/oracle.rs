@@ -43,7 +43,6 @@ fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) ->
             code,
         }],
         paths,
-        writebacks: vec![Vec::new()],
         ..Program::default()
     }
 }

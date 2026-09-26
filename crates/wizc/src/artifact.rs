@@ -671,7 +671,6 @@ mod tests {
                     bodies: vec![helper_b, entry, helper_a],
                     fns: vec![BodyId(1), BodyId(2), BodyId(0)],
                     strings: vec!["a".into(), "z".into(), "a".into()],
-                    writebacks: vec![Vec::new()],
                     ..crate::vm::Program::default()
                 },
                 BodyId(1),
@@ -694,7 +693,6 @@ mod tests {
                     bodies: vec![entry, helper_a, helper_b],
                     fns: vec![BodyId(0), BodyId(1), BodyId(2)],
                     strings: vec!["z".into(), "a".into(), "a".into()],
-                    writebacks: vec![Vec::new()],
                     ..crate::vm::Program::default()
                 },
                 BodyId(0),

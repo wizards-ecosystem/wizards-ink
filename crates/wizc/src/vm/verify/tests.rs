@@ -28,7 +28,6 @@ fn program(code: Vec<Op>) -> Program {
             code,
         }],
         fns: vec![BodyId(0)],
-        writebacks: vec![Vec::new()],
         ..Program::default()
     }
 }

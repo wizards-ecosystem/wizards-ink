@@ -1024,7 +1024,6 @@ mod tests {
             let mut program = Program {
                 bodies: vec![caller],
                 paths: vec![vec![Proj::Index(2)]],
-                writebacks: vec![Vec::new()],
                 ..Program::default()
             };
             optimize(&mut program);
@@ -1044,7 +1043,6 @@ mod tests {
         caller.params = 1;
         Program {
             bodies: vec![caller],
-            writebacks: vec![Vec::new()],
             ..Program::default()
         }
     }

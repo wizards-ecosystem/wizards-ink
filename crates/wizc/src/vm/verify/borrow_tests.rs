@@ -34,7 +34,6 @@ fn program(bodies: Vec<Body>) -> Program {
     Program {
         fns: (0..bodies.len() as u32).map(BodyId).collect(),
         bodies,
-        writebacks: vec![Vec::new()],
         ..Program::default()
     }
 }
