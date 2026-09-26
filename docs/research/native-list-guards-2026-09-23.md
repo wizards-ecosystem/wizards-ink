@@ -9,9 +9,9 @@ now belongs to the access's loop region and runs on every entry into it.
 
 - Date: 2026-09-23
 - Lifecycle: implementation record
-- Change: `fbe9a73` (the repair and its tests) and `91e6592` (two of those tests extended
-  to the programs existing tests run), on `lane/list-guards` from `1458d1c`
-  (`lane/native-sign`)
+- Change: `fbe9a73` (the repair and its tests), `91e6592` (two of those tests extended
+  to the programs existing tests run) and `4d3eb1b` (a test for the call-continuation
+  shape), on `lane/list-guards` from `1458d1c` (`lane/native-sign`)
 - Evidence classes: `tested` unless a paragraph says otherwise
 
 ## What a list guard licenses
@@ -34,7 +34,7 @@ requires that proof: absence of proof disables the optimization.
 `native_list_guards` hung each guard on one instruction, the highest-numbered native entry
 (a cycle entry, a native call or its continuation) sharing a cycle with the access, and
 `compile_body` emitted it only in that instruction's resume block. A resume block runs only when native execution is dispatched at that
-instruction; native jumps and fall-through go to the ordinary block. Three shapes therefore
+instruction; native jumps and fall-through go to the ordinary block. Four shapes therefore
 reach an unchecked access with no guard:
 
 - **A second loop entry.** In these programs the lowering places an `if`'s false arm after
@@ -46,17 +46,25 @@ reach an unchecked access with no guard:
 - **A preceding loop.** Native code finishes one loop and falls through into the next.
   This is the shape of `benchmarks/memory/cow_unique.wzi`: its write loop's guard never ran,
   and the list only happened to be long enough and unique.
+- **A call continuation.** A native call to a function leaves native code, and execution
+  resumes by dispatch at the call's continuation, which ran no guard when the guard sat on
+  another entry. In `ys = same(xs); xs[i % 8] = i; t = bump(t)` inside `for i in 0..100`,
+  where `same` returns its argument, the returned `ys` shares `xs`'s buffer, so the VM
+  copies `xs` before the write; the base's unchecked write landed in the shared buffer
+  instead. This shape corrupts values, not the heap: the VM prints `ys[3]`, `xs[3]` and
+  `t` as `91 99 100`, the base's native tier `99 99 100`, with no crash.
 
 An independent review of `lane/native-sign` on 2026-09-23 reported the first shape as
-blocking; the other two came out of this repair. The placement is as old as the guards:
-`git log -S` on `fn native_list_guards`, on `emit_int_list_guard` and on
-`fn native_cycle_entries` names `cd619af` (2026-08-29, "Complete the pre-package language
-foundation"), whose parent `2b79c75` has no list guards, and `cd619af`'s placement code is
-the same as at `1458d1c`. That attribution is from source, not from a build of `cd619af`;
-the review reproduced the defect on two builds from before the sign analysis. At `cd619af`
-the index bound came only from remainders (`nonnegative_remainder_bound`); the sign
-analysis (`0cda39c`) bounds sums and products too, so more accesses went through the same
-placement.
+blocking; the next two came out of this repair, and an independent review of the repair
+found the fourth. The placement is as old as the guards: `git log -S` on
+`fn native_list_guards`, on `emit_int_list_guard` and on `fn native_cycle_entries` names
+`cd619af` (2026-08-29, "Complete the pre-package language foundation"), whose parent
+`2b79c75` has no native tier at all (no `crates/wizc/src/native.rs`; `cd619af` adds it),
+and `cd619af`'s placement code is the same as at `1458d1c`. That attribution is from
+source, not from a build of `cd619af`; the review reproduced the defect on two builds from
+before the sign analysis. At `cd619af` the index bound came only from remainders
+(`nonnegative_remainder_bound`); the sign analysis (`0cda39c`) bounds sums and products
+too, so more accesses went through the same placement.
 
 ## Reproductions
 
@@ -79,7 +87,9 @@ as a pointer) for every program with a second loop entry, the inner loop and the
 loop; which one varied between runs. The single-entry versions trapped or printed as the
 VM does. With the change, every program traps as the VM does or prints the VM's output.
 The programs, both builds' outputs and the runner are retained with the round's task
-records, in `list-guards/reproduction/`, outside the repository.
+records, in `list-guards/reproduction/`, outside the repository. The repair's review ran
+the call-continuation program the same way: `99 99 100` on the base's build, `91 99 100`
+on the change's, as on the VM; its program and outputs are retained with that review.
 
 ## The rule
 
@@ -119,7 +129,7 @@ with it closes the second-entry shape, and the inner-loop shape at the cost of i
 (in the inner-loop program the outer header, the inner header and the outer loop's landing
 after the inner loop all share a cycle with the access), but not the preceding-loop shape:
 that write loop has one cycle entry, and native code reaches it from the loop before by
-fall-through. Refusing whenever another resume point can reach the access closes all three
+fall-through. Refusing whenever another resume point can reach the access closes all four
 but removes `cow_unique`'s three unchecked accesses, because its build loop's resume point
 flows into the write loop, and that workload is a row of the memory gate. Guarding every
 entry keeps every elision the base made (see the corpus comparison below).
@@ -147,6 +157,7 @@ equal output and, for a trap, the same message, cause, module and span:
 | `a_summed_index_written_in_a_single_entry_loop_traps_like_the_vm` | the same without the branch | the same trap |
 | `an_inner_loop_entered_from_its_outer_loop_traps_like_the_vm` | the inner-loop shape | the same trap |
 | `a_loop_entered_from_the_loop_before_it_traps_like_the_vm` | the preceding-loop shape | the same trap |
+| `a_list_shared_by_a_call_result_is_copied_after_the_call_like_the_vm` | the call-continuation shape | `91 99 100` |
 | `guarded_accesses_agree_with_the_vm_across_yields_and_both_loop_entries` | eight elements built by a loop, then 20,000 guarded reads and writes behind a branch, yielding at the VM's 4,000-step fuel quantum | `9546189 2858 2859`, computed independently |
 
 The last test is the success path: its guard passes, so the unchecked accesses run, across
@@ -157,18 +168,23 @@ the abnormal exit. In `crates/wizc/src/native.rs`'s test module:
   tests run with unchecked list accesses, which the corpus comparison below identifies
   (`cow_unique` and the `vm` fixtures `native_regions_mutate_unique_integer_lists_with_exact_counters-01`,
   `native_regions_preserve_scheduler_turns_across_vm_exits-01` and
-  `native_scalar_regions_cross_generic_vm_boundaries-01`), and in the nine programs above,
+  `native_scalar_regions_cross_generic_vm_boundaries-01`), and in the ten programs above,
   every native list access inside a loop of the program's own functions still skips its
   checks, and `cow_unique` keeps exactly three unchecked accesses under one guard (owner
   register 0, length 4,096).
-- `every_native_path_to_an_unchecked_access_runs_its_guard`: for every body of the nine
+- `every_native_path_to_an_unchecked_access_runs_its_guard`: for every body of the ten
   programs, the three `vm` fixtures, the seven memory workloads and `examples/v0.1`, a
   search over (instruction, guard holds) states from every resume point, following native
-  edges, running the entry guards and clearing the flag at any instruction that
-  invalidates the owner, never reaches an unchecked access with the flag clear. It covers
-  exactly 19 unchecked accesses: 11 in the nine programs, 3 in `cow_unique` and 5 in the
-  fixtures. The search reuses the regions, entries and owner test it checks, so it checks
-  the placement argument, not the owner test; the agreement tests check behavior.
+  edges within the body, running the entry guards and clearing the flag at any instruction
+  that invalidates the owner, never reaches an unchecked access with the flag clear. It
+  covers exactly 20 unchecked accesses: 12 in the ten programs, 3 in `cow_unique` and 5 in
+  the fixtures. The search reuses the regions, entries and owner test it checks, so it
+  checks the placement argument, not the owner test; the agreement tests check behavior.
+  Only the call-continuation program exercises a guard at a call continuation: with call
+  and spawn continuations dropped from `guarded_loop_entries` in an isolated copy, no test
+  failed at `3bb9554`, while at `4d3eb1b` this search (at the write, pc 40 of `main`) and
+  the call-continuation agreement test fail. That mutation check is retained with the
+  round's task records in `list-guards/mutation-continuation-4d3eb1b/`.
 - `only_borrows_place_checks_and_element_stores_keep_a_list_guard`: the owner test on 24
   instructions, including a write to the owner as destination, a copy by `Dup`, `Load`,
   `Store` and a closure capture, a call that consumes it, and an element store whose index
@@ -178,26 +194,32 @@ the abnormal exit. In `crates/wizc/src/native.rs`'s test module:
 
 ### Negative control
 
-The control ran in an isolated copy of the tree at `fbe9a73` (a `git archive` extract under
-the worktree's ignored `target/`, not a worktree), with `crates/wizc/src/native.rs`
-replaced by the base's and only the `mod list_guard_tests;` declaration added;
-`list_guard_tests.rs` has not changed since. Each test ran alone with `cargo test -p wizc
---lib --locked native::list_guard_tests::<name> -- --exact`:
+The control ran twice, each time in an isolated copy of the tree (a `git archive` extract
+under the worktree's ignored `target/`, not a worktree) with `crates/wizc/src/native.rs`
+replaced by the base's and only the `mod list_guard_tests;` declaration added: at `fbe9a73`
+with the first nine tests, and at `4d3eb1b` with all ten. Each test ran alone with `cargo
+test -p wizc --lib --locked native::list_guard_tests::<name> -- --exact`:
 
-| Test | Result with the base's placement |
-| --- | --- |
-| short list, second entry | process exit `0xc0000374`, `STATUS_HEAP_CORRUPTION` |
-| short list, single entry | passed |
-| shared list, second entry | process exit `0xc0000005`, `STATUS_ACCESS_VIOLATION` |
-| shared list, single entry | passed |
-| summed index, second entry | process exit `0xc0000374`, `STATUS_HEAP_CORRUPTION` |
-| summed index, single entry | passed |
-| inner loop | process exit `0xc0000374`, `STATUS_HEAP_CORRUPTION` |
-| preceding loop | process exit `0xc0000374`, `STATUS_HEAP_CORRUPTION` |
-| guarded accesses across yields | passed: the list is long enough and unique, so the missing guard was harmless |
+| Test | Base placement, tests of `fbe9a73` | Base placement, tests of `4d3eb1b` |
+| --- | --- | --- |
+| short list, second entry | process exit `0xc0000374`, `STATUS_HEAP_CORRUPTION` | abort `0xc0000409` after `misaligned pointer dereference` |
+| short list, single entry | passed | passed |
+| shared list, second entry | process exit `0xc0000005`, `STATUS_ACCESS_VIOLATION` | the same |
+| shared list, single entry | passed | passed |
+| summed index, second entry | process exit `0xc0000374`, `STATUS_HEAP_CORRUPTION` | the same |
+| summed index, single entry | passed | passed |
+| inner loop | process exit `0xc0000374`, `STATUS_HEAP_CORRUPTION` | failed: native printed `5 3` where the VM traps |
+| preceding loop | process exit `0xc0000374`, `STATUS_HEAP_CORRUPTION` | the same |
+| call continuation | not yet written | failed: native printed `99 99 100`, the VM `91 99 100` |
+| guarded accesses across yields | passed: the list is long enough and unique, so the missing guard was harmless | passed |
 
-The script and its output are retained with the round's task records in
-`list-guards/negative-control/`.
+How a run past a list's end fails varies between runs; every shape with a missing guard
+failed in both. The scripts and outputs are retained with the round's task records in
+`list-guards/negative-control/` and `list-guards/negative-control-4d3eb1b/`. Every copy
+builds its test binary under one name in the shared target directory, and the corpus probe
+below later rebuilt the first copy in place, so the first control's binary is gone; the
+second control's binary is kept in the lane's scratch, with its SHA-256 recorded beside
+its logs.
 
 ### Corpus comparison
 
@@ -218,10 +240,17 @@ Every access the base left unchecked is still unchecked. The two new ones are `c
 read and written in the outer loop of `generated/problems/edit_distance.wzi`. The base
 skipped them because no native entry shares a cycle with them: every cycle of that loop
 passes a builtin call the VM runs (`target.len()`, the inner range's limit). With the
-change their region's guard runs at the loop's native resume points and on the native edge
-into it. The five programs with unchecked accesses print the same output on the VM and
-natively with the change, `cow_unique` its full `5087153028224`. The probe, its outputs and the comparison are retained with the round's
-task records in `list-guards/probe/`.
+change their region's guard would run at the loop's native resume points and on the native
+edge into it, but neither access ever runs natively, as the repair's review found from a
+`WIZZY_BENCH_DUMP` of the change's build: the outer loop's region has no native resume
+point, native code enters `min_distance` only at its first loop and leaves it at
+`source.len()` before the edge into the region, and after a yield the VM re-enters native
+code only at an entry. The five programs with unchecked accesses print the same output on
+the VM and natively with the change, `cow_unique` its full `5087153028224`; for
+`edit_distance` that agreement says nothing about its two new accesses. The review found no
+committed program with a native call inside a guarded region, so this corpus does not
+exercise the call-continuation shape. The probe, its outputs and the comparison are
+retained with the round's task records in `list-guards/probe/`.
 
 ### Gate record
 
@@ -233,7 +262,9 @@ scripts/generate_agent_reference.mjs --check`, and the trusted change-contract c
 (`within-declared-paths`, nothing out of scope) all exited 0. A first `cargo test
 --workspace --locked` at that commit never reached a test: `rustc` failed to start for two
 integration test binaries (`0xc0000142`, `STATUS_DLL_INIT_FAILED`) during a disk-space
-emergency on the shared machine. The gates at the lane's final head, which adds this
+emergency on the shared machine, and the site check exited 1 without running: the
+command that links `site/node_modules` failed under Git Bash's path conversion (`Invalid
+switch`). Both failures are superseded. The gates at the lane's final head, which adds this
 record, including the workspace suite and the site check, belong to the lane's handoff in
 the round's task records: a record cannot quote the checks of the commit that contains
 it.
