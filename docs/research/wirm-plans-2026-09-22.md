@@ -398,9 +398,11 @@ this measurement. These are single-machine, shared-load numbers and not a genera
 
 ## Gates
 
-Every gate below ran at `fcaf76c`, the code head, on the Windows GNU host, from the worktree
+Every gate below ran at `de2f2f0`, the code head, on the Windows GNU host, from the worktree
 root with `CARGO_BUILD_JOBS=3`; the commit that adds this section changes nothing else. The
-logs are in the retained evidence under `gates-fcaf76c/`.
+logs are in the retained evidence under `gates-de2f2f0/`. The first run of the complete suite
+was stopped by a session restart before it finished (`test-workspace-interrupted.log`, no
+test had failed); the result below is its rerun at the same commit.
 
 | Gate | Command | Result |
 | --- | --- | --- |
