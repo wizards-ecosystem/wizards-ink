@@ -313,7 +313,8 @@ commits, on `lane/native-sign` from `61e2335`:
 | `a141097` | `op_successors` matches every opcode; the engine's helpers are private to their users |
 | `f1bab77` | The engine keeps states at block entries; `SignFacts` keeps those entries and each instruction's changes |
 | `6e249e2` | This record's corrections after the first review, and the `RESULTS.md` wording |
-| the commit that adds this row | This record's corrections after the second review: the `argued` claims labeled, the retained comparison of the sign answers, the query cost, and the compile timings of the final code |
+| `6c91981` | This record's corrections after the second review: the `argued` claims labeled, the retained comparison of the sign answers, the query cost, and the compile timings of the final code |
+| the commit that adds this row | The gate record for `6c91981` |
 
 `1a5c92b` and `f702f98` fail `native_regions_agree_on_generated_programs` in
 `crates/wizc/tests/differential.rs` with a native crash that `8aa8406` fixes (see [what this
@@ -573,25 +574,31 @@ trace of the registers the VM itself writes over the corpus, which needs instrum
 
 ### The gate record
 
-On 2026-09-23 at `1458d1c`, before the review corrections, every command below exited 0 on
-Windows, run one at a time on one target directory:
+On 2026-09-26 at `6c91981`, the last commit before this gate record, every command below
+exited 0 on Windows, run one at a time on one target directory. The commit that adds this
+section changes only this record's text, so its crate sources and tests are those of
+`6c91981`:
 
 | Command | Result |
 | --- | --- |
 | `cargo fmt --all -- --check` | no difference |
 | `cargo clippy --all-targets --locked -- -D warnings`, and the same with `--features stack-profile` | no warning |
-| `cargo test -p wizc --lib native::` | 96 passed |
+| `cargo test -p wizc --lib native::` | 100 passed |
 | `cargo test -p wizc --test differential --test scalar_oracle --test vm --test in_place --test memory --test execution_contract --test call_depth_oracle --test determinism` | 176 passed, 2 ignored soaks |
-| `cargo test -p wizc --features stack-profile` | 2,526 passed, 3 ignored |
+| `cargo test -p wizc --features stack-profile` | 2,530 passed, 3 ignored |
 | `cargo run -p wizc --example stack_profile --features stack-profile -- <report path>` | a report that passes the checks `scripts/stack_profile.py` applies, with `native.proof.sign` sampled beside `native.proof.scalar` |
-| `cargo test --workspace --locked` | 2,851 passed, 3 ignored |
+| `cargo test --workspace --locked` | 2,855 passed, 3 ignored |
 | `cargo test -p wizc --test law --test docs --test links` | 27 passed |
 | `node scripts/check.mjs` in `site/` | 40 tests passed; `astro check` reports no error, warning or hint |
 | `node scripts/generate_agent_reference.mjs --check` | the reference is current |
 
 The ignored tests are the two long differential soaks and the self-hosting rehearsal's
 nightly run. The `stack_profile` example writes its report to its first argument and exits
-with an error when it has none.
+with an error when it has none. The first workspace run at `6c91981` was stopped from
+outside after 69 of its 81 test binaries had passed, when the session running it was
+restarted; the run in the table is its complete rerun at the same commit. The logs are
+retained with the probe evidence. The same chain passed at `1458d1c` on 2026-09-23 and at
+`6e249e2` on 2026-09-24.
 
 The memory gate, `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate -Out
 benchmarks/memory/gate-2026-09-22.json`, was refused before any timing on the clean tree at
