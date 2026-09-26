@@ -90,14 +90,16 @@ each, taken on 2026-09-24 with the base runner at `1458d1c` and the gated runner
 The committed runner refuses `alloc_churn` at the base. The base runner used here
 therefore carries one uncommitted change: it prints its report even when the counted run
 disagrees. The native `deep_drop` becomes quadratic at the base after its first yield (the
-native yield record has the scaling). Its million-node run did not finish within 240 s at
-`61e2335`, so it was not run at `1458d1c`. The other five rows are unchanged within this
-session's noise.
+native yield record has the scaling). Its million-node run was observed not to finish
+within 240 s at `61e2335`, with no log retained, so it was not run at `1458d1c`. The other
+five rows are unchanged within this session's noise. The interleaved log and its script are
+retained outside the tree in the round-2 task record's `evidence-native-yield/` directory.
 
-**The four rows outside 1.5× predate this change, and this entry does not attribute them.**
-Before the repair, at `61e2335`, the native `alloc_churn` ran in 42 to 43 ms per iteration
-when the scheduler quantum was raised so that nothing yields. The 2026-09-02 record has
-2.051 ms. Neither yields nor this repair causes the gap.
+**Most of the gap in the four rows outside 1.5× predates this change, and this entry does
+not attribute it.** Before the repair, at `61e2335`, the native `alloc_churn` was observed
+to run in 42 to 43 ms per iteration when the scheduler quantum was raised so that nothing
+yields; that observation's log was not retained. The 2026-09-02 record has 2.051 ms. No
+retained measurement isolates the cost of yields or of this repair.
 
 Every guest counter equals the 2026-09-02 record except the deferred-drop turn accounting,
 which [ADR-0140](../../docs/decisions/0140-teardown-retires-through-bounded-synthetic-turns.md)
@@ -107,8 +109,9 @@ changed when teardown began retiring through bounded synthetic turns:
   `deferred_turns` rises.
 - In `green_fanout`, `max_deferred_batch` becomes the 256-value budget.
 
-One other counter differs: `green_fanout`'s `peak_pooled` is 39 against 40. The cost is
-therefore in execution, not allocation.
+One other counter differs: `green_fanout`'s `peak_pooled` is 39 against 40. Matching guest
+counters do not locate the cost: the native tree arena is representation storage outside
+them ([ADR-0107](../../docs/decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
 
 ## Source-bound run, 2026-09-02 (schema 3)
 

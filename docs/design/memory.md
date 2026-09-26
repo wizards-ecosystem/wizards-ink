@@ -199,7 +199,8 @@ with matching checksums, exact counters, mechanically verified native loop/recur
 coverage, clean source revision, toolchain and artifact identities, and every raw
 measurement. Recursive aggregate storage belongs to one native state at a time: a
 continuation suspended by a scheduler yield or a spawn handoff carries its arena to the
-state that resumes it, and every other native entry starts a fresh arena. The compiled
+state that resumes it, and every other native entry starts a fresh arena. A yielding
+native continuation therefore keeps one append-only arena for its whole life. The compiled
 program reuses one ownership-released high-water field buffer; this representation reuse
 is outside guest heap accounting and is governed by ADR-0107.
 [The benchmark record](../../benchmarks/memory/RESULTS.md) holds every later run,
