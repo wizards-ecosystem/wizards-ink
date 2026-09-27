@@ -11133,8 +11133,9 @@ mod tests {
     /// A loop that builds `Struct 77 { 41 }`, stores it, optionally copies a
     /// scalar between the store and the load, loads it back and projects its
     /// field, then adds the copy. The instruction after the projection is also
-    /// the target of a jump, so it starts a block of its own. Returns the
-    /// program and the construction's pc.
+    /// the target of a jump, so it starts a block of its own. An unreachable
+    /// empty list makes the body one the VM runs, where struct projections fuse.
+    /// Returns the program and the construction's pc.
     fn fused_projection_before_a_jump_target(shuffle: bool) -> (Program, usize) {
         let mut code = vec![
             Op::JumpIfIntGe(9, 10, 0),
@@ -11156,15 +11157,21 @@ mod tests {
         }
         code.extend([Op::TakeLoad(3, Root::Local(2)), Op::TakeProject(4, 3, 0)]);
         let after = code.len();
-        code.extend([Op::AddInt(7, 4, 5), Op::IncrementInt(9, 0), Op::Return(7)]);
+        code.extend([
+            Op::AddInt(7, 4, 5),
+            Op::IncrementInt(9, 0),
+            Op::Return(7),
+            Op::List(11, 0, 0),
+            Op::Return(7),
+        ]);
         code[0] = Op::JumpIfIntGe(9, 10, after as u32 + 2);
         code[2] = Op::JumpIfTrue(8, after as u32);
-        let mut program = program(code, 11);
+        let mut program = program(code, 12);
         let body = &mut program.bodies[0];
-        body.scalar = (0..11).map(|reg| ![1, 2, 3].contains(&reg)).collect();
-        body.scalar_types = (0..11)
+        body.scalar = (0..12).map(|reg| ![1, 2, 3, 11].contains(&reg)).collect();
+        body.scalar_types = (0..12)
             .map(|reg| match reg {
-                1..=3 => None,
+                1..=3 | 11 => None,
                 8 => Some(ScalarType::Bool),
                 _ => Some(ScalarType::Int),
             })
@@ -11174,7 +11181,7 @@ mod tests {
             .iter()
             .map(|op| match op {
                 Op::Bool(..) => Some(ScalarType::Bool),
-                Op::Call(..) | Op::TakeStore(..) | Op::TakeLoad(..) => None,
+                Op::Call(..) | Op::TakeStore(..) | Op::TakeLoad(..) | Op::List(..) => None,
                 _ => Some(ScalarType::Int),
             })
             .collect();
@@ -11186,7 +11193,26 @@ mod tests {
     fn a_fused_struct_projection_continues_at_a_jump_target_after_its_shuffle() {
         for shuffle in [true, false] {
             let (program, construct) = fused_projection_before_a_jump_target(shuffle);
+            let body = &program.bodies[0];
+            let direct = direct_body_candidates(&program);
+            assert!(!direct[0], "the body is one the VM runs");
             let native = NativeProgram::compile(&program).expect("compile the fused projection");
+            let kinds = regional_kinds(body);
+            let supported: Vec<_> = body
+                .code
+                .iter()
+                .enumerate()
+                .map(|(pc, op)| op_is_native(*op, pc, body, &kinds, &program, &direct, false))
+                .collect();
+            let entries = &native.bodies[0].as_ref().expect("compiled body").entries;
+            let mut covered = vec![false; body.code.len()];
+            let (fused, skipped) = fused_struct_projects(body, &supported, entries, &mut covered);
+            let fused = fused[construct].expect("compilation fuses the construction");
+            let after = construct + if shuffle { 5 } else { 4 };
+            assert_eq!(fused.shuffle, shuffle.then_some(construct + 2));
+            assert_eq!(fused.next, after);
+            assert!(skipped[construct + 1..after].iter().all(|skipped| *skipped));
+
             let mut depth = CallDepth::new(ExecutionProfile::default());
             let root = depth.admit().expect("root admission");
             let mut state = native.start_region(BodyId(0)).expect("loop region");
@@ -11202,17 +11228,6 @@ mod tests {
             );
             state.retire_calls(&mut depth);
             depth.retire(root);
-
-            let body = &program.bodies[0];
-            let len = body.code.len();
-            let mut covered = vec![false; len];
-            let (fused, skipped) =
-                fused_struct_projects(body, &vec![true; len], &vec![false; len], &mut covered);
-            let fused = fused[construct].expect("the construction fuses with its projection");
-            let after = construct + if shuffle { 5 } else { 4 };
-            assert_eq!(fused.shuffle, shuffle.then_some(construct + 2));
-            assert_eq!(fused.next, after);
-            assert!(skipped[construct + 1..after].iter().all(|skipped| *skipped));
         }
     }
 
