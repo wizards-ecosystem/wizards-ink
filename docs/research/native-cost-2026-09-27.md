@@ -17,10 +17,10 @@ every trap exit published every register, which made the hot loop of `cow_unique
 the baseline and adds the direct paths that ADR allows once they keep its permit and
 continuation law: calls between compiled bodies run as machine calls with their admission
 counted inline, a spawn starts its task without leaving compiled code, a yielded
-continuation stays on its frame, and a loop carries only what it changes. Cycle batches on
-a loaded machine put every row near the 2026-09-02 record's commit `12e1564`, but they
-cannot resolve the few percent that remain on two rows, and the wall-clock gate that
-decides the question has not run yet (see Measurements).
+continuation stays on its frame, and a loop carries only what it changes. A quiet cycle
+batch puts five rows at or below the 2026-09-02 record's commit `12e1564` and two above
+it, `green_fanout` by 12% and `alloc_churn` by 4%; the wall-clock gate that decides the
+question has not run yet (see Measurements).
 
 ## Terms
 
@@ -180,29 +180,29 @@ and resumed in a fresh state still exits to the VM before any mutation.
 Cycle counts are the minimum of each invocation's runs, from `scripts/cycles.py` of the
 round-2 task record, pinned to one P-core with five interleaved rounds, the three runners
 rotating within each row. They are robust to preemption but not to a busy sibling
-hyperthread, and the machine was loaded throughout (56 to 80% busy, one or two other
-agents' builds running); they compare builds, they do not decide the gate. The runners
-are `12e1564` and `b18b45c`, set to the default quantum of 4,000, and this change at
-`969fe6a`. Medians in millions of cycles, with the range of invocation minima:
+hyperthread; they compare builds, they do not decide the gate. The runners are `12e1564`
+and `b18b45c`, set to the default quantum of 4,000, and this change at `7418c16`. The
+machine was 4 to 18% busy with no build running. Medians in millions of cycles, with the
+range of invocation minima:
 
 | Row | `12e1564` | `b18b45c` | this change |
 | --- | --- | --- | --- |
-| `alloc_churn` | 7.85 [7.30, 14.19] | 215.7 [199.8, 229.7] | 7.46 [7.31, 14.31] |
-| `cow_unique` | 1.745 [1.713, 1.774] | 3.039 [2.990, 3.159] | 1.684 [1.586, 1.699] |
-| `cow_shared` | 5.55 [5.10, 5.76] | 5.54 [5.35, 5.67] | 5.21 [5.15, 5.70] |
-| `green_fanout` | 271.3 [239.8, 298.9] | 1,273.7 [1,245.9, 1,322.0] | 273.4 [258.5, 281.3] |
-| `deep_drop` | 13.82 [13.70, 14.07] | 14.70 [14.29, 14.99] | 11.08 [11.02, 11.25] |
-| `frame_reuse` | 39.3 [38.6, 39.9] | 38.7 [38.3, 41.0] | 38.6 [38.3, 45.4] |
-| `list_map_churn` | 8.89 [8.81, 9.07] | 9.46 [8.95, 9.61] | 6.52 [6.19, 7.25] |
+| `alloc_churn` | 7.40 [7.24, 7.43] | 159.7 [158.6, 161.4] | 7.72 [7.47, 7.80] |
+| `cow_unique` | 1.635 [1.616, 1.654] | 2.796 [2.787, 2.839] | 1.540 [1.521, 1.545] |
+| `cow_shared` | 5.25 [5.11, 5.27] | 5.31 [5.22, 5.41] | 5.23 [5.13, 5.40] |
+| `green_fanout` | 166.0 [162.2, 167.2] | 717.1 [711.2, 741.5] | 186.6 [185.4, 190.3] |
+| `deep_drop` | 12.92 [12.88, 12.96] | 13.40 [13.35, 13.45] | 10.37 [10.35, 10.45] |
+| `frame_reuse` | 35.3 [35.2, 35.8] | 34.5 [34.1, 34.6] | 33.4 [33.1, 33.9] |
+| `list_map_churn` | 8.74 [8.65, 8.82] | 8.86 [8.81, 9.05] | 6.37 [6.14, 6.48] |
 
-No row's median is above `12e1564`'s range, and every row but `green_fanout` (273.4
-against 271.3) is at or below its median; every program's output is the same on the three
-runners. That is weaker than it looks. `12e1564`'s own `green_fanout` range is 22% wide in
-this batch, so it cannot resolve a gap of a few percent, and the earlier, quieter batches
-at `ecdcbef` put two rows 6 to 8% above `12e1564`, outside its range: `cow_unique` at 1.772
-[1.771, 1.788] against 1.677 [1.671, 1.690], and `green_fanout` at 180.4 [179.6, 182.1]
-against 167.4 [164.1, 168.7]. Against the 2026-09-02 ratios such a gap stays under the
-gate's 1.5x, but the gate itself, not these batches, decides it, and it has not run.
+Every program's output is the same on the three runners. Two rows stay above `12e1564`,
+outside its range: `green_fanout` by 12% and `alloc_churn` by 4%. The earlier batches at
+`ecdcbef`, before the child heap context and the stack floor, already put `green_fanout`
+8% above; giving each child's first chunk its heap context, which ADR-0018's budget
+requires, adds the rest. `cow_unique`, `deep_drop`, `frame_reuse` and `list_map_churn`
+are faster than `12e1564`. Against the 2026-09-02 ratios a 12% gap on `green_fanout`
+(1.260 there) stays under the gate's 1.5x, but the gate itself decides it, and it has not
+run, so the performance acceptance is not met yet.
 
 ## What remains
 
@@ -214,3 +214,10 @@ gate's 1.5x, but the gate itself, not these batches, decides it, and it has not 
   that holder. The note is the owner's to update.
 - Direct bodies still exclude `Borrow`, so a function that passes one of its parameters
   unchanged to a call is not a direct body and its calls take the trampoline.
+- `green_fanout` runs 12% and `alloc_churn` 4% above `12e1564` in the quiet cycle batch.
+  Most of the `green_fanout` gap is per-child cost that remains after the spawn repair,
+  and the rest is the heap context each first chunk now activates; neither is traced
+  further yet.
+- The count test that replaced the wall-clock linearity test does not detect an arena
+  copied at each entry, a mutation with no code path in the tree; wall-clock linearity is
+  left to the benchmark gate.
