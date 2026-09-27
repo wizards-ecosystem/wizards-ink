@@ -17,6 +17,11 @@
 
 mod shrink;
 
+use std::num::NonZeroUsize;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use wizc::RootDatabase;
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
 use wizc::interp::{self, ModuleUnit};
@@ -259,11 +264,78 @@ fn native_report(statements: &[Piece], seed: u64, case: usize) -> String {
 /// Seeds, not a count: each names a run that can be re-run on its own.
 const SEEDS: &[u64] = &[1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233];
 
+/// Runs `check` once per seed, on up to `available_parallelism` threads, and
+/// answers in seed order. A seed that panics is re-raised only after every
+/// seed has finished, and the first in seed order wins, so a failure is the
+/// one a sequential run would have reported.
+fn per_seed<T: Send>(seeds: &[u64], check: impl Fn(u64) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<std::thread::Result<T>>>> =
+        seeds.iter().map(|_| Mutex::new(None)).collect();
+    let workers = std::thread::available_parallelism()
+        .map_or(1, NonZeroUsize::get)
+        .min(seeds.len());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&seed) = seeds.get(at) else {
+                        break;
+                    };
+                    let result = catch_unwind(AssertUnwindSafe(|| check(seed)));
+                    *slots[at].lock().expect("a seed slot") = Some(result);
+                }
+            });
+        }
+    });
+    slots
+        .into_iter()
+        .map(|slot| {
+            match slot
+                .into_inner()
+                .expect("a seed slot")
+                .expect("every seed ran")
+            {
+                Ok(answer) => answer,
+                Err(payload) => resume_unwind(payload),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn seeds_answer_in_order_and_the_first_failing_seed_is_reported() {
+    let seeds: Vec<u64> = (0..40).collect();
+    let doubled = per_seed(&seeds, |seed| seed * 2);
+    assert_eq!(
+        doubled,
+        seeds.iter().map(|seed| seed * 2).collect::<Vec<_>>()
+    );
+
+    // The later seed fails first in time; the earlier one is still reported.
+    let failure = catch_unwind(|| {
+        per_seed(&seeds, |seed| match seed {
+            5 => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                panic!("seed 5 failed")
+            }
+            30 => panic!("seed 30 failed"),
+            _ => seed,
+        })
+    })
+    .expect_err("a failing seed fails the run");
+    let message = failure
+        .downcast_ref::<&str>()
+        .map(|message| message.to_string())
+        .or_else(|| failure.downcast_ref::<String>().cloned());
+    assert_eq!(message.as_deref(), Some("seed 5 failed"));
+}
+
 #[test]
 fn the_two_backends_agree_on_programs_nobody_wrote() {
-    let mut trapped = 0;
-    let mut ran = 0;
-    for &seed in SEEDS {
+    let counts = per_seed(SEEDS, |seed| {
+        let (mut ran, mut trapped) = (0, 0);
         let mut rng = Rng(seed);
         for case in 0..60 {
             let statements = program(&mut rng);
@@ -284,7 +356,10 @@ fn the_two_backends_agree_on_programs_nobody_wrote() {
                 trapped += 1;
             }
         }
-    }
+        (ran, trapped)
+    });
+    let ran: usize = counts.iter().map(|(ran, _)| ran).sum();
+    let trapped: usize = counts.iter().map(|(_, trapped)| trapped).sum();
     // Traps are the interesting half (division by zero and overflow are where
     // two backends most easily disagree) so a run that never reaches one is a
     // run that tested less than it looks like it did.
@@ -298,7 +373,7 @@ fn the_two_backends_agree_on_programs_nobody_wrote() {
 
 #[cfg(not(target_family = "wasm"))]
 fn assert_native_regions_agree(cases: usize) {
-    for &seed in SEEDS {
+    per_seed(SEEDS, |seed| {
         let mut rng = Rng(seed ^ 0x4e41_5449_5645);
         for case in 0..cases {
             let mut statements = program(&mut rng);
@@ -313,7 +388,7 @@ fn assert_native_regions_agree(cases: usize) {
                 native_report(&statements, seed, case)
             );
         }
-    }
+    });
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -352,7 +427,7 @@ fn native_regions_agree_on_a_larger_generated_corpus() {
 /// same.
 #[test]
 fn formatting_does_not_change_what_a_program_does() {
-    for &seed in SEEDS {
+    per_seed(SEEDS, |seed| {
         let mut rng = Rng(seed ^ 0x5EED);
         for case in 0..40 {
             let source = assemble(&program(&mut rng));
@@ -375,7 +450,7 @@ fn formatting_does_not_change_what_a_program_does() {
                  --- before\n{source}\n--- after\n{formatted}"
             );
         }
-    }
+    });
 }
 
 /// The panic itself, without the place it happened.
@@ -392,9 +467,9 @@ fn first_line(panic: &str) -> &str {
 #[test]
 #[ignore = "a soak, not a gate: run it on purpose"]
 fn a_long_soak_finds_nothing_either() {
-    let mut ran = 0;
-    let mut trapped = 0;
-    for seed in 0..400u64 {
+    let seeds: Vec<u64> = (0..400).collect();
+    let counts = per_seed(&seeds, |seed| {
+        let (mut ran, mut trapped) = (0, 0);
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9));
         for case in 0..50 {
             let statements = program(&mut rng);
@@ -428,7 +503,10 @@ fn a_long_soak_finds_nothing_either() {
                 trapped += 1;
             }
         }
-    }
+        (ran, trapped)
+    });
+    let ran: usize = counts.iter().map(|(ran, _)| ran).sum();
+    let trapped: usize = counts.iter().map(|(_, trapped)| trapped).sum();
     println!("{ran} programs, {trapped} of them trapped");
 }
 
@@ -560,8 +638,7 @@ fn work_needed(modules: &[ModuleData]) -> u64 {
 /// nothing.
 #[test]
 fn declared_limits_refuse_exactly_and_deterministically_on_generated_programs() {
-    let mut measured = 0;
-    for &seed in SEEDS {
+    let measured = per_seed(SEEDS, |seed| {
         let mut rng = Rng(seed ^ 0x4255_4447_4554);
         let statements = program(&mut rng);
         let source = assemble(&statements);
@@ -618,7 +695,6 @@ fn declared_limits_refuse_exactly_and_deterministically_on_generated_programs() 
             }
             Err(other) => panic!("seed {seed}: a cancellation race ended in {other:?}"),
         }
-        measured += 1;
-    }
-    assert_eq!(measured, SEEDS.len());
+    });
+    assert_eq!(measured.len(), SEEDS.len());
 }
