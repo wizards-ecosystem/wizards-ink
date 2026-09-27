@@ -1,0 +1,100 @@
+struct Pair {
+    left: Pair?
+    right: Pair?
+    weight: Int
+}
+
+enum Node {
+    Leaf
+    Tip(Int)
+    Branch(Node, Node)
+}
+
+struct Holder {
+    node: Node
+    spare: Node?
+    count: Int?
+}
+
+struct Box<T> {
+    item: T
+}
+
+fn number(n: Int) -> Int? {
+    if n % 2 == 0 {
+        Some(n)
+    } else {
+        None
+    }
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth <= 0 {
+        Pair(left: None, right: None, weight: depth)
+    } else if depth > 3 {
+        tree(3)
+    } else if depth % 2 == 0 {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 2)), weight: depth)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: None, weight: depth)
+    }
+}
+
+fn boxed(p: Pair) -> Pair? {
+    Some(p)
+}
+
+fn depth_of(p: Pair?) -> Int {
+    match p {
+        Some(inner) => {
+            let left = depth_of(inner.left)
+            let right = depth_of(inner.right)
+            if left > right { left + 1 } else { right + 1 }
+        }
+        None => 0
+    }
+}
+
+fn weigh(p: Pair) -> Int {
+    let below = match p.left {
+        Some(child) => weigh(child)
+        None => 0
+    }
+    if p.right != None { below + p.weight } else { below - p.weight }
+}
+
+fn node(depth: Int) -> Node {
+    if depth <= 0 {
+        Node.Tip(depth)
+    } else if depth > 3 {
+        node(3)
+    } else if depth == 1 {
+        Node.Branch(node(0), Node.Leaf)
+    } else {
+        Node.Branch(node(depth - 1), Node.Tip(depth))
+    }
+}
+
+fn size(n: Node) -> Int {
+    match n {
+        Leaf => 0
+        Tip(v) => v
+        Branch(a, b) => size(a) + size(b) + 1
+    }
+}
+
+fn hold(depth: Int) -> Holder {
+    if depth <= 0 {
+        Holder(node: Node.Leaf, spare: None, count: None)
+    } else {
+        Holder(node: node(depth), spare: Some(node(depth - 1)), count: number(depth))
+    }
+}
+
+fn unbox<T>(b: Box<T>) -> T {
+    b.item
+}
+
+fn rebox<T>(b: Box<T>) -> Box<T> {
+    Box(item: b.item)
+}

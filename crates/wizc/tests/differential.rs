@@ -26,7 +26,7 @@ use wizc::vm;
 
 #[path = "support/generated.rs"]
 mod generated;
-use generated::{Choices, PRELUDE, assemble, program};
+use generated::{Choices, PRELUDE, Piece, assemble, program};
 
 /// splitmix64, so a failure reproduces from its seed and nothing else.
 struct Rng(u64);
@@ -167,27 +167,39 @@ fn native_outcome(source: &str) -> Result<NativeRan, String> {
         for use_native in [false, true] {
             let mut stdout = Vec::new();
             let mut stderr = Vec::new();
-            let result = {
+            let panic = {
                 let mut driver = wizc::runtime::ProductionDriver::new(
                     vec!["main.wzi".to_string()],
                     interp::eval::TEST_SEED,
                     &mut stdout,
                     &mut stderr,
                 );
-                if use_native {
+                let result = if use_native {
                     let mut machine = vm::Vm::new_native(&program, &checked, &mut driver, &native)
                         .map_err(|error| error.to_string())?;
-                    machine.call_named_fn(main)
+                    // A host panic under native execution is an answer the
+                    // shrinker can compare, not the end of the run.
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        machine.call_named_fn(main)
+                    }))
                 } else {
                     let mut machine = vm::Vm::new(&program, &checked, &mut driver)
                         .map_err(|error| error.to_string())?;
-                    machine.call_named_fn(main)
+                    Ok(machine.call_named_fn(main))
+                };
+                match result {
+                    Ok(Ok(_)) => String::new(),
+                    Ok(Err(panic)) => interp::render_panic(&panic, &units),
+                    Err(payload) => format!(
+                        "host panic: {}",
+                        payload
+                            .downcast_ref::<&str>()
+                            .map(|message| message.to_string())
+                            .or_else(|| payload.downcast_ref::<String>().cloned())
+                            .unwrap_or_default()
+                    ),
                 }
             };
-            let panic = result
-                .err()
-                .map(|panic| interp::render_panic(&panic, &units))
-                .unwrap_or_default();
             outcomes.push((
                 String::from_utf8(stdout).expect("guest stdout is UTF-8"),
                 String::from_utf8(stderr).expect("guest stderr is UTF-8"),
@@ -208,13 +220,13 @@ fn both(source: &str) -> Ran {
     outcome(source).unwrap_or_else(|why| panic!("the generator wrote a program that {why}"))
 }
 
-/// The smallest program from these statements that still fails.
-fn shrink(statements: &[String], fails: impl Fn(&str) -> bool) -> String {
-    assemble(&shrink::smallest(statements, |kept| fails(&assemble(kept))))
+/// The smallest program from these pieces that still fails.
+fn shrink(pieces: &[Piece], fails: impl Fn(&str) -> bool) -> String {
+    assemble(&shrink::smallest(pieces, |kept| fails(&assemble(kept))))
 }
 
 /// The shrunk program and what it did, ready to print in a failure.
-fn report(statements: &[String], seed: u64, case: usize, what: &str) -> String {
+fn report(statements: &[Piece], seed: u64, case: usize, what: &str) -> String {
     let smallest = shrink(
         statements,
         |source| matches!(outcome(source), Ok((walked, compiled)) if walked != compiled),
@@ -229,7 +241,7 @@ fn report(statements: &[String], seed: u64, case: usize, what: &str) -> String {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn native_report(statements: &[String], seed: u64, case: usize) -> String {
+fn native_report(statements: &[Piece], seed: u64, case: usize) -> String {
     let smallest = shrink(
         statements,
         |source| matches!(native_outcome(source), Ok((bytecode, native)) if bytecode != native),
@@ -290,7 +302,7 @@ fn assert_native_regions_agree(cases: usize) {
         let mut rng = Rng(seed ^ 0x4e41_5449_5645);
         for case in 0..cases {
             let mut statements = program(&mut rng);
-            statements.push("    print(\"{twice(21)}\")\n".to_string());
+            statements.push(Piece::Statement("    print(\"{twice(21)}\")\n".to_string()));
             let source = assemble(&statements);
             let (bytecode, native) = native_outcome(&source)
                 .unwrap_or_else(|why| panic!("seed {seed}, case {case}: {why}\n{source}"));
@@ -427,12 +439,12 @@ fn a_long_soak_finds_nothing_either() {
 /// anyway.
 #[test]
 fn a_failure_shrinks_to_the_statement_that_caused_it() {
-    let statements: Vec<String> = (0..16)
+    let statements: Vec<Piece> = (0..16)
         .map(|n| {
-            format!(
+            Piece::Statement(format!(
                 "    print(\"{}\")\n",
                 if n == 11 { "boom" } else { "quiet" }
-            )
+            ))
         })
         .collect();
     let smallest = shrink(&statements, |source| source.contains("boom"));
@@ -448,11 +460,11 @@ fn a_failure_shrinks_to_the_statement_that_caused_it() {
 /// than panicking.
 #[test]
 fn shrinking_will_not_break_the_program_it_is_shrinking() {
-    let mut statements = vec![include_str!("fixtures/embedded/templates/differential/shrinking_will_not_break_the_program_it_is_shrinking-01.wzi").to_string()];
+    let mut statements = vec![Piece::Statement(include_str!("fixtures/embedded/templates/differential/shrinking_will_not_break_the_program_it_is_shrinking-01.wzi").to_string())];
     for n in 0..8 {
-        statements.push(format!("    print(\"{n}\")\n"));
+        statements.push(Piece::Statement(format!("    print(\"{n}\")\n")));
     }
-    statements.push("    print(\"{v0}\")\n".to_string());
+    statements.push(Piece::Statement("    print(\"{v0}\")\n".to_string()));
 
     // The failure is the binding's value reaching the output, which only
     // happens while both the binding and the print that reads it survive.
@@ -462,6 +474,40 @@ fn shrinking_will_not_break_the_program_it_is_shrinking() {
     );
     assert_eq!(smallest.matches("print(").count(), 1, "{smallest}");
     assert!(smallest.contains("let v0 = 6 * 7"), "{smallest}");
+    assert!(outcome(&smallest).is_ok(), "{smallest}");
+}
+
+/// A generated function is a piece too: the shrinker keeps the one the
+/// failure calls, with its call, and drops the one nothing needs.
+#[test]
+fn shrinking_keeps_the_function_a_failure_calls() {
+    let function = |name: &str, body: &str| {
+        Piece::Item(format!(
+            include_str!("fixtures/embedded/templates/differential/program-08.wzi"),
+            body,
+            name = name,
+            param = "p",
+            ty = "Pair"
+        ))
+    };
+    let mut pieces = vec![function("f0", "(p).weight * 111"), function("f1", "0")];
+    for n in 0..6 {
+        pieces.push(Piece::Statement(format!("    print(\"{n}\")\n")));
+    }
+    pieces.push(Piece::Statement(
+        "    print(\"{f1(tree(0))}\")\n".to_string(),
+    ));
+    pieces.push(Piece::Statement(
+        "    print(\"{f0(tree(3))}\")\n".to_string(),
+    ));
+
+    let smallest = shrink(
+        &pieces,
+        |source| matches!(outcome(source), Ok((walked, _)) if walked.0.contains("333")),
+    );
+    assert_eq!(smallest.matches("print(").count(), 1, "{smallest}");
+    assert!(smallest.contains("fn f0(p: Pair)"), "{smallest}");
+    assert!(!smallest.contains("fn f1("), "{smallest}");
     assert!(outcome(&smallest).is_ok(), "{smallest}");
 }
 
