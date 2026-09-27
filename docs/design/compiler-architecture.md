@@ -77,11 +77,18 @@ directly when it can. Each direct body also has a direct entry that takes its ar
 returns its result in machine registers, and a call site whose remaining allowance admits
 the call, whose fuel outlasts the call's entry charge, and whose destination owns nothing
 calls that entry with its admission counted inline. The producer never lets machine guest
-calls grow the host stack without bound: each entry into compiled code records a stack
-floor 256 KiB below where it starts, and a call site whose stack pointer has reached that
-floor, whatever the frame sizes above it, takes the trampoline, which returns to the
-entry's caller before it enters the callee. Any other call, and any call deeper than the
-256 register windows one entry has, also goes to the trampoline. When a directly called
+calls grow the host stack without bound or past the thread's own stack. Each entry into
+compiled code sets a stack floor at the higher of 256 KiB below the entry and the thread's
+lowest address, as the platform reports it, plus a reserve: 32 KiB for the guard, a stated
+64 KiB for the runtime helpers a direct frame calls, and the largest direct-entry frame the
+compiler emitted. A call site whose stack pointer has reached the floor takes the
+trampoline, which returns to the entry's caller before it enters the callee. A body whose
+direct frame exceeds 64 KiB is never direct, and a thread without room for the reserve, or
+whose bounds the platform does not report, makes no direct call. So one entry's machine
+calls use at most the budget, plus one direct frame, plus the deepest helper that frame
+calls, and never come nearer the thread's low bound than the guard; Cranelift probes every
+frame larger than a guard page. Any other call, and any call deeper than the 256 register
+windows one entry has, also goes to the trampoline. When a directly called
 body leaves compiled code, to yield, fall back to the VM, trap, request a call, or hand an
 instruction that needs the state's own register window to its resumable entry, each caller
 on the way out copies its register window into the state as a trampoline frame and the

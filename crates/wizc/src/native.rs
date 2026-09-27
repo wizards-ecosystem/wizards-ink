@@ -31,6 +31,7 @@ mod dataflow;
 mod list_guard_tests;
 mod preparation;
 mod sign;
+mod stack;
 use calls::{NativeCall, emit_call, emit_owns_heap_value, emit_tag_in};
 use dataflow::{
     entry_reaches_without_assignment, entry_reaches_without_write, forward, kills, op_successors,
@@ -61,11 +62,10 @@ pub struct NativeTransitions {
     pub exports: u64,
     /// Chunks that ended by yielding to the scheduler.
     pub yields: u64,
-    /// Entries into compiled code that found the state's tree arena at another
-    /// address than its previous entry left it: the arena was copied between.
-    pub arena_moves: u64,
-    /// The tree fields those moved arenas held.
-    pub arena_moved_fields: u64,
+    /// Trees copied from another arena into a state's arena.
+    pub tree_copies: u64,
+    /// The tree fields those copies appended.
+    pub tree_copied_fields: u64,
 }
 
 const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
@@ -76,8 +76,8 @@ const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
     closure_starts: 0,
     exports: 0,
     yields: 0,
-    arena_moves: 0,
-    arena_moved_fields: 0,
+    tree_copies: 0,
+    tree_copied_fields: 0,
 };
 
 thread_local! {
@@ -164,11 +164,34 @@ const SPAWN_HELPER: &str = "wizzy_native_spawn";
 /// register window each; a deeper call enters its callee through the
 /// trampoline.
 const NATIVE_MACHINE_DEPTH: u32 = 256;
-/// The host stack one entry into compiled code may use for direct calls. A
-/// call made below it enters its callee through the trampoline, which returns
-/// to the entry's caller first, so machine recursion never needs more than
-/// this plus one frame, whatever the frame sizes.
+/// The most host stack one entry into compiled code takes for direct calls,
+/// a quarter of the 1 MiB thread the host-stack tests use. It caps one entry's
+/// share of a large stack; the thread's own low bound, not this figure, is
+/// what keeps a small stack safe.
 const NATIVE_STACK_BUDGET: usize = 256 * 1024;
+/// Stack kept free above the thread's low bound for the guard pages and the
+/// platform's own overflow handling.
+const NATIVE_STACK_GUARD: usize = 32 * 1024;
+/// Stack kept free for the deepest runtime helper a direct frame calls between
+/// two floor checks (`stage_call`, the tree and heap helpers): a stated
+/// headroom, not a measured one.
+const NATIVE_HELPER_HEADROOM: usize = 64 * 1024;
+/// The largest direct-entry frame a body may have and still be a direct body.
+const NATIVE_MAX_DIRECT_FRAME: usize = 64 * 1024;
+/// A frame's return address and saved frame pointer, and alignment, beyond
+/// what Cranelift reports below the frame pointer.
+const NATIVE_FRAME_SETUP: usize = 64;
+
+/// The lowest stack pointer at which compiled code entered at `here` makes a
+/// direct call: no more than the budget below the entry, and never within
+/// `reserve` of the thread's low bound, so a callee frame and the helpers it
+/// calls always fit. With no known low bound, no direct call is made.
+fn direct_stack_floor(here: usize, low: Option<usize>, reserve: usize) -> usize {
+    low.map_or(usize::MAX, |low| {
+        here.saturating_sub(NATIVE_STACK_BUDGET)
+            .max(low.saturating_add(reserve))
+    })
+}
 const STATUS_FINISHED: u32 = 0;
 
 /// The tags of the values a state must release. Trees come last: the arena
@@ -1027,7 +1050,14 @@ impl TreeAggregate {
         {
             return Some(value);
         }
-        Self::import_value(storage, schemas, schema_tags, value.into_value())
+        let before = storage.borrow().fields.len();
+        let copy = Self::import_value(storage, schemas, schema_tags, value.into_value())?;
+        let copied = (copy.storage.borrow().fields.len() - before) as u64;
+        count_transition(|count| {
+            count.tree_copies += 1;
+            count.tree_copied_fields += copied;
+        });
+        Some(copy)
     }
 
     fn import_value(
@@ -1806,8 +1836,6 @@ pub(crate) struct NativeState {
     call_allowance: u32,
     /// The lowest stack pointer at which compiled code makes a direct call.
     stack_floor: usize,
-    /// Where the previous entry into compiled code left the tree fields.
-    arena_left: *const i64,
     /// The register windows of direct calls in this entry, `machine_stride`
     /// slots each.
     machine_base: *mut i64,
@@ -1886,7 +1914,6 @@ impl NativeState {
             pc: 0,
             call_allowance: 0,
             stack_floor: usize::MAX,
-            arena_left: std::ptr::null(),
             machine_base: std::ptr::null_mut(),
             machine_end: std::ptr::null_mut(),
             machine_stride: 0,
@@ -1921,7 +1948,6 @@ impl NativeState {
         self.materialize_elided_allocations = tracking;
         self.tree_view.enabled = u64::from(!tracking);
         self.pc = 0;
-        self.arena_left = std::ptr::null();
     }
 
     /// Whether a finished state holds nothing its frame must take back: no
@@ -4223,6 +4249,9 @@ pub struct NativeProgram {
     /// first entry.
     machine_windows: RefCell<Vec<i64>>,
     machine_stride: usize,
+    /// The stack a direct call needs free above the thread's low bound: the
+    /// guard, the helper headroom and the largest direct frame emitted.
+    stack_reserve: usize,
     /// A finished closure task's state for each body, kept for the body's next
     /// task once nothing it held can outlive it.
     closure_states: RefCell<Vec<Option<NativeState>>>,
@@ -4235,11 +4264,42 @@ impl NativeProgram {
     }
 
     /// Compiles `program`, showing `observe` each body's generated function
-    /// before Cranelift optimizes it.
+    /// before Cranelift optimizes it. A body whose direct entry needs a frame
+    /// larger than `NATIVE_MAX_DIRECT_FRAME` stops being a direct body, and the
+    /// program compiles again without it (`compile_bounded`).
     fn compile_observed(
         program: &Program,
         observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
     ) -> Result<Self, String> {
+        Self::compile_bounded(program, observe, NATIVE_MAX_DIRECT_FRAME)
+    }
+
+    fn compile_bounded(
+        program: &Program,
+        observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
+        max_direct_frame: usize,
+    ) -> Result<Self, String> {
+        let mut excluded = vec![false; program.bodies.len()];
+        loop {
+            match Self::compile_excluding(program, observe, &excluded, max_direct_frame)? {
+                Ok(native) => return Ok(native),
+                Err(oversized) => {
+                    for body in oversized {
+                        excluded[body] = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The compiled program, or the bodies whose direct-entry frames are too
+    /// large to be direct.
+    fn compile_excluding(
+        program: &Program,
+        observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
+        excluded: &[bool],
+        max_direct_frame: usize,
+    ) -> Result<Result<Self, Vec<usize>>, String> {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("native.prepare");
         let mut flags = settings::builder();
@@ -4251,6 +4311,14 @@ impl NativeProgram {
             .map_err(|error| error.to_string())?;
         flags
             .set("opt_level", "speed")
+            .map_err(|error| error.to_string())?;
+        // A frame larger than a guard page touches each page in order, so the
+        // platform commits stack, or reports overflow, before it is used.
+        flags
+            .set("enable_probestack", "true")
+            .map_err(|error| error.to_string())?;
+        flags
+            .set("probestack_strategy", "inline")
             .map_err(|error| error.to_string())?;
         let isa = cranelift::native::builder()
             .map_err(|error| error.to_string())?
@@ -4311,7 +4379,7 @@ impl NativeProgram {
             .collect::<Vec<_>>();
         let mut prepared = Vec::with_capacity(program.bodies.len());
         let mut hot_loop_complete = Vec::with_capacity(program.bodies.len());
-        let direct_bodies = direct_body_candidates(program);
+        let direct_bodies = direct_body_candidates(program, excluded);
         let direct_tree_read_only = direct_tree_read_only(program, &direct_bodies);
         let DirectParameterAnalysis {
             kinds: direct_parameter_kinds,
@@ -4449,6 +4517,7 @@ impl NativeProgram {
             .map(|(body, _)| body.registers as usize * 2)
             .max()
             .unwrap_or(0);
+        let mut direct_frames = vec![0; program.bodies.len()];
         for (index, plan) in prepared.iter().enumerate() {
             let Some((kinds, native, _, direct, _, _, _, entries)) = plan else {
                 continue;
@@ -4463,7 +4532,7 @@ impl NativeProgram {
                 } else {
                     functions[index].expect("prepared body has a function")
                 };
-                handoffs = compile_body(
+                let (next, frame) = compile_body(
                     &mut module,
                     &helpers,
                     observe,
@@ -4488,8 +4557,24 @@ impl NativeProgram {
                         tree_read_only: direct_tree_read_only[index],
                     },
                 )?;
+                handoffs = next;
+                if direct_entry {
+                    direct_frames[index] = frame;
+                }
             }
         }
+        let oversized: Vec<_> = direct_frames
+            .iter()
+            .enumerate()
+            .filter(|(_, frame)| **frame > max_direct_frame)
+            .map(|(index, _)| index)
+            .collect();
+        if !oversized.is_empty() {
+            return Ok(Err(oversized));
+        }
+        let stack_reserve = NATIVE_STACK_GUARD
+            + NATIVE_HELPER_HEADROOM
+            + direct_frames.iter().copied().max().unwrap_or(0);
         module
             .finalize_definitions()
             .map_err(|error| error.to_string())?;
@@ -4544,7 +4629,7 @@ impl NativeProgram {
                 )
             })
             .collect();
-        Ok(Self {
+        Ok(Ok(Self {
             _module: module,
             bodies,
             identities: program
@@ -4569,9 +4654,10 @@ impl NativeProgram {
             tree_field_pool: Rc::new(RefCell::new(TreeFieldPool::default())),
             machine_windows: RefCell::new(Vec::new()),
             machine_stride,
+            stack_reserve,
             closure_states: RefCell::new(program.bodies.iter().map(|_| None).collect()),
             program_identity: Arc::clone(&program.identity),
-        })
+        }))
     }
 
     pub(crate) fn belongs_to(&self, program: &Program) -> bool {
@@ -4994,7 +5080,10 @@ fn scalar_closure_plan(
     })
 }
 
-fn direct_body_candidates(program: &Program) -> Vec<bool> {
+/// The bodies whose calls may run as machine calls: every operation has a
+/// direct lowering, every call goes to another direct body, and the body is
+/// not `excluded` for its frame size.
+fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
     fn shape(op: Op, body: &Body) -> bool {
         let local = |reg: Reg| !body.cells.contains(&reg);
         match op {
@@ -5058,8 +5147,10 @@ fn direct_body_candidates(program: &Program) -> Vec<bool> {
     let mut direct: Vec<_> = program
         .bodies
         .iter()
-        .map(|body| {
-            body.cells.is_empty()
+        .zip(excluded)
+        .map(|(body, excluded)| {
+            !excluded
+                && body.cells.is_empty()
                 && !body
                     .resource_masks
                     .iter()
@@ -6809,7 +6900,7 @@ fn compile_body(
     helpers: &NativeHelpers,
     observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
     plan: BodyCompile<'_>,
-) -> Result<Vec<usize>, String> {
+) -> Result<(Vec<usize>, usize), String> {
     let BodyCompile {
         id: body_id,
         function: id,
@@ -7151,7 +7242,11 @@ fn compile_body(
     module
         .define_function(id, &mut context)
         .map_err(|error| format!("{error:?}"))?;
-    Ok(handoffs)
+    let frame = context
+        .compiled_code()
+        .and_then(|code| code.buffer.frame_layout())
+        .map_or(0, |layout| layout.frame_to_fp_offset as usize);
+    Ok((handoffs, frame + NATIVE_FRAME_SETUP))
 }
 
 /// Removes each block parameter that every edge sets to one value, or to one
@@ -11297,6 +11392,59 @@ mod tests {
         }
     }
 
+    /// A body with 1,000 values live across its recursive call has a direct
+    /// frame of several KiB: the reserve covers it, and under a smaller frame
+    /// bound the body stops being direct instead.
+    #[test]
+    fn a_direct_frame_over_the_bound_leaves_its_body_indirect() {
+        let source = include_str!(
+            "../tests/fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-01.wzi"
+        );
+        let module = crate::project::analyze_source("main", "main.wzi", source.to_string())
+            .expect("program analyzes");
+        let session = crate::api::Session::from_modules(vec![module], 0).expect("program session");
+        let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&session.checked, &units).expect("program compiles");
+        let deep = program
+            .bodies
+            .iter()
+            .position(|body| body.name == "deep")
+            .expect("fixture function");
+        let native = NativeProgram::compile(&program).expect("program lowers natively");
+        assert!(native.direct_bodies[deep]);
+        assert!(
+            native.stack_reserve >= NATIVE_STACK_GUARD + NATIVE_HELPER_HEADROOM + 8 * 1000,
+            "{}",
+            native.stack_reserve
+        );
+        let bounded = NativeProgram::compile_bounded(&program, &mut |_, _| {}, 4 * 1024)
+            .expect("program lowers natively");
+        assert!(!bounded.direct_bodies[deep]);
+        assert!(bounded.stack_reserve <= NATIVE_STACK_GUARD + NATIVE_HELPER_HEADROOM + 4 * 1024);
+    }
+
+    /// The floor is the higher of the entry's budget and the thread's reserve;
+    /// a thread whose reserve does not fit below the entry, or whose bounds are
+    /// unknown, makes no direct call.
+    #[test]
+    fn the_direct_stack_floor_keeps_the_budget_and_the_thread_reserve() {
+        let low = 0x10_0000;
+        let reserve = 96 * 1024;
+        let deep = low + 4 * 1024 * 1024;
+        assert_eq!(
+            direct_stack_floor(deep, Some(low), reserve),
+            deep - NATIVE_STACK_BUDGET
+        );
+        let shallow = low + 160 * 1024;
+        assert_eq!(
+            direct_stack_floor(shallow, Some(low), reserve),
+            low + reserve
+        );
+        let cramped = low + 64 * 1024;
+        assert!(direct_stack_floor(cramped, Some(low), reserve) >= cramped);
+        assert_eq!(direct_stack_floor(deep, None, reserve), usize::MAX);
+    }
+
     #[test]
     fn compiles_an_integer_loop() {
         let program = program(
@@ -11929,7 +12077,7 @@ mod tests {
     }
 
     fn native_instructions(program: &Program, index: usize) -> Vec<bool> {
-        let direct_bodies = direct_body_candidates(program);
+        let direct_bodies = direct_body_candidates(program, &vec![false; program.bodies.len()]);
         let body = &program.bodies[index];
         let kinds = regional_kinds(body);
         body.code

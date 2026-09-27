@@ -487,8 +487,11 @@ fn native_spawns_do_not_export_their_parent() {
 }
 
 /// A parent that traps, or is refused a call, in the same chunk as its native
-/// spawns: the queued children are registered before the failure, cancelled
-/// with the parent's scope, and their root permits retired once, as on the VM.
+/// spawns: the parent never yields and no child runs a native first chunk, so
+/// the failure falls in the chunk that queued them. The queued children are
+/// registered before the failure and cancelled with the parent's scope, as on
+/// the VM; that each root permit is retired exactly once is checked by the
+/// scheduler's own assertions when it frees each task.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn a_parent_that_fails_after_native_spawns_cancels_its_queued_children() {
@@ -505,6 +508,8 @@ fn a_parent_that_fails_after_native_spawns_cancels_its_queued_children() {
         "{failure}"
     );
     assert_eq!(transitions.spawn_exits, 0, "{transitions:?}");
+    assert_eq!(transitions.yields, 0, "{transitions:?}");
+    assert_eq!(transitions.closure_starts, 0, "{transitions:?}");
 
     let (observed, transitions, _) = native_run(
         include_str!(
@@ -519,6 +524,8 @@ fn a_parent_that_fails_after_native_spawns_cancels_its_queued_children() {
         "{failure}"
     );
     assert_eq!(transitions.spawn_exits, 0, "{transitions:?}");
+    assert_eq!(transitions.yields, 0, "{transitions:?}");
+    assert_eq!(transitions.closure_starts, 0, "{transitions:?}");
 }
 
 /// A child whose first chunk, run before the child has a frame, is refused a
@@ -554,9 +561,11 @@ fn a_resource_limit_in_a_childs_first_chunk_matches_the_vm() {
 }
 
 /// Children whose first chunks run natively and call bodies that build and
-/// drop trees, with and without a failing child, defer those drops under the
-/// scheduler's per-turn budget ([ADR-0018]), as on the VM. The counted runs
-/// keep trees on the heap, so the drops are real there.
+/// drop trees, with and without a failing child, keep every deferred drop within
+/// the scheduler's per-turn budget ([ADR-0018]), as on the VM. The drops happen
+/// where the counted runs leave compiled code, which they do before a tree is
+/// built; no drop inside a native first chunk is known, so the first chunk's
+/// heap context is defensive and this test checks the budget, not that need.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn a_childs_first_chunk_drops_within_the_deferred_budget() {

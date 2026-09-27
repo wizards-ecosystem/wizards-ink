@@ -3910,8 +3910,8 @@ impl<'a> Vm<'a> {
                 }
                 #[cfg(not(target_family = "wasm"))]
                 TaskState::ReadyNative(pending) => {
-                    // The first chunk defers its drops to the child's own
-                    // queue, under the scheduler's per-turn budget.
+                    // Defensive: a drop in the first chunk, if one exists,
+                    // defers to the child's own queue under the turn budget.
                     match &self.task(id).heap {
                         Some(heap) => heap.activate(),
                         None => self.task_mut(id).heap = Some(TaskContext::new(true)),

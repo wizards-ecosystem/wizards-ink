@@ -394,24 +394,24 @@ fn a_cancelled_task_with_a_suspended_tree_loop_matches_the_vm() {
 }
 
 /// A native tree loop that yields keeps one state with its arena across every
-/// yield: one region start, one export (the fallback that prints) and no arena
-/// copied between entries, however many quanta the chain takes, so the work
+/// yield: one region start, one export (the fallback that prints) and no tree
+/// copied into another arena, however many quanta the chain takes, so the work
 /// stays linear in the links. Wall-clock linearity belongs to the benchmark
 /// gate.
 #[cfg(not(target_family = "wasm"))]
 #[test]
-fn a_yielding_tree_loop_counts_one_region_and_no_exports() {
+fn a_yielding_tree_loop_counts_one_region_and_no_arena_copies() {
     const QUANTUM: u64 = 4_000;
     for (source, links) in [
         (
             include_str!(
-                "fixtures/embedded/programs/memory/a_yielding_tree_loop_counts_one_region_and_no_exports-01.wzi"
+                "fixtures/embedded/programs/memory/a_yielding_tree_loop_counts_one_region_and_no_arena_copies-01.wzi"
             ),
             2_000_000,
         ),
         (
             include_str!(
-                "fixtures/embedded/programs/memory/a_yielding_tree_loop_counts_one_region_and_no_exports-02.wzi"
+                "fixtures/embedded/programs/memory/a_yielding_tree_loop_counts_one_region_and_no_arena_copies-02.wzi"
             ),
             4_000_000,
         ),
@@ -421,9 +421,9 @@ fn a_yielding_tree_loop_counts_one_region_and_no_exports() {
         assert_eq!(observed.failure, None);
         assert_eq!(transitions.region_starts, 1, "{links}: {transitions:?}");
         assert_eq!(transitions.exports, 1, "{links}: {transitions:?}");
-        assert_eq!(transitions.arena_moves, 0, "{links}: {transitions:?}");
+        assert_eq!(transitions.tree_copies, 0, "{links}: {transitions:?}");
         assert_eq!(
-            transitions.arena_moved_fields, 0,
+            transitions.tree_copied_fields, 0,
             "{links}: {transitions:?}"
         );
         assert!(

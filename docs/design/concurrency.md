@@ -66,8 +66,9 @@ queues the task; the VM registers queued tasks in spawn order before it acts on 
 that started them, so no scheduler choice, checkpoint or failure falls between a spawn and
 its registration. A refused root starts nothing: the spawn leaves compiled code and the VM
 refuses it before publication, as for any spawn. A native closure task's first chunk runs
-with the task's heap context active, so anything it drops defers to the task's own queue
-under the scheduler's per-turn budget; a first chunk that returns completes the task
+with the task's heap context active, a defensive measure: no drop inside a native first
+chunk is known, and any there would defer to the task's own queue under the scheduler's
+per-turn budget. A first chunk that returns completes the task
 without a VM frame; any other outcome gives it its ordinary task frame, which takes that
 chunk's result at its next step. Ordinary guest helpers remain budgeted during
 shielded cleanup; implicit close entry is exempt, with no raised emergency budget.

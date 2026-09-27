@@ -3,7 +3,7 @@
 - Date: 2026-09-27
 - Lifecycle: implementation record
 - Status: implemented and tested on `lane/native-cost` from base `b18b45c`; the quiet,
-  pinned gate run is not yet made
+  pinned memory gate held at `eabd06d`, and one more run on the final tree is owed
 
 This record explains why the native tier's memory-benchmark rows `alloc_churn`,
 `green_fanout` and `cow_unique` ran 2x to 22x slower after `583a4a2` (2026-09-05,
@@ -17,10 +17,10 @@ every trap exit published every register, which made the hot loop of `cow_unique
 the baseline and adds the direct paths that ADR allows once they keep its permit and
 continuation law: calls between compiled bodies run as machine calls with their admission
 counted inline, a spawn starts its task without leaving compiled code, a yielded
-continuation stays on its frame, and a loop carries only what it changes. A quiet cycle
-batch puts five rows at or below the 2026-09-02 record's commit `12e1564` and two above
-it, `green_fanout` by 12% and `alloc_churn` by 4%; the wall-clock gate that decides the
-question has not run yet (see Measurements).
+continuation stays on its frame, and a loop carries only what it changes. The quiet,
+pinned memory gate held on every row at `eabd06d`, before the stack-bounds fix, where the
+integration head without this change failed four rows; the final tree owes one more
+quiet run (see Measurements).
 
 ## Terms
 
@@ -86,12 +86,32 @@ call, the fuel outlasts the call's entry charge, and the destination owns nothin
 release (`emit_call` in `crates/wizc/src/native/calls.rs`); guarded-return summaries are
 delivered inline on the same conditions. Every other call returns a request to the
 trampoline, exactly as before. Machine recursion is bounded by host stack bytes, not by a
-call count: each entry into compiled code records a stack floor `NATIVE_STACK_BUDGET`
-(256 KiB) below where it starts, and a call site whose stack pointer has reached the floor
-takes the trampoline, which returns to the entry's caller before it enters the callee. So
-the machine calls of one entry never use more than the budget plus one frame, however
-large the frames, and a program that recurses deeply with large frames finishes as on the
-VM instead of overflowing the host stack. A call deeper than 256 direct calls
+call count, and by the running thread's real stack. Each entry into compiled code sets a
+stack floor (`direct_stack_floor`) at the higher of two addresses:
+- `NATIVE_STACK_BUDGET` (256 KiB) below the entry, a quarter of the 1 MiB thread the
+  host-stack tests use, which caps one entry's share of a large stack;
+- the thread's lowest address plus a reserve. The address comes from
+  `GetCurrentThreadStackLimits` on Windows, `pthread_getattr_np` on Linux and
+  `pthread_get_stackaddr_np` with `pthread_get_stacksize_np` on macOS
+  (`crates/wizc/src/native/stack.rs`; the macOS arm compiles there but no macOS run has
+  tested it). The reserve (`stack_reserve`) is `NATIVE_STACK_GUARD` (32 KiB, for guard
+  pages and the platform's overflow handling), plus `NATIVE_HELPER_HEADROOM` (64 KiB, a
+  stated headroom, not a measurement, for the deepest runtime helper a direct frame calls
+  between two checks, such as `stage_call` or the tree and heap helpers), plus the largest
+  direct-entry frame the compiler emitted, which Cranelift reports after compilation.
+
+A call site whose stack pointer has reached the floor takes the trampoline, which returns
+to the entry's caller before it enters the callee. A body whose direct frame exceeds
+`NATIVE_MAX_DIRECT_FRAME` (64 KiB) is never direct: the program compiles again without it.
+A thread without room for the reserve below the entry, or whose bounds the platform does
+not report, makes no direct call. So one entry's machine calls use at most the budget,
+plus one direct frame, plus the deepest helper that frame calls, and never come nearer the
+thread's low bound than the guard. Cranelift emits inline stack probes for every frame
+larger than a guard page, so a large frame commits stack page by page instead of skipping
+the guard. A program that recurses deeply with large frames therefore finishes as on the
+VM on a small thread too, instead of overflowing the host stack. The stack query is
+JIT-only: it serves compiled code, which Miri cannot run, and sits outside the Miri scope's
+coverage gate with the rest of `native`. A call deeper than 256 direct calls
 (`NATIVE_MACHINE_DEPTH`, the number of register windows) also takes the trampoline. Both
 are representation guards ADR-0137 allows, never the declared limit. The direct call keeps
 its callee's registers in one window buffer per compiled program, allocated at the
@@ -112,9 +132,11 @@ permit in the child's own call depth, publishes the task handle and queues the t
 VM registers queued tasks in spawn order before it acts on the chunk
 (`register_started_tasks`). A refused root, at a zero allowance, starts nothing: the spawn
 leaves compiled code and the VM's ordinary path refuses it before publication. A native
-closure task's first chunk runs with the task's heap context active, so a drop in it
-defers to the task's queue under ADR-0018's per-turn budget, as it would on the VM. A
-first chunk that returns completes the task without a VM frame, and
+closure task's first chunk runs with the task's heap context active. That is defensive: a
+closure-complete body is scalar, its direct callees keep trees in the arena, and no drop
+inside a native first chunk is known, but if one exists it defers to the task's queue under
+ADR-0018's per-turn budget, as it would on the VM. A first chunk that returns completes the
+task without a VM frame, and
 when its state holds nothing that can outlive the task, the next task of the same body
 reuses it (`keep_closure_state`); any other first chunk gives the task its ordinary frame,
 which takes that chunk's result at its next step. A finished native frame that owns
@@ -137,9 +159,9 @@ continuation's arena now stays in its one state.
 
 The counts come from one counter mechanism, `wizc::native::transitions()`: per-thread
 counts of call exits, spawn exits, VM fallbacks, region starts, closure starts (a child's
-first chunk), exports, yields, and arena moves: entries into compiled code that find the
-state's tree arena at another address than the previous entry left it, with the fields
-the moved arena held.
+first chunk), exports, yields, and tree copies: trees copied from another arena into a
+state's arena, counted where the arena imports them (`TreeAggregate::import_tree`), with
+the fields copied.
 
 | Test | Layer | What it shows |
 | --- | --- | --- |
@@ -148,7 +170,7 @@ the moved arena held.
 | `a_yielding_native_loop_keeps_one_state` | `crates/wizc/tests/memory.rs` | the `cow_unique` shape starts 1 region across its yields (127 at the base); an overflow after yields also starts 1 |
 | `a_yield_inside_nested_native_calls_returns_without_fallback` | same | 20 rounds of build and sum, yielding inside the recursion, make 1 VM fallback, the final `print`; an overflow after yields makes 0 |
 | `a_hot_native_loop_carries_only_what_it_uses` | `crates/wizc/src/native.rs` | in the generated IR of the `cow_unique` shape, no loop header carries a parameter that is the same on every back edge, the same constant on every edge, or unread in the loop. The test of the same name in `crates/wizc/tests/memory.rs` only checks that the program and an overflow in its hot loop match the VM, and passes at the base |
-| `a_yielding_tree_loop_counts_one_region_and_no_exports` | `crates/wizc/tests/memory.rs` | a native tree loop of 2,000,000 and of 4,000,000 links yields at least once per 4,000 links and still starts 1 region, exports once, at the fallback that prints, and moves its arena 0 times: one state keeps its arena, in place, across every yield, so the work stays linear in the links. An arena copied at every entry, the quadratic mutation the native-yield record's control used, moves it at every yield and fails the test. It replaces that record's wall-clock linearity test, which failed under load; wall-clock linearity belongs to the benchmark gate |
+| `a_yielding_tree_loop_counts_one_region_and_no_arena_copies` | `crates/wizc/tests/memory.rs` | a native tree loop of 2,000,000 and of 4,000,000 links yields at least once per 4,000 links and still starts 1 region, exports once, at the fallback that prints, and copies 0 trees: one state keeps its arena across every yield, so the work stays linear in the links. Copying the held trees into a fresh arena at every entry, as a re-import on resume would, fails the test on its tree copies. A copy that bypassed the arena's import would not be counted; the import is the one path in the tree that copies trees between arenas. It replaces the native-yield record's wall-clock linearity test, which failed under load; wall-clock linearity belongs to the benchmark gate |
 | `depth_refusal_at_the_exact_limit_inside_a_nested_direct_call` | `crates/wizc/tests/native_direct_calls.rs` | a recursion that reaches the limit exactly runs directly with 0 call exits; one call more is refused with the VM's `(limit 64, attempted 65)` after 1 call exit |
 | `a_yield_inside_a_nested_direct_call_resumes_with_the_same_permits` | same | at a limit of 300, a 300-deep chain whose innermost loop yields finishes in 1 region, with no more call exits than yields; the chain one call deeper is refused after its yields |
 | `a_fallback_inside_a_nested_direct_call_matches_the_vm` | same | the arena run makes 0 call exits; in the counted run, which turns the tree arena off, a call inside a nested direct chain falls back to the VM and the run matches it; so does an overflow after the fallback, which the VM raises |
@@ -158,10 +180,10 @@ the moved arena held.
 | `cancellation_while_resident_at_a_yield_matches_the_vm` | same | a task resident at a loop yield inside a 20-deep direct chain, with 0 call exits, is cancelled by a failing sibling as on the VM |
 | `a_summarized_return_through_a_direct_call_matches_the_vm` | same | a recursion whose last call is a guarded-return summary reaches the limit exactly with 0 call exits; one more is refused at the summarized call |
 | `a_spawn_refused_at_zero_allowance_publishes_nothing` | same, and `crates/wizc/src/native/continuation/tests.rs` | a native spawning loop runs with no spawn exit and native first chunks at a limit of 1; at a zero allowance a close run for a refused host entry spawns natively, and the prepared child's root is refused at attempted depth 1 before publication, as on the VM |
-| `deep_direct_recursion_with_large_frames_matches_the_vm` | `crates/wizc/tests/native_direct_calls.rs` | on a 1 MiB thread, a recursion 600 deep with 1,000 values live across each call finishes as on the VM, the stack floor sending some calls through the trampoline; with 10 values live, 150 deep, every call stays direct. At `01a246b`, which bounded machine calls only by count, the first program overflows the host stack |
-| `a_parent_that_fails_after_native_spawns_cancels_its_queued_children` | `crates/wizc/tests/concurrency.rs` | a parent that divides by zero, or is refused a call at a limit of 8, in the chunk that spawned 10 native children fails as on the VM, with no spawn exit: the queued children are registered, cancelled with the scope and their root permits retired |
+| `deep_direct_recursion_with_large_frames_matches_the_vm` | `crates/wizc/tests/native_direct_calls.rs` | a recursion 600 deep with 1,000 values live across each call finishes as on the VM on a fresh 1 MiB thread and on a 1 MiB thread with only 192 KiB of stack left when the program starts running (the compile runs first, because the debug build's front end needs more than 192 KiB), with more call exits than the 256 register windows alone allow (at most 3 for 600 calls), so the stack floor routed calls to the trampoline; with 10 values live, 150 deep on the 1 MiB thread, every call stays direct. At `01a246b`, which bounded machine calls only by count, the program overflows the 1 MiB thread's stack; at `eabd06d`, whose floor ignored the thread's bounds, it overflows with 192 KiB left. The unit tests `the_direct_stack_floor_keeps_the_budget_and_the_thread_reserve`, `a_direct_frame_over_the_bound_leaves_its_body_indirect` (in `crates/wizc/src/native.rs`) and `a_thread_stack_low_bound_lies_below_its_live_frames_within_its_size` (in `crates/wizc/src/native/stack.rs`) check the floor, the frame bound and the stack query |
+| `a_parent_that_fails_after_native_spawns_cancels_its_queued_children` | `crates/wizc/tests/concurrency.rs` | a parent that divides by zero, or is refused a call at a limit of 8, in the chunk that spawned 10 native children fails as on the VM, with no spawn exit, no yield and no child first chunk, so the failure falls in the chunk that queued them; the queued children are registered and cancelled with the scope, and the scheduler's own assertions check that each root permit is retired once |
 | `a_resource_limit_in_a_childs_first_chunk_matches_the_vm` | same | a child whose native first chunk recurses 11 deep finishes; one that recurses 41 deep at a limit of 16 is refused in its first chunk, before it has a VM frame, as on the VM |
-| `a_childs_first_chunk_drops_within_the_deferred_budget` | same | eight children whose native first chunks build and drop depth-12 trees, and the same with one child dividing by zero, keep every deferred-drop batch within 256 values with nothing drained unbudgeted, on the VM and natively with counters |
+| `a_childs_first_chunk_drops_within_the_deferred_budget` | same | eight children whose native first chunks call bodies that build and drop depth-12 trees, and the same with one child dividing by zero, keep every deferred-drop batch within 256 values with nothing drained unbudgeted, on the VM and natively with counters. The drops happen where the counted runs leave compiled code, so the test checks the budget, not that a native first chunk drops anything; it passes at the base too |
 | `tearing_down_a_vm_with_a_resident_task_releases_its_state` | `crates/wizc/tests/memory.rs` | a host that panics at a scheduling event drops the machine while a child is resident at a loop yield, with and without a direct chain in flight; nothing is left live or deferred, and the next run on the thread matches the VM |
 | `stage_call_refuses_a_window_outside_the_direct_call_windows` | `crates/wizc/src/native/continuation/tests.rs` | a window inside the entry's direct-call windows stages the call and admits its one permit; a window outside them fails the chunk before any permit is taken or any frame changes |
 
@@ -179,7 +201,20 @@ and resumed in a fresh state still exits to the VM before any mutation.
 
 ## Measurements
 
-Cycle counts are the minimum of each invocation's runs, from `scripts/cycles.py` of the
+**The memory gate.** The overseer ran `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate`
+on 2026-09-27 at 14:43Z from a clean copy of `eabd06d`, on a quiet machine (no cargo or
+rustc process, WSL idle, affinity `0x4`). It exited 0 with every row under 1.5x of Go:
+`alloc_churn` 0.942, `cow_unique` 1.202, `cow_shared` 0.408, `green_fanout` 0.810,
+`deep_drop` 0.160, `frame_reuse` 1.386 and `list_map_churn` 0.952. The integration head
+`f1682fd`, without this change, failed four rows in the same session. The record is
+[gate-2026-09-27.json](../../benchmarks/memory/gate-2026-09-27.json), entered in [the
+benchmark record](../../benchmarks/memory/RESULTS.md); the session's logs and runner
+hashes are in the round-2 task record's `b1-measurements/quiet-gates-2026-09-27/`. A quiet
+interleaved wall-clock run in the same session put `eabd06d` at `12e1564`'s cost on every
+row except `green_fanout`, 15% above. The run predates the stack-bounds fix, which adds
+work at each entry and each direct call, so the final tree owes one more quiet gate run.
+
+**Cycle batches.** Cycle counts are the minimum of each invocation's runs, from `scripts/cycles.py` of the
 round-2 task record, pinned to one P-core with five interleaved rounds, the three runners
 rotating within each row. They are robust to preemption but not to a busy sibling
 hyperthread; they compare builds, they do not decide the gate. The runners are `12e1564`
@@ -203,14 +238,14 @@ outside its range: `green_fanout` by 12% and `alloc_churn` by 4%. The earlier ba
 8% above; giving each child's first chunk its heap context, which ADR-0018's budget
 requires, adds the rest. `cow_unique`, `deep_drop`, `frame_reuse` and `list_map_churn`
 are faster than `12e1564`. Against the 2026-09-02 ratios a 12% gap on `green_fanout`
-(1.260 there) stays under the gate's 1.5x. The change is judged by the quiet memory gate,
-which has not run, so the performance acceptance is not met yet; the two gaps against
-`12e1564` are a follow-on item (see What remains).
+(1.260 there) stays under the gate's 1.5x, as the quiet gate above confirms. The two gaps
+against `12e1564` are a follow-on item (see What remains).
 
 ## What remains
 
-- The gate itself: `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate` on a quiet,
-  pinned machine, with its record in [the benchmark record](../../benchmarks/memory/RESULTS.md).
+- One more quiet, pinned gate run, `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate`,
+  on the final tree with the stack-bounds fix, recorded in [the benchmark
+  record](../../benchmarks/memory/RESULTS.md).
 - [ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)'s
   ownership note of 2026-09-26 describes the arena handoff this change removes; the
   invariant it states, one holder per arena, still holds, now with the resident state as

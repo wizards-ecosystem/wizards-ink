@@ -29,6 +29,16 @@ fn profile(max_call_depth: u32) -> ExecutionProfile {
 /// Runs `source` three ways, after checking that native code enters each
 /// function in `native` at its first instruction, so its calls run natively.
 fn agreed(source: &str, profile: ExecutionProfile, native: &[&str]) -> (Observed, Transitions) {
+    agreed_on(source, profile, native, &mut |runs| runs())
+}
+
+/// `agreed`, with the three runs made by `on` once the program is compiled.
+fn agreed_on(
+    source: &str,
+    profile: ExecutionProfile,
+    native: &[&str],
+    on: &mut dyn FnMut(&mut dyn FnMut()),
+) -> (Observed, Transitions) {
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
     ])
@@ -83,15 +93,21 @@ fn agreed(source: &str, profile: ExecutionProfile, native: &[&str]) -> (Observed
             failure,
         }
     };
-    let vm = observe(None);
-    wizc::native::reset_transitions();
-    let arena = observe(Some(&native));
-    let arena_transitions = wizc::native::transitions();
-    wizc::memory::reset_runtime_counters();
-    wizc::native::reset_transitions();
-    let counted = observe(Some(&native));
-    let counted_transitions = wizc::native::transitions();
-    wizc::memory::stop_runtime_counters();
+    let mut runs = None;
+    on(&mut || {
+        let vm = observe(None);
+        wizc::native::reset_transitions();
+        let arena = observe(Some(&native));
+        let arena_transitions = wizc::native::transitions();
+        wizc::memory::reset_runtime_counters();
+        wizc::native::reset_transitions();
+        let counted = observe(Some(&native));
+        let counted_transitions = wizc::native::transitions();
+        wizc::memory::stop_runtime_counters();
+        runs = Some((vm, arena, arena_transitions, counted, counted_transitions));
+    });
+    let (vm, arena, arena_transitions, counted, counted_transitions) =
+        runs.expect("the runs were made");
     assert_eq!(arena, vm);
     assert_eq!(counted, vm);
     (
@@ -411,30 +427,75 @@ fn a_guest_panic_inside_a_nested_direct_call_matches_the_vm() {
     );
 }
 
-/// A recursion 600 deep with 1,000 values live across each call, on a 1 MiB
-/// host stack: direct calls stop at the stack budget and the trampoline takes
-/// the rest, so the program finishes as on the VM. With small frames the whole
-/// recursion stays direct.
+/// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then
+/// calls `run` there.
+#[inline(never)]
+fn below(stop: usize, run: &mut dyn FnMut()) {
+    let pad = [0_u8; 4096];
+    let here = std::hint::black_box(&raw const pad) as usize;
+    if here <= stop {
+        run();
+    } else {
+        below(stop, run);
+    }
+    std::hint::black_box(&pad);
+}
+
+/// A recursion 600 deep with 1,000 values live across each call finishes as on
+/// the VM on a fresh 1 MiB thread, and on a 1 MiB thread with only 192 KiB of
+/// stack left when the program starts running: direct calls stop at the stack
+/// floor, the entry's budget or the thread's low bound plus the reserve,
+/// whichever is higher, and the trampoline takes the rest. The compiler's own
+/// work runs before the stack is used up, since the debug build's front end
+/// needs more than 192 KiB. With small frames the whole recursion stays direct.
 #[test]
 fn deep_direct_recursion_with_large_frames_matches_the_vm() {
-    let run = |source: &'static str| {
+    const THREAD: usize = 1024 * 1024;
+    let run = |source: &'static str, left: Option<usize>| {
         std::thread::Builder::new()
-            .stack_size(1024 * 1024)
-            .spawn(move || agreed(source, ExecutionProfile::default(), &["deep"]))
+            .stack_size(THREAD)
+            .spawn(move || {
+                let top = 0_u8;
+                let top = std::hint::black_box(&raw const top) as usize;
+                agreed_on(
+                    source,
+                    ExecutionProfile::default(),
+                    &["deep"],
+                    &mut |runs| match left {
+                        Some(left) => below(top - (THREAD - left), runs),
+                        None => runs(),
+                    },
+                )
+            })
             .expect("a 1 MiB thread")
             .join()
             .expect("the run stays on its host stack")
     };
-    let (observed, transitions) = run(include_str!(
-        "fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-01.wzi"
-    ));
-    assert_eq!(observed.stdout, "90841751000\n");
-    assert_eq!(observed.failure, None);
-    assert!(transitions.arena.call_exits > 0, "{:?}", transitions.arena);
+    // The 256 register windows alone make at most one call exit per 256 calls:
+    // three for 600. More exits than that are the stack floor's.
+    let windows_alone = 600_u64.div_ceil(256);
+    for left in [None, Some(192 * 1024)] {
+        let (observed, transitions) = run(
+            include_str!(
+                "fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-01.wzi"
+            ),
+            left,
+        );
+        assert_eq!(observed.stdout, "90841751000\n");
+        assert_eq!(observed.failure, None);
+        assert!(
+            transitions.arena.call_exits > windows_alone,
+            "{left:?}: {:?}",
+            transitions.arena
+        );
+    }
 
-    let (observed, transitions) = run(include_str!(
-        "fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-02.wzi"
-    ));
+    let (observed, transitions) = run(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-02.wzi"
+        ),
+        None,
+    );
     assert_eq!(observed.failure, None);
     assert_eq!(transitions.arena.call_exits, 0, "{:?}", transitions.arena);
 }
