@@ -85,8 +85,9 @@ repair count:
 | 2,000 | 154,008 | 144,006 | 10,002 fewer |
 | 4,000 | 308,008 | 288,006 | 20,002 fewer |
 
-Each is `5N + 2` below the repair fit. This rerun does not identify which change between
-`1c23e98` and `0f3049a` lowered it. Tree retains at all three sizes and the zero tree and
+Each is `5N + 2` below the repair fit. The later
+[VM retain bisect](vm-retain-bisect-0f3049a.md) measures `1c23e98` at `77N + 8` and finds
+the change in `cc2b201`, whose parent `ce56921` still records `77N + 8`. Tree retains at all three sizes and the zero tree and
 VM clone counts at 1,000 pairs agree with the repair evidence.
 
 ## Counts the repair evidence does not state
