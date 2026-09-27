@@ -105,8 +105,13 @@ pub trait RuntimeDriver {
     fn request_exit(&mut self, code: u8);
     fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize;
     fn choose_queued_task(&mut self, runnable: &VecDeque<usize>, event: u64) -> usize {
-        let runnable: Vec<_> = runnable.iter().copied().collect();
-        self.choose_task(&runnable, event)
+        match runnable.as_slices() {
+            (front, []) => self.choose_task(front, event),
+            _ => {
+                let runnable: Vec<_> = runnable.iter().copied().collect();
+                self.choose_task(&runnable, event)
+            }
+        }
     }
     fn effect_trace(&self) -> &[EffectEvent];
     fn requested_exits(&self) -> &[u8];
@@ -397,6 +402,13 @@ impl SimulationDriver {
         self.trace.push(event);
     }
 
+    fn record_choice(&mut self, task: usize) {
+        self.replay_at += 1;
+        self.last_task = Some(task);
+        self.decisions.push(task);
+        self.event("schedule");
+    }
+
     fn draw_entropy(&mut self) -> u64 {
         Self::draw(&mut self.entropy_rng)
     }
@@ -669,12 +681,22 @@ impl RuntimeDriver for SimulationDriver {
                 }
             }
         };
-        self.replay_at += 1;
-        let task = runnable[index];
-        self.last_task = Some(task);
-        self.decisions.push(task);
-        self.event("schedule");
+        self.record_choice(runnable[index]);
         index
+    }
+
+    fn choose_queued_task(&mut self, runnable: &VecDeque<usize>, event: u64) -> usize {
+        if matches!(self.strategy, ScheduleStrategy::Fifo) {
+            self.record_choice(runnable[0]);
+            return 0;
+        }
+        match runnable.as_slices() {
+            (front, []) => self.choose_task(front, event),
+            _ => {
+                let runnable: Vec<_> = runnable.iter().copied().collect();
+                self.choose_task(&runnable, event)
+            }
+        }
     }
 
     fn effect_trace(&self) -> &[EffectEvent] {
@@ -743,6 +765,61 @@ fn trim_line_end(mut line: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A full queue of at least `len` tasks whose ring buffer wraps, so it is
+    /// not one contiguous slice.
+    fn wrapped_queue(len: usize) -> VecDeque<usize> {
+        let mut queue = VecDeque::with_capacity(len);
+        queue.extend(0..queue.capacity());
+        queue.rotate_left(queue.len() / 2);
+        assert!(!queue.as_slices().1.is_empty());
+        queue
+    }
+
+    #[test]
+    fn fifo_scheduling_cost_is_independent_of_the_queue_length() {
+        let decide = |queue: &VecDeque<usize>| {
+            let mut driver = SimulationDriver::new(7);
+            driver.strategy = ScheduleStrategy::Fifo;
+            let started = std::time::Instant::now();
+            for event in 0..2_000 {
+                assert_eq!(driver.choose_queued_task(queue, event), 0);
+            }
+            let elapsed = started.elapsed();
+            assert_eq!(driver.decisions(), vec![queue[0]; 2_000]);
+            assert_eq!(driver.effect_trace().len(), 2_000);
+            elapsed
+        };
+        let short = decide(&wrapped_queue(16));
+        let long = decide(&wrapped_queue(1_000_000));
+        assert!(
+            long <= short * 4 + std::time::Duration::from_millis(100),
+            "a FIFO decision over 1,000,000 queued tasks took {long:?} for 2,000 decisions, \
+             over 16 took {short:?}"
+        );
+    }
+
+    #[test]
+    fn a_queued_choice_equals_the_choice_over_the_same_tasks() {
+        for strategy in [ScheduleStrategy::Fifo, ScheduleStrategy::Seeded] {
+            for seed in [1, 2, 3, 99] {
+                let queue = wrapped_queue(40);
+                let tasks: Vec<_> = queue.iter().copied().collect();
+                let mut queued = SimulationDriver::new(seed);
+                let mut listed = SimulationDriver::new(seed);
+                queued.strategy = strategy.clone();
+                listed.strategy = strategy.clone();
+                for event in 0..200 {
+                    assert_eq!(
+                        queued.choose_queued_task(&queue, event),
+                        listed.choose_task(&tasks, event)
+                    );
+                }
+                assert_eq!(queued.decisions(), listed.decisions());
+                assert_eq!(queued.effect_trace(), listed.effect_trace());
+            }
+        }
+    }
 
     // Not every Unix lets a name be arbitrary bytes: Apple's filesystems reject
     // anything that is not valid UTF-8, so the entry this needs cannot be created

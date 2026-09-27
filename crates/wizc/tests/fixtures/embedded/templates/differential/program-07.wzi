@@ -1,0 +1,8 @@
+fn {name}({param}: Int) -> Int {{
+    let {local} = {}
+    var {total} = {}
+    for {index} in 0..{bound} {{
+        {total} += {}
+    }}
+    {total}
+}}

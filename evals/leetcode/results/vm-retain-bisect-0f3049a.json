@@ -1,0 +1,2267 @@
+{
+  "tag": "WZAUDIT",
+  "purpose": "bisect the VM Min Stack retain change from 77N + 8 at 1c23e98 to 72N + 6 at 0f3049a",
+  "range": {
+    "old": "1c23e98b3729a5fd8c2f6cec34758ba69c297fe4",
+    "new": "0f3049a8c149f1836d155b65c61dc30cc08022ca",
+    "commits": 79
+  },
+  "classification": {
+    "old-77N+8": "VM retains equal 77N + 8 at N = 1000, 2000 and 4000",
+    "new-72N+6": "VM retains equal 72N + 6 at N = 1000, 2000 and 4000",
+    "skip": "build failure, run failure or any other count"
+  },
+  "method": "git rev-list --bisect-all <newest new> ^<each old> chooses each step, as git bisect does, without checking out any tree. Each step extracts git archive <commit> into its own copy, touches every file, builds in a fresh copy-specific CARGO_TARGET_DIR, requires the verbose log to show the wizc library compiled from the copy's own path, verifies each workload digest, runs each workload once per backend, then deletes the copy and target directory.",
+  "toolchain": {
+    "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)\nbinary: rustc\ncommit-hash: 8bab26f4f68e0e26f0bb7960be334d5b520ea452\ncommit-date: 2026-07-14\nhost: x86_64-pc-windows-gnu\nrelease: 1.97.1\nLLVM version: 22.1.6\n",
+    "cargo": "cargo 1.97.1 (c980f4866 2026-06-30)\n",
+    "CARGO_BUILD_JOBS": "3"
+  },
+  "workload_digests": [
+    {
+      "file": "minstack_1000.wzi",
+      "path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+      "recorded_sha256": "d17db2ddc60af98c062e51c02c5e85c93b3992cbac02250d30d3624ae0735b9d",
+      "observed_sha256": "d17db2ddc60af98c062e51c02c5e85c93b3992cbac02250d30d3624ae0735b9d",
+      "digest_matches": true,
+      "pushes": 1000
+    },
+    {
+      "file": "minstack_2000.wzi",
+      "path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+      "recorded_sha256": "74f0b4cc3cd5f95bd414ed3e6f5fc84ad574b8595b7e8d278bbcb8ee4c098263",
+      "observed_sha256": "74f0b4cc3cd5f95bd414ed3e6f5fc84ad574b8595b7e8d278bbcb8ee4c098263",
+      "digest_matches": true,
+      "pushes": 2000
+    },
+    {
+      "file": "minstack_4000.wzi",
+      "path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+      "recorded_sha256": "19d025ca5965b052fcddc59bd596086047fa0dcd6ad84fc35ee0c51123e59358",
+      "observed_sha256": "19d025ca5965b052fcddc59bd596086047fa0dcd6ad84fc35ee0c51123e59358",
+      "digest_matches": true,
+      "pushes": 4000
+    }
+  ],
+  "workload_digest_record": "docs/research/artifacts/minstack-cost-4c6a214/workloads.json",
+  "steps": [
+    {
+      "order": 0,
+      "commit": "1c23e98b3729a5fd8c2f6cec34758ba69c297fe4",
+      "subject": "Honor lexical Copy bounds in cleanup and end place-read aliases before mutation",
+      "parents": [
+        "f31e56c459b662aff5f837209ac2a5c08fe95c12"
+      ],
+      "classification": "old-77N+8",
+      "archive_tar_sha256": "d9227765cbe31dab5a08fd1c7cc0bdaa157d8378cda71db3e06e17fc7248f7f0",
+      "driver_sha256": "8b43e11f628ab315645c97cac2ba87cb548ecdf5148dd260ab56740040206b5d",
+      "build": {
+        "command": [
+          "cargo",
+          "+1.97.1",
+          "build",
+          "-v",
+          "-p",
+          "wizc",
+          "--example",
+          "text_bench",
+          "--locked"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-1c23e98",
+        "cargo_target_dir": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-1c23e98",
+        "profile": "dev",
+        "exit_code": 0,
+        "started_at_utc": "2026-09-27T14:25:26.467534+00:00",
+        "finished_at_utc": "2026-09-27T14:26:30.279576+00:00",
+        "log_sha256": "150d7b6993785bd56b3c48629336436911e6ac59d4bbffc9913b965bb849da7b"
+      },
+      "provenance": {
+        "compiling_wizc_paths": [
+          "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-1c23e98\\crates\\wizc"
+        ],
+        "own_path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-1c23e98\\crates\\wizc",
+        "compiling_wizc_from_own_path": true,
+        "wizc_lib_rustc_invocation_in_log": true,
+        "text_bench_rustc_invocation_in_log": true,
+        "target_dir_fresh": true
+      },
+      "binary": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-1c23e98\\debug\\examples\\text_bench.exe",
+      "binary_sha256": "3aeec5bdbb21064d24ef73dbb7f25bfb2b90ba3ad4b7590fd628fcbc0ea81e8e",
+      "workload_digests_verified_before_runs": true,
+      "after_run_digests_stable": true,
+      "copy_and_target_deleted": true,
+      "vm_retains": [
+        77008,
+        154008,
+        308008
+      ],
+      "tree_retains": [
+        86016,
+        172016,
+        344016
+      ],
+      "runs": [
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-1c23e98\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "ec65e61e86fc5897e659040029386543ec23a62f4110ac302341f9939a03c3d3",
+          "counters": {
+            "allocations": 18004,
+            "system_allocations": 6005,
+            "reuses": 11999,
+            "retains": 77008,
+            "releases": 95012,
+            "logical_frees": 18004,
+            "system_frees": 6005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 10006,
+            "live": 0,
+            "peak_live": 1005,
+            "pooled": 0,
+            "peak_pooled": 156,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        },
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-1c23e98\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "8a079157e62f99f2bf08fcd53e453a6f4bb031237c0deec26507ac6996ec455a",
+          "counters": {
+            "allocations": 18005,
+            "system_allocations": 18005,
+            "reuses": 0,
+            "retains": 86016,
+            "releases": 104021,
+            "logical_frees": 18005,
+            "system_frees": 18005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 1004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-1c23e98\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "721120b262077ecc53338c13c886b28e373d06a05d6c4a678493549fb6d36123",
+          "counters": {
+            "allocations": 36004,
+            "system_allocations": 12005,
+            "reuses": 23999,
+            "retains": 154008,
+            "releases": 190012,
+            "logical_frees": 36004,
+            "system_frees": 12005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 20006,
+            "live": 0,
+            "peak_live": 2005,
+            "pooled": 0,
+            "peak_pooled": 156,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-1c23e98\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "52e3663d91187f1764bf5aa0bbc618b4a475f671944b82b86fb8bba5c205a1bb",
+          "counters": {
+            "allocations": 36005,
+            "system_allocations": 36005,
+            "reuses": 0,
+            "retains": 172016,
+            "releases": 208021,
+            "logical_frees": 36005,
+            "system_frees": 36005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 2004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-1c23e98\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "9aa3b144c150c85d43ec311ec5af326cad817f2766f81ccc31c40c725bd93341",
+          "counters": {
+            "allocations": 72004,
+            "system_allocations": 24005,
+            "reuses": 47999,
+            "retains": 308008,
+            "releases": 380012,
+            "logical_frees": 72004,
+            "system_frees": 24005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 40006,
+            "live": 0,
+            "peak_live": 4005,
+            "pooled": 0,
+            "peak_pooled": 156,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-1c23e98\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "3a52e89b3257b19a7c29dbc617d6e8f1e01ade92bfa3bfe0ec8e17205e543be3",
+          "counters": {
+            "allocations": 72005,
+            "system_allocations": 72005,
+            "reuses": 0,
+            "retains": 344016,
+            "releases": 416021,
+            "logical_frees": 72005,
+            "system_frees": 72005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 4004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        }
+      ]
+    },
+    {
+      "order": 1,
+      "commit": "0f3049a8c149f1836d155b65c61dc30cc08022ca",
+      "subject": "Make the roadmap dependency graph readable and partition work into lanes",
+      "parents": [
+        "2a465b3bb063096c1ad5966d2abe848443bbba4b"
+      ],
+      "classification": "new-72N+6",
+      "archive_tar_sha256": "56979ebc491985d292e45bdc257e7444a60385f3d6fe489e4323750261846698",
+      "driver_sha256": "aad0724c64d73b8c312ca7d4b545b613f7ef547bcffff24becfbb27ef55b13c4",
+      "build": {
+        "command": [
+          "cargo",
+          "+1.97.1",
+          "build",
+          "-v",
+          "-p",
+          "wizc",
+          "--example",
+          "text_bench",
+          "--locked"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-0f3049a",
+        "cargo_target_dir": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0f3049a",
+        "profile": "dev",
+        "exit_code": 0,
+        "started_at_utc": "2026-09-27T14:27:21.124110+00:00",
+        "finished_at_utc": "2026-09-27T14:28:36.464817+00:00",
+        "log_sha256": "008f7e3609ef5d32e662c9f33d605038c9dfc21473e974a4d9a7529d3ef7e9b1"
+      },
+      "provenance": {
+        "compiling_wizc_paths": [
+          "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-0f3049a\\crates\\wizc"
+        ],
+        "own_path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-0f3049a\\crates\\wizc",
+        "compiling_wizc_from_own_path": true,
+        "wizc_lib_rustc_invocation_in_log": true,
+        "text_bench_rustc_invocation_in_log": true,
+        "target_dir_fresh": true
+      },
+      "binary": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0f3049a\\debug\\examples\\text_bench.exe",
+      "binary_sha256": "2d63ad93295dea87554c1e2094a6fb7ae3aade2f299562e6085c265f6bb26b79",
+      "workload_digests_verified_before_runs": true,
+      "after_run_digests_stable": true,
+      "copy_and_target_deleted": true,
+      "vm_retains": [
+        72006,
+        144006,
+        288006
+      ],
+      "tree_retains": [
+        86016,
+        172016,
+        344016
+      ],
+      "runs": [
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0f3049a\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "b75b57c18cf7ee447ab97fb0747cb1764c0d888befc75377554a988063e29cbf",
+          "counters": {
+            "allocations": 18004,
+            "system_allocations": 6005,
+            "reuses": 11999,
+            "retains": 72006,
+            "releases": 90010,
+            "logical_frees": 18004,
+            "system_frees": 6005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 10006,
+            "live": 0,
+            "peak_live": 1005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        },
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0f3049a\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "52215a5f381a9feeea5a20a01667ec9c7118d97ab9d046a93ed175ec58396946",
+          "counters": {
+            "allocations": 18005,
+            "system_allocations": 18005,
+            "reuses": 0,
+            "retains": 86016,
+            "releases": 104021,
+            "logical_frees": 18005,
+            "system_frees": 18005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 1004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0f3049a\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "aef25ac6e6b095f5273efd1a7d682eeec3e01f3185ec44a5d874c58a4d8fd66e",
+          "counters": {
+            "allocations": 36004,
+            "system_allocations": 12005,
+            "reuses": 23999,
+            "retains": 144006,
+            "releases": 180010,
+            "logical_frees": 36004,
+            "system_frees": 12005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 20006,
+            "live": 0,
+            "peak_live": 2005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0f3049a\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "ead13bad31120eb520e79caa2c4ccb5861a19e6f6d1a5f27d93447d461f1f5b8",
+          "counters": {
+            "allocations": 36005,
+            "system_allocations": 36005,
+            "reuses": 0,
+            "retains": 172016,
+            "releases": 208021,
+            "logical_frees": 36005,
+            "system_frees": 36005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 2004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0f3049a\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "7458fd5247a682dda250f687ef11f40ed686940bccf2b0135944eba7e3d0168a",
+          "counters": {
+            "allocations": 72004,
+            "system_allocations": 24005,
+            "reuses": 47999,
+            "retains": 288006,
+            "releases": 360010,
+            "logical_frees": 72004,
+            "system_frees": 24005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 40006,
+            "live": 0,
+            "peak_live": 4005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0f3049a\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "f01174ae86fbeff6939a15c9643e4eb4675035f01d8bb5ded152ebb8ff77955d",
+          "counters": {
+            "allocations": 72005,
+            "system_allocations": 72005,
+            "reuses": 0,
+            "retains": 344016,
+            "releases": 416021,
+            "logical_frees": 72005,
+            "system_frees": 72005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 4004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        }
+      ]
+    },
+    {
+      "order": 2,
+      "commit": "4db65eb7578a5625c56ea71c1cb5250173343f6c",
+      "subject": "Archive the overnight prompt-batch run of 2026-09-01",
+      "parents": [
+        "606ba4fda9555bddd3059bd20b0feb67907b0197"
+      ],
+      "classification": "old-77N+8",
+      "archive_tar_sha256": "a9ad574d714d472a138004cfa05caee8b525816b817189e42a671cefa23b1345",
+      "driver_sha256": "aad0724c64d73b8c312ca7d4b545b613f7ef547bcffff24becfbb27ef55b13c4",
+      "build": {
+        "command": [
+          "cargo",
+          "+1.97.1",
+          "build",
+          "-v",
+          "-p",
+          "wizc",
+          "--example",
+          "text_bench",
+          "--locked"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-4db65eb",
+        "cargo_target_dir": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-4db65eb",
+        "profile": "dev",
+        "exit_code": 0,
+        "started_at_utc": "2026-09-27T14:29:00.719859+00:00",
+        "finished_at_utc": "2026-09-27T14:30:15.069656+00:00",
+        "log_sha256": "df9befa474fe3d6d0a0750ec775f880b4d213950fffede82a45ef91364e72746"
+      },
+      "provenance": {
+        "compiling_wizc_paths": [
+          "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-4db65eb\\crates\\wizc"
+        ],
+        "own_path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-4db65eb\\crates\\wizc",
+        "compiling_wizc_from_own_path": true,
+        "wizc_lib_rustc_invocation_in_log": true,
+        "text_bench_rustc_invocation_in_log": true,
+        "target_dir_fresh": true
+      },
+      "binary": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-4db65eb\\debug\\examples\\text_bench.exe",
+      "binary_sha256": "1d56f7d1179c2b51f09c6da684bfe8e8cfc51d6774be7098c724c5c8186f0aa7",
+      "workload_digests_verified_before_runs": true,
+      "after_run_digests_stable": true,
+      "copy_and_target_deleted": true,
+      "vm_retains": [
+        77008,
+        154008,
+        308008
+      ],
+      "tree_retains": [
+        86016,
+        172016,
+        344016
+      ],
+      "runs": [
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-4db65eb\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "ba6ef259c4946c2be7069032a44f28a7a78a78c07babc9d90c2a79b6496348d6",
+          "counters": {
+            "allocations": 18004,
+            "system_allocations": 6005,
+            "reuses": 11999,
+            "retains": 77008,
+            "releases": 95012,
+            "logical_frees": 18004,
+            "system_frees": 6005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 10006,
+            "live": 0,
+            "peak_live": 1005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        },
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-4db65eb\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "0b8d5cb9668fc9b60bf50f2aca8372cff75138c08684bb396158d850c3cc1312",
+          "counters": {
+            "allocations": 18005,
+            "system_allocations": 18005,
+            "reuses": 0,
+            "retains": 86016,
+            "releases": 104021,
+            "logical_frees": 18005,
+            "system_frees": 18005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 1004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-4db65eb\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "021eef5bd6a99b599ce9bb8e3c18beb8c907486065b10a43c610ebdb5011b553",
+          "counters": {
+            "allocations": 36004,
+            "system_allocations": 12005,
+            "reuses": 23999,
+            "retains": 154008,
+            "releases": 190012,
+            "logical_frees": 36004,
+            "system_frees": 12005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 20006,
+            "live": 0,
+            "peak_live": 2005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-4db65eb\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "6459b93e9990271ad72796c18c7c06fc6cceedcad66bcbcb9da7c0c7947d975a",
+          "counters": {
+            "allocations": 36005,
+            "system_allocations": 36005,
+            "reuses": 0,
+            "retains": 172016,
+            "releases": 208021,
+            "logical_frees": 36005,
+            "system_frees": 36005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 2004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-4db65eb\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "673a70e12abcfb727822cc610f35019fb09e2102bf067a193eb918825b7fbb94",
+          "counters": {
+            "allocations": 72004,
+            "system_allocations": 24005,
+            "reuses": 47999,
+            "retains": 308008,
+            "releases": 380012,
+            "logical_frees": 72004,
+            "system_frees": 24005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 40006,
+            "live": 0,
+            "peak_live": 4005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-4db65eb\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "3fdeac53b7978032085dd23c5bb3030ea5479d97829f4d7029d16c8be5e711ab",
+          "counters": {
+            "allocations": 72005,
+            "system_allocations": 72005,
+            "reuses": 0,
+            "retains": 344016,
+            "releases": 416021,
+            "logical_frees": 72005,
+            "system_frees": 72005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 4004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0,
+            "unbudgeted_drained": 0
+          }
+        }
+      ]
+    },
+    {
+      "order": 3,
+      "commit": "53d4c05d4ed65481f3f2fd55650dd0e6c299ebec",
+      "subject": "Replace the raster brand assets with theme-aware SVG marks",
+      "parents": [
+        "cc2b201c6d6c4d90e08ffb03e94fd35eade041af"
+      ],
+      "classification": "new-72N+6",
+      "archive_tar_sha256": "1df248d6113f5e4253bd650b54f925f3b4da335729a7bb3e176af457220cad30",
+      "driver_sha256": "aad0724c64d73b8c312ca7d4b545b613f7ef547bcffff24becfbb27ef55b13c4",
+      "build": {
+        "command": [
+          "cargo",
+          "+1.97.1",
+          "build",
+          "-v",
+          "-p",
+          "wizc",
+          "--example",
+          "text_bench",
+          "--locked"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-53d4c05",
+        "cargo_target_dir": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-53d4c05",
+        "profile": "dev",
+        "exit_code": 0,
+        "started_at_utc": "2026-09-27T14:30:33.821858+00:00",
+        "finished_at_utc": "2026-09-27T14:31:38.804401+00:00",
+        "log_sha256": "91ab211d94c90ba1e15760929598a07b67baaaaa224a84fdc40434b3ffad81f6"
+      },
+      "provenance": {
+        "compiling_wizc_paths": [
+          "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-53d4c05\\crates\\wizc"
+        ],
+        "own_path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-53d4c05\\crates\\wizc",
+        "compiling_wizc_from_own_path": true,
+        "wizc_lib_rustc_invocation_in_log": true,
+        "text_bench_rustc_invocation_in_log": true,
+        "target_dir_fresh": true
+      },
+      "binary": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-53d4c05\\debug\\examples\\text_bench.exe",
+      "binary_sha256": "749dfaa9556d7036ac39fe2b3006f257521c291513004f3f0253fc842d67e9a9",
+      "workload_digests_verified_before_runs": true,
+      "after_run_digests_stable": true,
+      "copy_and_target_deleted": true,
+      "vm_retains": [
+        72006,
+        144006,
+        288006
+      ],
+      "tree_retains": [
+        86016,
+        172016,
+        344016
+      ],
+      "runs": [
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-53d4c05\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "569d1de3afdb0462c4fe8f53ecab5cdad09cb54840173c92abfe709403784973",
+          "counters": {
+            "allocations": 18004,
+            "system_allocations": 6005,
+            "reuses": 11999,
+            "retains": 72006,
+            "releases": 90010,
+            "logical_frees": 18004,
+            "system_frees": 6005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 10006,
+            "live": 0,
+            "peak_live": 1005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-53d4c05\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "15c7ded00f6cc49550d1049b6760672190cb0bad6a651b267253b7da3e886469",
+          "counters": {
+            "allocations": 18005,
+            "system_allocations": 18005,
+            "reuses": 0,
+            "retains": 86016,
+            "releases": 104021,
+            "logical_frees": 18005,
+            "system_frees": 18005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 1004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-53d4c05\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "ca78199e9124b4bfd43feb15cf087950946c35baa88a0150df31de3a39779ffb",
+          "counters": {
+            "allocations": 36004,
+            "system_allocations": 12005,
+            "reuses": 23999,
+            "retains": 144006,
+            "releases": 180010,
+            "logical_frees": 36004,
+            "system_frees": 12005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 20006,
+            "live": 0,
+            "peak_live": 2005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-53d4c05\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "b49b3df78492bd86d887a8d0a5827a1588487eaebcaf82c72f0d3eed7e053051",
+          "counters": {
+            "allocations": 36005,
+            "system_allocations": 36005,
+            "reuses": 0,
+            "retains": 172016,
+            "releases": 208021,
+            "logical_frees": 36005,
+            "system_frees": 36005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 2004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-53d4c05\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "43c0870d786f911a6f653c54b8c3c716c98bb9f5934c17125be21caf0e6aea8e",
+          "counters": {
+            "allocations": 72004,
+            "system_allocations": 24005,
+            "reuses": 47999,
+            "retains": 288006,
+            "releases": 360010,
+            "logical_frees": 72004,
+            "system_frees": 24005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 40006,
+            "live": 0,
+            "peak_live": 4005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-53d4c05\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "4e0423b453a0179b66945e2ff7051704b45ca4642578e3e653a26bc58b04dcdc",
+          "counters": {
+            "allocations": 72005,
+            "system_allocations": 72005,
+            "reuses": 0,
+            "retains": 344016,
+            "releases": 416021,
+            "logical_frees": 72005,
+            "system_frees": 72005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 4004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        }
+      ]
+    },
+    {
+      "order": 4,
+      "commit": "0ab9ae416326a18808087ee2680ecbfeca07bef8",
+      "subject": "Separate the code license from the name and gate the dependency licenses",
+      "parents": [
+        "ab59f6096d0f66270fb854d6a7910fbb79b5a6da"
+      ],
+      "classification": "old-77N+8",
+      "archive_tar_sha256": "cd27654e6d07e6dceff7f152005045529133807e7d8cda5d99b8874826f4298b",
+      "driver_sha256": "aad0724c64d73b8c312ca7d4b545b613f7ef547bcffff24becfbb27ef55b13c4",
+      "build": {
+        "command": [
+          "cargo",
+          "+1.97.1",
+          "build",
+          "-v",
+          "-p",
+          "wizc",
+          "--example",
+          "text_bench",
+          "--locked"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-0ab9ae4",
+        "cargo_target_dir": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0ab9ae4",
+        "profile": "dev",
+        "exit_code": 0,
+        "started_at_utc": "2026-09-27T14:31:54.429505+00:00",
+        "finished_at_utc": "2026-09-27T14:32:54.722387+00:00",
+        "log_sha256": "3255cbba5b10dabaf74d64c0be7e843e600b3bcc590efb9e7e1654fb938bd90b"
+      },
+      "provenance": {
+        "compiling_wizc_paths": [
+          "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-0ab9ae4\\crates\\wizc"
+        ],
+        "own_path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-0ab9ae4\\crates\\wizc",
+        "compiling_wizc_from_own_path": true,
+        "wizc_lib_rustc_invocation_in_log": true,
+        "text_bench_rustc_invocation_in_log": true,
+        "target_dir_fresh": true
+      },
+      "binary": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0ab9ae4\\debug\\examples\\text_bench.exe",
+      "binary_sha256": "3665af7e79e1ceed9b0a658f8448c214872fe8df69b0d18e02d1869e9ccc1282",
+      "workload_digests_verified_before_runs": true,
+      "after_run_digests_stable": true,
+      "copy_and_target_deleted": true,
+      "vm_retains": [
+        77008,
+        154008,
+        308008
+      ],
+      "tree_retains": [
+        86016,
+        172016,
+        344016
+      ],
+      "runs": [
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0ab9ae4\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "1be5bfa8af4727866778c04bb995fbc3297ad5f32d074ba035292fbad8ab5840",
+          "counters": {
+            "allocations": 18004,
+            "system_allocations": 6005,
+            "reuses": 11999,
+            "retains": 77008,
+            "releases": 95012,
+            "logical_frees": 18004,
+            "system_frees": 6005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 10006,
+            "live": 0,
+            "peak_live": 1005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0ab9ae4\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "11aae14d976ec1b3f1768d5aa815b36c929355282dfa2001ce4971e5759d6881",
+          "counters": {
+            "allocations": 18005,
+            "system_allocations": 18005,
+            "reuses": 0,
+            "retains": 86016,
+            "releases": 104021,
+            "logical_frees": 18005,
+            "system_frees": 18005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 1004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0ab9ae4\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "7f8fc6cec28d39c115054258b3d867620651cc0e1da4a6dfd726e9f8e4edb3ba",
+          "counters": {
+            "allocations": 36004,
+            "system_allocations": 12005,
+            "reuses": 23999,
+            "retains": 154008,
+            "releases": 190012,
+            "logical_frees": 36004,
+            "system_frees": 12005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 20006,
+            "live": 0,
+            "peak_live": 2005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0ab9ae4\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "e58f593c90346bb948f92c94421d988df229bb633910104246a763710c21c2a1",
+          "counters": {
+            "allocations": 36005,
+            "system_allocations": 36005,
+            "reuses": 0,
+            "retains": 172016,
+            "releases": 208021,
+            "logical_frees": 36005,
+            "system_frees": 36005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 2004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0ab9ae4\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "6f4f5783dc2b893cdcc5ca0a83d87be36c0abc9a2ceef4e6cf9dea8d5a7a49c9",
+          "counters": {
+            "allocations": 72004,
+            "system_allocations": 24005,
+            "reuses": 47999,
+            "retains": 308008,
+            "releases": 380012,
+            "logical_frees": 72004,
+            "system_frees": 24005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 40006,
+            "live": 0,
+            "peak_live": 4005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-0ab9ae4\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "94ae15ffc2d53bdbbfc727dd70d3b712bdcc826526a1e21545366fd0c799a694",
+          "counters": {
+            "allocations": 72005,
+            "system_allocations": 72005,
+            "reuses": 0,
+            "retains": 344016,
+            "releases": 416021,
+            "logical_frees": 72005,
+            "system_frees": 72005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 4004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        }
+      ]
+    },
+    {
+      "order": 5,
+      "commit": "5b7304e53b9397992e741c185cd6412391e73af7",
+      "subject": "Polish one cancellation sentence in the concurrency design",
+      "parents": [
+        "e937b2c6e5957d1d512816b43b58fdf383b9603e"
+      ],
+      "classification": "old-77N+8",
+      "archive_tar_sha256": "086bb088724db0a39fb959839887cb8d3a7b8db3dc93b64c82834e699020f92f",
+      "driver_sha256": "aad0724c64d73b8c312ca7d4b545b613f7ef547bcffff24becfbb27ef55b13c4",
+      "build": {
+        "command": [
+          "cargo",
+          "+1.97.1",
+          "build",
+          "-v",
+          "-p",
+          "wizc",
+          "--example",
+          "text_bench",
+          "--locked"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-5b7304e",
+        "cargo_target_dir": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-5b7304e",
+        "profile": "dev",
+        "exit_code": 0,
+        "started_at_utc": "2026-09-27T14:33:09.986449+00:00",
+        "finished_at_utc": "2026-09-27T14:34:07.687367+00:00",
+        "log_sha256": "41cfd8fec6ce15192bfef325f22ed27a999c6b636c61412784d5d78082a0f921"
+      },
+      "provenance": {
+        "compiling_wizc_paths": [
+          "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-5b7304e\\crates\\wizc"
+        ],
+        "own_path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-5b7304e\\crates\\wizc",
+        "compiling_wizc_from_own_path": true,
+        "wizc_lib_rustc_invocation_in_log": true,
+        "text_bench_rustc_invocation_in_log": true,
+        "target_dir_fresh": true
+      },
+      "binary": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-5b7304e\\debug\\examples\\text_bench.exe",
+      "binary_sha256": "94c0dd0acd75552f95b5fdbf7dfb176398222cadefe508ef62db13bf7c3ca715",
+      "workload_digests_verified_before_runs": true,
+      "after_run_digests_stable": true,
+      "copy_and_target_deleted": true,
+      "vm_retains": [
+        77008,
+        154008,
+        308008
+      ],
+      "tree_retains": [
+        86016,
+        172016,
+        344016
+      ],
+      "runs": [
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-5b7304e\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "8385ad3f05cb24fb4d036d48c86759b02753ab9039753b222a75ef99cf4218a1",
+          "counters": {
+            "allocations": 18004,
+            "system_allocations": 6005,
+            "reuses": 11999,
+            "retains": 77008,
+            "releases": 95012,
+            "logical_frees": 18004,
+            "system_frees": 6005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 10006,
+            "live": 0,
+            "peak_live": 1005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-5b7304e\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "70a12c0e143f9f0864ebdea3c79db8f7904be43f296d175c81124ffe1a664e5c",
+          "counters": {
+            "allocations": 18005,
+            "system_allocations": 18005,
+            "reuses": 0,
+            "retains": 86016,
+            "releases": 104021,
+            "logical_frees": 18005,
+            "system_frees": 18005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 1004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-5b7304e\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "69dc24d4c151e14376d2e701eb4631c83423ef30ee5b0c37c79f9923370ff6c9",
+          "counters": {
+            "allocations": 36004,
+            "system_allocations": 12005,
+            "reuses": 23999,
+            "retains": 154008,
+            "releases": 190012,
+            "logical_frees": 36004,
+            "system_frees": 12005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 20006,
+            "live": 0,
+            "peak_live": 2005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-5b7304e\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "e2a7bb480821ff4a5c694af81b855b7395595ebcdbe78ece770f786df9aec60f",
+          "counters": {
+            "allocations": 36005,
+            "system_allocations": 36005,
+            "reuses": 0,
+            "retains": 172016,
+            "releases": 208021,
+            "logical_frees": 36005,
+            "system_frees": 36005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 2004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-5b7304e\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "3669c60f1ef3bcc9ff0bb422f4e54664f2d83db1e24d5e04d6642881a6c64cab",
+          "counters": {
+            "allocations": 72004,
+            "system_allocations": 24005,
+            "reuses": 47999,
+            "retains": 308008,
+            "releases": 380012,
+            "logical_frees": 72004,
+            "system_frees": 24005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 40006,
+            "live": 0,
+            "peak_live": 4005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-5b7304e\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "4de82b8d18dfbea460288f402a0682f47f64e7e410fabd23b99462334e676796",
+          "counters": {
+            "allocations": 72005,
+            "system_allocations": 72005,
+            "reuses": 0,
+            "retains": 344016,
+            "releases": 416021,
+            "logical_frees": 72005,
+            "system_frees": 72005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 4004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        }
+      ]
+    },
+    {
+      "order": 6,
+      "commit": "ce569211e3e59f8f8b4a1ba70d94197a60ec6bea",
+      "subject": "Validate whole-register initialization at WIR-M boundaries",
+      "parents": [
+        "f5811db452acece73f7aef3f9cbabec33cd061e4"
+      ],
+      "classification": "old-77N+8",
+      "archive_tar_sha256": "e85fd270fa4022ec498f9bf01350c96a143b3f03546d7c8ed793d5c05285881a",
+      "driver_sha256": "aad0724c64d73b8c312ca7d4b545b613f7ef547bcffff24becfbb27ef55b13c4",
+      "build": {
+        "command": [
+          "cargo",
+          "+1.97.1",
+          "build",
+          "-v",
+          "-p",
+          "wizc",
+          "--example",
+          "text_bench",
+          "--locked"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-ce56921",
+        "cargo_target_dir": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-ce56921",
+        "profile": "dev",
+        "exit_code": 0,
+        "started_at_utc": "2026-09-27T14:34:22.873908+00:00",
+        "finished_at_utc": "2026-09-27T14:35:19.584355+00:00",
+        "log_sha256": "043d11a21a465a5f5c7ff2781f8efe26d4cd887e7976bf77d8f29392ca847fdb"
+      },
+      "provenance": {
+        "compiling_wizc_paths": [
+          "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-ce56921\\crates\\wizc"
+        ],
+        "own_path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-ce56921\\crates\\wizc",
+        "compiling_wizc_from_own_path": true,
+        "wizc_lib_rustc_invocation_in_log": true,
+        "text_bench_rustc_invocation_in_log": true,
+        "target_dir_fresh": true
+      },
+      "binary": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-ce56921\\debug\\examples\\text_bench.exe",
+      "binary_sha256": "22a4fdcc4d90f59973ae2298726725cca85772831a6e62ddfe6a8948c9e4f908",
+      "workload_digests_verified_before_runs": true,
+      "after_run_digests_stable": true,
+      "copy_and_target_deleted": true,
+      "vm_retains": [
+        77008,
+        154008,
+        308008
+      ],
+      "tree_retains": [
+        86016,
+        172016,
+        344016
+      ],
+      "runs": [
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-ce56921\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "cc6568f8e2e53d55f47ad40b04b81b7da341d418a739b0dd792fa1743b4275a5",
+          "counters": {
+            "allocations": 18004,
+            "system_allocations": 6005,
+            "reuses": 11999,
+            "retains": 77008,
+            "releases": 95012,
+            "logical_frees": 18004,
+            "system_frees": 6005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 10006,
+            "live": 0,
+            "peak_live": 1005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-ce56921\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "7f77f560f2b4fa3a95128dc1e7d0649dc90c28e55b60f17a29b7ebb2a65102fb",
+          "counters": {
+            "allocations": 18005,
+            "system_allocations": 18005,
+            "reuses": 0,
+            "retains": 86016,
+            "releases": 104021,
+            "logical_frees": 18005,
+            "system_frees": 18005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 1004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-ce56921\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "65bde6e44b9b05e66844e60d5cf7c33f80ddeed47d8dd17e478bbb74141dbb92",
+          "counters": {
+            "allocations": 36004,
+            "system_allocations": 12005,
+            "reuses": 23999,
+            "retains": 154008,
+            "releases": 190012,
+            "logical_frees": 36004,
+            "system_frees": 12005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 20006,
+            "live": 0,
+            "peak_live": 2005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-ce56921\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "c11625e03ad864ec8c803a91c6651bab1f04a412215ce7781e1f1c5919303130",
+          "counters": {
+            "allocations": 36005,
+            "system_allocations": 36005,
+            "reuses": 0,
+            "retains": 172016,
+            "releases": 208021,
+            "logical_frees": 36005,
+            "system_frees": 36005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 2004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-ce56921\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "d5cd6eb4bfede2bb6d08439b80a1b7f66bbc819a7edf62e2637e585b431b5c6e",
+          "counters": {
+            "allocations": 72004,
+            "system_allocations": 24005,
+            "reuses": 47999,
+            "retains": 308008,
+            "releases": 380012,
+            "logical_frees": 72004,
+            "system_frees": 24005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 40006,
+            "live": 0,
+            "peak_live": 4005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-ce56921\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "6da397df2a2a79a0517343822256ae236723f477e57c1e3d4714f6abb80f3450",
+          "counters": {
+            "allocations": 72005,
+            "system_allocations": 72005,
+            "reuses": 0,
+            "retains": 344016,
+            "releases": 416021,
+            "logical_frees": 72005,
+            "system_frees": 72005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 4004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        }
+      ]
+    },
+    {
+      "order": 7,
+      "commit": "cc2b201c6d6c4d90e08ffb03e94fd35eade041af",
+      "subject": "Preserve argument snapshots and validate borrowed owners",
+      "parents": [
+        "ce569211e3e59f8f8b4a1ba70d94197a60ec6bea"
+      ],
+      "classification": "new-72N+6",
+      "archive_tar_sha256": "fa4ccf42a513ca9f8b12c2bc9e5044de3b3797e6991f7970bac427458181cf31",
+      "driver_sha256": "aad0724c64d73b8c312ca7d4b545b613f7ef547bcffff24becfbb27ef55b13c4",
+      "build": {
+        "command": [
+          "cargo",
+          "+1.97.1",
+          "build",
+          "-v",
+          "-p",
+          "wizc",
+          "--example",
+          "text_bench",
+          "--locked"
+        ],
+        "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-cc2b201",
+        "cargo_target_dir": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-cc2b201",
+        "profile": "dev",
+        "exit_code": 0,
+        "started_at_utc": "2026-09-27T14:35:34.670286+00:00",
+        "finished_at_utc": "2026-09-27T14:36:32.950943+00:00",
+        "log_sha256": "9e3217212d15e5e1651e22c93c3fb9a48b76a490223b8f0c983fd5cf92685432"
+      },
+      "provenance": {
+        "compiling_wizc_paths": [
+          "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-cc2b201\\crates\\wizc"
+        ],
+        "own_path": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\src-cc2b201\\crates\\wizc",
+        "compiling_wizc_from_own_path": true,
+        "wizc_lib_rustc_invocation_in_log": true,
+        "text_bench_rustc_invocation_in_log": true,
+        "target_dir_fresh": true
+      },
+      "binary": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-cc2b201\\debug\\examples\\text_bench.exe",
+      "binary_sha256": "938fad596619bc895b1ef22a0a8ce88734dc57bcbbfe6e13fe13b7750de978d9",
+      "workload_digests_verified_before_runs": true,
+      "after_run_digests_stable": true,
+      "copy_and_target_deleted": true,
+      "vm_retains": [
+        72006,
+        144006,
+        288006
+      ],
+      "tree_retains": [
+        86016,
+        172016,
+        344016
+      ],
+      "runs": [
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-cc2b201\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "128453f578d57a92b67fc4d1968d6e41de44eb766f47e97ff798522e9e0eadb2",
+          "counters": {
+            "allocations": 18004,
+            "system_allocations": 6005,
+            "reuses": 11999,
+            "retains": 72006,
+            "releases": 90010,
+            "logical_frees": 18004,
+            "system_frees": 6005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 10006,
+            "live": 0,
+            "peak_live": 1005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_1000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-cc2b201\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_1000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "5913bf1a7f4ce3821e2dcdd35494309564458d2be56a6f59d715a3bbb7c6c062",
+          "counters": {
+            "allocations": 18005,
+            "system_allocations": 18005,
+            "reuses": 0,
+            "retains": 86016,
+            "releases": 104021,
+            "logical_frees": 18005,
+            "system_frees": 18005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 1004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-cc2b201\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "5f8665dd862ced31238803c393ca136c6e0982de929ad071d75f7c7801a7575a",
+          "counters": {
+            "allocations": 36004,
+            "system_allocations": 12005,
+            "reuses": 23999,
+            "retains": 144006,
+            "releases": 180010,
+            "logical_frees": 36004,
+            "system_frees": 12005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 20006,
+            "live": 0,
+            "peak_live": 2005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_2000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-cc2b201\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_2000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "f4668ba67d00cf7cd54532e4a10c968634461f68caa4a9fb5720b155e61fe8c4",
+          "counters": {
+            "allocations": 36005,
+            "system_allocations": 36005,
+            "reuses": 0,
+            "retains": 172016,
+            "releases": 208021,
+            "logical_frees": 36005,
+            "system_frees": 36005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 2004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "vm",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-cc2b201\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "vm"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "da9bf2f7fa63308b710385700701a114caef1b7ae581368679bf6f8fd2e7487c",
+          "counters": {
+            "allocations": 72004,
+            "system_allocations": 24005,
+            "reuses": 47999,
+            "retains": 288006,
+            "releases": 360010,
+            "logical_frees": 72004,
+            "system_frees": 24005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 40006,
+            "live": 0,
+            "peak_live": 4005,
+            "pooled": 0,
+            "peak_pooled": 154,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        },
+        {
+          "workload": "minstack_4000.wzi",
+          "backend": "tree",
+          "command": [
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\target\\rb\\tgt-cc2b201\\debug\\examples\\text_bench.exe",
+            "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect\\docs\\research\\artifacts\\minstack-cost-4c6a214\\minstack_4000.wzi",
+            "tree"
+          ],
+          "cwd": "C:\\Users\\isaac\\Documents\\wizards-ecosystem\\language\\wizards-ink.worktrees\\retain-bisect",
+          "exit_code": 0,
+          "stderr_empty": true,
+          "output_matches": true,
+          "stdout_sha256": "ce833204fd7bbe2c44f8e71f358f9e6c9a6dbebfb8baaef031c5922cfd74b66a",
+          "counters": {
+            "allocations": 72005,
+            "system_allocations": 72005,
+            "reuses": 0,
+            "retains": 344016,
+            "releases": 416021,
+            "logical_frees": 72005,
+            "system_frees": 72005,
+            "cow_clones": 0,
+            "immortal_allocations": 0,
+            "immortal_hits": 0,
+            "live": 0,
+            "peak_live": 4004,
+            "pooled": 0,
+            "peak_pooled": 0,
+            "deferred": 0,
+            "peak_deferred": 0,
+            "deferred_enqueued": 0,
+            "deferred_drained": 0,
+            "deferred_turns": 0,
+            "max_deferred_batch": 0
+          }
+        }
+      ]
+    }
+  ],
+  "skipped": [],
+  "result": {
+    "first_commit_at_72N_plus_6": "cc2b201c6d6c4d90e08ffb03e94fd35eade041af",
+    "parent_at_77N_plus_8": "ce569211e3e59f8f8b4a1ba70d94197a60ec6bea",
+    "parent_measured": true,
+    "only_changed_counters": "retains and releases, each 5N + 2 lower on the VM; tree-walker counters unchanged"
+  },
+  "evidence_directory": "C:\\Users\\isaac\\.claude\\projects\\c--Users-isaac-Documents-wizards-ecosystem-language-wizards-ink\\task-records\\2026-09-22-round-2\\evidence-vm-retain-bisect"
+}

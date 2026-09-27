@@ -1,0 +1,51 @@
+struct Pair {
+    left: Pair?
+    right: Pair?
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth == 0 {
+        Pair(left: None, right: None)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 1)))
+    }
+}
+
+fn left_is_some() -> Int {
+    let pair = tree(0)
+    let n = if pair.left != None { 1 } else { 0 }
+    n
+}
+
+fn left_is_none() -> Int {
+    let pair = tree(0)
+    let n = if pair.left == None { 1 } else { 0 }
+    n
+}
+
+fn right_is_some() -> Int {
+    let pair = tree(0)
+    let n = if pair.right != None { 1 } else { 0 }
+    n
+}
+
+fn branch_left_is_some() -> Int {
+    let pair = tree(1)
+    let n = if pair.left != None { 1 } else { 0 }
+    n
+}
+
+fn bound_left_is_some() -> Int {
+    let pair = tree(0)
+    let left = pair.left
+    let n = if left != None { 1 } else { 0 }
+    n
+}
+
+fn main() uses io {
+    let pair = tree(0)
+    let n = if pair.left != None { 1 } else { 0 }
+    print("{n}")
+    print("{left_is_some()} {left_is_none()} {right_is_some()}")
+    print("{branch_left_is_some()} {bound_left_is_some()}")
+}

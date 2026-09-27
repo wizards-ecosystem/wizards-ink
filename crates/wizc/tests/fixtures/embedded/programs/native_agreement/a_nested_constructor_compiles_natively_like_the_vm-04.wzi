@@ -1,0 +1,24 @@
+struct Cell {
+    value: Int
+}
+
+struct Wrap {
+    inner: Cell
+}
+
+fn main() uses io {
+    var total = 0
+    for i in 0..4 {
+        let w = Wrap(inner: Cell(value: i))
+        let s = i + w.inner.value
+        let t = w2(i)
+        total += s + t
+    }
+    print("{total}")
+}
+
+fn w2(i: Int) -> Int {
+    let w = Wrap(inner: Cell(value: i * 3))
+    let c = w.inner
+    c.value
+}

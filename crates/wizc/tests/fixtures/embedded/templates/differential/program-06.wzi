@@ -1,0 +1,5 @@
+    var {name} = 0
+    for {index} in 0..{bound} {{
+        let {local} = {}
+        {name} += {}
+    }}

@@ -1147,6 +1147,45 @@ mod tests {
     }
 
     #[test]
+    fn pattern_projections_of_scalar_payloads_record_their_scalar_results() {
+        fn projected(program: &Program, name: &str) -> Vec<Option<ScalarType>> {
+            let body = program
+                .bodies
+                .iter()
+                .find(|body| body.name == name)
+                .expect("named body");
+            body.code
+                .iter()
+                .zip(&body.scalar_results)
+                .filter(|(op, _)| matches!(op, Op::Project(..) | Op::TakeProject(..)))
+                .map(|(_, scalar)| *scalar)
+                .collect()
+        }
+
+        let enums = compile_source(include_str!(
+            "../../tests/fixtures/embedded/programs/native_agreement/a_pattern_payload_keeps_its_scalar_kind-01.wzi"
+        ));
+        assert_eq!(projected(&enums, "first"), [Some(ScalarType::Int)]);
+        let describe = projected(&enums, "describe");
+        assert_eq!(
+            describe
+                .iter()
+                .filter(|scalar| **scalar == Some(ScalarType::Int))
+                .count(),
+            3
+        );
+        assert_eq!(describe.iter().filter(|scalar| scalar.is_none()).count(), 2);
+
+        let structs = compile_source(include_str!(
+            "../../tests/fixtures/embedded/programs/native_agreement/a_pattern_payload_keeps_its_scalar_kind-02.wzi"
+        ));
+        assert_eq!(
+            projected(&structs, "measure"),
+            [None, Some(ScalarType::Float), Some(ScalarType::Bool)]
+        );
+    }
+
+    #[test]
     fn body_results_retain_declared_scalar_representations() {
         let program = compile_source(
             r#"
