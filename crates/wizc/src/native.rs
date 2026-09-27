@@ -175,8 +175,9 @@ const NATIVE_STACK_BUDGET: usize = 256 * 1024;
 /// stack guarantee Rust sets on every thread: 28 KiB, so 4 KiB of margin.
 const NATIVE_STACK_GUARD: usize = 32 * 1024;
 /// Stack kept free for the deepest runtime helper a direct frame calls between
-/// two floor checks (`stage_call`, the tree and heap helpers): a stated
-/// headroom, not a measured one.
+/// two floor checks (`stage_call`, the tree and heap helpers). Measured in the
+/// debug build on Windows, those helpers at the floor need more than 4 KiB and
+/// at most 20 KiB (`helpers_called_at_the_stack_floor_fit_in_the_reserve`).
 const NATIVE_HELPER_HEADROOM: usize = 64 * 1024;
 /// The largest direct-entry frame a body may have and still be a direct body.
 const NATIVE_MAX_DIRECT_FRAME: usize = 64 * 1024;
