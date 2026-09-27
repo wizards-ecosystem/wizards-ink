@@ -235,11 +235,26 @@ range of invocation minima:
 Every program's output is the same on the three runners. Two rows stay above `12e1564`,
 outside its range: `green_fanout` by 12% and `alloc_churn` by 4%. The earlier batches at
 `ecdcbef`, before the child heap context and the stack floor, already put `green_fanout`
-8% above; giving each child's first chunk its heap context, which ADR-0018's budget
-requires, adds the rest. `cow_unique`, `deep_drop`, `frame_reuse` and `list_map_churn`
-are faster than `12e1564`. Against the 2026-09-02 ratios a 12% gap on `green_fanout`
-(1.260 there) stays under the gate's 1.5x, as the quiet gate above confirms. The two gaps
-against `12e1564` are a follow-on item (see What remains).
+8% above. `cow_unique`, `deep_drop`, `frame_reuse` and `list_map_churn` are faster than
+`12e1564`. Against the 2026-09-02 ratios a 12% gap on `green_fanout` (1.260 there) stays
+under the gate's 1.5x, as the quiet gate above confirms.
+
+**The first chunk's heap context, by ablation.** One batch at `6fd6595` ran the final tree
+beside an ablation runner that is the same tree without the heap context in a child's
+first chunk (`ablation_first_chunk_context.py` in the evidence), with `12e1564` and
+`b18b45c`. The machine was 24 to 51% busy with three to seven builds running, so only
+large differences resolve:
+
+| Row | `12e1564` | this change | ablation |
+| --- | --- | --- | --- |
+| `alloc_churn` | 7.30 [7.23, 7.46] | 7.67 [7.61, 12.18] | 7.77 [7.68, 8.19] |
+| `green_fanout` | 178.3 [171.7, 189.5] | 201.2 [189.8, 222.7] | 197.9 [183.9, 224.3] |
+
+The heap context costs `green_fanout` 1.7% at the medians, well inside both ranges: too
+little to resolve here, and not the "about 4%" an earlier comparison of batches taken
+under different loads attributed to it. The other five rows differ by no more than 2%
+between the two runners. The context stays, as a defensive measure. The gaps against
+`12e1564` are a follow-on item (see What remains).
 
 ## What remains
 
@@ -252,9 +267,11 @@ against `12e1564` are a follow-on item (see What remains).
   that holder. The note is the owner's to update.
 - Direct bodies still exclude `Borrow`, so a function that passes one of its parameters
   unchanged to a call is not a direct body and its calls take the trampoline.
-- A follow-on item: `green_fanout` runs 12% and `alloc_churn` 4% above `12e1564` in the
-  quiet cycle batch. Of the `green_fanout` gap, about 8% was already there at `ecdcbef`,
-  per-child cost the spawn repair leaves, and about 4% is the heap context each first
-  chunk now activates, which ADR-0018's budget requires. This change is judged by the
-  quiet memory gate, where both gaps stay under 1.5x of the 2026-09-02 record; closing
-  them against `12e1564` is separate work.
+- A follow-on item: `green_fanout` runs 12% to 15% and `alloc_churn` 4% above `12e1564`
+  in the quiet cycle batch and the quiet interleaved wall-clock run. About 8% of the
+  `green_fanout` gap was already there at `ecdcbef`, per-child cost the spawn repair
+  leaves; the first chunk's heap context is not a resolvable part of it (the ablation
+  above), and the rest is not yet traced. This change is judged by the quiet memory gate,
+  where both rows stay under 1.5x of Go; closing them against `12e1564` is separate work.
+- Compile memory grows quadratically with a function's locals (review 2, pre-existing): a
+  follow-on for the overseer, outside this change.
