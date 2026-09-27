@@ -1,0 +1,18 @@
+fn nest(n: Int) -> Option<Option<Int?>> {
+    Some(Some(Some(n)))
+}
+
+fn unnest(o: Option<Option<Int?>>) -> Int {
+    match o {
+        Some(Some(Some(n))) => n
+        _ => 0
+    }
+}
+
+fn main() uses io {
+    var total = 0
+    for i in 0..5 {
+        total += unnest(nest(i))
+    }
+    print("{total}")
+}
