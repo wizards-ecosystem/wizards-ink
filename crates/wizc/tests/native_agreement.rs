@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use wizc::authority::Launch;
 use wizc::check::Checked;
@@ -329,26 +329,136 @@ fn a_nested_constructor_compiles_natively_like_the_vm() {
 }
 
 #[test]
-fn a_fused_struct_projection_keeps_its_shuffle() {
+fn a_direct_body_runs_every_instruction_a_struct_fusion_would_cover() {
     agree(
         include_str!(
-            "fixtures/embedded/programs/native_agreement/a_fused_struct_projection_keeps_its_shuffle-01.wzi"
+            "fixtures/embedded/programs/native_agreement/a_direct_body_runs_every_instruction_a_struct_fusion_would_cover-01.wzi"
         ),
         "second",
         "66 5 22\n",
     );
 }
 
-/// The corpus, analyzed once per test binary and shared by both corpus tests.
+/// The launcher runs a native program only beside the program it was compiled
+/// from. Both runs replay a recording of the VM's run, so the replay's report
+/// of recorded events it never saw shows that the refused launch still
+/// finished its driver.
+#[test]
+fn the_launcher_refuses_a_native_program_compiled_from_another_program() {
+    std::thread::spawn(|| {
+        let source = include_str!(
+            "fixtures/embedded/programs/native_agreement/a_match_on_a_projected_field_takes_the_vm_arm-01.wzi"
+        );
+        let first = compile_group(source, &[]).expect("the fixture is a program");
+        let second = compile_group(source, &[]).expect("the fixture is a program");
+        let native = NativeProgram::compile(&second.program).expect("the fixture lowers");
+        let launch = |compiled: &Compiled, driver: &mut SimulationDriver, tier| {
+            let units = compiled.units();
+            vm::run_main_on(
+                &compiled.checked,
+                &units,
+                &Launch::unflagged(&compiled.checked),
+                driver,
+                ExecutionProfile::default(),
+                tier,
+            )
+        };
+        let mut recorder = SimulationDriver::new(interp::eval::TEST_SEED);
+        let recorded = launch(&second, &mut recorder, None);
+        assert_eq!((recorded.code, recorded.failure), (0, None));
+
+        let mut matching = SimulationDriver::replay(recorder.recording());
+        let ran = launch(
+            &second,
+            &mut matching,
+            Some(NativeTier {
+                program: &second.program,
+                native: &native,
+            }),
+        );
+        assert_eq!((ran.code, ran.failure), (0, None));
+        assert_eq!(matching.stdout, "0\n");
+        assert_eq!(matching.divergence(), None);
+
+        let mut refused = SimulationDriver::replay(recorder.recording());
+        let outcome = launch(
+            &first,
+            &mut refused,
+            Some(NativeTier {
+                program: &first.program,
+                native: &native,
+            }),
+        );
+        assert_eq!(outcome.code, 1);
+        assert!(
+            outcome
+                .failure
+                .as_deref()
+                .is_some_and(|failure| failure.starts_with("error:")),
+            "{outcome:?}"
+        );
+        assert_eq!(refused.stdout, "");
+        assert!(
+            refused
+                .divergence()
+                .is_some_and(|divergence| divergence.starts_with("effect replay ended at event 0")),
+            "{:?}",
+            refused.divergence()
+        );
+    })
+    .join()
+    .expect("the launches complete");
+}
+
+/// What a corpus program is made of, as plain data both corpus tests share.
+enum Parts {
+    Modules {
+        main: String,
+        modules: Vec<(String, String)>,
+    },
+    Project(PathBuf),
+}
+
+impl Parts {
+    fn compile(&self) -> Result<Compiled, Skip> {
+        match self {
+            Parts::Modules { main, modules } => {
+                let modules: Vec<_> = modules
+                    .iter()
+                    .map(|(name, source)| (name.as_str(), source.as_str()))
+                    .collect();
+                compile_group(main, &modules)
+            }
+            Parts::Project(root) => {
+                let (modules, entry) = project::load_project(root).map_err(|_| Skip::Check)?;
+                compile(modules, entry)
+            }
+        }
+    }
+}
+
+/// The corpus, selected once per test binary. Each test compiles the programs
+/// it needs from their parts, so no lock is held across that work.
 struct Corpus {
     sources: usize,
     skipped: BTreeMap<Skip, Vec<String>>,
-    programs: Vec<(String, Compiled)>,
+    programs: Vec<(String, Parts)>,
 }
 
-/// The modules a source imports other than `std`'s: `import lexer.Token as
-/// Token` imports `lexer`.
-fn imported_modules(source: &str) -> Vec<&str> {
+fn corpus() -> &'static Corpus {
+    static CORPUS: OnceLock<Corpus> = OnceLock::new();
+    CORPUS.get_or_init(load_corpus)
+}
+
+fn identifiers(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|word| !word.is_empty())
+}
+
+/// The modules a source imports other than `std`'s, each with the names it
+/// takes from that module: `import lexer.Token as Token` and `lexer.next(...)`
+/// take `Token` and `next` from `lexer`.
+fn imported_modules(source: &str) -> Vec<(&str, Vec<&str>)> {
     let mut names: Vec<_> = source
         .lines()
         .filter_map(|line| line.strip_prefix("import "))
@@ -358,34 +468,68 @@ fn imported_modules(source: &str) -> Vec<&str> {
     names.sort_unstable();
     names.dedup();
     names
+        .into_iter()
+        .map(|module| {
+            let mut members = Vec::new();
+            for (at, _) in source.match_indices(&format!("{module}.")) {
+                let before = source[..at].chars().next_back();
+                if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') {
+                    continue;
+                }
+                if let Some(member) = identifiers(&source[at + module.len() + 1..]).next() {
+                    members.push(member);
+                }
+            }
+            members.sort_unstable();
+            members.dedup();
+            (module, members)
+        })
+        .collect()
 }
 
-/// Every ordered choice of `count` distinct indices below `len`.
-fn assignments(len: usize, count: usize) -> Vec<Vec<usize>> {
-    if count == 0 {
-        return vec![Vec::new()];
-    }
-    let mut all = Vec::new();
-    for partial in assignments(len, count - 1) {
-        for next in (0..len).filter(|index| !partial.contains(index)) {
-            let mut extended = partial.clone();
-            extended.push(next);
-            all.push(extended);
+/// Whether a source declares `name` as a function, type, trait, constant or
+/// module value.
+fn declares(source: &str, name: &str) -> bool {
+    let words: Vec<_> = identifiers(source).collect();
+    words.windows(2).any(|pair| {
+        pair[1] == name
+            && matches!(
+                pair[0],
+                "fn" | "struct"
+                    | "enum"
+                    | "trait"
+                    | "const"
+                    | "type"
+                    | "effect"
+                    | "resource"
+                    | "let"
+            )
+    })
+}
+
+/// Every choice of one candidate per module, distinct, in candidate order.
+fn assignments(candidates: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut all: Vec<Vec<usize>> = vec![Vec::new()];
+    for options in candidates {
+        let mut next = Vec::new();
+        for partial in &all {
+            for option in options.iter().filter(|option| !partial.contains(option)) {
+                let mut extended = partial.clone();
+                extended.push(*option);
+                next.push(extended);
+            }
         }
+        all = next;
     }
     all
 }
 
-/// A fixture group is the files of one directory whose names differ only in
-/// their `-NN` suffix. A source that imports modules other than `std`'s is
-/// compiled as `main` with other files of its group as those modules, the
-/// first assignment (in name and file order) that checks, as the fixture's own
-/// test loads the group; a source with no such assignment is not a program.
-fn corpus_programs() -> &'static Mutex<Corpus> {
-    static CORPUS: OnceLock<Mutex<Corpus>> = OnceLock::new();
-    CORPUS.get_or_init(|| Mutex::new(load_corpus()))
-}
-
+/// A source that imports modules other than `std`'s is compiled as `main`
+/// with other files of its directory as those modules: for each module, the
+/// files that declare every name the source takes from it, those of its own
+/// fixture group (the same name up to the `-NN` suffix) first. The first
+/// assignment that checks is the program, as the fixture's own test loads it;
+/// a source with none is not a program.
 fn load_corpus() -> Corpus {
     fn wzi_files(path: &Path, files: &mut Vec<PathBuf>) {
         let mut entries: Vec<_> = std::fs::read_dir(path)
@@ -451,46 +595,76 @@ fn load_corpus() -> Corpus {
         skipped: BTreeMap::new(),
         programs: Vec::new(),
     };
-    for (label, group, text) in &sources {
+    for (index, (label, group, text)) in sources.iter().enumerate() {
         let imports = imported_modules(text);
-        let result = if imports.is_empty() {
-            compile_group(text, &[]).map(|compiled| (label.clone(), compiled))
+        let selected = if imports.is_empty() {
+            compile_group(text, &[]).map(|_| {
+                (
+                    label.clone(),
+                    Parts::Modules {
+                        main: text.clone(),
+                        modules: Vec::new(),
+                    },
+                )
+            })
         } else {
-            let siblings: Vec<_> = sources
-                .iter()
-                .filter(|(other, other_group, _)| other_group == group && other != label)
+            let mut directory: Vec<_> = (0..sources.len())
+                .filter(|other| *other != index && sources[*other].1.0 == group.0)
                 .collect();
-            assignments(siblings.len(), imports.len())
+            directory.sort_by_key(|other| sources[*other].1.1 != group.1);
+            let candidates: Vec<Vec<usize>> = imports
+                .iter()
+                .map(|(_, members)| {
+                    directory
+                        .iter()
+                        .copied()
+                        .filter(|other| {
+                            members
+                                .iter()
+                                .all(|member| declares(&sources[*other].2, member))
+                        })
+                        .collect()
+                })
+                .collect();
+            assignments(&candidates)
                 .into_iter()
                 .find_map(|choice| {
                     let modules: Vec<_> = imports
                         .iter()
                         .zip(&choice)
-                        .map(|(name, sibling)| (*name, siblings[*sibling].2.as_str()))
+                        .map(|((name, _), other)| (*name, sources[*other].2.as_str()))
                         .collect();
+                    compile_group(text, &modules).ok()?;
                     let named = imports
                         .iter()
                         .zip(&choice)
-                        .map(|(name, sibling)| format!("{name}={}", siblings[*sibling].0))
+                        .map(|((name, _), other)| format!("{name}={}", sources[*other].0))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    compile_group(text, &modules)
-                        .ok()
-                        .map(|compiled| (format!("{label} with {named}"), compiled))
+                    let modules = modules
+                        .into_iter()
+                        .map(|(name, source)| (name.to_string(), source.to_string()))
+                        .collect();
+                    Some((
+                        format!("{label} with {named}"),
+                        Parts::Modules {
+                            main: text.clone(),
+                            modules,
+                        },
+                    ))
                 })
                 .ok_or(Skip::Group)
         };
-        match result {
+        match selected {
             Ok(program) => corpus.programs.push(program),
             Err(skip) => corpus.skipped.entry(skip).or_default().push(label.clone()),
         }
     }
-    let (modules, entry) =
-        project::load_project(&repo.join("generated/selfhost")).expect("the rehearsal loads");
-    match compile(modules, entry) {
-        Ok(compiled) => corpus
+    let selfhost = repo.join("generated/selfhost");
+    match Parts::Project(selfhost.clone()).compile() {
+        Ok(_) => corpus
             .programs
-            .push(("generated/selfhost".to_string(), compiled)),
+            .push(("generated/selfhost".to_string(), Parts::Project(selfhost))),
         Err(skip) => corpus
             .skipped
             .entry(skip)
@@ -522,51 +696,38 @@ fn every_corpus_program_compiles_natively() {
 }
 
 fn corpus_compiles_natively() {
-    let (sources, programs, grouped, skipped, failures) = {
-        let corpus = corpus_programs().lock().expect("the corpus");
-        let failures: Vec<_> = corpus
-            .programs
-            .iter()
-            .filter_map(|(label, compiled)| {
-                lower(label, &compiled.program)
-                    .err()
-                    .map(|error| format!("{label}: {error}"))
-            })
-            .collect();
-        let grouped = corpus
-            .programs
-            .iter()
-            .filter(|(label, _)| label.contains(" with "))
-            .count();
-        let skipped = corpus
-            .skipped
-            .iter()
-            .map(|(skip, labels)| format!("{skip:?} {}", labels.len()))
-            .collect::<Vec<_>>()
-            .join(", ");
-        for label in corpus.skipped.get(&Skip::Group).into_iter().flatten() {
-            println!("group without a checking assignment: {label}");
+    let corpus = corpus();
+    let mut failures = Vec::new();
+    for (label, parts) in &corpus.programs {
+        let compiled = parts.compile().expect("a selected program compiles");
+        if let Err(error) = lower(label, &compiled.program) {
+            failures.push(format!("{label}: {error}"));
         }
-        (
-            corpus.sources,
-            corpus.programs.len(),
-            grouped,
-            skipped,
-            failures,
-        )
-    };
-    println!("{sources} sources; {programs} programs, {grouped} as module groups; not: {skipped}");
-    assert!(
-        failures.is_empty(),
-        "{}",
-        failures.join(
-            "
-"
-        )
+    }
+    let grouped = corpus
+        .programs
+        .iter()
+        .filter(|(label, _)| label.contains(" with "))
+        .count();
+    let skipped = corpus
+        .skipped
+        .iter()
+        .map(|(skip, labels)| format!("{skip:?} {}", labels.len()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    for label in corpus.skipped.get(&Skip::Group).into_iter().flatten() {
+        println!("imports no assignment of its directory checks with: {label}");
+    }
+    let programs = corpus.programs.len();
+    println!(
+        "{} sources; {programs} programs, {grouped} as module groups; not: {skipped}",
+        corpus.sources
     );
-    assert!(programs >= 631, "only {programs} programs compiled");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(programs >= 632, "only {programs} programs compiled");
 }
 
+/// A host panic on the VM is a failure too, so a crash never counts as agreement.
 #[test]
 fn every_corpus_program_runs_natively_like_the_vm() {
     on_a_large_stack(corpus_runs_natively_like_the_vm);
@@ -576,36 +737,23 @@ fn corpus_runs_natively_like_the_vm() {
     let mut ran = 0;
     let mut without_main = 0;
     let mut divergences = Vec::new();
-    {
-        let corpus = corpus_programs().lock().expect("the corpus");
-        for (label, compiled) in &corpus.programs {
-            if compiled.checked.main_entry().is_none() {
-                without_main += 1;
-                continue;
-            }
-            let Ok(native) = lower(label, &compiled.program) else {
-                continue;
-            };
-            ran += 1;
-            let vm = compiled.run(None);
-            let native = compiled.run(Some(&native));
-            if native != vm || vm.outcome.is_err() {
-                divergences.push(format!(
-                    "{label}:
-  vm:     {vm:?}
-  native: {native:?}"
-                ));
-            }
+    for (label, parts) in &corpus().programs {
+        let compiled = parts.compile().expect("a selected program compiles");
+        if compiled.checked.main_entry().is_none() {
+            without_main += 1;
+            continue;
+        }
+        let Ok(native) = lower(label, &compiled.program) else {
+            continue;
+        };
+        ran += 1;
+        let vm = compiled.run(None);
+        let native = compiled.run(Some(&native));
+        if native != vm || vm.outcome.is_err() {
+            divergences.push(format!("{label}:\n  vm:     {vm:?}\n  native: {native:?}"));
         }
     }
     println!("{ran} programs ran on both tiers, {without_main} have no main");
-    assert!(
-        divergences.is_empty(),
-        "{}",
-        divergences.join(
-            "
-"
-        )
-    );
-    assert!(ran >= 457, "only {ran} programs ran");
+    assert!(divergences.is_empty(), "{}", divergences.join("\n"));
+    assert!(ran >= 458, "only {ran} programs ran");
 }
