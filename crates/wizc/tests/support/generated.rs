@@ -30,6 +30,9 @@ enum Ty {
     Holder,
     BoxInt,
     BoxPair,
+    /// An all-scalar struct of two fields, which the native tier fuses when
+    /// it is bound and projected at once.
+    Duo,
 }
 
 impl Ty {
@@ -43,6 +46,7 @@ impl Ty {
             Ty::Holder => "Holder",
             Ty::BoxInt => "Box<Int>",
             Ty::BoxPair => "Box<Pair>",
+            Ty::Duo => "Duo",
             _ => unreachable!("only shapes are written as parameter types"),
         }
     }
@@ -81,6 +85,19 @@ fn bind(scope: &Scope, ty: Ty) -> (String, Scope) {
 
 fn small(rng: &mut impl Choices) -> &'static str {
     rng.pick(&["0", "1", "2", "3"])
+}
+
+/// `then`, after a projection of the local just bound when its type has a
+/// scalar field: a binding read back at once is the shape the native tier
+/// fuses into one struct projection.
+fn read_back(rng: &mut impl Choices, ty: Ty, local: &str, then: String) -> String {
+    let field = match ty {
+        Ty::Duo => rng.pick(&["first", "second", "second"]),
+        Ty::Pair => "weight",
+        Ty::BoxInt => "item",
+        _ => return then,
+    };
+    format!("({local}).{field} + {then}")
 }
 
 /// A field argument of an `Option` type: sometimes a bare `None`, which only
@@ -245,12 +262,9 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> String {
                         expr(rng, Ty::Int, depth - 1, scope)
                     )
                 }
-                // An all-scalar struct built and projected at once, which the
-                // native tier fuses in a body the VM runs and must not in a direct one.
                 _ => format!(
-                    "(Duo(first: {}, second: {})).{}",
-                    expr(rng, Ty::Int, depth - 1, scope),
-                    expr(rng, Ty::Int, depth - 1, scope),
+                    "({}).{}",
+                    expr(rng, Ty::Duo, depth - 1, scope),
                     rng.pick(&["first", "second", "second"])
                 ),
             }
@@ -517,6 +531,17 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> String {
             1 => format!("Box(item: {})", expr(rng, Ty::Int, depth - 1, scope)),
             _ => format!("rebox({})", expr(rng, Ty::BoxInt, depth - 1, scope)),
         },
+        Ty::Duo => {
+            if leaf {
+                format!("Duo(first: {}, second: {})", small(rng), small(rng))
+            } else {
+                format!(
+                    "Duo(first: {}, second: {})",
+                    expr(rng, Ty::Int, depth - 1, scope),
+                    expr(rng, Ty::Int, depth - 1, scope)
+                )
+            }
+        }
         Ty::BoxPair => match form(rng, leaf, 3, &[], scope) {
             0 => format!("Box(item: tree({}))", small(rng)),
             1 => format!("Box(item: {})", expr(rng, Ty::Pair, depth - 1, scope)),
@@ -664,10 +689,12 @@ pub fn program(rng: &mut impl Choices) -> Vec<Piece> {
                 body.names.push((index.clone(), Ty::Int));
                 let built = expr(rng, ty, 2, &body);
                 body.names.push((local.clone(), ty));
+                let then = expr(rng, Ty::Int, 2, &body);
+                let read = read_back(rng, ty, &local, then);
                 out.push(Piece::Statement(format!(
                     include_str!("../fixtures/embedded/templates/differential/program-06.wzi"),
                     built,
-                    expr(rng, Ty::Int, 2, &body),
+                    read,
                     name = name,
                     index = index,
                     local = local,
@@ -691,6 +718,7 @@ pub fn program(rng: &mut impl Choices) -> Vec<Piece> {
                     let built = expr(rng, ty, 2, &body);
                     body.names.push(("l".to_string(), ty));
                     let start = expr(rng, Ty::Int, 2, &body);
+                    let start = read_back(rng, ty, "l", start);
                     body.names.push(("i".to_string(), Ty::Int));
                     let argument = expr(rng, Ty::Int, 2, &scope);
                     let item = format!(
@@ -747,6 +775,7 @@ pub fn program(rng: &mut impl Choices) -> Vec<Piece> {
 }
 
 const SHAPE: &[Ty] = &[
+    Ty::Duo,
     Ty::Pair,
     Ty::PairOpt,
     Ty::Node,
@@ -759,7 +788,7 @@ const SHAPE: &[Ty] = &[
 
 /// The shapes a direct body can hold without calling a helper that is never
 /// direct.
-const DIRECT_SHAPE: &[Ty] = &[Ty::Pair, Ty::PairOpt, Ty::Node, Ty::IntOpt];
+const DIRECT_SHAPE: &[Ty] = &[Ty::Pair, Ty::PairOpt, Ty::Node, Ty::IntOpt, Ty::Duo];
 
 const ANY: &[Ty] = &[
     Ty::Int,
@@ -777,4 +806,5 @@ const ANY: &[Ty] = &[
     Ty::Holder,
     Ty::BoxInt,
     Ty::BoxPair,
+    Ty::Duo,
 ];
