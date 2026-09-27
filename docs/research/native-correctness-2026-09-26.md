@@ -1,18 +1,23 @@
-# Native correctness: projected tags, payload schemas and the whole corpus
+# Native correctness: projected tags, payload schemas, fused constructions and the whole corpus
 
-This record documents seven defects in the native tier (the Cranelift lowering in
+This record documents ten defects in the native tier (the Cranelift lowering in
 `crates/wizc/src/native.rs`), each of which made native execution answer differently from
-the VM, crash the host, or fail to compile, and their repair in `0425753` and `e1ee597`.
+the VM, crash the host, or fail to compile, and their repair on `lane/native-correctness`.
 The central one: a field projected out of a native tree took its representation tag from
 whatever its destination register had held before, so an `Option` handle could be read as
-an `Int` and `pair.left != None` printed `1` where the VM prints `0`. Two new tests now
-compile every fixture and corpus program natively and run every one that has an ordinary
-`main` on both tiers, so a defect of this class cannot return unseen.
+an `Int` and `pair.left != None` printed `1` where the VM prints `0`. Fixtures pin every
+shape found, so these shapes cannot return unseen, and two tests compile every corpus
+program natively and run every one with a `main` on both tiers through one launcher. The
+corpus alone does not catch the central defect: with it restored, every program outside the
+lane's fixtures still agrees.
 
-- Date: 2026-09-26
+- Date: 2026-09-26, revised 2026-09-27 after review 1
 - Lifecycle: implementation record
-- Change: `0425753` (the repairs and tests) and `e1ee597` (a fixture for the pre-existing
-  generic-payload shape), on `lane/native-correctness` from `b18b45c`
+- Change: `0425753` (the first repairs and tests), `e1ee597` (a fixture for the generic-payload
+  shape), `f74759f` (constant-time FIFO scheduling in the simulation driver), `c78eb54` (one
+  launcher for both tiers) and `db969ac` (fused constructions and the corpus module groups),
+  whose unit test `6774871` and `2cc0b42` revise, on `lane/native-correctness` from
+  `b18b45c`
 - Evidence classes: `tested` unless a paragraph says otherwise
 
 ## Terms
@@ -28,6 +33,11 @@ compile every fixture and corpus program natively and run every one that has an 
 - `scalar_results` is the compiler's pointwise fact: for each WIR-M instruction, the scalar
   type of its result, or none
   ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
+- A *fused* instruction is one native lowering of a short run of WIR-M instructions: a
+  struct construction stored, loaded back and projected (a *fused struct projection*), a
+  one-field aggregate wrapped in another (a *fused pair*, packed, in bodies the VM runs),
+  or the same wrapping as trees (a *fused tree wrapper*, in *direct* bodies, the ones native
+  code calls without the VM).
 
 ## The defects
 
@@ -40,9 +50,13 @@ compile every fixture and corpus program natively and run every one that has an 
 | 5 | A direct predicate read the schema table before checking that its argument is a tree | `8dd2223` | none observed; an unchecked table read |
 | 6 | `CheckPlace` was native for any path while its lowering handles only an empty path or one list index | `cd619af` | `instruction N lost list-place eligibility` |
 | 7 | A fused pair construction continued at the first instruction it absorbed | `cd619af` | Cranelift `invalid block reference` on `generated/selfhost` |
+| 8 | Fusers did not refuse instructions an earlier fusion covered, so fusions overlapped | `cd619af` | Cranelift `invalid block reference` on a three-deep constructor; host panic |
+| 9 | A direct body fused struct projections its lowering never emits, dropping the store, load and projection | `cd619af` | wrong answers, masked when the projection's register still held the field |
+| 10 | A fused struct projection with a copy in the middle left the copy to be emitted after the fused operation had jumped on | `cd619af` | none: the copy emits no instruction, so the closed block took it silently |
 
 The attribution is from source (`git log -S` on each expression), not from builds of those
-commits; the behavior is from `b18b45c`.
+commits; the behavior is from `b18b45c` unless a row says otherwise. Defects 8 to 10 were
+found by review 1 of the lane (8 and 10) and while fixing them (9).
 
 ### 1 and 2: the projected tag
 
@@ -84,16 +98,28 @@ it, and the VM later read `5` as an arena offset: at `b18b45c` the host panicked
 `Box` reconstructed into `Box` agreed at the base only because defect 4 made the rebuilt
 `Box` reuse the `Int`-tagged schema.
 
-Repair. The schema is the truthful source of a field's tag. Each schema now carries a bit
-per field saying whether the field is a scalar (`TreeSchema::scalar_fields`; bit 63 stands
-for every field from 63 on). A `TakeProject` without a scalar fact, from a tree, first asks
-whether the handle's schema holds a scalar in that field: with at most four such schemas in
-the program by comparing the schema index, otherwise by reading the bit from the schema
-table. If it does, the projection takes the helper path, which reads the field with its
-schema tag; if no schema in the program holds a scalar in that field, no check is emitted.
-The helper's tree branch did not first sync the arena's native append window, so it read a
-stale length; it now syncs (`take_project_object`), the same repair every other arena reader
-already had.
+Repair. The schema is the truthful source of a field's tag. Each schema carries a bit per
+field saying whether the field holds a scalar (`TreeSchema::scalar_fields`, derived from the
+schema's tags when it is built; bit 63 stands for every field from 63 on). A `TakeProject`
+without a scalar fact, from a tree, first asks whether the handle's schema holds a scalar in
+that field: with at most four such schemas in the program by comparing the schema index,
+otherwise by reading the bit from the schema table. If it does, the projection takes the
+helper path, which reads the field with its schema tag; if no schema in the program holds a
+scalar in that field, no check is emitted. The helper's tree branch did not first sync the
+arena's native append window, so it read a stale length; it now syncs
+(`take_project_object`), the same repair every other arena reader already had.
+
+What the check costs, and where. Across the seven memory workloads it is emitted at one
+site: `sum` in `alloc_churn`, the `TakeProject` of `Some(node)`'s payload, because `Node`'s
+field 0 is an `Int`. The site is in no loop of `sum`, but it runs once per visited node,
+1,023 nodes times 200 rounds, 204,600 times per run; each run is a shift, one compare with
+the one candidate schema and a branch that is never taken. The other six workloads emit no
+check. The count is from a build of the lane's sources with a print at the emission site
+(`tested`); the per-run instruction cost is read from the emitted code, not timed
+(`argued`). That payload can never be a scalar, since its checked type is `Node`, but WIR-M
+does not say so: `scalar_results` is none both for a type parameter and for a concrete
+aggregate. Narrowing the check to type-parameter projections needs that fact in WIR-M, a
+change to `crates/wizc/src/vm/code.rs`, which this lane does not own.
 
 ### 4: payload schema identity
 
@@ -104,13 +130,17 @@ fields, so the tree handle was stored under a scalar tag and read back as `Int(8
 "projecting field 0 from Int(...) survived checking". Declaring the functions in the other
 order agreed.
 
-Repair. A schema's identity is its kind, field count and exact field tags
-(`TreeAggregate::simple_schema`). Every schema lookup passes the tags it needs: a native
-construction the tags proven at it (`construction_tags`, the same query that builds the
-table), a runtime construction the tags of its actual registers, and every import the tags
-of the value it imports. A value no schema fits is not imported. A construction also
-validates a scalar-expected field unless the kind is proven at that instruction, as it
-already did for a tree-expected one.
+Repair. An unnested schema's identity is its kind and exact field tags
+(`TreeAggregate::simple_schema`, which compares those, the field count following from the
+tags); unnested schemas are built only from their tags (`TreeSchema::simple`) and wrappers
+only from their inner schema (`TreeSchema::wrapper`). Every schema lookup passes the tags it
+needs: a native construction the tags proven at it (`construction_tags`, the same query that
+builds the table), a runtime construction the tags of its actual registers, and every import
+the tags of the value it imports. A value no schema fits is not imported. Identity by exact
+tags is the one mechanism: a native construction's schema has the tags proven at that very
+instruction, so a scalar-expected field is proven by construction. The first repair also
+validated scalar-expected fields at construction; that check re-asked the same query at the
+same instruction, could never fire, and is gone.
 
 ### 5: the direct predicate
 
@@ -143,19 +173,76 @@ covering three instructions, followed by a `Return` at pc 83 in a block of its o
 fused lowering ended with the ordinary continuation to `pc + 1`, which lies in its own
 block, so it emitted no jump; its join block stayed empty and was never placed, and both of
 its predecessors jumped to a block that did not exist. A fused instruction now continues at
-the instruction after the last one it covers (`continue_at` in `emit_op`): `pc + 3` for the
-pair, and the absorbed projection's successor for the fused struct projection, which had
-the same flaw with no program known to reach it (`argued`).
+the instruction after the last one it covers (`continue_at` in `emit_op`).
+
+### 8 to 10: fused instructions
+
+Three fusers look for their shapes independently: struct projections, pairs and tree
+wrappers.
+
+- **Overlap (8).** No fuser refused an instruction an earlier fusion covered. In
+  `Call; Move; Call; Move; Call`, a three-deep constructor such as
+  `Outer(wrap: Wrap(inner: Cell(value: n)))` or `Some(Some(Some(n)))`, the first wrapper
+  covers the first three instructions and a second starts at the third. That instruction is
+  skipped, so the second fusion is never emitted, its block is never filled, and the first
+  jumps to it: `invalid block reference` in a direct body, a host panic ("an initialized
+  slot is materialized") in a body the VM runs. A pair followed by a struct projection that
+  starts at the pair's last instruction overlaps across fusers the same way, and the
+  projection is lost. Repair: the three fusers share one covered mask, in a fixed order
+  (struct projections, then pairs or wrappers), and each refuses a window that touches a
+  covered instruction.
+- **Direct bodies (9).** A direct body lowers every construction as a tree
+  (`emit_tree_construct`), so it never emits a fused struct projection, but the fuser ran
+  for it anyway and its store, load and projection were skipped. `second`, which returns
+  `n + Boxed(value: n + 1, other: n * 10).other`, printed `3` where the VM prints `22`; the
+  same shape on field 0 agreed only because the skipped projection's register still held
+  the field's value from the construction's argument. Repair: struct projections are fused
+  only in bodies the VM runs, as pairs already were.
+- **The copy in the middle (10).** A fused struct projection may span one scalar copy
+  between the store and the load. The copy was left for the instruction loop to emit after
+  the fused operation had continued to the instruction following the projection. When that
+  instruction starts a block (a jump target, or after an instruction native code does not
+  run), the fused operation ends with a jump, and the loop then emitted the copy after it,
+  in the closed block. Review 1 argued this fails in Cranelift. A unit test that builds the
+  shape shows it does not: a copy between scalars lowers to SSA variable definitions only,
+  no instruction lands in the closed block, and the builder hands the definition to the
+  successor, so the loop still printed the right sum with the base handling restored. The
+  order was wrong, not the answer. Repair: the fused operation covers the copy and emits it
+  itself (`emit_scalar_shuffle`), after the projection, which reads none of the copy's
+  registers, so the cover is contiguous and the continuation is exact. A scan of the
+  corpus's bytecode, the rehearsal excluded, finds seven store-load-projection windows;
+  none is followed by a jump target, and the two with a copy in the middle, in `frame_reuse`
+  and the `vm` fixture `native_regions_construct_and_consume_scalar_structs-01`, are
+  followed by an `AddInt` that native code runs, so the flaw never showed. The unit test
+  below builds the failing shape.
+
+## The launcher and the simulation driver
+
+`vm::run_main_on` is the one launcher of `fn main()`: validation, the entry's arguments,
+including the root capability a `main` may take, and the exit code are the same on either
+tier. Given a program and its native lowering (`NativeTier`) it runs natively; otherwise it
+compiles the program and runs it on the VM. `run_main_with_driver` and
+`run_main_with_profile` are its VM entry points, with unchanged signatures, because their
+callers live in tests and in `wzi`, which this lane does not own
+([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)'s "the same
+program on either tier").
+
+`SimulationDriver` chose a queued task by copying the whole ready queue into a list, under
+every strategy; with 100,000 tasks (`green_fanout`) a first-in, first-out simulation was
+quadratic. It now answers FIFO from the queue's front in constant time, and the other
+strategies read a contiguous queue in place, copying only when the ring buffer wraps; the
+seeded strategy's choices are unchanged. The trait's default method does the same.
 
 ## Evidence
 
 ### Fixtures and tests
 
-`crates/wizc/tests/native_agreement.rs` runs each fixture on the VM and natively, requires
-a native region in a named body, equal output, trap text and failure, and the VM's known
-output. The fixtures cover every probe shape of the diagnosis:
+`crates/wizc/tests/native_agreement.rs` runs each fixture through `run_main_on` on the VM
+and natively, requires a native region in a named body, equal outcomes (exit code, failure
+and its detail, stdout, stderr), a zero exit and the VM's known output. The fixtures cover
+every probe shape of the diagnosis and every shape above:
 
-| Test | Fixtures (diagnosis probes) |
+| Test | Fixtures (diagnosis probes or shapes) |
 | --- | --- |
 | `a_projected_option_field_compares_with_none_like_the_vm` | `-01` d1; `-02` n1 with n2, n3; `-03` n4, s02, s05, s04, s06; `-04` s11 with m1, m2, m3, d2, d3 |
 | `a_match_on_a_projected_field_takes_the_vm_arm` | `-01` m4; `-02` s03; `-03` s07 |
@@ -164,42 +251,61 @@ output. The fixtures cover every probe shape of the diagnosis:
 | `a_pattern_payload_keeps_its_scalar_kind` | `-01` s13; `-02` s08 with a generic `unwrap_or` and a `Float`/`Bool` struct pattern |
 | `payload_schemas_that_differ_by_field_tag_stay_distinct` | `-01` s16; `-02` s18 (the other declaration order) with s17 as a function |
 | `a_direct_predicate_checks_the_tag_before_the_schema_table` | `-01` s10 with list elements, which reach the predicate as VM objects, for a variant with more than four schemas |
+| `a_nested_constructor_compiles_natively_like_the_vm` | `-01` a three-deep struct in a direct body; `-02` `Some(Some(Some(n)))` in a direct body; `-03` both in a body the VM runs; `-04` a pair overlapping a struct projection |
+| `a_fused_struct_projection_keeps_its_shuffle` | `-01` defect 9 on both fields of a two-field struct |
 
-Unit tests: `native::tests::a_projection_is_tagged_by_what_it_produces_not_by_its_destination`
-runs a `TakeProject` into a register last assigned an `Int` and requires the tree tag and the
-enum it holds; `vm::compile::tests::pattern_projections_of_scalar_payloads_record_their_scalar_results`
-requires the `Int`, `Float` and `Bool` facts of pattern projections and none for the `Option`
-fields beside them.
+Unit tests:
+
+- `native::tests::a_projection_is_tagged_by_what_it_produces_not_by_its_destination` runs a
+  `TakeProject` into a register last assigned an `Int` and requires the tree tag and the
+  enum it holds.
+- `vm::compile::tests::pattern_projections_of_scalar_payloads_record_their_scalar_results`
+  requires the `Int`, `Float` and `Bool` facts of pattern projections and none for the
+  `Option` fields beside them.
+- `native::tests::a_fused_struct_projection_continues_at_a_jump_target_after_its_shuffle`
+  builds a loop whose fused struct projection is followed by a jump target, with and
+  without a copy in the middle, and requires the loop's result and then the fusion's cover.
+  Its result holds with the base handling of the copy (defect 10 above); only the cover
+  assertion catches that handling.
+- `runtime::tests::fifo_scheduling_cost_is_independent_of_the_queue_length` makes 2,000
+  FIFO decisions over wrapped queues of 16 and of 1,000,000 tasks and requires the long
+  queue's time to stay within four times the short one's plus 100 ms; copying the queue
+  costs 2 x 10^9 element copies there. `a_queued_choice_equals_the_choice_over_the_same_tasks`
+  requires the queued choice, decisions and effect trace to equal the listed choice's under
+  FIFO and seeded scheduling for four seeds.
 
 ### The corpus tests
 
 The corpus is every `.wzi` file under `crates/wizc/tests/fixtures/embedded/programs`,
 `examples/v0.1`, `examples/v0.2`, `examples/v0.3`, `examples/site` and `benchmarks/memory`
-(1,047 files, each analyzed as the module `main` with the prelude), and the
-`generated/selfhost` project. A source is a program when it has no syntax diagnostics,
-checks without errors and compiles to WIR-M; 607 are, and the other 441 are fixtures written
-to fail.
+(1,052 files) and the `generated/selfhost` project: 1,053 sources. A source is a program
+when it has no syntax diagnostics, checks without errors and compiles to WIR-M.
 
+- Module groups. A fixture group is the files of one directory whose names differ only in
+  their `-NN` suffix. A source that imports modules other than `std`'s is compiled as `main`
+  with other files of its group as those modules: the first assignment, in name and file
+  order, that checks, as the fixture's own test loads the group. 19 programs load this way,
+  among them `vm/modules_agree-02` with `geometry` and `run/project_modules_run_qualified-02`.
+- Not programs: 12 sources with syntax errors, 389 that do not check alone, and 21 importers
+  with no assignment of their group that checks. The owning tests of six of those 21
+  (`traits`, `queries`, `imports`, `project`, `check` and `overloads` fixtures) assert
+  diagnostics; the others were not read one by one. No source failed WIR-M compilation.
 - `every_corpus_program_compiles_natively` requires `NativeProgram::compile` to succeed on
-  all 607. A refusal is an instruction or body left to the VM, which compilation reports as
-  success, so every error, and every panic, is a failure. Before this change three failed
-  (above).
-- `every_corpus_program_runs_natively_like_the_vm` runs every program whose `main` is
-  ordinary on both tiers and requires equal stdout, stderr and failure text, and no host
-  panic on the VM. 429 programs run. Two rules exclude the rest, both stated in the test:
-  172 programs have no `main`, and 6 have a `main` that takes the root capability, which
-  only `vm::run_main_with_driver` launches and which has no native form.
-- Determinism by construction: the driver is the simulation driver's host, whose
-  arguments, files, environment, clock, input and entropy are fixed data, scheduling first
-  in, first out, as the production driver does (`FixedHost`). The simulation driver's own
-  seeded scheduler is linear in the runnable tasks per decision, so `green_fanout`'s 100,000
-  tasks ran for over ten minutes without finishing; the exploring scheduler is not what this
-  test checks.
-- Runtime, debug build on the shared Windows host: 199 to 257 s for the compile test and
-  281 s for the run test, most of it checking the 1,048 sources and lowering 607 programs;
-  the seven memory workloads take 0.4 to 8.4 s each on both tiers together.
+  all 631 programs and prints the counts by reason. A refusal is an instruction or body left
+  to the VM, which compilation reports as success, so every error, and every panic, is a
+  failure.
+- `every_corpus_program_runs_natively_like_the_vm` launches every program with a `main`,
+  457 of them, through `run_main_on` on both tiers and requires equal outcomes, exit codes
+  included, and no host panic on the VM. The 174 others have no `main`. A `main` that takes
+  the root capability runs natively too.
+- Determinism by construction: `SimulationDriver` with `ScheduleStrategy::Fifo`, whose
+  arguments, files, environment, clock, input and entropy are fixed data.
+- Both tests share one analysis of the corpus per test binary. Runtime, debug build on the
+  shared Windows host: 288 s for the binary with both tests (480 s when each analyzed the
+  corpus itself), of which the memory workloads take 0.4 to 9.8 s each.
+- Floors are the measured counts: 631 programs compiled and 457 run.
 
-With the change, all 607 compile and all 429 agree.
+With the change, all 631 compile and all 457 agree.
 
 ### The dataflow fixed point
 
@@ -215,38 +321,47 @@ Python model of review 2 of `lane/native-sign` as the standing guard.
 
 ### Negative controls
 
-Each control ran in an isolated copy (`git archive` of `0425753` under the worktree's
-ignored `target/`), with the named code restored to the base's and every `.rs` file touched
-so the shared target directory rebuilt it; each log shows `Compiling wizc` from the copy's
-path. The fixture helper printed a verdict per fixture instead of stopping at the first.
+Each control ran on an isolated copy of the lane head (`git archive`) extracted outside the
+target directory it builds into, after every earlier copy was deleted, with every file in
+the copy touched so that no library built from another copy of the same package identity
+could count as fresh. The tests ran first on the unchanged copy and then on a fresh extract
+with the named code restored to its base form. Every run was built with `cargo test -v`,
+whose log shows `wizc` marked dirty and rustc compiling `crates\wizc\src\lib.rs` from that
+copy, and each log records the sha256 of every test executable it ran. The fixture helper
+printed a verdict per fixture instead of stopping at the first. Every unchanged run passed.
 
-| Control | Restored | Fails |
+| Control | Restored | Result |
 | --- | --- | --- |
-| projection | the base projected-tag expression, no schema check for unproven projections, the dead-destination query in `direct_parameter_analysis`, no pattern hints | d1 (`1 1`), n1, n4, s02, s05, s11, m4 (`()`), s03, s12, s14 and s15 (host panics), s09; both unit tests |
-| schema | identity by kind and field count; scalar fields not validated | s16 (host panic), s14 (host panic); s18 agrees, as at the base |
+| projection | the base projected-tag expression, no schema check for unproven projections, the dead-destination query in `direct_parameter_analysis`, no pattern hints | 10 fixtures diverge: d1 (`1 1`), n1, n4, s02, s05, s11, s09, m4 and s03 (`()`), s12, s14, and s15 with `e1ee597`'s generic cases (host panics); both unit tests fail |
+| projection, corpus run | the same, with the `native_agreement` fixtures left out of the corpus run test | all 436 other programs still agree, so no program outside the lane's own fixtures detects defect 1 |
+| schema | identity by kind and field count | s16 and s14 (host panics), `Some(Some(Some(n)))` (`0` for `10`) and the non-direct nested constructors (`10` for `20`) |
 | compile | the base `CheckPlace` eligibility and the fused pair's base continuation | the corpus compile test, on exactly the three recorded programs |
-| sync | no arena sync in the projection helper | the process aborts in the helper on the generic reconstruction |
+| sync | no arena sync in the projection helper | the process aborts in the helper |
+| cover | fusers that do not refuse a covered instruction | `invalid block reference` compiling the three-deep constructor |
+| direct | struct projections fused in direct bodies | `second` prints `3` for `22` |
+| shuffle | the copy left to the instruction loop | the unit test fails on the fusion's cover only; the loop's result is right |
+| fifo | the simulation driver copying the queue under FIFO | 2,000 decisions over 1,000,000 queued tasks take 11.6 s against 1.1 ms over 16; the scheduling test fails |
 
-At `b18b45c` itself (the probe harness of the diagnosis built against an archive of the
-base), 11 of the 16 fixtures diverge. The five that agree are
-`a_match_on_a_projected_field_takes_the_vm_arm-03`, both `a_pattern_payload_keeps_its_scalar_kind`
-fixtures, `payload_schemas_that_differ_by_field_tag_stay_distinct-02` and the direct
-predicate fixture, as the diagnosis found for their probes; defect 3's generic
-reconstruction alone (`g8` in the retained probes) panics the host at the base. The logs, scripts and harness
-are retained with the round's task records in `evidence-native-correctness/`.
+An earlier chain of these controls was discarded: its unchanged runs reused a library that
+another copy had built, because archive members carry the commit time and so looked older
+than that library, while the log's `Compiling wizc` line came from the integration test
+alone. Touching every file and proving the library build in the log are the rules that
+chain produced. The first controls of this lane, at `0425753`, were rebuilt because each ran
+after the earlier copies had been deleted; touching the files did not by itself force the
+rebuild. The logs, scripts and harness are retained with the round's task records in
+`evidence-native-correctness/`.
 
 ### Hot paths and the memory workloads
 
 `memory_workloads_compile_natively_with_hot_paths` (every memory workload's hot loops are
 native) and `every_memory_workload_agrees_natively_and_on_the_vm` pass unchanged, and the
-run test agrees on all seven workloads. Their timing was not measured here.
+run test agrees on all seven workloads. Their timing was not measured here; the schema
+check's one site in them is described under defect 3.
 
 ## Limits
 
-- The tests show agreement on the corpus and the fixtures, not that no other projection or
-  schema shape diverges; the generator of `tests/differential.rs` still has no `Option`
-  field or recursive type.
-- Root-capability entries are compiled natively but not run natively by the corpus test.
-- A projection with no scalar fact now costs a schema check where some schema of the
-  program holds a scalar in that field; its effect on the memory gate's timing is not
-  measured in this record.
+- The tests show agreement on the corpus and the fixtures, not that no other projection,
+  schema or fusion shape diverges; the generator of `tests/differential.rs` still has no
+  `Option` field or recursive type.
+- The schema check runs wherever some schema holds a scalar at the projected field, not only
+  for type-parameter payloads, until WIR-M records that fact.
