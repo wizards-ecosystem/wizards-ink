@@ -4,6 +4,10 @@
 - Lifecycle: implementation record
 - Status: implemented and tested on `lane/native-yield` from base `1458d1c`
 
+On 2026-09-27 the arena handoff this record describes is superseded by the resident
+yielded state of the native-cost record, `docs/research/native-cost-2026-09-27.md` on
+`lane/native-cost`.
+
 This record explains why the native tier printed a different answer from the VM for the
 `alloc_churn` memory workload, what repaired it, and how the repair is tested. The native
 tier printed `5116105088` where the VM prints `7060302700`. A tree-construction proof
@@ -115,8 +119,8 @@ timings of the three-tier probe run on shortened copies of the workload, observe
 
 The committed workload builds 1,000,000 nodes. Its native run was observed not to finish
 in 240 s at `61e2335` (no log was retained), and the runner would have stalled there even
-without the wrong answer. The retained negative control below shows the same growth in a
-debug build.
+without the wrong answer. The no-handoff negative control below, rerun from a proven fresh
+build on 2026-09-27, shows the same growth in a debug build.
 
 ## The repair
 
@@ -215,20 +219,26 @@ region-entry check and a call result accepted as a tree,
 completes the construction on the unchecked path and first exits at its return
 (instruction 3) instead of at the construction (instruction 2).
 `tree_proofs_stop_at_native_region_entries` fails at its first region-entry case, and the
-same-state counterpart still passes. In an export of `0138533`, with debug builds:
+same-state counterpart still passes.
+
+The arena and root controls were rerun on 2026-09-27 in exports of `6f8d2f0`, with debug
+builds. Each export was built from scratch in its own new target directory, after an
+unchanged export of the same commit passed all six tests, and each control's test
+executables differ by hash from the unchanged build's:
 
 - **Without the arena handoff at import**, all five tests through the VM fail. Their
   arenas reach 4,096, 8,192, 8,192, 4,096 and 4,096 fields of capacity, and the chain,
-  trap and cancellation runs take 294 s, 288 s and 415 s.
+  trap and cancellation runs take 278 s, 289 s and 402 s.
   `a_tree_loop_that_outlives_its_quantum_stays_linear` is stopped after 900 s without
-  finishing. An earlier control of the same edit, at `2e3fd7f`'s sizes, took 48.5 s for
-  8,000 links and 249.7 s for 16,000.
+  finishing.
 - **With the arena recorded only on the suspended continuation's root frame**, all five
   tests through the VM fail with the same capacities, so each program's loop or recursion
   runs in a nested frame. The linear test is stopped after 900 s without finishing.
-- **With the handoff kept but the whole arena copied at every adoption**, a quadratic path
-  whose cost per quantum is one memory copy of the arena, the five arena tests pass and
-  the linear test fails: 2,000,000 links take 1.39 s and 4,000,000 take 5.91 s.
+
+In an export of `0138533`, with the handoff kept but the whole arena copied at every
+adoption, a quadratic path whose cost per quantum is one memory copy of the arena, the
+five arena tests pass and the linear test fails: 2,000,000 links take 1.39 s and
+4,000,000 take 5.91 s.
 
 ## Measurements and what remains
 
@@ -238,7 +248,8 @@ miss the 1.5× threshold. [The benchmark record](../../benchmarks/memory/RESULTS
 that run, every row against the 2026-09-02 record, and interleaved timings of the base and
 this change. Those timings show `alloc_churn` moving and the other five rows run at both
 unchanged. `deep_drop` was not run at the base; its repair rests on the unretained 240 s
-non-finish and scaling table above and on the retained debug-build arena control.
+non-finish and scaling table above and on the debug-build arena control rerun on
+2026-09-27.
 
 - The native timings of four workloads miss the 1.5× threshold.
   - Unique COW mutation, green-thread fan-out and same-frame reuse run equal at the base
