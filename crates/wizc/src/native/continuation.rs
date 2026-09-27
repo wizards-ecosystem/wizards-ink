@@ -61,6 +61,14 @@ impl NativeProgram {
                 // SAFETY: one past the end of the window buffer.
                 state.machine_end = unsafe { state.machine_base.add(windows.len()) };
                 state.machine_stride = self.machine_stride;
+                let fields = state.tree_view.fields.cast_const();
+                if !state.arena_left.is_null() && state.arena_left != fields {
+                    let moved = state.tree_view.field_len;
+                    count_transition(|count| {
+                        count.arena_moves += 1;
+                        count.arena_moved_fields += moved;
+                    });
+                }
                 let registers = state.registers.as_mut_ptr();
                 let state_ptr = std::ptr::from_mut(&mut *state);
                 // SAFETY: `entry` has the `NativeFn` ABI and stays executable
@@ -68,6 +76,7 @@ impl NativeProgram {
                 // exclusively accessed storage for this call, and the window
                 // buffer stays borrowed until it returns.
                 unsafe { (compiled.entry)(state_ptr, registers, &mut exit) };
+                state.arena_left = state.tree_view.fields;
                 state.machine_base = std::ptr::null_mut();
                 state.machine_end = std::ptr::null_mut();
                 drop(windows);

@@ -61,6 +61,11 @@ pub struct NativeTransitions {
     pub exports: u64,
     /// Chunks that ended by yielding to the scheduler.
     pub yields: u64,
+    /// Entries into compiled code that found the state's tree arena at another
+    /// address than its previous entry left it: the arena was copied between.
+    pub arena_moves: u64,
+    /// The tree fields those moved arenas held.
+    pub arena_moved_fields: u64,
 }
 
 const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
@@ -71,6 +76,8 @@ const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
     closure_starts: 0,
     exports: 0,
     yields: 0,
+    arena_moves: 0,
+    arena_moved_fields: 0,
 };
 
 thread_local! {
@@ -1799,6 +1806,8 @@ pub(crate) struct NativeState {
     call_allowance: u32,
     /// The lowest stack pointer at which compiled code makes a direct call.
     stack_floor: usize,
+    /// Where the previous entry into compiled code left the tree fields.
+    arena_left: *const i64,
     /// The register windows of direct calls in this entry, `machine_stride`
     /// slots each.
     machine_base: *mut i64,
@@ -1877,6 +1886,7 @@ impl NativeState {
             pc: 0,
             call_allowance: 0,
             stack_floor: usize::MAX,
+            arena_left: std::ptr::null(),
             machine_base: std::ptr::null_mut(),
             machine_end: std::ptr::null_mut(),
             machine_stride: 0,
@@ -1911,6 +1921,7 @@ impl NativeState {
         self.materialize_elided_allocations = tracking;
         self.tree_view.enabled = u64::from(!tracking);
         self.pc = 0;
+        self.arena_left = std::ptr::null();
     }
 
     /// Whether a finished state holds nothing its frame must take back: no

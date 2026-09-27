@@ -394,8 +394,9 @@ fn a_cancelled_task_with_a_suspended_tree_loop_matches_the_vm() {
 }
 
 /// A native tree loop that yields keeps one state with its arena across every
-/// yield: one region start, and one export, the fallback that prints, however
-/// many quanta the chain takes. Wall-clock linearity belongs to the benchmark
+/// yield: one region start, one export (the fallback that prints) and no arena
+/// copied between entries, however many quanta the chain takes, so the work
+/// stays linear in the links. Wall-clock linearity belongs to the benchmark
 /// gate.
 #[cfg(not(target_family = "wasm"))]
 #[test]
@@ -420,6 +421,11 @@ fn a_yielding_tree_loop_counts_one_region_and_no_exports() {
         assert_eq!(observed.failure, None);
         assert_eq!(transitions.region_starts, 1, "{links}: {transitions:?}");
         assert_eq!(transitions.exports, 1, "{links}: {transitions:?}");
+        assert_eq!(transitions.arena_moves, 0, "{links}: {transitions:?}");
+        assert_eq!(
+            transitions.arena_moved_fields, 0,
+            "{links}: {transitions:?}"
+        );
         assert!(
             transitions.yields >= links / QUANTUM,
             "{links}: {transitions:?}"

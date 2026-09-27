@@ -137,7 +137,9 @@ continuation's arena now stays in its one state.
 
 The counts come from one counter mechanism, `wizc::native::transitions()`: per-thread
 counts of call exits, spawn exits, VM fallbacks, region starts, closure starts (a child's
-first chunk), exports and yields.
+first chunk), exports, yields, and arena moves: entries into compiled code that find the
+state's tree arena at another address than the previous entry left it, with the fields
+the moved arena held.
 
 | Test | Layer | What it shows |
 | --- | --- | --- |
@@ -146,7 +148,7 @@ first chunk), exports and yields.
 | `a_yielding_native_loop_keeps_one_state` | `crates/wizc/tests/memory.rs` | the `cow_unique` shape starts 1 region across its yields (127 at the base); an overflow after yields also starts 1 |
 | `a_yield_inside_nested_native_calls_returns_without_fallback` | same | 20 rounds of build and sum, yielding inside the recursion, make 1 VM fallback, the final `print`; an overflow after yields makes 0 |
 | `a_hot_native_loop_carries_only_what_it_uses` | `crates/wizc/src/native.rs` | in the generated IR of the `cow_unique` shape, no loop header carries a parameter that is the same on every back edge, the same constant on every edge, or unread in the loop. The test of the same name in `crates/wizc/tests/memory.rs` only checks that the program and an overflow in its hot loop match the VM, and passes at the base |
-| `a_yielding_tree_loop_counts_one_region_and_no_exports` | `crates/wizc/tests/memory.rs` | a native tree loop of 2,000,000 and of 4,000,000 links yields at least once per 4,000 links and still starts 1 region and exports once, at the fallback that prints: one state keeps its arena across every yield. It replaces the native-yield record's wall-clock linearity test, which failed under load; wall-clock linearity belongs to the benchmark gate |
+| `a_yielding_tree_loop_counts_one_region_and_no_exports` | `crates/wizc/tests/memory.rs` | a native tree loop of 2,000,000 and of 4,000,000 links yields at least once per 4,000 links and still starts 1 region, exports once, at the fallback that prints, and moves its arena 0 times: one state keeps its arena, in place, across every yield, so the work stays linear in the links. An arena copied at every entry, the quadratic mutation the native-yield record's control used, moves it at every yield and fails the test. It replaces that record's wall-clock linearity test, which failed under load; wall-clock linearity belongs to the benchmark gate |
 | `depth_refusal_at_the_exact_limit_inside_a_nested_direct_call` | `crates/wizc/tests/native_direct_calls.rs` | a recursion that reaches the limit exactly runs directly with 0 call exits; one call more is refused with the VM's `(limit 64, attempted 65)` after 1 call exit |
 | `a_yield_inside_a_nested_direct_call_resumes_with_the_same_permits` | same | at a limit of 300, a 300-deep chain whose innermost loop yields finishes in 1 region, with no more call exits than yields; the chain one call deeper is refused after its yields |
 | `a_fallback_inside_a_nested_direct_call_matches_the_vm` | same | the arena run makes 0 call exits; in the counted run, which turns the tree arena off, a call inside a nested direct chain falls back to the VM and the run matches it; so does an overflow after the fallback, which the VM raises |
@@ -201,8 +203,9 @@ outside its range: `green_fanout` by 12% and `alloc_churn` by 4%. The earlier ba
 8% above; giving each child's first chunk its heap context, which ADR-0018's budget
 requires, adds the rest. `cow_unique`, `deep_drop`, `frame_reuse` and `list_map_churn`
 are faster than `12e1564`. Against the 2026-09-02 ratios a 12% gap on `green_fanout`
-(1.260 there) stays under the gate's 1.5x, but the gate itself decides it, and it has not
-run, so the performance acceptance is not met yet.
+(1.260 there) stays under the gate's 1.5x. The change is judged by the quiet memory gate,
+which has not run, so the performance acceptance is not met yet; the two gaps against
+`12e1564` are a follow-on item (see What remains).
 
 ## What remains
 
@@ -214,10 +217,9 @@ run, so the performance acceptance is not met yet.
   that holder. The note is the owner's to update.
 - Direct bodies still exclude `Borrow`, so a function that passes one of its parameters
   unchanged to a call is not a direct body and its calls take the trampoline.
-- `green_fanout` runs 12% and `alloc_churn` 4% above `12e1564` in the quiet cycle batch.
-  Most of the `green_fanout` gap is per-child cost that remains after the spawn repair,
-  and the rest is the heap context each first chunk now activates; neither is traced
-  further yet.
-- The count test that replaced the wall-clock linearity test does not detect an arena
-  copied at each entry, a mutation with no code path in the tree; wall-clock linearity is
-  left to the benchmark gate.
+- A follow-on item: `green_fanout` runs 12% and `alloc_churn` 4% above `12e1564` in the
+  quiet cycle batch. Of the `green_fanout` gap, about 8% was already there at `ecdcbef`,
+  per-child cost the spawn repair leaves, and about 4% is the heap context each first
+  chunk now activates, which ADR-0018's budget requires. This change is judged by the
+  quiet memory gate, where both gaps stay under 1.5x of the 2026-09-02 record; closing
+  them against `12e1564` is separate work.
