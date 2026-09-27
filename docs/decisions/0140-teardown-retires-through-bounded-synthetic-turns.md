@@ -123,9 +123,12 @@ counter needs to record an exception.
 >   [`memory.rs`](../../crates/wizc/tests/memory.rs) drops a machine from a host panic while a
 >   child is resident, with and without direct calls in flight, and finds nothing live or
 >   deferred and the next run unaffected
->   ([native cost record](../research/native-cost-2026-09-27.md)). That test does not assert
->   `unbudgeted_drained` or `max_deferred_batch`, so no test yet observes the per-turn bound
->   on this path. The portable format is unchanged.
+>   ([native cost record](../research/native-cost-2026-09-27.md)). Nothing is deferred in
+>   that test's programs, so it holds the per-turn bound only trivially;
+>   `tearing_down_a_vm_with_a_resident_task_retires_its_deep_value_through_bounded_turns`
+>   observes it, a resident child's 2,000-deep chain retiring through 12 synthetic turns of at
+>   most 256 with `unbudgeted_drained` at 0, and fails when teardown drains without the budget.
+>   The portable format is unchanged.
 > - **Self-hosting:** none.
 
 ## Migration status
