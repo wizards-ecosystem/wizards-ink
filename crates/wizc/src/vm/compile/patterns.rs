@@ -68,6 +68,8 @@ impl<'a> Compiler<'a> {
                 Step::Visit(pat, value) => (pat, value),
                 Step::Project(pat, value, index) => {
                     let part = self.temp();
+                    let scalar = self.tables(module).pat_tys.get(&pat).and_then(scalar_type);
+                    self.set_scalar_hint(part, scalar);
                     self.emit(Op::Project(part, value, index), span);
                     pending.push(Step::Visit(pat, part));
                     continue;

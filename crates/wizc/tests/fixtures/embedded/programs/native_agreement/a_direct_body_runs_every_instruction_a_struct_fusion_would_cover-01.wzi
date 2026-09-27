@@ -1,0 +1,23 @@
+struct Boxed {
+    value: Int
+    other: Int
+}
+
+fn first(n: Int) -> Int {
+    let boxed = Boxed(value: n + 1, other: n * 10)
+    n + boxed.value
+}
+
+fn second(n: Int) -> Int {
+    let boxed = Boxed(value: n + 1, other: n * 10)
+    n + boxed.other
+}
+
+fn main() uses io {
+    var total = 0
+    for i in 0..4 {
+        let boxed = Boxed(value: i + 1, other: i * 10)
+        total += i + boxed.other
+    }
+    print("{total} {first(2)} {second(2)}")
+}

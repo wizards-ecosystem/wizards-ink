@@ -1,0 +1,32 @@
+struct Pair {
+    left: Pair?
+    right: Pair?
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth == 0 {
+        Pair(left: None, right: None)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 1)))
+    }
+}
+
+fn grow(depth: Int) -> Int {
+    let pair = tree(depth)
+    if pair.left != None { 1 } else { 0 }
+}
+
+fn check(depth: Int) -> Bool {
+    let pair = tree(depth)
+    pair.left != None
+}
+
+fn check_leaf() -> Bool {
+    let pair = tree(0)
+    pair.left != None
+}
+
+fn main() uses io {
+    print("{grow(0)}")
+    print("{check(0)} {check(1)} {check_leaf()}")
+}

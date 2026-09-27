@@ -71,6 +71,30 @@ pub fn run_main_with_profile(
     driver: &mut dyn crate::runtime::RuntimeDriver,
     profile: crate::execution::ExecutionProfile,
 ) -> crate::interp::RunOutcome {
+    run_main_on(checked, units, launch, driver, profile, None)
+}
+
+/// A program compiled from the checked program being launched, with its
+/// native lowering: the tier [`run_main_on`] runs it on.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Copy)]
+pub struct NativeTier<'a> {
+    pub program: &'a Program,
+    pub native: &'a crate::native::NativeProgram,
+}
+
+/// The one launcher of `fn main()`: validation, the entry's arguments, the
+/// `Launch`'s root capability and the exit code are the same on either tier.
+/// Without a native tier it compiles the program and runs it on the VM.
+pub fn run_main_on(
+    checked: &Checked,
+    units: &[ModuleUnit],
+    launch: &crate::authority::Launch,
+    driver: &mut dyn crate::runtime::RuntimeDriver,
+    profile: crate::execution::ExecutionProfile,
+    #[cfg(not(target_family = "wasm"))] native: Option<NativeTier<'_>>,
+    #[cfg(target_family = "wasm")] native: Option<std::convert::Infallible>,
+) -> crate::interp::RunOutcome {
     if let Err(error) = crate::interp::validate_execution(checked, units) {
         driver.finish();
         return crate::interp::RunOutcome {
@@ -95,25 +119,38 @@ pub fn run_main_with_profile(
             )),
         };
     };
-    let program = match compile(checked, units) {
-        Ok(program) => program,
-        Err(error) => {
-            driver.finish();
-            return crate::interp::RunOutcome {
-                code: 1,
-                entry_error: None,
-                failure_detail: None,
-                configuration_error: None,
-                failure: Some(format!("error: {error}")),
-            };
-        }
+    let compiled;
+    let program = match native {
+        #[cfg(not(target_family = "wasm"))]
+        Some(tier) => tier.program,
+        #[cfg(target_family = "wasm")]
+        Some(never) => match never {},
+        None => match compile(checked, units) {
+            Ok(program) => {
+                compiled = program;
+                &compiled
+            }
+            Err(error) => {
+                driver.finish();
+                return crate::interp::RunOutcome {
+                    code: 1,
+                    entry_error: None,
+                    failure_detail: None,
+                    configuration_error: None,
+                    failure: Some(format!("error: {error}")),
+                };
+            }
+        },
     };
-    let prepared = {
-        Vm::new_with_profile(&program, checked, driver, profile).map(|mut vm| {
-            let args = crate::interp::entry_args(checked, main, launch);
-            vm.call_named_fn_with(main.function, args)
-        })
+    let machine = match native {
+        #[cfg(not(target_family = "wasm"))]
+        Some(tier) => Vm::new_native_with_profile(program, checked, driver, tier.native, profile),
+        _ => Vm::new_with_profile(program, checked, driver, profile),
     };
+    let prepared = machine.map(|mut vm| {
+        let args = crate::interp::entry_args(checked, main, launch);
+        vm.call_named_fn_with(main.function, args)
+    });
     match prepared {
         Ok(result) => crate::interp::main_outcome(result, checked, units, driver),
         Err(error) => {

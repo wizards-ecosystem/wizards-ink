@@ -1,0 +1,33 @@
+struct Pair {
+    left: Pair?
+    right: Pair?
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth == 0 {
+        Pair(left: None, right: None)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 1)))
+    }
+}
+
+fn leaf() -> Pair {
+    Pair(left: None, right: None)
+}
+
+fn check(flag: Bool) -> Int {
+    let pair = tree(if flag { 1 } else { 0 })
+    if pair.left == None { 10 } else { 20 }
+}
+
+fn main() uses io {
+    print("{check(false)} {check(true)}")
+    let leaf_pair = tree(0)
+    print("{leaf_pair.left != None} {leaf_pair.left == None}")
+    let branch = tree(1)
+    print("{branch.left != None}")
+    let called = leaf()
+    print("{called.left != None}")
+    let literal = Pair(left: None, right: None)
+    print("{literal.left != None}")
+}
