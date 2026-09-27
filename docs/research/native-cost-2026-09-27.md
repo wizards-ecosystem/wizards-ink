@@ -1,0 +1,179 @@
+# Native execution cost: direct calls, spawns, resident yields and loop registers
+
+- Date: 2026-09-27
+- Lifecycle: implementation record
+- Status: implemented and tested on `lane/native-cost` from base `b18b45c`; the quiet,
+  pinned gate run is not yet made
+
+This record explains why the native tier's memory-benchmark rows `alloc_churn`,
+`green_fanout` and `cow_unique` ran 2x to 22x slower after `583a4a2` (2026-09-05,
+"Implement declared guest-call budgets and native continuations"), what restores their
+cost, and how the repair is tested. Four costs came in with that commit. Every guest call
+left compiled code for a Rust trampoline. Every spawn and every scheduler yield exported
+the whole native continuation to VM frames and imported it again into a fresh state. And
+every trap exit published every register, which made the hot loop of `cow_unique` carry
+29 values across its back edge instead of 8. The repair keeps
+[ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)'s trampoline as
+the baseline and adds the direct paths that ADR allows once they keep its permit and
+continuation law: calls between compiled bodies run as machine calls with their admission
+counted inline, a spawn starts its task without leaving compiled code, a yielded
+continuation stays on its frame, and a loop carries only what it changes. In a load-robust
+cycle batch every row now measures within the spread of the 2026-09-02 record's commit
+`12e1564`; the wall-clock gate still has to run on a quiet machine.
+
+## Terms
+
+- A *direct body* is a function whose every operation the native tier compiles for direct
+  execution, and whose calls go only to other direct bodies
+  (`direct_body_candidates` in `crates/wizc/src/native.rs`).
+- The *call trampoline* is `NativeProgram::run_chunk` in
+  `crates/wizc/src/native/continuation.rs`: generated code returns a call request, and
+  the trampoline admits the call, pushes a `NativeCallFrame` and enters the callee.
+- A *resumable entry* is the generated function every compiled body has, entered with the
+  state's register vector at any resume point. A direct body now also has a *direct
+  entry*, called with its arguments in machine registers.
+- *Admission* and *permit* are ADR-0137's: a call is admitted when the task's active call
+  count is below the declared limit, and the admitted call holds a permit until it
+  retires.
+- A *quantum* is the scheduler's fuel, 4,000 units spent at call entries and loop back
+  edges. A native state *yields* when it runs out.
+
+## Causes
+
+The diagnosis and its measurements are in the round-2 task record, `b1-measurements.md`
+and `b1-diagnosis-plan.md` with their dumps and logs (outside the repository, with a
+checksum manifest). They examined `12e1564`, `03bca09`, `583a4a2`, `61e2335`, `1458d1c`
+and `b18b45c` with process cycle counts and deterministic event counts.
+
+| Cause | Row | Evidence at `b18b45c` |
+| --- | --- | --- |
+| H1, every guest call leaves compiled code for the trampoline | `alloc_churn` | 818,800 call exits per run at every quantum; cycles at the maximum quantum rise from 13.4 M at `03bca09` to 266.4 M at `583a4a2` |
+| H2, every spawn exports the parent and imports it into a fresh state | `green_fanout` | 100,000 suspends, 200,002 exports and 100,002 region imports per run; cycles 309 M to 1,417 M, independent of the quantum |
+| H3 and H4, every yield exports the continuation and resumes it in fresh states, with VM-routed returns | `alloc_churn`, `cow_unique` | 127 region starts for `cow_unique` at quantum 4,000; 1,468 VM fallbacks per `alloc_churn` run at 4,000 against 1 at the maximum quantum |
+| H8, loop-carried registers | `cow_unique` | the hot loop's back edge carries 29 block parameters, against 8 at `03bca09` |
+
+The source of H8, which the measurement phase inferred but did not trace: `583a4a2` made
+`trap_if` publish every register (`spill_all`) at each trap exit, so every register was
+read inside every loop with an overflow check. The Cranelift frontend then kept those
+registers live around the loop, and because the native tier seals all blocks after
+emission, trivial block parameters the frontend would otherwise remove stayed on the loop
+header.
+
+## The repair
+
+Each part is `implemented` and `tested`; the tests are in the next section.
+
+**Loop registers (H8).** Every exit, trap and fallback alike, publishes the registers its
+instruction reads and those that may own a value, the same set a yield already published
+(`NativeRegisters::published`). A loop header's forward entries meet in a preheader, so
+its back edge is its only other predecessor. A resume entry gives the tag of every
+register it proves initialized with a known scalar kind (`initialized_registers`,
+`direct_scalar_kind_at`) that constant, instead of the tag loaded from memory. After
+emission, `remove_trivial_block_params` turns each branch on a constant into a jump, drops
+the blocks nothing reaches, and removes every block parameter that one value, or one
+constant, reaches on every edge except the parameter's own, until none is left. The hot
+loop of the `cow_unique` shape now carries 3 parameters, the counter, the fuel and the
+total.
+
+**Direct calls (H1).** A direct body has a direct entry
+(`direct_signature`, Cranelift's `tail` convention) that takes the fuel left, the calls it
+may still admit and its arguments in registers, and returns the result with its tag and
+the fuel left. A call site runs the direct entry when the remaining allowance admits the
+call, the fuel outlasts the call's entry charge, and the destination owns nothing to
+release (`emit_call` in `crates/wizc/src/native/calls.rs`); guarded-return summaries are
+delivered inline on the same conditions. Every other call returns a request to the
+trampoline, exactly as before, and so does any call deeper than 256 direct calls
+(`NATIVE_MACHINE_DEPTH`), a host-stack bound ADR-0137 allows as a representation guard.
+The direct call keeps its callee's registers in one window buffer per compiled program.
+When a directly called body leaves compiled code, for a yield, a VM fallback, a trap, a
+call request or an instruction whose helper needs the state's own register window, each
+caller on the way out calls `stage_call`, which copies the windows into
+`NativeCallFrame`s; the trampoline then gives every staged frame the permit its inline
+admission counted (`admit_staged_calls`), outermost first, so the frames and permits are
+the ones the trampoline would have built. An instruction that needs the state's window
+hands its frame to the body's resumable entry at the same instruction (`STATUS_HANDOFF`)
+instead of falling back to the VM, and a return the caller cannot take in registers does
+the same. A direct result of a scalar or tree body carries a fixed tag, and a static tree
+body's direct entry skips the arena check its caller already made.
+
+**Spawns (H2).** A native `spawn` calls `start_task`, which reserves the child's root
+permit in the child's own call depth, publishes the task handle and queues the task; the
+VM registers queued tasks in spawn order before it acts on the chunk
+(`register_started_tasks`). A refused root, at a zero allowance, starts nothing: the spawn
+leaves compiled code and the VM's ordinary path refuses it before publication. A native
+closure task whose first chunk returns completes without a VM frame or a heap context, and
+when its state holds nothing that can outlive the task, the next task of the same body
+reuses it (`keep_closure_state`); any other first chunk gives the task its ordinary frame,
+which takes that chunk's result at its next step. A finished native frame that owns
+nothing returns without exporting its registers. A state makes its compact-task arena
+only when it first publishes a task, keeps its tree view inline, and a call depth's
+identity is a counter instead of an allocation.
+
+**Yields (H3 and H4).** A yield keeps the native state on its frame
+(`Vm::keep_native`), with its nested calls, permits and tree arena, and the next step
+resumes it in place. A checkpoint that delivers a cancellation or a failed scope computes
+its site from the innermost native frame (`current_site`), and `begin_unwind` exports a
+resident state before any unwind, so the failure starts where it did before and the
+unwind sees every frame; a yield whose task already has such a failure pending exports at
+once. The arena handoff of the
+[native-yield record](native-yield-2026-09-23.md) (`Frame.native_arena`,
+`suspend_native`, `adopt_arena`) had no remaining caller and is removed: a suspended
+continuation's arena now stays in its one state.
+
+## Tests
+
+The counts come from one counter mechanism, `wizc::native::transitions()`: per-thread
+counts of call exits, spawn exits, VM fallbacks, region starts and exports.
+
+| Test | Layer | What it shows |
+| --- | --- | --- |
+| `a_recursive_native_call_graph_makes_no_call_exits` | `crates/wizc/tests/memory.rs` | `alloc_churn`'s build-and-sum shape without a yield makes 0 call exits (818,800 per `alloc_churn` run at the base); an overflow deep in the recursion also makes 0 and matches the VM |
+| `native_spawns_do_not_export_their_parent` | `crates/wizc/tests/concurrency.rs` | 100,000 native spawns make 0 spawn exits and 1 export, the parent's scope fallback; with one child dividing by zero, 0 spawn exits and 2 exports, and the VM's failure |
+| `a_yielding_native_loop_keeps_one_state` | `crates/wizc/tests/memory.rs` | the `cow_unique` shape starts 1 region across its yields (127 at the base); an overflow after yields also starts 1 |
+| `a_yield_inside_nested_native_calls_returns_without_fallback` | same | 20 rounds of build and sum, yielding inside the recursion, make 1 VM fallback, the final `print`; an overflow after yields makes 0 |
+| `a_hot_native_loop_carries_only_what_it_uses` | `crates/wizc/src/native.rs` and `crates/wizc/tests/memory.rs` | in the generated IR of the `cow_unique` shape, no loop header carries a parameter that is the same on every back edge, the same constant on every edge, or unread in the loop; the program and an overflow in its hot loop match the VM |
+| `depth_refusal_at_the_exact_limit_inside_a_nested_direct_call` | `crates/wizc/tests/native_direct_calls.rs` | a recursion that reaches the limit exactly runs directly; one call more is refused with the VM's `(limit 64, attempted 65)` |
+| `a_yield_inside_a_nested_direct_call_resumes_with_the_same_permits` | same | at a limit of 300, a 300-deep chain whose innermost loop yields finishes; the chain one call deeper is refused after its yields |
+| `a_fallback_inside_a_nested_direct_call_matches_the_vm` | same | in the counted run, which turns the tree arena off, a call inside a nested direct chain falls back to the VM and the run matches it; so does an overflow after the fallback |
+| `a_trap_inside_a_nested_direct_call_matches_the_vm`, `a_panic_inside_a_nested_direct_call_matches_the_vm` | same | an overflow and a division by zero inside a 40-deep direct chain match the VM, with the caller's resource closed |
+| `cancellation_while_suspended_in_a_nested_direct_call_matches_the_vm`, `cancellation_while_resident_at_a_yield_matches_the_vm` | same | a task suspended at a call entry inside its recursion, and a task resident at a loop yield inside it, are cancelled by a failing sibling as on the VM |
+| `a_summarized_return_through_a_direct_call_matches_the_vm` | same | a recursion whose last call is a guarded-return summary reaches the limit exactly; one more is refused at the summarized call |
+| `a_spawn_refused_at_zero_allowance_publishes_nothing` | same, and `crates/wizc/src/native/continuation/tests.rs` | a native spawning loop runs with no spawn exit at a limit of 1; at a zero allowance a close run for a refused host entry spawns natively, and the prepared child's root is refused at attempted depth 1 before publication, as on the VM |
+
+Each control runs natively, natively with memory counters, and on the VM, and all three
+agree; each first checks that native code enters its recursive functions. The existing
+suites run unchanged: the differential, oracle, call-depth, concurrency and memory tests,
+and `every_memory_workload_agrees_natively_and_on_the_vm`. Two unit tests changed with the
+behavior they encoded. `native_traps_export_current_register_ownership` now expects the
+trap's dead destination register to export as uninitialized, since a trap no longer
+publishes dead scalars. The arena-adoption test is now
+`a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mutation`: a
+yielded state resumes in place with its tree storage, and the same continuation exported
+and resumed in a fresh state still exits to the VM before any mutation.
+
+## Measurements
+
+Cycle counts are the minimum of each invocation's runs, from `scripts/cycles.py` of the
+round-2 task record, pinned to one P-core with interleaved rounds. They are robust to
+preemption but not to a busy sibling hyperthread, and the machine was loaded throughout
+(95 to 100% busy, other agents' builds running); they compare builds, they do not decide
+the gate. Medians in millions of cycles at quantum 4,000, with the range of invocation
+minima:
+
+| Row | `12e1564` | `b18b45c` | this change |
+| --- | --- | --- | --- |
+| `alloc_churn` | 13.3 [11.4, 14.7] | 287.5 [265.9, 307.3] | 14.0 [10.5, 14.4] |
+| `cow_unique` | 2.38 [1.99, 3.23] | 5.52 [3.57, 5.70] | 3.09 [2.41, 3.64] |
+| `green_fanout` | 284.9 [280.2, 321.4] | 1,299.9 [1,276.3, 1,404.3] | 311.2 [279.6, 342.7] |
+| `frame_reuse` | 52.5 [48.3, 65.3] | 66.0 [58.0, 70.5] | 55.4 [39.2, 62.1] |
+
+## What remains
+
+- The gate itself: `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate` on a quiet,
+  pinned machine, with its record in [the benchmark record](../../benchmarks/memory/RESULTS.md).
+- [ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)'s
+  ownership note of 2026-09-26 describes the arena handoff this change removes; the
+  invariant it states, one holder per arena, still holds, now with the resident state as
+  that holder. The note is the owner's to update.
+- Direct bodies still exclude `Borrow`, so a function that passes one of its parameters
+  unchanged to a call is not a direct body and its calls take the trampoline.

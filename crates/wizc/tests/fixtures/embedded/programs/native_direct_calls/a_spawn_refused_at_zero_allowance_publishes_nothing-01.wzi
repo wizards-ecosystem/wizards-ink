@@ -1,0 +1,13 @@
+fn main() uses io {
+    var total = 0
+    scope {
+        var tasks: List<Task<Int>> = []
+        for i in 0..3 {
+            tasks.push(spawn i + 1)
+        }
+        for task in tasks {
+            total += task.join()
+        }
+    }
+    print("{total}")
+}

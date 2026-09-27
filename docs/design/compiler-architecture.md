@@ -69,16 +69,29 @@ pass): Map iteration is insertion-ordered, and every backend traps before Float 
 can produce a non-finite value ([spec/03](../spec/03-types.md)).
 
 G-027's shared admission owner tracks semantic call permits independently of diagnostic
-traces and register frames. The implemented native lowering returns guest-call requests to
-one heap-continuation driver for both VM-hosted and standalone native execution. A semantic
-call requests a target, argument owner, source site and caller
-continuation; admission precedes body execution and return resumes that continuation.
-Ordinary arithmetic/loops remain native. Inline and guarded-return summaries preserve each
-logical admission; VM fallback transfers live values, cleanup and permits without replay
-or recharge. Unsupported semantic operations remain explicit eligibility refusals.
-The implemented producer no longer recurses through machine guest calls or relies on the
-old native machine-depth guard. Its continuation controls, independent transition reference and
-portable countdown retain separate evidence scopes in the runtime record.
+traces and register frames. The native lowering keeps one heap-continuation driver, the
+call trampoline, for both VM-hosted and standalone native execution: a call request names a
+target, argument owner, source site and caller continuation; admission precedes body
+execution and return resumes that continuation. A call between compiled bodies runs
+directly when it can. Each direct body also has a direct entry that takes its arguments and
+returns its result in machine registers, and a call site whose remaining allowance admits
+the call, whose fuel outlasts the call's entry charge, and whose destination owns nothing
+calls that entry with its admission counted inline. Any other call, and any call deeper
+than 256 direct calls on one host stack, goes to the trampoline. When a directly called
+body leaves compiled code, to yield, fall back to the VM, trap, request a call, or hand an
+instruction that needs the state's own register window to its resumable entry, each caller
+on the way out copies its register window into the state as a trampoline frame and the
+trampoline gives every such frame the permit its inline admission counted, so the
+continuation resumes exactly where it stopped, with the same permits. Guarded-return
+summaries admit and release their call inline on the same conditions. Ordinary
+arithmetic/loops remain native. VM fallback transfers live values, cleanup and permits
+without replay or recharge. Unsupported semantic operations remain explicit eligibility
+refusals. The 256-call host-stack bound is a representation guard, never the declared
+limit ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)). Its
+continuation controls, independent transition reference and portable countdown retain
+separate evidence scopes in the runtime record; the direct path's controls are `tested` in
+`crates/wizc/tests/native_direct_calls.rs`
+([native cost record](../research/native-cost-2026-09-27.md)).
 Larger host stacks or silently routing every call through VM do not implement this contract.
 
 Backend specifics decided by the research pass ([research/runtime.md](../research/runtime.md)):
@@ -116,7 +129,11 @@ Backend specifics decided by the research pass ([research/runtime.md](../researc
   frames never address root-register helpers: an unproved representation falls back before
   mutation, explicit-window helpers validate the whole window, and the caller accepts only
   a result tag consistent with the checked signature. Native borrows retain their exact
-  representation family. Yielded direct frames preserve and later consume the exact call
+  representation family. An exit publishes only the registers its instruction reads or
+  that may own a value, and a loop carries across its back edge only values it changes: its
+  forward entries meet in a preheader, a resume entry fixes the tag of every register it
+  proves initialized with a known scalar kind, and generated code drops each block
+  parameter that one value reaches on every edge that runs. Yielded direct frames preserve and later consume the exact call
   argument window, reuse bounded snapshot storage, and abandon partial suspension
   transactionally. Compact task slots retire at the final native handle, successful joins
   consume that handle, and map capacity proofs remain geometrically bounded allocation

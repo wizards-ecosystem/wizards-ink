@@ -369,3 +369,87 @@ fn a_failing_task_cancels_what_it_started_itself() {
     assert_eq!(out, "");
     assert!(panic.starts_with("panic: boom"), "{panic}");
 }
+
+/// What one run showed: its output and its rendered failure.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Debug, PartialEq)]
+struct Observed {
+    stdout: String,
+    failure: Option<String>,
+}
+
+/// Runs a program on the VM and natively, which must agree, and returns the
+/// native run with the native transitions it made.
+#[cfg(not(target_family = "wasm"))]
+fn native_transitions(source: &str) -> (Observed, wizc::native::NativeTransitions) {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units = units(&modules);
+    let program = vm::compile(&checked, &units).expect("program compiles");
+    let native = wizc::native::NativeProgram::compile(&program).expect("program lowers natively");
+    let main = checked.main_fn().expect("program main");
+    native
+        .require_native_hot_paths(&program, program.fn_body(main).expect("main body"))
+        .expect("the hot path is native");
+    let observe = |native: Option<&wizc::native::NativeProgram>| {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let failure = {
+            let mut driver = wizc::runtime::ProductionDriver::new(
+                Vec::new(),
+                wizc::interp::eval::TEST_SEED,
+                &mut stdout,
+                &mut stderr,
+            );
+            let mut machine = match native {
+                Some(native) => vm::Vm::new_native(&program, &checked, &mut driver, native),
+                None => vm::Vm::new(&program, &checked, &mut driver),
+            }
+            .expect("program matches its check");
+            machine
+                .call_named_fn(main)
+                .err()
+                .map(|panic| wizc::interp::render_panic(&panic, &units))
+        };
+        assert!(stderr.is_empty());
+        Observed {
+            stdout: String::from_utf8(stdout).expect("utf-8 output"),
+            failure,
+        }
+    };
+    let on_vm = observe(None);
+    wizc::native::reset_transitions();
+    let natively = observe(Some(&native));
+    let transitions = wizc::native::transitions();
+    assert_eq!(natively, on_vm);
+    (natively, transitions)
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn native_spawns_do_not_export_their_parent() {
+    let (observed, transitions) = native_transitions(include_str!(
+        "fixtures/embedded/programs/concurrency/native_spawns_do_not_export_their_parent-01.wzi"
+    ));
+    assert_eq!(observed.stdout, "5000050000\n");
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.spawn_exits, 0, "{transitions:?}");
+    // The parent exports once, at the fallback that leaves its scope.
+    assert_eq!(transitions.exports, 1, "{transitions:?}");
+
+    let (observed, transitions) = native_transitions(include_str!(
+        "fixtures/embedded/programs/concurrency/native_spawns_do_not_export_their_parent-02.wzi"
+    ));
+    assert_eq!(observed.stdout, "");
+    let failure = observed.failure.expect("one child divides by zero");
+    assert!(
+        failure.starts_with("panic: division by zero\n"),
+        "{failure}"
+    );
+    assert_eq!(transitions.spawn_exits, 0, "{transitions:?}");
+    assert_eq!(transitions.exports, 2, "{transitions:?}");
+}

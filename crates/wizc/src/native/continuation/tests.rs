@@ -1,6 +1,6 @@
 use super::*;
 use crate::check::types::FnId;
-use crate::execution::ExecutionOptions;
+use crate::execution::{ExecutionOptions, FailureCause};
 use crate::native::tests::program as scalar_program;
 use crate::span::Span;
 
@@ -204,10 +204,8 @@ fn native_traps_export_current_register_ownership() {
         frame.slots[2],
         NativeSlot::Scalar(NativeValue::Int(7))
     ));
-    assert!(matches!(
-        frame.slots[3],
-        NativeSlot::Scalar(NativeValue::Int(99))
-    ));
+    // The trap's own destination is dead there and owns nothing.
+    assert!(matches!(frame.slots[3], NativeSlot::Uninit));
     depth.retire(root);
     assert_eq!(depth.active(), 0);
 }
@@ -369,7 +367,7 @@ fn native_closure_handoff_resumes_compiled_state_without_replaying_capture_prelo
     assert!(!native.supports_region(BodyId(0), 0));
     assert!(native.supports_region(BodyId(0), 1));
     let mut state = native
-        .start_closure(BodyId(0), vec![NativeValue::Int(7)])
+        .start_closure(BodyId(0), &[NativeValue::Int(7)])
         .expect("seated captures");
     assert_eq!(state.pc, 1);
     let mut depth = CallDepth::new(profile(1));
@@ -437,7 +435,7 @@ fn wrapped_chain(count: i64) -> Program {
     program
 }
 
-fn suspended_chain(native: &NativeProgram) -> (NativeArena, NativeContinuationFrame) {
+fn suspended_chain(native: &NativeProgram) -> NativeState {
     let mut state = native.start_region(BodyId(0)).expect("chain region");
     let mut depth = CallDepth::new(profile(1));
     let root = depth.admit().expect("root admission");
@@ -446,22 +444,12 @@ fn suspended_chain(native: &NativeProgram) -> (NativeArena, NativeContinuationFr
         .expect("suspend the chain");
     assert!(matches!(chunk, NativeChunk::Yielded));
     depth.retire(root);
-    let arena = state.arena();
-    let mut frames = state.into_continuation().frames;
-    assert_eq!(frames.len(), 1);
-    (arena, frames.pop().expect("suspended chain"))
+    state
 }
 
-fn resumed_chain(
-    native: &NativeProgram,
-    frame: NativeContinuationFrame,
-    arena: Option<NativeArena>,
-) -> NativeState {
+fn resumed_chain(native: &NativeProgram, frame: NativeContinuationFrame) -> NativeState {
     let mut state = native.start_region(frame.body).expect("resumed chain");
     state.set_pc(frame.pc as usize);
-    if let Some(arena) = arena {
-        state.adopt_arena(arena);
-    }
     for (reg, slot) in frame.slots.into_iter().enumerate() {
         match slot {
             NativeSlot::Uninit => {}
@@ -476,22 +464,16 @@ fn resumed_chain(
 }
 
 #[test]
-fn an_adopted_arena_keeps_tree_handles_and_a_fresh_one_refuses_before_mutation() {
+fn a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mutation() {
     let program = wrapped_chain(3);
     let native = NativeProgram::compile(&program).expect("native tree chain");
     let mut depth = CallDepth::new(profile(1));
     let root = depth.admit().expect("root admission");
 
-    let (arena, frame) = suspended_chain(&native);
-    assert_eq!(frame.pc, 3);
-    let NativeSlot::Owned(NativeObject::Tree(suspended)) = &frame.slots[0] else {
-        panic!("the suspended chain is a tree in its arena")
-    };
-    let handle = suspended.handle;
-    let storage = arena.0.clone();
-    let mut state = resumed_chain(&native, frame, Some(arena));
-    assert!(Rc::ptr_eq(&state.tree_storage, &storage));
-    assert_eq!(state.registers[..2], [handle, SLOT_TREE_OBJECT]);
+    let mut state = suspended_chain(&native);
+    assert_eq!(state.pc(), 3);
+    assert_eq!(state.registers[1], SLOT_TREE_OBJECT);
+    let storage = state.tree_storage.clone();
     let (chunk, _) = native
         .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
         .expect("resume in the arena");
@@ -506,9 +488,11 @@ fn an_adopted_arena_keeps_tree_handles_and_a_fresh_one_refuses_before_mutation()
         value = fields.as_slice()[0].clone();
     }
     assert!(matches!(value, GuestValue::Enum { variant: 1, .. }));
+    assert!(Rc::ptr_eq(&state.tree_storage, &storage));
 
-    let (_, frame) = suspended_chain(&native);
-    let mut state = resumed_chain(&native, frame, None);
+    let mut frames = suspended_chain(&native).into_continuation().frames;
+    assert_eq!(frames.len(), 1);
+    let mut state = resumed_chain(&native, frames.pop().expect("suspended chain"));
     assert_eq!(state.registers[1], SLOT_OBJECT);
     let (chunk, _) = native
         .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
@@ -657,4 +641,94 @@ fn a_cancelled_task_with_a_suspended_tree_loop_unwinds_in_its_arena() {
     // Without the handoff one quantum's links fit a 4,096-field buffer, and a
     // finished chain needs 2,000,001 fields.
     assert!((8_000..2_000_000).contains(&run.arena_capacity), "{run:?}");
+}
+
+/// A spawn a zero allowance refuses: a host entry with a transferred resource
+/// is refused, its exempt close runs a native spawning loop, and the loop's
+/// first spawn refuses the prepared child's root before anything is published.
+#[test]
+fn a_spawn_refused_at_zero_allowance_publishes_nothing() {
+    let source = include_str!(
+        "../../../tests/fixtures/embedded/programs/native_direct_calls/a_spawn_refused_at_zero_allowance_publishes_nothing-02.wzi"
+    );
+    let module =
+        crate::project::analyze_source("main", "main.wzi", source.to_string()).expect("analyzes");
+    let session = crate::api::Session::from_modules(vec![module], 0).expect("program session");
+    let checked = &session.checked;
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let program = crate::vm::compile(checked, &units).expect("program compiles");
+    let native = NativeProgram::compile(&program).expect("program lowers natively");
+    let named = |name: &str| {
+        FnId(
+            checked
+                .world
+                .fns
+                .iter()
+                .position(|info| info.module == checked.entry && info.name == name)
+                .expect("fixture function") as u32,
+        )
+    };
+    let marker = StructId(
+        checked
+            .world
+            .structs
+            .iter()
+            .position(|info| info.module == checked.entry && info.name == "Marker")
+            .expect("fixture resource") as u32,
+    );
+    let run = |native_tier: bool| {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        crate::native::reset_transitions();
+        let failure = {
+            let mut driver = crate::runtime::ProductionDriver::new(
+                Vec::new(),
+                crate::interp::eval::TEST_SEED,
+                &mut stdout,
+                &mut stderr,
+            );
+            let mut vm = if native_tier {
+                crate::vm::Vm::new_native_with_profile(
+                    &program,
+                    checked,
+                    &mut driver,
+                    &native,
+                    profile(0),
+                )
+            } else {
+                crate::vm::Vm::new_with_profile(&program, checked, &mut driver, profile(0))
+            }
+            .expect("a supported profile");
+            let marker = GuestValue::Struct {
+                id: marker,
+                fields: Heap::new(vec![GuestValue::str("first")]),
+            };
+            vm.call_named_fn_with(named("own"), vec![marker])
+                .expect_err("the host entry is refused")
+        };
+        (
+            String::from_utf8(stdout).expect("utf-8 output"),
+            failure,
+            crate::native::transitions(),
+        )
+    };
+    let (vm_output, vm_failure, _) = run(false);
+    let (output, failure, transitions) = run(true);
+    assert_eq!(output, vm_output);
+    assert_eq!(failure, vm_failure);
+    assert_eq!(output, "closed first\n");
+    let FailureCause::ResourceLimit(entry) = &failure.cause else {
+        panic!("the host entry is refused: {failure:?}")
+    };
+    assert_eq!((entry.limit, entry.attempted), (0, 1));
+    assert_eq!(entry.site, FailureSite::HostEntry);
+    let [child] = failure.suppressed.as_slice() else {
+        panic!("the refused spawn is the one suppressed failure: {failure:?}")
+    };
+    let FailureCause::ResourceLimit(root) = &child.cause else {
+        panic!("the prepared child's root is refused: {child:?}")
+    };
+    assert_eq!((root.limit, root.attempted), (0, 1));
+    assert_ne!(root.task, TaskKey::ROOT);
+    assert_eq!(transitions.spawn_exits, 1, "{transitions:?}");
 }

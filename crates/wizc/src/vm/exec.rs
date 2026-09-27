@@ -184,8 +184,10 @@ struct Frame {
     native_resident: bool,
     #[cfg(not(target_family = "wasm"))]
     native_suppressed_pc: Option<usize>,
+    /// A chunk the scheduler ran before the frame existed, which the frame's
+    /// next step takes as its result.
     #[cfg(not(target_family = "wasm"))]
-    native_arena: Option<crate::native::NativeArena>,
+    native_chunk: Option<(crate::native::NativeChunk, u32)>,
 }
 
 struct Cleanup {
@@ -717,7 +719,7 @@ impl<'a> Vm<'a> {
             #[cfg(not(target_family = "wasm"))]
             native_suppressed_pc: None,
             #[cfg(not(target_family = "wasm"))]
-            native_arena: None,
+            native_chunk: None,
         });
         let result = self.run_scheduled(Site { module, span });
         Rc::make_mut(&mut self.stack).pop();
@@ -835,7 +837,7 @@ impl<'a> Vm<'a> {
             #[cfg(not(target_family = "wasm"))]
             native_suppressed_pc: None,
             #[cfg(not(target_family = "wasm"))]
-            native_arena: None,
+            native_chunk: None,
         });
         for (index, slot) in args.into_iter().enumerate() {
             let index = index as u32;
@@ -1334,6 +1336,8 @@ impl<'a> Vm<'a> {
     }
 
     fn begin_unwind(&mut self, panic: Box<Panic>) {
+        #[cfg(not(target_family = "wasm"))]
+        self.export_resident_native();
         if panic.cause.termination().is_some() && !self.terminating {
             self.terminating = true;
             self.termination_owner = Some(self.current);
@@ -1716,7 +1720,8 @@ impl<'a> Vm<'a> {
             // The scheduler's turn, and the point where a scope that lost a
             // child delivers that failure to its owner.
             if self.const_frames == 0 {
-                if let Some(panic) = self.pending_failure(Site { module, span }) {
+                let site = self.current_site(Site { module, span });
+                if let Some(panic) = self.pending_failure(site) {
                     return Err(panic);
                 }
                 self.park(None, Site { module, span })?;
@@ -2379,24 +2384,30 @@ impl<'a> Vm<'a> {
 
     #[cfg(not(target_family = "wasm"))]
     fn step_native(&mut self, index: usize) -> Trap<Option<Value>> {
-        use crate::native::{NativeChunk, NativeValue};
+        use crate::native::NativeChunk;
 
         let mut state = self.frames[index]
             .native
             .take()
             .expect("a native continuation");
         let native = self.native.expect("a native program");
-        let key = self.current_key();
-        let fuel = self.fuel;
-        let (chunk, fuel) = native
-            .run_chunk(
-                &mut state,
-                &mut self.task_mut(self.current).depth,
-                key,
-                fuel,
-            )
-            .expect("native eligibility and saved state agree");
+        let (chunk, fuel) = match self.frames[index].native_chunk.take() {
+            Some(chunk) => chunk,
+            None => {
+                let key = self.current_key();
+                let fuel = self.fuel;
+                native
+                    .run_chunk(
+                        &mut state,
+                        &mut self.task_mut(self.current).depth,
+                        key,
+                        fuel,
+                    )
+                    .expect("native eligibility and saved state agree")
+            }
+        };
         self.fuel = fuel;
+        self.register_started_tasks(&mut state);
         match chunk {
             NativeChunk::Spawn { dst, src } => {
                 let Some(spawn) = state.take_spawn(dst, src) else {
@@ -2421,12 +2432,17 @@ impl<'a> Vm<'a> {
                 };
                 let handle = state.publish_spawn(spawn.dst);
                 state.resume_spawn(spawn.pc + 1);
-                self.suspend_native(index, state);
+                self.keep_native(index, state);
                 self.register_native_task(prepared, spawn.body, spawn.captures, handle, site);
                 Ok(None)
             }
+            NativeChunk::Yielded if self.failure_pending() => {
+                self.frames[index].native = Some(state);
+                self.export_native(index);
+                Ok(None)
+            }
             NativeChunk::Yielded => {
-                self.suspend_native(index, state);
+                self.keep_native(index, state);
                 Ok(None)
             }
             NativeChunk::VmFallback => {
@@ -2436,18 +2452,18 @@ impl<'a> Vm<'a> {
                 Ok(None)
             }
             NativeChunk::Returned(value) => {
-                let value = match value {
-                    NativeValue::Int(value) => Value::Int(value),
-                    NativeValue::Float(value) => Value::Float(value),
-                    NativeValue::Bool(value) => Value::Bool(value),
-                    NativeValue::Unit => Value::Unit,
-                };
-                self.frames[index].native = Some(state);
-                let active = self.export_native(index);
-                assert_eq!(
-                    active, index,
-                    "nested native calls retire before the root returns"
-                );
+                let value = native_value(value);
+                let writebacks = self.frames[index].writebacks as usize;
+                if state.owns_nothing() && self.program.writebacks[writebacks].is_empty() {
+                    self.frames[index].native_resident = false;
+                } else {
+                    self.frames[index].native = Some(state);
+                    let active = self.export_native(index);
+                    assert_eq!(
+                        active, index,
+                        "nested native calls retire before the root returns"
+                    );
+                }
                 Ok(Some(self.finish_frame(value)?))
             }
             NativeChunk::Trapped(trap) => {
@@ -2500,9 +2516,6 @@ impl<'a> Vm<'a> {
             .start_region(body)
             .expect("a supported native region has compiled state");
         state.set_pc(pc);
-        if let Some(arena) = self.frames[index].native_arena.take() {
-            state.adopt_arena(arena);
-        }
         let body_info = self.program.body(body);
         let registers = body_info.registers as usize;
         for reg in 0..registers {
@@ -2585,15 +2598,51 @@ impl<'a> Vm<'a> {
         frame.native_resident = true;
     }
 
-    /// Exports a suspended continuation whose frames resume in its tree
-    /// arena, so a yield leaves every live tree in its representation.
+    /// Keeps a continuation that will resume natively on its frame, with its
+    /// nested calls, its permits and its tree arena, across the scheduler's
+    /// turn.
     #[cfg(not(target_family = "wasm"))]
-    fn suspend_native(&mut self, index: usize, state: crate::native::NativeState) {
-        let arena = state.arena();
-        self.frames[index].native = Some(state);
-        self.export_native(index);
-        for frame in &mut self.frames[index..] {
-            frame.native_arena = Some(arena.clone());
+    fn keep_native(&mut self, index: usize, state: crate::native::NativeState) {
+        let frame = &mut self.frames[index];
+        frame.pc = state.pc() as usize;
+        frame.native = Some(state);
+        frame.native_resident = true;
+    }
+
+    /// Hands a resident native continuation on the top frame to VM frames, so
+    /// an unwind or a failure site sees every frame it holds.
+    #[cfg(not(target_family = "wasm"))]
+    fn export_resident_native(&mut self) {
+        if let Some(index) = self.frames.len().checked_sub(1)
+            && self.frames[index].native_resident
+            && self.frames[index].native.is_some()
+        {
+            self.export_native(index);
+        }
+    }
+
+    /// Registers the tasks a native chunk started, in the order it started
+    /// them, before the VM acts on the chunk.
+    #[cfg(not(target_family = "wasm"))]
+    fn register_started_tasks(&mut self, state: &mut crate::native::NativeState) {
+        for task in state.take_started_tasks() {
+            let caller = self.program.body(task.caller_body);
+            let site = Site {
+                module: caller.module,
+                span: caller.spans[task.pc as usize],
+            };
+            let key = self.task_slot();
+            self.register_native_task(
+                PreparedTask {
+                    key,
+                    depth: task.depth,
+                    ownership: task.ownership,
+                },
+                task.body,
+                task.captures,
+                task.handle,
+                site,
+            );
         }
     }
 
@@ -3833,7 +3882,7 @@ impl<'a> Vm<'a> {
     }
 
     fn schedule(&mut self, site: Site) -> Trap<()> {
-        if !self.ready.is_empty() {
+        while !self.ready.is_empty() {
             let choice = self
                 .driver
                 .choose_queued_task(&self.ready, self.schedule_event);
@@ -3861,45 +3910,59 @@ impl<'a> Vm<'a> {
                 }
                 #[cfg(not(target_family = "wasm"))]
                 TaskState::ReadyNative(pending) => {
-                    self.task(id)
-                        .heap
-                        .as_ref()
-                        .expect("a task has a heap context")
-                        .activate();
+                    if let Some(heap) = &self.task(id).heap {
+                        heap.activate();
+                    }
                     self.stack = pending.stack;
                     self.fuel = FUEL;
                     let native = self
                         .native
                         .expect("a native task requires a native program");
-                    let state = if !cancelling
-                        && native.supports_closure(pending.body, &pending.captures)
-                    {
-                        Some(
-                            native
-                                .start_closure(pending.body, pending.captures.clone())
-                                .expect(
-                                    "native closure eligibility and capture initialization agree",
-                                ),
-                        )
-                    } else {
-                        None
-                    };
+                    let mut started = None;
+                    if !cancelling && native.supports_closure(pending.body, &pending.captures) {
+                        let mut state = native
+                            .start_closure(pending.body, &pending.captures)
+                            .expect("native closure eligibility and capture initialization agree");
+                        let entry = state.pc();
+                        // The chunk runs with the fuel left after the entry,
+                        // as it would in the frame `enter_task` pushes.
+                        let key = self.current_key();
+                        let fuel = self.fuel.saturating_sub(1);
+                        let chunk = native
+                            .run_chunk(&mut state, &mut self.task_mut(id).depth, key, fuel)
+                            .expect("native closure eligibility and execution agree");
+                        if let (crate::native::NativeChunk::Returned(value), left) = chunk
+                            && state.owns_nothing()
+                            && !state.started_tasks()
+                        {
+                            self.fuel = left;
+                            let root = self
+                                .task_mut(id)
+                                .entry
+                                .take()
+                                .expect("a child reserves its root before publication");
+                            root.retire(&mut self.task_mut(id).depth);
+                            native.keep_closure_state(state);
+                            self.complete_task(native_value(value));
+                            continue;
+                        }
+                        started = Some((state, entry, chunk));
+                    }
+                    if self.task(id).heap.is_none() {
+                        let heap = TaskContext::new(false);
+                        heap.activate();
+                        self.task_mut(id).heap = Some(heap);
+                    }
                     let captures = pending
                         .captures
                         .into_iter()
-                        .map(|value| {
-                            Capture::Snapshot(match value {
-                                crate::native::NativeValue::Int(value) => Value::Int(value),
-                                crate::native::NativeValue::Float(value) => Value::Float(value),
-                                crate::native::NativeValue::Bool(value) => Value::Bool(value),
-                                crate::native::NativeValue::Unit => Value::Unit,
-                            })
-                        })
+                        .map(|value| Capture::Snapshot(native_value(value)))
                         .collect();
                     self.enter_task(pending.body, captures, pending.site);
-                    if let Some(state) = state {
+                    if let Some((state, entry, chunk)) = started {
                         let frame = self.frames.last_mut().expect("the admitted child root");
-                        frame.pc = state.pc() as usize;
+                        frame.pc = entry as usize;
+                        frame.native_chunk = Some(chunk);
                         if frame.pc != 0 {
                             frame.entry_params = None;
                             frame.plan = resume_plan(
@@ -3985,14 +4048,26 @@ impl<'a> Vm<'a> {
         self.unwind.is_some() || self.frames.iter().any(|frame| frame.cleanup.is_some())
     }
 
+    /// The current program point: the top frame's, or, when that frame holds
+    /// a resident native continuation, its innermost frame's.
     fn current_site(&self, fallback: Site) -> Site {
         let Some(frame) = self.frames.last() else {
             return fallback;
         };
-        let body = self.program.body(frame.body);
+        #[cfg(not(target_family = "wasm"))]
+        let (body, pc) = match &frame.native {
+            Some(state) if frame.native_resident => {
+                let (body, pc) = state.current();
+                (body, pc as usize)
+            }
+            _ => (frame.body, frame.pc),
+        };
+        #[cfg(target_family = "wasm")]
+        let (body, pc) = (frame.body, frame.pc);
+        let body = self.program.body(body);
         Site {
             module: body.module,
-            span: body.spans.get(frame.pc).copied().unwrap_or(body.span),
+            span: body.spans.get(pc).copied().unwrap_or(body.span),
         }
     }
 
@@ -4022,7 +4097,7 @@ impl<'a> Vm<'a> {
             site,
             stack: self.stack.clone(),
         });
-        self.register_task_state(prepared, state, SchedulerTaskHandle::Heap(handle));
+        self.register_task_state(prepared, state, SchedulerTaskHandle::Heap(handle), true);
         Ok(())
     }
 
@@ -4047,10 +4122,37 @@ impl<'a> Vm<'a> {
                 SchedulerTaskHandle::Compact(handle)
             }
         };
-        self.register_task_state(prepared, state, handle);
+        let TaskState::ReadyNative(pending) = &state else {
+            unreachable!("a native task starts ready")
+        };
+        let heap = !self
+            .native
+            .expect("a native task requires a native program")
+            .supports_closure(pending.body, &pending.captures);
+        self.register_task_state(prepared, state, handle, heap);
     }
 
     fn prepare_task(&mut self, body: BodyId, site: Site) -> Trap<PreparedTask> {
+        let key = self.task_slot();
+        let mut depth = CallDepth::new(self.task(self.current).depth.profile());
+        match depth.admit() {
+            Ok(permit) => Ok(PreparedTask {
+                key,
+                depth,
+                ownership: CallOwnership::Guest(permit),
+            }),
+            Err(refusal) => {
+                self.free_tasks.insert(key.slot as usize);
+                let mut failure = self.depth_failure(refusal, key, body, site.into());
+                failure.unwind_module = site.module;
+                failure.unwind_span = site.span;
+                Err(failure)
+            }
+        }
+    }
+
+    /// Takes a free task slot, or a new one, under its next generation.
+    fn task_slot(&mut self) -> TaskKey {
         let (id, generation) = match self.free_tasks.pop_first() {
             Some(id) => {
                 let generation = self.task_generations[id]
@@ -4066,32 +4168,20 @@ impl<'a> Vm<'a> {
                 (self.tasks.len() - 1, 0)
             }
         };
-        let key = TaskKey {
+        TaskKey {
             slot: u32::try_from(id).expect("the scheduler supports at most u32::MAX task slots"),
             generation,
-        };
-        let mut depth = CallDepth::new(self.task(self.current).depth.profile());
-        match depth.admit() {
-            Ok(permit) => Ok(PreparedTask {
-                key,
-                depth,
-                ownership: CallOwnership::Guest(permit),
-            }),
-            Err(refusal) => {
-                self.free_tasks.insert(id);
-                let mut failure = self.depth_failure(refusal, key, body, site.into());
-                failure.unwind_module = site.module;
-                failure.unwind_span = site.span;
-                Err(failure)
-            }
         }
     }
 
+    /// Registers a prepared task. A native closure task gets its heap context
+    /// only if it comes to need a frame.
     fn register_task_state(
         &mut self,
         prepared: PreparedTask,
         state: TaskState,
         handle: SchedulerTaskHandle,
+        heap: bool,
     ) {
         let PreparedTask {
             key,
@@ -4110,7 +4200,7 @@ impl<'a> Vm<'a> {
             key,
             depth,
             entry: Some(ownership),
-            heap: Some(TaskContext::new(false)),
+            heap: heap.then(|| TaskContext::new(false)),
             state,
             scope: Some(scope),
             open: Vec::new(),
@@ -4206,6 +4296,19 @@ impl<'a> Vm<'a> {
         self.task_mut(current).open.pop();
         self.free_scope(scope);
         Ok(true)
+    }
+
+    /// Whether the current task has a cancellation or a failed scope to take
+    /// at a checkpoint: a continuation that yields now unwinds rather than
+    /// resumes.
+    #[cfg(not(target_family = "wasm"))]
+    fn failure_pending(&self) -> bool {
+        let task = self.task(self.current);
+        let floor = self.cleanup_floor().min(task.open.len());
+        (task.cancelling && !self.cleanup_shielded())
+            || task.open[floor..]
+                .iter()
+                .any(|scope| self.scope(*scope).failure.is_some())
     }
 
     fn cleanup_floor(&self) -> usize {
@@ -4878,6 +4981,16 @@ fn blocking(kind: world::Builtin) -> bool {
         kind,
         B::TaskJoin | B::ChanNew | B::ChanSend | B::ChanReceive | B::ChanClose
     )
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn native_value(value: crate::native::NativeValue) -> Value {
+    match value {
+        crate::native::NativeValue::Int(value) => Value::Int(value),
+        crate::native::NativeValue::Float(value) => Value::Float(value),
+        crate::native::NativeValue::Bool(value) => Value::Bool(value),
+        crate::native::NativeValue::Unit => Value::Unit,
+    }
 }
 
 #[cfg(test)]

@@ -8,13 +8,26 @@ impl NativeProgram {
         task: TaskKey,
         fuel: u32,
     ) -> Result<(NativeChunk, u32), String> {
+        let chunk = self.drive_chunk(state, depth, task, fuel);
+        if let Ok((NativeChunk::VmFallback, _)) = chunk {
+            count_transition(|count| count.vm_fallbacks += 1);
+        }
+        chunk
+    }
+
+    fn drive_chunk(
+        &self,
+        state: &mut NativeState,
+        depth: &mut CallDepth,
+        task: TaskKey,
+        fuel: u32,
+    ) -> Result<(NativeChunk, u32), String> {
         let mut remaining = fuel;
         loop {
             if remaining == 0 {
                 return Ok((NativeChunk::Yielded, 0));
             }
-            let active = state.body;
-            let compiled = self.compiled(active)?;
+            let compiled = self.compiled(state.body)?;
             let exit = if let Some((value, tag)) = state.summary.take() {
                 NativeExit {
                     value,
@@ -28,18 +41,36 @@ impl NativeProgram {
                     fuel: remaining,
                     ..NativeExit::default()
                 };
+                state.task_profile = depth.profile();
+                let mut windows = self.machine_windows.borrow_mut();
+                let limit = depth.profile().max_call_depth();
+                state.call_allowance = limit
+                    .saturating_sub(depth.active())
+                    .min(NATIVE_MACHINE_DEPTH);
+                state.machine_base = windows.as_mut_ptr();
+                // SAFETY: one past the end of the window buffer.
+                state.machine_end = unsafe { state.machine_base.add(windows.len()) };
+                state.machine_stride = self.machine_stride;
                 let registers = state.registers.as_mut_ptr();
                 let state_ptr = std::ptr::from_mut(&mut *state);
                 // SAFETY: `entry` has the `NativeFn` ABI and stays executable
                 // through `self._module`; all three pointers name live,
-                // exclusively accessed storage for this call.
+                // exclusively accessed storage for this call, and the window
+                // buffer stays borrowed until it returns.
                 unsafe { (compiled.entry)(state_ptr, registers, &mut exit) };
+                state.machine_base = std::ptr::null_mut();
+                state.machine_end = std::ptr::null_mut();
+                drop(windows);
+                state.admit_staged_calls(depth)?;
                 exit
             };
+            let active = state.body;
+            let compiled = self.compiled(active)?;
             state.pc = exit.pc;
             remaining = exit.fuel;
             match exit.status {
                 STATUS_CALL => {
+                    count_transition(|count| count.call_exits += 1);
                     let target = BodyId(exit.target);
                     let callee = self.compiled(target)?;
                     state.enter_call(&exit, callee.registers);
@@ -66,6 +97,7 @@ impl NativeProgram {
                     continue;
                 }
                 STATUS_SPAWN => {
+                    count_transition(|count| count.spawn_exits += 1);
                     return Ok((
                         NativeChunk::Spawn {
                             dst: exit.dst,
@@ -74,6 +106,7 @@ impl NativeProgram {
                         remaining,
                     ));
                 }
+                STATUS_HANDOFF => continue,
                 STATUS_YIELDED => return Ok((NativeChunk::Yielded, remaining)),
                 STATUS_VM_FALLBACK => return Ok((NativeChunk::VmFallback, remaining)),
                 STATUS_INVALID_PC => {
@@ -127,6 +160,67 @@ impl NativeProgram {
 }
 
 impl NativeState {
+    /// Gives each frame of a direct call chain that left compiled code the
+    /// permit its inline admission counted, outermost first.
+    fn admit_staged_calls(&mut self, depth: &mut CallDepth) -> Result<(), String> {
+        let inline = std::mem::take(&mut self.inline_calls) as usize;
+        if std::mem::take(&mut self.staging_failed) {
+            return Err("a direct call staged an invalid register window".to_string());
+        }
+        if inline == 0 {
+            return Ok(());
+        }
+        let first = self.call_frames.len() + 1 - inline;
+        let mut permit = || {
+            depth
+                .admit()
+                .map(CallOwnership::Guest)
+                .map_err(|_| "an inline admission exceeded the call allowance".to_string())
+        };
+        for frame in &mut self.call_frames[first..] {
+            frame.ownership = Some(permit()?);
+        }
+        self.ownership = Some(permit()?);
+        Ok(())
+    }
+
+    /// Whether `window` of `len` slots is one of this entry's direct-call
+    /// windows.
+    pub(super) fn is_direct_window(&self, window: *const i64, len: usize) -> bool {
+        let base = self.machine_base as usize;
+        let Some(bytes) = (window as usize).checked_sub(base) else {
+            return false;
+        };
+        let offset = bytes / size_of::<i64>();
+        let capacity = (self.machine_end as usize - base) / size_of::<i64>();
+        base != 0
+            && bytes % size_of::<i64>() == 0
+            && self.machine_stride != 0
+            && offset.is_multiple_of(self.machine_stride)
+            && len <= self.machine_stride
+            && offset + self.machine_stride <= capacity
+    }
+
+    /// A copy of a register window compiled code handed over: the entry's own
+    /// window, or one of its direct-call windows.
+    fn copy_window(&mut self, window: *const i64, registers: u32, root: bool) -> Option<Vec<i64>> {
+        let len = usize::try_from(registers).ok()?.checked_mul(2)?;
+        if root {
+            return (window == self.registers.as_ptr() && len == self.registers.len())
+                .then(|| mem::take(&mut self.registers));
+        }
+        if !self.is_direct_window(window, len) {
+            return None;
+        }
+        // SAFETY: the window lies inside the borrowed window buffer, and
+        // compiled code published every tag in it before handing it over.
+        let slots = unsafe { std::slice::from_raw_parts(window, len) };
+        let mut copy = self.register_pool.pop().unwrap_or_default();
+        copy.clear();
+        copy.extend_from_slice(slots);
+        Some(copy)
+    }
+
     pub(super) fn enter_call(&mut self, exit: &NativeExit, registers: u32) {
         let mut child = self.register_pool.pop().unwrap_or_default();
         child.clear();
@@ -222,6 +316,14 @@ impl NativeState {
         self.summary = None;
     }
 
+    pub(crate) fn started_tasks(&self) -> bool {
+        !self.started.is_empty()
+    }
+
+    pub(crate) fn take_started_tasks(&mut self) -> Vec<NativeStartedTask> {
+        mem::take(&mut self.started)
+    }
+
     pub(crate) fn take_spawn(&mut self, dst: Reg, src: Reg) -> Option<NativeSpawn> {
         if [dst, src]
             .into_iter()
@@ -254,7 +356,7 @@ impl NativeState {
             self.write_object(dst, GuestValue::Task(handle.clone()));
             NativePendingHandle::Heap(handle)
         } else {
-            let handle = NativeScalarTask::new(self.task_arena.clone());
+            let handle = NativeScalarTask::new(self.task_arena());
             self.write_native_object(dst, NativeObject::ScalarTask(handle.clone()));
             NativePendingHandle::Compact(handle)
         }
@@ -265,6 +367,7 @@ impl NativeState {
     }
 
     pub(crate) fn into_continuation(mut self) -> NativeContinuation {
+        count_transition(|count| count.exports += 1);
         let mut windows = mem::take(&mut self.call_frames)
             .into_iter()
             .map(|frame| {
@@ -354,6 +457,112 @@ impl NativeState {
             caller = next_caller;
         }
         NativeContinuation { frames }
+    }
+}
+
+/// Starts a task at a native spawn without leaving compiled code: it reserves
+/// the child's root permit in the child's own call depth, publishes the handle
+/// in `dst`, and leaves the task for the VM to register before it acts on the
+/// chunk. A refused admission starts nothing, and the spawn leaves compiled
+/// code for the VM's ordinary refusal.
+pub(super) unsafe extern "C" fn start_task(
+    state: *mut NativeState,
+    dst: u32,
+    src: u32,
+    pc: u32,
+) -> i32 {
+    // SAFETY: the native entry ABI passes an exclusive pointer to its live
+    // state and suspends that borrow for the complete helper call.
+    let Some(state) = (unsafe { state.as_mut() }) else {
+        return HELPER_FALLBACK;
+    };
+    let mut depth = CallDepth::new(state.task_profile);
+    let Ok(permit) = depth.admit() else {
+        return HELPER_FALLBACK;
+    };
+    let Some(spawn) = state.take_spawn(dst, src) else {
+        depth.retire(permit);
+        return HELPER_FALLBACK;
+    };
+    let handle = state.publish_spawn(dst);
+    state.started.push(NativeStartedTask {
+        body: spawn.body,
+        captures: spawn.captures,
+        caller_body: spawn.caller_body,
+        pc,
+        handle,
+        depth,
+        ownership: CallOwnership::Guest(permit),
+    });
+    HELPER_SUCCESS
+}
+
+/// One frame of a direct call chain that is leaving compiled code, handed
+/// over by its caller after the callee returned without a result. The first
+/// call also hands over the innermost callee; the call from the entry's own
+/// frame completes the chain as the state's call frames.
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe extern "C" fn stage_call(
+    state: *mut NativeState,
+    caller_window: *const i64,
+    caller_body: u32,
+    caller_registers: u32,
+    call_pc: u32,
+    dst: u32,
+    arg_start: u32,
+    arg_count: u32,
+    callee_window: *const i64,
+    callee_body: u32,
+    callee_registers: u32,
+    root: u32,
+) {
+    // SAFETY: the native entry ABI passes an exclusive pointer to its live
+    // state and suspends that borrow for the complete helper call.
+    let Some(state) = (unsafe { state.as_mut() }) else {
+        return;
+    };
+    let root = root != 0;
+    let in_range = arg_start
+        .checked_add(arg_count)
+        .is_some_and(|end| end <= caller_registers)
+        && dst < caller_registers
+        && (!root || caller_body == state.body.0);
+    if state.staging_failed || !in_range {
+        state.staging_failed = true;
+        return;
+    }
+    if state.staged_active.is_none() {
+        let Some(registers) = state.copy_window(callee_window, callee_registers, false) else {
+            state.staging_failed = true;
+            return;
+        };
+        state.staged_active = Some((BodyId(callee_body), registers));
+    }
+    let Some(registers) = state.copy_window(caller_window, caller_registers, root) else {
+        state.staging_failed = true;
+        return;
+    };
+    state.staged.push(NativeCallFrame {
+        body: BodyId(caller_body),
+        registers,
+        call_pc,
+        pc: call_pc + 1,
+        dst,
+        arg_start,
+        arg_count,
+        ownership: if root { state.ownership.take() } else { None },
+    });
+    state.inline_calls += 1;
+    if root {
+        let (body, registers) = state
+            .staged_active
+            .take()
+            .expect("a staged chain has an innermost frame");
+        let mut staged = mem::take(&mut state.staged);
+        state.call_frames.extend(staged.drain(..).rev());
+        state.staged = staged;
+        state.body = body;
+        state.registers = registers;
     }
 }
 

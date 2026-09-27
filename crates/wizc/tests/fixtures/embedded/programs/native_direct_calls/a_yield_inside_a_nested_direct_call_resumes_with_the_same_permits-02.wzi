@@ -1,0 +1,19 @@
+fn leaf() -> Int {
+    1
+}
+
+fn spin(work: Int) -> Int {
+    var total = 0
+    for step in 0..work {
+        total += step % 7
+    }
+    total + leaf()
+}
+
+fn down(remaining: Int, work: Int) -> Int {
+    if remaining == 0 { spin(work * 2) } else { 1 + down(remaining - 1, work + 1) }
+}
+
+fn main() uses io {
+    print("{down(297, 20000)}")
+}

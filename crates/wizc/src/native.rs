@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::rc::{Rc, Weak};
@@ -31,7 +31,7 @@ mod dataflow;
 mod list_guard_tests;
 mod preparation;
 mod sign;
-use calls::emit_call_request;
+use calls::{HEAP_OWNED_TAGS, NativeCall, emit_call, emit_owns_heap_value, emit_tag_in};
 use dataflow::{
     entry_reaches_without_assignment, entry_reaches_without_write, forward, kills, op_successors,
     reaching_assignments, reaching_writes, unique_reaching_assignment,
@@ -41,6 +41,51 @@ use sign::{RangeGuards, SignFacts};
 use preparation::{borrowed_list_origin, scalar_kind_at};
 
 type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
+
+/// Times native execution handed control to Rust or the VM, on the calling OS
+/// thread since the last reset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NativeTransitions {
+    /// Guest calls compiled code handed to the call trampoline.
+    pub call_exits: u64,
+    /// Spawns compiled code handed to the VM.
+    pub spawn_exits: u64,
+    /// Chunks that ended in a VM fallback.
+    pub vm_fallbacks: u64,
+    /// Native states started at a VM frame's region entry.
+    pub region_starts: u64,
+    /// Native continuations exported to VM frames.
+    pub exports: u64,
+}
+
+const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
+    call_exits: 0,
+    spawn_exits: 0,
+    vm_fallbacks: 0,
+    region_starts: 0,
+    exports: 0,
+};
+
+thread_local! {
+    #[cfg_attr(all(windows, target_env = "gnu"), allow(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
+    static TRANSITIONS: Cell<NativeTransitions> = const { Cell::new(NO_TRANSITIONS) };
+}
+
+/// The transitions counted on the calling OS thread since the last reset.
+pub fn transitions() -> NativeTransitions {
+    TRANSITIONS.get()
+}
+
+/// Starts a fresh transition count on the calling OS thread.
+pub fn reset_transitions() {
+    TRANSITIONS.set(NativeTransitions::default());
+}
+
+fn count_transition(update: impl FnOnce(&mut NativeTransitions)) {
+    let mut transitions = TRANSITIONS.get();
+    update(&mut transitions);
+    TRANSITIONS.set(transitions);
+}
 
 const EXIT_VALUE: i32 = std::mem::offset_of!(NativeExit, value) as i32;
 const EXIT_PC: i32 = std::mem::offset_of!(NativeExit, pc) as i32;
@@ -99,12 +144,20 @@ const ITER_LEN_HELPER: &str = "wizzy_native_iter_len";
 const ITER_ELEM_HELPER: &str = "wizzy_native_iter_elem";
 const TASK_JOIN_HELPER: &str = "wizzy_native_task_join";
 const TREE_CONSTRUCT_HELPER: &str = "wizzy_native_tree_construct";
+const STAGE_CALL_HELPER: &str = "wizzy_native_stage_call";
+const SPAWN_HELPER: &str = "wizzy_native_spawn";
+/// Direct calls nest at most this deep on the host stack in one entry into
+/// compiled code; a deeper call enters its callee through the trampoline.
+const NATIVE_MACHINE_DEPTH: u32 = 256;
 const STATUS_FINISHED: u32 = 0;
 const STATUS_YIELDED: u32 = 1;
 const STATUS_INVALID_PC: u32 = 2;
 const STATUS_VM_FALLBACK: u32 = 3;
 const STATUS_CALL: u32 = 4;
 const STATUS_SPAWN: u32 = 5;
+/// A direct call's frame continues in its body's resumable entry at the exit
+/// pc, where the instruction can use the state's register window.
+const STATUS_HANDOFF: u32 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -737,10 +790,6 @@ impl Drop for TreeStorage {
         pool.recycle(mem::take(&mut self.fields));
     }
 }
-
-/// The tree arena a suspended native continuation's values live in.
-#[derive(Clone)]
-pub(crate) struct NativeArena(Rc<RefCell<TreeStorage>>);
 
 #[repr(C)]
 struct TreeView {
@@ -1392,6 +1441,19 @@ pub(crate) struct NativeSpawn {
     pub dst: Reg,
 }
 
+/// A task compiled code started: its thunk, its handle in the parent, and the
+/// root permit reserved in its own call depth. The VM registers it before it
+/// acts on the chunk that started it.
+pub(crate) struct NativeStartedTask {
+    pub body: BodyId,
+    pub captures: Vec<NativeValue>,
+    pub caller_body: BodyId,
+    pub pc: u32,
+    pub handle: NativePendingHandle,
+    pub depth: CallDepth,
+    pub ownership: CallOwnership,
+}
+
 struct NativeCallFrame {
     body: BodyId,
     registers: Vec<i64>,
@@ -1686,11 +1748,13 @@ pub(crate) struct NativeState {
     ownership: Option<CallOwnership>,
     summary: Option<(i64, i64)>,
     register_pool: Vec<Vec<i64>>,
-    task_arena: Rc<RefCell<NativeTaskArena>>,
+    /// Made when the state first publishes a compact task.
+    task_arena: Option<Rc<RefCell<NativeTaskArena>>>,
     tree_schemas: Rc<[TreeSchema]>,
     tree_schema_tags: Rc<[Vec<u8>]>,
     tree_storage: Rc<RefCell<TreeStorage>>,
-    tree_view: Box<TreeView>,
+    /// Read by generated code at its offset in the state.
+    tree_view: TreeView,
     registers: Vec<i64>,
     objects: Vec<Option<NativeObject>>,
     /// Stable addresses for list pointers held by generated code.
@@ -1699,6 +1763,22 @@ pub(crate) struct NativeState {
     free_objects: Vec<usize>,
     materialize_elided_allocations: bool,
     pc: u32,
+    /// Direct calls compiled code may still admit in this entry.
+    call_allowance: u32,
+    /// The register windows of direct calls in this entry, `machine_stride`
+    /// slots each.
+    machine_base: *mut i64,
+    machine_end: *mut i64,
+    machine_stride: usize,
+    /// A direct call chain leaving compiled code, innermost caller first.
+    staged: Vec<NativeCallFrame>,
+    staged_active: Option<(BodyId, Vec<i64>)>,
+    /// Staged frames whose admissions compiled code counted inline.
+    inline_calls: u32,
+    staging_failed: bool,
+    /// The profile each task this entry starts receives.
+    task_profile: ExecutionProfile,
+    started: Vec<NativeStartedTask>,
 }
 
 const VIEW_DATA: i32 = std::mem::offset_of!(NativeView, data) as i32;
@@ -1707,6 +1787,8 @@ const VIEW_CAPACITY: i32 = std::mem::offset_of!(NativeView, capacity) as i32;
 const VIEW_DIRTY: i32 = std::mem::offset_of!(NativeView, dirty) as i32;
 const VIEW_ROOT: i32 = std::mem::offset_of!(NativeView, root) as i32;
 const STATE_TREE_VIEW: i32 = std::mem::offset_of!(NativeState, tree_view) as i32;
+const STATE_CALL_ALLOWANCE: i32 = std::mem::offset_of!(NativeState, call_allowance) as i32;
+const STATE_MACHINE_BASE: i32 = std::mem::offset_of!(NativeState, machine_base) as i32;
 const TREE_FIELDS: i32 = std::mem::offset_of!(TreeView, fields) as i32;
 const TREE_FIELD_LEN: i32 = std::mem::offset_of!(TreeView, field_len) as i32;
 const TREE_FIELD_CAPACITY: i32 = std::mem::offset_of!(TreeView, field_capacity) as i32;
@@ -1735,18 +1817,18 @@ impl NativeState {
             ownership: None,
             summary: None,
             register_pool: Vec::new(),
-            task_arena: Rc::new(RefCell::new(NativeTaskArena::default())),
+            task_arena: None,
             tree_schemas: tree_schemas.clone(),
             tree_schema_tags,
             tree_storage: Rc::new(RefCell::new(TreeStorage::new(tree_field_pool))),
-            tree_view: Box::new(TreeView {
+            tree_view: TreeView {
                 fields: std::ptr::null_mut(),
                 field_len: 0,
                 field_capacity: 0,
                 schemas: tree_schemas.as_ptr(),
                 schema_len: tree_schemas.len() as u64,
                 enabled: u64::from(!crate::interp::heap::tracking()),
-            }),
+            },
             registers: vec![
                 0_i64;
                 (registers as usize)
@@ -1758,26 +1840,52 @@ impl NativeState {
             free_objects: Vec::new(),
             materialize_elided_allocations: crate::interp::heap::tracking(),
             pc: 0,
+            call_allowance: 0,
+            machine_base: std::ptr::null_mut(),
+            machine_end: std::ptr::null_mut(),
+            machine_stride: 0,
+            staged: Vec::new(),
+            staged_active: None,
+            inline_calls: 0,
+            staging_failed: false,
+            task_profile: ExecutionProfile::default(),
+            started: Vec::new(),
         };
         state.refresh_tree_view();
         state
     }
 
-    pub(crate) fn arena(&self) -> NativeArena {
-        NativeArena(self.tree_storage.clone())
+    fn task_arena(&mut self) -> Rc<RefCell<NativeTaskArena>> {
+        self.task_arena
+            .get_or_insert_with(|| Rc::new(RefCell::new(NativeTaskArena::default())))
+            .clone()
     }
 
-    /// Resumes a suspended continuation's arena in this fresh state.
-    pub(crate) fn adopt_arena(&mut self, arena: NativeArena) {
-        assert!(
-            self.call_frames.is_empty()
-                && self.objects.is_empty()
-                && self.tree_storage.borrow().fields.is_empty()
-                && self.tree_view.field_len == 0,
-            "only a fresh native state adopts a continuation's arena"
-        );
-        self.tree_storage = arena.0;
-        self.refresh_tree_view();
+    /// Returns a finished closure state to the condition a fresh one starts in.
+    fn restart(&mut self) {
+        debug_assert!(self.owns_nothing() && self.started.is_empty());
+        self.body = self.root_body;
+        self.registers.fill(0);
+        self.objects.clear();
+        self.views.clear();
+        self.free_objects.clear();
+        self.ownership = None;
+        self.summary = None;
+        let tracking = crate::interp::heap::tracking();
+        self.materialize_elided_allocations = tracking;
+        self.tree_view.enabled = u64::from(!tracking);
+        self.pc = 0;
+    }
+
+    /// Whether a finished state holds nothing its frame must take back: no
+    /// nested call and no object.
+    pub(crate) fn owns_nothing(&self) -> bool {
+        self.call_frames.is_empty() && self.objects.iter().all(Option::is_none)
+    }
+
+    /// The innermost frame's body and program point.
+    pub(crate) fn current(&self) -> (BodyId, u32) {
+        (self.body, self.pc)
     }
 
     pub(crate) fn pc(&self) -> u32 {
@@ -2561,9 +2669,15 @@ unsafe extern "C" fn construct_tree_at(
     else {
         return HELPER_FALLBACK;
     };
-    if registers != state.registers.as_mut_ptr() || register_len != state.registers.len() {
+    let own_window =
+        registers == state.registers.as_mut_ptr() && register_len == state.registers.len();
+    if !own_window && !state.is_direct_window(registers, register_len) {
         return HELPER_FALLBACK;
     }
+    // SAFETY: the window is the state's own register vector or one of this
+    // entry's direct-call windows, validated above, and nothing else reads or
+    // writes it until this helper returns.
+    let window = unsafe { std::slice::from_raw_parts_mut(registers, register_len) };
     let Some(storage_schema) = TreeAggregate::storage_schema(&state.tree_schemas, schema) else {
         return HELPER_FALLBACK;
     };
@@ -2577,7 +2691,7 @@ unsafe extern "C" fn construct_tree_at(
         return HELPER_FALLBACK;
     }
     if (start..end).zip(expected_tags).any(|(reg, expected)| {
-        let actual = state.registers[reg as usize * 2 + 1];
+        let actual = window[reg as usize * 2 + 1];
         if state.materialize_elided_allocations && *expected == SLOT_TREE_OBJECT as u8 {
             !matches!(
                 actual,
@@ -2590,6 +2704,9 @@ unsafe extern "C" fn construct_tree_at(
         return HELPER_FALLBACK;
     }
     if state.materialize_elided_allocations {
+        if !own_window {
+            return HELPER_FALLBACK;
+        }
         return if materialize_tree_construction(state, dst, start, count, schema) {
             HELPER_SUCCESS
         } else {
@@ -2607,17 +2724,17 @@ unsafe extern "C" fn construct_tree_at(
         };
         for reg in start..end {
             let at = reg as usize * 2;
-            tree.fields.push(state.registers[at]);
+            tree.fields.push(window[at]);
         }
         if count == 0 { u32::MAX } else { field_start }
     };
     for reg in start..end {
-        state.registers[reg as usize * 2 + 1] = SLOT_UNINIT;
+        window[reg as usize * 2 + 1] = SLOT_UNINIT;
     }
     state.refresh_tree_view();
     let at = dst as usize * 2;
-    state.registers[at] = TreeAggregate::encode_handle(root, schema);
-    state.registers[at + 1] = SLOT_TREE_OBJECT;
+    window[at] = TreeAggregate::encode_handle(root, schema);
+    window[at + 1] = SLOT_TREE_OBJECT;
     HELPER_SUCCESS
 }
 
@@ -3635,6 +3752,8 @@ struct NativeHelpers {
     iter_elem: cranelift::module::FuncId,
     task_join: cranelift::module::FuncId,
     tree_construct: cranelift::module::FuncId,
+    stage_call: cranelift::module::FuncId,
+    spawn: cranelift::module::FuncId,
 }
 
 #[derive(Clone, Copy)]
@@ -3659,6 +3778,8 @@ struct NativeHelperRefs {
     iter_elem: FuncRef,
     task_join: FuncRef,
     tree_construct: FuncRef,
+    stage_call: FuncRef,
+    spawn: FuncRef,
 }
 
 #[derive(Clone, Copy)]
@@ -3677,13 +3798,18 @@ struct EmitContext<'a> {
     tree_schemas: &'a [TreeSchema],
     tree_schema_tags: &'a [Vec<u8>],
     direct_parameter_kinds: &'a [Vec<DirectParameterKind>],
+    tree_results: &'a [bool],
     guarded_returns: &'a [Vec<DirectGuardedReturn>],
     kinds: &'a [Option<ScalarKind>],
     spill_at: &'a [Vec<bool>],
     fused_structs: &'a [Option<FusedStruct>],
     fused_pairs: &'a [Option<FusedAggregatePair>],
     fused_tree_wrappers: &'a [Option<FusedTreeWrapper>],
-    body_functions: &'a [Option<FuncRef>],
+    /// Each direct body's direct call entry.
+    direct_functions: &'a [Option<FuncRef>],
+    /// In a direct call entry, the calls it may still admit inline.
+    allowance: Option<Value>,
+    machine_stride: usize,
     entries: &'a [bool],
     direct: bool,
 }
@@ -3775,49 +3901,99 @@ struct NativeRegisters {
     tags: Vec<Variable>,
     fuel: Variable,
     body_id: BodyId,
+    /// The registers an exit at each instruction publishes: every live register
+    /// and every register that may own a value.
+    published: Vec<Vec<bool>>,
+    /// Whether this is a direct call's entry, which returns its result in
+    /// machine registers and marks every other exit with an opaque tag.
+    direct_entry: bool,
+    handoffs: RefCell<Vec<usize>>,
 }
 
-struct NativeRegisterInit {
+struct NativeRegisterInit<'a> {
     base: Value,
     exit: Value,
     body_id: BodyId,
     count: u32,
+    published: Vec<Vec<bool>>,
+    direct_entry: Option<DirectEntry<'a>>,
+}
+
+/// What a direct call passes its callee: the remaining fuel and each
+/// parameter's value, with its tag unless the parameter's kind fixes it.
+struct DirectEntry<'a> {
+    fuel: Value,
+    arguments: &'a [Value],
+    kinds: &'a [DirectParameterKind],
 }
 
 impl NativeRegisters {
-    fn new(builder: &mut FunctionBuilder<'_>, init: NativeRegisterInit) -> Self {
+    fn new(builder: &mut FunctionBuilder<'_>, init: NativeRegisterInit<'_>) -> Self {
         let NativeRegisterInit {
             base,
             exit,
             body_id,
             count,
+            published,
+            direct_entry,
         } = init;
         let mut values = Vec::with_capacity(count as usize);
         let mut tags = Vec::with_capacity(count as usize);
+        let mut arguments = direct_entry
+            .as_ref()
+            .map(|entry| entry.arguments.iter().copied());
         for reg in 0..count {
             let value_var = builder.declare_var(types::I64);
             let tag_var = builder.declare_var(types::I64);
-            let value = builder.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                base,
-                register_offset(reg),
-            );
-            let tag = builder.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                base,
-                initialized_offset(reg),
-            );
+            let (value, tag) = match (&direct_entry, &mut arguments) {
+                (Some(entry), Some(arguments)) => match entry.kinds.get(reg as usize) {
+                    Some(kind) => {
+                        let value = arguments.next().expect("a direct argument per parameter");
+                        let tag = match kind {
+                            DirectParameterKind::Scalar(kind) => {
+                                builder.ins().iconst(types::I64, kind.tag())
+                            }
+                            DirectParameterKind::Tree => {
+                                builder.ins().iconst(types::I64, SLOT_TREE_OBJECT)
+                            }
+                            DirectParameterKind::Tagged => {
+                                arguments.next().expect("a tagged direct argument")
+                            }
+                        };
+                        (value, tag)
+                    }
+                    None => (
+                        builder.ins().iconst(types::I64, 0),
+                        builder.ins().iconst(types::I64, SLOT_UNINIT),
+                    ),
+                },
+                _ => (
+                    builder.ins().load(
+                        types::I64,
+                        MemFlagsData::trusted(),
+                        base,
+                        register_offset(reg),
+                    ),
+                    builder.ins().load(
+                        types::I64,
+                        MemFlagsData::trusted(),
+                        base,
+                        initialized_offset(reg),
+                    ),
+                ),
+            };
             builder.def_var(value_var, value);
             builder.def_var(tag_var, tag);
             values.push(value_var);
             tags.push(tag_var);
         }
         let fuel = builder.declare_var(types::I32);
-        let initial_fuel = builder
-            .ins()
-            .load(types::I32, MemFlagsData::trusted(), exit, EXIT_FUEL);
+        let initial_fuel = match &direct_entry {
+            Some(entry) => entry.fuel,
+            None => builder
+                .ins()
+                .load(types::I32, MemFlagsData::trusted(), exit, EXIT_FUEL),
+        };
         builder.def_var(fuel, initial_fuel);
         Self {
             base,
@@ -3825,6 +4001,37 @@ impl NativeRegisters {
             tags,
             fuel,
             body_id,
+            published,
+            direct_entry: direct_entry.is_some(),
+            handoffs: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// Hands a direct call's frame to its body's resumable entry at `pc`.
+    fn handoff_if(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        condition: Value,
+        exit: Value,
+        pc: usize,
+    ) {
+        debug_assert!(self.direct_entry);
+        let handoff = builder.create_block();
+        let continued = builder.create_block();
+        builder.set_cold_block(handoff);
+        builder.ins().brif(condition, handoff, &[], continued, &[]);
+        builder.switch_to_block(handoff);
+        self.spill_published(builder, pc);
+        self.spill_fuel(builder, exit);
+        let pc_value = builder.ins().iconst(types::I32, pc as i64);
+        store_exit(builder, exit, EXIT_PC, pc_value);
+        let status = builder.ins().iconst(types::I32, STATUS_HANDOFF as i64);
+        store_exit(builder, exit, EXIT_STATUS, status);
+        self.return_control(builder);
+        builder.switch_to_block(continued);
+        let mut handoffs = self.handoffs.borrow_mut();
+        if !handoffs.contains(&pc) {
+            handoffs.push(pc);
         }
     }
 
@@ -3869,8 +4076,8 @@ impl NativeRegisters {
         }
     }
 
-    fn spill_all(&self, builder: &mut FunctionBuilder<'_>) {
-        self.spill(builder, 0..self.values.len() as Reg);
+    fn spill_published(&self, builder: &mut FunctionBuilder<'_>, pc: usize) {
+        self.spill_live(builder, &self.published[pc]);
     }
 
     fn spill_live(&self, builder: &mut FunctionBuilder<'_>, live: &[bool]) {
@@ -3897,7 +4104,23 @@ impl NativeRegisters {
     }
 
     fn return_control(&self, builder: &mut FunctionBuilder<'_>) {
-        builder.ins().return_(&[]);
+        if self.direct_entry {
+            let value = builder.ins().iconst(types::I64, 0);
+            let opaque = builder.ins().iconst(types::I64, SLOT_OPAQUE);
+            builder.ins().return_(&[value, opaque]);
+        } else {
+            builder.ins().return_(&[]);
+        }
+    }
+
+    /// Returns a direct call's result with its tag, and the fuel left above it.
+    fn return_value(&self, builder: &mut FunctionBuilder<'_>, value: Value, tag: Value) {
+        debug_assert!(self.direct_entry);
+        let fuel = self.fuel(builder);
+        let fuel = builder.ins().uextend(types::I64, fuel);
+        let fuel = builder.ins().ishl_imm_u(fuel, 32);
+        let metadata = builder.ins().bor(tag, fuel);
+        builder.ins().return_(&[value, metadata]);
     }
 
     fn store_trap_body(&self, builder: &mut FunctionBuilder<'_>, exit: Value) {
@@ -3953,11 +4176,27 @@ pub struct NativeProgram {
     tree_schemas: Rc<[TreeSchema]>,
     tree_schema_tags: Rc<[Vec<u8>]>,
     tree_field_pool: Rc<RefCell<TreeFieldPool>>,
+    /// The register windows of direct calls during one entry into compiled
+    /// code, `machine_stride` slots for each level of nesting.
+    machine_windows: RefCell<Vec<i64>>,
+    machine_stride: usize,
+    /// A finished closure task's state for each body, kept for the body's next
+    /// task once nothing it held can outlive it.
+    closure_states: RefCell<HashMap<BodyId, NativeState>>,
     program_identity: Arc<()>,
 }
 
 impl NativeProgram {
     pub fn compile(program: &Program) -> Result<Self, String> {
+        Self::compile_observed(program, &mut |_, _| {})
+    }
+
+    /// Compiles `program`, showing `observe` each body's generated function
+    /// before Cranelift optimizes it.
+    fn compile_observed(
+        program: &Program,
+        observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
+    ) -> Result<Self, String> {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("native.prepare");
         let mut flags = settings::builder();
@@ -3995,6 +4234,8 @@ impl NativeProgram {
         jit.symbol(ITER_ELEM_HELPER, iter_elem as *const u8);
         jit.symbol(TASK_JOIN_HELPER, task_join as *const u8);
         jit.symbol(TREE_CONSTRUCT_HELPER, construct_tree_at as *const u8);
+        jit.symbol(STAGE_CALL_HELPER, continuation::stage_call as *const u8);
+        jit.symbol(SPAWN_HELPER, continuation::start_task as *const u8);
         let mut module = JITModule::new(jit);
         let helpers = declare_helpers(&mut module)?;
         let closure_plans = Rc::new(
@@ -4031,7 +4272,7 @@ impl NativeProgram {
         let direct_tree_read_only = direct_tree_read_only(program, &direct_bodies);
         let DirectParameterAnalysis {
             kinds: direct_parameter_kinds,
-            ..
+            tree_results,
         } = direct_parameter_analysis(program, &direct_bodies);
 
         for (index, body) in program.bodies.iter().enumerate() {
@@ -4140,36 +4381,71 @@ impl NativeProgram {
             };
             functions.push(function);
         }
-        let call_targets = functions
+        let mut direct_functions = Vec::with_capacity(prepared.len());
+        for (index, body) in prepared.iter().enumerate() {
+            let function = if body.is_some() && direct_bodies[index] {
+                Some(
+                    module
+                        .declare_function(
+                            &format!("wizzy_direct_{index}"),
+                            Linkage::Local,
+                            &direct_signature(&module, &direct_parameter_kinds[index]),
+                        )
+                        .map_err(|error| error.to_string())?,
+                )
+            } else {
+                None
+            };
+            direct_functions.push(function);
+        }
+        let machine_stride = program
+            .bodies
             .iter()
-            .copied()
-            .zip(&direct_bodies)
-            .map(|(function, direct)| if *direct { function } else { None })
-            .collect::<Vec<_>>();
+            .zip(&direct_functions)
+            .filter(|(_, function)| function.is_some())
+            .map(|(body, _)| body.registers as usize * 2)
+            .max()
+            .unwrap_or(0);
         for (index, plan) in prepared.iter().enumerate() {
             let Some((kinds, native, _, direct, _, _, _, entries)) = plan else {
                 continue;
             };
-            compile_body(
-                &mut module,
-                &helpers,
-                BodyCompile {
-                    id: BodyId(index as u32),
-                    function: functions[index].expect("prepared body has a function"),
-                    functions: &call_targets,
-                    body: &program.bodies[index],
-                    program,
-                    tree_schemas: &tree_schemas,
-                    tree_schema_tags: &tree_schema_tags,
-                    direct_parameter_kinds: &direct_parameter_kinds,
-                    guarded_returns: &guarded_returns,
-                    kinds,
-                    native,
-                    entries,
-                    direct: *direct,
-                    tree_read_only: direct_tree_read_only[index],
-                },
-            )?;
+            let mut handoffs = Vec::new();
+            for direct_entry in [true, false] {
+                let function = if direct_entry {
+                    let Some(function) = direct_functions[index] else {
+                        continue;
+                    };
+                    function
+                } else {
+                    functions[index].expect("prepared body has a function")
+                };
+                handoffs = compile_body(
+                    &mut module,
+                    &helpers,
+                    observe,
+                    BodyCompile {
+                        id: BodyId(index as u32),
+                        function,
+                        direct_functions: &direct_functions,
+                        machine_stride,
+                        direct_entry,
+                        handoffs: &handoffs,
+                        body: &program.bodies[index],
+                        program,
+                        tree_schemas: &tree_schemas,
+                        tree_schema_tags: &tree_schema_tags,
+                        direct_parameter_kinds: &direct_parameter_kinds,
+                        tree_results: &tree_results,
+                        guarded_returns: &guarded_returns,
+                        kinds,
+                        native,
+                        entries,
+                        direct: *direct,
+                        tree_read_only: direct_tree_read_only[index],
+                    },
+                )?;
+            }
         }
         module
             .finalize_definitions()
@@ -4248,6 +4524,9 @@ impl NativeProgram {
             tree_schemas,
             tree_schema_tags,
             tree_field_pool: Rc::new(RefCell::new(TreeFieldPool::default())),
+            machine_windows: RefCell::new(vec![0; machine_stride * NATIVE_MACHINE_DEPTH as usize]),
+            machine_stride,
+            closure_states: RefCell::new(HashMap::new()),
             program_identity: Arc::clone(&program.identity),
         })
     }
@@ -4345,18 +4624,42 @@ impl NativeProgram {
     pub(crate) fn start_closure(
         &self,
         body: BodyId,
-        captures: Vec<NativeValue>,
+        captures: &[NativeValue],
     ) -> Result<NativeState, String> {
-        if !self.supports_closure(body, &captures) {
+        if !self.supports_closure(body, captures) {
             return Err(format!("body {} has no native closure lowering", body.0));
         }
-        let mut state = self.start_closure_state(body)?;
+        let kept = self.closure_states.borrow_mut().remove(&body);
+        let mut state = match kept {
+            Some(mut state) => {
+                state.restart();
+                state
+            }
+            None => self.start_closure_state(body)?,
+        };
         let preloads = &self.compiled(body)?.capture_preloads;
         for &(dst, capture) in preloads {
             state.write(dst, captures[capture]);
         }
         state.pc = preloads.len() as u32;
         Ok(state)
+    }
+
+    /// Keeps a closure task's finished state for its body's next task when it
+    /// holds nothing that can outlive the task: no call, no object, no started
+    /// task, and a tree arena that no aggregate shares and that holds no buffer.
+    pub(crate) fn keep_closure_state(&self, state: NativeState) {
+        let arena_idle = Rc::strong_count(&state.tree_storage) == 1
+            && state.tree_storage.borrow().fields.capacity() == 0;
+        let tasks_idle = state
+            .task_arena
+            .as_ref()
+            .is_none_or(|arena| Rc::strong_count(arena) == 1);
+        if state.owns_nothing() && state.started.is_empty() && arena_idle && tasks_idle {
+            self.closure_states
+                .borrow_mut()
+                .insert(state.root_body, state);
+        }
     }
 
     pub fn supports_region(&self, body: BodyId, pc: usize) -> bool {
@@ -4458,6 +4761,7 @@ impl NativeProgram {
 
     pub(crate) fn start_region(&self, body: BodyId) -> Result<NativeState, String> {
         let compiled = self.compiled(body)?;
+        count_transition(|count| count.region_starts += 1);
         Ok(NativeState::new(
             body,
             compiled.registers,
@@ -4775,6 +5079,8 @@ fn direct_tree_read_only(program: &Program, direct_bodies: &[bool]) -> Vec<bool>
 
 struct DirectParameterAnalysis {
     kinds: Vec<Vec<DirectParameterKind>>,
+    /// Whether every return of a direct body delivers a tree.
+    tree_results: Vec<bool>,
 }
 
 fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> DirectParameterAnalysis {
@@ -4986,7 +5292,10 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
             }
         }
         if !changed {
-            return DirectParameterAnalysis { kinds: parameters };
+            return DirectParameterAnalysis {
+                kinds: parameters,
+                tree_results: results,
+            };
         }
     }
 }
@@ -5467,6 +5776,33 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
         }
     }
     states
+}
+
+/// The registers every path from entry to each instruction leaves holding a
+/// value: parameters and assignments, less what an instruction consumes.
+fn initialized_registers(body: &Body, program: &Program) -> Vec<Option<Vec<bool>>> {
+    let mut entry = vec![false; body.registers as usize];
+    entry[..body.params as usize].fill(true);
+    let transfer = |pc: usize, _: usize, input: &Vec<bool>| {
+        let op = body.code[pc];
+        let mut output = input.clone();
+        for reg in kills(op, program) {
+            output[reg as usize] = false;
+        }
+        if let Some(dst) = op.assigned_reg() {
+            output[dst as usize] = true;
+        }
+        output
+    };
+    let join = |_: usize, _: bool, current: &mut Vec<bool>, incoming: &Vec<bool>| {
+        let mut changed = false;
+        for (current, incoming) in current.iter_mut().zip(incoming) {
+            changed |= *current && !*incoming;
+            *current &= *incoming;
+        }
+        changed
+    };
+    forward(body, entry, transfer, join).states(transfer)
 }
 
 /// Whether a path from `producer` to `before` that keeps `reg` passes a native
@@ -6288,6 +6624,17 @@ fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
     }
     tree_construct.returns.push(AbiParam::new(types::I32));
 
+    let mut stage_call = module.make_signature();
+    stage_call.params.push(AbiParam::new(pointer));
+    stage_call.params.push(AbiParam::new(pointer));
+    for _ in 0..6 {
+        stage_call.params.push(AbiParam::new(types::I32));
+    }
+    stage_call.params.push(AbiParam::new(pointer));
+    for _ in 0..3 {
+        stage_call.params.push(AbiParam::new(types::I32));
+    }
+
     Ok(NativeHelpers {
         construct_struct: module
             .declare_function(STRUCT_HELPER, Linkage::Import, &construct)
@@ -6349,18 +6696,57 @@ fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
         tree_construct: module
             .declare_function(TREE_CONSTRUCT_HELPER, Linkage::Import, &tree_construct)
             .map_err(|error| error.to_string())?,
+        stage_call: module
+            .declare_function(STAGE_CALL_HELPER, Linkage::Import, &stage_call)
+            .map_err(|error| error.to_string())?,
+        spawn: module
+            .declare_function(SPAWN_HELPER, Linkage::Import, &take_project)
+            .map_err(|error| error.to_string())?,
     })
+}
+
+/// A direct call's entry: the state, the fuel and call allowance left, each
+/// argument's value and, for a tagged parameter, its tag, then the
+/// callee's register window and the exit record, which only exits use. It
+/// returns the result and a word holding the result's tag and the fuel left
+/// above it. Direct calls happen only between compiled bodies, so they pass
+/// everything they can in registers.
+fn direct_signature(module: &JITModule, kinds: &[DirectParameterKind]) -> Signature {
+    let pointer = module.target_config().pointer_type();
+    let mut signature = Signature::new(isa::CallConv::Tail);
+    signature.params.push(AbiParam::new(pointer));
+    signature.params.push(AbiParam::new(types::I32));
+    signature.params.push(AbiParam::new(types::I32));
+    for kind in kinds {
+        signature.params.push(AbiParam::new(types::I64));
+        if *kind == DirectParameterKind::Tagged {
+            signature.params.push(AbiParam::new(types::I64));
+        }
+    }
+    signature.params.push(AbiParam::new(pointer));
+    signature.params.push(AbiParam::new(pointer));
+    signature.returns.push(AbiParam::new(types::I64));
+    signature.returns.push(AbiParam::new(types::I64));
+    signature
 }
 
 struct BodyCompile<'a> {
     id: BodyId,
     function: cranelift::module::FuncId,
-    functions: &'a [Option<cranelift::module::FuncId>],
+    direct_functions: &'a [Option<cranelift::module::FuncId>],
+    machine_stride: usize,
+    /// Whether this compiles the body's direct call entry rather than its
+    /// resumable entry.
+    direct_entry: bool,
+    /// Where the body's direct call entry hands its frame to the resumable
+    /// entry, which must resume there.
+    handoffs: &'a [usize],
     body: &'a Body,
     program: &'a Program,
     tree_schemas: &'a [TreeSchema],
     tree_schema_tags: &'a [Vec<u8>],
     direct_parameter_kinds: &'a [Vec<DirectParameterKind>],
+    tree_results: &'a [bool],
     guarded_returns: &'a [Vec<DirectGuardedReturn>],
     kinds: &'a [Option<ScalarKind>],
     native: &'a [bool],
@@ -6372,17 +6758,22 @@ struct BodyCompile<'a> {
 fn compile_body(
     module: &mut JITModule,
     helpers: &NativeHelpers,
+    observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
     plan: BodyCompile<'_>,
-) -> Result<(), String> {
+) -> Result<Vec<usize>, String> {
     let BodyCompile {
         id: body_id,
         function: id,
-        functions,
+        direct_functions,
+        machine_stride,
+        direct_entry,
+        handoffs,
         body,
         program,
         tree_schemas,
         tree_schema_tags,
         direct_parameter_kinds,
+        tree_results,
         guarded_returns,
         kinds,
         native,
@@ -6393,7 +6784,11 @@ fn compile_body(
     let sign = SignFacts::analyze(body, program);
     let guards = RangeGuards::analyze(body, program);
     let list_guards = native_list_guards(body, program, native, &sign);
-    let resumable = native_resume_points(body, native, entries);
+    let mut resumable = native_resume_points(body, native, entries);
+    let mut handoffs = handoffs.to_vec();
+    for &pc in &handoffs {
+        resumable[pc] = true;
+    }
     let guarded_entries = guarded_loop_entries(body, native, &resumable, &list_guards);
     let (fused_structs, struct_skipped) = fused_struct_projects(body, native, entries);
     let (fused_pairs, pair_skipped) = if direct {
@@ -6414,6 +6809,7 @@ fn compile_body(
         .collect();
     let live_in = crate::vm::memory::live_in(program, body);
     let preserved = preserved_registers(body, program);
+    let initialized = initialized_registers(body, program);
     let spill_at: Vec<Vec<bool>> = live_in
         .iter()
         .zip(&preserved)
@@ -6425,10 +6821,15 @@ fn compile_body(
         })
         .collect();
     let pointer = module.target_config().pointer_type();
-    let mut signature = module.make_signature();
-    signature.params.push(AbiParam::new(pointer));
-    signature.params.push(AbiParam::new(pointer));
-    signature.params.push(AbiParam::new(pointer));
+    let signature = if direct_entry {
+        direct_signature(module, &direct_parameter_kinds[body_id.0 as usize])
+    } else {
+        let mut signature = module.make_signature();
+        signature.params.push(AbiParam::new(pointer));
+        signature.params.push(AbiParam::new(pointer));
+        signature.params.push(AbiParam::new(pointer));
+        signature
+    };
     let mut context = module.make_context();
     context.func.signature = signature;
     context.func.name = UserFuncName::user(0, id.as_u32());
@@ -6439,7 +6840,8 @@ fn compile_body(
         let mut leaders: Vec<_> = entries
             .iter()
             .zip(&guarded_entries)
-            .map(|(entry, guarded)| *entry || *guarded)
+            .zip(&resumable)
+            .map(|((entry, guarded), resumable)| *entry || *guarded || *resumable)
             .collect();
         if !leaders.is_empty() {
             leaders[0] = true;
@@ -6497,26 +6899,42 @@ fn compile_body(
         let entry_blocks: Vec<_> = resumable
             .iter()
             .zip(&guarded_entries)
-            .map(|(resumable, guarded)| (*resumable || *guarded).then(|| builder.create_block()))
+            .map(|(resumable, guarded)| {
+                (!direct_entry && (*resumable || *guarded)).then(|| builder.create_block())
+            })
             .collect();
         let guarded_blocks: Vec<_> = entry_blocks
             .iter()
             .zip(&guarded_entries)
             .map(|(block, guarded)| block.filter(|_| *guarded))
             .collect();
+        let mut headers = vec![false; body.code.len()];
+        for (pc, op) in body.code.iter().copied().enumerate() {
+            if let Op::Jump(target)
+            | Op::IncrementInt(_, target)
+            | Op::JumpIfFalse(_, target)
+            | Op::JumpIfTrue(_, target)
+            | Op::JumpIfIntGe(_, _, target) = op
+                && target as usize <= pc
+            {
+                headers[target as usize] = true;
+            }
+        }
+        let preheaders: Vec<_> = headers
+            .iter()
+            .map(|header| header.then(|| builder.create_block()))
+            .collect();
         let targets = Targets {
             blocks: &blocks,
+            preheaders: &preheaders,
             guarded: &guarded_blocks,
             regions: &list_guards.regions,
         };
-        let invalid = builder.create_block();
         builder.switch_to_block(entry);
         builder.append_block_params_for_function_params(entry);
         let state = builder.block_params(entry)[0];
         let tree_fields = if direct && tree_read_only {
-            let view = builder
-                .ins()
-                .load(pointer, IMMUTABLE_MEMORY, state, STATE_TREE_VIEW);
+            let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
             Some(
                 builder
                     .ins()
@@ -6525,8 +6943,13 @@ fn compile_body(
         } else {
             None
         };
-        let register_base = builder.block_params(entry)[1];
-        let exit = builder.block_params(entry)[2];
+        let params = builder.block_params(entry).to_vec();
+        let (register_base, exit) = if direct_entry {
+            (params[params.len() - 2], params[params.len() - 1])
+        } else {
+            (params[1], params[2])
+        };
+        let allowance = direct_entry.then(|| params[2]);
         let regs = NativeRegisters::new(
             &mut builder,
             NativeRegisterInit {
@@ -6534,8 +6957,15 @@ fn compile_body(
                 exit,
                 body_id,
                 count: body.registers,
+                published: spill_at,
+                direct_entry: direct_entry.then(|| DirectEntry {
+                    fuel: params[1],
+                    arguments: &params[3..params.len() - 2],
+                    kinds: &direct_parameter_kinds[body_id.0 as usize],
+                }),
             },
         );
+        let spill_at = &regs.published;
         let helper_refs = NativeHelperRefs {
             construct_struct: module.declare_func_in_func(helpers.construct_struct, builder.func),
             construct_project: module.declare_func_in_func(helpers.construct_project, builder.func),
@@ -6557,8 +6987,10 @@ fn compile_body(
             iter_elem: module.declare_func_in_func(helpers.iter_elem, builder.func),
             task_join: module.declare_func_in_func(helpers.task_join, builder.func),
             tree_construct: module.declare_func_in_func(helpers.tree_construct, builder.func),
+            stage_call: module.declare_func_in_func(helpers.stage_call, builder.func),
+            spawn: module.declare_func_in_func(helpers.spawn, builder.func),
         };
-        let body_functions = functions
+        let direct_functions = direct_functions
             .iter()
             .copied()
             .map(|function| {
@@ -6580,46 +7012,67 @@ fn compile_body(
             tree_schemas,
             tree_schema_tags,
             direct_parameter_kinds,
+            tree_results,
             guarded_returns,
             kinds,
-            spill_at: &spill_at,
+            spill_at,
             fused_structs: &fused_structs,
             fused_pairs: &fused_pairs,
             fused_tree_wrappers: &fused_tree_wrappers,
-            body_functions: &body_functions,
+            direct_functions: &direct_functions,
+            allowance,
+            machine_stride,
             entries,
             direct,
         };
         if blocks.is_empty() {
             return Err(format!("body {} has no instructions", body_id.0));
         }
-        let pc = builder
-            .ins()
-            .load(types::I32, MemFlagsData::trusted(), exit, EXIT_PC);
-        let mut dispatch = Switch::new();
-        for (pc, block) in entry_blocks.iter().enumerate() {
-            if let Some(block) = block.filter(|_| resumable[pc]) {
-                dispatch.set_entry(pc as u128, block);
+        if direct_entry {
+            builder.ins().jump(preheaders[0].unwrap_or(blocks[0]), &[]);
+        } else {
+            let invalid = builder.create_block();
+            let pc = builder
+                .ins()
+                .load(types::I32, MemFlagsData::trusted(), exit, EXIT_PC);
+            let mut dispatch = Switch::new();
+            for (pc, block) in entry_blocks.iter().enumerate() {
+                if let Some(block) = block.filter(|_| resumable[pc]) {
+                    dispatch.set_entry(pc as u128, block);
+                }
             }
-        }
-        dispatch.emit(&mut builder, pc, invalid);
+            dispatch.emit(&mut builder, pc, invalid);
 
-        builder.switch_to_block(invalid);
-        let status = builder.ins().iconst(types::I32, STATUS_INVALID_PC as i64);
-        store_exit(&mut builder, exit, EXIT_STATUS, status);
-        regs.return_control(&mut builder);
+            builder.switch_to_block(invalid);
+            let status = builder.ins().iconst(types::I32, STATUS_INVALID_PC as i64);
+            store_exit(&mut builder, exit, EXIT_STATUS, status);
+            regs.return_control(&mut builder);
+        }
 
         for (pc, block) in entry_blocks.iter().copied().enumerate() {
             let Some(block) = block else {
                 continue;
             };
             builder.switch_to_block(block);
+            for reg in 0..body.registers {
+                if let Some(initialized) = &initialized[pc]
+                    && initialized[reg as usize]
+                    && spill_at[pc][reg as usize]
+                    && let Some(kind) = direct_scalar_kind_at(emit, pc, reg)
+                {
+                    let tag = builder.ins().iconst(types::I64, kind.tag());
+                    let value = load_reg(&mut builder, &regs, reg);
+                    store_tagged(&mut builder, &regs, reg, value, tag);
+                }
+            }
             if guarded_entries[pc] {
                 for guard in &list_guards.guards[list_guards.regions[pc]] {
                     emit_int_list_guard(&mut builder, emit, pc, *guard);
                 }
             }
-            builder.ins().jump(blocks[pc], &[]);
+            builder
+                .ins()
+                .jump(preheaders[pc].unwrap_or(blocks[pc]), &[]);
         }
 
         for (pc, op) in body.code.iter().copied().enumerate() {
@@ -6627,21 +7080,183 @@ fn compile_body(
                 continue;
             }
             if pc == 0 || blocks[pc - 1] != blocks[pc] {
+                if let Some(preheader) = preheaders[pc] {
+                    builder.switch_to_block(preheader);
+                    builder.ins().jump(blocks[pc], &[]);
+                }
                 builder.switch_to_block(blocks[pc]);
             }
             if native[pc] {
                 emit_op(&mut builder, op, pc, targets, emit)?;
             } else {
-                emit_vm_fallback_live(&mut builder, &regs, exit, pc, &spill_at[pc]);
+                emit_vm_fallback(&mut builder, &regs, exit, pc);
             }
         }
         builder.seal_all_blocks();
         builder.finalize(module.target_config());
+        handoffs = regs.handoffs.take();
     }
+    remove_trivial_block_params(&mut context.func);
+    observe(body_id, &context.func);
     module
         .define_function(id, &mut context)
         .map_err(|error| format!("{error:?}"))?;
-    Ok(())
+    Ok(handoffs)
+}
+
+/// Removes each block parameter that every edge sets to one value, or to one
+/// constant, apart from edges that pass the parameter back to itself. Sealing
+/// every block after emission leaves such trivial phis behind, and a loop
+/// header that kept them would carry loop-invariant registers and tags across
+/// its back edge. A branch on a constant becomes a jump first, and the blocks
+/// it no longer reaches go, so an edge that never runs cannot keep a phi.
+fn remove_trivial_block_params(function: &mut cranelift::codegen::ir::Function) {
+    use cranelift::codegen::cursor::{Cursor, FuncCursor};
+    use cranelift::codegen::ir::{BlockArg, Inst, InstBuilder, InstructionData, Opcode, ValueDef};
+
+    let constant = |function: &cranelift::codegen::ir::Function, value: Value| {
+        let dfg = &function.dfg;
+        match dfg.value_def(dfg.resolve_aliases(value)) {
+            ValueDef::Result(inst, 0) => match dfg.insts[inst] {
+                InstructionData::UnaryImm {
+                    opcode: Opcode::Iconst,
+                    imm,
+                } => Some(imm.bits()),
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    let blocks: Vec<_> = function.layout.blocks().collect();
+    for &block in &blocks {
+        let Some(inst) = function.layout.last_inst(block) else {
+            continue;
+        };
+        let InstructionData::Brif {
+            arg,
+            blocks: [then, otherwise],
+            ..
+        } = function.dfg.insts[inst]
+        else {
+            continue;
+        };
+        let Some(condition) = constant(function, arg) else {
+            continue;
+        };
+        let call = if condition != 0 { then } else { otherwise };
+        let pool = &function.dfg.value_lists;
+        let target = call.block(pool);
+        let arguments: Vec<BlockArg> = call.args(pool).collect();
+        function.replace(inst).jump(target, &arguments);
+    }
+    let mut reachable = HashSet::new();
+    let mut work: Vec<_> = function.layout.entry_block().into_iter().collect();
+    while let Some(block) = work.pop() {
+        if !reachable.insert(block) {
+            continue;
+        }
+        let dfg = &function.dfg;
+        for inst in function.layout.block_insts(block) {
+            for call in dfg.insts[inst].branch_destination(&dfg.jump_tables, &dfg.exception_tables)
+            {
+                work.push(call.block(&dfg.value_lists));
+            }
+        }
+    }
+    for block in blocks {
+        if reachable.contains(&block) {
+            continue;
+        }
+        while let Some(inst) = function.layout.last_inst(block) {
+            function.layout.remove_inst(inst);
+        }
+        function.layout.remove_block(block);
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Source {
+        Value(Value),
+        Constant(i64),
+    }
+
+    let entry = function.layout.entry_block();
+    loop {
+        let mut edges: HashMap<Block, Vec<(Inst, usize)>> = HashMap::new();
+        for block in function.layout.blocks() {
+            for inst in function.layout.block_insts(block) {
+                let dfg = &function.dfg;
+                for (index, call) in dfg.insts[inst]
+                    .branch_destination(&dfg.jump_tables, &dfg.exception_tables)
+                    .iter()
+                    .enumerate()
+                {
+                    edges
+                        .entry(call.block(&dfg.value_lists))
+                        .or_default()
+                        .push((inst, index));
+                }
+            }
+        }
+        let mut changed = false;
+        let blocks: Vec<_> = function.layout.blocks().collect();
+        for block in blocks {
+            let Some(incoming) = edges.get(&block).filter(|_| Some(block) != entry) else {
+                continue;
+            };
+            let params = function.dfg.block_params(block).to_vec();
+            for (index, param) in params.into_iter().enumerate().rev() {
+                let dfg = &function.dfg;
+                let mut single = None;
+                let trivial = incoming.iter().all(|&(inst, edge)| {
+                    let call = dfg.insts[inst]
+                        .branch_destination(&dfg.jump_tables, &dfg.exception_tables)[edge];
+                    let Some(BlockArg::Value(argument)) = call.args(&dfg.value_lists).nth(index)
+                    else {
+                        return false;
+                    };
+                    let argument = dfg.resolve_aliases(argument);
+                    if argument == param {
+                        return true;
+                    }
+                    let source = match dfg.value_def(argument) {
+                        ValueDef::Result(inst, 0) => match dfg.insts[inst] {
+                            InstructionData::UnaryImm {
+                                opcode: Opcode::Iconst,
+                                imm,
+                            } => Source::Constant(imm.bits()),
+                            _ => Source::Value(argument),
+                        },
+                        _ => Source::Value(argument),
+                    };
+                    *single.get_or_insert(source) == source
+                });
+                let Some(source) = single.filter(|_| trivial) else {
+                    continue;
+                };
+                for &(inst, edge) in incoming {
+                    let dfg = &mut function.dfg;
+                    dfg.insts[inst]
+                        .branch_destination_mut(&mut dfg.jump_tables, &mut dfg.exception_tables)
+                        [edge]
+                        .remove(index, &mut dfg.value_lists);
+                }
+                let ty = function.dfg.value_type(param);
+                function.dfg.remove_block_param(param);
+                let replacement = match source {
+                    Source::Value(value) => value,
+                    Source::Constant(bits) => FuncCursor::new(function)
+                        .at_first_insertion_point(block)
+                        .ins()
+                        .iconst(ty, bits),
+                };
+                function.dfg.change_to_alias(param, replacement);
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+    }
 }
 
 fn emit_op(
@@ -7013,6 +7628,24 @@ fn emit_op(
             next(builder)?;
         }
         Op::Spawn(dst, src) => {
+            regs.spill(builder, [dst, src]);
+            let args = [
+                state,
+                builder.ins().iconst(types::I32, dst as i64),
+                builder.ins().iconst(types::I32, src as i64),
+                builder.ins().iconst(types::I32, pc as i64),
+            ];
+            let call = builder.ins().call(helpers.spawn, &args);
+            let status = builder.inst_results(call)[0];
+            let refused = builder
+                .ins()
+                .icmp_imm_s(IntCC::NotEqual, status, HELPER_SUCCESS as i64);
+            let handed = builder.create_block();
+            let started = builder.create_block();
+            builder.set_cold_block(handed);
+            builder.ins().brif(refused, handed, &[], started, &[]);
+
+            builder.switch_to_block(handed);
             regs.spill_live(builder, &context.spill_at[pc]);
             regs.spill_fuel(builder, exit);
             for (offset, value) in [
@@ -7025,7 +7658,10 @@ fn emit_op(
                 store_exit(builder, exit, offset, value);
             }
             regs.return_control(builder);
-            return Ok(());
+
+            builder.switch_to_block(started);
+            regs.reload(builder, [dst, src]);
+            next(builder)?;
         }
         Op::IterLen(dst, src) => {
             let args = [
@@ -7067,15 +7703,26 @@ fn emit_op(
                 .fns
                 .get(id.0 as usize)
                 .ok_or_else(|| format!("instruction {pc} has an invalid function"))?;
-            context.body_functions[body.0 as usize]
+            context.direct_functions[body.0 as usize]
                 .ok_or_else(|| format!("instruction {pc} lost its native target"))?;
             if program.body(*body).params != count {
                 return Err(format!("instruction {pc} has an invalid argument run"));
             }
-            if pc + 1 >= targets.blocks.len() {
-                return Err(format!("instruction {pc} falls off the end of its body"));
-            }
-            emit_call_request(builder, context, pc, dst, start, count, *body);
+            let continuation = targets
+                .get(pc, pc + 1)
+                .ok_or_else(|| format!("instruction {pc} falls off the end of its body"))?;
+            emit_call(
+                builder,
+                context,
+                NativeCall {
+                    pc,
+                    dst,
+                    start,
+                    count,
+                    target: *body,
+                },
+                continuation,
+            );
             return Ok(());
         }
         Op::Call(dst, Callee::Struct(id), start, count, 0) => {
@@ -7302,14 +7949,7 @@ fn emit_op(
             let a = load_reg(builder, regs, a);
             let b = load_reg(builder, regs, b);
             let (value, overflow) = builder.ins().sadd_overflow(a, b);
-            trap_if(
-                builder,
-                regs,
-                overflow,
-                exit,
-                pc,
-                NativeTrapKind::AddOverflow,
-            );
+            trap_if(builder, context, overflow, pc, NativeTrapKind::AddOverflow);
             store_reg(builder, regs, dst, value, ScalarKind::Int);
             next(builder)?;
         }
@@ -7317,14 +7957,7 @@ fn emit_op(
             let a = load_reg(builder, regs, a);
             let b = load_reg(builder, regs, b);
             let (value, overflow) = builder.ins().ssub_overflow(a, b);
-            trap_if(
-                builder,
-                regs,
-                overflow,
-                exit,
-                pc,
-                NativeTrapKind::SubOverflow,
-            );
+            trap_if(builder, context, overflow, pc, NativeTrapKind::SubOverflow);
             store_reg(builder, regs, dst, value, ScalarKind::Int);
             next(builder)?;
         }
@@ -7332,14 +7965,7 @@ fn emit_op(
             let a = load_reg(builder, regs, a);
             let b = load_reg(builder, regs, b);
             let (value, overflow) = builder.ins().smul_overflow(a, b);
-            trap_if(
-                builder,
-                regs,
-                overflow,
-                exit,
-                pc,
-                NativeTrapKind::MulOverflow,
-            );
+            trap_if(builder, context, overflow, pc, NativeTrapKind::MulOverflow);
             store_reg(builder, regs, dst, value, ScalarKind::Int);
             next(builder)?;
         }
@@ -7357,14 +7983,7 @@ fn emit_op(
             } else {
                 let immediate = builder.ins().iconst(types::I64, immediate);
                 let (value, overflow) = builder.ins().sadd_overflow(value, immediate);
-                trap_if(
-                    builder,
-                    regs,
-                    overflow,
-                    exit,
-                    pc,
-                    NativeTrapKind::AddOverflow,
-                );
+                trap_if(builder, context, overflow, pc, NativeTrapKind::AddOverflow);
                 value
             };
             store_reg(builder, regs, dst, value, ScalarKind::Int);
@@ -7374,14 +7993,7 @@ fn emit_op(
             let value = load_reg(builder, regs, src);
             let immediate = builder.ins().iconst(types::I64, immediate);
             let (value, overflow) = builder.ins().ssub_overflow(value, immediate);
-            trap_if(
-                builder,
-                regs,
-                overflow,
-                exit,
-                pc,
-                NativeTrapKind::SubOverflow,
-            );
+            trap_if(builder, context, overflow, pc, NativeTrapKind::SubOverflow);
             store_reg(builder, regs, dst, value, ScalarKind::Int);
             next(builder)?;
         }
@@ -7399,25 +8011,18 @@ fn emit_op(
             } else {
                 let immediate = builder.ins().iconst(types::I64, immediate);
                 let (value, overflow) = builder.ins().smul_overflow(value, immediate);
-                trap_if(
-                    builder,
-                    regs,
-                    overflow,
-                    exit,
-                    pc,
-                    NativeTrapKind::MulOverflow,
-                );
+                trap_if(builder, context, overflow, pc, NativeTrapKind::MulOverflow);
                 value
             };
             store_reg(builder, regs, dst, value, ScalarKind::Int);
             next(builder)?;
         }
         Op::DivInt(dst, a, b) => {
-            emit_div(builder, regs, exit, pc, dst, (a, b), false);
+            emit_div(builder, context, pc, dst, (a, b), false);
             next(builder)?;
         }
         Op::RemInt(dst, a, b) => {
-            emit_div(builder, regs, exit, pc, dst, (a, b), true);
+            emit_div(builder, context, pc, dst, (a, b), true);
             next(builder)?;
         }
         Op::DivIntImm(dst, src, value) => {
@@ -7432,32 +8037,25 @@ fn emit_op(
             let value = load_reg(builder, regs, src);
             let minimum = builder.ins().iconst(types::I64, i64::MIN);
             let overflow = builder.ins().icmp(IntCC::Equal, value, minimum);
-            trap_if(
-                builder,
-                regs,
-                overflow,
-                exit,
-                pc,
-                NativeTrapKind::NegOverflow,
-            );
+            trap_if(builder, context, overflow, pc, NativeTrapKind::NegOverflow);
             let value = builder.ins().ineg(value);
             store_reg(builder, regs, dst, value, ScalarKind::Int);
             next(builder)?;
         }
         Op::AddFloat(dst, a, b) => {
-            emit_float(builder, regs, exit, pc, dst, (a, b), FloatOp::Add);
+            emit_float(builder, context, pc, dst, (a, b), FloatOp::Add);
             next(builder)?;
         }
         Op::SubFloat(dst, a, b) => {
-            emit_float(builder, regs, exit, pc, dst, (a, b), FloatOp::Sub);
+            emit_float(builder, context, pc, dst, (a, b), FloatOp::Sub);
             next(builder)?;
         }
         Op::MulFloat(dst, a, b) => {
-            emit_float(builder, regs, exit, pc, dst, (a, b), FloatOp::Mul);
+            emit_float(builder, context, pc, dst, (a, b), FloatOp::Mul);
             next(builder)?;
         }
         Op::DivFloat(dst, a, b) => {
-            emit_float(builder, regs, exit, pc, dst, (a, b), FloatOp::Div);
+            emit_float(builder, context, pc, dst, (a, b), FloatOp::Div);
             next(builder)?;
         }
         Op::NegFloat(dst, src) => {
@@ -7543,14 +8141,7 @@ fn emit_op(
             } else {
                 let one = builder.ins().iconst(types::I64, 1);
                 let (value, overflow) = builder.ins().sadd_overflow(value, one);
-                trap_if(
-                    builder,
-                    regs,
-                    overflow,
-                    exit,
-                    pc,
-                    NativeTrapKind::AddOverflow,
-                );
+                trap_if(builder, context, overflow, pc, NativeTrapKind::AddOverflow);
                 value
             };
             store_reg(builder, regs, reg, value, ScalarKind::Int);
@@ -7562,6 +8153,9 @@ fn emit_op(
                 target,
                 &context.spill_at[target as usize],
             );
+        }
+        Op::Return(reg) if regs.direct_entry => {
+            emit_direct_return(builder, context, pc, reg);
         }
         Op::Return(reg) => {
             let value = load_reg(builder, regs, reg);
@@ -7595,9 +8189,7 @@ fn tree_field_pointer(
 ) -> Value {
     let pointer = builder.func.dfg.value_type(state);
     let fields = cached_fields.unwrap_or_else(|| {
-        let view = builder
-            .ins()
-            .load(pointer, IMMUTABLE_MEMORY, state, STATE_TREE_VIEW);
+        let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
         builder
             .ins()
             .load(pointer, MemFlagsData::trusted(), view, TREE_FIELDS)
@@ -7611,9 +8203,7 @@ fn tree_field_pointer(
 
 fn tree_schema_pointer(builder: &mut FunctionBuilder<'_>, state: Value, handle: Value) -> Value {
     let pointer = builder.func.dfg.value_type(state);
-    let view = builder
-        .ins()
-        .load(pointer, IMMUTABLE_MEMORY, state, STATE_TREE_VIEW);
+    let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
     let schemas = builder
         .ins()
         .load(pointer, IMMUTABLE_MEMORY, view, TREE_SCHEMAS);
@@ -7867,9 +8457,7 @@ fn emit_tree_construct_schema(
     let expected_tags = &tree_schema_tags[storage_schema as usize];
     debug_assert_eq!(expected_tags.len(), count as usize);
     let pointer = builder.func.dfg.value_type(state);
-    let view = builder
-        .ins()
-        .load(pointer, IMMUTABLE_MEMORY, state, STATE_TREE_VIEW);
+    let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
     let field_len = builder
         .ins()
         .load(types::I64, MemFlagsData::trusted(), view, TREE_FIELD_LEN);
@@ -8023,27 +8611,7 @@ fn emit_vm_fallback(
     exit: Value,
     pc: usize,
 ) {
-    regs.spill_all(builder);
-    finish_vm_fallback(builder, regs, exit, pc);
-}
-
-fn emit_vm_fallback_live(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    exit: Value,
-    pc: usize,
-    live: &[bool],
-) {
-    regs.spill_live(builder, live);
-    finish_vm_fallback(builder, regs, exit, pc);
-}
-
-fn finish_vm_fallback(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    exit: Value,
-    pc: usize,
-) {
+    regs.spill_published(builder, pc);
     regs.spill_fuel(builder, exit);
     let pc = builder.ins().iconst(types::I32, pc as i64);
     store_exit(builder, exit, EXIT_PC, pc);
@@ -8052,6 +8620,9 @@ fn finish_vm_fallback(
     regs.return_control(builder);
 }
 
+/// Calls a helper that works on the state's own register window. A direct
+/// call's frame lives in its machine window, so there it hands itself to the
+/// resumable entry before anything changes.
 fn emit_helper_call(
     builder: &mut FunctionBuilder<'_>,
     regs: &NativeRegisters,
@@ -8061,7 +8632,60 @@ fn emit_helper_call(
     exit: Value,
     pc: usize,
 ) {
+    if regs.direct_entry {
+        let always = builder.ins().iconst(types::I8, 1);
+        regs.handoff_if(builder, always, exit, pc);
+        return;
+    }
     emit_register_helper_call(builder, regs, affected, helper, args, exit, pc);
+}
+
+/// A direct call's return: the result in machine registers when the frame
+/// owns nothing else and the result is one its caller can hold, and the
+/// trampoline's return from the resumable entry otherwise.
+fn emit_direct_return(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    reg: Reg,
+) {
+    let EmitContext {
+        regs, exit, body, ..
+    } = context;
+    let value = load_reg(builder, regs, reg);
+    let tag = load_tag(builder, regs, reg);
+    let deliverable = match (
+        body.result_scalar,
+        context.tree_results[regs.body_id.0 as usize],
+    ) {
+        (Some(kind), _) => {
+            builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, tag, ScalarKind::from(kind).tag())
+        }
+        (None, true) => builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT),
+        (None, false) => {
+            let mut owned = HEAP_OWNED_TAGS.to_vec();
+            owned.push(SLOT_TREE_OBJECT);
+            emit_tag_in(builder, tag, &owned)
+        }
+    };
+    let undeliverable = builder.ins().icmp_imm_s(IntCC::Equal, deliverable, 0);
+    regs.handoff_if(builder, undeliverable, exit, pc);
+    for other in 0..body.registers {
+        if other == reg
+            || !regs.published[pc][other as usize]
+            || direct_scalar_kind_at(context, pc, other).is_some()
+        {
+            continue;
+        }
+        let tag = load_tag(builder, regs, other);
+        let owns = emit_owns_heap_value(builder, tag);
+        regs.handoff_if(builder, owns, exit, pc);
+    }
+    regs.return_value(builder, value, tag);
 }
 
 fn emit_register_helper_call(
@@ -8986,17 +9610,16 @@ fn emit_backedge(
 
 fn emit_div(
     builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    exit: Value,
+    context: EmitContext<'_>,
     pc: usize,
     dst: Reg,
     operands: (Reg, Reg),
     remainder: bool,
 ) {
     let (lhs, rhs) = operands;
-    let lhs = load_reg(builder, regs, lhs);
-    let rhs = load_reg(builder, regs, rhs);
-    emit_checked_div(builder, regs, exit, pc, dst, (lhs, rhs), remainder);
+    let lhs = load_reg(builder, context.regs, lhs);
+    let rhs = load_reg(builder, context.regs, rhs);
+    emit_checked_div(builder, context, pc, dst, (lhs, rhs), remainder);
 }
 
 #[derive(Clone, Copy)]
@@ -9009,20 +9632,20 @@ enum FloatOp {
 
 fn emit_float(
     builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    exit: Value,
+    context: EmitContext<'_>,
     pc: usize,
     dst: Reg,
     operands: (Reg, Reg),
     operation: FloatOp,
 ) {
+    let regs = context.regs;
     let (a, b) = operands;
     let a = load_float(builder, regs, a);
     let b = load_float(builder, regs, b);
     if matches!(operation, FloatOp::Div) {
         let zero = builder.ins().f64const(Ieee64::with_bits(0));
         let zero = builder.ins().fcmp(FloatCC::Equal, b, zero);
-        trap_if(builder, regs, zero, exit, pc, NativeTrapKind::DivByZero);
+        trap_if(builder, context, zero, pc, NativeTrapKind::DivByZero);
     }
     let value = match operation {
         FloatOp::Add => builder.ins().fadd(a, b),
@@ -9044,7 +9667,7 @@ fn emit_float(
         .iconst(types::I64, 0x7ff0_0000_0000_0000_u64 as i64);
     let masked = builder.ins().band(bits, exponent);
     let non_finite = builder.ins().icmp(IntCC::Equal, masked, exponent);
-    trap_if(builder, regs, non_finite, exit, pc, kind);
+    trap_if(builder, context, non_finite, pc, kind);
     store_reg(builder, regs, dst, bits, ScalarKind::Float);
 }
 
@@ -9056,9 +9679,7 @@ fn emit_div_imm(
     operand: (Reg, i64),
     remainder: bool,
 ) {
-    let EmitContext {
-        regs, exit, sign, ..
-    } = context;
+    let EmitContext { regs, sign, .. } = context;
     let (src, immediate) = operand;
     let lhs = load_reg(builder, regs, src);
     let magnitude = immediate.unsigned_abs();
@@ -9084,14 +9705,7 @@ fn emit_div_imm(
             if immediate < 0 {
                 if immediate == -1 {
                     let overflow = builder.ins().icmp_imm_s(IntCC::Equal, lhs, i64::MIN);
-                    trap_if(
-                        builder,
-                        regs,
-                        overflow,
-                        exit,
-                        pc,
-                        NativeTrapKind::DivOverflow,
-                    );
+                    trap_if(builder, context, overflow, pc, NativeTrapKind::DivOverflow);
                 }
                 builder.ins().ineg(quotient)
             } else {
@@ -9102,13 +9716,12 @@ fn emit_div_imm(
         return;
     }
     let rhs = builder.ins().iconst(types::I64, immediate);
-    emit_checked_div(builder, regs, exit, pc, dst, (lhs, rhs), remainder);
+    emit_checked_div(builder, context, pc, dst, (lhs, rhs), remainder);
 }
 
 fn emit_checked_div(
     builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    exit: Value,
+    context: EmitContext<'_>,
     pc: usize,
     dst: Reg,
     operands: (Value, Value),
@@ -9118,9 +9731,8 @@ fn emit_checked_div(
     let zero = builder.ins().icmp_imm_s(IntCC::Equal, rhs, 0);
     trap_if(
         builder,
-        regs,
+        context,
         zero,
-        exit,
         pc,
         if remainder {
             NativeTrapKind::RemByZero
@@ -9150,32 +9762,27 @@ fn emit_checked_div(
         builder.switch_to_block(joined);
         builder.block_params(joined)[0]
     } else {
-        trap_if(
-            builder,
-            regs,
-            overflow,
-            exit,
-            pc,
-            NativeTrapKind::DivOverflow,
-        );
+        trap_if(builder, context, overflow, pc, NativeTrapKind::DivOverflow);
         builder.ins().sdiv(lhs, rhs)
     };
-    store_reg(builder, regs, dst, value, ScalarKind::Int);
+    store_reg(builder, context.regs, dst, value, ScalarKind::Int);
 }
 
+/// Exits with a trap at `pc`, publishing what the unwind reads there: every
+/// live register and every register that may own a value.
 fn trap_if(
     builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
+    context: EmitContext<'_>,
     condition: Value,
-    exit: Value,
     pc: usize,
     kind: NativeTrapKind,
 ) {
+    let EmitContext { regs, exit, .. } = context;
     let trapped = builder.create_block();
     let continued = builder.create_block();
     builder.ins().brif(condition, trapped, &[], continued, &[]);
     builder.switch_to_block(trapped);
-    regs.spill_all(builder);
+    regs.spill_published(builder, pc);
     regs.spill_fuel(builder, exit);
     regs.store_trap_body(builder, exit);
     let kind = builder.ins().iconst(types::I32, kind as i64);
@@ -9336,10 +9943,14 @@ fn copy_reg(
 }
 
 /// Where native control lands: a loop region's guarded entry when the edge
-/// enters that region from outside it, the target's own block otherwise.
+/// enters that region from outside it, a loop header's preheader when the edge
+/// runs forward to it, and the target's own block otherwise. Every way into a
+/// loop except its back edges meets in the preheader, so the header carries
+/// only what the loop changes.
 #[derive(Clone, Copy)]
 struct Targets<'a> {
     blocks: &'a [Block],
+    preheaders: &'a [Option<Block>],
     guarded: &'a [Option<Block>],
     regions: &'a [usize],
 }
@@ -9349,6 +9960,7 @@ impl Targets<'_> {
         let block = *self.blocks.get(to)?;
         Some(match self.guarded[to] {
             Some(entry) if self.regions[from] != self.regions[to] => entry,
+            _ if to > from => self.preheaders[to].unwrap_or(block),
             _ => block,
         })
     }
@@ -9512,7 +10124,7 @@ mod tests {
     fn joining_a_compact_task_consumes_its_handle() {
         let mut state = materialized_tree_state();
         state.materialize_elided_allocations = false;
-        let task = NativeScalarTask::new(state.task_arena.clone());
+        let task = NativeScalarTask::new(state.task_arena());
         task.set_done(NativeValue::Int(42));
         state.write_native_object(0, NativeObject::ScalarTask(task));
         let state_ptr = std::ptr::from_mut(&mut state);
@@ -9522,7 +10134,11 @@ mod tests {
         assert_eq!(unsafe { task_join(state_ptr, 1, 0) }, HELPER_SUCCESS);
         assert_eq!(state.registers[1], SLOT_UNINIT);
         assert_eq!(state.read(1), Some(NativeValue::Int(42)));
-        let arena = state.task_arena.borrow();
+        let arena = state
+            .task_arena
+            .as_ref()
+            .expect("a published task")
+            .borrow();
         assert!(arena.entries[0].is_none());
         assert_eq!(arena.free, [0]);
     }
@@ -10324,7 +10940,7 @@ mod tests {
         let mut state = native.start_region(BodyId(0)).expect("native push region");
         state.materialize_elided_allocations = false;
         state.write_object(0, GuestValue::List(WzList::new(Vec::new())));
-        let task = NativeScalarTask::new(state.task_arena.clone());
+        let task = NativeScalarTask::new(state.task_arena());
         task.set_done(NativeValue::Int(9));
         state.write_native_object(2, NativeObject::ScalarTask(task));
         state.write(4, NativeValue::Bool(false));
@@ -10502,6 +11118,136 @@ mod tests {
             direct_tree_read_only(&program, &[true, true, true]),
             vec![true, false, false]
         );
+    }
+
+    /// What one loop header of a generated function carries across its back
+    /// edges: every block parameter, and those among them that are the same on
+    /// every back edge, the same constant on every edge, or never read inside
+    /// the loop.
+    #[derive(Debug, PartialEq)]
+    struct Carried {
+        params: usize,
+        invariant: usize,
+        constant: usize,
+        unread: usize,
+    }
+
+    fn loop_carried(function: &cranelift::codegen::ir::Function) -> Vec<Carried> {
+        use cranelift::codegen::dominator_tree::DominatorTree;
+        use cranelift::codegen::flowgraph::ControlFlowGraph;
+        use cranelift::codegen::ir::{BlockArg, Inst, InstructionData, Opcode, ValueDef};
+
+        let cfg = ControlFlowGraph::with_function(function);
+        let domtree = DominatorTree::with_function(function, &cfg);
+        let dfg = &function.dfg;
+        let argument = |inst: Inst, target: Block, index: usize| {
+            dfg.insts[inst]
+                .branch_destination(&dfg.jump_tables, &dfg.exception_tables)
+                .iter()
+                .filter(|call| call.block(&dfg.value_lists) == target)
+                .map(|call| match call.args(&dfg.value_lists).nth(index) {
+                    Some(BlockArg::Value(value)) => dfg.resolve_aliases(value),
+                    other => panic!("a back edge passes a plain value, not {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        let constant = |value: Value| match dfg.value_def(value) {
+            ValueDef::Result(inst, 0) => match dfg.insts[inst] {
+                InstructionData::UnaryImm {
+                    opcode: Opcode::Iconst,
+                    imm,
+                } => Some(imm.bits()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let mut carried = Vec::new();
+        for header in function.layout.blocks() {
+            let latches: Vec<_> = cfg
+                .pred_iter(header)
+                .filter(|pred| domtree.dominates(header, pred.block, &function.layout))
+                .collect();
+            if latches.is_empty() {
+                continue;
+            }
+            let mut members = HashSet::from([header]);
+            let mut work: Vec<_> = latches.iter().map(|latch| latch.block).collect();
+            while let Some(block) = work.pop() {
+                if members.insert(block) {
+                    work.extend(cfg.pred_iter(block).map(|pred| pred.block));
+                }
+            }
+            let params = dfg.block_params(header);
+            let mut summary = Carried {
+                params: params.len(),
+                invariant: 0,
+                constant: 0,
+                unread: 0,
+            };
+            for (index, param) in params.iter().copied().enumerate() {
+                let back: Vec<_> = latches
+                    .iter()
+                    .flat_map(|latch| argument(latch.inst, header, index))
+                    .collect();
+                if back.iter().all(|value| *value == param) {
+                    summary.invariant += 1;
+                }
+                let incoming: Vec<_> = cfg
+                    .pred_iter(header)
+                    .flat_map(|pred| argument(pred.inst, header, index))
+                    .map(constant)
+                    .collect();
+                if incoming
+                    .iter()
+                    .all(|value| value.is_some() && *value == incoming[0])
+                {
+                    summary.constant += 1;
+                }
+                let read = members.iter().any(|block| {
+                    function.layout.block_insts(*block).any(|inst| {
+                        dfg.inst_args(inst)
+                            .iter()
+                            .any(|value| dfg.resolve_aliases(*value) == param)
+                    })
+                });
+                if !read {
+                    summary.unread += 1;
+                }
+            }
+            carried.push(summary);
+        }
+        carried
+    }
+
+    #[test]
+    fn a_hot_native_loop_carries_only_what_it_uses() {
+        let source = include_str!(
+            "../tests/fixtures/embedded/programs/memory/a_hot_native_loop_carries_only_what_it_uses-01.wzi"
+        );
+        let module = crate::project::analyze_source("main", "main.wzi", source.to_string())
+            .expect("program analyzes");
+        let session = crate::api::Session::from_modules(vec![module], 0).expect("program session");
+        let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&session.checked, &units).expect("program compiles");
+        let main = program
+            .fn_body(session.checked.main_fn().expect("program main"))
+            .expect("main body");
+        let mut loops = None;
+        NativeProgram::compile_observed(&program, &mut |body, function| {
+            if body == main {
+                loops = Some(loop_carried(function));
+            }
+        })
+        .expect("program lowers natively");
+        let loops = loops.expect("main compiles natively");
+        assert!(loops.iter().any(|carried| carried.params > 0), "{loops:?}");
+        for carried in &loops {
+            assert_eq!(
+                (carried.invariant, carried.constant, carried.unread),
+                (0, 0, 0),
+                "{loops:?}"
+            );
+        }
     }
 
     #[test]

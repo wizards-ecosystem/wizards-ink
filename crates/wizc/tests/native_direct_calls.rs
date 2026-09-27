@@ -1,0 +1,344 @@
+//! ADR-0137's permit and continuation controls on the native tier's direct
+//! calls. Each control runs beside its success counterpart, natively, natively
+//! with memory counters (which turn the tree arena off), and on the VM, and
+//! all three must agree.
+#![cfg(not(target_family = "wasm"))]
+
+use wizc::execution::{ExecutionOptions, ExecutionProfile};
+use wizc::native::{NativeProgram, NativeTransitions};
+use wizc::project;
+
+#[derive(Debug, PartialEq)]
+struct Observed {
+    stdout: String,
+    failure: Option<String>,
+}
+
+/// The two native runs' transitions: with the tree arena, and counted.
+struct Transitions {
+    arena: NativeTransitions,
+    counted: NativeTransitions,
+}
+
+fn profile(max_call_depth: u32) -> ExecutionProfile {
+    ExecutionOptions { max_call_depth }
+        .validate()
+        .expect("a supported profile")
+}
+
+/// Runs `source` three ways, after checking that native code enters each
+/// function in `native` at its first instruction, so its calls run natively.
+fn agreed(source: &str, profile: ExecutionProfile, native: &[&str]) -> (Observed, Transitions) {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = wizc::vm::compile(&checked, &units).expect("program compiles");
+    let compiled = NativeProgram::compile(&program).expect("program lowers natively");
+    for name in native {
+        let body = program
+            .bodies()
+            .iter()
+            .position(|body| body.name == *name)
+            .expect("fixture function");
+        assert!(
+            compiled.supports_region(wizc::vm::code::BodyId(body as u32), 0),
+            "{name} is entered natively"
+        );
+    }
+    let native = compiled;
+    let main = checked.main_fn().expect("program main");
+    let observe = |native: Option<&NativeProgram>| {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let failure = {
+            let mut driver = wizc::runtime::ProductionDriver::new(
+                Vec::new(),
+                wizc::interp::eval::TEST_SEED,
+                &mut stdout,
+                &mut stderr,
+            );
+            let mut machine = match native {
+                Some(native) => wizc::vm::Vm::new_native_with_profile(
+                    &program,
+                    &checked,
+                    &mut driver,
+                    native,
+                    profile,
+                ),
+                None => wizc::vm::Vm::new_with_profile(&program, &checked, &mut driver, profile),
+            }
+            .expect("a supported profile");
+            machine
+                .call_named_fn(main)
+                .err()
+                .map(|panic| wizc::interp::render_panic(&panic, &units))
+        };
+        assert!(stderr.is_empty());
+        Observed {
+            stdout: String::from_utf8(stdout).expect("utf-8 output"),
+            failure,
+        }
+    };
+    let vm = observe(None);
+    wizc::native::reset_transitions();
+    let arena = observe(Some(&native));
+    let arena_transitions = wizc::native::transitions();
+    wizc::memory::reset_runtime_counters();
+    wizc::native::reset_transitions();
+    let counted = observe(Some(&native));
+    let counted_transitions = wizc::native::transitions();
+    wizc::memory::stop_runtime_counters();
+    assert_eq!(arena, vm);
+    assert_eq!(counted, vm);
+    (
+        vm,
+        Transitions {
+            arena: arena_transitions,
+            counted: counted_transitions,
+        },
+    )
+}
+
+fn failure(observed: &Observed) -> &str {
+    observed.failure.as_deref().expect("the run fails")
+}
+
+#[test]
+fn depth_refusal_at_the_exact_limit_inside_a_nested_direct_call() {
+    let exact = include_str!(
+        "fixtures/embedded/programs/native_direct_calls/depth_refusal_at_the_exact_limit_inside_a_nested_direct_call-01.wzi"
+    );
+    let (observed, transitions) = agreed(exact, profile(64), &["down"]);
+    assert_eq!(observed.stdout, "62\n");
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.arena.call_exits, 0);
+
+    let (observed, transitions) = agreed(exact, profile(63), &["down"]);
+    assert!(
+        failure(&observed)
+            .starts_with("resource limit reached: guest-call-depth (limit 63, attempted 64)\n"),
+        "{observed:?}"
+    );
+    assert_eq!(transitions.arena.call_exits, 1);
+
+    let (observed, transitions) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/depth_refusal_at_the_exact_limit_inside_a_nested_direct_call-02.wzi"
+        ),
+        profile(64),
+        &["down"],
+    );
+    assert!(
+        failure(&observed)
+            .starts_with("resource limit reached: guest-call-depth (limit 64, attempted 65)\n"),
+        "{observed:?}"
+    );
+    assert_eq!(transitions.arena.call_exits, 1);
+}
+
+#[test]
+fn a_yield_inside_a_nested_direct_call_resumes_with_the_same_permits() {
+    let (observed, transitions) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/a_yield_inside_a_nested_direct_call_resumes_with_the_same_permits-01.wzi"
+        ),
+        profile(300),
+        &["down", "spin"],
+    );
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.arena.region_starts, 1);
+
+    let (observed, transitions) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/a_yield_inside_a_nested_direct_call_resumes_with_the_same_permits-02.wzi"
+        ),
+        profile(300),
+        &["down", "spin"],
+    );
+    assert!(
+        failure(&observed)
+            .starts_with("resource limit reached: guest-call-depth (limit 300, attempted 301)\n"),
+        "{observed:?}"
+    );
+    assert_eq!(transitions.arena.region_starts, 1);
+}
+
+#[test]
+fn a_fallback_inside_a_nested_direct_call_matches_the_vm() {
+    let (observed, transitions) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/a_fallback_inside_a_nested_direct_call_matches_the_vm-01.wzi"
+        ),
+        ExecutionProfile::default(),
+        &["outer"],
+    );
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.arena.call_exits, 0);
+    assert!(transitions.counted.vm_fallbacks > 1);
+
+    let (observed, transitions) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/a_fallback_inside_a_nested_direct_call_matches_the_vm-02.wzi"
+        ),
+        ExecutionProfile::default(),
+        &["outer"],
+    );
+    assert!(
+        failure(&observed).starts_with("panic: Int overflow in `*`\n"),
+        "{observed:?}"
+    );
+    assert!(transitions.counted.vm_fallbacks > 1);
+}
+
+#[test]
+fn a_trap_inside_a_nested_direct_call_matches_the_vm() {
+    let (observed, transitions) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/a_trap_inside_a_nested_direct_call_matches_the_vm-01.wzi"
+        ),
+        ExecutionProfile::default(),
+        &["scaled"],
+    );
+    assert_eq!(observed.stdout, "175\nclosed held\n");
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.arena.region_starts, 1);
+
+    let (observed, transitions) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/a_trap_inside_a_nested_direct_call_matches_the_vm-02.wzi"
+        ),
+        ExecutionProfile::default(),
+        &["scaled"],
+    );
+    assert_eq!(observed.stdout, "closed held\n");
+    assert!(
+        failure(&observed).starts_with("panic: Int overflow in `*`\n"),
+        "{observed:?}"
+    );
+    assert_eq!(transitions.arena.region_starts, 1);
+}
+
+#[test]
+fn a_panic_inside_a_nested_direct_call_matches_the_vm() {
+    let (observed, transitions) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/a_panic_inside_a_nested_direct_call_matches_the_vm-01.wzi"
+        ),
+        ExecutionProfile::default(),
+        &["ratio"],
+    );
+    assert_eq!(observed.stdout, "60\nclosed held\n");
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.arena.region_starts, 1);
+
+    let (observed, transitions) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/a_panic_inside_a_nested_direct_call_matches_the_vm-02.wzi"
+        ),
+        ExecutionProfile::default(),
+        &["ratio"],
+    );
+    assert_eq!(observed.stdout, "closed held\n");
+    assert!(
+        failure(&observed).starts_with("panic: division by zero\n"),
+        "{observed:?}"
+    );
+    assert_eq!(transitions.arena.region_starts, 1);
+}
+
+#[test]
+fn cancellation_while_suspended_in_a_nested_direct_call_matches_the_vm() {
+    let (observed, _) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/cancellation_while_suspended_in_a_nested_direct_call_matches_the_vm-01.wzi"
+        ),
+        ExecutionProfile::default(),
+        &["count"],
+    );
+    assert_eq!(observed.stdout, "16409\n");
+    assert_eq!(observed.failure, None);
+
+    let (observed, _) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/cancellation_while_suspended_in_a_nested_direct_call_matches_the_vm-02.wzi"
+        ),
+        ExecutionProfile::default(),
+        &["count"],
+    );
+    assert_eq!(observed.stdout, "");
+    assert!(
+        failure(&observed).starts_with("panic: division by zero\n"),
+        "{observed:?}"
+    );
+}
+
+#[test]
+fn cancellation_while_resident_at_a_yield_matches_the_vm() {
+    let (observed, _) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/cancellation_while_resident_at_a_yield_matches_the_vm-01.wzi"
+        ),
+        ExecutionProfile::default(),
+        &["down", "spin"],
+    );
+    assert_eq!(observed.failure, None);
+
+    let (observed, _) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/cancellation_while_resident_at_a_yield_matches_the_vm-02.wzi"
+        ),
+        ExecutionProfile::default(),
+        &["down", "spin"],
+    );
+    assert_eq!(observed.stdout, "");
+    assert!(
+        failure(&observed).starts_with("panic: division by zero\n"),
+        "{observed:?}"
+    );
+}
+
+#[test]
+fn a_summarized_return_through_a_direct_call_matches_the_vm() {
+    let (observed, transitions) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/a_summarized_return_through_a_direct_call_matches_the_vm-01.wzi"
+        ),
+        profile(52),
+        &["count"],
+    );
+    assert_eq!(observed.stdout, "50\n");
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.arena.call_exits, 0);
+
+    let (observed, transitions) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/a_summarized_return_through_a_direct_call_matches_the_vm-02.wzi"
+        ),
+        profile(52),
+        &["count"],
+    );
+    assert!(
+        failure(&observed)
+            .starts_with("resource limit reached: guest-call-depth (limit 52, attempted 53)\n"),
+        "{observed:?}"
+    );
+    assert_eq!(transitions.arena.call_exits, 1);
+}
+
+#[test]
+fn a_spawn_refused_at_zero_allowance_publishes_nothing() {
+    let (observed, transitions) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/a_spawn_refused_at_zero_allowance_publishes_nothing-01.wzi"
+        ),
+        profile(1),
+        &[],
+    );
+    assert_eq!(observed.stdout, "6\n");
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.arena.spawn_exits, 0);
+}

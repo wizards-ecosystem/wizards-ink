@@ -432,3 +432,124 @@ fn a_tree_loop_that_outlives_its_quantum_stays_linear() {
         "2,000,000 links took {short_time:?}, 4,000,000 links took {long_time:?}"
     );
 }
+
+/// Runs a program on the VM and natively at the scheduler's own quantum, which
+/// must agree, and returns the native run with the transitions it made.
+#[cfg(not(target_family = "wasm"))]
+fn transitions_of(source: &str, label: &str) -> (Observed, wizc::native::NativeTransitions) {
+    let (session, program, native) = compiled(source);
+    let vm = observe(&session, &program, None);
+    wizc::native::reset_transitions();
+    let observed = observe(&session, &program, Some(&native));
+    let transitions = wizc::native::transitions();
+    assert_eq!(observed, vm, "{label}");
+    wizc::memory::reset_runtime_counters();
+    let counted = observe(&session, &program, Some(&native));
+    wizc::memory::stop_runtime_counters();
+    assert_eq!(counted, vm, "{label}");
+    (observed, transitions)
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_recursive_native_call_graph_makes_no_call_exits() {
+    let (observed, transitions) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_recursive_native_call_graph_makes_no_call_exits-01.wzi"
+        ),
+        "build and sum",
+    );
+    assert_eq!(observed.stdout, "32640\n");
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.call_exits, 0, "{transitions:?}");
+
+    let (observed, transitions) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_recursive_native_call_graph_makes_no_call_exits-02.wzi"
+        ),
+        "an overflow in a nested sum",
+    );
+    let failure = observed.failure.expect("the sum overflows");
+    assert!(
+        failure.starts_with("panic: Int overflow in `+`\n"),
+        "{failure}"
+    );
+    assert_eq!(transitions.call_exits, 0, "{transitions:?}");
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_yielding_native_loop_keeps_one_state() {
+    let (observed, transitions) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_yielding_native_loop_keeps_one_state-01.wzi"
+        ),
+        "a yielding loop",
+    );
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.region_starts, 1, "{transitions:?}");
+
+    let (observed, transitions) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_yielding_native_loop_keeps_one_state-02.wzi"
+        ),
+        "an overflow after yields",
+    );
+    let failure = observed.failure.expect("an element overflows");
+    assert!(
+        failure.starts_with("panic: Int overflow in `*`\n")
+            || failure.starts_with("panic: Int overflow in `+`\n"),
+        "{failure}"
+    );
+    assert_eq!(transitions.region_starts, 1, "{transitions:?}");
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_yield_inside_nested_native_calls_returns_without_fallback() {
+    let (observed, transitions) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_yield_inside_nested_native_calls_returns_without_fallback-01.wzi"
+        ),
+        "yields inside build and sum",
+    );
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.vm_fallbacks, 1, "{transitions:?}");
+
+    let (observed, transitions) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_yield_inside_nested_native_calls_returns_without_fallback-02.wzi"
+        ),
+        "an overflow after yields inside build and sum",
+    );
+    let failure = observed.failure.expect("a later sum overflows");
+    assert!(
+        failure.starts_with("panic: Int overflow in `+`\n"),
+        "{failure}"
+    );
+    assert_eq!(transitions.vm_fallbacks, 0, "{transitions:?}");
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_hot_native_loop_carries_only_what_it_uses() {
+    let (observed, _) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_hot_native_loop_carries_only_what_it_uses-01.wzi"
+        ),
+        "a hot loop",
+    );
+    assert_eq!(observed.failure, None);
+
+    let (observed, _) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_hot_native_loop_carries_only_what_it_uses-02.wzi"
+        ),
+        "an overflow in a hot loop",
+    );
+    let failure = observed.failure.expect("the total overflows");
+    assert!(
+        failure.starts_with("panic: Int overflow in `+`\n"),
+        "{failure}"
+    );
+}

@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{
     CallAdmission, CallableIdentity, ExecutionProfile, FailureSite, ResourceLimit, TaskKey,
@@ -7,15 +7,19 @@ use super::{
 pub(crate) struct CallDepth {
     profile: ExecutionProfile,
     active: u32,
-    identity: Rc<()>,
+    identity: u64,
 }
 
 #[derive(Debug)]
 #[must_use]
 pub(crate) struct CallPermit {
-    identity: Rc<()>,
+    identity: u64,
     depth: u32,
 }
+
+/// Distinguishes every task execution's call depth, so a permit retires only
+/// in the execution that admitted it.
+static IDENTITIES: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
 #[must_use]
@@ -37,7 +41,7 @@ impl CallDepth {
         Self {
             profile,
             active: 0,
-            identity: Rc::new(()),
+            identity: IDENTITIES.fetch_add(1, Ordering::Relaxed),
         }
     }
 
@@ -59,7 +63,7 @@ impl CallDepth {
         }
         self.active += 1;
         Ok(CallPermit {
-            identity: Rc::clone(&self.identity),
+            identity: self.identity,
             depth: self.active,
         })
     }
@@ -76,8 +80,8 @@ impl CallDepth {
     }
 
     pub(crate) fn retire(&mut self, permit: CallPermit) {
-        assert!(
-            Rc::ptr_eq(&self.identity, &permit.identity),
+        assert_eq!(
+            self.identity, permit.identity,
             "a call permit retires in its original task execution"
         );
         assert_eq!(

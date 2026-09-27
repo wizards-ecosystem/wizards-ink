@@ -172,9 +172,11 @@ value depth never consumes the parser's host-stack allowance.
 Compact native task records use last-handle retirement and a reusable slot arena; an
 escaping materialized task owns its result through the ordinary guest heap, and a completed
 join consumes the native handle. Sequential spawn/join therefore retains storage
-proportional to peak live tasks, not total spawns. Suspended direct calls likewise recycle
-their register snapshots in proportion to peak suspended depth and consume the same
-argument window as synchronous calls when they complete. Native map cardinality estimates
+proportional to peak live tasks, not total spawns. Direct calls keep their register
+windows in one buffer per compiled program, 256 levels deep; a call chain that leaves
+compiled code copies its windows into state-local vectors that are reused in proportion to
+peak suspended depth, and a suspended call consumes the same argument window as a
+synchronous call when it completes. Native map cardinality estimates
 can accelerate growth only within the next geometric capacity step; they never authorize a
 one-shot allocation proportional to an arbitrary key bound.
 
@@ -198,11 +200,15 @@ The five-sample schema-3 Cranelift comparison retained on 2026-09-02 held all se
 with matching checksums, exact counters, mechanically verified native loop/recursion
 coverage, clean source revision, toolchain and artifact identities, and every raw
 measurement. Recursive aggregate storage belongs to one native state at a time: a
-continuation suspended by a scheduler yield or a spawn handoff carries its arena to the
-state that resumes it, and every other native entry starts a fresh arena. A yielding
-native continuation therefore keeps one append-only arena for its whole life. The compiled
-program reuses one ownership-released high-water field buffer; this representation reuse
-is outside guest heap accounting and is governed by ADR-0107.
+continuation suspended by a scheduler yield stays resident in its state, arena included,
+until it resumes; a native spawn does not suspend its parent; and every other native
+entry starts a fresh arena. A yielding native continuation therefore keeps one
+append-only arena for its whole life. The compiled program reuses one ownership-released
+high-water field buffer, and a native closure task that finishes in its first chunk hands
+its state to the body's next task when the state holds nothing that can outlive the task:
+no call, no object, no started task, and a tree arena no aggregate shares and that holds
+no buffer. This representation reuse is outside guest heap accounting and is governed by
+ADR-0107.
 [The benchmark record](../../benchmarks/memory/RESULTS.md) holds every later run,
 including rows outside the threshold, and the rerun requirements.
 

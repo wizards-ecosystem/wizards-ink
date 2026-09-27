@@ -1,0 +1,13 @@
+fn main() uses io {
+    var values: List<Int> = []
+    for i in 0..4096 {
+        values.push(i)
+    }
+    var total = 0
+    for i in 0..50000 {
+        let at = i % 4096
+        values[at] = values[at] + i + 1
+        total += values[(at * 17 + 3) % 4096]
+    }
+    print("{total}")
+}
