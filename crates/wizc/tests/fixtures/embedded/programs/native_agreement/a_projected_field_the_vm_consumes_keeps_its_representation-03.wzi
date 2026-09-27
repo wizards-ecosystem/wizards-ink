@@ -51,10 +51,24 @@ fn show(b: Box<Int>) -> String {
     "item {b.item}"
 }
 
+struct Holder<T> {
+    value: T
+}
+
+fn rehold<T: Copy>(b: Box<T>) -> Holder<T> {
+    Holder(value: b.item)
+}
+
+fn show_held(h: Holder<Int>) -> String {
+    "value {h.value}"
+}
+
 fn main() uses io {
     print("{measure(0)} {measure(1)} {measure(2)}")
     let b = inner(boxed(4))
     print(show(b))
     let c = inner(inner(boxed(9)))
     print("{c.item + 1}")
+    let h = rehold(boxed(5))
+    print(show_held(h))
 }

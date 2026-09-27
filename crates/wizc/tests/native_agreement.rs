@@ -277,7 +277,7 @@ fn a_projected_field_the_vm_consumes_keeps_its_representation() {
             "fixtures/embedded/programs/native_agreement/a_projected_field_the_vm_consumes_keeps_its_representation-03.wzi"
         ),
         "measure",
-        "0 107 10\nitem 4\n10\n",
+        "0 107 10\nitem 4\n10\nvalue 5\n",
     );
 }
 
