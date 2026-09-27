@@ -11,12 +11,13 @@ program natively and run every one with a `main` on both tiers through one launc
 corpus alone does not catch the central defect: with it restored, every program outside the
 lane's fixtures still agrees.
 
-- Date: 2026-09-26, revised 2026-09-27 after review 1
+- Date: 2026-09-26, revised 2026-09-27 after reviews 1 and 2
 - Lifecycle: implementation record
 - Change: `0425753` (the first repairs and tests), `e1ee597` (a fixture for the generic-payload
   shape), `f74759f` (constant-time FIFO scheduling in the simulation driver), `c78eb54` (one
-  launcher for both tiers) and `db969ac` (fused constructions and the corpus module groups),
-  whose unit test `6774871` and `2cc0b42` revise, on `lane/native-correctness` from
+  launcher for both tiers), `db969ac` (fused constructions and the corpus module groups),
+  whose unit test `6774871`, `2cc0b42` and `8b28a13` revise, and `6a412ff` (modules from the
+  whole directory, the launcher's refusal test), on `lane/native-correctness` from
   `b18b45c`
 - Evidence classes: `tested` unless a paragraph says otherwise
 
@@ -51,8 +52,8 @@ lane's fixtures still agrees.
 | 6 | `CheckPlace` was native for any path while its lowering handles only an empty path or one list index | `cd619af` | `instruction N lost list-place eligibility` |
 | 7 | A fused pair construction continued at the first instruction it absorbed | `cd619af` | Cranelift `invalid block reference` on `generated/selfhost` |
 | 8 | Fusers did not refuse instructions an earlier fusion covered, so fusions overlapped | `cd619af` | Cranelift `invalid block reference` on a three-deep constructor; host panic |
-| 9 | A direct body fused struct projections its lowering never emits, dropping the store, load and projection | `cd619af` | wrong answers, masked when the projection's register still held the field |
-| 10 | A fused struct projection with a copy in the middle left the copy to be emitted after the fused operation had jumped on | `cd619af` | none: the copy emits no instruction, so the closed block took it silently |
+| 9 | A direct body fused struct projections its lowering never emits, dropping the store, load and projection | `cd619af` | a wrong answer on field 1; field 0 agreed because the projection's register still held the field |
+| 10 | A fused struct projection with a copy in the middle emitted the copy after the fused operation had jumped on | `cd619af` | none in the corpus; a Cranelift frontend panic ("you cannot add an instruction to a block already filled") in a unit test |
 
 The attribution is from source (`git log -S` on each expression), not from builds of those
 commits; the behavior is from `b18b45c` unless a row says otherwise. Defects 8 to 10 were
@@ -193,28 +194,35 @@ wrappers.
   covered instruction.
 - **Direct bodies (9).** A direct body lowers every construction as a tree
   (`emit_tree_construct`), so it never emits a fused struct projection, but the fuser ran
-  for it anyway and its store, load and projection were skipped. `second`, which returns
-  `n + Boxed(value: n + 1, other: n * 10).other`, printed `3` where the VM prints `22`; the
-  same shape on field 0 agreed only because the skipped projection's register still held
-  the field's value from the construction's argument. Repair: struct projections are fused
-  only in bodies the VM runs, as pairs already were.
+  for it anyway and its store, load and projection were skipped. At `b18b45c` and at
+  `ad9bf4e` the fixture prints `66 5 5` where the VM prints `66 5 22`: `second`, which
+  returns `n + Boxed(value: n + 1, other: n * 10).other`, gives `5` for `22`, and `first`,
+  the same shape on field 0, agrees only because the skipped projection's register still
+  held the field's value from the construction's argument. Restoring the fusion in direct
+  bodies at the lane's head, where the argument registers are released differently, prints
+  `66 3 3`: both fields go wrong. Repair: struct projections are fused only in bodies the VM
+  runs, as pairs already were.
 - **The copy in the middle (10).** A fused struct projection may span one scalar copy
   between the store and the load. The copy was left for the instruction loop to emit after
   the fused operation had continued to the instruction following the projection. When that
   instruction starts a block (a jump target, or after an instruction native code does not
   run), the fused operation ends with a jump, and the loop then emitted the copy after it,
-  in the closed block. Review 1 argued this fails in Cranelift. A unit test that builds the
-  shape shows it does not: a copy between scalars lowers to SSA variable definitions only,
-  no instruction lands in the closed block, and the builder hands the definition to the
-  successor, so the loop still printed the right sum with the base handling restored. The
-  order was wrong, not the answer. Repair: the fused operation covers the copy and emits it
-  itself (`emit_scalar_shuffle`), after the projection, which reads none of the copy's
-  registers, so the cover is contiguous and the continuation is exact. A scan of the
+  in the closed block. A scalar copy emits instructions (the tag constant `store_reg`
+  builds, and for a move the cleared source's), and cranelift-frontend 0.135.2 refuses an
+  instruction added to a filled block: the unit test below, in a body the VM runs, panics
+  with "you cannot add an instruction to a block already filled" once the base handling is
+  restored, in a debug build (in a release build the assertion is compiled out and the
+  function would fail verification or run without the copy; that case is argued). Repair:
+  the fused operation covers the copy and emits it itself (`emit_scalar_shuffle`), after
+  the projection, which reads none of the copy's registers, so the cover is contiguous and
+  the continuation is exact. A scan of the
   corpus's bytecode, the rehearsal excluded, finds seven store-load-projection windows;
   none is followed by a jump target, and the two with a copy in the middle, in `frame_reuse`
   and the `vm` fixture `native_regions_construct_and_consume_scalar_structs-01`, are
   followed by an `AddInt` that native code runs, so the flaw never showed. The unit test
-  below builds the failing shape.
+  below builds the failing shape. The lane's first version of that test built a direct body,
+  where no struct projection fuses, and so never reached this lowering; the record's
+  earlier statement that the base handling was harmless rested on it and was wrong.
 
 ## The launcher and the simulation driver
 
@@ -225,7 +233,13 @@ compiles the program and runs it on the VM. `run_main_with_driver` and
 `run_main_with_profile` are its VM entry points, with unchanged signatures, because their
 callers live in tests and in `wzi`, which this lane does not own
 ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)'s "the same
-program on either tier").
+program on either tier"). A tier whose program or lowering belongs to another program is
+refused before anything runs, with exit code 1 and an `error:` failure, and the driver is
+still finished; `the_launcher_refuses_a_native_program_compiled_from_another_program` checks
+the refusal and the matching success, both replaying one recording of the VM's run, so the
+refused launch's replay reports the recorded events it never saw. On `wasm32`, where there
+is no native tier, the launcher's tier parameter is uninhabited, and
+`cargo clippy -p wizc --target wasm32-unknown-unknown --locked -- -D warnings` is clean.
 
 `SimulationDriver` chose a queued task by copying the whole ready queue into a list, under
 every strategy; with 100,000 tasks (`green_fanout`) a first-in, first-out simulation was
@@ -252,7 +266,7 @@ every probe shape of the diagnosis and every shape above:
 | `payload_schemas_that_differ_by_field_tag_stay_distinct` | `-01` s16; `-02` s18 (the other declaration order) with s17 as a function |
 | `a_direct_predicate_checks_the_tag_before_the_schema_table` | `-01` s10 with list elements, which reach the predicate as VM objects, for a variant with more than four schemas |
 | `a_nested_constructor_compiles_natively_like_the_vm` | `-01` a three-deep struct in a direct body; `-02` `Some(Some(Some(n)))` in a direct body; `-03` both in a body the VM runs; `-04` a pair overlapping a struct projection |
-| `a_fused_struct_projection_keeps_its_shuffle` | `-01` defect 9 on both fields of a two-field struct |
+| `a_direct_body_runs_every_instruction_a_struct_fusion_would_cover` | `-01` defect 9 on both fields of a two-field struct |
 
 Unit tests:
 
@@ -263,10 +277,10 @@ Unit tests:
   requires the `Int`, `Float` and `Bool` facts of pattern projections and none for the
   `Option` fields beside them.
 - `native::tests::a_fused_struct_projection_continues_at_a_jump_target_after_its_shuffle`
-  builds a loop whose fused struct projection is followed by a jump target, with and
-  without a copy in the middle, and requires the loop's result and then the fusion's cover.
-  Its result holds with the base handling of the copy (defect 10 above); only the cover
-  assertion catches that handling.
+  builds a loop, in a body the VM runs (an unreachable empty list keeps it from being
+  direct), whose fused struct projection is followed by a jump target, with and without a
+  copy in the middle. It requires that compilation fuses the projection, from the same
+  eligibility, entries and fuser the compiler uses, and that the loop returns its sum.
 - `runtime::tests::fifo_scheduling_cost_is_independent_of_the_queue_length` makes 2,000
   FIFO decisions over wrapped queues of 16 and of 1,000,000 tasks and requires the long
   queue's time to stay within four times the short one's plus 100 ms; copying the queue
@@ -281,32 +295,37 @@ The corpus is every `.wzi` file under `crates/wizc/tests/fixtures/embedded/progr
 (1,052 files) and the `generated/selfhost` project: 1,053 sources. A source is a program
 when it has no syntax diagnostics, checks without errors and compiles to WIR-M.
 
-- Module groups. A fixture group is the files of one directory whose names differ only in
-  their `-NN` suffix. A source that imports modules other than `std`'s is compiled as `main`
-  with other files of its group as those modules: the first assignment, in name and file
-  order, that checks, as the fixture's own test loads the group. 19 programs load this way,
-  among them `vm/modules_agree-02` with `geometry` and `run/project_modules_run_qualified-02`.
-- Not programs: 12 sources with syntax errors, 389 that do not check alone, and 21 importers
-  with no assignment of their group that checks. The owning tests of six of those 21
-  (`traits`, `queries`, `imports`, `project`, `check` and `overloads` fixtures) assert
-  diagnostics; the others were not read one by one. No source failed WIR-M compilation.
+- Module groups. A source that imports modules other than `std`'s is compiled as `main`
+  with other files of its directory as those modules. The candidates for a module are the
+  files that declare (as a function, type, trait, constant or module value) every name the
+  source takes from it, those of the source's own fixture group (the same file name up to
+  the `-NN` suffix) first; the first assignment that checks is the program. 20 programs load
+  this way, among them `vm/modules_agree-02` with `geometry`,
+  `run/project_modules_run_qualified-02`, and
+  `overloads/a_shadowed_tier_answers_a_call_the_winner_cannot_take-02` with `shapes` from
+  another group's file, as its own test loads it.
+- Not programs: 12 sources with syntax errors, 389 that do not check alone, and 20 importers
+  with no assignment that checks. Review 2 read the owning tests of all 20: each asserts
+  diagnostics or a load failure. No source failed WIR-M compilation.
 - `every_corpus_program_compiles_natively` requires `NativeProgram::compile` to succeed on
-  all 631 programs and prints the counts by reason. A refusal is an instruction or body left
+  all 632 programs and prints the counts by reason. A refusal is an instruction or body left
   to the VM, which compilation reports as success, so every error, and every panic, is a
   failure.
 - `every_corpus_program_runs_natively_like_the_vm` launches every program with a `main`,
-  457 of them, through `run_main_on` on both tiers and requires equal outcomes, exit codes
+  458 of them, through `run_main_on` on both tiers and requires equal outcomes, exit codes
   included, and no host panic on the VM. The 174 others have no `main`. A `main` that takes
   the root capability runs natively too.
 - Determinism by construction: `SimulationDriver` with `ScheduleStrategy::Fifo`, whose
   arguments, files, environment, clock, input and entropy are fixed data.
-- Both tests share one analysis of the corpus per test binary. Runtime, debug build on the
-  shared Windows host: 153 s for the binary with both tests in the workspace gate at
-  `d514753`, and 288 s in a run beside other builds, against 480 s in the gate at `ad9bf4e`
-  when each test analyzed the corpus itself; the memory workloads take 0.4 to 9.8 s each.
-- Floors are the measured counts: 631 programs compiled and 457 run.
+- Both tests share one selection of the corpus per test binary, kept as plain source text,
+  and each compiles the programs it needs, so no lock is held across that work. Runtime,
+  debug build on the shared Windows host: 186 s for the binary in the workspace gate at
+  `6a412ff`, against 480 s in the gate at
+  `ad9bf4e` when each test analyzed the whole corpus itself; the memory workloads take 0.4
+  to 9.8 s each.
+- Floors are the measured counts: 632 programs compiled and 458 run.
 
-With the change, all 631 compile and all 457 agree.
+With the change, all 632 compile and all 458 agree.
 
 ### The dataflow fixed point
 
@@ -330,6 +349,8 @@ with the named code restored to its base form. Every run was built with `cargo t
 whose log shows `wizc` marked dirty and rustc compiling `crates\wizc\src\lib.rs` from that
 copy, and each log records the sha256 of every test executable it ran. The fixture helper
 printed a verdict per fixture instead of stopping at the first. Every unchanged run passed.
+The controls ran at `db969ac` (the product code of every later head); cover at `6774871`;
+direct and shuffle again at `6a412ff`, whose shuffle test is the one in a VM-run body.
 
 | Control | Restored | Result |
 | --- | --- | --- |
@@ -339,8 +360,8 @@ printed a verdict per fixture instead of stopping at the first. Every unchanged 
 | compile | the base `CheckPlace` eligibility and the fused pair's base continuation | the corpus compile test, on exactly the three recorded programs |
 | sync | no arena sync in the projection helper | the process aborts in the helper |
 | cover | fusers that do not refuse a covered instruction | `invalid block reference` compiling the three-deep constructor |
-| direct | struct projections fused in direct bodies | `second` prints `3` for `22` |
-| shuffle | the copy left to the instruction loop | the unit test fails on the fusion's cover only; the loop's result is right |
+| direct | struct projections fused in direct bodies | the fixture prints `66 3 3` for `66 5 22` (both fields; at the bases it printed `66 5 5`) |
+| shuffle | the copy left to the instruction loop | the unit test panics in cranelift-frontend: "you cannot add an instruction to a block already filled" |
 | fifo | the simulation driver copying the queue under FIFO | 2,000 decisions over 1,000,000 queued tasks take 11.6 s against 1.1 ms over 16; the scheduling test fails |
 
 An earlier chain of these controls was discarded: its unchanged runs reused a library that
