@@ -301,8 +301,9 @@ when it has no syntax diagnostics, checks without errors and compiles to WIR-M.
 - Determinism by construction: `SimulationDriver` with `ScheduleStrategy::Fifo`, whose
   arguments, files, environment, clock, input and entropy are fixed data.
 - Both tests share one analysis of the corpus per test binary. Runtime, debug build on the
-  shared Windows host: 288 s for the binary with both tests (480 s when each analyzed the
-  corpus itself), of which the memory workloads take 0.4 to 9.8 s each.
+  shared Windows host: 153 s for the binary with both tests in the workspace gate at
+  `d514753`, and 288 s in a run beside other builds, against 480 s in the gate at `ad9bf4e`
+  when each test analyzed the corpus itself; the memory workloads take 0.4 to 9.8 s each.
 - Floors are the measured counts: 631 programs compiled and 457 run.
 
 With the change, all 631 compile and all 457 agree.
