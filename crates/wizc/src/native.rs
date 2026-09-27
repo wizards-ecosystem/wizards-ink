@@ -11152,7 +11152,7 @@ mod tests {
             Op::TakeStore(Root::Local(2), 1),
         ]);
         if shuffle {
-            code.push(Op::Dup(5, 6));
+            code.push(Op::Move(5, 6));
         }
         code.extend([Op::TakeLoad(3, Root::Local(2)), Op::TakeProject(4, 3, 0)]);
         let after = code.len();
