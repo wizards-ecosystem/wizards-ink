@@ -156,18 +156,26 @@ and resumed in a fresh state still exits to the VM before any mutation.
 ## Measurements
 
 Cycle counts are the minimum of each invocation's runs, from `scripts/cycles.py` of the
-round-2 task record, pinned to one P-core with interleaved rounds. They are robust to
-preemption but not to a busy sibling hyperthread, and the machine was loaded throughout
-(95 to 100% busy, other agents' builds running); they compare builds, they do not decide
-the gate. Medians in millions of cycles at quantum 4,000, with the range of invocation
-minima:
+round-2 task record, pinned to one P-core with five interleaved rounds, the three runners
+rotating within each row. They are robust to preemption but not to a busy sibling
+hyperthread, and the machine was loaded throughout (56 to 80% busy, one or two other
+agents' builds running); they compare builds, they do not decide the gate. The runners
+are `12e1564` and `b18b45c`, set to the default quantum of 4,000, and this change at
+`969fe6a`. Medians in millions of cycles, with the range of invocation minima:
 
 | Row | `12e1564` | `b18b45c` | this change |
 | --- | --- | --- | --- |
-| `alloc_churn` | 13.3 [11.4, 14.7] | 287.5 [265.9, 307.3] | 14.0 [10.5, 14.4] |
-| `cow_unique` | 2.38 [1.99, 3.23] | 5.52 [3.57, 5.70] | 3.09 [2.41, 3.64] |
-| `green_fanout` | 284.9 [280.2, 321.4] | 1,299.9 [1,276.3, 1,404.3] | 311.2 [279.6, 342.7] |
-| `frame_reuse` | 52.5 [48.3, 65.3] | 66.0 [58.0, 70.5] | 55.4 [39.2, 62.1] |
+| `alloc_churn` | 7.85 [7.30, 14.19] | 215.7 [199.8, 229.7] | 7.46 [7.31, 14.31] |
+| `cow_unique` | 1.745 [1.713, 1.774] | 3.039 [2.990, 3.159] | 1.684 [1.586, 1.699] |
+| `cow_shared` | 5.55 [5.10, 5.76] | 5.54 [5.35, 5.67] | 5.21 [5.15, 5.70] |
+| `green_fanout` | 271.3 [239.8, 298.9] | 1,273.7 [1,245.9, 1,322.0] | 273.4 [258.5, 281.3] |
+| `deep_drop` | 13.82 [13.70, 14.07] | 14.70 [14.29, 14.99] | 11.08 [11.02, 11.25] |
+| `frame_reuse` | 39.3 [38.6, 39.9] | 38.7 [38.3, 41.0] | 38.6 [38.3, 45.4] |
+| `list_map_churn` | 8.89 [8.81, 9.07] | 9.46 [8.95, 9.61] | 6.52 [6.19, 7.25] |
+
+No row's median is above `12e1564`'s range, and every row but `green_fanout` (273.4
+against 271.3) is at or below its median; every program's output is the same on the three
+runners.
 
 ## What remains
 
