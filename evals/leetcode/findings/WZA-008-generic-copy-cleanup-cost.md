@@ -62,10 +62,16 @@ twelve retained workloads with the expected output; its
 [raw record](../results/text-bench-0f3049a.json) keeps every command and counter. At 1,000,
 2,000 and 4,000 push/pop pairs the tree walker records 86,016, 172,016 and 344,016 retains,
 matching the repair evidence's `86N + 16`. The VM records 72,006, 144,006 and 288,006
-retains. That disagrees with the repair evidence's `77N + 8`: each count is `5N + 2` lower,
-and the rerun does not identify the change responsible. The concrete `List<Entry>` controls
-now record the same counts as the generic workloads on both backends. This verdict rests on
-the tree-walker retain counts, which agree with the repair evidence, together with the
-repair commit and the full-workload pass. The VM counts are linear but do not reproduce the
-repair evidence, so the verdict does not rest on them. Elapsed times were measured under
-concurrent host load and are not a benchmark.
+retains, each `5N + 2` below the repair evidence's `77N + 8`. The concrete `List<Entry>`
+controls now record the same counts as the generic workloads on both backends. Elapsed
+times were measured under concurrent host load and are not a benchmark.
+
+The [VM retain bisect](../results/vm-retain-bisect-0f3049a.md) of 2026-09-27 measures
+`1c23e98` itself at `77N + 8`, reproducing the repair evidence, and finds the change in
+`cc2b201c6d6c4d90e08ffb03e94fd35eade041af` ("Preserve argument snapshots and validate
+borrowed owners"). Its parent `ce56921` records 77,008, 154,008 and 308,008 VM retains;
+`cc2b201` records 72,006, 144,006 and 288,006. Across that commit only VM retains and
+releases fall, by `5N + 2` each; allocations, clones and every tree-walker counter are
+unchanged. This verdict therefore rests on both backends' linear retain counts, each
+accounted for from the repair commit to `0f3049a`, together with the repair commit and
+the full-workload pass.
