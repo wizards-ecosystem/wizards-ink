@@ -623,74 +623,114 @@ impl wizc::runtime::RuntimeDriver for StopAt<'_> {
     }
 }
 
+/// Runs a program to completion natively, then again under a host that stops
+/// at scheduling event 4, while its child is resident at a yield, and drops the
+/// machine from that panic. `exports_after_stop` counts the exports the
+/// finished run makes after that point. Returns the counters teardown left.
+#[cfg(not(target_family = "wasm"))]
+fn torn_down_while_resident(
+    source: &str,
+    expected: &str,
+    exports_after_stop: u64,
+) -> wizc::memory::RuntimeCounters {
+    let (session, program, native) = compiled(source);
+    let vm = observe(&session, &program, None);
+    let (observed, _) = transitions_of(source, "a resident task that finishes");
+    assert_eq!(observed, vm);
+    if !expected.is_empty() {
+        assert_eq!(observed.stdout, expected);
+    }
+    // Counters turn the tree arena tier off, so the stopped run is compared
+    // with a finished run on the same tier.
+    wizc::memory::reset_runtime_counters();
+    wizc::native::reset_transitions();
+    assert_eq!(observe(&session, &program, Some(&native)), vm);
+    let finished = wizc::native::transitions();
+    wizc::memory::stop_runtime_counters();
+
+    let main = session.checked.main_fn().expect("program main");
+    wizc::memory::reset_runtime_counters();
+    wizc::native::reset_transitions();
+    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = StopAt {
+            inner: wizc::runtime::ProductionDriver::new(
+                Vec::new(),
+                wizc::interp::eval::TEST_SEED,
+                &mut stdout,
+                &mut stderr,
+            ),
+            event: 4,
+        };
+        let mut machine =
+            wizc::vm::Vm::new_native(&program, &session.checked, &mut driver, &native)
+                .expect("program matches its check");
+        let _ = machine.call_named_fn(main);
+    }));
+    let transitions = wizc::native::transitions();
+    let counters = wizc::memory::runtime_counters();
+    wizc::memory::stop_runtime_counters();
+    let payload = stopped.expect_err("the host stops mid-run");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .unwrap_or_default();
+    assert!(message.contains("the host stops"), "{message}");
+    // Stopped between yields of the child, whose state is not exported.
+    assert!(transitions.yields >= 2, "{transitions:?}");
+    assert!(transitions.yields < finished.yields, "{transitions:?}");
+    assert_eq!(transitions.region_starts, finished.region_starts);
+    assert_eq!(
+        transitions.exports + exports_after_stop,
+        finished.exports,
+        "{transitions:?} {finished:?}"
+    );
+    assert_eq!(counters.live, 0, "{counters:?}");
+    assert_eq!(counters.deferred, 0, "{counters:?}");
+    assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
+    assert!(counters.max_deferred_batch <= 256, "{counters:?}");
+    assert_eq!(counters.allocations, counters.logical_frees);
+
+    assert_eq!(observe(&session, &program, Some(&native)), vm);
+    counters
+}
+
 /// A machine dropped while a task's native state is resident at a yield, with
 /// or without direct calls in flight, releases it with the rest of the
 /// machine: nothing leaks and the next run on the thread is unaffected.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn tearing_down_a_vm_with_a_resident_task_releases_its_state() {
-    for (source, expected) in [
-        (
-            include_str!(
-                "fixtures/embedded/programs/memory/tearing_down_a_vm_with_a_resident_task_releases_its_state-01.wzi"
-            ),
-            "1199997\n",
+    torn_down_while_resident(
+        include_str!(
+            "fixtures/embedded/programs/memory/tearing_down_a_vm_with_a_resident_task_releases_its_state-01.wzi"
         ),
-        (
-            include_str!(
-                "fixtures/embedded/programs/memory/tearing_down_a_vm_with_a_resident_task_releases_its_state-02.wzi"
-            ),
-            "",
+        "1199997\n",
+        0,
+    );
+    torn_down_while_resident(
+        include_str!(
+            "fixtures/embedded/programs/memory/tearing_down_a_vm_with_a_resident_task_releases_its_state-02.wzi"
         ),
-    ] {
-        let (session, program, native) = compiled(source);
-        let vm = observe(&session, &program, None);
-        let (observed, finished) = transitions_of(source, "a resident task that finishes");
-        assert_eq!(observed, vm);
-        if !expected.is_empty() {
-            assert_eq!(observed.stdout, expected);
-        }
+        "",
+        0,
+    );
+}
 
-        let main = session.checked.main_fn().expect("program main");
-        wizc::memory::reset_runtime_counters();
-        wizc::native::reset_transitions();
-        let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut stdout = Vec::new();
-            let mut stderr = Vec::new();
-            let mut driver = StopAt {
-                inner: wizc::runtime::ProductionDriver::new(
-                    Vec::new(),
-                    wizc::interp::eval::TEST_SEED,
-                    &mut stdout,
-                    &mut stderr,
-                ),
-                event: 4,
-            };
-            let mut machine =
-                wizc::vm::Vm::new_native(&program, &session.checked, &mut driver, &native)
-                    .expect("program matches its check");
-            let _ = machine.call_named_fn(main);
-        }));
-        let transitions = wizc::native::transitions();
-        let counters = wizc::memory::runtime_counters();
-        wizc::memory::stop_runtime_counters();
-        let payload = stopped.expect_err("the host stops mid-run");
-        let message = payload
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .unwrap_or_default();
-        assert!(message.contains("the host stops"), "{message}");
-        // Stopped between yields of the child, which the finished run never
-        // exports either.
-        assert!(transitions.yields >= 2, "{transitions:?}");
-        assert!(transitions.yields < finished.yields, "{transitions:?}");
-        assert_eq!(transitions.exports, finished.exports, "{transitions:?}");
-        assert_eq!(counters.live, 0, "{counters:?}");
-        assert_eq!(counters.deferred, 0, "{counters:?}");
-        assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
-        assert!(counters.max_deferred_batch <= 256, "{counters:?}");
-        assert_eq!(counters.allocations, counters.logical_frees);
-
-        assert_eq!(observe(&session, &program, Some(&native)), vm);
-    }
+/// The resident task holds a 2,000-deep chain, so teardown must retire it
+/// through synthetic turns under the per-turn bound ([ADR-0140]). Only the
+/// task's tail, which reads the chain on the VM, exports after the stop.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn tearing_down_a_vm_with_a_resident_task_retires_its_deep_value_through_bounded_turns() {
+    let counters = torn_down_while_resident(
+        include_str!(
+            "fixtures/embedded/programs/memory/tearing_down_a_vm_with_a_resident_task_retires_its_deep_value_through_bounded_turns-01.wzi"
+        ),
+        "1199998\n",
+        1,
+    );
+    assert!(counters.deferred_turns > 0, "{counters:?}");
+    assert!(counters.deferred_drained > 0, "{counters:?}");
 }
