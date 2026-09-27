@@ -265,11 +265,13 @@ fn native_report(statements: &[Piece], seed: u64, case: usize) -> String {
 const SEEDS: &[u64] = &[1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233];
 
 /// Runs `check` once per seed, on up to `available_parallelism` threads, and
-/// answers in seed order. A seed that panics is re-raised only after every
-/// seed has finished, and the first in seed order wins, so a failure is the
-/// one a sequential run would have reported.
+/// answers in seed order. A seed that panics fails the run only after every
+/// earlier seed has finished, and the earliest failing seed wins: its message is
+/// raised again here, last, so the failure reported is the one a sequential run
+/// would have reported. Seeds after a known failure are not started.
 fn per_seed<T: Send>(seeds: &[u64], check: impl Fn(u64) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
+    let first_failure = AtomicUsize::new(usize::MAX);
     let slots: Vec<Mutex<Option<std::thread::Result<T>>>> =
         seeds.iter().map(|_| Mutex::new(None)).collect();
     let workers = std::thread::available_parallelism()
@@ -283,25 +285,37 @@ fn per_seed<T: Send>(seeds: &[u64], check: impl Fn(u64) -> T + Sync) -> Vec<T> {
                     let Some(&seed) = seeds.get(at) else {
                         break;
                     };
+                    if at > first_failure.load(Ordering::Relaxed) {
+                        break;
+                    }
                     let result = catch_unwind(AssertUnwindSafe(|| check(seed)));
+                    if result.is_err() {
+                        first_failure.fetch_min(at, Ordering::Relaxed);
+                    }
                     *slots[at].lock().expect("a seed slot") = Some(result);
                 }
             });
         }
     });
-    slots
-        .into_iter()
-        .map(|slot| {
-            match slot
-                .into_inner()
-                .expect("a seed slot")
-                .expect("every seed ran")
+    let mut answers = Vec::with_capacity(seeds.len());
+    for slot in slots {
+        let result = slot
+            .into_inner()
+            .expect("a seed slot")
+            .expect("every seed before the first failure ran");
+        match result {
+            Ok(answer) => answers.push(answer),
+            Err(payload) => match payload
+                .downcast_ref::<&str>()
+                .map(|message| message.to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
             {
-                Ok(answer) => answer,
-                Err(payload) => resume_unwind(payload),
-            }
-        })
-        .collect()
+                Some(message) => panic!("{message}"),
+                None => resume_unwind(payload),
+            },
+        }
+    }
+    answers
 }
 
 #[test]
