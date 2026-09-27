@@ -393,42 +393,302 @@ fn a_cancelled_task_with_a_suspended_tree_loop_matches_the_vm() {
     );
 }
 
-/// A native tree loop that yields keeps its arena, so each quantum costs the
-/// same whatever the chain has grown to.
+/// A native tree loop that yields keeps one state with its arena across every
+/// yield: one region start, one export (the fallback that prints) and no tree
+/// copied into another arena, however many quanta the chain takes, so the work
+/// stays linear in the links. Wall-clock linearity belongs to the benchmark
+/// gate.
 #[cfg(not(target_family = "wasm"))]
 #[test]
-fn a_tree_loop_that_outlives_its_quantum_stays_linear() {
-    use std::time::{Duration, Instant};
-
-    let chain = |count: usize| {
-        compiled(
-            &include_str!(
-                "fixtures/embedded/templates/memory/a_tree_loop_that_outlives_its_quantum_stays_linear-01.wzi"
-            )
-            .replace("__COUNT__", &count.to_string())
-            .replace("__DEPTH__", "1")
-            .replace("__CALLS__", "0"),
-        )
-    };
-    let time =
-        |(session, program, native): &(Session, wizc::vm::Program, wizc::native::NativeProgram)| {
-            let started = Instant::now();
-            let observed = observe(session, program, Some(native));
-            let elapsed = started.elapsed();
-            assert_eq!(observed.stdout, "true 1\n");
-            assert_eq!(observed.failure, None);
-            elapsed
-        };
-    let short = chain(2_000_000);
-    let long = chain(4_000_000);
-    let (mut short_time, mut long_time) = (Duration::MAX, Duration::MAX);
-    for _ in 0..5 {
-        short_time = short_time.min(time(&short));
-        long_time = long_time.min(time(&long));
+fn a_yielding_tree_loop_counts_one_region_and_no_arena_copies() {
+    const QUANTUM: u64 = 4_000;
+    for (source, links) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/a_yielding_tree_loop_counts_one_region_and_no_arena_copies-01.wzi"
+            ),
+            2_000_000,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/a_yielding_tree_loop_counts_one_region_and_no_arena_copies-02.wzi"
+            ),
+            4_000_000,
+        ),
+    ] {
+        let (observed, transitions) = transitions_of(source, "a yielding tree loop");
+        assert_eq!(observed.stdout, "1\n");
+        assert_eq!(observed.failure, None);
+        assert_eq!(transitions.region_starts, 1, "{links}: {transitions:?}");
+        assert_eq!(transitions.exports, 1, "{links}: {transitions:?}");
+        assert_eq!(transitions.tree_copies, 0, "{links}: {transitions:?}");
+        assert_eq!(
+            transitions.tree_copied_fields, 0,
+            "{links}: {transitions:?}"
+        );
+        assert!(
+            transitions.yields >= links / QUANTUM,
+            "{links}: {transitions:?}"
+        );
     }
-    // Doubling the chain doubles linear work and quadruples quadratic work.
-    assert!(
-        long_time < short_time * 3 + Duration::from_millis(2),
-        "2,000,000 links took {short_time:?}, 4,000,000 links took {long_time:?}"
+}
+
+/// Runs a program on the VM and natively at the scheduler's own quantum, which
+/// must agree, and returns the native run with the transitions it made.
+#[cfg(not(target_family = "wasm"))]
+fn transitions_of(source: &str, label: &str) -> (Observed, wizc::native::NativeTransitions) {
+    let (session, program, native) = compiled(source);
+    let vm = observe(&session, &program, None);
+    wizc::native::reset_transitions();
+    let observed = observe(&session, &program, Some(&native));
+    let transitions = wizc::native::transitions();
+    assert_eq!(observed, vm, "{label}");
+    wizc::memory::reset_runtime_counters();
+    let counted = observe(&session, &program, Some(&native));
+    wizc::memory::stop_runtime_counters();
+    assert_eq!(counted, vm, "{label}");
+    (observed, transitions)
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_recursive_native_call_graph_makes_no_call_exits() {
+    let (observed, transitions) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_recursive_native_call_graph_makes_no_call_exits-01.wzi"
+        ),
+        "build and sum",
     );
+    assert_eq!(observed.stdout, "32640\n");
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.call_exits, 0, "{transitions:?}");
+
+    let (observed, transitions) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_recursive_native_call_graph_makes_no_call_exits-02.wzi"
+        ),
+        "an overflow in a nested sum",
+    );
+    let failure = observed.failure.expect("the sum overflows");
+    assert!(
+        failure.starts_with("panic: Int overflow in `+`\n"),
+        "{failure}"
+    );
+    assert_eq!(transitions.call_exits, 0, "{transitions:?}");
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_yielding_native_loop_keeps_one_state() {
+    let (observed, transitions) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_yielding_native_loop_keeps_one_state-01.wzi"
+        ),
+        "a yielding loop",
+    );
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.region_starts, 1, "{transitions:?}");
+
+    let (observed, transitions) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_yielding_native_loop_keeps_one_state-02.wzi"
+        ),
+        "an overflow after yields",
+    );
+    let failure = observed.failure.expect("an element overflows");
+    assert!(
+        failure.starts_with("panic: Int overflow in `*`\n")
+            || failure.starts_with("panic: Int overflow in `+`\n"),
+        "{failure}"
+    );
+    assert_eq!(transitions.region_starts, 1, "{transitions:?}");
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_yield_inside_nested_native_calls_returns_without_fallback() {
+    let (observed, transitions) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_yield_inside_nested_native_calls_returns_without_fallback-01.wzi"
+        ),
+        "yields inside build and sum",
+    );
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.vm_fallbacks, 1, "{transitions:?}");
+
+    let (observed, transitions) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_yield_inside_nested_native_calls_returns_without_fallback-02.wzi"
+        ),
+        "an overflow after yields inside build and sum",
+    );
+    let failure = observed.failure.expect("a later sum overflows");
+    assert!(
+        failure.starts_with("panic: Int overflow in `+`\n"),
+        "{failure}"
+    );
+    assert_eq!(transitions.vm_fallbacks, 0, "{transitions:?}");
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_hot_native_loop_carries_only_what_it_uses() {
+    let (observed, _) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_hot_native_loop_carries_only_what_it_uses-01.wzi"
+        ),
+        "a hot loop",
+    );
+    assert_eq!(observed.failure, None);
+
+    let (observed, _) = transitions_of(
+        include_str!(
+            "fixtures/embedded/programs/memory/a_hot_native_loop_carries_only_what_it_uses-02.wzi"
+        ),
+        "an overflow in a hot loop",
+    );
+    let failure = observed.failure.expect("the total overflows");
+    assert!(
+        failure.starts_with("panic: Int overflow in `+`\n"),
+        "{failure}"
+    );
+}
+
+/// A host whose scheduler panics at one scheduling event, so the machine is
+/// dropped mid-run with whatever its tasks hold.
+#[cfg(not(target_family = "wasm"))]
+struct StopAt<'a> {
+    inner: wizc::runtime::ProductionDriver<'a>,
+    event: u64,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl wizc::runtime::RuntimeDriver for StopAt<'_> {
+    fn stdout(&mut self, text: &str) -> std::io::Result<()> {
+        self.inner.stdout(text)
+    }
+    fn stderr(&mut self, text: &str) -> std::io::Result<()> {
+        self.inner.stderr(text)
+    }
+    fn read_line(&mut self) -> std::io::Result<Option<String>> {
+        self.inner.read_line()
+    }
+    fn args(&mut self) -> &[String] {
+        self.inner.args()
+    }
+    fn env_var(&mut self, name: &str) -> Option<String> {
+        self.inner.env_var(name)
+    }
+    fn fs_read_text(&mut self, path: &str) -> std::io::Result<String> {
+        self.inner.fs_read_text(path)
+    }
+    fn fs_write_text(&mut self, path: &str, text: &str) -> std::io::Result<()> {
+        self.inner.fs_write_text(path, text)
+    }
+    fn fs_exists(&mut self, path: &str) -> bool {
+        self.inner.fs_exists(path)
+    }
+    fn fs_list_dir(&mut self, path: &str) -> std::io::Result<Vec<String>> {
+        self.inner.fs_list_dir(path)
+    }
+    fn now_ms(&mut self) -> i64 {
+        self.inner.now_ms()
+    }
+    fn sleep_ms(&mut self, ms: u64) {
+        self.inner.sleep_ms(ms);
+    }
+    fn entropy(&mut self) -> u64 {
+        self.inner.entropy()
+    }
+    fn request_exit(&mut self, code: u8) {
+        self.inner.request_exit(code);
+    }
+    fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize {
+        assert_ne!(event, self.event, "the host stops");
+        self.inner.choose_task(runnable, event)
+    }
+    fn choose_queued_task(
+        &mut self,
+        runnable: &std::collections::VecDeque<usize>,
+        event: u64,
+    ) -> usize {
+        assert_ne!(event, self.event, "the host stops");
+        self.inner.choose_queued_task(runnable, event)
+    }
+    fn effect_trace(&self) -> &[wizc::runtime::EffectEvent] {
+        self.inner.effect_trace()
+    }
+    fn requested_exits(&self) -> &[u8] {
+        self.inner.requested_exits()
+    }
+}
+
+/// A machine dropped while a task's native state is resident at a yield, with
+/// or without direct calls in flight, releases it with the rest of the
+/// machine: nothing leaks and the next run on the thread is unaffected.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn tearing_down_a_vm_with_a_resident_task_releases_its_state() {
+    for (source, expected) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/tearing_down_a_vm_with_a_resident_task_releases_its_state-01.wzi"
+            ),
+            "1199997\n",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/tearing_down_a_vm_with_a_resident_task_releases_its_state-02.wzi"
+            ),
+            "",
+        ),
+    ] {
+        let (session, program, native) = compiled(source);
+        let vm = observe(&session, &program, None);
+        let (observed, finished) = transitions_of(source, "a resident task that finishes");
+        assert_eq!(observed, vm);
+        if !expected.is_empty() {
+            assert_eq!(observed.stdout, expected);
+        }
+
+        let main = session.checked.main_fn().expect("program main");
+        wizc::memory::reset_runtime_counters();
+        wizc::native::reset_transitions();
+        let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut stdout = Vec::new();
+            let mut stderr = Vec::new();
+            let mut driver = StopAt {
+                inner: wizc::runtime::ProductionDriver::new(
+                    Vec::new(),
+                    wizc::interp::eval::TEST_SEED,
+                    &mut stdout,
+                    &mut stderr,
+                ),
+                event: 4,
+            };
+            let mut machine =
+                wizc::vm::Vm::new_native(&program, &session.checked, &mut driver, &native)
+                    .expect("program matches its check");
+            let _ = machine.call_named_fn(main);
+        }));
+        let transitions = wizc::native::transitions();
+        let counters = wizc::memory::runtime_counters();
+        wizc::memory::stop_runtime_counters();
+        let payload = stopped.expect_err("the host stops mid-run");
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .unwrap_or_default();
+        assert!(message.contains("the host stops"), "{message}");
+        // Stopped between yields of the child, which the finished run never
+        // exports either.
+        assert!(transitions.yields >= 2, "{transitions:?}");
+        assert!(transitions.yields < finished.yields, "{transitions:?}");
+        assert_eq!(transitions.exports, finished.exports, "{transitions:?}");
+        assert_eq!(counters.live, 0, "{counters:?}");
+        assert_eq!(counters.deferred, 0, "{counters:?}");
+        assert_eq!(counters.allocations, counters.logical_frees);
+
+        assert_eq!(observe(&session, &program, Some(&native)), vm);
+    }
 }

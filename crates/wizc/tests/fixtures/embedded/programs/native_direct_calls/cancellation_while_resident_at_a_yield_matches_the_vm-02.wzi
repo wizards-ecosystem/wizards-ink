@@ -1,0 +1,25 @@
+fn spin(work: Int) -> Int {
+    var total = 0
+    for step in 0..work {
+        total += step % 7
+    }
+    total
+}
+
+fn down(remaining: Int, work: Int) -> Int {
+    if remaining == 0 { spin(work * 2) } else { 1 + down(remaining - 1, work + 1) }
+}
+
+fn check(value: Int) -> Int {
+    100 / value
+}
+
+fn main() uses io {
+    var total = 0
+    scope {
+        let deep = spawn down(20, 50000)
+        let quick = spawn check(0)
+        total = deep.join() + quick.join()
+    }
+    print("{total}")
+}

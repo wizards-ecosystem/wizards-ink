@@ -1,0 +1,7 @@
+fn count(remaining: Int) -> Int {
+    if remaining == 0 { 0 } else { count(remaining - 1) + 1 }
+}
+
+fn main() uses io {
+    print("{count(50)}")
+}

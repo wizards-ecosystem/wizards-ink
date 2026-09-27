@@ -1,0 +1,30 @@
+struct Node {
+    value: Int
+    left: Node?
+    right: Node?
+}
+
+fn build(depth: Int, seed: Int) -> Node? {
+    if depth == 0 {
+        None
+    } else {
+        Some(
+            Node(
+                value: seed,
+                left: build(depth - 1, seed * 2),
+                right: build(depth - 1, seed * 2 + 1),
+            ),
+        )
+    }
+}
+
+fn sum(node: Node?) -> Int {
+    match node {
+        Some(node) => node.value + sum(node.left) + sum(node.right)
+        None => 0
+    }
+}
+
+fn main() uses io {
+    print("{sum(build(8, 1))}")
+}

@@ -1,5 +1,44 @@
 # Memory gate results
 
+## Source-bound run, 2026-09-27 (schema 3)
+
+**All seven rows hold.** Five samples, retained record in
+[gate-2026-09-27.json](gate-2026-09-27.json), measured at `2026-09-27T14:43:53.8402417Z`
+by `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate`, which exited 0. Its SHA-256 is
+`66923ce7d0b0d19df6cd785d37ee2b4262715bf6d745d82afca84da863d962ab`.
+
+The run measured the native-cost change at `eabd06decdd39427fa4a2e6d3744e8ca1f65481d`,
+before that change's stack-bounds fix ([its implementation
+record](../../docs/research/native-cost-2026-09-27.md)). The overseer ran it from a
+`git archive` copy of `eabd06d` inside the integration worktree, so the record's
+`repository` field names that worktree's clean commit `f1682fd`, not the tree measured; the
+Wizzy runner the record hashes (`7f81c4e9...f08fe9`) was built from the `eabd06d` copy. The
+machine was quiet: no cargo or rustc process, WSL idle, the driving PowerShell pinned to
+affinity `0x4`. The integration head `f1682fd`, without the change, failed four rows in
+the same session. The session's gate records, logs and runner hashes are retained outside
+the tree in the round-2 task record's `b1-measurements/quiet-gates-2026-09-27/`.
+
+| Workload | Wizzy native | Go | Ratio | 1.5× gate | 2026-09-02 ratio |
+| --- | ---: | ---: | ---: | --- | ---: |
+| recursive allocation churn | 2.134883 ms | 2.265336 ms | 0.942× | pass | 0.802× |
+| unique COW mutation | 0.451045 ms | 0.375372 ms | 1.202× | pass | 1.260× |
+| shared COW mutation | 1.476686 ms | 3.615114 ms | 0.408× | pass | 0.363× |
+| 100k green-thread fan-out | 58.683560 ms | 72.445175 ms | 0.810× | pass | 0.895× |
+| one-million-node deep drop | 3.015298 ms | 18.837514 ms | 0.160× | pass | 0.226× |
+| same-frame reuse | 9.774296 ms | 7.050880 ms | 1.386× | pass | 1.284× |
+| list/map churn | 1.764077 ms | 1.852541 ms | 0.952× | pass | 1.282× |
+
+The machine and toolchains are the 2026-09-02 record's: Windows 10.0.26200 x64, 13th Gen
+Intel Core i7-13700KF, `rustc 1.97.1 (8bab26f4f 2026-07-14)`, `cargo 1.97.1 (c980f4866
+2026-06-30)` and `go version go1.27.0 windows/amd64`. Every guest counter equals the
+2026-09-02 record except the ones the 2026-09-23 entry lists: the deferred-drop turn
+accounting ADR-0140 changed, and `green_fanout`'s `peak_pooled` of 39 against 40.
+
+A quiet interleaved wall-clock run in the same session put `eabd06d` at `12e1564`'s cost on
+every row except `green_fanout`, 15% above; the native-cost record carries that gap as a
+follow-on item. The final tree, with the stack-bounds fix, still owes one quiet gate run
+of its own.
+
 ## Refused run, 2026-09-22 (no record)
 
 **The runner refused the gate before any timing, and the refusal predates the change it

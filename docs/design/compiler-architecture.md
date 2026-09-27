@@ -69,16 +69,42 @@ pass): Map iteration is insertion-ordered, and every backend traps before Float 
 can produce a non-finite value ([spec/03](../spec/03-types.md)).
 
 G-027's shared admission owner tracks semantic call permits independently of diagnostic
-traces and register frames. The implemented native lowering returns guest-call requests to
-one heap-continuation driver for both VM-hosted and standalone native execution. A semantic
-call requests a target, argument owner, source site and caller
-continuation; admission precedes body execution and return resumes that continuation.
-Ordinary arithmetic/loops remain native. Inline and guarded-return summaries preserve each
-logical admission; VM fallback transfers live values, cleanup and permits without replay
-or recharge. Unsupported semantic operations remain explicit eligibility refusals.
-The implemented producer no longer recurses through machine guest calls or relies on the
-old native machine-depth guard. Its continuation controls, independent transition reference and
-portable countdown retain separate evidence scopes in the runtime record.
+traces and register frames. The native lowering keeps one heap-continuation driver, the
+call trampoline, for both VM-hosted and standalone native execution: a call request names a
+target, argument owner, source site and caller continuation; admission precedes body
+execution and return resumes that continuation. A call between compiled bodies runs
+directly when it can. Each direct body also has a direct entry that takes its arguments and
+returns its result in machine registers, and a call site whose remaining allowance admits
+the call, whose fuel outlasts the call's entry charge, and whose destination owns nothing
+calls that entry with its admission counted inline. The producer never lets machine guest
+calls grow the host stack without bound or past the thread's own stack. Each entry into
+compiled code sets a stack floor at the higher of 256 KiB below the entry and the thread's
+lowest address, as the platform reports it, plus a reserve: 32 KiB for the guard, a stated
+64 KiB for the runtime helpers a direct frame calls, and the largest direct-entry frame the
+compiler emitted. A call site whose stack pointer has reached the floor takes the
+trampoline, which returns to the entry's caller before it enters the callee. A body whose
+direct frame exceeds 64 KiB is never direct, and a thread without room for the reserve,
+whose bounds the platform does not report, or whose stack pointer lies outside them, as on a
+fiber, makes no direct call. So one entry's machine
+calls use at most the budget, plus one direct frame, plus the deepest helper that frame
+calls, and never come nearer the thread's low bound than the guard; Cranelift probes every
+frame larger than a guard page. Any other call, and any call deeper than the 256 register
+windows one entry has, also goes to the trampoline. When a directly called
+body leaves compiled code, to yield, fall back to the VM, trap, request a call, or hand an
+instruction that needs the state's own register window to its resumable entry, each caller
+on the way out copies its register window into the state as a trampoline frame and the
+trampoline gives every such frame the permit its inline admission counted, so the
+continuation resumes exactly where it stopped, with the same permits. Guarded-return
+summaries admit and release their call inline on the same conditions. Ordinary
+arithmetic/loops remain native. VM fallback transfers live values, cleanup and permits
+without replay or recharge. Unsupported semantic operations remain explicit eligibility
+refusals. The stack floor and the window count are representation guards, never the
+declared limit
+([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)). Its
+continuation controls, independent transition reference and portable countdown retain
+separate evidence scopes in the runtime record; the direct path's controls are `tested` in
+`crates/wizc/tests/native_direct_calls.rs`
+([native cost record](../research/native-cost-2026-09-27.md)).
 Larger host stacks or silently routing every call through VM do not implement this contract.
 
 Backend specifics decided by the research pass ([research/runtime.md](../research/runtime.md)):
@@ -116,11 +142,16 @@ Backend specifics decided by the research pass ([research/runtime.md](../researc
   frames never address root-register helpers: an unproved representation falls back before
   mutation, explicit-window helpers validate the whole window, and the caller accepts only
   a result tag consistent with the checked signature. Native borrows retain their exact
-  representation family. Yielded direct frames preserve and later consume the exact call
-  argument window, reuse bounded snapshot storage, and abandon partial suspension
-  transactionally. Compact task slots retire at the final native handle, successful joins
-  consume that handle, and map capacity proofs remain geometrically bounded allocation
-  hints. These proof and ownership boundaries are executable invariants, not profile
+  representation family. An exit publishes only the registers its instruction reads or
+  that may own a value, and a trap only those that may own a value. A loop carries across
+  its back edge only values it changes: its forward entries meet in a preheader, a resume
+  entry fixes the tag of every register it proves initialized with a known scalar kind,
+  and generated code drops each block parameter that one value reaches on every edge that
+  runs. Yielded direct frames preserve and later consume the exact call argument window,
+  reuse bounded snapshot storage, and abandon partial suspension transactionally. Compact
+  task slots retire at the final native handle, successful joins consume that handle, and
+  map capacity proofs remain geometrically bounded allocation hints. These proof and
+  ownership boundaries are executable invariants, not profile
   assumptions
   ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
 - **Wasm**: the VM-compiled-to-Wasm backend runs green threads with no Wasm support at

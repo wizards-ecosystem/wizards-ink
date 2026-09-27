@@ -1,0 +1,17 @@
+fn count(depth: Int) -> Int {
+    if depth == 0 { 1 } else { count(depth - 1) + count(depth - 1) }
+}
+
+fn check(value: Int) -> Int {
+    100 / value
+}
+
+fn main() uses io {
+    var total = 0
+    scope {
+        let deep = spawn count(14)
+        let quick = spawn check(0)
+        total = deep.join() + quick.join()
+    }
+    print("{total}")
+}

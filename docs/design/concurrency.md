@@ -55,7 +55,22 @@ slot reuse retire/start exactly once. Parent calls stay occupied while parked; j
 scope add none. This adds no live-task or total-created-task quota.
 
 Save/install, yield, wake and native continuation transfer retain the same permits. They
-are not another call or a fresh allowance. Ordinary guest helpers remain budgeted during
+are not another call or a fresh allowance. A native continuation that yields stays on its
+frame across the scheduler's turn with its nested calls, permits and tree arena; a
+checkpoint that delivers a cancellation or a failed scope first hands it to VM frames, so
+the failure starts at the innermost frame's program point and the unwind sees every frame.
+
+Native code starts a task at `spawn` without leaving compiled code. A helper reserves the
+thunk's root permit in the child's own count, publishes the task handle to the parent, and
+queues the task; the VM registers queued tasks in spawn order before it acts on the chunk
+that started them, so no scheduler choice, checkpoint or failure falls between a spawn and
+its registration. A refused root starts nothing: the spawn leaves compiled code and the VM
+refuses it before publication, as for any spawn. A native closure task's first chunk runs
+with the task's heap context active, a defensive measure: no drop inside a native first
+chunk is known, and any there would defer to the task's own queue under the scheduler's
+per-turn budget. A first chunk that returns completes the task
+without a VM frame; any other outcome gives it its ordinary task frame, which takes that
+chunk's result at its next step. Ordinary guest helpers remain budgeted during
 shielded cleanup; implicit close entry is exempt, with no raised emergency budget.
 Entry admission/fuel follows Core's ownership-transfer boundary, including native summaries.
 

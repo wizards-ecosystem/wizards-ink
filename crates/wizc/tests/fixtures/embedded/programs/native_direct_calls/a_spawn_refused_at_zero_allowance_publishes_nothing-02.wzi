@@ -1,0 +1,26 @@
+resource Marker {
+    name: String
+}
+
+fn close(value: Marker) uses io {
+    match value {
+        Marker(name: name) => print("closed {name}")
+    }
+    var total = 0
+    scope {
+        var tasks: List<Task<Int>> = []
+        for i in 0..3 {
+            tasks.push(spawn i + 1)
+        }
+        for task in tasks {
+            total += task.join()
+        }
+    }
+    print("{total}")
+}
+
+fn own(first: Marker) uses io {
+    print("host body")
+}
+
+fn main() {}

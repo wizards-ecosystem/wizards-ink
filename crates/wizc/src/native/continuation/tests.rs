@@ -1,6 +1,6 @@
 use super::*;
 use crate::check::types::FnId;
-use crate::execution::ExecutionOptions;
+use crate::execution::{ExecutionOptions, FailureCause};
 use crate::native::tests::program as scalar_program;
 use crate::span::Span;
 
@@ -200,14 +200,10 @@ fn native_traps_export_current_register_ownership() {
     };
     assert_eq!(value.as_slice().as_ptr(), storage);
     assert!(matches!(value.as_slice(), [GuestValue::Int(11)]));
-    assert!(matches!(
-        frame.slots[2],
-        NativeSlot::Scalar(NativeValue::Int(7))
-    ));
-    assert!(matches!(
-        frame.slots[3],
-        NativeSlot::Scalar(NativeValue::Int(99))
-    ));
+    // Nothing resumes at a trap, so its scalar operand and its destination
+    // stay unpublished; only owners reach the unwind.
+    assert!(matches!(frame.slots[2], NativeSlot::Uninit));
+    assert!(matches!(frame.slots[3], NativeSlot::Uninit));
     depth.retire(root);
     assert_eq!(depth.active(), 0);
 }
@@ -369,7 +365,7 @@ fn native_closure_handoff_resumes_compiled_state_without_replaying_capture_prelo
     assert!(!native.supports_region(BodyId(0), 0));
     assert!(native.supports_region(BodyId(0), 1));
     let mut state = native
-        .start_closure(BodyId(0), vec![NativeValue::Int(7)])
+        .start_closure(BodyId(0), &[NativeValue::Int(7)])
         .expect("seated captures");
     assert_eq!(state.pc, 1);
     let mut depth = CallDepth::new(profile(1));
@@ -437,7 +433,7 @@ fn wrapped_chain(count: i64) -> Program {
     program
 }
 
-fn suspended_chain(native: &NativeProgram) -> (NativeArena, NativeContinuationFrame) {
+fn suspended_chain(native: &NativeProgram) -> NativeState {
     let mut state = native.start_region(BodyId(0)).expect("chain region");
     let mut depth = CallDepth::new(profile(1));
     let root = depth.admit().expect("root admission");
@@ -446,22 +442,12 @@ fn suspended_chain(native: &NativeProgram) -> (NativeArena, NativeContinuationFr
         .expect("suspend the chain");
     assert!(matches!(chunk, NativeChunk::Yielded));
     depth.retire(root);
-    let arena = state.arena();
-    let mut frames = state.into_continuation().frames;
-    assert_eq!(frames.len(), 1);
-    (arena, frames.pop().expect("suspended chain"))
+    state
 }
 
-fn resumed_chain(
-    native: &NativeProgram,
-    frame: NativeContinuationFrame,
-    arena: Option<NativeArena>,
-) -> NativeState {
+fn resumed_chain(native: &NativeProgram, frame: NativeContinuationFrame) -> NativeState {
     let mut state = native.start_region(frame.body).expect("resumed chain");
     state.set_pc(frame.pc as usize);
-    if let Some(arena) = arena {
-        state.adopt_arena(arena);
-    }
     for (reg, slot) in frame.slots.into_iter().enumerate() {
         match slot {
             NativeSlot::Uninit => {}
@@ -476,22 +462,16 @@ fn resumed_chain(
 }
 
 #[test]
-fn an_adopted_arena_keeps_tree_handles_and_a_fresh_one_refuses_before_mutation() {
+fn a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mutation() {
     let program = wrapped_chain(3);
     let native = NativeProgram::compile(&program).expect("native tree chain");
     let mut depth = CallDepth::new(profile(1));
     let root = depth.admit().expect("root admission");
 
-    let (arena, frame) = suspended_chain(&native);
-    assert_eq!(frame.pc, 3);
-    let NativeSlot::Owned(NativeObject::Tree(suspended)) = &frame.slots[0] else {
-        panic!("the suspended chain is a tree in its arena")
-    };
-    let handle = suspended.handle;
-    let storage = arena.0.clone();
-    let mut state = resumed_chain(&native, frame, Some(arena));
-    assert!(Rc::ptr_eq(&state.tree_storage, &storage));
-    assert_eq!(state.registers[..2], [handle, SLOT_TREE_OBJECT]);
+    let mut state = suspended_chain(&native);
+    assert_eq!(state.pc(), 3);
+    assert_eq!(state.registers[1], SLOT_TREE_OBJECT);
+    let storage = state.tree_storage.clone();
     let (chunk, _) = native
         .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
         .expect("resume in the arena");
@@ -506,9 +486,11 @@ fn an_adopted_arena_keeps_tree_handles_and_a_fresh_one_refuses_before_mutation()
         value = fields.as_slice()[0].clone();
     }
     assert!(matches!(value, GuestValue::Enum { variant: 1, .. }));
+    assert!(Rc::ptr_eq(&state.tree_storage, &storage));
 
-    let (_, frame) = suspended_chain(&native);
-    let mut state = resumed_chain(&native, frame, None);
+    let mut frames = suspended_chain(&native).into_continuation().frames;
+    assert_eq!(frames.len(), 1);
+    let mut state = resumed_chain(&native, frames.pop().expect("suspended chain"));
     assert_eq!(state.registers[1], SLOT_OBJECT);
     let (chunk, _) = native
         .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
@@ -657,4 +639,277 @@ fn a_cancelled_task_with_a_suspended_tree_loop_unwinds_in_its_arena() {
     // Without the handoff one quantum's links fit a 4,096-field buffer, and a
     // finished chain needs 2,000,001 fields.
     assert!((8_000..2_000_000).contains(&run.arena_capacity), "{run:?}");
+}
+
+/// A spawn a zero allowance refuses: a host entry with a transferred resource
+/// is refused, its exempt close runs a native spawning loop, and the loop's
+/// first spawn refuses the prepared child's root before anything is published.
+#[test]
+fn a_spawn_refused_at_zero_allowance_publishes_nothing() {
+    let source = include_str!(
+        "../../../tests/fixtures/embedded/programs/native_direct_calls/a_spawn_refused_at_zero_allowance_publishes_nothing-02.wzi"
+    );
+    let module =
+        crate::project::analyze_source("main", "main.wzi", source.to_string()).expect("analyzes");
+    let session = crate::api::Session::from_modules(vec![module], 0).expect("program session");
+    let checked = &session.checked;
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let program = crate::vm::compile(checked, &units).expect("program compiles");
+    let native = NativeProgram::compile(&program).expect("program lowers natively");
+    let named = |name: &str| {
+        FnId(
+            checked
+                .world
+                .fns
+                .iter()
+                .position(|info| info.module == checked.entry && info.name == name)
+                .expect("fixture function") as u32,
+        )
+    };
+    let marker = StructId(
+        checked
+            .world
+            .structs
+            .iter()
+            .position(|info| info.module == checked.entry && info.name == "Marker")
+            .expect("fixture resource") as u32,
+    );
+    let run = |native_tier: bool| {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        crate::native::reset_transitions();
+        let failure = {
+            let mut driver = crate::runtime::ProductionDriver::new(
+                Vec::new(),
+                crate::interp::eval::TEST_SEED,
+                &mut stdout,
+                &mut stderr,
+            );
+            let mut vm = if native_tier {
+                crate::vm::Vm::new_native_with_profile(
+                    &program,
+                    checked,
+                    &mut driver,
+                    &native,
+                    profile(0),
+                )
+            } else {
+                crate::vm::Vm::new_with_profile(&program, checked, &mut driver, profile(0))
+            }
+            .expect("a supported profile");
+            let marker = GuestValue::Struct {
+                id: marker,
+                fields: Heap::new(vec![GuestValue::str("first")]),
+            };
+            vm.call_named_fn_with(named("own"), vec![marker])
+                .expect_err("the host entry is refused")
+        };
+        (
+            String::from_utf8(stdout).expect("utf-8 output"),
+            failure,
+            crate::native::transitions(),
+        )
+    };
+    let (vm_output, vm_failure, _) = run(false);
+    let (output, failure, transitions) = run(true);
+    assert_eq!(output, vm_output);
+    assert_eq!(failure, vm_failure);
+    assert_eq!(output, "closed first\n");
+    let FailureCause::ResourceLimit(entry) = &failure.cause else {
+        panic!("the host entry is refused: {failure:?}")
+    };
+    assert_eq!((entry.limit, entry.attempted), (0, 1));
+    assert_eq!(entry.site, FailureSite::HostEntry);
+    let [child] = failure.suppressed.as_slice() else {
+        panic!("the refused spawn is the one suppressed failure: {failure:?}")
+    };
+    let FailureCause::ResourceLimit(root) = &child.cause else {
+        panic!("the prepared child's root is refused: {child:?}")
+    };
+    assert_eq!((root.limit, root.attempted), (0, 1));
+    assert_ne!(root.task, TaskKey::ROOT);
+    assert_eq!(transitions.spawn_exits, 1, "{transitions:?}");
+}
+
+/// Staging checks both windows a direct call hands over. A callee window
+/// outside the entry's direct-call windows fails the chunk before any permit
+/// is taken or any frame changes; a window inside them stages the call and
+/// admits its one permit.
+#[test]
+fn stage_call_refuses_a_window_outside_the_direct_call_windows() {
+    let program = constant_call();
+    let native = NativeProgram::compile(&program).expect("native program");
+    let stage = |inside: bool| {
+        let mut state = native.start(BodyId(0), &[]).expect("root state");
+        let mut windows = vec![0_i64; 4];
+        let stray = [0_i64; 2];
+        state.machine_base = windows.as_mut_ptr();
+        // SAFETY: one past the end of `windows`.
+        state.machine_end = unsafe { state.machine_base.add(windows.len()) };
+        state.machine_stride = 2;
+        let caller = state.registers.as_ptr();
+        let callee = if inside {
+            windows.as_ptr()
+        } else {
+            stray.as_ptr()
+        };
+        // SAFETY: `state` is live and exclusively borrowed, and both windows
+        // outlive the call.
+        unsafe { stage_call(&raw mut state, caller, 0, 1, 0, 0, 0, 0, callee, 1, 1, 1) };
+        state.machine_base = std::ptr::null_mut();
+        state.machine_end = std::ptr::null_mut();
+        let mut depth = CallDepth::new(profile(4));
+        let root = depth.admit().expect("root admission");
+        let admitted = state.admit_staged_calls(&mut depth);
+        (state, depth, root, admitted)
+    };
+
+    let (mut state, mut depth, root, admitted) = stage(true);
+    assert_eq!(admitted, Ok(()));
+    assert_eq!(depth.active(), 2);
+    assert_eq!(state.body, BodyId(1));
+    assert_eq!(state.call_frames.len(), 1);
+    state
+        .ownership
+        .take()
+        .expect("the callee's permit")
+        .retire(&mut depth);
+    depth.retire(root);
+    assert_eq!(depth.active(), 0);
+
+    let (state, mut depth, root, admitted) = stage(false);
+    assert_eq!(
+        admitted,
+        Err("a direct call staged an invalid register window".to_string())
+    );
+    assert_eq!(depth.active(), 1);
+    assert_eq!(state.body, BodyId(0));
+    assert!(state.call_frames.is_empty());
+    assert_eq!(state.registers.len(), 2);
+    depth.retire(root);
+    assert_eq!(depth.active(), 0);
+}
+
+/// A captured variable lives in a cell register that a native region carries
+/// from its entry to the VM: a resume entry keeps the cell's own tag, not the
+/// scalar kind of what the cell holds, so the VM reads the callback's update.
+#[test]
+fn a_cell_register_keeps_its_cell_across_a_native_region() {
+    let source = include_str!(
+        "../../../tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-02.wzi"
+    );
+    let native = run_through_vm(source, ExecutionProfile::default(), true);
+    let vm = run_through_vm(source, ExecutionProfile::default(), false);
+    assert_eq!(vm.stdout, "1\n2\n");
+    assert_eq!((native.stdout, native.failure), (vm.stdout, vm.failure));
+}
+
+/// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then
+/// calls `run` there.
+#[inline(never)]
+fn below(stop: usize, run: &mut dyn FnMut()) {
+    let pad = [0_u8; 4096];
+    let here = std::hint::black_box(&raw const pad) as usize;
+    if here <= stop {
+        run();
+    } else {
+        below(stop, run);
+    }
+    std::hint::black_box(&pad);
+}
+
+/// The helpers a direct frame calls run at the stack floor with room to spare:
+/// tree construction, field projection, variant tests and releases in a
+/// recursive build and sum, and `stage_call` when a 297-deep chain yields in its
+/// innermost loop. Each program starts ever closer to the thread's low bound
+/// plus the reserve, 2 KiB at a time, until its direct calls stop; the last run
+/// that still made direct calls made them down to the floor, and each run
+/// matches the VM. A reserve without its guard and helper headroom overflows
+/// here instead (the evidence's `c7-headroom` control).
+#[test]
+fn helpers_called_at_the_stack_floor_fit_in_the_reserve() {
+    let programs: [(&'static str, ExecutionProfile, u64); 2] = [
+        (
+            include_str!(
+                "../../../tests/fixtures/embedded/programs/memory/a_yield_inside_nested_native_calls_returns_without_fallback-01.wzi"
+            ),
+            ExecutionProfile::default(),
+            81_880,
+        ),
+        (
+            include_str!(
+                "../../../tests/fixtures/embedded/programs/native_direct_calls/a_yield_inside_a_nested_direct_call_resumes_with_the_same_permits-01.wzi"
+            ),
+            profile(300),
+            297,
+        ),
+    ];
+    for (source, profile, calls) in programs {
+        let expected = run_through_vm(source, profile, false);
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(move || {
+                let module = crate::project::analyze_source("main", "main.wzi", source.to_string())
+                    .expect("analyzes");
+                let session =
+                    crate::api::Session::from_modules(vec![module], 0).expect("program session");
+                let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+                let program =
+                    crate::vm::compile(&session.checked, &units).expect("program compiles");
+                let native = NativeProgram::compile(&program).expect("program lowers natively");
+                let main = session.checked.main_fn().expect("program main");
+                let top = 0_u8;
+                let top = std::hint::black_box(&raw const top) as usize;
+                let low = stack::stack_low_below(top).expect("the platform reports stack bounds");
+                let mut at_floor = None;
+                for margin in (0..=64).rev().map(|step| step * 2 * 1024) {
+                    let mut observed = None;
+                    below(low + native.stack_reserve + margin, &mut || {
+                        let mut stdout = Vec::new();
+                        let mut stderr = Vec::new();
+                        crate::native::reset_transitions();
+                        let failure = {
+                            let mut driver = crate::runtime::ProductionDriver::new(
+                                Vec::new(),
+                                crate::interp::eval::TEST_SEED,
+                                &mut stdout,
+                                &mut stderr,
+                            );
+                            let mut vm = crate::vm::Vm::new_native_with_profile(
+                                &program,
+                                &session.checked,
+                                &mut driver,
+                                &native,
+                                profile,
+                            )
+                            .expect("program matches its check");
+                            vm.call_named_fn(main)
+                                .err()
+                                .map(|panic| crate::interp::render_panic(&panic, &units))
+                        };
+                        observed = Some((
+                            String::from_utf8(stdout).expect("utf-8 output"),
+                            failure,
+                            crate::native::transitions().call_exits,
+                        ));
+                    });
+                    let (stdout, failure, call_exits) = observed.expect("the run was made");
+                    assert_eq!(
+                        (&stdout, &failure),
+                        (&expected.stdout, &expected.failure),
+                        "{margin}"
+                    );
+                    if call_exits >= calls {
+                        break;
+                    }
+                    at_floor = Some((margin, call_exits));
+                }
+                let (margin, call_exits) = at_floor.expect("some run made direct calls");
+                assert!(margin < 64 * 2 * 1024, "the direct calls never stopped");
+                assert!(call_exits > 0, "{margin}: the floor routed no call");
+            })
+            .expect("a 1 MiB thread")
+            .join()
+            .expect("every run stays on its host stack");
+    }
 }
