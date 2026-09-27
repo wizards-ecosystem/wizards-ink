@@ -1,9 +1,9 @@
 use super::*;
 
 /// A guest call to a direct body. It runs as a machine call with its
-/// admission counted inline when the call fits the allowance, leaves fuel
-/// after its entry and has a destination that owns nothing; the trampoline
-/// takes every other call. A callee that leaves compiled code hands its frames
+/// admission counted inline when the call fits the allowance and the stack
+/// budget, leaves fuel after its entry and has a destination that owns
+/// nothing; the trampoline takes every other call. A callee that leaves compiled code hands its frames
 /// over on the way out, so the call continues exactly where it stopped.
 pub(super) fn emit_call(
     builder: &mut FunctionBuilder<'_>,
@@ -93,8 +93,14 @@ pub(super) fn emit_call(
     let dst_tag = load_tag(builder, regs, dst);
     let dst_owns = emit_owns_heap_value(builder, dst_tag);
     let dst_free = builder.ins().icmp_imm_s(IntCC::Equal, dst_owns, 0);
+    let floor = builder
+        .ins()
+        .load(pointer, MemFlagsData::trusted(), state, STATE_STACK_FLOOR);
+    let stack = builder.ins().get_stack_pointer(pointer);
+    let roomy = builder.ins().icmp(IntCC::UnsignedGreaterThan, stack, floor);
     let direct = builder.ins().band(admitted, fueled);
     let direct = builder.ins().band(direct, dst_free);
+    let direct = builder.ins().band(direct, roomy);
     let machine = builder.create_block();
     let trampoline = builder.create_block();
     builder.ins().brif(direct, machine, &[], trampoline, &[]);
@@ -245,18 +251,6 @@ fn summary_result(result: DirectConstant) -> (i64, i64) {
     }
 }
 
-/// The owned objects other than trees, whose storage the arena keeps: the
-/// values a state must release.
-pub(super) const HEAP_OWNED_TAGS: [i64; 7] = [
-    SLOT_OBJECT,
-    SLOT_INT_LIST_OBJECT,
-    SLOT_SHARED_INT_LIST_OBJECT,
-    SLOT_INT_MAP_OBJECT,
-    SLOT_SHARED_INT_MAP_OBJECT,
-    SLOT_PACKED_OBJECT,
-    SLOT_SHARED_PACKED_OBJECT,
-];
-
 /// Whether `tag` is one of `tags`, all below 64.
 pub(super) fn emit_tag_in(builder: &mut FunctionBuilder<'_>, tag: Value, tags: &[i64]) -> Value {
     let mask = tags.iter().fold(0_u64, |mask, tag| mask | 1 << tag);
@@ -270,7 +264,7 @@ pub(super) fn emit_tag_in(builder: &mut FunctionBuilder<'_>, tag: Value, tags: &
 
 /// Whether a tag names a value the state must release.
 pub(super) fn emit_owns_heap_value(builder: &mut FunctionBuilder<'_>, tag: Value) -> Value {
-    emit_tag_in(builder, tag, &HEAP_OWNED_TAGS)
+    emit_tag_in(builder, tag, HEAP_OWNED_TAGS)
 }
 
 /// Hands the call to the trampoline, with the guarded summary that holds for

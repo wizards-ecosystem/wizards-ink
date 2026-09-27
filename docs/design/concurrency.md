@@ -65,9 +65,11 @@ thunk's root permit in the child's own count, publishes the task handle to the p
 queues the task; the VM registers queued tasks in spawn order before it acts on the chunk
 that started them, so no scheduler choice, checkpoint or failure falls between a spawn and
 its registration. A refused root starts nothing: the spawn leaves compiled code and the VM
-refuses it before publication, as for any spawn. A native closure task whose first chunk
-returns completes without a VM frame; any other outcome gives it its ordinary task frame,
-which takes that chunk's result at its next step. Ordinary guest helpers remain budgeted during
+refuses it before publication, as for any spawn. A native closure task's first chunk runs
+with the task's heap context active, so anything it drops defers to the task's own queue
+under the scheduler's per-turn budget; a first chunk that returns completes the task
+without a VM frame; any other outcome gives it its ordinary task frame, which takes that
+chunk's result at its next step. Ordinary guest helpers remain budgeted during
 shielded cleanup; implicit close entry is exempt, with no raised emergency budget.
 Entry admission/fuel follows Core's ownership-transfer boundary, including native summaries.
 

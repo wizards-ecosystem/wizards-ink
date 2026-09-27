@@ -9,8 +9,12 @@ impl NativeProgram {
         fuel: u32,
     ) -> Result<(NativeChunk, u32), String> {
         let chunk = self.drive_chunk(state, depth, task, fuel);
-        if let Ok((NativeChunk::VmFallback, _)) = chunk {
-            count_transition(|count| count.vm_fallbacks += 1);
+        match chunk {
+            Ok((NativeChunk::VmFallback, _)) => {
+                count_transition(|count| count.vm_fallbacks += 1);
+            }
+            Ok((NativeChunk::Yielded, _)) => count_transition(|count| count.yields += 1),
+            _ => {}
         }
         chunk
     }
@@ -43,10 +47,16 @@ impl NativeProgram {
                 };
                 state.task_profile = depth.profile();
                 let mut windows = self.machine_windows.borrow_mut();
+                if windows.is_empty() {
+                    windows.resize(self.machine_stride * NATIVE_MACHINE_DEPTH as usize, 0);
+                }
                 let limit = depth.profile().max_call_depth();
                 state.call_allowance = limit
                     .saturating_sub(depth.active())
                     .min(NATIVE_MACHINE_DEPTH);
+                let here = 0_u8;
+                state.stack_floor = (std::hint::black_box(&raw const here) as usize)
+                    .saturating_sub(NATIVE_STACK_BUDGET);
                 state.machine_base = windows.as_mut_ptr();
                 // SAFETY: one past the end of the window buffer.
                 state.machine_end = unsafe { state.machine_base.add(windows.len()) };
@@ -578,20 +588,6 @@ fn owner_tag(tag: i64) -> Option<i64> {
         SLOT_TREE_BORROWED => SLOT_TREE_OBJECT,
         _ => return None,
     })
-}
-
-fn owned_tag(tag: i64) -> bool {
-    matches!(
-        tag,
-        SLOT_OBJECT
-            | SLOT_INT_LIST_OBJECT
-            | SLOT_SHARED_INT_LIST_OBJECT
-            | SLOT_INT_MAP_OBJECT
-            | SLOT_SHARED_INT_MAP_OBJECT
-            | SLOT_PACKED_OBJECT
-            | SLOT_SHARED_PACKED_OBJECT
-            | SLOT_TREE_OBJECT
-    )
 }
 
 #[cfg(test)]

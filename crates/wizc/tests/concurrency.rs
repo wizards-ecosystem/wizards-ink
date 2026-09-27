@@ -382,6 +382,23 @@ struct Observed {
 /// native run with the native transitions it made.
 #[cfg(not(target_family = "wasm"))]
 fn native_transitions(source: &str) -> (Observed, wizc::native::NativeTransitions) {
+    let (observed, transitions, _) =
+        native_run(source, wizc::execution::ExecutionProfile::default());
+    (observed, transitions)
+}
+
+/// Runs a program on the VM and natively under `profile`, each with memory
+/// counters, which must agree on what they show, and returns the native run
+/// with its transitions and both runs' counters, VM first.
+#[cfg(not(target_family = "wasm"))]
+fn native_run(
+    source: &str,
+    profile: wizc::execution::ExecutionProfile,
+) -> (
+    Observed,
+    wizc::native::NativeTransitions,
+    [wizc::memory::RuntimeCounters; 2],
+) {
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
     ])
@@ -406,8 +423,14 @@ fn native_transitions(source: &str) -> (Observed, wizc::native::NativeTransition
                 &mut stderr,
             );
             let mut machine = match native {
-                Some(native) => vm::Vm::new_native(&program, &checked, &mut driver, native),
-                None => vm::Vm::new(&program, &checked, &mut driver),
+                Some(native) => vm::Vm::new_native_with_profile(
+                    &program,
+                    &checked,
+                    &mut driver,
+                    native,
+                    profile,
+                ),
+                None => vm::Vm::new_with_profile(&program, &checked, &mut driver, profile),
             }
             .expect("program matches its check");
             machine
@@ -426,7 +449,16 @@ fn native_transitions(source: &str) -> (Observed, wizc::native::NativeTransition
     let natively = observe(Some(&native));
     let transitions = wizc::native::transitions();
     assert_eq!(natively, on_vm);
-    (natively, transitions)
+    let counted = |native: Option<&wizc::native::NativeProgram>| {
+        wizc::memory::reset_runtime_counters();
+        let observed = observe(native);
+        let counters = wizc::memory::runtime_counters();
+        wizc::memory::stop_runtime_counters();
+        assert_eq!(observed, on_vm);
+        counters
+    };
+    let counters = [counted(None), counted(Some(&native))];
+    (natively, transitions, counters)
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -452,4 +484,120 @@ fn native_spawns_do_not_export_their_parent() {
     );
     assert_eq!(transitions.spawn_exits, 0, "{transitions:?}");
     assert_eq!(transitions.exports, 2, "{transitions:?}");
+}
+
+/// A parent that traps, or is refused a call, in the same chunk as its native
+/// spawns: the queued children are registered before the failure, cancelled
+/// with the parent's scope, and their root permits retired once, as on the VM.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_parent_that_fails_after_native_spawns_cancels_its_queued_children() {
+    let (observed, transitions, _) = native_run(
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_parent_that_fails_after_native_spawns_cancels_its_queued_children-01.wzi"
+        ),
+        wizc::execution::ExecutionProfile::default(),
+    );
+    assert_eq!(observed.stdout, "");
+    let failure = observed.failure.expect("the parent divides by zero");
+    assert!(
+        failure.starts_with("panic: division by zero\n"),
+        "{failure}"
+    );
+    assert_eq!(transitions.spawn_exits, 0, "{transitions:?}");
+
+    let (observed, transitions, _) = native_run(
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_parent_that_fails_after_native_spawns_cancels_its_queued_children-02.wzi"
+        ),
+        depth_profile(8),
+    );
+    assert_eq!(observed.stdout, "");
+    let failure = observed.failure.expect("the parent is refused a call");
+    assert!(
+        failure.starts_with("resource limit reached: guest-call-depth (limit 8, attempted 9)\n"),
+        "{failure}"
+    );
+    assert_eq!(transitions.spawn_exits, 0, "{transitions:?}");
+}
+
+/// A child whose first chunk, run before the child has a frame, is refused a
+/// call reports the VM's resource limit; its success counterpart finishes.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_resource_limit_in_a_childs_first_chunk_matches_the_vm() {
+    let (observed, transitions, _) = native_run(
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_resource_limit_in_a_childs_first_chunk_matches_the_vm-01.wzi"
+        ),
+        depth_profile(16),
+    );
+    assert_eq!(observed.stdout, "11\n");
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.spawn_exits, 0, "{transitions:?}");
+    assert_eq!(transitions.closure_starts, 1, "{transitions:?}");
+
+    let (observed, transitions, _) = native_run(
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_resource_limit_in_a_childs_first_chunk_matches_the_vm-02.wzi"
+        ),
+        depth_profile(16),
+    );
+    assert_eq!(observed.stdout, "");
+    let failure = observed.failure.expect("the child is refused a call");
+    assert!(
+        failure.starts_with("resource limit reached: guest-call-depth (limit 16, attempted 17)\n"),
+        "{failure}"
+    );
+    assert_eq!(transitions.spawn_exits, 0, "{transitions:?}");
+    assert_eq!(transitions.closure_starts, 1, "{transitions:?}");
+}
+
+/// Children whose first chunks run natively and call bodies that build and
+/// drop trees, with and without a failing child, defer those drops under the
+/// scheduler's per-turn budget ([ADR-0018]), as on the VM. The counted runs
+/// keep trees on the heap, so the drops are real there.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_childs_first_chunk_drops_within_the_deferred_budget() {
+    let within_budget = |counters: &wizc::memory::RuntimeCounters| {
+        assert!(counters.deferred_enqueued > 0, "{counters:?}");
+        assert!(counters.max_deferred_batch <= 256, "{counters:?}");
+        assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
+        assert_eq!(counters.deferred, 0, "{counters:?}");
+        assert_eq!(counters.live, 0, "{counters:?}");
+    };
+    let (observed, transitions, [vm, native]) = native_run(
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_childs_first_chunk_drops_within_the_deferred_budget-01.wzi"
+        ),
+        wizc::execution::ExecutionProfile::default(),
+    );
+    assert_eq!(observed.stdout, "268419068\n");
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.closure_starts, 8, "{transitions:?}");
+    within_budget(&vm);
+    within_budget(&native);
+
+    let (observed, transitions, [vm, native]) = native_run(
+        include_str!(
+            "fixtures/embedded/programs/concurrency/a_childs_first_chunk_drops_within_the_deferred_budget-02.wzi"
+        ),
+        wizc::execution::ExecutionProfile::default(),
+    );
+    assert!(transitions.closure_starts > 0, "{transitions:?}");
+    let failure = observed.failure.expect("one child divides by zero");
+    assert!(
+        failure.starts_with("panic: division by zero\n"),
+        "{failure}"
+    );
+    within_budget(&vm);
+    within_budget(&native);
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn depth_profile(max_call_depth: u32) -> wizc::execution::ExecutionProfile {
+    wizc::execution::ExecutionOptions { max_call_depth }
+        .validate()
+        .expect("a supported profile")
 }

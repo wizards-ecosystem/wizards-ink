@@ -173,7 +173,8 @@ Compact native task records use last-handle retirement and a reusable slot arena
 escaping materialized task owns its result through the ordinary guest heap, and a completed
 join consumes the native handle. Sequential spawn/join therefore retains storage
 proportional to peak live tasks, not total spawns. Direct calls keep their register
-windows in one buffer per compiled program, 256 levels deep; a call chain that leaves
+windows in one buffer per compiled program, 256 levels deep, allocated at the program's
+first entry into compiled code; a call chain that leaves
 compiled code copies its windows into state-local vectors that are reused in proportion to
 peak suspended depth, and a suspended call consumes the same argument window as a
 synchronous call when it completes. Native map cardinality estimates

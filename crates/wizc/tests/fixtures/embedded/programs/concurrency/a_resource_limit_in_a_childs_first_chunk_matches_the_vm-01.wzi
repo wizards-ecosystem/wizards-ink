@@ -1,0 +1,17 @@
+fn descend(remaining: Int) -> Int {
+    if remaining == 0 { 0 } else { descend(remaining - 1) + 1 }
+}
+
+fn main() uses io {
+    var total = 0
+    scope {
+        var tasks: List<Task<Int>> = []
+        for i in 0..1 {
+            tasks.push(spawn descend(i + 10) + 1)
+        }
+        for task in tasks {
+            total += task.join()
+        }
+    }
+    print("{total}")
+}

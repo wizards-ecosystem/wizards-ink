@@ -76,8 +76,12 @@ execution and return resumes that continuation. A call between compiled bodies r
 directly when it can. Each direct body also has a direct entry that takes its arguments and
 returns its result in machine registers, and a call site whose remaining allowance admits
 the call, whose fuel outlasts the call's entry charge, and whose destination owns nothing
-calls that entry with its admission counted inline. Any other call, and any call deeper
-than 256 direct calls on one host stack, goes to the trampoline. When a directly called
+calls that entry with its admission counted inline. The producer never lets machine guest
+calls grow the host stack without bound: each entry into compiled code records a stack
+floor 256 KiB below where it starts, and a call site whose stack pointer has reached that
+floor, whatever the frame sizes above it, takes the trampoline, which returns to the
+entry's caller before it enters the callee. Any other call, and any call deeper than the
+256 register windows one entry has, also goes to the trampoline. When a directly called
 body leaves compiled code, to yield, fall back to the VM, trap, request a call, or hand an
 instruction that needs the state's own register window to its resumable entry, each caller
 on the way out copies its register window into the state as a trampoline frame and the
@@ -86,8 +90,9 @@ continuation resumes exactly where it stopped, with the same permits. Guarded-re
 summaries admit and release their call inline on the same conditions. Ordinary
 arithmetic/loops remain native. VM fallback transfers live values, cleanup and permits
 without replay or recharge. Unsupported semantic operations remain explicit eligibility
-refusals. The 256-call host-stack bound is a representation guard, never the declared
-limit ([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)). Its
+refusals. The stack floor and the window count are representation guards, never the
+declared limit
+([ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md)). Its
 continuation controls, independent transition reference and portable countdown retain
 separate evidence scopes in the runtime record; the direct path's controls are `tested` in
 `crates/wizc/tests/native_direct_calls.rs`
@@ -130,14 +135,15 @@ Backend specifics decided by the research pass ([research/runtime.md](../researc
   mutation, explicit-window helpers validate the whole window, and the caller accepts only
   a result tag consistent with the checked signature. Native borrows retain their exact
   representation family. An exit publishes only the registers its instruction reads or
-  that may own a value, a trap only those that may own a value, and a loop carries across its back edge only values it changes: its
-  forward entries meet in a preheader, a resume entry fixes the tag of every register it
-  proves initialized with a known scalar kind, and generated code drops each block
-  parameter that one value reaches on every edge that runs. Yielded direct frames preserve and later consume the exact call
-  argument window, reuse bounded snapshot storage, and abandon partial suspension
-  transactionally. Compact task slots retire at the final native handle, successful joins
-  consume that handle, and map capacity proofs remain geometrically bounded allocation
-  hints. These proof and ownership boundaries are executable invariants, not profile
+  that may own a value, and a trap only those that may own a value. A loop carries across
+  its back edge only values it changes: its forward entries meet in a preheader, a resume
+  entry fixes the tag of every register it proves initialized with a known scalar kind,
+  and generated code drops each block parameter that one value reaches on every edge that
+  runs. Yielded direct frames preserve and later consume the exact call argument window,
+  reuse bounded snapshot storage, and abandon partial suspension transactionally. Compact
+  task slots retire at the final native handle, successful joins consume that handle, and
+  map capacity proofs remain geometrically bounded allocation hints. These proof and
+  ownership boundaries are executable invariants, not profile
   assumptions
   ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
 - **Wasm**: the VM-compiled-to-Wasm backend runs green threads with no Wasm support at

@@ -730,3 +730,62 @@ fn a_spawn_refused_at_zero_allowance_publishes_nothing() {
     assert_ne!(root.task, TaskKey::ROOT);
     assert_eq!(transitions.spawn_exits, 1, "{transitions:?}");
 }
+
+/// Staging checks both windows a direct call hands over. A callee window
+/// outside the entry's direct-call windows fails the chunk before any permit
+/// is taken or any frame changes; a window inside them stages the call and
+/// admits its one permit.
+#[test]
+fn stage_call_refuses_a_window_outside_the_direct_call_windows() {
+    let program = constant_call();
+    let native = NativeProgram::compile(&program).expect("native program");
+    let stage = |inside: bool| {
+        let mut state = native.start(BodyId(0), &[]).expect("root state");
+        let mut windows = vec![0_i64; 4];
+        let stray = [0_i64; 2];
+        state.machine_base = windows.as_mut_ptr();
+        // SAFETY: one past the end of `windows`.
+        state.machine_end = unsafe { state.machine_base.add(windows.len()) };
+        state.machine_stride = 2;
+        let caller = state.registers.as_ptr();
+        let callee = if inside {
+            windows.as_ptr()
+        } else {
+            stray.as_ptr()
+        };
+        // SAFETY: `state` is live and exclusively borrowed, and both windows
+        // outlive the call.
+        unsafe { stage_call(&raw mut state, caller, 0, 1, 0, 0, 0, 0, callee, 1, 1, 1) };
+        state.machine_base = std::ptr::null_mut();
+        state.machine_end = std::ptr::null_mut();
+        let mut depth = CallDepth::new(profile(4));
+        let root = depth.admit().expect("root admission");
+        let admitted = state.admit_staged_calls(&mut depth);
+        (state, depth, root, admitted)
+    };
+
+    let (mut state, mut depth, root, admitted) = stage(true);
+    assert_eq!(admitted, Ok(()));
+    assert_eq!(depth.active(), 2);
+    assert_eq!(state.body, BodyId(1));
+    assert_eq!(state.call_frames.len(), 1);
+    state
+        .ownership
+        .take()
+        .expect("the callee's permit")
+        .retire(&mut depth);
+    depth.retire(root);
+    assert_eq!(depth.active(), 0);
+
+    let (state, mut depth, root, admitted) = stage(false);
+    assert_eq!(
+        admitted,
+        Err("a direct call staged an invalid register window".to_string())
+    );
+    assert_eq!(depth.active(), 1);
+    assert_eq!(state.body, BodyId(0));
+    assert!(state.call_frames.is_empty());
+    assert_eq!(state.registers.len(), 2);
+    depth.retire(root);
+    assert_eq!(depth.active(), 0);
+}

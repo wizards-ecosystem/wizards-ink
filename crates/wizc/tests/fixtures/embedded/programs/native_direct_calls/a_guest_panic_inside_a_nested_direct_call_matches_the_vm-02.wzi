@@ -1,0 +1,26 @@
+resource Marker {
+    name: String
+}
+
+fn close(value: Marker) uses io {
+    match value {
+        Marker(name: name) => print("closed {name}")
+    }
+}
+
+fn ratio(remaining: Int, divisor: Int) -> Int {
+    if remaining == 0 { 100 / divisor } else { ratio(remaining - 1, divisor - 1) + 1 }
+}
+
+fn main() uses io {
+    let held = Marker(name: "held")
+    var divisor = 35
+    for _ in 0..5 {
+        divisor -= 1
+    }
+    let result = ratio(40, divisor)
+    if result < 40 {
+        panic("ratio {result} is below its depth")
+    }
+    print("{result}")
+}

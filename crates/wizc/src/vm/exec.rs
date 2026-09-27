@@ -3910,8 +3910,11 @@ impl<'a> Vm<'a> {
                 }
                 #[cfg(not(target_family = "wasm"))]
                 TaskState::ReadyNative(pending) => {
-                    if let Some(heap) = &self.task(id).heap {
-                        heap.activate();
+                    // The first chunk defers its drops to the child's own
+                    // queue, under the scheduler's per-turn budget.
+                    match &self.task(id).heap {
+                        Some(heap) => heap.activate(),
+                        None => self.task_mut(id).heap = Some(TaskContext::new(true)),
                     }
                     self.stack = pending.stack;
                     self.fuel = FUEL;
@@ -3947,11 +3950,6 @@ impl<'a> Vm<'a> {
                             continue;
                         }
                         started = Some((state, entry, chunk));
-                    }
-                    if self.task(id).heap.is_none() {
-                        let heap = TaskContext::new(false);
-                        heap.activate();
-                        self.task_mut(id).heap = Some(heap);
                     }
                     let captures = pending
                         .captures

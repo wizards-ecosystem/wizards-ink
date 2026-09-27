@@ -151,6 +151,11 @@ fn a_yield_inside_a_nested_direct_call_resumes_with_the_same_permits() {
     );
     assert_eq!(observed.failure, None);
     assert_eq!(transitions.arena.region_starts, 1);
+    assert!(
+        transitions.arena.call_exits <= transitions.arena.yields,
+        "{:?}",
+        transitions.arena
+    );
 
     let (observed, transitions) = agreed(
         include_str!(
@@ -165,6 +170,11 @@ fn a_yield_inside_a_nested_direct_call_resumes_with_the_same_permits() {
         "{observed:?}"
     );
     assert_eq!(transitions.arena.region_starts, 1);
+    assert!(
+        transitions.arena.call_exits <= transitions.arena.yields,
+        "{:?}",
+        transitions.arena
+    );
 }
 
 #[test]
@@ -203,6 +213,7 @@ fn a_trap_inside_a_nested_direct_call_matches_the_vm() {
         ExecutionProfile::default(),
         &["scaled"],
     );
+    assert_eq!(transitions.arena.call_exits, 0, "{:?}", transitions.arena);
     assert_eq!(observed.stdout, "175\nclosed held\n");
     assert_eq!(observed.failure, None);
     assert_eq!(transitions.arena.region_starts, 1);
@@ -214,6 +225,7 @@ fn a_trap_inside_a_nested_direct_call_matches_the_vm() {
         ExecutionProfile::default(),
         &["scaled"],
     );
+    assert_eq!(transitions.arena.call_exits, 0, "{:?}", transitions.arena);
     assert_eq!(observed.stdout, "closed held\n");
     assert!(
         failure(&observed).starts_with("panic: Int overflow in `*`\n"),
@@ -231,6 +243,7 @@ fn a_panic_inside_a_nested_direct_call_matches_the_vm() {
         ExecutionProfile::default(),
         &["ratio"],
     );
+    assert_eq!(transitions.arena.call_exits, 0, "{:?}", transitions.arena);
     assert_eq!(observed.stdout, "60\nclosed held\n");
     assert_eq!(observed.failure, None);
     assert_eq!(transitions.arena.region_starts, 1);
@@ -242,6 +255,7 @@ fn a_panic_inside_a_nested_direct_call_matches_the_vm() {
         ExecutionProfile::default(),
         &["ratio"],
     );
+    assert_eq!(transitions.arena.call_exits, 0, "{:?}", transitions.arena);
     assert_eq!(observed.stdout, "closed held\n");
     assert!(
         failure(&observed).starts_with("panic: division by zero\n"),
@@ -252,7 +266,7 @@ fn a_panic_inside_a_nested_direct_call_matches_the_vm() {
 
 #[test]
 fn cancellation_while_suspended_in_a_nested_direct_call_matches_the_vm() {
-    let (observed, _) = agreed(
+    let (observed, transitions) = agreed(
         include_str!(
             "fixtures/embedded/programs/native_direct_calls/cancellation_while_suspended_in_a_nested_direct_call_matches_the_vm-01.wzi"
         ),
@@ -261,8 +275,14 @@ fn cancellation_while_suspended_in_a_nested_direct_call_matches_the_vm() {
     );
     assert_eq!(observed.stdout, "16409\n");
     assert_eq!(observed.failure, None);
+    assert!(transitions.arena.yields > 0, "{:?}", transitions.arena);
+    assert_eq!(
+        transitions.arena.call_exits, transitions.arena.yields,
+        "{:?}",
+        transitions.arena
+    );
 
-    let (observed, _) = agreed(
+    let (observed, transitions) = agreed(
         include_str!(
             "fixtures/embedded/programs/native_direct_calls/cancellation_while_suspended_in_a_nested_direct_call_matches_the_vm-02.wzi"
         ),
@@ -274,11 +294,17 @@ fn cancellation_while_suspended_in_a_nested_direct_call_matches_the_vm() {
         failure(&observed).starts_with("panic: division by zero\n"),
         "{observed:?}"
     );
+    assert!(transitions.arena.call_exits > 0, "{:?}", transitions.arena);
+    assert_eq!(
+        transitions.arena.call_exits, transitions.arena.yields,
+        "{:?}",
+        transitions.arena
+    );
 }
 
 #[test]
 fn cancellation_while_resident_at_a_yield_matches_the_vm() {
-    let (observed, _) = agreed(
+    let (observed, transitions) = agreed(
         include_str!(
             "fixtures/embedded/programs/native_direct_calls/cancellation_while_resident_at_a_yield_matches_the_vm-01.wzi"
         ),
@@ -286,8 +312,10 @@ fn cancellation_while_resident_at_a_yield_matches_the_vm() {
         &["down", "spin"],
     );
     assert_eq!(observed.failure, None);
+    assert_eq!(transitions.arena.call_exits, 0, "{:?}", transitions.arena);
+    assert!(transitions.arena.yields > 0, "{:?}", transitions.arena);
 
-    let (observed, _) = agreed(
+    let (observed, transitions) = agreed(
         include_str!(
             "fixtures/embedded/programs/native_direct_calls/cancellation_while_resident_at_a_yield_matches_the_vm-02.wzi"
         ),
@@ -299,6 +327,8 @@ fn cancellation_while_resident_at_a_yield_matches_the_vm() {
         failure(&observed).starts_with("panic: division by zero\n"),
         "{observed:?}"
     );
+    assert_eq!(transitions.arena.call_exits, 0, "{:?}", transitions.arena);
+    assert!(transitions.arena.yields > 0, "{:?}", transitions.arena);
 }
 
 #[test]
@@ -341,4 +371,70 @@ fn a_spawn_refused_at_zero_allowance_publishes_nothing() {
     assert_eq!(observed.stdout, "6\n");
     assert_eq!(observed.failure, None);
     assert_eq!(transitions.arena.spawn_exits, 0);
+    assert!(
+        transitions.arena.closure_starts > 0,
+        "{:?}",
+        transitions.arena
+    );
+}
+
+/// A guest `panic` never runs inside a direct call: a body that can panic is
+/// not a direct body, and a direct body calls only direct bodies. So the panic
+/// is raised by the chain's native caller as the 40-deep chain returns, with
+/// the caller's resource held; a VM-raised failure inside a nested chain is the
+/// fallback control's counted run.
+#[test]
+fn a_guest_panic_inside_a_nested_direct_call_matches_the_vm() {
+    let (observed, transitions) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/a_guest_panic_inside_a_nested_direct_call_matches_the_vm-01.wzi"
+        ),
+        ExecutionProfile::default(),
+        &["ratio"],
+    );
+    assert_eq!(transitions.arena.call_exits, 0, "{:?}", transitions.arena);
+    assert_eq!(observed.stdout, "60\nclosed held\n");
+    assert_eq!(observed.failure, None);
+
+    let (observed, transitions) = agreed(
+        include_str!(
+            "fixtures/embedded/programs/native_direct_calls/a_guest_panic_inside_a_nested_direct_call_matches_the_vm-02.wzi"
+        ),
+        ExecutionProfile::default(),
+        &["ratio"],
+    );
+    assert_eq!(transitions.arena.call_exits, 0, "{:?}", transitions.arena);
+    assert_eq!(observed.stdout, "closed held\n");
+    assert!(
+        failure(&observed).starts_with("panic: ratio 30 is below its depth\n"),
+        "{observed:?}"
+    );
+}
+
+/// A recursion 600 deep with 1,000 values live across each call, on a 1 MiB
+/// host stack: direct calls stop at the stack budget and the trampoline takes
+/// the rest, so the program finishes as on the VM. With small frames the whole
+/// recursion stays direct.
+#[test]
+fn deep_direct_recursion_with_large_frames_matches_the_vm() {
+    let run = |source: &'static str| {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(move || agreed(source, ExecutionProfile::default(), &["deep"]))
+            .expect("a 1 MiB thread")
+            .join()
+            .expect("the run stays on its host stack")
+    };
+    let (observed, transitions) = run(include_str!(
+        "fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-01.wzi"
+    ));
+    assert_eq!(observed.stdout, "90841751000\n");
+    assert_eq!(observed.failure, None);
+    assert!(transitions.arena.call_exits > 0, "{:?}", transitions.arena);
+
+    let (observed, transitions) = run(include_str!(
+        "fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-02.wzi"
+    ));
+    assert_eq!(observed.failure, None);
+    assert_eq!(transitions.arena.call_exits, 0, "{:?}", transitions.arena);
 }

@@ -31,7 +31,7 @@ mod dataflow;
 mod list_guard_tests;
 mod preparation;
 mod sign;
-use calls::{HEAP_OWNED_TAGS, NativeCall, emit_call, emit_owns_heap_value, emit_tag_in};
+use calls::{NativeCall, emit_call, emit_owns_heap_value, emit_tag_in};
 use dataflow::{
     entry_reaches_without_assignment, entry_reaches_without_write, forward, kills, op_successors,
     reaching_assignments, reaching_writes, unique_reaching_assignment,
@@ -54,8 +54,13 @@ pub struct NativeTransitions {
     pub vm_fallbacks: u64,
     /// Native states started at a VM frame's region entry.
     pub region_starts: u64,
+    /// Native states started for a child task's first chunk, before the
+    /// child has a VM frame.
+    pub closure_starts: u64,
     /// Native continuations exported to VM frames.
     pub exports: u64,
+    /// Chunks that ended by yielding to the scheduler.
+    pub yields: u64,
 }
 
 const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
@@ -63,7 +68,9 @@ const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
     spawn_exits: 0,
     vm_fallbacks: 0,
     region_starts: 0,
+    closure_starts: 0,
     exports: 0,
+    yields: 0,
 };
 
 thread_local! {
@@ -146,10 +153,35 @@ const TASK_JOIN_HELPER: &str = "wizzy_native_task_join";
 const TREE_CONSTRUCT_HELPER: &str = "wizzy_native_tree_construct";
 const STAGE_CALL_HELPER: &str = "wizzy_native_stage_call";
 const SPAWN_HELPER: &str = "wizzy_native_spawn";
-/// Direct calls nest at most this deep on the host stack in one entry into
-/// compiled code; a deeper call enters its callee through the trampoline.
+/// Direct calls nest at most this deep in one entry into compiled code, one
+/// register window each; a deeper call enters its callee through the
+/// trampoline.
 const NATIVE_MACHINE_DEPTH: u32 = 256;
+/// The host stack one entry into compiled code may use for direct calls. A
+/// call made below it enters its callee through the trampoline, which returns
+/// to the entry's caller first, so machine recursion never needs more than
+/// this plus one frame, whatever the frame sizes.
+const NATIVE_STACK_BUDGET: usize = 256 * 1024;
 const STATUS_FINISHED: u32 = 0;
+
+/// The tags of the values a state must release. Trees come last: the arena
+/// keeps their storage.
+const OWNED_TAGS: [i64; 8] = [
+    SLOT_OBJECT,
+    SLOT_INT_LIST_OBJECT,
+    SLOT_SHARED_INT_LIST_OBJECT,
+    SLOT_INT_MAP_OBJECT,
+    SLOT_SHARED_INT_MAP_OBJECT,
+    SLOT_PACKED_OBJECT,
+    SLOT_SHARED_PACKED_OBJECT,
+    SLOT_TREE_OBJECT,
+];
+/// The owned tags whose storage the arena does not keep.
+const HEAP_OWNED_TAGS: &[i64] = OWNED_TAGS.split_last().expect("owned tags").1;
+
+fn owned_tag(tag: i64) -> bool {
+    OWNED_TAGS.contains(&tag)
+}
 const STATUS_YIELDED: u32 = 1;
 const STATUS_INVALID_PC: u32 = 2;
 const STATUS_VM_FALLBACK: u32 = 3;
@@ -1765,6 +1797,8 @@ pub(crate) struct NativeState {
     pc: u32,
     /// Direct calls compiled code may still admit in this entry.
     call_allowance: u32,
+    /// The lowest stack pointer at which compiled code makes a direct call.
+    stack_floor: usize,
     /// The register windows of direct calls in this entry, `machine_stride`
     /// slots each.
     machine_base: *mut i64,
@@ -1788,6 +1822,7 @@ const VIEW_DIRTY: i32 = std::mem::offset_of!(NativeView, dirty) as i32;
 const VIEW_ROOT: i32 = std::mem::offset_of!(NativeView, root) as i32;
 const STATE_TREE_VIEW: i32 = std::mem::offset_of!(NativeState, tree_view) as i32;
 const STATE_CALL_ALLOWANCE: i32 = std::mem::offset_of!(NativeState, call_allowance) as i32;
+const STATE_STACK_FLOOR: i32 = std::mem::offset_of!(NativeState, stack_floor) as i32;
 const STATE_MACHINE_BASE: i32 = std::mem::offset_of!(NativeState, machine_base) as i32;
 const TREE_FIELDS: i32 = std::mem::offset_of!(TreeView, fields) as i32;
 const TREE_FIELD_LEN: i32 = std::mem::offset_of!(TreeView, field_len) as i32;
@@ -1841,6 +1876,7 @@ impl NativeState {
             materialize_elided_allocations: crate::interp::heap::tracking(),
             pc: 0,
             call_allowance: 0,
+            stack_floor: usize::MAX,
             machine_base: std::ptr::null_mut(),
             machine_end: std::ptr::null_mut(),
             machine_stride: 0,
@@ -1939,17 +1975,7 @@ impl NativeState {
     }
 
     pub(crate) fn owned(&self, reg: Reg) -> bool {
-        matches!(
-            self.registers[reg as usize * 2 + 1],
-            SLOT_OBJECT
-                | SLOT_INT_LIST_OBJECT
-                | SLOT_SHARED_INT_LIST_OBJECT
-                | SLOT_INT_MAP_OBJECT
-                | SLOT_SHARED_INT_MAP_OBJECT
-                | SLOT_PACKED_OBJECT
-                | SLOT_SHARED_PACKED_OBJECT
-                | SLOT_TREE_OBJECT
-        )
+        owned_tag(self.registers[reg as usize * 2 + 1])
     }
 
     pub(crate) fn borrowed(&self, reg: Reg) -> bool {
@@ -4182,7 +4208,8 @@ pub struct NativeProgram {
     tree_schema_tags: Rc<[Vec<u8>]>,
     tree_field_pool: Rc<RefCell<TreeFieldPool>>,
     /// The register windows of direct calls during one entry into compiled
-    /// code, `machine_stride` slots for each level of nesting.
+    /// code, `machine_stride` slots for each level of nesting, allocated at the
+    /// first entry.
     machine_windows: RefCell<Vec<i64>>,
     machine_stride: usize,
     /// A finished closure task's state for each body, kept for the body's next
@@ -4529,7 +4556,7 @@ impl NativeProgram {
             tree_schemas,
             tree_schema_tags,
             tree_field_pool: Rc::new(RefCell::new(TreeFieldPool::default())),
-            machine_windows: RefCell::new(vec![0; machine_stride * NATIVE_MACHINE_DEPTH as usize]),
+            machine_windows: RefCell::new(Vec::new()),
             machine_stride,
             closure_states: RefCell::new(program.bodies.iter().map(|_| None).collect()),
             program_identity: Arc::clone(&program.identity),
@@ -4634,6 +4661,7 @@ impl NativeProgram {
         if !self.supports_closure(body, captures) {
             return Err(format!("body {} has no native closure lowering", body.0));
         }
+        count_transition(|count| count.closure_starts += 1);
         let kept = self
             .closure_states
             .borrow_mut()
@@ -8677,11 +8705,7 @@ fn emit_direct_return(
         (None, true) => builder
             .ins()
             .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT),
-        (None, false) => {
-            let mut owned = HEAP_OWNED_TAGS.to_vec();
-            owned.push(SLOT_TREE_OBJECT);
-            emit_tag_in(builder, tag, &owned)
-        }
+        (None, false) => emit_tag_in(builder, tag, &OWNED_TAGS),
     };
     let undeliverable = builder.ins().icmp_imm_s(IntCC::Equal, deliverable, 0);
     regs.handoff_if(builder, undeliverable, exit, pc);

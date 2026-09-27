@@ -17,9 +17,10 @@ every trap exit published every register, which made the hot loop of `cow_unique
 the baseline and adds the direct paths that ADR allows once they keep its permit and
 continuation law: calls between compiled bodies run as machine calls with their admission
 counted inline, a spawn starts its task without leaving compiled code, a yielded
-continuation stays on its frame, and a loop carries only what it changes. In a load-robust
-cycle batch every row now measures within the spread of the 2026-09-02 record's commit
-`12e1564`; the wall-clock gate still has to run on a quiet machine.
+continuation stays on its frame, and a loop carries only what it changes. Cycle batches on
+a loaded machine put every row near the 2026-09-02 record's commit `12e1564`, but they
+cannot resolve the few percent that remain on two rows, and the wall-clock gate that
+decides the question has not run yet (see Measurements).
 
 ## Terms
 
@@ -84,9 +85,17 @@ the fuel left. A call site runs the direct entry when the remaining allowance ad
 call, the fuel outlasts the call's entry charge, and the destination owns nothing to
 release (`emit_call` in `crates/wizc/src/native/calls.rs`); guarded-return summaries are
 delivered inline on the same conditions. Every other call returns a request to the
-trampoline, exactly as before, and so does any call deeper than 256 direct calls
-(`NATIVE_MACHINE_DEPTH`), a host-stack bound ADR-0137 allows as a representation guard.
-The direct call keeps its callee's registers in one window buffer per compiled program.
+trampoline, exactly as before. Machine recursion is bounded by host stack bytes, not by a
+call count: each entry into compiled code records a stack floor `NATIVE_STACK_BUDGET`
+(256 KiB) below where it starts, and a call site whose stack pointer has reached the floor
+takes the trampoline, which returns to the entry's caller before it enters the callee. So
+the machine calls of one entry never use more than the budget plus one frame, however
+large the frames, and a program that recurses deeply with large frames finishes as on the
+VM instead of overflowing the host stack. A call deeper than 256 direct calls
+(`NATIVE_MACHINE_DEPTH`, the number of register windows) also takes the trampoline. Both
+are representation guards ADR-0137 allows, never the declared limit. The direct call keeps
+its callee's registers in one window buffer per compiled program, allocated at the
+program's first entry into compiled code.
 When a directly called body leaves compiled code, for a yield, a VM fallback, a trap, a
 call request or an instruction whose helper needs the state's own register window, each
 caller on the way out calls `stage_call`, which copies the windows into
@@ -103,7 +112,9 @@ permit in the child's own call depth, publishes the task handle and queues the t
 VM registers queued tasks in spawn order before it acts on the chunk
 (`register_started_tasks`). A refused root, at a zero allowance, starts nothing: the spawn
 leaves compiled code and the VM's ordinary path refuses it before publication. A native
-closure task whose first chunk returns completes without a VM frame or a heap context, and
+closure task's first chunk runs with the task's heap context active, so a drop in it
+defers to the task's queue under ADR-0018's per-turn budget, as it would on the VM. A
+first chunk that returns completes the task without a VM frame, and
 when its state holds nothing that can outlive the task, the next task of the same body
 reuses it (`keep_closure_state`); any other first chunk gives the task its ordinary frame,
 which takes that chunk's result at its next step. A finished native frame that owns
@@ -125,7 +136,8 @@ continuation's arena now stays in its one state.
 ## Tests
 
 The counts come from one counter mechanism, `wizc::native::transitions()`: per-thread
-counts of call exits, spawn exits, VM fallbacks, region starts and exports.
+counts of call exits, spawn exits, VM fallbacks, region starts, closure starts (a child's
+first chunk), exports and yields.
 
 | Test | Layer | What it shows |
 | --- | --- | --- |
@@ -133,17 +145,27 @@ counts of call exits, spawn exits, VM fallbacks, region starts and exports.
 | `native_spawns_do_not_export_their_parent` | `crates/wizc/tests/concurrency.rs` | 100,000 native spawns make 0 spawn exits and 1 export, the parent's scope fallback; with one child dividing by zero, 0 spawn exits and 2 exports, and the VM's failure |
 | `a_yielding_native_loop_keeps_one_state` | `crates/wizc/tests/memory.rs` | the `cow_unique` shape starts 1 region across its yields (127 at the base); an overflow after yields also starts 1 |
 | `a_yield_inside_nested_native_calls_returns_without_fallback` | same | 20 rounds of build and sum, yielding inside the recursion, make 1 VM fallback, the final `print`; an overflow after yields makes 0 |
-| `a_hot_native_loop_carries_only_what_it_uses` | `crates/wizc/src/native.rs` and `crates/wizc/tests/memory.rs` | in the generated IR of the `cow_unique` shape, no loop header carries a parameter that is the same on every back edge, the same constant on every edge, or unread in the loop; the program and an overflow in its hot loop match the VM |
-| `depth_refusal_at_the_exact_limit_inside_a_nested_direct_call` | `crates/wizc/tests/native_direct_calls.rs` | a recursion that reaches the limit exactly runs directly; one call more is refused with the VM's `(limit 64, attempted 65)` |
-| `a_yield_inside_a_nested_direct_call_resumes_with_the_same_permits` | same | at a limit of 300, a 300-deep chain whose innermost loop yields finishes; the chain one call deeper is refused after its yields |
-| `a_fallback_inside_a_nested_direct_call_matches_the_vm` | same | in the counted run, which turns the tree arena off, a call inside a nested direct chain falls back to the VM and the run matches it; so does an overflow after the fallback |
-| `a_trap_inside_a_nested_direct_call_matches_the_vm`, `a_panic_inside_a_nested_direct_call_matches_the_vm` | same | an overflow and a division by zero inside a 40-deep direct chain match the VM, with the caller's resource closed |
-| `cancellation_while_suspended_in_a_nested_direct_call_matches_the_vm`, `cancellation_while_resident_at_a_yield_matches_the_vm` | same | a task suspended at a call entry inside its recursion, and a task resident at a loop yield inside it, are cancelled by a failing sibling as on the VM |
-| `a_summarized_return_through_a_direct_call_matches_the_vm` | same | a recursion whose last call is a guarded-return summary reaches the limit exactly; one more is refused at the summarized call |
-| `a_spawn_refused_at_zero_allowance_publishes_nothing` | same, and `crates/wizc/src/native/continuation/tests.rs` | a native spawning loop runs with no spawn exit at a limit of 1; at a zero allowance a close run for a refused host entry spawns natively, and the prepared child's root is refused at attempted depth 1 before publication, as on the VM |
+| `a_hot_native_loop_carries_only_what_it_uses` | `crates/wizc/src/native.rs` | in the generated IR of the `cow_unique` shape, no loop header carries a parameter that is the same on every back edge, the same constant on every edge, or unread in the loop. The test of the same name in `crates/wizc/tests/memory.rs` only checks that the program and an overflow in its hot loop match the VM, and passes at the base |
+| `a_yielding_tree_loop_counts_one_region_and_no_exports` | `crates/wizc/tests/memory.rs` | a native tree loop of 2,000,000 and of 4,000,000 links yields at least once per 4,000 links and still starts 1 region and exports once, at the fallback that prints: one state keeps its arena across every yield. It replaces the native-yield record's wall-clock linearity test, which failed under load; wall-clock linearity belongs to the benchmark gate |
+| `depth_refusal_at_the_exact_limit_inside_a_nested_direct_call` | `crates/wizc/tests/native_direct_calls.rs` | a recursion that reaches the limit exactly runs directly with 0 call exits; one call more is refused with the VM's `(limit 64, attempted 65)` after 1 call exit |
+| `a_yield_inside_a_nested_direct_call_resumes_with_the_same_permits` | same | at a limit of 300, a 300-deep chain whose innermost loop yields finishes in 1 region, with no more call exits than yields; the chain one call deeper is refused after its yields |
+| `a_fallback_inside_a_nested_direct_call_matches_the_vm` | same | the arena run makes 0 call exits; in the counted run, which turns the tree arena off, a call inside a nested direct chain falls back to the VM and the run matches it; so does an overflow after the fallback, which the VM raises |
+| `a_trap_inside_a_nested_direct_call_matches_the_vm`, `a_panic_inside_a_nested_direct_call_matches_the_vm` | same | an overflow and a division by zero inside a 40-deep direct chain match the VM, with 0 call exits (the trampoline would make 40) and the caller's resource closed |
+| `a_guest_panic_inside_a_nested_direct_call_matches_the_vm` | same | a guest `panic` raised by the native caller of a 40-deep direct chain as the chain returns, with 0 call exits and the caller's resource closed. A guest `panic` cannot run inside a direct call: a body that can panic is not a direct body, and a direct body calls only direct bodies |
+| `cancellation_while_suspended_in_a_nested_direct_call_matches_the_vm` | same | a task suspended at a call entry inside its recursion is cancelled by a failing sibling as on the VM; every call exit is a suspension at a call entry when the quantum runs out (call exits equal yields), where the trampoline would make one per call |
+| `cancellation_while_resident_at_a_yield_matches_the_vm` | same | a task resident at a loop yield inside a 20-deep direct chain, with 0 call exits, is cancelled by a failing sibling as on the VM |
+| `a_summarized_return_through_a_direct_call_matches_the_vm` | same | a recursion whose last call is a guarded-return summary reaches the limit exactly with 0 call exits; one more is refused at the summarized call |
+| `a_spawn_refused_at_zero_allowance_publishes_nothing` | same, and `crates/wizc/src/native/continuation/tests.rs` | a native spawning loop runs with no spawn exit and native first chunks at a limit of 1; at a zero allowance a close run for a refused host entry spawns natively, and the prepared child's root is refused at attempted depth 1 before publication, as on the VM |
+| `deep_direct_recursion_with_large_frames_matches_the_vm` | `crates/wizc/tests/native_direct_calls.rs` | on a 1 MiB thread, a recursion 600 deep with 1,000 values live across each call finishes as on the VM, the stack floor sending some calls through the trampoline; with 10 values live, 150 deep, every call stays direct. At `01a246b`, which bounded machine calls only by count, the first program overflows the host stack |
+| `a_parent_that_fails_after_native_spawns_cancels_its_queued_children` | `crates/wizc/tests/concurrency.rs` | a parent that divides by zero, or is refused a call at a limit of 8, in the chunk that spawned 10 native children fails as on the VM, with no spawn exit: the queued children are registered, cancelled with the scope and their root permits retired |
+| `a_resource_limit_in_a_childs_first_chunk_matches_the_vm` | same | a child whose native first chunk recurses 11 deep finishes; one that recurses 41 deep at a limit of 16 is refused in its first chunk, before it has a VM frame, as on the VM |
+| `a_childs_first_chunk_drops_within_the_deferred_budget` | same | eight children whose native first chunks build and drop depth-12 trees, and the same with one child dividing by zero, keep every deferred-drop batch within 256 values with nothing drained unbudgeted, on the VM and natively with counters |
+| `tearing_down_a_vm_with_a_resident_task_releases_its_state` | `crates/wizc/tests/memory.rs` | a host that panics at a scheduling event drops the machine while a child is resident at a loop yield, with and without a direct chain in flight; nothing is left live or deferred, and the next run on the thread matches the VM |
+| `stage_call_refuses_a_window_outside_the_direct_call_windows` | `crates/wizc/src/native/continuation/tests.rs` | a window inside the entry's direct-call windows stages the call and admits its one permit; a window outside them fails the chunk before any permit is taken or any frame changes |
 
 Each control runs natively, natively with memory counters, and on the VM, and all three
-agree; each first checks that native code enters its recursive functions. The existing
+agree; each first checks that native code enters its recursive functions, and asserts the
+transitions its name claims. The existing
 suites run unchanged: the differential, oracle, call-depth, concurrency and memory tests,
 and `every_memory_workload_agrees_natively_and_on_the_vm`. Two unit tests changed with the
 behavior they encoded. `native_traps_export_current_register_ownership` now expects the
@@ -175,7 +197,12 @@ are `12e1564` and `b18b45c`, set to the default quantum of 4,000, and this chang
 
 No row's median is above `12e1564`'s range, and every row but `green_fanout` (273.4
 against 271.3) is at or below its median; every program's output is the same on the three
-runners.
+runners. That is weaker than it looks. `12e1564`'s own `green_fanout` range is 22% wide in
+this batch, so it cannot resolve a gap of a few percent, and the earlier, quieter batches
+at `ecdcbef` put two rows 6 to 8% above `12e1564`, outside its range: `cow_unique` at 1.772
+[1.771, 1.788] against 1.677 [1.671, 1.690], and `green_fanout` at 180.4 [179.6, 182.1]
+against 167.4 [164.1, 168.7]. Against the 2026-09-02 ratios such a gap stays under the
+gate's 1.5x, but the gate itself, not these batches, decides it, and it has not run.
 
 ## What remains
 
