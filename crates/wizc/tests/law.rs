@@ -131,15 +131,6 @@ const REQUIRED_SECTIONS: [&str; 9] = [
 ];
 const TEMPLATE_FROM: u32 = 125;
 
-/// Governed records that do not carry the template's shape, each with the
-/// reason it is admitted by name instead of repaired here.
-const SECTION_EXCEPTIONS: [(&str, &str); 1] = [(
-    "0140",
-    "accepted 2026-09-06 with Problem, Decision, Alternatives refused and Acceptance; \
-     completing it is the owner's choice between an addendum and a superseding record \
-     (review finding F10, 2026-09-07)",
-)];
-
 /// The required sections `text` lacks, and whether the ones it carries follow
 /// the template's order; extra sections between them are allowed.
 fn required_section_problems(text: &str) -> (Vec<&'static str>, bool) {
@@ -375,8 +366,7 @@ fn every_decision_number_names_one_record() {
 }
 
 /// Every governed record carries the template's nine sections in its order,
-/// unless it is a named exception with its reason, and every record opens with
-/// the identity its filename claims.
+/// and every record opens with the identity its filename claims.
 #[test]
 fn every_governed_record_has_the_template_shape_and_its_own_identity() {
     let decisions = root().join("docs/decisions");
@@ -404,22 +394,15 @@ fn every_governed_record_has_the_template_shape_and_its_own_identity() {
             continue;
         }
         let (missing, in_order) = required_section_problems(&text);
-        let exception = SECTION_EXCEPTIONS
-            .iter()
-            .find(|(excepted, _)| excepted == number);
-        match (exception, missing.is_empty() && in_order) {
-            (None, true) | (Some(_), false) => {}
-            (None, false) => problems.push(format!(
+        if !missing.is_empty() || !in_order {
+            problems.push(format!(
                 "{name} lacks the required sections {missing:?}{}",
                 if in_order {
                     ""
                 } else {
                     " and has required sections out of the template's order"
                 }
-            )),
-            (Some(_), true) => problems.push(format!(
-                "{name} carries every required section and no longer needs its exception"
-            )),
+            ));
         }
     }
     assert!(
@@ -427,9 +410,6 @@ fn every_governed_record_has_the_template_shape_and_its_own_identity() {
         "decision records off the template or their identity:\n{}",
         problems.join("\n")
     );
-    for (_, reason) in SECTION_EXCEPTIONS {
-        assert!(!reason.trim().is_empty(), "an exception must say why");
-    }
 }
 
 /// The shape scanner names each missing section, accepts extra sections, and
