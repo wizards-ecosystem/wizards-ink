@@ -100,6 +100,13 @@ representation storage may be reused only when its ownership has ended.**
 > from it is live in the continuation's frames; that change is not yet delivered. This note
 > changes nothing else this record decides.
 
+> **Ownership note, 2026-09-27.** The frame record of the 2026-09-26 note is gone: a native
+> state suspended by a scheduler yield now stays resident across the turn with its tree arena,
+> so the resident state is the arena's one holder and live states still never share a buffer
+> ([native cost record](../research/native-cost-2026-09-27.md)). Reclaiming a long-lived
+> continuation's arena at safe points remains decided and not yet delivered. This note changes
+> nothing else this record decides.
+
 ## Rationale
 
 Instruction-local facts match SSA's proof boundary even though WIR-M uses reusable
