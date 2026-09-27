@@ -275,9 +275,11 @@ Each control changes one production line and is caught, or not, by tests that we
 changed for it. Controls (a) and (c), and the first run of (b), were applied alone and
 uncommitted on the probe branch; the VM library tests and the `vm`, `resources`,
 `differential`, `concurrency`, `termination` and four `call_depth` integration suites were
-then run unchanged. The second run of (b), after the review, used an extraction of
-`81217f7` (`git archive`) under the worktree's build directory, outside any branch, with the
-VM library tests; the same extraction without the change passes all 132 of them.
+then run unchanged. The first run of (b) was repeated on 2026-09-27 with a proven fresh
+build, described with its result below. The second run of (b), after the review, used an
+extraction of `81217f7` (`git archive`) under the worktree's build directory, outside any
+branch, with the VM library tests; the same extraction without the change passes all 132 of
+them.
 
 - **A `Call`'s resume plan pointed at its pending-call plan.** Applied literally (the
   pending-call plan resumes with itself), the validator refuses every program with a call
@@ -298,7 +300,15 @@ VM library tests; the same extraction without the change passes all 132 of them.
   `cancellation_at_an_inserted_release_runs_the_realigned_plan`.
 - **A writeback's return plan pointed at the call's resume plan.** On the probe branch no
   unchanged test failed: the 131 VM library tests and the nine integration suites passed.
-  The return plan is consulted only when a writeback fails after its callee returned, and
+  That run's retained log holds only result lines, so it cannot show that the edited code
+  was built, and the run was repeated. The repeat used an extraction of `4cab460`
+  (`git archive`) placed outside the build directory it compiled into, a directory made for
+  this control alone. It ran the extraction unchanged first, then with the control applied
+  at both writeback sites in `vm/compile/calls.rs`. Each of its four logs shows `wizc`
+  compiled from the extraction's own path, and all ten test executables differ in sha256
+  between the two builds. Both builds pass all 131 VM library tests and all 231 tests of the
+  nine suites (the two `differential` soaks ignored); the logs, hashes and diff are in the
+  retained evidence under `controls-probe-b-rerun/`. The return plan is consulted only when a writeback fails after its callee returned, and
   the one fixture a code search finds driven to that exit, `return-delivery-01` (used by two
   tests, both through host invalidation), has a place plan equal to the call's resume plan.
   The review added the lowering assertion described above for that reason. At `81217f7` the
@@ -435,7 +445,7 @@ The probe branch `probe/wirm-plans` holds the probe code (`f0c568a`, `4cab460`) 
 merged. The durable evidence is retained with the round's task records in the private
 records mirror, in `2026-09-22-round-2/evidence-wirm-plans/`, with a `MANIFEST.sha256` of
 every file: the plan-identity tables, the probe report, the per-compilation counter logs,
-the suite and gate logs, the control logs of both runs, the base-side hook as a patch
+the suite and gate logs, the control logs of every run, the base-side hook as a patch
 against the clean extraction, the experiment and timing sources and logs, the scripts that
 recomputed this record's numbers, and the two probe commits as `git format-patch` output.
 The dumps themselves, about 70 MB for each of five runs, were not copied.
