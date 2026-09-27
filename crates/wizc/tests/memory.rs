@@ -687,6 +687,8 @@ fn tearing_down_a_vm_with_a_resident_task_releases_its_state() {
         assert_eq!(transitions.exports, finished.exports, "{transitions:?}");
         assert_eq!(counters.live, 0, "{counters:?}");
         assert_eq!(counters.deferred, 0, "{counters:?}");
+        assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
+        assert!(counters.max_deferred_batch <= 256, "{counters:?}");
         assert_eq!(counters.allocations, counters.logical_frees);
 
         assert_eq!(observe(&session, &program, Some(&native)), vm);
