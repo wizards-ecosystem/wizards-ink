@@ -1,0 +1,34 @@
+struct Pair {
+    left: Pair?
+    right: Pair?
+}
+
+fn number(n: Int) -> Int? {
+    Some(n)
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth == 0 {
+        Pair(left: None, right: None)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 1)))
+    }
+}
+
+fn boxed(p: Pair) -> Pair? {
+    Some(p)
+}
+
+fn main() uses io {
+    let n = number(5)
+    let b = boxed(tree(1))
+    let shown = match b {
+        Some(p) => if p.left != None { "has left" } else { "no left" }
+        None => "none"
+    }
+    let m = match n {
+        Some(v) => v + 1
+        None => 0
+    }
+    print("{shown} {m} {b != None}")
+}

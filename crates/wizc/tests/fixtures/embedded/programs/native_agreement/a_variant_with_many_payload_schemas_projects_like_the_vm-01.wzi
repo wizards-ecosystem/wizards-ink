@@ -1,0 +1,65 @@
+struct A {
+    x: Int
+}
+
+struct B {
+    x: Int
+    y: Int
+}
+
+struct C {
+    x: Int
+    y: Int
+    z: Int
+}
+
+struct D {
+    flag: Bool
+}
+
+struct Pair {
+    left: Pair?
+    right: Pair?
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth == 0 {
+        Pair(left: None, right: None)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 1)))
+    }
+}
+
+fn wrap(n: Int) -> Int {
+    let a = Some(A(x: n))
+    let b = Some(B(x: n, y: n))
+    let c = Some(C(x: n, y: n, z: n))
+    let d = Some(D(flag: n > 0))
+    let e = Some(n)
+    var total = 0
+    if a != None {
+        total = total + 1
+    }
+    if b != None {
+        total = total + 1
+    }
+    if c != None {
+        total = total + 1
+    }
+    if d != None {
+        total = total + 1
+    }
+    if e != None {
+        total = total + 1
+    }
+    total
+}
+
+fn grow(depth: Int) -> Int {
+    let pair = tree(depth)
+    if pair.left != None { 1 } else { 0 }
+}
+
+fn main() uses io {
+    print("{wrap(2)} {grow(0)} {grow(1)}")
+}

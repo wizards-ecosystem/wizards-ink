@@ -652,6 +652,9 @@ struct TreeSchema {
     variant: u32,
     fields: u32,
     nested: u32,
+    /// Bit `i` is set when field `i` holds a scalar; bit 63 stands for every
+    /// field from 63 on.
+    scalar_fields: u64,
 }
 
 impl TreeSchema {
@@ -667,7 +670,23 @@ impl TreeSchema {
             variant,
             fields,
             nested: nested.unwrap_or(u32::MAX),
+            scalar_fields: 0,
         }
+    }
+
+    /// An unnested schema whose fields carry `tags`.
+    fn simple(kind: PackedKind, tags: &[u8]) -> Option<Self> {
+        let mut schema = Self::new(kind, u32::try_from(tags.len()).ok()?, None);
+        for (field, tag) in tags.iter().enumerate() {
+            if i64::from(*tag) != SLOT_TREE_OBJECT {
+                schema.scalar_fields |= 1 << field.min(63);
+            }
+        }
+        Some(schema)
+    }
+
+    fn scalar_field(self, field: u32) -> bool {
+        self.scalar_fields & (1 << field.min(63)) != 0
     }
 
     fn kind(self) -> PackedKind {
@@ -769,11 +788,18 @@ impl TreeAggregate {
         (handle as u32, (handle as u64 >> 32) as u32)
     }
 
-    fn simple_schema(schemas: &[TreeSchema], kind: PackedKind, fields: u32) -> Option<u32> {
-        let expected = TreeSchema::new(kind, fields, None);
+    /// The unnested schema of `kind` whose fields carry exactly `tags`.
+    fn simple_schema(
+        schemas: &[TreeSchema],
+        schema_tags: &[Vec<u8>],
+        kind: PackedKind,
+        tags: &[u8],
+    ) -> Option<u32> {
+        let expected = TreeSchema::simple(kind, tags)?;
         schemas
             .iter()
-            .position(|schema| *schema == expected)
+            .zip(schema_tags)
+            .position(|(schema, schema_tags)| *schema == expected && schema_tags.as_slice() == tags)
             .and_then(|schema| u32::try_from(schema).ok())
     }
 
@@ -815,7 +841,11 @@ impl TreeAggregate {
         })
     }
 
-    fn import_value_field_count(schemas: &[TreeSchema], value: &GuestValue) -> Option<usize> {
+    fn import_value_field_count(
+        schemas: &[TreeSchema],
+        schema_tags: &[Vec<u8>],
+        value: &GuestValue,
+    ) -> Option<usize> {
         let mut work = vec![value];
         let mut fields_to_append = 0usize;
         while let Some(value) = work.pop() {
@@ -831,42 +861,52 @@ impl TreeAggregate {
                 } => (PackedKind::Enum(*id, *variant), payload),
                 _ => return None,
             };
-            let count = fields.len();
-            let count32 = u32::try_from(count).ok()?;
-            Self::simple_schema(schemas, kind, count32)?;
-            fields_to_append = fields_to_append.checked_add(count)?;
+            let tags: Vec<u8> = fields.iter().map(guest_field_tag).collect();
+            Self::simple_schema(schemas, schema_tags, kind, &tags)?;
+            fields_to_append = fields_to_append.checked_add(fields.len())?;
             work.extend(fields.iter());
         }
         Some(fields_to_append)
     }
 
-    fn import_packed_field_count(schemas: &[TreeSchema], value: &PackedAggregate) -> Option<usize> {
+    fn import_packed_field_count(
+        schemas: &[TreeSchema],
+        schema_tags: &[Vec<u8>],
+        value: &PackedAggregate,
+    ) -> Option<usize> {
         let mut fields_to_append = 0usize;
         let mut at = Some(value.root);
         while let Some(index) = at {
             let node = *value.storage.nodes.get(index as usize)?;
             let child = node.child();
-            let fields = usize::from(child.is_some());
-            Self::simple_schema(schemas, node.kind(), fields as u32)?;
-            fields_to_append = fields_to_append.checked_add(fields)?;
+            let tags = packed_field_tags(child.is_some());
+            Self::simple_schema(schemas, schema_tags, node.kind(), tags)?;
+            fields_to_append = fields_to_append.checked_add(tags.len())?;
             at = child;
         }
         Some(fields_to_append)
     }
 
-    fn import_tree_field_count(&self, schemas: &[TreeSchema]) -> Option<usize> {
+    fn import_tree_field_count(
+        &self,
+        schemas: &[TreeSchema],
+        schema_tags: &[Vec<u8>],
+    ) -> Option<usize> {
         let storage = self.storage.borrow();
         let mut work = vec![self.handle];
         let mut fields_to_append = 0usize;
         while let Some(handle) = work.pop() {
             let (root, schema_id) = Self::decode_handle(handle);
             let schema = *self.schemas.get(schema_id as usize)?;
-            let fields = if schema.nested == u32::MAX {
-                schema.fields
+            let (fields, imported_tags) = if schema.nested == u32::MAX {
+                (
+                    schema.fields,
+                    self.schema_tags.get(schema_id as usize)?.as_slice(),
+                )
             } else {
-                1
+                (1, packed_field_tags(true))
             };
-            Self::simple_schema(schemas, schema.kind(), fields)?;
+            Self::simple_schema(schemas, schema_tags, schema.kind(), imported_tags)?;
             fields_to_append = fields_to_append.checked_add(fields as usize)?;
             if schema.nested != u32::MAX {
                 work.push(Self::encode_handle(root, schema.nested));
@@ -914,7 +954,12 @@ impl TreeAggregate {
         }
         let mut root: Option<Self> = None;
         for kind in chain.into_iter().rev() {
-            let schema = Self::simple_schema(&schemas, kind, u32::from(root.is_some()))?;
+            let schema = Self::simple_schema(
+                &schemas,
+                &schema_tags,
+                kind,
+                packed_field_tags(root.is_some()),
+            )?;
             root = Some(Self::append(
                 storage.clone(),
                 schemas.clone(),
@@ -983,8 +1028,8 @@ impl TreeAggregate {
                         Err(fields) => fields.to_vec(),
                     };
                     let count = fields.len();
-                    let count32 = u32::try_from(count).ok()?;
-                    let schema = Self::simple_schema(&schemas, kind, count32)?;
+                    let tags: Vec<u8> = fields.iter().map(guest_field_tag).collect();
+                    let schema = Self::simple_schema(&schemas, &schema_tags, kind, &tags)?;
                     work.push(Step::Finish {
                         schema,
                         fields: count,
@@ -1716,6 +1761,7 @@ const TREE_SCHEMA_TAG: i32 = std::mem::offset_of!(TreeSchema, tag) as i32;
 const TREE_SCHEMA_ID: i32 = std::mem::offset_of!(TreeSchema, id) as i32;
 const TREE_SCHEMA_VARIANT: i32 = std::mem::offset_of!(TreeSchema, variant) as i32;
 const TREE_SCHEMA_NESTED: i32 = std::mem::offset_of!(TreeSchema, nested) as i32;
+const TREE_SCHEMA_SCALAR_FIELDS: i32 = std::mem::offset_of!(TreeSchema, scalar_fields) as i32;
 const IMMUTABLE_MEMORY: MemFlagsData = MemFlagsData::trusted().with_readonly();
 
 impl NativeState {
@@ -2207,9 +2253,11 @@ impl NativeState {
             return None;
         }
         match self.objects.get(handle)?.as_ref()? {
-            NativeObject::Packed(value) => {
-                TreeAggregate::import_packed_field_count(&self.tree_schemas, value)
-            }
+            NativeObject::Packed(value) => TreeAggregate::import_packed_field_count(
+                &self.tree_schemas,
+                &self.tree_schema_tags,
+                value,
+            ),
             NativeObject::Tree(value)
                 if Rc::ptr_eq(&value.storage, &self.tree_storage)
                     && Rc::ptr_eq(&value.schemas, &self.tree_schemas)
@@ -2217,10 +2265,14 @@ impl NativeState {
             {
                 Some(0)
             }
-            NativeObject::Tree(value) => value.import_tree_field_count(&self.tree_schemas),
-            NativeObject::Guest(value) => {
-                TreeAggregate::import_value_field_count(&self.tree_schemas, value)
+            NativeObject::Tree(value) => {
+                value.import_tree_field_count(&self.tree_schemas, &self.tree_schema_tags)
             }
+            NativeObject::Guest(value) => TreeAggregate::import_value_field_count(
+                &self.tree_schemas,
+                &self.tree_schema_tags,
+                value,
+            ),
             NativeObject::IntList(_)
             | NativeObject::IntMap(_)
             | NativeObject::OptionalInt { .. }
@@ -2272,7 +2324,15 @@ impl NativeState {
         let Some(end) = start.checked_add(count) else {
             return false;
         };
-        let Some(schema) = TreeAggregate::simple_schema(&self.tree_schemas, kind, count) else {
+        let tags: Vec<u8> = (start..end)
+            .map(|reg| {
+                self.read(reg)
+                    .map_or(SLOT_TREE_OBJECT, |value| value.kind().tag()) as u8
+            })
+            .collect();
+        let Some(schema) =
+            TreeAggregate::simple_schema(&self.tree_schemas, &self.tree_schema_tags, kind, &tags)
+        else {
             return false;
         };
         let mut fields_to_append = count as usize;
@@ -2951,6 +3011,7 @@ unsafe extern "C" fn take_project_object(
         SLOT_TREE_OBJECT | SLOT_TREE_BORROWED
     ) {
         let handle = state.registers[src as usize * 2];
+        state.sync_tree_storage();
         let value = TreeAggregate {
             storage: state.tree_storage.clone(),
             schemas: state.tree_schemas.clone(),
@@ -3580,6 +3641,25 @@ fn scalar_ref(value: &GuestValue) -> Option<NativeValue> {
     })
 }
 
+/// The tree field tag a guest value would be stored under.
+fn guest_field_tag(value: &GuestValue) -> u8 {
+    scalar_ref(value).map_or(SLOT_TREE_OBJECT, |value| value.kind().tag()) as u8
+}
+
+/// A packed node's field tags: none, or its one aggregate child.
+fn packed_field_tags(child: bool) -> &'static [u8] {
+    const CHILD: [u8; 1] = [SLOT_TREE_OBJECT as u8];
+    if child { &CHILD } else { &[] }
+}
+
+/// The field tags a construction's schema records: each field's proven scalar
+/// kind at the construction, otherwise a tree.
+fn construction_tags(body: &Body, pc: usize, start: Reg, count: u32) -> Vec<u8> {
+    (start..start + count)
+        .map(|reg| scalar_kind_at(body, pc, reg).map_or(SLOT_TREE_OBJECT, ScalarKind::tag) as u8)
+        .collect()
+}
+
 fn guest_scalar(value: &GuestValue) -> bool {
     scalar_ref(value).is_some()
 }
@@ -3698,6 +3778,8 @@ struct FusedStruct {
     count: u32,
     id: StructId,
     field: u32,
+    /// The instruction after the projection it absorbs.
+    next: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -4023,7 +4105,7 @@ impl NativeProgram {
         let guarded_returns = program
             .bodies
             .iter()
-            .map(|body| direct_guarded_returns(body, &tree_schemas))
+            .map(|body| direct_guarded_returns(body, &tree_schemas, &tree_schema_tags))
             .collect::<Vec<_>>();
         let mut prepared = Vec::with_capacity(program.bodies.len());
         let mut hot_loop_complete = Vec::with_capacity(program.bodies.len());
@@ -4783,7 +4865,6 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
         program: &Program,
         parameters: &[Vec<DirectParameterKind>],
         results: &[bool],
-        relaxed_projections: bool,
     ) -> Vec<Option<Vec<bool>>> {
         let body = program.body(body_id);
         let mut entry = vec![false; body.registers as usize];
@@ -4808,12 +4889,12 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                     outgoing[src as usize] = false;
                 }
                 Op::Project(dst, src, _) => {
-                    outgoing[dst as usize] = outgoing[src as usize]
-                        && (relaxed_projections || scalar_kind_at(body, pc, dst).is_none());
+                    outgoing[dst as usize] =
+                        outgoing[src as usize] && body.scalar_results[pc].is_none();
                 }
                 Op::TakeProject(dst, src, _) => {
-                    outgoing[dst as usize] = outgoing[src as usize]
-                        && (relaxed_projections || scalar_kind_at(body, pc, dst).is_none());
+                    outgoing[dst as usize] =
+                        outgoing[src as usize] && body.scalar_results[pc].is_none();
                     outgoing[src as usize] = false;
                 }
                 Op::VariantRef(dst, _, _)
@@ -4880,6 +4961,7 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                         .get(id.0 as usize)
                         .is_some_and(|body| results[body.0 as usize]);
                 }
+                Op::TakeProject(..) if body.scalar_results[pc].is_some() => return false,
                 Op::Dup(_, src) | Op::Move(_, src) | Op::TakeProject(_, src, _) => {
                     before = pc;
                     reg = src;
@@ -4924,7 +5006,7 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
             .bodies
             .iter()
             .enumerate()
-            .map(|(body, _)| states(BodyId(body as u32), program, &parameters, &results, false))
+            .map(|(body, _)| states(BodyId(body as u32), program, &parameters, &results))
             .collect::<Vec<_>>();
         let mut changed = false;
         for (body_id, body) in program.bodies.iter().enumerate() {
@@ -5045,7 +5127,8 @@ fn op_is_native(
             kinds[dst as usize].is_some() && native_capture_preloads(body).is_some()
         }
         Op::CheckPlace(Root::Local(root), path) => {
-            local(root) && path_regs(program, path).is_some_and(|regs| regs.into_iter().all(local))
+            local(root)
+                && (path_is_empty(program, path) || list_index(program, path).is_some_and(local))
         }
         Op::TakePlace(dst, Root::Local(root), path) => {
             local(dst)
@@ -5840,23 +5923,17 @@ fn collect_tree_schemas(program: &Program) -> (Vec<TreeSchema>, Vec<Vec<u8>>) {
             let Some((_, start, fields, kind)) = aggregate_construction(op) else {
                 continue;
             };
-            let schema = TreeSchema::new(kind, fields, None);
-            if !schemas.contains(&schema) {
-                schemas.push(schema);
-                schema_tags.push(
-                    (start..start + fields)
-                        .map(|reg| {
-                            scalar_kind_at(body, pc, reg).map_or(SLOT_TREE_OBJECT, ScalarKind::tag)
-                                as u8
-                        })
-                        .collect(),
-                );
+            let tags = construction_tags(body, pc, start, fields);
+            if TreeAggregate::simple_schema(&schemas, &schema_tags, kind, &tags).is_none() {
+                schemas.push(TreeSchema::simple(kind, &tags).expect("field count fits"));
+                schema_tags.push(tags);
             }
         }
     }
     for body in &program.bodies {
-        for ops in body.code.windows(3) {
-            let Some((inner_dst, _, inner_fields, inner_kind)) = aggregate_construction(ops[0])
+        for (pc, ops) in body.code.windows(3).enumerate() {
+            let Some((inner_dst, inner_start, inner_fields, inner_kind)) =
+                aggregate_construction(ops[0])
             else {
                 continue;
             };
@@ -5869,7 +5946,8 @@ fn collect_tree_schemas(program: &Program) -> (Vec<TreeSchema>, Vec<Vec<u8>>) {
             if moved != inner_dst || outer_start != intermediate {
                 continue;
             }
-            let inner = TreeAggregate::simple_schema(&schemas, inner_kind, inner_fields)
+            let tags = construction_tags(body, pc, inner_start, inner_fields);
+            let inner = TreeAggregate::simple_schema(&schemas, &schema_tags, inner_kind, &tags)
                 .expect("simple tree schema was collected first");
             let schema = TreeSchema::new(outer_kind, 1, Some(inner));
             if !schemas.contains(&schema) {
@@ -5886,6 +5964,7 @@ fn fused_tree_wrappers(
     native: &[bool],
     entries: &[bool],
     schemas: &[TreeSchema],
+    schema_tags: &[Vec<u8>],
 ) -> (Vec<Option<FusedTreeWrapper>>, Vec<bool>) {
     fn fallthrough_only(body: &Body, pc: usize) -> bool {
         body.code
@@ -5926,7 +6005,8 @@ fn fused_tree_wrappers(
         {
             continue;
         }
-        let inner = TreeAggregate::simple_schema(schemas, inner_kind, count)
+        let tags = construction_tags(body, pc, start, count);
+        let inner = TreeAggregate::simple_schema(schemas, schema_tags, inner_kind, &tags)
             .expect("inner tree schema exists");
         let expected = TreeSchema::new(outer_kind, 1, Some(inner));
         let schema = schemas
@@ -5948,7 +6028,11 @@ fn fused_tree_wrappers(
     (fused, skipped)
 }
 
-fn direct_guarded_returns(body: &Body, schemas: &[TreeSchema]) -> Vec<DirectGuardedReturn> {
+fn direct_guarded_returns(
+    body: &Body,
+    schemas: &[TreeSchema],
+    schema_tags: &[Vec<u8>],
+) -> Vec<DirectGuardedReturn> {
     #[derive(Clone)]
     struct State {
         pc: usize,
@@ -5999,9 +6083,13 @@ fn direct_guarded_returns(body: &Body, schemas: &[TreeSchema]) -> Vec<DirectGuar
                     state.registers[dst as usize] = DirectAbstract::Scalar(NativeValue::Unit);
                 }
                 Op::VariantRef(dst, id, variant) => {
-                    let schema =
-                        TreeAggregate::simple_schema(schemas, PackedKind::Enum(id, variant), 0)
-                            .expect("zero-field enum has a tree schema");
+                    let schema = TreeAggregate::simple_schema(
+                        schemas,
+                        schema_tags,
+                        PackedKind::Enum(id, variant),
+                        &[],
+                    )
+                    .expect("zero-field enum has a tree schema");
                     state.registers[dst as usize] = DirectAbstract::EmptyTree(schema);
                 }
                 Op::Dup(dst, src) => {
@@ -6222,6 +6310,7 @@ fn fused_struct_projects(
                 count,
                 id,
                 field,
+                next: project_pc + 1,
             });
             skipped[store_pc] = true;
             skipped[take_pc] = true;
@@ -6402,7 +6491,7 @@ fn compile_body(
         fused_aggregate_pairs(body, native, entries)
     };
     let (fused_tree_wrappers, wrapper_skipped) = if direct {
-        fused_tree_wrappers(body, native, entries, tree_schemas)
+        fused_tree_wrappers(body, native, entries, tree_schemas, tree_schema_tags)
     } else {
         (vec![None; body.code.len()], vec![false; body.code.len()])
     };
@@ -6661,15 +6750,17 @@ fn emit_op(
         fused_structs,
         ..
     } = context;
-    let next = |builder: &mut FunctionBuilder<'_>| -> Result<(), String> {
+    // A fused instruction continues after the last instruction it covers.
+    let continue_at = |builder: &mut FunctionBuilder<'_>, at: usize| -> Result<(), String> {
         let block = targets
-            .get(pc, pc + 1)
+            .get(pc, at)
             .ok_or_else(|| format!("instruction {pc} falls off the end of its body"))?;
         if block != targets.blocks[pc] {
             builder.ins().jump(block, &[]);
         }
         Ok(())
     };
+    let next = |builder: &mut FunctionBuilder<'_>| continue_at(builder, pc + 1);
     if let Some(fused) = context.fused_tree_wrappers[pc] {
         emit_tree_construct_schema(
             builder,
@@ -6814,7 +6905,7 @@ fn emit_op(
         builder.ins().jump(joined, &[]);
 
         builder.switch_to_block(joined);
-        next(builder)?;
+        continue_at(builder, pc + 3)?;
         return Ok(());
     }
     match op {
@@ -7121,7 +7212,7 @@ fn emit_op(
                     exit,
                     pc,
                 );
-                next(builder)?;
+                continue_at(builder, fused.next)?;
                 return Ok(());
             }
             let args = [
@@ -7232,7 +7323,26 @@ fn emit_op(
             let fast = builder.create_block();
             let slow = builder.create_block();
             let joined = builder.create_block();
-            builder.ins().brif(tree, fast, &[], slow, &[]);
+            let scalar_schemas = context
+                .tree_schemas
+                .iter()
+                .enumerate()
+                .filter(|(_, schema)| {
+                    schema.nested == u32::MAX && field < schema.fields && schema.scalar_field(field)
+                })
+                .map(|(schema, _)| schema)
+                .collect::<Vec<_>>();
+            if context.body.scalar_results[pc].is_none() && !scalar_schemas.is_empty() {
+                let tagged = builder.create_block();
+                builder.ins().brif(tree, tagged, &[], slow, &[]);
+                builder.switch_to_block(tagged);
+                let handle = load_reg(builder, regs, src);
+                let scalar =
+                    emit_tree_field_is_scalar(builder, context, handle, field, &scalar_schemas);
+                builder.ins().brif(scalar, slow, &[], fast, &[]);
+            } else {
+                builder.ins().brif(tree, fast, &[], slow, &[]);
+            }
 
             builder.switch_to_block(fast);
             emit_tree_take_project(builder, context, pc, dst, src, field);
@@ -7682,6 +7792,37 @@ fn direct_static_tree_body(
             .any(|summary| matches!(summary.result, DirectConstant::EmptyTree(_)))
 }
 
+/// Whether the tree `handle` names one of `scalar_schemas`, the schemas whose
+/// `field` holds a scalar.
+fn emit_tree_field_is_scalar(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    handle: Value,
+    field: u32,
+    scalar_schemas: &[usize],
+) -> Value {
+    if scalar_schemas.len() <= 4 {
+        let schema = builder.ins().ushr_imm_u(handle, 32);
+        let mut scalar = builder.ins().iconst(types::I8, 0);
+        for &candidate in scalar_schemas {
+            let same = builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, schema, candidate as i64);
+            scalar = builder.ins().bor(scalar, same);
+        }
+        return scalar;
+    }
+    let schema = tree_schema_pointer(builder, context.state, handle);
+    let fields = builder.ins().load(
+        types::I64,
+        IMMUTABLE_MEMORY,
+        schema,
+        TREE_SCHEMA_SCALAR_FIELDS,
+    );
+    let bit = builder.ins().band_imm_u(fields, 1_i64 << field.min(63));
+    builder.ins().icmp_imm_s(IntCC::NotEqual, bit, 0)
+}
+
 fn emit_tree_take_project(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -7692,10 +7833,7 @@ fn emit_tree_take_project(
 ) {
     let handle = load_reg(builder, context.regs, src);
     let result_kind = context.body.scalar_results[pc].map(ScalarKind::from);
-    let projected_tag = result_kind
-        .or(context.kinds[dst as usize])
-        .or_else(|| scalar_kind_at(context.body, pc, dst))
-        .map_or(SLOT_TREE_OBJECT, ScalarKind::tag);
+    let projected_tag = result_kind.map_or(SLOT_TREE_OBJECT, ScalarKind::tag);
     if field != 0 || result_kind.is_some() {
         let field_pointer =
             tree_field_pointer(builder, context.state, context.tree_fields, handle, field);
@@ -7836,8 +7974,10 @@ fn emit_tree_construct(
     count: u32,
     kind: PackedKind,
 ) {
-    let schema = TreeAggregate::simple_schema(context.tree_schemas, kind, count)
-        .expect("native aggregate construction has a tree schema");
+    let tags = construction_tags(context.body, pc, start, count);
+    let schema =
+        TreeAggregate::simple_schema(context.tree_schemas, context.tree_schema_tags, kind, &tags)
+            .expect("native aggregate construction has a tree schema");
     emit_tree_construct_schema(builder, context, pc, dst, start, count, schema);
 }
 
@@ -7897,9 +8037,12 @@ fn emit_tree_construct_schema(
     let field_room = builder.ins().band(field_room, handle_room);
     let mut valid = builder.ins().iconst(types::I8, 1);
     for (reg, expected) in (start..start + count).zip(expected_tags.iter().copied()) {
-        if expected != SLOT_TREE_OBJECT as u8
-            || guaranteed_tree_value(body, program, entries, pc, reg)
-        {
+        let proven = if expected == SLOT_TREE_OBJECT as u8 {
+            guaranteed_tree_value(body, program, entries, pc, reg)
+        } else {
+            scalar_kind_at(body, pc, reg).map(|kind| kind.tag() as u8) == Some(expected)
+        };
+        if proven {
             continue;
         }
         let tag = load_tag(builder, regs, reg);
@@ -8010,9 +8153,21 @@ fn emit_direct_predicate(
                 .ins()
                 .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_BORROWED);
             let tree = builder.ins().bor(owned, borrowed);
+            let read_schema = builder.create_block();
+            let joined = builder.create_block();
+            let result = builder.append_block_param(joined, types::I8);
+            let not_tree = builder.ins().iconst(types::I8, 0);
+            builder
+                .ins()
+                .brif(tree, read_schema, &[], joined, &[not_tree.into()]);
+
+            builder.switch_to_block(read_schema);
             let handle = load_reg(builder, regs, source);
             let matches = emit_tree_variant_match(builder, context, handle, id, variant);
-            builder.ins().band(tree, matches)
+            builder.ins().jump(joined, &[matches.into()]);
+
+            builder.switch_to_block(joined);
+            result
         }
     }
 }
@@ -9428,7 +9583,8 @@ mod tests {
 
     fn materialized_tree_state() -> NativeState {
         let kind = PackedKind::Struct(StructId(77));
-        let schemas: Rc<[TreeSchema]> = vec![TreeSchema::new(kind, 1, None)].into();
+        let schemas: Rc<[TreeSchema]> =
+            vec![TreeSchema::simple(kind, &[SLOT_INT as u8]).expect("one field")].into();
         let schema_tags: Rc<[Vec<u8>]> = vec![vec![SLOT_INT as u8]].into();
         let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
         let mut state = NativeState::new(
@@ -9578,7 +9734,8 @@ mod tests {
     #[test]
     fn tree_helper_bounds_and_uses_only_state_owned_register_windows() {
         let kind = PackedKind::Struct(StructId(77));
-        let schemas: Rc<[TreeSchema]> = vec![TreeSchema::new(kind, 1, None)].into();
+        let schemas: Rc<[TreeSchema]> =
+            vec![TreeSchema::simple(kind, &[SLOT_INT as u8]).expect("one field")].into();
         let schema_tags: Rc<[Vec<u8>]> = vec![vec![SLOT_INT as u8]].into();
         let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
         let mut state = NativeState::new(
@@ -9788,8 +9945,9 @@ mod tests {
         let inner = PackedKind::Struct(StructId(77));
         let outer = PackedKind::Struct(StructId(78));
         let schemas: Rc<[TreeSchema]> = vec![
-            TreeSchema::new(inner, 1, None),
-            TreeSchema::new(outer, 2, None),
+            TreeSchema::simple(inner, &[SLOT_OBJECT as u8]).expect("one field"),
+            TreeSchema::simple(outer, &[SLOT_TREE_OBJECT as u8, SLOT_INT as u8])
+                .expect("two fields"),
         ]
         .into();
         let schema_tags: Rc<[Vec<u8>]> = vec![
@@ -9898,7 +10056,6 @@ mod tests {
                 code,
             }],
             strings: vec!["fallback boundary".to_string()],
-            writebacks: vec![Vec::new()],
             ..Program::default()
         };
         let native = NativeProgram::compile(&program).expect("compile fused packed wrappers");
@@ -9996,7 +10153,6 @@ mod tests {
                 spans: vec![Span::new(0, 0); code.len()],
                 code,
             }],
-            writebacks: vec![Vec::new()],
             ..Program::default()
         };
         let native = NativeProgram::compile(&program).expect("compile aggregate equality");
@@ -10544,7 +10700,6 @@ mod tests {
         let program = Program {
             bodies: vec![target, caller],
             fns: vec![BodyId(0)],
-            writebacks: vec![Vec::new()],
             ..Program::default()
         };
 
@@ -10593,7 +10748,6 @@ mod tests {
             bodies: vec![target, caller],
             fns: vec![BodyId(0)],
             strings: vec!["unused".to_string()],
-            writebacks: vec![Vec::new()],
             ..Program::default()
         };
         let native = NativeProgram::compile(&program).expect("compile fallback boundary");
@@ -10681,7 +10835,6 @@ mod tests {
             bodies: vec![target, caller],
             fns: vec![BodyId(0)],
             strings: vec!["boundary".to_string()],
-            writebacks: vec![Vec::new()],
             ..Program::default()
         };
         let native = NativeProgram::compile(&program).expect("compile tree guard");
@@ -10740,7 +10893,6 @@ mod tests {
         Program {
             bodies: vec![leaf, node],
             fns: vec![BodyId(0)],
-            writebacks: vec![Vec::new()],
             ..Program::default()
         }
     }
@@ -10810,6 +10962,51 @@ mod tests {
         assert!(matches!(
             fields.as_slice(),
             [GuestValue::Enum { variant: 1, .. }]
+        ));
+
+        state.retire_calls(&mut depth);
+        depth.retire(root);
+    }
+
+    /// `node` projects its struct's tree field into a register whose last
+    /// assignment was an `Int`; the projection has no scalar result.
+    #[test]
+    fn a_projection_is_tagged_by_what_it_produces_not_by_its_destination() {
+        let mut program = wrapped_call_result();
+        let node = &mut program.bodies[1];
+        node.code = vec![
+            Op::Call(0, Callee::Fn(FnId(0)), 1, 0, 0),
+            Op::Move(1, 0),
+            Op::Call(3, Callee::Struct(StructId(77)), 1, 1, 0),
+            Op::Int(2, 7),
+            Op::TakeProject(2, 3, 0),
+            Op::Return(2),
+        ];
+        node.registers = 4;
+        node.scalar = vec![false; 4];
+        node.scalar_types = vec![None; 4];
+        node.scalar_results = vec![None, None, None, Some(ScalarType::Int), None, None];
+        node.resource_states = vec![0; 6];
+        node.unwind = vec![0; 6];
+        node.spans = vec![Span::new(0, 0); 6];
+        assert!(scalar_kind_at(node, 4, 2) == Some(ScalarKind::Int));
+
+        let native = NativeProgram::compile(&program).expect("compile projection");
+        let mut depth = CallDepth::new(ExecutionProfile::default());
+        let root = depth.admit().expect("root admission");
+        let mut state = native.start_region(BodyId(1)).expect("caller region");
+        state.tree_storage.borrow_mut().fields.reserve(4);
+        state.refresh_tree_view();
+
+        let (chunk, _) = native
+            .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 16)
+            .expect("run the projection");
+        assert!(matches!(chunk, NativeChunk::VmFallback));
+        assert_eq!(state.pc(), 5);
+        assert_eq!(state.registers[2 * 2 + 1], SLOT_TREE_OBJECT);
+        assert!(matches!(
+            state.take_owned(2),
+            Some(GuestValue::Enum { variant: 1, .. })
         ));
 
         state.retire_calls(&mut depth);
