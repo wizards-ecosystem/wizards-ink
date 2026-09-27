@@ -789,3 +789,113 @@ fn stage_call_refuses_a_window_outside_the_direct_call_windows() {
     depth.retire(root);
     assert_eq!(depth.active(), 0);
 }
+
+/// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then
+/// calls `run` there.
+#[inline(never)]
+fn below(stop: usize, run: &mut dyn FnMut()) {
+    let pad = [0_u8; 4096];
+    let here = std::hint::black_box(&raw const pad) as usize;
+    if here <= stop {
+        run();
+    } else {
+        below(stop, run);
+    }
+    std::hint::black_box(&pad);
+}
+
+/// The helpers a direct frame calls run at the stack floor with room to spare:
+/// tree construction, field projection, variant tests and releases in a
+/// recursive build and sum, and `stage_call` when a 297-deep chain yields in its
+/// innermost loop. Each program starts ever closer to the thread's low bound
+/// plus the reserve, 2 KiB at a time, until its direct calls stop; the last run
+/// that still made direct calls made them down to the floor, and each run
+/// matches the VM. A reserve without its guard and helper headroom overflows
+/// here instead (the evidence's `c7-headroom` control).
+#[test]
+fn helpers_called_at_the_stack_floor_fit_in_the_reserve() {
+    let programs: [(&'static str, ExecutionProfile, u64); 2] = [
+        (
+            include_str!(
+                "../../../tests/fixtures/embedded/programs/memory/a_yield_inside_nested_native_calls_returns_without_fallback-01.wzi"
+            ),
+            ExecutionProfile::default(),
+            81_880,
+        ),
+        (
+            include_str!(
+                "../../../tests/fixtures/embedded/programs/native_direct_calls/a_yield_inside_a_nested_direct_call_resumes_with_the_same_permits-01.wzi"
+            ),
+            profile(300),
+            297,
+        ),
+    ];
+    for (source, profile, calls) in programs {
+        let expected = run_through_vm(source, profile, false);
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(move || {
+                let module = crate::project::analyze_source("main", "main.wzi", source.to_string())
+                    .expect("analyzes");
+                let session =
+                    crate::api::Session::from_modules(vec![module], 0).expect("program session");
+                let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+                let program =
+                    crate::vm::compile(&session.checked, &units).expect("program compiles");
+                let native = NativeProgram::compile(&program).expect("program lowers natively");
+                let main = session.checked.main_fn().expect("program main");
+                let top = 0_u8;
+                let top = std::hint::black_box(&raw const top) as usize;
+                let low = stack::stack_low_below(top).expect("the platform reports stack bounds");
+                let mut at_floor = None;
+                for margin in (0..=64).rev().map(|step| step * 2 * 1024) {
+                    let mut observed = None;
+                    below(low + native.stack_reserve + margin, &mut || {
+                        let mut stdout = Vec::new();
+                        let mut stderr = Vec::new();
+                        crate::native::reset_transitions();
+                        let failure = {
+                            let mut driver = crate::runtime::ProductionDriver::new(
+                                Vec::new(),
+                                crate::interp::eval::TEST_SEED,
+                                &mut stdout,
+                                &mut stderr,
+                            );
+                            let mut vm = crate::vm::Vm::new_native_with_profile(
+                                &program,
+                                &session.checked,
+                                &mut driver,
+                                &native,
+                                profile,
+                            )
+                            .expect("program matches its check");
+                            vm.call_named_fn(main)
+                                .err()
+                                .map(|panic| crate::interp::render_panic(&panic, &units))
+                        };
+                        observed = Some((
+                            String::from_utf8(stdout).expect("utf-8 output"),
+                            failure,
+                            crate::native::transitions().call_exits,
+                        ));
+                    });
+                    let (stdout, failure, call_exits) = observed.expect("the run was made");
+                    assert_eq!(
+                        (&stdout, &failure),
+                        (&expected.stdout, &expected.failure),
+                        "{margin}"
+                    );
+                    if call_exits >= calls {
+                        break;
+                    }
+                    at_floor = Some((margin, call_exits));
+                }
+                let (margin, call_exits) = at_floor.expect("some run made direct calls");
+                assert!(margin < 64 * 2 * 1024, "the direct calls never stopped");
+                assert!(call_exits > 0, "{margin}: the floor routed no call");
+            })
+            .expect("a 1 MiB thread")
+            .join()
+            .expect("every run stays on its host stack");
+    }
+}

@@ -170,7 +170,9 @@ const NATIVE_MACHINE_DEPTH: u32 = 256;
 /// what keeps a small stack safe.
 const NATIVE_STACK_BUDGET: usize = 256 * 1024;
 /// Stack kept free above the thread's low bound for the guard pages and the
-/// platform's own overflow handling.
+/// platform's own overflow handling. On Windows the reported bound is the
+/// reservation's base, below the last page, the guard page and the 20 KiB
+/// stack guarantee Rust sets on every thread: 28 KiB, so 4 KiB of margin.
 const NATIVE_STACK_GUARD: usize = 32 * 1024;
 /// Stack kept free for the deepest runtime helper a direct frame calls between
 /// two floor checks (`stage_call`, the tree and heap helpers): a stated

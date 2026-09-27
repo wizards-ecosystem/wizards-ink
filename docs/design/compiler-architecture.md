@@ -83,8 +83,9 @@ lowest address, as the platform reports it, plus a reserve: 32 KiB for the guard
 64 KiB for the runtime helpers a direct frame calls, and the largest direct-entry frame the
 compiler emitted. A call site whose stack pointer has reached the floor takes the
 trampoline, which returns to the entry's caller before it enters the callee. A body whose
-direct frame exceeds 64 KiB is never direct, and a thread without room for the reserve, or
-whose bounds the platform does not report, makes no direct call. So one entry's machine
+direct frame exceeds 64 KiB is never direct, and a thread without room for the reserve,
+whose bounds the platform does not report, or whose stack pointer lies outside them, as on a
+fiber, makes no direct call. So one entry's machine
 calls use at most the budget, plus one direct frame, plus the deepest helper that frame
 calls, and never come nearer the thread's low bound than the guard; Cranelift probes every
 frame larger than a guard page. Any other call, and any call deeper than the 256 register

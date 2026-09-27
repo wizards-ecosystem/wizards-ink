@@ -60,11 +60,9 @@ impl NativeProgram {
                     "each admitted direct call has a register window"
                 );
                 let here = 0_u8;
-                state.stack_floor = direct_stack_floor(
-                    std::hint::black_box(&raw const here) as usize,
-                    stack::thread_stack_low(),
-                    self.stack_reserve,
-                );
+                let here = std::hint::black_box(&raw const here) as usize;
+                state.stack_floor =
+                    direct_stack_floor(here, stack::stack_low_below(here), self.stack_reserve);
                 state.machine_base = windows.as_mut_ptr();
                 // SAFETY: one past the end of the window buffer.
                 state.machine_end = unsafe { state.machine_base.add(windows.len()) };

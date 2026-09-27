@@ -441,56 +441,54 @@ fn below(stop: usize, run: &mut dyn FnMut()) {
     std::hint::black_box(&pad);
 }
 
+const DEEP: &str = include_str!(
+    "fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-01.wzi"
+);
+
+/// The 256 register windows alone make at most one call exit per 256 calls:
+/// three for 600. More exits than that are the stack floor's.
+const WINDOWS_ALONE: u64 = 600_u64.div_ceil(256);
+
+/// Runs `source` on a fresh 1 MiB thread, after compiling it there, with
+/// `left` bytes of that stack remaining when the program starts, if given.
+fn on_one_mib_thread(source: &'static str, left: Option<usize>) -> (Observed, Transitions) {
+    const THREAD: usize = 1024 * 1024;
+    std::thread::Builder::new()
+        .stack_size(THREAD)
+        .spawn(move || {
+            let top = 0_u8;
+            let top = std::hint::black_box(&raw const top) as usize;
+            agreed_on(
+                source,
+                ExecutionProfile::default(),
+                &["deep"],
+                &mut |runs| match left {
+                    Some(left) => below(top - (THREAD - left), runs),
+                    None => runs(),
+                },
+            )
+        })
+        .expect("a 1 MiB thread")
+        .join()
+        .expect("the run stays on its host stack")
+}
+
 /// A recursion 600 deep with 1,000 values live across each call finishes as on
-/// the VM on a fresh 1 MiB thread, and on a 1 MiB thread with only 192 KiB of
-/// stack left when the program starts running: direct calls stop at the stack
-/// floor, the entry's budget or the thread's low bound plus the reserve,
-/// whichever is higher, and the trampoline takes the rest. The compiler's own
-/// work runs before the stack is used up, since the debug build's front end
-/// needs more than 192 KiB. With small frames the whole recursion stays direct.
+/// the VM on a fresh 1 MiB thread: direct calls stop at the entry's 256 KiB
+/// budget, and the trampoline takes the rest. With small frames the whole
+/// recursion stays direct.
 #[test]
 fn deep_direct_recursion_with_large_frames_matches_the_vm() {
-    const THREAD: usize = 1024 * 1024;
-    let run = |source: &'static str, left: Option<usize>| {
-        std::thread::Builder::new()
-            .stack_size(THREAD)
-            .spawn(move || {
-                let top = 0_u8;
-                let top = std::hint::black_box(&raw const top) as usize;
-                agreed_on(
-                    source,
-                    ExecutionProfile::default(),
-                    &["deep"],
-                    &mut |runs| match left {
-                        Some(left) => below(top - (THREAD - left), runs),
-                        None => runs(),
-                    },
-                )
-            })
-            .expect("a 1 MiB thread")
-            .join()
-            .expect("the run stays on its host stack")
-    };
-    // The 256 register windows alone make at most one call exit per 256 calls:
-    // three for 600. More exits than that are the stack floor's.
-    let windows_alone = 600_u64.div_ceil(256);
-    for left in [None, Some(192 * 1024)] {
-        let (observed, transitions) = run(
-            include_str!(
-                "fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-01.wzi"
-            ),
-            left,
-        );
-        assert_eq!(observed.stdout, "90841751000\n");
-        assert_eq!(observed.failure, None);
-        assert!(
-            transitions.arena.call_exits > windows_alone,
-            "{left:?}: {:?}",
-            transitions.arena
-        );
-    }
+    let (observed, transitions) = on_one_mib_thread(DEEP, None);
+    assert_eq!(observed.stdout, "90841751000\n");
+    assert_eq!(observed.failure, None);
+    assert!(
+        transitions.arena.call_exits > WINDOWS_ALONE,
+        "{:?}",
+        transitions.arena
+    );
 
-    let (observed, transitions) = run(
+    let (observed, transitions) = on_one_mib_thread(
         include_str!(
             "fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-02.wzi"
         ),
@@ -498,4 +496,59 @@ fn deep_direct_recursion_with_large_frames_matches_the_vm() {
     );
     assert_eq!(observed.failure, None);
     assert_eq!(transitions.arena.call_exits, 0, "{:?}", transitions.arena);
+}
+
+/// The same recursion with only 192 KiB of stack left when the program starts:
+/// the entry's budget reaches below the thread's stack, so direct calls stop at
+/// the thread's low bound plus the reserve. The compile runs first, with more
+/// stack, since the debug build's front end needs more than 192 KiB.
+#[test]
+fn deep_direct_recursion_with_192_kib_left_matches_the_vm() {
+    let (observed, transitions) = on_one_mib_thread(DEEP, Some(192 * 1024));
+    assert_eq!(observed.stdout, "90841751000\n");
+    assert_eq!(observed.failure, None);
+    assert!(
+        transitions.arena.call_exits > WINDOWS_ALONE,
+        "{:?}",
+        transitions.arena
+    );
+}
+
+/// The same recursion natively on a process's main thread, where `wzi run`
+/// runs a guest: the memory benchmark runner, run as a child process, compiles
+/// and runs the fixture on its main thread. `cargo test` without target filters
+/// builds that example beside the test executables.
+#[test]
+fn deep_direct_recursion_on_a_process_main_thread_matches_the_vm() {
+    let runner = std::env::current_exe()
+        .expect("the test executable")
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("the target profile directory")
+        .join("examples")
+        .join(format!("memory_bench{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        runner.is_file(),
+        "{} is missing: run `cargo test` without target filters, which builds the example",
+        runner.display()
+    );
+    // The runner names its module after the file, so the program goes in as
+    // `main.wzi`.
+    let dir = std::env::temp_dir().join(format!("wizzy-main-thread-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a scratch directory");
+    let program = dir.join("main.wzi");
+    std::fs::write(&program, DEEP).expect("the program is written");
+    let run = std::process::Command::new(&runner)
+        .arg(&program)
+        .output()
+        .expect("the runner starts");
+    std::fs::remove_dir_all(&dir).expect("the scratch directory is removed");
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        run.status.success(),
+        "{}: {stdout}{}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(stdout.contains("\"output\":\"90841751000\\n\""), "{stdout}");
 }
