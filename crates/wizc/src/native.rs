@@ -11186,17 +11186,6 @@ mod tests {
     fn a_fused_struct_projection_continues_at_a_jump_target_after_its_shuffle() {
         for shuffle in [true, false] {
             let (program, construct) = fused_projection_before_a_jump_target(shuffle);
-            let body = &program.bodies[0];
-            let len = body.code.len();
-            let mut covered = vec![false; len];
-            let (fused, skipped) =
-                fused_struct_projects(body, &vec![true; len], &vec![false; len], &mut covered);
-            let fused = fused[construct].expect("the construction fuses with its projection");
-            let after = construct + if shuffle { 5 } else { 4 };
-            assert_eq!(fused.shuffle, shuffle.then_some(construct + 2));
-            assert_eq!(fused.next, after);
-            assert!(skipped[construct + 1..after].iter().all(|skipped| *skipped));
-
             let native = NativeProgram::compile(&program).expect("compile the fused projection");
             let mut depth = CallDepth::new(ExecutionProfile::default());
             let root = depth.admit().expect("root admission");
@@ -11213,6 +11202,17 @@ mod tests {
             );
             state.retire_calls(&mut depth);
             depth.retire(root);
+
+            let body = &program.bodies[0];
+            let len = body.code.len();
+            let mut covered = vec![false; len];
+            let (fused, skipped) =
+                fused_struct_projects(body, &vec![true; len], &vec![false; len], &mut covered);
+            let fused = fused[construct].expect("the construction fuses with its projection");
+            let after = construct + if shuffle { 5 } else { 4 };
+            assert_eq!(fused.shuffle, shuffle.then_some(construct + 2));
+            assert_eq!(fused.next, after);
+            assert!(skipped[construct + 1..after].iter().all(|skipped| *skipped));
         }
     }
 
