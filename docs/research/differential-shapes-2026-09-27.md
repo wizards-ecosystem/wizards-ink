@@ -7,12 +7,14 @@ enums, `Option` fields compared with `None` and matched, variants nested three d
 generic payloads holding scalars and trees, and generated functions beside `main`. With
 the native projection-tag code of `b18b45c` restored, the generated native agreement test
 fails on its 16th program of 96 within its default budget; with the payload-schema identity
-of `b18b45c` restored, it fails on its first. The cost is runtime: the generated tests take
-about twice as long as before.
+of `b18b45c` restored, it fails on its first. Each program now costs about twice as much
+CPU time, and running each test's seeds in parallel brings the test binary from 115 s at the
+base to 47 s on this machine.
 
 - Date: 2026-09-27
 - Lifecycle: implementation record
-- Change: `1e296ea` on `lane/differential-shapes` from `f1682fd`
+- Change: `1e296ea` (the shapes), `b42d387` and `20c8ca5` (seeds in parallel) on
+  `lane/differential-shapes` from `f1682fd`
 - Evidence classes: `tested` unless a paragraph says otherwise
 
 ## Terms
@@ -99,12 +101,15 @@ function and its call and drops an unused one.
 
 ## Detector power
 
-Two controls ran under the provenance rule of 2026-09-27: each phase extracted `git archive`
-of `1e296ea` outside the target directory it built into, after every earlier copy was
+Two controls ran under the provenance rule of 2026-09-27, first at `1e296ea` (sequential
+seeds, the timings in the table) and again at `20c8ca5` (parallel seeds, same outcomes): each
+phase extracted `git archive` of the head outside the target directory it built into, after every earlier copy was
 deleted; every file of the copy was touched; the build used a fresh target directory of its
 own under the worktree's `target/`, deleted afterwards; `cargo test -v` shows the `wizc`
 library compiled by rustc from that copy's path; the log records the test executable's
-sha256. The unchanged copy ran first, then a fresh copy with the base code restored. The
+sha256 (the logs' footer counts the library build once per run at `20c8ca5`; the footer of
+the `1e296ea` logs printed 0 because its pattern missed the quoted path, though their rustc
+line is present). The unchanged copy ran first, then a fresh copy with the base code restored. The
 test run is the default one, `cargo test -p wizc --test differential --
 native_regions_agree_on_generated_programs`, unmodified.
 
@@ -140,27 +145,47 @@ The logs, scripts and the instrumented count are retained with the round's task 
 
 ## Runtime
 
-Measured on the shared Windows host, debug build, one `cargo test` at a time, each test
-alone (`cargo test -p wizc --test differential -- <name>`) and the whole binary, from archives
-of `f1682fd` and `1e296ea` built into one timing target:
+Every program now carries the shape declarations, and checking them again for each
+program is what costs: a program with no statements takes 69 ms to check and run on the
+tree-walker and the VM at `f1682fd` and 145 ms at `1e296ea`. Cutting the declarations
+back one function at a time lowers it in steps of 8 to 16 ms per helper. The mean generated
+program grew from 711 to 2,769 bytes, 1,885 of them the declarations.
 
-| Test | `f1682fd` | `1e296ea` |
-| --- | --- | --- |
-| `the_two_backends_agree_on_programs_nobody_wrote` (720 programs) | 66.1 s | 129.5 s |
-| `formatting_does_not_change_what_a_program_does` (480 programs) | 101.6 s | 205.2 s |
-| `native_regions_agree_on_generated_programs` (96 programs) | 15.7 s | 43.2 s |
-| `declared_limits_refuse_exactly_and_deterministically_on_generated_programs` | 24.3 s | 46.0 s |
-| the whole binary | 101.9 s | 206.5 s |
+The case counts, assertions and floors are unchanged; the two soaks keep their `#[ignore]`.
+The generated tests instead run their seeds in parallel (`per_seed`, `b42d387` and
+`20c8ca5`): one seed per thread, up to `std::thread::available_parallelism`, with each
+seed's cases still sequential. Answers are collected in seed order. A seed that fails is
+re-raised only after every earlier seed has finished; the earliest failing seed in seed
+order is re-raised last, from the test thread, with its own message. No seed later than a
+known failure is started. So the failure a run reports, its seed, its case and its shrunk
+program, is the one the sequential loop reported. Seeds already running when another seed
+fails still print their own panic messages first; the test thread's panic, printed last,
+is the one to read. `seeds_answer_in_order_and_the_first_failing_seed_is_reported` checks
+the order of the answers and that a slow earlier failure wins over a fast later one.
 
-The case counts and every assertion are unchanged; the two soaks keep their `#[ignore]`.
-The cost is the shared declarations, not the generated statements: a program with no
-statements takes 69 ms to check and run on the tree-walker and the VM at `f1682fd` and
-145 ms at `1e296ea`, cutting the declarations back function by function lowers it in
-roughly equal steps of 8 to 16 ms per helper, and the mean generated program grew from 711
-to 2,769 bytes, of which 1,885 are the declarations. No test budget is declared in the
-repository; this binary's time is now above the `native_agreement` binary's 186 s, the
-longest in the workspace gate before this change (`tested`, one run each; timings on this
-host vary with its other load).
+Measured in one session on the shared Windows host (24 hardware threads), debug build, one
+`cargo test` at a time, each test alone (`cargo test -p wizc --test differential -- <name>`)
+and the whole binary, from archives built into one timing target:
+
+| Test | `f1682fd` | `1e296ea`, sequential | `20c8ca5`, parallel |
+| --- | --- | --- | --- |
+| `the_two_backends_agree_on_programs_nobody_wrote` (720 programs) | 76.1 s | 139.7 s | 18.9 s |
+| `formatting_does_not_change_what_a_program_does` (480 programs) | 115.0 s | 227.8 s | 30.6 s |
+| `native_regions_agree_on_generated_programs` (96 programs) | 19.7 s | 48.9 s | 6.9 s |
+| `declared_limits_refuse_exactly_and_deterministically_on_generated_programs` | 27.0 s | 49.6 s | 10.3 s |
+| the whole binary | 115.2 s | 233.9 s | 47.5 s |
+
+The parallel figures depend on the free cores: on a machine with fewer, the time moves
+toward the sequential column, which is the CPU the tests now spend (`tested`, one run each;
+this host was shared with other builds).
+
+The detector-power controls were run again at `20c8ca5` under the same procedure. The
+unchanged copies pass, and the restored copies' test threads report exactly the seeds,
+cases and shrunk programs given above.
+
+Follow-on, not this lane's: the cost is re-analysis of identical shared declarations for
+every generated program. Reusing that analysis across programs belongs to the incremental
+query spine, which would return the generated tests to about their base cost per program.
 
 ## Limits
 
