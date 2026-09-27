@@ -790,6 +790,20 @@ fn stage_call_refuses_a_window_outside_the_direct_call_windows() {
     assert_eq!(depth.active(), 0);
 }
 
+/// A captured variable lives in a cell register that a native region carries
+/// from its entry to the VM: a resume entry keeps the cell's own tag, not the
+/// scalar kind of what the cell holds, so the VM reads the callback's update.
+#[test]
+fn a_cell_register_keeps_its_cell_across_a_native_region() {
+    let source = include_str!(
+        "../../../tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-02.wzi"
+    );
+    let native = run_through_vm(source, ExecutionProfile::default(), true);
+    let vm = run_through_vm(source, ExecutionProfile::default(), false);
+    assert_eq!(vm.stdout, "1\n2\n");
+    assert_eq!((native.stdout, native.failure), (vm.stdout, vm.failure));
+}
+
 /// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then
 /// calls `run` there.
 #[inline(never)]

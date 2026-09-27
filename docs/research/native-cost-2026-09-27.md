@@ -71,7 +71,12 @@ instruction reads and those that may own a value, the same set a yield already p
 releases. A loop header's forward entries meet in a preheader, so
 its back edge is its only other predecessor. A resume entry gives the tag of every
 register it proves initialized with a known scalar kind (`initialized_registers`,
-`direct_scalar_kind_at`) that constant, instead of the tag loaded from memory. After
+`direct_scalar_kind_at`) that constant, instead of the tag loaded from memory. A cell
+register, which holds a captured variable's cell, has no scalar kind of its own, whatever
+the variable's type: before that rule a resume entry gave a region-carried cell of an
+`Int` variable the `Int` tag, and the VM then read the cell's handle as the variable
+(found by `every_corpus_program_runs_natively_like_the_vm`, which arrived with the
+integration of `0bd4ae9`). After
 emission, `remove_trivial_block_params` turns each branch on a constant into a jump, drops
 the blocks nothing reaches, and removes every block parameter that one value, or one
 constant, reaches on every edge except the parameter's own, until none is left. The hot
@@ -127,7 +132,11 @@ coverage gate with the rest of `native`. A call deeper than 256 direct calls
 (`NATIVE_MACHINE_DEPTH`, the number of register windows) also takes the trampoline. Both
 are representation guards ADR-0137 allows, never the declared limit. The direct call keeps
 its callee's registers in one window buffer per compiled program, allocated at the
-program's first entry into compiled code.
+program's first entry into compiled code. A direct call reaches its callee by absolute
+address, not as a near call: the JIT places each function's code wherever it allocates
+memory, and in a process that has compiled many programs two functions of one program
+can lie more than a near call's 2 GiB apart, which made Cranelift's relocation fail
+during the integration's corpus run.
 When a directly called body leaves compiled code, for a yield, a VM fallback, a trap, a
 call request or an instruction whose helper needs the state's own register window, each
 caller on the way out calls `stage_call`, which copies the windows into
@@ -204,6 +213,7 @@ whole-arena clone written later would not be counted unless it counts itself.
 | `a_childs_first_chunk_drops_within_the_deferred_budget` | same | eight children whose native first chunks call bodies that build and drop depth-12 trees, and the same with one child dividing by zero, keep every deferred-drop batch within 256 values with nothing drained unbudgeted, on the VM and natively with counters. The drops happen where the counted runs leave compiled code, so the test checks the budget, not that a native first chunk drops anything; it passes at the base too |
 | `tearing_down_a_vm_with_a_resident_task_releases_its_state` | `crates/wizc/tests/memory.rs` | a host that panics at a scheduling event drops the machine while a child is resident at a loop yield, with and without a direct chain in flight; nothing is left live or deferred, and the next run on the thread matches the VM |
 | `stage_call_refuses_a_window_outside_the_direct_call_windows` | `crates/wizc/src/native/continuation/tests.rs` | a window inside the entry's direct-call windows stages the call and admits its one permit; a window outside them fails the chunk before any permit is taken or any frame changes |
+| `a_cell_register_keeps_its_cell_across_a_native_region`, `direct_calls_reach_their_callees_at_any_distance` | `crates/wizc/src/native/continuation/tests.rs`, `crates/wizc/src/native.rs` | a callback's update to a captured `Int` reaches the VM through a native region that carries the variable's cell, as on the VM (the corpus program `run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-02.wzi` printed `0` for `2` before); and no generated function calls anything as a near function. Both fail without their fixes |
 
 Each control runs natively, natively with memory counters, and on the VM, and all three
 agree; each first checks that native code enters its recursive functions, and asserts the

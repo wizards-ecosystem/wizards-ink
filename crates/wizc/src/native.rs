@@ -7257,7 +7257,13 @@ fn compile_body(
             .iter()
             .copied()
             .map(|function| {
-                function.map(|function| module.declare_func_in_func(function, builder.func))
+                function.map(|function| {
+                    let reference = module.declare_func_in_func(function, builder.func);
+                    // The JIT allocates each function's code wherever memory is
+                    // free, so a direct call may need more than a near reach.
+                    builder.func.dfg.ext_funcs[reference].colocated = false;
+                    reference
+                })
             })
             .collect::<Vec<_>>();
         let emit = EmitContext {
@@ -8512,6 +8518,10 @@ fn direct_scalar_kind_at(
     mut reg: Reg,
 ) -> Option<ScalarKind> {
     for _ in 0..context.body.code.len().max(1) {
+        // A cell register holds the cell; the scalar kind is its content's.
+        if context.body.cells.contains(&reg) {
+            return None;
+        }
         if let Some(kind) =
             context.kinds[reg as usize].or_else(|| scalar_kind_at(context.body, before, reg))
         {
@@ -11624,6 +11634,35 @@ mod tests {
             .expect("program lowers natively");
         assert!(!bounded.direct_bodies[deep]);
         assert!(bounded.stack_reserve <= NATIVE_STACK_GUARD + NATIVE_HELPER_HEADROOM + 4 * 1024);
+    }
+
+    /// A direct call reaches its callee by absolute address: the JIT puts each
+    /// function's code wherever it allocates memory, which can lie farther than
+    /// a near call's 2 GiB reach once a process has compiled many programs.
+    #[test]
+    fn direct_calls_reach_their_callees_at_any_distance() {
+        let source = include_str!(
+            "../tests/fixtures/embedded/programs/native_direct_calls/depth_refusal_at_the_exact_limit_inside_a_nested_direct_call-01.wzi"
+        );
+        let module = crate::project::analyze_source("main", "main.wzi", source.to_string())
+            .expect("program analyzes");
+        let session = crate::api::Session::from_modules(vec![module], 0).expect("program session");
+        let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&session.checked, &units).expect("program compiles");
+        let mut references = 0;
+        let native = NativeProgram::compile_observed(&program, &mut |_, function| {
+            for (_, callee) in function.dfg.ext_funcs.iter() {
+                references += 1;
+                assert!(
+                    !callee.colocated,
+                    "{:?} is called as a near function",
+                    callee.name
+                );
+            }
+        })
+        .expect("program lowers natively");
+        assert!(native.direct_bodies.iter().any(|direct| *direct));
+        assert!(references > 0);
     }
 
     /// The floor is the higher of the entry's budget and the thread's reserve;
