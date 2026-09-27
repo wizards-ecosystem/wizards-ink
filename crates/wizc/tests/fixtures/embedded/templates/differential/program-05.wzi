@@ -20,6 +20,11 @@ struct Box<T> {
     item: T
 }
 
+struct Duo {
+    first: Int
+    second: Int
+}
+
 fn number(n: Int) -> Int? {
     if n % 2 == 0 {
         Some(n)

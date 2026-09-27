@@ -17,10 +17,11 @@
 
 mod shrink;
 
+use std::any::Any;
 use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use wizc::RootDatabase;
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
@@ -195,14 +196,12 @@ fn native_outcome(source: &str) -> Result<NativeRan, String> {
                 match result {
                     Ok(Ok(_)) => String::new(),
                     Ok(Err(panic)) => interp::render_panic(&panic, &units),
-                    Err(payload) => format!(
-                        "host panic: {}",
-                        payload
-                            .downcast_ref::<&str>()
-                            .map(|message| message.to_string())
-                            .or_else(|| payload.downcast_ref::<String>().cloned())
-                            .unwrap_or_default()
-                    ),
+                    Err(payload) => {
+                        format!(
+                            "host panic: {}",
+                            panic_message(&*payload).unwrap_or_default()
+                        )
+                    }
                 }
             };
             outcomes.push((
@@ -264,21 +263,30 @@ fn native_report(statements: &[Piece], seed: u64, case: usize) -> String {
 /// Seeds, not a count: each names a run that can be re-run on its own.
 const SEEDS: &[u64] = &[1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233];
 
-/// Runs `check` once per seed, on up to `available_parallelism` threads, and
-/// answers in seed order. A seed that panics fails the run only after every
-/// earlier seed has finished, and the earliest failing seed wins: its message is
-/// raised again here, last, so the failure reported is the one a sequential run
-/// would have reported. Seeds after a known failure are not started.
+/// A panic payload's message, when it is text.
+fn panic_message(payload: &(dyn Any + Send)) -> Option<String> {
+    payload
+        .downcast_ref::<&str>()
+        .map(|message| message.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+}
+
+/// `check` for every seed on `available_parallelism` threads, answered in
+/// seed order; a failure is the one a sequential run would report.
 fn per_seed<T: Send>(seeds: &[u64], check: impl Fn(u64) -> T + Sync) -> Vec<T> {
+    let workers = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    per_seed_on(workers, seeds, check)
+}
+
+/// The earliest failing seed is raised again last; no seed after a known
+/// failure starts.
+fn per_seed_on<T: Send>(workers: usize, seeds: &[u64], check: impl Fn(u64) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let first_failure = AtomicUsize::new(usize::MAX);
     let slots: Vec<Mutex<Option<std::thread::Result<T>>>> =
         seeds.iter().map(|_| Mutex::new(None)).collect();
-    let workers = std::thread::available_parallelism()
-        .map_or(1, NonZeroUsize::get)
-        .min(seeds.len());
     std::thread::scope(|scope| {
-        for _ in 0..workers {
+        for _ in 0..workers.min(seeds.len()) {
             scope.spawn(|| {
                 loop {
                     let at = next.fetch_add(1, Ordering::Relaxed);
@@ -305,11 +313,7 @@ fn per_seed<T: Send>(seeds: &[u64], check: impl Fn(u64) -> T + Sync) -> Vec<T> {
             .expect("every seed before the first failure ran");
         match result {
             Ok(answer) => answers.push(answer),
-            Err(payload) => match payload
-                .downcast_ref::<&str>()
-                .map(|message| message.to_string())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-            {
+            Err(payload) => match panic_message(&*payload) {
                 Some(message) => panic!("{message}"),
                 None => resume_unwind(payload),
             },
@@ -327,23 +331,54 @@ fn seeds_answer_in_order_and_the_first_failing_seed_is_reported() {
         seeds.iter().map(|seed| seed * 2).collect::<Vec<_>>()
     );
 
-    // The later seed fails first in time; the earlier one is still reported.
-    let failure = catch_unwind(|| {
-        per_seed(&seeds, |seed| match seed {
-            5 => {
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                panic!("seed 5 failed")
+    // Two workers: seed 5 waits until seed 30 has failed, so the later seed
+    // fails first in time on any machine, and the earlier one is reported.
+    let started: Vec<AtomicBool> = seeds.iter().map(|_| AtomicBool::new(false)).collect();
+    let thirty_failed = AtomicBool::new(false);
+    let failure = catch_unwind(AssertUnwindSafe(|| {
+        per_seed_on(2, &seeds, |seed| {
+            started[seed as usize].store(true, Ordering::SeqCst);
+            match seed {
+                5 => {
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                    while !thirty_failed.load(Ordering::SeqCst) {
+                        assert!(std::time::Instant::now() < deadline, "seed 30 never failed");
+                        std::thread::yield_now();
+                    }
+                    panic!("seed 5 failed")
+                }
+                30 => {
+                    thirty_failed.store(true, Ordering::SeqCst);
+                    panic!("seed 30 failed")
+                }
+                _ => seed,
             }
-            30 => panic!("seed 30 failed"),
-            _ => seed,
+        })
+    }))
+    .expect_err("a failing seed fails the run");
+    assert_eq!(panic_message(&*failure).as_deref(), Some("seed 5 failed"));
+    let ran: Vec<u64> = seeds
+        .iter()
+        .copied()
+        .filter(|seed| started[*seed as usize].load(Ordering::SeqCst))
+        .collect();
+    assert_eq!(
+        ran,
+        (0..=30).collect::<Vec<_>>(),
+        "no seed after 30 started"
+    );
+
+    // A payload that is not text comes back unchanged.
+    let failure = catch_unwind(|| {
+        per_seed_on(3, &seeds, |seed| {
+            if seed == 3 {
+                std::panic::panic_any(7u8)
+            }
+            seed
         })
     })
     .expect_err("a failing seed fails the run");
-    let message = failure
-        .downcast_ref::<&str>()
-        .map(|message| message.to_string())
-        .or_else(|| failure.downcast_ref::<String>().cloned());
-    assert_eq!(message.as_deref(), Some("seed 5 failed"));
+    assert_eq!(failure.downcast_ref::<u8>(), Some(&7));
 }
 
 #[test]

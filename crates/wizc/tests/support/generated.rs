@@ -112,7 +112,7 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> String {
     let leaf = depth == 0;
     match ty {
         Ty::Int => {
-            match form(rng, leaf, 25, &[6, 8, 9, 10, 12], scope) {
+            match form(rng, leaf, 26, &[6, 8, 9, 10, 12, 15, 16, 21, 22, 24], scope) {
                 0 => rng
                     .pick(&[
                         "0",
@@ -236,7 +236,7 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> String {
                         expr(rng, Ty::Int, depth - 1, scope)
                     )
                 }
-                _ => {
+                24 => {
                     let subject = expr(rng, Ty::Holder, depth - 1, scope);
                     let (q, inner) = bind(scope, Ty::Int);
                     let deep = expr(rng, Ty::Int, depth - 1, &inner);
@@ -245,6 +245,14 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> String {
                         expr(rng, Ty::Int, depth - 1, scope)
                     )
                 }
+                // An all-scalar struct built and projected at once, which the
+                // native tier fuses in a body the VM runs and must not in a direct one.
+                _ => format!(
+                    "(Duo(first: {}, second: {})).{}",
+                    expr(rng, Ty::Int, depth - 1, scope),
+                    expr(rng, Ty::Int, depth - 1, scope),
+                    rng.pick(&["first", "second", "second"])
+                ),
             }
         }
         Ty::Float => {
@@ -272,7 +280,7 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> String {
             }
         }
         Ty::Bool => {
-            let choice = form(rng, leaf, 15, &[2, 6, 7, 8], scope);
+            let choice = form(rng, leaf, 15, &[2, 6, 7, 8, 11, 14], scope);
             match choice {
                 0 => rng.pick(&["true", "false"]).to_string(),
                 1 => format!(
@@ -414,7 +422,7 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> String {
         }
         // A bare `None` has no type of its own, so a leaf `Option` is a
         // projection or a call that answers one, never `None` alone.
-        Ty::Pair => match form(rng, leaf, 6, &[], scope) {
+        Ty::Pair => match form(rng, leaf, 6, &[4, 5], scope) {
             0 => format!("tree({})", small(rng)),
             1 => format!("tree({})", expr(rng, Ty::Int, depth - 1, scope)),
             2 => format!(
@@ -457,7 +465,7 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> String {
                 )
             }
         },
-        Ty::Node => match form(rng, leaf, 6, &[], scope) {
+        Ty::Node => match form(rng, leaf, 6, &[3], scope) {
             0 => match rng.below(3) {
                 0 => "Node.Leaf".to_string(),
                 1 => format!("Node.Tip({})", small(rng)),
@@ -488,7 +496,7 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> String {
             1 => format!("Some({})", expr(rng, Ty::Node, depth - 1, scope)),
             _ => format!("({}).spare", expr(rng, Ty::Holder, depth - 1, scope)),
         },
-        Ty::IntOpt => match form(rng, leaf, 4, &[], scope) {
+        Ty::IntOpt => match form(rng, leaf, 4, &[3], scope) {
             0 => format!("number({})", small(rng)),
             1 => format!("Some({})", expr(rng, Ty::Int, depth - 1, scope)),
             2 => format!("number({})", expr(rng, Ty::Int, depth - 1, scope)),
@@ -522,7 +530,9 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> String {
 /// to do that.
 ///
 /// `direct` keeps a function body to the instructions the native tier can
-/// call without the VM: no strings, lists, closures or prelude calls.
+/// call without the VM: no strings, lists, closures or prelude calls, and no
+/// call to a helper that is itself never direct (`weigh`, `size`, `hold`,
+/// `unbox`, `rebox`).
 #[derive(Clone)]
 struct Scope {
     names: Vec<(String, Ty)>,
@@ -671,8 +681,9 @@ pub fn program(rng: &mut impl Choices) -> Vec<Piece> {
                 let name = format!("f{functions}");
                 functions += 1;
                 let direct = rng.below(2) == 0;
+                let shapes = if direct { DIRECT_SHAPE } else { SHAPE };
                 let item = if rng.below(2) == 0 {
-                    let ty = SHAPE[rng.below(SHAPE.len())];
+                    let ty = shapes[rng.below(shapes.len())];
                     let mut body = Scope {
                         names: vec![("p".to_string(), Ty::Int)],
                         direct,
@@ -696,7 +707,7 @@ pub fn program(rng: &mut impl Choices) -> Vec<Piece> {
                     );
                     (item, argument)
                 } else {
-                    let ty = SHAPE[rng.below(SHAPE.len())];
+                    let ty = shapes[rng.below(shapes.len())];
                     let body = Scope {
                         names: vec![("p".to_string(), ty)],
                         direct,
@@ -745,6 +756,10 @@ const SHAPE: &[Ty] = &[
     Ty::BoxInt,
     Ty::BoxPair,
 ];
+
+/// The shapes a direct body can hold without calling a helper that is never
+/// direct.
+const DIRECT_SHAPE: &[Ty] = &[Ty::Pair, Ty::PairOpt, Ty::Node, Ty::IntOpt];
 
 const ANY: &[Ty] = &[
     Ty::Int,
