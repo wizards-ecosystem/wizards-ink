@@ -3904,6 +3904,8 @@ struct NativeRegisters {
     /// The registers an exit at each instruction publishes: every live register
     /// and every register that may own a value.
     published: Vec<Vec<bool>>,
+    /// The registers that may own a value at each instruction.
+    owners: Vec<Vec<bool>>,
     /// Whether this is a direct call's entry, which returns its result in
     /// machine registers and marks every other exit with an opaque tag.
     direct_entry: bool,
@@ -3916,6 +3918,7 @@ struct NativeRegisterInit<'a> {
     body_id: BodyId,
     count: u32,
     published: Vec<Vec<bool>>,
+    owners: Vec<Vec<bool>>,
     direct_entry: Option<DirectEntry<'a>>,
 }
 
@@ -3935,6 +3938,7 @@ impl NativeRegisters {
             body_id,
             count,
             published,
+            owners,
             direct_entry,
         } = init;
         let mut values = Vec::with_capacity(count as usize);
@@ -4002,6 +4006,7 @@ impl NativeRegisters {
             fuel,
             body_id,
             published,
+            owners,
             direct_entry: direct_entry.is_some(),
             handoffs: RefCell::new(Vec::new()),
         }
@@ -4182,7 +4187,7 @@ pub struct NativeProgram {
     machine_stride: usize,
     /// A finished closure task's state for each body, kept for the body's next
     /// task once nothing it held can outlive it.
-    closure_states: RefCell<HashMap<BodyId, NativeState>>,
+    closure_states: RefCell<Vec<Option<NativeState>>>,
     program_identity: Arc<()>,
 }
 
@@ -4526,7 +4531,7 @@ impl NativeProgram {
             tree_field_pool: Rc::new(RefCell::new(TreeFieldPool::default())),
             machine_windows: RefCell::new(vec![0; machine_stride * NATIVE_MACHINE_DEPTH as usize]),
             machine_stride,
-            closure_states: RefCell::new(HashMap::new()),
+            closure_states: RefCell::new(program.bodies.iter().map(|_| None).collect()),
             program_identity: Arc::clone(&program.identity),
         })
     }
@@ -4629,7 +4634,11 @@ impl NativeProgram {
         if !self.supports_closure(body, captures) {
             return Err(format!("body {} has no native closure lowering", body.0));
         }
-        let kept = self.closure_states.borrow_mut().remove(&body);
+        let kept = self
+            .closure_states
+            .borrow_mut()
+            .get_mut(body.0 as usize)
+            .and_then(Option::take);
         let mut state = match kept {
             Some(mut state) => {
                 state.restart();
@@ -4656,9 +4665,10 @@ impl NativeProgram {
             .as_ref()
             .is_none_or(|arena| Rc::strong_count(arena) == 1);
         if state.owns_nothing() && state.started.is_empty() && arena_idle && tasks_idle {
-            self.closure_states
-                .borrow_mut()
-                .insert(state.root_body, state);
+            let body = state.root_body.0 as usize;
+            if let Some(kept) = self.closure_states.borrow_mut().get_mut(body) {
+                *kept = Some(state);
+            }
         }
     }
 
@@ -6958,6 +6968,7 @@ fn compile_body(
                 body_id,
                 count: body.registers,
                 published: spill_at,
+                owners: preserved,
                 direct_entry: direct_entry.then(|| DirectEntry {
                     fuel: params[1],
                     arguments: &params[3..params.len() - 2],
@@ -9769,7 +9780,8 @@ fn emit_checked_div(
 }
 
 /// Exits with a trap at `pc`, publishing what the unwind reads there: every
-/// live register and every register that may own a value.
+/// register that may own a value. Nothing resumes at a trap, so a live scalar
+/// is not published.
 fn trap_if(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -9782,7 +9794,7 @@ fn trap_if(
     let continued = builder.create_block();
     builder.ins().brif(condition, trapped, &[], continued, &[]);
     builder.switch_to_block(trapped);
-    regs.spill_published(builder, pc);
+    regs.spill_live(builder, &regs.owners[pc]);
     regs.spill_fuel(builder, exit);
     regs.store_trap_body(builder, exit);
     let kind = builder.ins().iconst(types::I32, kind as i64);

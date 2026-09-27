@@ -63,9 +63,11 @@ header.
 
 Each part is `implemented` and `tested`; the tests are in the next section.
 
-**Loop registers (H8).** Every exit, trap and fallback alike, publishes the registers its
+**Loop registers (H8).** A fallback or other resumable exit publishes the registers its
 instruction reads and those that may own a value, the same set a yield already published
-(`NativeRegisters::published`). A loop header's forward entries meet in a preheader, so
+(`NativeRegisters::published`). A trap publishes only the registers that may own a value
+(`NativeRegisters::owners`), since nothing resumes there and the unwind reads only what it
+releases. A loop header's forward entries meet in a preheader, so
 its back edge is its only other predecessor. A resume entry gives the tag of every
 register it proves initialized with a known scalar kind (`initialized_registers`,
 `direct_scalar_kind_at`) that constant, instead of the tag loaded from memory. After
@@ -145,8 +147,8 @@ agree; each first checks that native code enters its recursive functions. The ex
 suites run unchanged: the differential, oracle, call-depth, concurrency and memory tests,
 and `every_memory_workload_agrees_natively_and_on_the_vm`. Two unit tests changed with the
 behavior they encoded. `native_traps_export_current_register_ownership` now expects the
-trap's dead destination register to export as uninitialized, since a trap no longer
-publishes dead scalars. The arena-adoption test is now
+trap's destination and scalar operand registers to export as uninitialized, since a trap
+publishes only registers that may own a value. The arena-adoption test is now
 `a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mutation`: a
 yielded state resumes in place with its tree storage, and the same continuation exported
 and resumed in a fresh state still exits to the VM before any mutation.

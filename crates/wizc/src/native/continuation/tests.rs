@@ -200,11 +200,9 @@ fn native_traps_export_current_register_ownership() {
     };
     assert_eq!(value.as_slice().as_ptr(), storage);
     assert!(matches!(value.as_slice(), [GuestValue::Int(11)]));
-    assert!(matches!(
-        frame.slots[2],
-        NativeSlot::Scalar(NativeValue::Int(7))
-    ));
-    // The trap's own destination is dead there and owns nothing.
+    // Nothing resumes at a trap, so its scalar operand and its destination
+    // stay unpublished; only owners reach the unwind.
+    assert!(matches!(frame.slots[2], NativeSlot::Uninit));
     assert!(matches!(frame.slots[3], NativeSlot::Uninit));
     depth.retire(root);
     assert_eq!(depth.active(), 0);

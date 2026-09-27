@@ -130,7 +130,7 @@ Backend specifics decided by the research pass ([research/runtime.md](../researc
   mutation, explicit-window helpers validate the whole window, and the caller accepts only
   a result tag consistent with the checked signature. Native borrows retain their exact
   representation family. An exit publishes only the registers its instruction reads or
-  that may own a value, and a loop carries across its back edge only values it changes: its
+  that may own a value, a trap only those that may own a value, and a loop carries across its back edge only values it changes: its
   forward entries meet in a preheader, a resume entry fixes the tag of every register it
   proves initialized with a known scalar kind, and generated code drops each block
   parameter that one value reaches on every edge that runs. Yielded direct frames preserve and later consume the exact call
