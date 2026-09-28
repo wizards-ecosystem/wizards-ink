@@ -1,0 +1,1643 @@
+{
+    "schema":  3,
+    "measured_at_utc":  "2026-09-28T02:46:39.9969052Z",
+    "repository":  {
+                       "commit":  "bd730d66b7767a31193ef8fb1f36880f8d810fb0",
+                       "tree":  "48386e4dad3abca4839d9333687d9886272e9fa3",
+                       "clean":  true
+                   },
+    "os":  "Microsoft Windows 10.0.26200 ",
+    "architecture":  "X64",
+    "cpu":  "13th Gen Intel(R) Core(TM) i7-13700KF",
+    "toolchains":  {
+                       "rustc":  "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+                       "cargo":  "cargo 1.97.1 (c980f4866 2026-06-30)",
+                       "go":  "go version go1.27.0 windows/amd64"
+                   },
+    "artifacts":  {
+                      "wizzy_runner":  {
+                                           "cargo_target":  "wizc example memory_bench",
+                                           "sha256":  "8b21ec08ea31cf409c999e727cd3fc7841b33b513c06c44aefb45d3f6ea6bae7"
+                                       },
+                      "go_runner":  {
+                                        "origin":  "built",
+                                        "sha256":  "72b8ba06b70fbf602edfbf1160d99c2f7575fd8a54c1a208f5b7c8b8dc453ade",
+                                        "compiler_sha256":  "7d828191ba32519a9c9361789ab647486236ed45c660889196c7770a8ff1985c"
+                                    }
+                  },
+    "sources":  {
+                    "reference_go_sha256":  "6bd23a12170e980551b8a8b8d630624923f1ea85f3c859883134f28a4183528c",
+                    "run_ps1_sha256":  "6b59894e6e73a283d107a12404563ceae2a7a1a86c2ffd0aedaa6014d335bef1",
+                    "workloads":  [
+                                      {
+                                          "case":  "alloc_churn",
+                                          "sha256":  "55c4b70359db58c4b714fa7fccc55557f5e00ecb93c2f0804c83f099b547ee37"
+                                      },
+                                      {
+                                          "case":  "cow_unique",
+                                          "sha256":  "94344cf6f9d5b813d7fc47e92c460d4e116d76d9d0883c15f8fea489a5f1d8b4"
+                                      },
+                                      {
+                                          "case":  "cow_shared",
+                                          "sha256":  "5dcd819caa3656115a8882b61296013f966917ce79b4d9f05045777cfd5c5809"
+                                      },
+                                      {
+                                          "case":  "green_fanout",
+                                          "sha256":  "14a7d1596ccac5c5522d80fe48d232ee1594c65823a7d73b08d359e1445ba1d1"
+                                      },
+                                      {
+                                          "case":  "deep_drop",
+                                          "sha256":  "12139f67d5db0d24973f7b10e5721b7ac38bc0c675593c577629e8153d7fac01"
+                                      },
+                                      {
+                                          "case":  "frame_reuse",
+                                          "sha256":  "c641dfd9fbf2b84e1b334dce8ad7614d4602e37cd66976dbc4b45a2b578e6598"
+                                      },
+                                      {
+                                          "case":  "list_map_churn",
+                                          "sha256":  "f4bf1e91d42b82c9ceb8f788a3a3f8dc7497f7dc9e0b212840bcb13e870c4c97"
+                                      }
+                                  ]
+                },
+    "samples":  5,
+    "measurements":  [
+                         {
+                             "case":  "alloc_churn",
+                             "sample":  1,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  2417206,
+                                           "iterations":  104,
+                                           "output":  "7060302700\n",
+                                           "counters":  {
+                                                            "allocations":  614002,
+                                                            "system_allocations":  613742,
+                                                            "reuses":  260,
+                                                            "retains":  2456000,
+                                                            "releases":  3070002,
+                                                            "logical_frees":  614002,
+                                                            "system_frees":  613742,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  345002,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  31,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  1997,
+                                                            "deferred_enqueued":  3000,
+                                                            "deferred_drained":  409000,
+                                                            "deferred_turns":  1600,
+                                                            "max_deferred_batch":  256,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  2372150,
+                                        "iterations":  106,
+                                        "output":  "7060302700\n"
+                                    }
+                         },
+                         {
+                             "case":  "alloc_churn",
+                             "sample":  2,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  2179546,
+                                           "iterations":  115,
+                                           "output":  "7060302700\n",
+                                           "counters":  {
+                                                            "allocations":  614002,
+                                                            "system_allocations":  613742,
+                                                            "reuses":  260,
+                                                            "retains":  2456000,
+                                                            "releases":  3070002,
+                                                            "logical_frees":  614002,
+                                                            "system_frees":  613742,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  345002,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  31,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  1997,
+                                                            "deferred_enqueued":  3000,
+                                                            "deferred_drained":  409000,
+                                                            "deferred_turns":  1600,
+                                                            "max_deferred_batch":  256,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  2963237,
+                                        "iterations":  85,
+                                        "output":  "7060302700\n"
+                                    }
+                         },
+                         {
+                             "case":  "alloc_churn",
+                             "sample":  3,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  2228405,
+                                           "iterations":  113,
+                                           "output":  "7060302700\n",
+                                           "counters":  {
+                                                            "allocations":  614002,
+                                                            "system_allocations":  613742,
+                                                            "reuses":  260,
+                                                            "retains":  2456000,
+                                                            "releases":  3070002,
+                                                            "logical_frees":  614002,
+                                                            "system_frees":  613742,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  345002,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  31,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  1997,
+                                                            "deferred_enqueued":  3000,
+                                                            "deferred_drained":  409000,
+                                                            "deferred_turns":  1600,
+                                                            "max_deferred_batch":  256,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  2505896,
+                                        "iterations":  100,
+                                        "output":  "7060302700\n"
+                                    }
+                         },
+                         {
+                             "case":  "alloc_churn",
+                             "sample":  4,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  2260976,
+                                           "iterations":  111,
+                                           "output":  "7060302700\n",
+                                           "counters":  {
+                                                            "allocations":  614002,
+                                                            "system_allocations":  613742,
+                                                            "reuses":  260,
+                                                            "retains":  2456000,
+                                                            "releases":  3070002,
+                                                            "logical_frees":  614002,
+                                                            "system_frees":  613742,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  345002,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  31,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  1997,
+                                                            "deferred_enqueued":  3000,
+                                                            "deferred_drained":  409000,
+                                                            "deferred_turns":  1600,
+                                                            "max_deferred_batch":  256,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  2387500,
+                                        "iterations":  105,
+                                        "output":  "7060302700\n"
+                                    }
+                         },
+                         {
+                             "case":  "alloc_churn",
+                             "sample":  5,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  2415926,
+                                           "iterations":  104,
+                                           "output":  "7060302700\n",
+                                           "counters":  {
+                                                            "allocations":  614002,
+                                                            "system_allocations":  613742,
+                                                            "reuses":  260,
+                                                            "retains":  2456000,
+                                                            "releases":  3070002,
+                                                            "logical_frees":  614002,
+                                                            "system_frees":  613742,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  345002,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  31,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  1997,
+                                                            "deferred_enqueued":  3000,
+                                                            "deferred_drained":  409000,
+                                                            "deferred_turns":  1600,
+                                                            "max_deferred_batch":  256,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  2461016,
+                                        "iterations":  102,
+                                        "output":  "7060302700\n"
+                                    }
+                         },
+                         {
+                             "case":  "cow_unique",
+                             "sample":  1,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  482344,
+                                           "iterations":  519,
+                                           "output":  "5087153028224\n",
+                                           "counters":  {
+                                                            "allocations":  3,
+                                                            "system_allocations":  3,
+                                                            "reuses":  0,
+                                                            "retains":  0,
+                                                            "releases":  3,
+                                                            "logical_frees":  3,
+                                                            "system_frees":  3,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  3,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  2,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  428188,
+                                        "iterations":  584,
+                                        "output":  "5087153028224\n"
+                                    }
+                         },
+                         {
+                             "case":  "cow_unique",
+                             "sample":  2,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  463853,
+                                           "iterations":  540,
+                                           "output":  "5087153028224\n",
+                                           "counters":  {
+                                                            "allocations":  3,
+                                                            "system_allocations":  3,
+                                                            "reuses":  0,
+                                                            "retains":  0,
+                                                            "releases":  3,
+                                                            "logical_frees":  3,
+                                                            "system_frees":  3,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  3,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  2,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  391347,
+                                        "iterations":  640,
+                                        "output":  "5087153028224\n"
+                                    }
+                         },
+                         {
+                             "case":  "cow_unique",
+                             "sample":  3,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  464554,
+                                           "iterations":  539,
+                                           "output":  "5087153028224\n",
+                                           "counters":  {
+                                                            "allocations":  3,
+                                                            "system_allocations":  3,
+                                                            "reuses":  0,
+                                                            "retains":  0,
+                                                            "releases":  3,
+                                                            "logical_frees":  3,
+                                                            "system_frees":  3,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  3,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  2,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  399350,
+                                        "iterations":  628,
+                                        "output":  "5087153028224\n"
+                                    }
+                         },
+                         {
+                             "case":  "cow_unique",
+                             "sample":  4,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  462273,
+                                           "iterations":  542,
+                                           "output":  "5087153028224\n",
+                                           "counters":  {
+                                                            "allocations":  3,
+                                                            "system_allocations":  3,
+                                                            "reuses":  0,
+                                                            "retains":  0,
+                                                            "releases":  3,
+                                                            "logical_frees":  3,
+                                                            "system_frees":  3,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  3,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  2,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  406101,
+                                        "iterations":  618,
+                                        "output":  "5087153028224\n"
+                                    }
+                         },
+                         {
+                             "case":  "cow_unique",
+                             "sample":  5,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  496123,
+                                           "iterations":  504,
+                                           "output":  "5087153028224\n",
+                                           "counters":  {
+                                                            "allocations":  3,
+                                                            "system_allocations":  3,
+                                                            "reuses":  0,
+                                                            "retains":  0,
+                                                            "releases":  3,
+                                                            "logical_frees":  3,
+                                                            "system_frees":  3,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  3,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  2,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  388824,
+                                        "iterations":  644,
+                                        "output":  "5087153028224\n"
+                                    }
+                         },
+                         {
+                             "case":  "cow_shared",
+                             "sample":  1,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  1473965,
+                                           "iterations":  170,
+                                           "output":  "15268602\n",
+                                           "counters":  {
+                                                            "allocations":  5003,
+                                                            "system_allocations":  4,
+                                                            "reuses":  4999,
+                                                            "retains":  5000,
+                                                            "releases":  10003,
+                                                            "logical_frees":  5003,
+                                                            "system_frees":  4,
+                                                            "cow_clones":  5000,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  3,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  3,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  3751201,
+                                        "iterations":  67,
+                                        "output":  "15268602\n"
+                                    }
+                         },
+                         {
+                             "case":  "cow_shared",
+                             "sample":  2,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  1468563,
+                                           "iterations":  171,
+                                           "output":  "15268602\n",
+                                           "counters":  {
+                                                            "allocations":  5003,
+                                                            "system_allocations":  4,
+                                                            "reuses":  4999,
+                                                            "retains":  5000,
+                                                            "releases":  10003,
+                                                            "logical_frees":  5003,
+                                                            "system_frees":  4,
+                                                            "cow_clones":  5000,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  3,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  3,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  3750275,
+                                        "iterations":  68,
+                                        "output":  "15268602\n"
+                                    }
+                         },
+                         {
+                             "case":  "cow_shared",
+                             "sample":  3,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  1450186,
+                                           "iterations":  173,
+                                           "output":  "15268602\n",
+                                           "counters":  {
+                                                            "allocations":  5003,
+                                                            "system_allocations":  4,
+                                                            "reuses":  4999,
+                                                            "retains":  5000,
+                                                            "releases":  10003,
+                                                            "logical_frees":  5003,
+                                                            "system_frees":  4,
+                                                            "cow_clones":  5000,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  3,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  3,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  3821028,
+                                        "iterations":  66,
+                                        "output":  "15268602\n"
+                                    }
+                         },
+                         {
+                             "case":  "cow_shared",
+                             "sample":  4,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  1531400,
+                                           "iterations":  164,
+                                           "output":  "15268602\n",
+                                           "counters":  {
+                                                            "allocations":  5003,
+                                                            "system_allocations":  4,
+                                                            "reuses":  4999,
+                                                            "retains":  5000,
+                                                            "releases":  10003,
+                                                            "logical_frees":  5003,
+                                                            "system_frees":  4,
+                                                            "cow_clones":  5000,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  3,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  3,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  3750241,
+                                        "iterations":  67,
+                                        "output":  "15268602\n"
+                                    }
+                         },
+                         {
+                             "case":  "cow_shared",
+                             "sample":  5,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  1526376,
+                                           "iterations":  164,
+                                           "output":  "15268602\n",
+                                           "counters":  {
+                                                            "allocations":  5003,
+                                                            "system_allocations":  4,
+                                                            "reuses":  4999,
+                                                            "retains":  5000,
+                                                            "releases":  10003,
+                                                            "logical_frees":  5003,
+                                                            "system_frees":  4,
+                                                            "cow_clones":  5000,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  3,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  3,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  3733019,
+                                        "iterations":  67,
+                                        "output":  "15268602\n"
+                                    }
+                         },
+                         {
+                             "case":  "green_fanout",
+                             "sample":  1,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  58728760,
+                                           "iterations":  5,
+                                           "output":  "5000050000\n",
+                                           "counters":  {
+                                                            "allocations":  200003,
+                                                            "system_allocations":  100004,
+                                                            "reuses":  99999,
+                                                            "retains":  500001,
+                                                            "releases":  700004,
+                                                            "logical_frees":  200003,
+                                                            "system_frees":  100004,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  100003,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  39,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  98976,
+                                                            "deferred_enqueued":  98976,
+                                                            "deferred_drained":  98976,
+                                                            "deferred_turns":  387,
+                                                            "max_deferred_batch":  256,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  85969966,
+                                        "iterations":  3,
+                                        "output":  "5000050000\n"
+                                    }
+                         },
+                         {
+                             "case":  "green_fanout",
+                             "sample":  2,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  59256060,
+                                           "iterations":  5,
+                                           "output":  "5000050000\n",
+                                           "counters":  {
+                                                            "allocations":  200003,
+                                                            "system_allocations":  100004,
+                                                            "reuses":  99999,
+                                                            "retains":  500001,
+                                                            "releases":  700004,
+                                                            "logical_frees":  200003,
+                                                            "system_frees":  100004,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  100003,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  39,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  98976,
+                                                            "deferred_enqueued":  98976,
+                                                            "deferred_drained":  98976,
+                                                            "deferred_turns":  387,
+                                                            "max_deferred_batch":  256,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  79927900,
+                                        "iterations":  4,
+                                        "output":  "5000050000\n"
+                                    }
+                         },
+                         {
+                             "case":  "green_fanout",
+                             "sample":  3,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  58895220,
+                                           "iterations":  5,
+                                           "output":  "5000050000\n",
+                                           "counters":  {
+                                                            "allocations":  200003,
+                                                            "system_allocations":  100004,
+                                                            "reuses":  99999,
+                                                            "retains":  500001,
+                                                            "releases":  700004,
+                                                            "logical_frees":  200003,
+                                                            "system_frees":  100004,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  100003,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  39,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  98976,
+                                                            "deferred_enqueued":  98976,
+                                                            "deferred_drained":  98976,
+                                                            "deferred_turns":  387,
+                                                            "max_deferred_batch":  256,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  75050650,
+                                        "iterations":  4,
+                                        "output":  "5000050000\n"
+                                    }
+                         },
+                         {
+                             "case":  "green_fanout",
+                             "sample":  4,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  58717960,
+                                           "iterations":  5,
+                                           "output":  "5000050000\n",
+                                           "counters":  {
+                                                            "allocations":  200003,
+                                                            "system_allocations":  100004,
+                                                            "reuses":  99999,
+                                                            "retains":  500001,
+                                                            "releases":  700004,
+                                                            "logical_frees":  200003,
+                                                            "system_frees":  100004,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  100003,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  39,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  98976,
+                                                            "deferred_enqueued":  98976,
+                                                            "deferred_drained":  98976,
+                                                            "deferred_turns":  387,
+                                                            "max_deferred_batch":  256,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  71416700,
+                                        "iterations":  4,
+                                        "output":  "5000050000\n"
+                                    }
+                         },
+                         {
+                             "case":  "green_fanout",
+                             "sample":  5,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  59783920,
+                                           "iterations":  5,
+                                           "output":  "5000050000\n",
+                                           "counters":  {
+                                                            "allocations":  200003,
+                                                            "system_allocations":  100004,
+                                                            "reuses":  99999,
+                                                            "retains":  500001,
+                                                            "releases":  700004,
+                                                            "logical_frees":  200003,
+                                                            "system_frees":  100004,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  100003,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  39,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  98976,
+                                                            "deferred_enqueued":  98976,
+                                                            "deferred_drained":  98976,
+                                                            "deferred_turns":  387,
+                                                            "max_deferred_batch":  256,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  77752950,
+                                        "iterations":  4,
+                                        "output":  "5000050000\n"
+                                    }
+                         },
+                         {
+                             "case":  "deep_drop",
+                             "sample":  1,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  2987685,
+                                           "iterations":  84,
+                                           "output":  "4999950000\n",
+                                           "counters":  {
+                                                            "allocations":  2000005,
+                                                            "system_allocations":  2000004,
+                                                            "reuses":  1,
+                                                            "retains":  0,
+                                                            "releases":  2000005,
+                                                            "logical_frees":  2000005,
+                                                            "system_frees":  2000004,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  2,
+                                                            "live":  0,
+                                                            "peak_live":  2000003,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  21,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  1,
+                                                            "deferred_enqueued":  1,
+                                                            "deferred_drained":  1998976,
+                                                            "deferred_turns":  7809,
+                                                            "max_deferred_batch":  256,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  19210742,
+                                        "iterations":  14,
+                                        "output":  "4999950000\n"
+                                    }
+                         },
+                         {
+                             "case":  "deep_drop",
+                             "sample":  2,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  3104217,
+                                           "iterations":  81,
+                                           "output":  "4999950000\n",
+                                           "counters":  {
+                                                            "allocations":  2000005,
+                                                            "system_allocations":  2000004,
+                                                            "reuses":  1,
+                                                            "retains":  0,
+                                                            "releases":  2000005,
+                                                            "logical_frees":  2000005,
+                                                            "system_frees":  2000004,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  2,
+                                                            "live":  0,
+                                                            "peak_live":  2000003,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  21,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  1,
+                                                            "deferred_enqueued":  1,
+                                                            "deferred_drained":  1998976,
+                                                            "deferred_turns":  7809,
+                                                            "max_deferred_batch":  256,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  18994392,
+                                        "iterations":  14,
+                                        "output":  "4999950000\n"
+                                    }
+                         },
+                         {
+                             "case":  "deep_drop",
+                             "sample":  3,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  3004928,
+                                           "iterations":  84,
+                                           "output":  "4999950000\n",
+                                           "counters":  {
+                                                            "allocations":  2000005,
+                                                            "system_allocations":  2000004,
+                                                            "reuses":  1,
+                                                            "retains":  0,
+                                                            "releases":  2000005,
+                                                            "logical_frees":  2000005,
+                                                            "system_frees":  2000004,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  2,
+                                                            "live":  0,
+                                                            "peak_live":  2000003,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  21,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  1,
+                                                            "deferred_enqueued":  1,
+                                                            "deferred_drained":  1998976,
+                                                            "deferred_turns":  7809,
+                                                            "max_deferred_batch":  256,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  18812221,
+                                        "iterations":  14,
+                                        "output":  "4999950000\n"
+                                    }
+                         },
+                         {
+                             "case":  "deep_drop",
+                             "sample":  4,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  3050485,
+                                           "iterations":  82,
+                                           "output":  "4999950000\n",
+                                           "counters":  {
+                                                            "allocations":  2000005,
+                                                            "system_allocations":  2000004,
+                                                            "reuses":  1,
+                                                            "retains":  0,
+                                                            "releases":  2000005,
+                                                            "logical_frees":  2000005,
+                                                            "system_frees":  2000004,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  2,
+                                                            "live":  0,
+                                                            "peak_live":  2000003,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  21,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  1,
+                                                            "deferred_enqueued":  1,
+                                                            "deferred_drained":  1998976,
+                                                            "deferred_turns":  7809,
+                                                            "max_deferred_batch":  256,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  18367035,
+                                        "iterations":  14,
+                                        "output":  "4999950000\n"
+                                    }
+                         },
+                         {
+                             "case":  "deep_drop",
+                             "sample":  5,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  2965721,
+                                           "iterations":  85,
+                                           "output":  "4999950000\n",
+                                           "counters":  {
+                                                            "allocations":  2000005,
+                                                            "system_allocations":  2000004,
+                                                            "reuses":  1,
+                                                            "retains":  0,
+                                                            "releases":  2000005,
+                                                            "logical_frees":  2000005,
+                                                            "system_frees":  2000004,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  2,
+                                                            "live":  0,
+                                                            "peak_live":  2000003,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  21,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  1,
+                                                            "deferred_enqueued":  1,
+                                                            "deferred_drained":  1998976,
+                                                            "deferred_turns":  7809,
+                                                            "max_deferred_batch":  256,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  20327715,
+                                        "iterations":  13,
+                                        "output":  "4999950000\n"
+                                    }
+                         },
+                         {
+                             "case":  "frame_reuse",
+                             "sample":  1,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  9834634,
+                                           "iterations":  26,
+                                           "output":  "500000500000\n",
+                                           "counters":  {
+                                                            "allocations":  1000002,
+                                                            "system_allocations":  3,
+                                                            "reuses":  999999,
+                                                            "retains":  0,
+                                                            "releases":  1000002,
+                                                            "logical_frees":  1000002,
+                                                            "system_frees":  3,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  2,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  2,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  7701169,
+                                        "iterations":  33,
+                                        "output":  "500000500000\n"
+                                    }
+                         },
+                         {
+                             "case":  "frame_reuse",
+                             "sample":  2,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  9744988,
+                                           "iterations":  26,
+                                           "output":  "500000500000\n",
+                                           "counters":  {
+                                                            "allocations":  1000002,
+                                                            "system_allocations":  3,
+                                                            "reuses":  999999,
+                                                            "retains":  0,
+                                                            "releases":  1000002,
+                                                            "logical_frees":  1000002,
+                                                            "system_frees":  3,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  2,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  2,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  6858578,
+                                        "iterations":  37,
+                                        "output":  "500000500000\n"
+                                    }
+                         },
+                         {
+                             "case":  "frame_reuse",
+                             "sample":  3,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  10243648,
+                                           "iterations":  25,
+                                           "output":  "500000500000\n",
+                                           "counters":  {
+                                                            "allocations":  1000002,
+                                                            "system_allocations":  3,
+                                                            "reuses":  999999,
+                                                            "retains":  0,
+                                                            "releases":  1000002,
+                                                            "logical_frees":  1000002,
+                                                            "system_frees":  3,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  2,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  2,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  6886516,
+                                        "iterations":  37,
+                                        "output":  "500000500000\n"
+                                    }
+                         },
+                         {
+                             "case":  "frame_reuse",
+                             "sample":  4,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  9658692,
+                                           "iterations":  26,
+                                           "output":  "500000500000\n",
+                                           "counters":  {
+                                                            "allocations":  1000002,
+                                                            "system_allocations":  3,
+                                                            "reuses":  999999,
+                                                            "retains":  0,
+                                                            "releases":  1000002,
+                                                            "logical_frees":  1000002,
+                                                            "system_frees":  3,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  2,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  2,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  7163837,
+                                        "iterations":  35,
+                                        "output":  "500000500000\n"
+                                    }
+                         },
+                         {
+                             "case":  "frame_reuse",
+                             "sample":  5,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  10237528,
+                                           "iterations":  25,
+                                           "output":  "500000500000\n",
+                                           "counters":  {
+                                                            "allocations":  1000002,
+                                                            "system_allocations":  3,
+                                                            "reuses":  999999,
+                                                            "retains":  0,
+                                                            "releases":  1000002,
+                                                            "logical_frees":  1000002,
+                                                            "system_frees":  3,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  2,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  2,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  7310880,
+                                        "iterations":  35,
+                                        "output":  "500000500000\n"
+                                    }
+                         },
+                         {
+                             "case":  "list_map_churn",
+                             "sample":  1,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  1810057,
+                                           "iterations":  139,
+                                           "output":  "1509000\n",
+                                           "counters":  {
+                                                            "allocations":  3002,
+                                                            "system_allocations":  4,
+                                                            "reuses":  2998,
+                                                            "retains":  1000,
+                                                            "releases":  4002,
+                                                            "logical_frees":  3002,
+                                                            "system_frees":  4,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  3,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  3,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  1893745,
+                                        "iterations":  133,
+                                        "output":  "1509000\n"
+                                    }
+                         },
+                         {
+                             "case":  "list_map_churn",
+                             "sample":  2,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  1823776,
+                                           "iterations":  138,
+                                           "output":  "1509000\n",
+                                           "counters":  {
+                                                            "allocations":  3002,
+                                                            "system_allocations":  4,
+                                                            "reuses":  2998,
+                                                            "retains":  1000,
+                                                            "releases":  4002,
+                                                            "logical_frees":  3002,
+                                                            "system_frees":  4,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  3,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  3,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  1903003,
+                                        "iterations":  132,
+                                        "output":  "1509000\n"
+                                    }
+                         },
+                         {
+                             "case":  "list_map_churn",
+                             "sample":  3,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  1830764,
+                                           "iterations":  137,
+                                           "output":  "1509000\n",
+                                           "counters":  {
+                                                            "allocations":  3002,
+                                                            "system_allocations":  4,
+                                                            "reuses":  2998,
+                                                            "retains":  1000,
+                                                            "releases":  4002,
+                                                            "logical_frees":  3002,
+                                                            "system_frees":  4,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  3,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  3,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  1888099,
+                                        "iterations":  133,
+                                        "output":  "1509000\n"
+                                    }
+                         },
+                         {
+                             "case":  "list_map_churn",
+                             "sample":  4,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  1794111,
+                                           "iterations":  140,
+                                           "output":  "1509000\n",
+                                           "counters":  {
+                                                            "allocations":  3002,
+                                                            "system_allocations":  4,
+                                                            "reuses":  2998,
+                                                            "retains":  1000,
+                                                            "releases":  4002,
+                                                            "logical_frees":  3002,
+                                                            "system_frees":  4,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  3,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  3,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  1923443,
+                                        "iterations":  130,
+                                        "output":  "1509000\n"
+                                    }
+                         },
+                         {
+                             "case":  "list_map_churn",
+                             "sample":  5,
+                             "wizzy":  {
+                                           "implementation":  "wizzy-native",
+                                           "elapsed_ns":  1813087,
+                                           "iterations":  138,
+                                           "output":  "1509000\n",
+                                           "counters":  {
+                                                            "allocations":  3002,
+                                                            "system_allocations":  4,
+                                                            "reuses":  2998,
+                                                            "retains":  1000,
+                                                            "releases":  4002,
+                                                            "logical_frees":  3002,
+                                                            "system_frees":  4,
+                                                            "cow_clones":  0,
+                                                            "immortal_allocations":  0,
+                                                            "immortal_hits":  0,
+                                                            "live":  0,
+                                                            "peak_live":  3,
+                                                            "pooled":  0,
+                                                            "peak_pooled":  3,
+                                                            "deferred":  0,
+                                                            "peak_deferred":  0,
+                                                            "deferred_enqueued":  0,
+                                                            "deferred_drained":  0,
+                                                            "deferred_turns":  0,
+                                                            "max_deferred_batch":  0,
+                                                            "unbudgeted_drained":  0
+                                                        }
+                                       },
+                             "go":  {
+                                        "implementation":  "go",
+                                        "elapsed_ns":  1914807,
+                                        "iterations":  131,
+                                        "output":  "1509000\n"
+                                    }
+                         }
+                     ],
+    "results":  [
+                    {
+                        "case":  "alloc_churn",
+                        "wizzy_median_ns":  2260976,
+                        "go_median_ns":  2461016,
+                        "ratio":  0.919,
+                        "gate_1_5x":  true,
+                        "counters":  {
+                                         "allocations":  614002,
+                                         "system_allocations":  613742,
+                                         "reuses":  260,
+                                         "retains":  2456000,
+                                         "releases":  3070002,
+                                         "logical_frees":  614002,
+                                         "system_frees":  613742,
+                                         "cow_clones":  0,
+                                         "immortal_allocations":  0,
+                                         "immortal_hits":  0,
+                                         "live":  0,
+                                         "peak_live":  345002,
+                                         "pooled":  0,
+                                         "peak_pooled":  31,
+                                         "deferred":  0,
+                                         "peak_deferred":  1997,
+                                         "deferred_enqueued":  3000,
+                                         "deferred_drained":  409000,
+                                         "deferred_turns":  1600,
+                                         "max_deferred_batch":  256,
+                                         "unbudgeted_drained":  0
+                                     }
+                    },
+                    {
+                        "case":  "cow_unique",
+                        "wizzy_median_ns":  464554,
+                        "go_median_ns":  399350,
+                        "ratio":  1.163,
+                        "gate_1_5x":  true,
+                        "counters":  {
+                                         "allocations":  3,
+                                         "system_allocations":  3,
+                                         "reuses":  0,
+                                         "retains":  0,
+                                         "releases":  3,
+                                         "logical_frees":  3,
+                                         "system_frees":  3,
+                                         "cow_clones":  0,
+                                         "immortal_allocations":  0,
+                                         "immortal_hits":  0,
+                                         "live":  0,
+                                         "peak_live":  3,
+                                         "pooled":  0,
+                                         "peak_pooled":  2,
+                                         "deferred":  0,
+                                         "peak_deferred":  0,
+                                         "deferred_enqueued":  0,
+                                         "deferred_drained":  0,
+                                         "deferred_turns":  0,
+                                         "max_deferred_batch":  0,
+                                         "unbudgeted_drained":  0
+                                     }
+                    },
+                    {
+                        "case":  "cow_shared",
+                        "wizzy_median_ns":  1473965,
+                        "go_median_ns":  3750275,
+                        "ratio":  0.393,
+                        "gate_1_5x":  true,
+                        "counters":  {
+                                         "allocations":  5003,
+                                         "system_allocations":  4,
+                                         "reuses":  4999,
+                                         "retains":  5000,
+                                         "releases":  10003,
+                                         "logical_frees":  5003,
+                                         "system_frees":  4,
+                                         "cow_clones":  5000,
+                                         "immortal_allocations":  0,
+                                         "immortal_hits":  0,
+                                         "live":  0,
+                                         "peak_live":  3,
+                                         "pooled":  0,
+                                         "peak_pooled":  3,
+                                         "deferred":  0,
+                                         "peak_deferred":  0,
+                                         "deferred_enqueued":  0,
+                                         "deferred_drained":  0,
+                                         "deferred_turns":  0,
+                                         "max_deferred_batch":  0,
+                                         "unbudgeted_drained":  0
+                                     }
+                    },
+                    {
+                        "case":  "green_fanout",
+                        "wizzy_median_ns":  58895220,
+                        "go_median_ns":  77752950,
+                        "ratio":  0.757,
+                        "gate_1_5x":  true,
+                        "counters":  {
+                                         "allocations":  200003,
+                                         "system_allocations":  100004,
+                                         "reuses":  99999,
+                                         "retains":  500001,
+                                         "releases":  700004,
+                                         "logical_frees":  200003,
+                                         "system_frees":  100004,
+                                         "cow_clones":  0,
+                                         "immortal_allocations":  0,
+                                         "immortal_hits":  0,
+                                         "live":  0,
+                                         "peak_live":  100003,
+                                         "pooled":  0,
+                                         "peak_pooled":  39,
+                                         "deferred":  0,
+                                         "peak_deferred":  98976,
+                                         "deferred_enqueued":  98976,
+                                         "deferred_drained":  98976,
+                                         "deferred_turns":  387,
+                                         "max_deferred_batch":  256,
+                                         "unbudgeted_drained":  0
+                                     }
+                    },
+                    {
+                        "case":  "deep_drop",
+                        "wizzy_median_ns":  3004928,
+                        "go_median_ns":  18994392,
+                        "ratio":  0.158,
+                        "gate_1_5x":  true,
+                        "counters":  {
+                                         "allocations":  2000005,
+                                         "system_allocations":  2000004,
+                                         "reuses":  1,
+                                         "retains":  0,
+                                         "releases":  2000005,
+                                         "logical_frees":  2000005,
+                                         "system_frees":  2000004,
+                                         "cow_clones":  0,
+                                         "immortal_allocations":  0,
+                                         "immortal_hits":  2,
+                                         "live":  0,
+                                         "peak_live":  2000003,
+                                         "pooled":  0,
+                                         "peak_pooled":  21,
+                                         "deferred":  0,
+                                         "peak_deferred":  1,
+                                         "deferred_enqueued":  1,
+                                         "deferred_drained":  1998976,
+                                         "deferred_turns":  7809,
+                                         "max_deferred_batch":  256,
+                                         "unbudgeted_drained":  0
+                                     }
+                    },
+                    {
+                        "case":  "frame_reuse",
+                        "wizzy_median_ns":  9834634,
+                        "go_median_ns":  7163837,
+                        "ratio":  1.373,
+                        "gate_1_5x":  true,
+                        "counters":  {
+                                         "allocations":  1000002,
+                                         "system_allocations":  3,
+                                         "reuses":  999999,
+                                         "retains":  0,
+                                         "releases":  1000002,
+                                         "logical_frees":  1000002,
+                                         "system_frees":  3,
+                                         "cow_clones":  0,
+                                         "immortal_allocations":  0,
+                                         "immortal_hits":  0,
+                                         "live":  0,
+                                         "peak_live":  2,
+                                         "pooled":  0,
+                                         "peak_pooled":  2,
+                                         "deferred":  0,
+                                         "peak_deferred":  0,
+                                         "deferred_enqueued":  0,
+                                         "deferred_drained":  0,
+                                         "deferred_turns":  0,
+                                         "max_deferred_batch":  0,
+                                         "unbudgeted_drained":  0
+                                     }
+                    },
+                    {
+                        "case":  "list_map_churn",
+                        "wizzy_median_ns":  1813087,
+                        "go_median_ns":  1903003,
+                        "ratio":  0.953,
+                        "gate_1_5x":  true,
+                        "counters":  {
+                                         "allocations":  3002,
+                                         "system_allocations":  4,
+                                         "reuses":  2998,
+                                         "retains":  1000,
+                                         "releases":  4002,
+                                         "logical_frees":  3002,
+                                         "system_frees":  4,
+                                         "cow_clones":  0,
+                                         "immortal_allocations":  0,
+                                         "immortal_hits":  0,
+                                         "live":  0,
+                                         "peak_live":  3,
+                                         "pooled":  0,
+                                         "peak_pooled":  3,
+                                         "deferred":  0,
+                                         "peak_deferred":  0,
+                                         "deferred_enqueued":  0,
+                                         "deferred_drained":  0,
+                                         "deferred_turns":  0,
+                                         "max_deferred_batch":  0,
+                                         "unbudgeted_drained":  0
+                                     }
+                    }
+                ],
+    "gate_held":  true
+}

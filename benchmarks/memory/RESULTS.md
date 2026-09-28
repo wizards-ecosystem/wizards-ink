@@ -1,5 +1,33 @@
 # Memory gate results
 
+## Source-bound run, 2026-09-28 (schema 3)
+
+**All seven rows hold on the final tree.** Five samples, retained record in
+[gate-2026-09-28.json](gate-2026-09-28.json), measured at `2026-09-28T02:46:39.9969052Z`
+by `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate`, which exited 0. Its SHA-256 is
+`157a7e5f047166a56dd2992236f791859c45d5499378ff05188c4b1e41a1296b`.
+
+The run measured the clean integration tree at
+`bd730d66b7767a31193ef8fb1f36880f8d810fb0`, which carries the native-cost change with its
+stack-bounds fix, the native-correctness repairs and salsa 0.28.5; the Wizzy runner the
+record hashes (`8b21ec08...a6bae7`) was built from that tree. The machine was quiet: no cargo or rustc process, WSL idle (load 0.26, no model server), the
+driving PowerShell pinned to affinity `0x4`, CPU at 0 to 1% before and after. This is the
+final-tree run the 2026-09-27 entry said was owed.
+
+| Workload | Wizzy native | Go | Ratio | 1.5× gate | 2026-09-02 ratio |
+| --- | ---: | ---: | ---: | --- | ---: |
+| recursive allocation churn | 2.260976 ms | 2.461016 ms | 0.919× | pass | 0.802× |
+| unique COW mutation | 0.464554 ms | 0.399350 ms | 1.163× | pass | 1.260× |
+| shared COW mutation | 1.473965 ms | 3.750275 ms | 0.393× | pass | 0.363× |
+| 100k green-thread fan-out | 58.895220 ms | 77.752950 ms | 0.757× | pass | 0.895× |
+| one-million-node deep drop | 3.004928 ms | 18.994392 ms | 0.158× | pass | 0.226× |
+| same-frame reuse | 9.834634 ms | 7.163837 ms | 1.373× | pass | 1.284× |
+| list/map churn | 1.813087 ms | 1.903003 ms | 0.953× | pass | 1.282× |
+
+The machine and toolchains are the 2026-09-27 entry's. Every guest counter equals the
+2026-09-27 record's, row by row, so the stack-bounds fix changed no memory behavior these
+workloads observe.
+
 ## Source-bound run, 2026-09-27 (schema 3)
 
 **All seven rows hold.** Five samples, retained record in
@@ -36,8 +64,8 @@ accounting ADR-0140 changed, and `green_fanout`'s `peak_pooled` of 39 against 40
 
 A quiet interleaved wall-clock run in the same session put `eabd06d` at `12e1564`'s cost on
 every row except `green_fanout`, 15% above; the native-cost record carries that gap as a
-follow-on item. The final tree, with the stack-bounds fix, still owes one quiet gate run
-of its own.
+follow-on item. The final tree, with the stack-bounds fix, ran its own quiet gate on 2026-09-28 (the entry
+above).
 
 ## Refused run, 2026-09-22 (no record)
 
