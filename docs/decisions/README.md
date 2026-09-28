@@ -159,6 +159,9 @@ decision instead.
 | [0146](0146-a-literal-string-is-rooted-for-the-life-of-the-process.md) | Each literal string is published once into one process-wide static root that owns it for the life of the process; threads and machines share it read-only with no count writes |
 | [0147](0147-an-abnormal-exit-plan-follows-the-frame.md) | An abnormal-exit plan follows the frame: a pending-call plan names the scope plan that applies after dispatch, each writeback names its return plan, and every plan the VM can run is program data the validator checks |
 | [0148](0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md) | Checks run in four tiers (writing, commit, merge, nightly), so the full suite runs once per merge instead of before every commit, and the owner declares rows in weekly batches from retained runs |
+| [0149](0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md) | A row may start once its design dependencies hold; hardening dependencies gate only its held declaration, and each dependency edge is marked start or hold |
+| [0150](0150-work-reaches-main-daily-by-reviewed-pull-request.md) | One integrator updates `main`; contributors hand work over as pull requests from their own worktrees, reviewed by someone other than the author, merged daily through the merge tier; owner questions wait for the weekly sitting |
+| [0151](0151-pull-requests-run-ci-on-a-runner-the-owner-hosts.md) | Pull requests run `ci.yml` on a runner the owner hosts, for the private repository only, until the repository goes public |
 
 ## Researched and not taken
 
