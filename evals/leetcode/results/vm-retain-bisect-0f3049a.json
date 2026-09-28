@@ -2263,5 +2263,5 @@
     "parent_measured": true,
     "only_changed_counters": "retains and releases, each 5N + 2 lower on the VM; tree-walker counters unchanged"
   },
-  "evidence_directory": "C:\\Users\\isaac\\.claude\\projects\\c--Users-isaac-Documents-wizards-ecosystem-language-wizards-ink\\task-records\\2026-09-22-round-2\\evidence-vm-retain-bisect"
+  "evidence_directory": "retained outside the repository with the round's records (evidence-vm-retain-bisect)"
 }

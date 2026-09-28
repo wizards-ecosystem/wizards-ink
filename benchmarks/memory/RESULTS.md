@@ -37,7 +37,7 @@ by `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate`, which exited 0. Its SH
 
 The run measured the native-cost change at `eabd06decdd39427fa4a2e6d3744e8ca1f65481d`,
 before that change's stack-bounds fix ([its implementation
-record](../../docs/research/native-cost-2026-09-27.md)). The overseer ran it from a
+record](../../docs/research/native-cost-2026-09-27.md)). The integrator ran it from a
 `git archive` copy of `eabd06d` inside the integration worktree, so the record's
 `repository` field names that worktree's clean commit `f1682fd`, not the tree measured; the
 Wizzy runner the record hashes (`7f81c4e9...f08fe9`) was built from the `eabd06d` copy. The

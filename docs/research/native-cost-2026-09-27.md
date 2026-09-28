@@ -229,7 +229,7 @@ and resumed in a fresh state still exits to the VM before any mutation.
 
 ## Measurements
 
-**The memory gate.** The overseer ran `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate`
+**The memory gate.** The integrator ran `./benchmarks/memory/run.ps1 -Samples 5 -RequireGate`
 on 2026-09-27 at 14:43Z from a clean copy of `eabd06d`, on a quiet machine (no cargo or
 rustc process, WSL idle, affinity `0x4`). It exited 0 with every row under 1.5x of Go:
 `alloc_churn` 0.942, `cow_unique` 1.202, `cow_shared` 0.408, `green_fanout` 0.810,
@@ -303,4 +303,4 @@ between the two runners. The context stays, as a defensive measure. The gaps aga
   above), and the rest is not yet traced. This change is judged by the quiet memory gate,
   where both rows stay under 1.5x of Go; closing them against `12e1564` is separate work.
 - Compile memory grows quadratically with a function's locals (review 2, pre-existing): a
-  follow-on for the overseer, outside this change.
+  follow-on for the integrator, outside this change.

@@ -632,7 +632,7 @@ are retained with the probe evidence.
 | same-frame reuse | 4.21 ms | 3.17 ms | 2.87 ms | 2.80 ms | 2.58 ms |
 | list/map churn | 8.16 ms | 12.44 ms | 6.28 ms | 6.93 ms | 6.17 ms |
 
-The machine was shared with other build agents during every measurement, so these are one
+The machine was shared with other builds during every measurement, so these are one
 machine's figures, not a variance claim. On 2026-09-26 no final median exceeded the base
 median beside it by more than 3 percent, while the 2026-09-22 columns differ from each other
 and from the later ones by more than that, so the analyses add no cost that stands out

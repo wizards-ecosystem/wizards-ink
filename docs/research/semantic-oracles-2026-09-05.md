@@ -453,7 +453,7 @@ The final Windows GNU working tree passes `cargo fmt --all -- --check`, both
 configuration, and `cargo test --locked --no-fail-fast`: 2,789 passed, zero failed and
 three existing soak tests ignored. Documentation checks pass: `node scripts/check.mjs` from
 `site/` and `node scripts/generate_agent_reference.mjs --check`. These local results add no
-hosted-platform evidence. The change-contract checker is run by the overseer, not by this
+hosted-platform evidence. The change-contract checker is run by the integrator, not by this
 slice; the cumulative diff was reviewed from base `0f3049a`.
 
 The admitted properties are place-hole initialization for `TakePlace`, `TupleWrite` and

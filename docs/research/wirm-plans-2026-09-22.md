@@ -394,7 +394,7 @@ that asserts an internal assertion is not a test of a decided behavior.
 A temporary harness, not committed, compiled the 18 programs under `examples/v0.1`,
 `examples/v0.2` and `examples/v0.3` that check without errors, 50 rounds per sample and
 five samples, in the release profile, on the same machine as the retained memory gate and
-while three other agents were building. Median time per round, all 18 programs:
+while three other builds ran. Median time per round, all 18 programs:
 
 | Tree | Samples | Median |
 | --- | --- | ---: |
