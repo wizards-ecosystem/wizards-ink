@@ -79,7 +79,7 @@ mod tests {
     /// The query is platform code this repository runs on Windows and Linux;
     /// the macOS arm compiles there but is not exercised here.
     #[test]
-    fn a_thread_stack_low_bound_lies_below_its_live_frames_within_its_size() {
+    fn a_thread_stack_low_bound_lies_below_its_live_frames_at_least_its_size_away() {
         const SIZE: usize = 256 * 1024;
         std::thread::Builder::new()
             .stack_size(SIZE)
@@ -88,9 +88,12 @@ mod tests {
                 let here = std::hint::black_box(&raw const here) as usize;
                 let low = stack_low_below(here).expect("the platform reports stack bounds");
                 assert!(low < here, "{low:#x} below {here:#x}");
+                // Only a lower limit holds: glibc may hand a thread a cached
+                // stack larger than it asked for, and reports that mapping.
+                // The thread's own record and TLS sit above this frame.
                 assert!(
-                    here - low <= SIZE + 64 * 1024,
-                    "a {SIZE}-byte thread's frame lies {} bytes above its low bound",
+                    here - low >= SIZE - 64 * 1024,
+                    "a {SIZE}-byte thread's frame lies only {} bytes above its low bound",
                     here - low
                 );
                 assert_eq!(stack_low_below(here), Some(low));
