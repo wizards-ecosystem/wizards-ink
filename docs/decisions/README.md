@@ -161,7 +161,6 @@ decision instead.
 | [0148](0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md) | Checks run in four tiers (writing, commit, merge, nightly), so the full suite runs once per merge instead of before every commit, and the owner declares rows in weekly batches from retained runs |
 | [0149](0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md) | A row may start once its design dependencies hold; hardening dependencies gate only its held declaration, and each dependency edge is marked start or hold |
 | [0150](0150-work-reaches-main-daily-by-reviewed-pull-request.md) | One integrator updates `main`; contributors hand work over as pull requests from their own worktrees, reviewed by someone other than the author, merged daily through the merge tier; owner questions wait for the weekly sitting |
-| [0151](0151-pull-requests-run-ci-on-a-runner-the-owner-hosts.md) | Pull requests run `ci.yml` on a runner the owner hosts, for the private repository only, until the repository goes public |
 
 ## Researched and not taken
 
