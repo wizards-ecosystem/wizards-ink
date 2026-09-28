@@ -37,12 +37,29 @@ contributor, human or AI. Design docs are law:
 
 ## Rust
 
-- Edition 2024. Before any commit: `cargo fmt --all`, then
-  `cargo clippy --all-targets -- -D warnings` and `cargo test` both clean.
+- Edition 2024. Checks run in tiers
+  ([CONTRIBUTING.md](CONTRIBUTING.md#checks-run-in-tiers),
+  [ADR-0148](docs/decisions/0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md)):
+  `cargo check` and the changed module's tests while writing; `python scripts/check.py`
+  (format, Clippy, the touched tests) before a commit; `python scripts/check.py --tier merge`
+  once, before a lane merges to `main`.
 - Unit tests colocated (`#[cfg(test)]`); corpus/integration tests in `tests/`.
 - Small modules, flat hierarchies, no premature abstraction. Match existing style.
 - The compiler library is `crates/wizc`; every frontend (`wzi` CLI, future LSP/MCP) is a
   thin client of its queries. Representation-aware code stays behind `Value`/`Heap`.
+
+## Pace
+
+- The job is shipping the roadmap. Write substantial code between expensive checks, never
+  long stretches without the cheap ones: the writing and commit tiers are feedback, the
+  merge and nightly tiers are evidence.
+- Never run, wait on, or poll a nightly job (compiler-memory, fuzz, Miri, soak, coverage)
+  inside a task. They run unattended; read their retained results.
+- A check's result binds a revision. Never rerun a check where it already passed.
+- Size a task to a roadmap row or a delivery stage, not to a patch: one contract, many
+  commits.
+- Rows are declared held at the owner's weekly sitting, many per record, from retained runs.
+  Do not prepare a declaration per row.
 
 ## Task boundaries
 
@@ -66,8 +83,9 @@ contributor, human or AI. Design docs are law:
   a guarantee keeps its evidence class, a caveat stays beside its claim, and a fact is
   edited in the file that owns it.
 - Update the affected documentation in the same change that makes it necessary.
-- Verify examples against a real run and regenerate the views: the documentation tests,
-  `pnpm --dir site check`, and `node scripts/generate_agent_reference.mjs --check`.
+- Verify examples against a real run and regenerate the views. Before the change merges:
+  the documentation tests, `pnpm --dir site check`, and
+  `node scripts/generate_agent_reference.mjs --check`.
 - Review the prose for clarity and specificity before calling the task done.
 
 ## Wizzy code (`.wzi`)

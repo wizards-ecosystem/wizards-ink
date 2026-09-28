@@ -1,0 +1,123 @@
+# ADR-0148: Checks run in tiers and rows are declared in batches
+
+- Status: accepted
+- Date: 2026-09-27
+- Amends: [GOVERNANCE.md](../../GOVERNANCE.md) in how a declaration is made, and the
+  commit rule in `AGENTS.md`
+- Reaffirms: [ADR-0144](0144-concurrent-work-is-partitioned-by-lane.md) in keeping task
+  contracts to exact paths
+
+## Problem
+
+Every check cost the same no matter when it ran. `AGENTS.md` required the full
+`cargo test` (82 test binaries, 2,812 tests at `d44141f`) before any commit, so an agent
+paid the full suite for each small step. Each roadmap row was then declared on its own,
+with its own runs, record, document sync, and owner sitting. G-025 shows the cost: its
+qualification ran on 2026-09-13, its jobs on 2026-09-17, and the owner declared it on
+2026-09-22, nine calendar days for a row whose engineering was already done, closed by a
+commit of 8,363 added lines that were almost all retained reports. The owner reported on
+2026-09-27 that hundreds of hours of agent time had gone into running and watching gates
+rather than writing the compiler, and one roadmap row became held on `main` in the three
+weeks after M0.
+
+The evidence itself is not the waste. The waste is paying the most expensive check at the
+most frequent moment, and repeating a declaration's fixed cost once per row.
+
+## Program
+
+The gate is the program, as it is for the other process records. The G-025 declaration,
+[milestone-declarations-2026-09-22.md](../research/milestone-declarations-2026-09-22.md),
+is the worked case above, and `the_check_tiers_agree_with_their_record` in
+`crates/wizc/tests/law.rs` holds `AGENTS.md` and `CONTRIBUTING.md` to this record.
+
+## Decision
+
+**A check runs at the least frequent moment that still gives its signal in time, and the
+owner declares rows in batches from runs already retained.** Four tiers, owned by
+[CONTRIBUTING.md](../../CONTRIBUTING.md#checks-run-in-tiers):
+
+- *Writing:* `cargo check` and the unit tests of the module being changed, after each batch
+  of edits.
+- *Commit:* `cargo fmt --all`, Clippy with warnings denied on each touched crate, and the
+  touched modules' unit tests plus the integration test files that cover the change or that
+  its acceptance names.
+- *Merge:* the full suite, once, before a lane's work merges to `main`. A failure blocks the
+  merge.
+- *Nightly:* the scheduled jobs (compiler-memory, fuzz, Miri, soak, coverage) run unattended
+  on the Linux runner. No task runs, waits on, or polls them. A nightly failure blocks the
+  next declaration and is fixed by the lane whose change caused it.
+
+A check's result binds a revision, and a check that passed at a revision is not run again
+there. A task is sized to a roadmap row or one of its delivery stages and commits as often
+as it likes under one contract.
+
+The owner declares at a weekly sitting. One record may declare every row whose acceptance
+holds at the declared revision, and its evidence may be the merge and nightly runs retained
+at that revision rather than runs made for the declaration. A declaration still binds one
+revision to its tests, evidence, limitations, compatibility promise, artifacts, and wording,
+row by row, as [GOVERNANCE.md](../../GOVERNANCE.md#releases-and-publication) requires.
+
+## Rejected
+
+- **The full suite before every commit.** It is the rule this record replaces. It turns
+  every small step into the longest wait the project has, and the measured result is the
+  one in the Problem.
+- **Only nightly checks.** Mistakes compound when nothing checks them for a day of agent
+  output, and the failure then has to be located across every change made since. The
+  writing and commit tiers exist because a cheap check that runs often is what lets a lot of
+  code land between expensive ones.
+- **Lane-prefix grants in task contracts.** ADR-0144 refused them: prefixes are how a person
+  plans and exact paths are how a review checks, and a wildcard per lane makes the contract
+  unenforceable. The ceremony a contract costs is paid once per task; sizing tasks to a row
+  or stage removes most of it without weakening the check.
+- **Declaring once per milestone.** It removes the most sittings, but progress stays invisible
+  for weeks, and one unready row holds back every row beside it.
+
+## Interactions
+
+- **Memory, effects, authority, concurrency:** none. No Wizzy program changes meaning.
+- **Tooling:** none in the compiler. Three scripts carry the process:
+  `scripts/check.py` derives the commit tier from the changed paths, runs the merge tier,
+  and stamps a pass against the tree state; `scripts/nightly.py` runs the nightly tier and
+  retains a digested manifest; `scripts/declare_rows.py` drafts a batched declaration from
+  those manifests and applies it to the roadmap. `.github/workflows/ci.yml` keeps its job
+  definitions, which remain the command sets of the merge and nightly tiers.
+- **Native and component boundaries:** none.
+- **Self-hosting:** none directly; the pace it recovers is what M1 to M4 are waiting on.
+
+## Migration status
+
+Greenfield incubation under [ADR-0126](0126-stability-is-earned-in-stages.md). No pinned
+project is affected, no source compatibility is involved, and no migration epoch or
+targeted diagnostic is created. Held rows and their declaration records are unchanged.
+
+## Acceptance
+
+`the_check_tiers_agree_with_their_record` in `crates/wizc/tests/law.rs`: the tier section
+of `CONTRIBUTING.md` names this record and all four tiers, and `AGENTS.md` links it and no
+longer carries the per-commit full-suite rule. `scripts/test_check.py`,
+`scripts/test_nightly.py` and `scripts/test_declare_rows.py` cover each script's success
+path and its abnormal exits: a failing check, an interrupt, a command past its deadline,
+source changed during a run, tampered or mismatched evidence, and an unfinished record,
+none of which stamps a pass or changes the roadmap. `test_nightly.py` also holds the
+nightly jobs to the scheduled jobs in `ci.yml`. The first weekly sitting's record declares
+its rows at one revision from retained runs.
+
+## Rationale
+
+The cost of a check and the value of its signal both depend on when it runs. A type error is
+worth finding within seconds, which only a cheap check can afford; a fuzzing campaign is worth
+finding within a day, which only an unattended run can afford. Running every check at the
+commit gave neither: the cheap signal arrived late behind the expensive one, and the
+expensive one ran far more often than its findings needed.
+
+Batching declarations keeps every row's evidence and changes only how much of the fixed
+cost each row pays. The per-row clauses, the owner's decision, and the binding to one
+revision stay exactly as GOVERNANCE.md states them.
+
+## Revisit if
+
+A defect reaches `main` that the old per-commit suite would have caught and the merge tier
+did not, or locating a merge-tier or nightly failure regularly costs more agent time than
+the per-commit suite did. Either would mean a tier boundary is in the wrong place, and the
+superseding record moves that boundary rather than restoring the per-commit suite wholesale.

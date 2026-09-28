@@ -100,9 +100,9 @@ to it, or teaches around it without restating it.
    or evidence the roadmap row names, and the readiness box and claims row when a gate or a
    public claim moves. If the change makes a roadmap row held, set its `Status` cell in the
    same change and run `python scripts/lanes.py`, which reports the rows that became ready.
-4. Regenerate the views and run the gates: `cargo test` for the documentation tests
-   (`law.rs`, `thesis.rs`, `program.rs`, `records.rs`, `claims.rs`, `links.rs`,
-   `core_law.rs`), `pnpm --dir site check` to stage and verify the site, and
+4. Regenerate the views and, before the change merges, run the gates: `cargo test` for
+   the documentation tests (`law.rs`, `thesis.rs`, `program.rs`, `records.rs`, `claims.rs`,
+   `links.rs`, `core_law.rs`), `pnpm --dir site check` to stage and verify the site, and
    `node scripts/generate_agent_reference.mjs --check` for the agent reference.
 5. Do not open a new audit, handoff, or plan file for the session. A dated research record
    is warranted only when durable evidence needs a home the owners above do not provide,

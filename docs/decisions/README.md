@@ -158,6 +158,7 @@ decision instead.
 | [0145](0145-wir-m-states-every-move.md) | Every WIR-M operand that can transfer ownership names a place and a copy, move or borrow mode, so the bytecode validator decides ownership without trusting the producer |
 | [0146](0146-a-literal-string-is-rooted-for-the-life-of-the-process.md) | Each literal string is published once into one process-wide static root that owns it for the life of the process; threads and machines share it read-only with no count writes |
 | [0147](0147-an-abnormal-exit-plan-follows-the-frame.md) | An abnormal-exit plan follows the frame: a pending-call plan names the scope plan that applies after dispatch, each writeback names its return plan, and every plan the VM can run is program data the validator checks |
+| [0148](0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md) | Checks run in four tiers (writing, commit, merge, nightly), so the full suite runs once per merge instead of before every commit, and the owner declares rows in weekly batches from retained runs |
 
 ## Researched and not taken
 
