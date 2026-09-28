@@ -14,9 +14,9 @@ for vulnerabilities, follow [SECURITY.md](SECURITY.md).
 ## Getting set up
 
 Install [rustup](https://rustup.rs/). The checked-in
-[rust-toolchain.toml](rust-toolchain.toml) selects the exact compiler and components used
-by CI and releases. Cargo metadata declares Rust 1.95 as the consumer floor; CI checks
-the complete target set on that version separately.
+[rust-toolchain.toml](rust-toolchain.toml) selects the exact compiler, components and
+targets used by CI and releases. Cargo metadata declares Rust 1.95 as the consumer floor;
+CI checks the complete target set on that version separately.
 
 On Windows, choose a shallow checkout path. For a deeper path, enable Git's long-path
 support before cloning with `git config --global core.longpaths true`; this changes

@@ -653,3 +653,101 @@ fn the_sign_off_rule_names_who_it_binds() {
         );
     }
 }
+
+/// The body of one `## ` section, whitespace-normalized so a phrase may wrap.
+fn section_words(text: &str, heading: &str) -> Option<String> {
+    let (_, section) = text.split_once(&format!("\n## {heading}"))?;
+    let section = section.split("\n## ").next()?;
+    Some(section.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// What CONTRIBUTING.md and GOVERNANCE.md must say for the hand-off path
+/// [ADR-0150] decides, or `main` quietly regains several writers.
+fn hand_off_defects(contributing: &str, governance: &str) -> Vec<String> {
+    let record = "0150-work-reaches-main-daily-by-reviewed-pull-request.md";
+    let mut defects = Vec::new();
+    let mut require = |file: &str, heading: &str, text: &str, phrases: &[&str]| {
+        let Some(section) = section_words(text, heading) else {
+            defects.push(format!("{file} has no section {heading:?}"));
+            return;
+        };
+        for phrase in phrases {
+            if !section.contains(phrase) {
+                defects.push(format!("{file} {heading:?} does not state {phrase:?}"));
+            }
+        }
+    };
+    require(
+        "CONTRIBUTING.md",
+        "Handing work to main",
+        contributing,
+        &[
+            record,
+            "their own worktree or clone",
+            "their own build directory",
+            "pull request against `main`",
+            "Someone other than the author reviews",
+            "Once a day the integrator merges",
+            "--tier merge",
+        ],
+    );
+    require(
+        "GOVERNANCE.md",
+        "Delegation",
+        governance,
+        &[
+            "One integrator owns `main`",
+            "Only the integrator updates `main`",
+        ],
+    );
+    require(
+        "GOVERNANCE.md",
+        "Proposals",
+        governance,
+        &[record, "at the weekly sitting"],
+    );
+    defects
+}
+
+#[test]
+fn the_hand_off_path_agrees_with_its_record() {
+    let contributing =
+        std::fs::read_to_string(root().join("CONTRIBUTING.md")).expect("CONTRIBUTING.md");
+    let governance = std::fs::read_to_string(root().join("GOVERNANCE.md")).expect("GOVERNANCE.md");
+    assert_eq!(
+        hand_off_defects(&contributing, &governance),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn the_hand_off_checker_names_what_a_page_lacks() {
+    let contributing =
+        std::fs::read_to_string(root().join("CONTRIBUTING.md")).expect("CONTRIBUTING.md");
+    let governance = std::fs::read_to_string(root().join("GOVERNANCE.md")).expect("GOVERNANCE.md");
+    let reviewless = contributing.replace(
+        "Someone other than the author reviews",
+        "The author reviews",
+    );
+    let found = hand_off_defects(&reviewless, &governance);
+    assert!(
+        found
+            .iter()
+            .any(|defect| defect.contains("other than the author")),
+        "{found:?}"
+    );
+    let shared = governance.replace("Only the integrator updates", "Any contributor updates");
+    let found = hand_off_defects(&contributing, &shared);
+    assert!(
+        found
+            .iter()
+            .any(|defect| defect.contains("Only the integrator")),
+        "{found:?}"
+    );
+    let unsectioned = contributing.replace("## Handing work to main", "## Handing over");
+    assert!(
+        hand_off_defects(&unsectioned, &governance)
+            .iter()
+            .any(|defect| defect.contains("has no section"))
+    );
+}

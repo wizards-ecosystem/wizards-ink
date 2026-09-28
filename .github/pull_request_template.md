@@ -1,6 +1,5 @@
-<!-- Review assistance for the maintainer; nothing here is machine-checked. Private local
-work records the same information in its closeout instead of a pull request. The
-workflow is CONTRIBUTING.md, "Task boundaries". -->
+<!-- Review assistance for the maintainer; nothing here is machine-checked. The
+workflow is CONTRIBUTING.md, "Handing work to main" and "Task boundaries". -->
 
 ## Objective and base
 

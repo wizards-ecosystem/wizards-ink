@@ -16,6 +16,10 @@ and never restates a row.
 The owner writes this page, as with ROADMAP.md and STATUS.md. It is the written form of the
 scoped, revocable delegation [GOVERNANCE.md](../GOVERNANCE.md) already describes.
 
+The **integrator**, the only contributor who updates `main`
+([ADR-0150](decisions/0150-work-reaches-main-daily-by-reviewed-pull-request.md)), is the
+owner. Naming a contributor here delegates that role.
+
 Run `python scripts/lanes.py` for the report: which rows are ready, which lane owns each,
 and what is blocked behind what. Run `python scripts/lanes.py --check` for the gate, which
 CI also runs. Run `python scripts/lanes.py --lane <name>` for the tracked files already

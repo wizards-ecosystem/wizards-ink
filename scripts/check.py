@@ -2,7 +2,9 @@
 
 `commit` (the default) derives the checks from the paths changed since the base:
 formatting, Clippy on each touched crate, and only the tests that cover the change.
-`merge` runs the full suite once, before a lane's work merges to `main`.
+`merge` runs the full suite once, on the day's combined tree before `main` moves to it
+(ADR-0150). Its WebAssembly Clippy pass needs the `wasm32-unknown-unknown` target
+installed, which rustup does from `rust-toolchain.toml`.
 
 A pass is stamped against the exact tree state, so running the same tier again on an
 unchanged tree does nothing. `--report DIR` writes a manifest a declaration can cite;
@@ -32,6 +34,10 @@ MERGE = (
     ("cargo", "clippy", "--all-targets", "--locked", "--", "-D", "warnings"),
     (
         "cargo", "clippy", "--all-targets", "--features", "stack-profile", "--locked",
+        "--", "-D", "warnings",
+    ),
+    (
+        "cargo", "clippy", "-p", "wizc", "--target", "wasm32-unknown-unknown", "--locked",
         "--", "-D", "warnings",
     ),
     ("cargo", "test", "--locked"),

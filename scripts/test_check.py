@@ -1,5 +1,6 @@
 import json
 import subprocess
+import tomllib
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -111,6 +112,23 @@ class PlanTests(unittest.TestCase):
 
     def test_an_example_runs_the_corpus(self):
         self.assertEqual(self.plan("examples/v0.1/hello.wzi"), [("cargo", "test", "-p", "wizc", "--locked", "--test", "corpus")])
+
+
+class MergePlanTests(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parent.parent
+    WASM_CLIPPY = (
+        "cargo", "clippy", "-p", "wizc", "--target", "wasm32-unknown-unknown", "--locked",
+        "--", "-D", "warnings",
+    )
+
+    def test_the_merge_plan_runs_the_webassembly_clippy_pass_ci_runs(self):
+        self.assertIn(self.WASM_CLIPPY, check.MERGE)
+        ci = (self.ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn(f"- run: {' '.join(self.WASM_CLIPPY)}\n", ci)
+
+    def test_the_toolchain_installs_the_target_the_merge_plan_needs(self):
+        toolchain = tomllib.loads((self.ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))
+        self.assertIn("wasm32-unknown-unknown", toolchain["toolchain"]["targets"])
 
 
 class ExecuteTests(unittest.TestCase):
