@@ -1368,6 +1368,7 @@ class HandoffGateTests(unittest.TestCase):
             fixture = self.fixture(directory, "abnormal")
             report = fixture.run()
             self.assertEqual(report["status"], "fail")
+            self.assertIn("build-a-host exited with status 23", report["failure"])
             failed = next(run for run in report["runs"] if run["label"] == "build-a-host")
             self.assertEqual(failed["exit_code"], 23)
             self.assertFalse(failed["timed_out"])
@@ -1378,8 +1379,9 @@ class HandoffGateTests(unittest.TestCase):
     def test_build_timeout_is_bounded_and_retained(self):
         with temporary_directory() as directory:
             fixture = self.fixture(directory, "timeout")
-            report = fixture.run(build_timeout_seconds=0.2)
+            report = fixture.run(build_timeout_seconds=5)
             self.assertEqual(report["status"], "fail")
+            self.assertIn("build-a-host timed out", report["failure"])
             failed = next(run for run in report["runs"] if run["label"] == "build-a-host")
             self.assertTrue(failed["timed_out"])
             self.assertLess(failed["seconds"], 12)
@@ -1390,13 +1392,13 @@ class HandoffGateTests(unittest.TestCase):
             fixture = self.fixture(directory, "witness-test-abnormal")
             report = fixture.run()
             self.assertEqual(report["status"], "fail")
+            self.assertIn("build-a-target-witness-test exited with status 31", report["failure"])
             failed = next(
                 run
                 for run in report["runs"]
                 if run["label"] == "build-a-target-witness-test"
             )
             self.assertEqual(failed["exit_code"], 31)
-            self.assertIn("exited with status 31", report["failure"])
             self.assertTrue(fixture.verify_retained_digest())
 
     def test_bare_target_witness_build_abnormal_exit_fails_the_gate(self):
@@ -1404,13 +1406,13 @@ class HandoffGateTests(unittest.TestCase):
             fixture = self.fixture(directory, "target-build-abnormal")
             report = fixture.run()
             self.assertEqual(report["status"], "fail")
+            self.assertIn("build-a-target-runtime exited with status 32", report["failure"])
             failed = next(
                 run
                 for run in report["runs"]
                 if run["label"] == "build-a-target-runtime"
             )
             self.assertEqual(failed["exit_code"], 32)
-            self.assertIn("exited with status 32", report["failure"])
             self.assertIn("wizrt-target-witness", failed["argv"])
             self.assertTrue(fixture.verify_retained_digest())
 
