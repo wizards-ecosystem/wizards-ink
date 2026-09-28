@@ -10,13 +10,13 @@
 ## Problem
 
 Every check cost the same no matter when it ran. `AGENTS.md` required the full
-`cargo test` (82 test binaries, 2,812 tests at `d44141f`) before any commit, so an agent
-paid the full suite for each small step. Each roadmap row was then declared on its own,
+`cargo test` (82 test binaries, 2,812 tests at `d44141f`) before any commit, so every
+small step paid for the whole suite. Each roadmap row was then declared on its own,
 with its own runs, record, document sync, and owner sitting. G-025 shows the cost: its
 qualification ran on 2026-09-13, its jobs on 2026-09-17, and the owner declared it on
 2026-09-22, nine calendar days for a row whose engineering was already done, closed by a
 commit of 8,363 added lines that were almost all retained reports. The owner reported on
-2026-09-27 that hundreds of hours of agent time had gone into running and watching gates
+2026-09-27 that hundreds of hours had gone into running and watching gates
 rather than writing the compiler, and one roadmap row became held on `main` in the three
 weeks after M0.
 
@@ -62,8 +62,8 @@ row by row, as [GOVERNANCE.md](../../GOVERNANCE.md#releases-and-publication) req
 - **The full suite before every commit.** It is the rule this record replaces. It turns
   every small step into the longest wait the project has, and the measured result is the
   one in the Problem.
-- **Only nightly checks.** Mistakes compound when nothing checks them for a day of agent
-  output, and the failure then has to be located across every change made since. The
+- **Only nightly checks.** Mistakes compound when nothing checks them for a day of
+  changes, and the failure then has to be located across every change made since. The
   writing and commit tiers exist because a cheap check that runs often is what lets a lot of
   code land between expensive ones.
 - **Lane-prefix grants in task contracts.** ADR-0144 refused them: prefixes are how a person
@@ -118,6 +118,6 @@ revision stay exactly as GOVERNANCE.md states them.
 ## Revisit if
 
 A defect reaches `main` that the old per-commit suite would have caught and the merge tier
-did not, or locating a merge-tier or nightly failure regularly costs more agent time than
-the per-commit suite did. Either would mean a tier boundary is in the wrong place, and the
+did not, or locating a merge-tier or nightly failure regularly costs more time than
+the per-commit suite saved. Either would mean a tier boundary is in the wrong place, and the
 superseding record moves that boundary rather than restoring the per-commit suite wholesale.
