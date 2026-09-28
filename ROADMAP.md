@@ -37,7 +37,8 @@ removed.
 | M7 | 1.0 | The Wizard's OS userland and the 1.0 evidence | [Gate 3](docs/launch/readiness.md#gate-3-10-stability) |
 
 Rows in the milestone tables read: **Status** as `held` or `open`, **Decision** in one
-line, **Depends on** as the ledger ids that must hold first, **Record** as the accepted
+line, **Depends on** as the ledger ids that must hold before the row starts and, marked
+`(hold)`, those that must also hold before it is declared held, **Record** as the accepted
 decision that carries the item or `none yet` where the item is engineering under existing
 law, and **Acceptance** as the condensed test. The G-020 and G-021 records are written in
 their own slices.
@@ -45,8 +46,11 @@ their own slices.
 A row is `held` when the owner has declared its acceptance met, and its Acceptance links
 the declaration that binds the revision and the limitations; every other row is `open`.
 There is no third value. Blocked is not a status but a reading of two columns: a row is
-blocked when it is `open` and something it depends on is not `held`, and ready when it is
-`open` and everything it depends on is `held`. Sub-row granularity belongs to a
+ready when it is `open` and every unmarked dependency is `held`, and blocked when it is
+`open` and one is not. A row may be declared `held` only when every dependency, marked or
+not, is `held`
+([ADR-0149](docs/decisions/0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md)).
+Sub-row granularity belongs to a
 delivery-stage table, not to a status. So what can start now is computed, not narrated,
 and [docs/lanes.md](docs/lanes.md) assigns those rows to lanes owning disjoint paths.
 
@@ -104,12 +108,14 @@ M1 opens with the two compiler repairs the godfile names as the first code-facin
 G-020 removes the 256 MiB compiler stack contract, and G-021 makes speculative inference
 one transaction. The opening repairs do not by themselves open the surface batch.
 [ADR-0133's migration sequence](docs/decisions/0133-an-interface-is-conformed-to-explicitly.md#migration-status)
-requires G-020 through G-028 to hold before explicit interfaces (G-046) land as the first
-item of that corpus-driven batch. The repair and hardening rows follow their stated
+requires G-020 through G-028 to hold before explicit interfaces (G-046) are declared held
+as the first item of that corpus-driven batch; G-046 starts once G-020 to G-022 hold
+([ADR-0149](docs/decisions/0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md)).
+The repair and hardening rows follow their stated
 dependencies; their numeric order does not require serial implementation. The Status
 column says which of G-020 through G-028 hold, and the
 [declaration of 2026-09-06](docs/research/milestone-declarations-2026-09-06.md) binds the
-evidence for those that do; the surface batch opens when every one of them is `held`. Each
+evidence for those that do; G-046 is declared only when every one of them is `held`. Each
 of those rows states what holding means (decided 2026-09-06): G-028 holds at its 100K-line
 tier, and its 1M-line tier gates the Foundation Baseline instead of the batch. The
 [frontier integration record](docs/research/frontier-review-integration-2026-09-07.md)
@@ -182,7 +188,7 @@ pass requires a new source-bound result and cannot be inferred from an author's 
 | G-043 | open | Enum variants carry positional or labeled payloads, never both in one variant, with the same labels in construction and patterns | G-020, G-021, G-046 | [ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) | Constructor values, direct calls, stored constructor types, exhaustiveness, shorthand, docs, rename, serialization and interface interactions |
 | G-044 | open | Every struct has one compiler-defined copy-with-changes operation; the mechanism is fixed and the spelling is decided by the M1 validation against the crucibles | G-020, G-021, G-046 | [ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) | Generic structs, resources and partial moves, opaque types, default labels, nested updates, COW behavior, and name collisions |
 | G-045 | open | Ordering chains of `<`, `<=`, `>`, `>=` evaluate each operand once and short-circuit left to right | G-020, G-021, G-046 | [ADR-0136](docs/decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) | Side-effecting middle operands, `Int` and `Float`, `Ord` generics, direction and type diagnostics, formatter precedence |
-| G-046 | open | Named `interface` declarations with explicit `conform`; requirements and implementations are ordinary UFCS functions; one conformance per pair per package graph; requirements may carry authority ceilings | G-020, G-021, G-022, G-023, G-024, G-025, G-026, G-027, G-028 | [ADR-0133](docs/decisions/0133-an-interface-is-conformed-to-explicitly.md) | Eight crucibles: serializer and decoder, logger sink, database driver, iterator, error conversion, HTTP middleware, mock implementation, conditional generic conformance |
+| G-046 | open | Named `interface` declarations with explicit `conform`; requirements and implementations are ordinary UFCS functions; one conformance per pair per package graph; requirements may carry authority ceilings | G-020, G-021, G-022, G-023 (hold), G-024 (hold), G-025 (hold), G-026 (hold), G-027 (hold), G-028 (hold) | [ADR-0133](docs/decisions/0133-an-interface-is-conformed-to-explicitly.md) | Eight crucibles: serializer and decoder, logger sink, database driver, iterator, error conversion, HTTP middleware, mock implementation, conditional generic conformance |
 | G-047 | open | Stored and returned function types carry effect rows; parameter callbacks stay capture-polymorphic; a bare stored `fn` is authority-free unless a row is written or inferred | G-020, G-021, G-046 | [ADR-0037](docs/decisions/0037-surface-forks.md) §4 | Routers, middleware, callbacks, package interfaces, native callbacks, inclusion subtyping, unknown facets, and serialization refusal. The model is bounded and rank-1 under ADR-0037 §4 (decided 2026-09-07): it settles storage in fields and generic containers, returned closures, substitution and generic instantiation, joins between alternative callables, row inclusion and variance, public interface compatibility, the authority a callable retains by capture kept apart from the authority its invocation may exercise, cleanup obligations and resource restrictions, conservative recovery for holes and unresolved calls, and native callbacks and later package boundaries; parameter callbacks stay capture-polymorphic and a bare stored `fn` stays authority-free unless a row is written or inferred, with tools labeling the position-dependent rule. Paired programs are the acceptance: the same effectful operation stays rejected through two layers of generic storage, an alias, a returned closure and a module boundary, and the safe version passes through the same layers without adding unrelated authority to any signature; capture research (Capless, `cited`) is evidence for the obligations, not a type system to adopt |
 | G-048 | open | `Int8` to `Int128` and `Uint8` to `Uint128` with `Int` as `Int64` and `Byte` as `Uint8`; trapping arithmetic, explicit checked conversions, wrapping and saturating families, and `& \| ^ ~ << >>` in the grammar | G-020, G-021, G-046 | [ADR-0134](docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md) | Every boundary value on VM, native, Wasm, and constant evaluation; endianness, formatting, hashing, generics, and C ABI layout |
 | G-049 | open | `Bytes` is a first-class value type: contiguous, O(1) slicing, COW mutation, explicit UTF-8 conversion, endian APIs, bulk I/O, call-bounded native views; indexing yields `Byte` | G-020, G-021, G-046 | [ADR-0134](docs/decisions/0134-systems-numerics-and-bytes-are-ordinary-types.md) | File and network buffers, zstd, SQLite blobs, the canonical ABI, large slices, retained-backing observability, task sends; no systems API uses `List<Int>` as bytes |
@@ -293,12 +299,13 @@ the joint witness at exit is stage M2-S5.
 The rows of this milestone deliver in stages where one row's work waits on part of
 another's. A stage is a named part of its owning row, never a row of its own: a
 dependency on a stage names the stage, a row holds only when every stage it owns holds,
-and nothing in this table is declared held. Rows not named here proceed by their own
-dependency columns in any order; the stages do not serialize independent M2 work.
+and nothing in this table is declared held. `Requires` reads as **Depends on** does,
+`(hold)` included. Rows not named here proceed by their own dependency columns in any
+order; the stages do not serialize independent M2 work.
 
 | Stage | Delivers | Owning row | Requires | Held when |
 | --- | --- | --- | --- | --- |
-| M2-S1 | The capability-runtime threat model | G-072 | G-047, G-051 | G-072's acceptance |
+| M2-S1 | The capability-runtime threat model | G-072 | G-047 (hold), G-051 (hold) | G-072's acceptance |
 | M2-S2 | The capability substrate needed before secrets: attenuation from the root `Caps` and capability-taking primitives over filesystem, environment, clocks, randomness, processes and target handles, with possession, delegation, attenuation, capture, task transfer, cleanup, simulation and replay and denied operations for them; owned process, pipe and private-channel primitives that preserve scheduler progress, partial I/O and cancellation; no path from an absent capability to an effect; and the driver request for secret bytes that ADR-0139 adds to ADR-0083 | G-070 | M2-S1 | The non-network share of G-070's acceptance passes on every backend; G-070 itself is not held until M2-S4 holds |
 | M2-S3 | `Secret`, `std.secrets` under the effect `secrets` with its seeded simulation twin, and the `std.crypto` SHA-256 and HMAC-SHA256 digests | G-134 | M2-S2 | G-134's acceptance, every clause of which is checkable without a network service |
 | M2-S4 | Networking: the `net` capability, sockets, listeners and the HTTP surface, admitted only now so that no session token is ever drawn from `std.random` or an improvised digest | G-070 | M2-S3 | The network share of G-070's acceptance passes on every backend, after which G-070 holds |
@@ -308,7 +315,7 @@ dependency columns in any order; the stages do not serialize independent M2 work
 | --- | --- | --- | --- | --- | --- |
 | G-070 | open | Capability-taking standard-library primitives and ordinary attenuation from the root `Caps` over filesystem, network, environment, clocks, randomness, processes, and target handles | G-072 | [ADR-0009](docs/decisions/0009-layered-authority.md) | Delivered in two stages of the [M2 delivery stages](#m2-delivery-stages) (corrected 2026-09-07): M2-S2, the capability substrate over filesystem, environment, clocks, randomness, processes and target handles, with possession, delegation, attenuation, capture, task transfer, cleanup, simulation and replay and denied operations, owned process, pipe and private-channel primitives that preserve scheduler progress, partial I/O and cancellation, and no path from an absent capability to an effect; and M2-S4, networking, with owned socket primitives under the same progress, partial I/O and cancellation rules, admitted only after stage M2-S3 has delivered `Secret`, `std.secrets` and `std.crypto`, so no socket, listener or HTTP surface ships before them and the first session token cannot be drawn from `std.random` or an improvised digest. The row holds when both stages hold. The package-level end-to-end program that walks a narrowed grant from a third-party package to the primitive is the M2-S5 witness, not this row's acceptance, and it is what promotes `examples/future/capabilities.wzi` into the running corpus under ADR-0039 |
 | G-071 | open | Three conventional-host modes: open by default, audit, and restricted; no prompt for ordinary `wzi run`; CI never prompts; Wizard's OS may have no open mode | G-072 | [ADR-0129](docs/decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md) | CLI, REPL, test, package examples, policy files, and help text agree |
-| G-072 | open | A capability-runtime threat model is completed before attenuation lands: confused deputies, over-delegation, closure capture, revocation, path and symlink races, DNS rebinding, serialization, transfer, component imports, native escape, cleanup after cancellation | G-047, G-051 | none yet | Adversarial fixtures and a retained document map every threat to prevention, detection, explicit trust, or unsupported status, including external-child authority, qualified process/root identity, private secret/peer channels and revocation; language checks stay distinct from OS enforcement |
+| G-072 | open | A capability-runtime threat model is completed before attenuation lands: confused deputies, over-delegation, closure capture, revocation, path and symlink races, DNS rebinding, serialization, transfer, component imports, native escape, cleanup after cancellation | G-047 (hold), G-051 (hold) | none yet | Adversarial fixtures and a retained document map every threat to prevention, detection, explicit trust, or unsupported status, including external-child authority, qualified process/root identity, private secret/peer channels and revocation; language checks stay distinct from OS enforcement |
 | G-073 | open | A reproducible package model: manifest, deterministic resolver, exact lock graph, source identity, feature and target resolution, yanks, ownership transfer, offline mode, path dependencies, confusion defense, cache identity | G-072 | none yet | Clean-machine and offline rebuilds, resolver fuzzing, malicious graph cases, stable lock diffs, and the same graph on every supported host; a pinned standalone language package runs without Rust, with executed-program identity bound to its declared source/toolchain/build inputs. `wzi.toml` returns in this row and only here: its parser, strict schema validation that rejects an unknown field, the consumers that read it, its tests, and `wzi new` generating it land in one slice, because a manifest nothing parses is inert configuration |
 | G-074 | open | Package and authority diffs inform without forcing open-mode approval; runtime expansion warns by default and policy may deny; code that runs during build needs explicit recorded trust | G-053, G-072 | [ADR-0129](docs/decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md) | Policies `allow`, `warn`, and `deny`; noninteractive CI; transitive attribution |
 | G-075 | open | Build plugins declare inputs, outputs, environment, tools, network, native compiler access, and determinism class, and run in a capability-restricted sandbox; no lifecycle shell scripts | G-072, G-073 | [ADR-0129](docs/decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md) | Schema generation, binding generation, and one native library build; undeclared read, write, network, or clock access is denied and diagnosed |

@@ -256,9 +256,47 @@ fn row_defect(line: &str, declarations: &BTreeSet<String>) -> Option<String> {
     None
 }
 
+/// The rows a `Depends on` cell names. A start edge is a bare id and a hold edge
+/// carries `(hold)` (ADR-0149); both must be held before the row is, so the
+/// marker is refused in any other spelling and then set aside.
+fn dependencies(
+    cell: &str,
+    milestone_items: &BTreeMap<String, Vec<String>>,
+) -> Result<BTreeSet<String>, String> {
+    if cell == "none" {
+        return Ok(BTreeSet::new());
+    }
+    if cell == "every M1 and M2 item" {
+        return Ok(["M1", "M2"]
+            .into_iter()
+            .flat_map(|milestone| {
+                milestone_items
+                    .get(milestone)
+                    .into_iter()
+                    .flatten()
+                    .cloned()
+            })
+            .collect());
+    }
+    cell.split(',')
+        .map(|edge| {
+            let edge = edge.trim();
+            let id = edge.strip_suffix(" (hold)").unwrap_or(edge);
+            let digits = id.strip_prefix("G-").unwrap_or_default();
+            if digits.len() == 3 && digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                Ok(id.to_owned())
+            } else {
+                Err(format!(
+                    "{edge:?} is neither a row id nor one marked (hold)"
+                ))
+            }
+        })
+        .collect()
+}
+
 /// Held out of order is the one arrangement the sequencing rule forbids, and
 /// forbidding it is what makes readiness a one-step question: a row is ready
-/// exactly when it is open and every row it names is held.
+/// exactly when it is open and every start edge names a held row.
 fn held_order_defect(rows: &BTreeMap<String, (String, BTreeSet<String>)>) -> Option<String> {
     for (id, (status, dependencies)) in rows {
         if status != "held" {
@@ -323,25 +361,8 @@ fn every_godfile_change_has_one_acyclic_roadmap_home() {
             .map(|field| field.trim_matches('|').trim())
             .collect();
         let id = fields[0].to_owned();
-        let deps = if fields[3] == "none" {
-            BTreeSet::new()
-        } else if fields[3] == "every M1 and M2 item" {
-            ["M1", "M2"]
-                .into_iter()
-                .flat_map(|milestone| {
-                    milestone_items
-                        .get(milestone)
-                        .into_iter()
-                        .flatten()
-                        .cloned()
-                })
-                .collect()
-        } else {
-            fields[3]
-                .split(',')
-                .map(|dep| dep.trim().to_owned())
-                .collect()
-        };
+        let deps = dependencies(fields[3], &milestone_items)
+            .unwrap_or_else(|defect| panic!("{id}: {defect}"));
         assert!(
             rows.insert(id.clone(), (fields[1].to_owned(), deps))
                 .is_none(),
@@ -427,6 +448,48 @@ fn the_status_checker_catches_a_held_row_on_an_open_dependency() {
             (
                 "G-901".to_owned(),
                 ("held".to_owned(), BTreeSet::from(["G-900".to_owned()])),
+            ),
+        ])
+    };
+    assert_eq!(held_order_defect(&rows("held")), None);
+    assert!(held_order_defect(&rows("open")).is_some());
+}
+
+#[test]
+fn the_dependency_reader_accepts_only_the_hold_marker() {
+    let items = BTreeMap::new();
+    let ids = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+    assert_eq!(
+        dependencies("G-020, G-023 (hold)", &items),
+        Ok(ids(&["G-020", "G-023"]))
+    );
+    for refused in [
+        "G-023 (soft)",
+        "G-023 hold",
+        "G-023 (hold) (hold)",
+        "G-023(hold)",
+        "G-023 (HOLD)",
+        "(hold)",
+    ] {
+        assert!(
+            dependencies(refused, &items).is_err(),
+            "{refused:?} was read as a dependency"
+        );
+    }
+}
+
+#[test]
+fn the_status_checker_catches_a_held_row_on_an_open_hold_edge() {
+    let items = BTreeMap::new();
+    let rows = |status: &str| {
+        BTreeMap::from([
+            ("G-900".to_owned(), (status.to_owned(), BTreeSet::new())),
+            (
+                "G-901".to_owned(),
+                (
+                    "held".to_owned(),
+                    dependencies("G-900 (hold)", &items).expect("a hold edge"),
+                ),
             ),
         ])
     };

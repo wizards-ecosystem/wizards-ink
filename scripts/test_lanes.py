@@ -111,6 +111,34 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual(sorted(lanes.ready_rows(rows)), ["G-002", "G-003", "G-005"])
         self.assertEqual(lanes.unmet("G-004", rows), ["G-002"])
 
+    def test_a_row_whose_only_open_edge_is_a_hold_edge_is_ready(self):
+        marked = ROADMAP.replace(
+            "| G-004 | open | A blocked row | G-002 |",
+            "| G-004 | open | A blocked row | G-001, G-002 (hold) |",
+        )
+        rows = lanes.read_roadmap(marked)
+        self.assertIn("G-004", lanes.ready_rows(rows))
+        self.assertEqual(lanes.unmet("G-004", rows), [])
+        self.assertEqual(lanes.unmet("G-004", rows, hold=True), ["G-002"])
+
+    def test_a_row_with_an_open_start_edge_is_blocked(self):
+        marked = ROADMAP.replace(
+            "| G-004 | open | A blocked row | G-002 |",
+            "| G-004 | open | A blocked row | G-002, G-001 (hold) |",
+        )
+        rows = lanes.read_roadmap(marked)
+        self.assertNotIn("G-004", lanes.ready_rows(rows))
+        self.assertEqual(lanes.unmet("G-004", rows), ["G-002"])
+
+    def test_an_unknown_annotation_is_a_registry_error(self):
+        for annotated in ("G-002 (soft)", "G-002 hold", "G-002 (HOLD)", "G-002 (hold) (hold)"):
+            broken = ROADMAP.replace(
+                "| G-004 | open | A blocked row | G-002 |",
+                f"| G-004 | open | A blocked row | {annotated} |",
+            )
+            with self.assertRaises(lanes.RegistryError, msg=annotated):
+                lanes.read_roadmap(broken)
+
     def test_an_unknown_status_is_refused_rather_than_skipped(self):
         broken = ROADMAP.replace("| G-002 | open |", "| G-002 | blocked |")
         with self.assertRaises(lanes.RegistryError):
@@ -413,6 +441,18 @@ class CommandTest(unittest.TestCase):
         self.assertIn("ready and unassigned: none", out)
         self.assertIn("G-004  waits on G-002", out)
         self.assertIn("exit: G-002 is held", out)
+
+    def test_the_report_lists_the_hold_edges_an_assigned_row_still_waits_on(self):
+        self.fix.write(
+            roadmap=ROADMAP.replace(
+                "| G-003 | open | A second ready row | G-001 |",
+                "| G-003 | open | A second ready row | G-001, G-004 (hold) |",
+            )
+        )
+        code, out, err = self.run_script(self.fix.root)
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("G-003 holds after G-004", out)
+        self.assertNotIn("G-003  waits on", out)
 
     def test_the_report_names_a_ready_row_nobody_owns(self):
         self.fix.write(registry=LANES.replace("| G-003 | none | G-003 is held |", "| G-002 | none | done |"))

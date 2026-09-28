@@ -193,7 +193,7 @@ fn stages(text: &str) -> Vec<Stage> {
                     .split(',')
                     .map(str::trim)
                     .filter(|id| !id.is_empty())
-                    .map(str::to_owned)
+                    .map(|id| id.strip_suffix(" (hold)").unwrap_or(id).to_owned())
                     .collect(),
             }
         })
@@ -312,6 +312,14 @@ fn the_stage_checker_catches_loops_and_missing_prerequisites() {
     assert!(
         stage_order_defect(&dangling, &rows).is_some(),
         "a dangling id passed"
+    );
+
+    let held_after = stages(&table("M2-S2", "M2-S3", "M2-S4, G-090 (hold)"));
+    assert_eq!(stage_order_defect(&held_after, &rows), None);
+    let annotated = stages(&table("M2-S2", "M2-S3", "M2-S4, G-090 (soft)"));
+    assert!(
+        stage_order_defect(&annotated, &rows).is_some(),
+        "an unknown annotation passed"
     );
 
     let network_first = stages(&table("M2-S2", "M2-S2", "M2-S4"));

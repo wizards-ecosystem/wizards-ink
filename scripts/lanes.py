@@ -4,11 +4,13 @@ The report answers one question for a contributor: which roadmap rows can start
 right now, and which paths may this lane write. The check answers the owner's:
 is every ready row accounted for, and does any two lanes claim the same path.
 
-Readiness is a one-step question here, never a graph search. `records.rs` refuses
-a roadmap where a held row depends on one that is not held, so a row is ready
-exactly when it is `open` and every row it names is `held`. That test owns the
-dependency graph; this tool owns the assignment over it. If this file ever needs
-a transitive closure, the two have become one mechanism and one must go.
+A `Depends on` edge is a start edge, or a hold edge when marked `(hold)`
+(ADR-0149). A row is ready when it is `open` and every start edge names a `held`
+row; it may be declared only when every edge does. Both are one-step questions,
+never a graph search, because `records.rs` refuses a held row with any edge that
+is not held. That test owns the dependency graph; this tool owns the assignment
+over it. If this file ever needs a transitive closure, the two have become one
+mechanism and one must go.
 
 A pass establishes the assignment only. It grants nothing: a task contract, with
 its exact paths and the digest the owner recorded, is what a review enforces.
@@ -35,6 +37,7 @@ PARKED_COLUMNS = ("Rows", "Why parked")
 RESERVED_COLUMNS = ("Path", "Why reserved")
 
 FREE = "free"
+HOLD = " (hold)"
 LANE_ID = "abcdefghijklmnopqrstuvwxyz0123456789-"
 
 
@@ -45,7 +48,8 @@ class RegistryError(Exception):
 @dataclass(frozen=True)
 class Row:
     status: str
-    depends_on: frozenset[str]
+    starts_after: frozenset[str]
+    holds_after: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -107,6 +111,18 @@ def words(cell: str) -> tuple[str, ...]:
     return tuple(cell.split())
 
 
+def edges(cell: str) -> tuple[frozenset[str], frozenset[str]]:
+    """The start and hold edges of one `Depends on` cell."""
+    starts, holds = set(), set()
+    for edge in ids(cell):
+        name = edge.removesuffix(HOLD)
+        digits = name.removeprefix("G-")
+        if len(digits) != 3 or not digits.isdigit() or not digits.isascii():
+            raise RegistryError(f"{edge!r} is neither a row id nor one marked (hold)")
+        (holds if edge.endswith(HOLD) else starts).add(name)
+    return frozenset(starts), frozenset(holds)
+
+
 def read_roadmap(text: str) -> dict[str, Row]:
     rows: dict[str, Row] = {}
     milestone_items: dict[str, list[str]] = {}
@@ -124,14 +140,15 @@ def read_roadmap(text: str) -> dict[str, Row]:
         if status not in ("held", "open"):
             raise RegistryError(f"{identifier} carries an unknown status {status!r}")
         if depends == "none":
-            names: tuple[str, ...] = ()
+            starts, holds = frozenset(), frozenset()
         elif depends == "every M1 and M2 item":
-            names = tuple(milestone_items.get("M1", []) + milestone_items.get("M2", []))
+            starts = frozenset(milestone_items.get("M1", []) + milestone_items.get("M2", []))
+            holds = frozenset()
         else:
-            names = ids(depends)
+            starts, holds = edges(depends)
         if identifier in rows:
             raise RegistryError(f"{identifier} appears twice in the roadmap")
-        rows[identifier] = Row(status, frozenset(names))
+        rows[identifier] = Row(status, starts, holds)
         if milestone:
             milestone_items.setdefault(milestone, []).append(identifier)
     if not rows:
@@ -192,14 +209,16 @@ def ready_rows(rows: dict[str, Row]) -> list[str]:
         name
         for name, row in rows.items()
         if row.status == "open"
-        and all(rows[dependency].status == "held" for dependency in row.depends_on)
+        and all(rows[dependency].status == "held" for dependency in row.starts_after)
     ]
 
 
-def unmet(name: str, rows: dict[str, Row]) -> list[str]:
+def unmet(name: str, rows: dict[str, Row], *, hold: bool = False) -> list[str]:
+    """The start edges, or with `hold` the hold edges, that name a row not yet held."""
+    row = rows[name]
     return sorted(
         dependency
-        for dependency in rows[name].depends_on
+        for dependency in (row.holds_after if hold else row.starts_after)
         if rows[dependency].status != "held"
     )
 
@@ -386,6 +405,9 @@ def report(rows: dict[str, Row], registry: Registry, root: Path) -> str:
         shown = "  ".join(paths[:3])
         lines.append(f"{'':<12}  {shown}  ... ({len(paths)} paths)")
         lines.append(f"{'':<12}  exit: {lane.exit}")
+        for name in lane.rows:
+            if name in rows and (waiting := unmet(name, rows, hold=True)):
+                lines.append(f"{'':<12}  {name} holds after {', '.join(waiting)}")
         lines.append("")
 
     lines.append(f"parked ({len(parked)})")

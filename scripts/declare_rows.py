@@ -1,7 +1,7 @@
 """Draft and apply one owner declaration that holds several roadmap rows (ADR-0148).
 
-`draft` checks that every named row is open and ready within the batch, that the
-revision is on this branch, and that each evidence manifest passed at that revision
+`draft` checks that every named row is open and that every edge it depends on, hold
+edges included (ADR-0149), is held or in the batch, that the revision is on this branch, and that each evidence manifest passed at that revision
 with every digest intact. It copies the evidence reports (not the logs) into
 `docs/research/artifacts/` and writes a record whose judgment cells read FILL.
 
@@ -75,7 +75,7 @@ def readiness_defects(batch: list[str], roadmap: str) -> list[str]:
         elif statuses[row].status != "open":
             defects.append(f"{row} is already {statuses[row].status}")
         else:
-            for dependency in sorted(statuses[row].depends_on):
+            for dependency in sorted(statuses[row].starts_after | statuses[row].holds_after):
                 held = statuses.get(dependency) and statuses[dependency].status == "held"
                 if not held and dependency not in batch:
                     defects.append(f"{row} depends on {dependency}, which is not held")

@@ -6,8 +6,12 @@ editing the same file. This page assigns paths; it schedules nothing.
 
 [ROADMAP.md](../ROADMAP.md) owns what is planned, in what order, and with what acceptance,
 and its `Status` column says which rows hold. A row is **ready** when it is `open` and every
-row it depends on is `held`. Only a ready row is assigned to a lane, so no lane builds on a
-foundation that is still moving. This page names row ids and never restates a row.
+row it depends on is `held`, except the dependencies marked `(hold)`, which gate only its
+declaration
+([ADR-0149](decisions/0149-a-row-starts-on-its-design-and-holds-on-its-evidence.md)).
+Only a ready row is assigned to a lane, so no lane builds on a design that is still moving;
+the report lists the hold edges each assigned row still waits on. This page names row ids
+and never restates a row.
 
 The owner writes this page, as with ROADMAP.md and STATUS.md. It is the written form of the
 scoped, revocable delegation [GOVERNANCE.md](../GOVERNANCE.md) already describes.
@@ -92,6 +96,8 @@ left unaccounted for.
 | G-120 | Extending Core before a construct ships is a standing duty of the row that ships it, not a lane of its own |
 | G-135 | The lane mechanism itself is owner work outside every lane; it holds when the owner declares it |
 | G-123, G-130, G-131 | Launch copy waits on the content it describes; the launch lane above activates when it does |
+| G-046 | The surface batch's first row writes the high-fan-out checker files that ADR-0144 left out of the surface table until a lane first needs one; its lane and those surfaces are drawn with its first task contract |
+| G-072 | The M2-S1 threat model and its adversarial fixtures live in files that do not exist yet, so no lane prefix can name them; its first task contract grants them |
 
 The theory track takes no lane. It gates nothing, its proofs are about artifacts rather than
 files to edit, and `docs/formal/core-index.md` is already held as a surface.

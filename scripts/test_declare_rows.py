@@ -20,6 +20,7 @@ A row is `held` or `open`.
 | G-001 | held | The first repair | none | none yet | met ([declaration](docs/research/milestone-declarations-2026-09-06.md)) |
 | G-002 | open | A ready row | G-001 | none yet | Passes [the check](docs/decisions/0001-x.md) and [stage one](#stages) |
 | G-003 | open | A row behind it | G-002 | none yet | A condensed test |
+| G-004 | open | A row started on its design | G-001, G-002 (hold) | none yet | A condensed test |
 """
 
 INDEX = """# Research
@@ -103,6 +104,10 @@ class DeclareTests(unittest.TestCase):
 
     def test_a_row_may_depend_on_another_in_the_batch(self):
         self.assertTrue(self.draft("G-002", "G-003").is_file())
+
+    def test_a_row_with_an_open_hold_edge_is_refused(self):
+        self.assert_refused_without_writing("G-004")
+        self.assertTrue(self.draft("G-002", "G-004").is_file())
 
     def test_unready_unknown_and_held_rows_are_refused(self):
         self.assert_refused_without_writing("G-003")
