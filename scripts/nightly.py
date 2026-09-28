@@ -23,6 +23,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,18 +32,30 @@ PY = sys.executable
 DEFAULT_OUT = Path.home() / "wizzy-nightly"
 DEFAULT_TIMEOUT_HOURS = 4.0
 
-JOBS: dict[str, tuple[tuple[str, ...], ...]] = {
+# A command nested inside another stands for the lines it printed to stdout when it ran
+# earlier in the same job.
+Command = tuple["str | Command", ...]
+
+MIRI_FILTERS = (PY, "scripts/miri_scope.py", "--filters")
+
+JOBS: dict[str, tuple[Command, ...]] = {
     "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
     "fuzz": ((PY, "scripts/fuzz_matrix.py"),),
     "miri": (
+        MIRI_FILTERS,
+        (
+            "cargo", "+nightly", "llvm-cov", "--lcov", "--output-path", "target/miri-scope.lcov",
+            "-p", "wizc", "--lib", "--locked", "--", MIRI_FILTERS,
+        ),
+        (PY, "scripts/miri_scope.py", "--check", "target/miri-scope.lcov"),
         ("cargo", "+nightly", "miri", "setup"),
         (
             "cargo", "+nightly", "miri", "test", "-p", "wizrt", "--locked", "--",
             "--skip", "every_single_byte_mutation_is_refused_or_canonical",
         ),
         (
-            "cargo", "+nightly", "miri", "test", "-p", "wizc", "--lib", "--locked", "interp::",
-            "--", "--skip", "every_recursive_heap_payload_drops_iteratively_on_a_small_stack",
+            "cargo", "+nightly", "miri", "test", "-p", "wizc", "--lib", "--locked", "--",
+            MIRI_FILTERS, "--test-threads=1",
         ),
     ),
     "soak": (("cargo", "test", "--release", "--locked", "--", "--ignored", "--nocapture"),),
@@ -55,6 +68,7 @@ RETAIN: dict[str, tuple[str, tuple[str, ...]]] = {
         "target/fuzz-matrix",
         ("execution.json", "targets/*/afl-output/default/fuzzer_stats"),
     ),
+    "miri": ("target", ("miri-scope.lcov",)),
 }
 
 
@@ -83,16 +97,22 @@ def version(argv: tuple[str, ...]) -> str:
     return (done.stdout or done.stderr).strip()
 
 
-def run_command(argv: tuple[str, ...], root: Path, log: Path, timeout: float) -> str | int:
-    """The exit code, or "timeout" after the whole process group is killed."""
+def run_command(
+    argv: tuple[str, ...], root: Path, log: Path, timeout: float, errors: Path | None
+) -> str | int:
+    """The exit code, or "timeout" after the whole process group is killed.
+
+    Stderr joins the log unless `errors` names its own file.
+    """
     resolved = shutil.which(argv[0]) or argv[0]
-    with open(log, "wb") as out:
+    separate = open(errors, "wb") if errors else nullcontext(subprocess.STDOUT)
+    with open(log, "wb") as out, separate as err:
         child = subprocess.Popen(
             [resolved, *argv[1:]],
             cwd=root,
             stdin=subprocess.DEVNULL,
             stdout=out,
-            stderr=subprocess.STDOUT,
+            stderr=err,
             start_new_session=os.name == "posix",
         )
         try:
@@ -114,6 +134,24 @@ def kill(child: subprocess.Popen) -> None:
     else:
         child.kill()
     child.wait()
+
+
+def check_inputs(jobs: dict[str, tuple[Command, ...]]) -> None:
+    for job, commands in jobs.items():
+        for index, command in enumerate(commands):
+            for word in command:
+                if isinstance(word, tuple) and word not in commands[:index]:
+                    raise NightlyError(
+                        f"{job}: command {index} reads the output of {word!r}, "
+                        "which does not run before it in the job"
+                    )
+
+
+def expand(command: Command, printed: dict[Command, list[str]]) -> tuple[str, ...]:
+    words: list[str] = []
+    for word in command:
+        words += printed[word] if isinstance(word, tuple) else [word]
+    return tuple(words)
 
 
 def retain(root: Path, job: str, out: Path) -> None:
@@ -147,11 +185,12 @@ def run_nightly(
     root: Path,
     out_base: Path,
     *,
-    jobs: dict[str, tuple[tuple[str, ...], ...]] = JOBS,
+    jobs: dict[str, tuple[Command, ...]] = JOBS,
     timeout: float = DEFAULT_TIMEOUT_HOURS * 3600,
     force: bool = False,
     run=run_command,
 ) -> int:
+    check_inputs(jobs)
     revision = clean_head(root)
     label = revision if set(jobs) == set(JOBS) else f"{revision}-{'+'.join(jobs)}"
     out = out_base / label
@@ -182,22 +221,29 @@ def run_nightly(
         for job, commands in jobs.items():
             record = {"name": job, "status": "pass", "commands": []}
             manifest["jobs"].append(record)
-            for index, argv in enumerate(commands):
+            inputs = {word for command in commands for word in command if isinstance(word, tuple)}
+            printed: dict[Command, list[str]] = {}
+            for index, command in enumerate(commands):
+                argv = expand(command, printed)
                 log = out / "logs" / f"{job}-{index}.log"
+                errors = log.with_suffix(".stderr.log") if command in inputs else None
                 started = time.monotonic()
-                result = run(argv, root, log, timeout)
-                record["commands"].append(
-                    {
-                        "argv": list(argv),
-                        "exit": result,
-                        "seconds": round(time.monotonic() - started, 1),
-                        "log": log.relative_to(out).as_posix(),
-                    }
-                )
+                result = run(argv, root, log, timeout, errors)
+                entry = {
+                    "argv": list(argv),
+                    "exit": result,
+                    "seconds": round(time.monotonic() - started, 1),
+                    "log": log.relative_to(out).as_posix(),
+                }
+                if errors:
+                    entry["stderr"] = errors.relative_to(out).as_posix()
+                record["commands"].append(entry)
                 if result != 0:
                     record["status"] = "fail"
                     status = "fail"
                     break
+                if command in inputs:
+                    printed[command] = log.read_text(encoding="utf-8").splitlines()
             retain(root, job, out)
             print(f"nightly: {job} {record['status']}", flush=True)
         if git(root, "rev-parse", "HEAD") != revision or git(root, "status", "--porcelain"):

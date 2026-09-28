@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -72,7 +73,7 @@ class NightlyTests(unittest.TestCase):
         self.run_jobs(jobs)
         calls = []
 
-        def run(argv, root, log, timeout):
+        def run(argv, root, log, timeout, errors):
             calls.append(argv)
             return 0
 
@@ -92,7 +93,7 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(self.manifest(jobs)["status"], "unstable")
 
     def test_an_interrupt_still_writes_the_manifest(self):
-        def run(argv, root, log, timeout):
+        def run(argv, root, log, timeout, errors):
             raise KeyboardInterrupt
 
         jobs = {"a": (py("pass"),)}
@@ -117,16 +118,124 @@ class NightlyTests(unittest.TestCase):
             {"fuzz/execution.json", "fuzz/targets/lexer/afl-output/default/fuzzer_stats"},
         )
 
+    def test_a_command_reads_the_stdout_an_earlier_command_printed(self):
+        lines = py("import sys; print('--a'); print('noise', file=sys.stderr); print('b c')")
+        check = py("import sys; raise SystemExit(sys.argv[1:] != ['--a', 'b c', 'end'])")
+        jobs = {"j": (lines, (*check, lines, "end"))}
+        self.assertEqual(self.run_jobs(jobs), 0)
+        first, second = self.manifest(jobs)["jobs"][0]["commands"]
+        self.assertEqual(second["argv"], [*check, "--a", "b c", "end"])
+        self.assertEqual(second["exit"], 0)
+        run = self.out / f"{self.head}-j"
+        self.assertIn("noise", (run / first["stderr"]).read_text())
+        self.assertNotIn("stderr", second)
+
+    def test_a_failing_input_command_fails_its_job_before_the_reader_runs(self):
+        failing = py("print('x'); raise SystemExit(2)")
+        jobs = {"j": (failing, (*py("pass"), failing)), "k": (py("pass"),)}
+        self.assertEqual(self.run_jobs(jobs), 1)
+        first, second = self.manifest(jobs)["jobs"]
+        self.assertEqual(first["status"], "fail")
+        self.assertEqual([command["exit"] for command in first["commands"]], [2])
+        self.assertEqual(second["status"], "pass")
+
+    def test_an_input_command_past_its_deadline_fails_its_job(self):
+        slow = py("import time; time.sleep(60)")
+        jobs = {"j": (slow, (*py("pass"), slow))}
+        self.assertEqual(self.run_jobs(jobs, timeout=1), 1)
+        commands = self.manifest(jobs)["jobs"][0]["commands"]
+        self.assertEqual([command["exit"] for command in commands], ["timeout"])
+
+    def test_reading_a_command_that_does_not_run_earlier_is_refused(self):
+        later = py("print('x')")
+        with self.assertRaises(nightly.NightlyError):
+            self.run_jobs({"j": ((*py("pass"), later), later)})
+        self.assertFalse(self.out.exists())
+
+    def assert_jobs_are_ci(self, jobs):
+        """Each job runs exactly the commands of the ci.yml job of its name, in order.
+
+        Tool installation is the runner's own setup, and a matrix cell's arguments pick
+        one cell of what the nightly command runs whole.
+        """
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        for job, commands in jobs.items():
+            self.assertEqual(ci_commands(workflow, job), [render(argv) for argv in commands], job)
+
     def test_the_jobs_are_the_scheduled_ci_jobs(self):
-        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        ci = " ".join(ci.split())
-        for commands in nightly.JOBS.values():
-            for argv in commands:
-                words = [word for word in argv if word not in (nightly.PY, "+nightly")]
-                self.assertIn(" ".join(words[:4]), ci)
-                for word in words:
-                    if word.startswith("every_") or word.startswith("scripts/"):
-                        self.assertIn(word, ci)
+        self.assert_jobs_are_ci(nightly.JOBS)
+
+    def test_the_ci_check_fails_when_a_job_drifts(self):
+        miri = nightly.JOBS["miri"]
+        without_scope_check = tuple(
+            argv for argv in miri if "--check" not in argv or "scripts/miri_scope.py" not in argv
+        )
+        self.assertEqual(len(without_scope_check), len(miri) - 1)
+        with self.assertRaises(AssertionError):
+            self.assert_jobs_are_ci({"miri": without_scope_check})
+        unthreaded = tuple(
+            tuple(word for word in argv if word != "--test-threads=1") for argv in miri
+        )
+        with self.assertRaises(AssertionError):
+            self.assert_jobs_are_ci({"miri": unthreaded})
+
+    def test_the_miri_scope_report_is_retained(self):
+        coverage = next(argv for argv in nightly.JOBS["miri"] if "llvm-cov" in argv)
+        report = coverage[coverage.index("--output-path") + 1]
+        source, patterns = nightly.RETAIN["miri"]
+        self.assertIn(Path(report).relative_to(source).as_posix(), patterns)
+
+
+SETUP = ("cargo install ", "cargo fetch ")
+
+
+def ci_commands(workflow: str, job: str) -> list[str]:
+    """The cargo and python commands a ci.yml job runs, first occurrence of each."""
+    lines = workflow.splitlines()
+    start = lines.index(f"  {job}:") + 1
+    stop = next(
+        (at for at in range(start, len(lines)) if re.fullmatch(r"  [a-z0-9-]+:", lines[at])),
+        len(lines),
+    )
+    scripts = []
+    at = start
+    while at < stop:
+        match = re.fullmatch(r"(\s*)(?:- )?run: ?(.*)", lines[at])
+        at += 1
+        if not match:
+            continue
+        indent, value = len(match.group(1)), match.group(2)
+        if value in ("|", ">-"):
+            body = []
+            while at < stop and (not lines[at].strip() or indentation(lines[at]) > indent):
+                body.append(lines[at].strip())
+                at += 1
+            scripts += body if value == "|" else [" ".join(body)]
+        else:
+            scripts.append(value)
+    commands = []
+    for script in scripts:
+        for command in re.findall(r"(?:^|\$\()((?:cargo|python) [^)]*)", script):
+            command = re.sub(r" --[\w-]+ \$\{\{ matrix\.\w+ \}\}", "", command)
+            if not command.startswith(SETUP) and command not in commands:
+                commands.append(command)
+    return commands
+
+
+def indentation(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def render(argv) -> str:
+    words = []
+    for word in argv:
+        if isinstance(word, tuple):
+            words.append('"${filters[@]}"')
+        elif word == nightly.PY:
+            words.append("python")
+        elif word != "+nightly":
+            words.append(word)
+    return " ".join(words)
 
 
 if __name__ == "__main__":
