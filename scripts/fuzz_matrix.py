@@ -549,7 +549,7 @@ def _git_text(root, argv):
         return None
 
 
-def cargo_configuration_policy(root, environment):
+def cargo_configuration_policy(root, environment, ancestors=None):
     root = Path(root).resolve()
     cargo_home_source = "CARGO_HOME"
     cargo_home_value = environment.get("CARGO_HOME")
@@ -587,7 +587,8 @@ def cargo_configuration_policy(root, environment):
         )
 
     external_directories = [cargo_home]
-    external_directories.extend(parent / ".cargo" for parent in root.parents)
+    ancestors = root.parents if ancestors is None else ancestors
+    external_directories.extend(Path(parent) / ".cargo" for parent in ancestors)
     external_config = []
     seen = set()
     for directory in external_directories:

@@ -207,8 +207,10 @@ class ValidationTests(unittest.TestCase):
             config.write_text("[build]\nincremental = false\n", encoding="utf-8")
             cargo_home = root / "target" / "cargo-home"
 
+            # A developer's home above the temporary directory may hold its own
+            # Cargo configuration, so the search stops at the directory the test owns.
             policy = cargo_configuration_policy(
-                root, {"CARGO_HOME": str(cargo_home)}
+                root, {"CARGO_HOME": str(cargo_home)}, [root.parent]
             )
 
             self.assertEqual(policy["cargo_home"], str(cargo_home.resolve()))
@@ -233,8 +235,10 @@ class ValidationTests(unittest.TestCase):
             (cargo_home / "config.toml").write_text(
                 "[build]\nrustflags = ['--cfg', 'unbound']\n", encoding="utf-8"
             )
-            with self.assertRaisesRegex(ValueError, "outside the source-bound"):
-                cargo_configuration_policy(root, {"CARGO_HOME": str(cargo_home)})
+            with self.assertRaisesRegex(ValueError, "cargo-home"):
+                cargo_configuration_policy(
+                    root, {"CARGO_HOME": str(cargo_home)}, [root.parent]
+                )
 
         with tempfile.TemporaryDirectory() as directory:
             parent = Path(directory) / "parent"
@@ -246,9 +250,11 @@ class ValidationTests(unittest.TestCase):
             ancestor_config.write_text(
                 "[build]\nrustc-wrapper = '/unbound/wrapper'\n", encoding="utf-8"
             )
-            with self.assertRaisesRegex(ValueError, "outside the source-bound"):
+            with self.assertRaisesRegex(ValueError, r"parent[\\/]\.cargo[\\/]config"):
                 cargo_configuration_policy(
-                    root, {"CARGO_HOME": str(parent / "cargo-home")}
+                    root,
+                    {"CARGO_HOME": str(parent / "cargo-home")},
+                    [root.parent, parent.parent],
                 )
 
     def test_core_pattern_policy_rejects_piped_crash_handlers(self):
