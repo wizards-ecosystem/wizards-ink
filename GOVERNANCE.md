@@ -20,6 +20,14 @@ An accepted proposal that changes language law receives an ADR. A proposal does 
 become active work until its ADR and roadmap row agree. Implementation details that
 preserve all observable contracts do not need an ADR.
 
+A question only the owner can answer is raised on the pull request that needs it, with the
+choice, the evidence, a recommendation, and what waits on it. The owner answers the open
+questions together at the weekly sitting where rows are declared
+([Releases and publication](#releases-and-publication)) and records each answer in the file
+that owns it
+([ADR-0150](docs/decisions/0150-work-reaches-main-daily-by-reviewed-pull-request.md)). A
+security report follows [SECURITY.md](SECURITY.md) and never waits for the sitting.
+
 ## Escalation and conflicts
 
 When code, specification, design prose, and an ADR disagree, the current ADR wins. Stop
@@ -56,6 +64,12 @@ A delegation of paths is written down as a lane in [docs/lanes.md](docs/lanes.md
 repository paths one contributor may write, and the ready roadmap rows they are working.
 The owner writes that page, as with the roadmap, and a task contract still grants the
 exact paths for one task ([CONTRIBUTING.md](CONTRIBUTING.md#task-boundaries)).
+
+One integrator owns `main`: the owner, or a contributor the owner names in
+[docs/lanes.md](docs/lanes.md). Only the integrator updates `main`, once a day, by merging
+reviewed pull requests after the merge tier passes on the combined tree
+([CONTRIBUTING.md](CONTRIBUTING.md#handing-work-to-main)). The integrator merges, resolves
+conflicts and returns a failing branch to its author, and decides nothing the owner decides.
 
 ## Releases and publication
 

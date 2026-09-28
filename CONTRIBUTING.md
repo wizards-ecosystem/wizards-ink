@@ -59,12 +59,14 @@ The full suite, from the repository root:
 cargo fmt --all
 cargo clippy --all-targets --locked -- -D warnings
 cargo clippy --all-targets --features stack-profile --locked -- -D warnings
+cargo clippy -p wizc --target wasm32-unknown-unknown --locked -- -D warnings
 cargo test --locked
 ```
 
 Each must succeed. The feature-enabled Clippy command checks the G-020 measurement
-runner, which `--all-targets` alone does not build. `python scripts/check.py --tier merge`
-runs these four, the script tests, the lane check, and the
+runner, which `--all-targets` alone does not build; the WebAssembly Clippy command checks
+the code paths that compile only without the native backend. `python scripts/check.py
+--tier merge` runs these five, the script tests, the lane check, and the
 [documentation checks](docs/README.md#changing-a-fact).
 [CI](.github/workflows/ci.yml) also defines Linux, macOS, and Windows tests, crate
 packaging, WebAssembly compilation, dependency advisory and license checks, and CLI
@@ -75,6 +77,39 @@ A merge-tier failure blocks the merge. A nightly failure blocks the next declara
 fixed by the lane whose change caused it. No task runs, waits on, or polls a nightly job.
 A check's result binds a revision, and a check that passed at a revision is not run again
 there.
+
+## Handing work to main
+
+Work reaches `main` once a day, as reviewed pull requests the integrator merges
+([ADR-0150](docs/decisions/0150-work-reaches-main-daily-by-reviewed-pull-request.md)).
+The integrator is the only contributor who updates `main`
+([GOVERNANCE.md](GOVERNANCE.md#delegation)).
+
+1. **Work in your own checkout.** Each contributor has their own worktree or clone on their
+   own branch, with their own build directory. A build directory is never shared between
+   contributors or between copies of the tree, because Cargo reuses another build's
+   binaries when the build identity matches.
+2. **Hand over a pull request.** Open a pull request against `main` when your branch
+   reaches a complete step: the commit tier passed, no configuration is inert, and the
+   affected documentation is updated. Fill in the
+   [pull-request template](.github/pull_request_template.md), and attach the task
+   contract's digest and the contract checker's report from the task base. Merge `main`
+   into your branch at least once a day.
+3. **Get it reviewed.** Someone other than the author reviews the cumulative diff from the
+   task base against the contract's objective and acceptance, and records each finding and
+   its disposition on the pull request. Commits made in answer to a review are reviewed
+   again. This applies to every change, the owner's included. A review does not accept a
+   change; only the owner accepts.
+4. **The integrator merges.** Once a day the integrator merges every reviewed pull request
+   that is ready onto one candidate and runs `python scripts/check.py --tier merge --report
+   <dir>` on it. If the tier fails, the integrator drops the branch whose change caused the
+   failure, returns it to its author, and runs the tier again without it. On a pass, `main`
+   moves to the candidate and the report is retained for that revision.
+
+A question only the owner can answer goes in the pull request's "Remaining risks and owner
+decisions" section, with the choice, the evidence, a recommendation, and what waits on it.
+The owner answers these at the weekly sitting
+([GOVERNANCE.md](GOVERNANCE.md#proposals)); until then, work on another ready row or stage.
 
 ## Task boundaries
 
@@ -168,7 +203,7 @@ A receipt does not license a workaround. Implementation details that preserve al
 observable contracts need no ADR ([governance](GOVERNANCE.md#proposals)).
 The [pull-request template](.github/pull_request_template.md) also asks for changed
 documentation sources, example verification, and regenerated views. It prompts review
-and enforces nothing; private local work records the same information in its closeout.
+and enforces nothing.
 
 ## How decisions get made
 
