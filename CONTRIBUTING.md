@@ -29,7 +29,7 @@ cargo build --locked
 cargo test --locked
 ```
 
-[AGENTS.md](AGENTS.md) contains the working standards for human and AI contributors.
+[AGENTS.md](AGENTS.md) contains the working standards for every contributor.
 For documentation, read [docs/writing.md](docs/writing.md) and run the
 [documentation checks](docs/README.md#changing-a-fact) before the change merges.
 
