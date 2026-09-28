@@ -1,0 +1,155 @@
+import hashlib
+import json
+import subprocess
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import declare_rows
+
+ROADMAP = """# Roadmap
+
+## Program map
+
+A row is `held` or `open`.
+
+### M1: Repair
+
+| ID | Status | Decision | Depends on | Record | Acceptance |
+| --- | --- | --- | --- | --- | --- |
+| G-001 | held | The first repair | none | none yet | met ([declaration](docs/research/milestone-declarations-2026-09-06.md)) |
+| G-002 | open | A ready row | G-001 | none yet | Passes [the check](docs/decisions/0001-x.md) and [stage one](#stages) |
+| G-003 | open | A row behind it | G-002 | none yet | A condensed test |
+"""
+
+INDEX = """# Research
+
+| Record | Kind | Subject | Disposition |
+| --- | --- | --- | --- |
+| [milestone-declarations-2026-09-06.md](milestone-declarations-2026-09-06.md) | declaration | The first | G-001 is held |
+"""
+
+DAY = "2026-10-04"
+
+
+def git(root, *args):
+    return subprocess.run(
+        ["git", *args], cwd=root, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+class DeclareTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        base = Path(self.temp.name)
+        self.root = base / "repo"
+        (self.root / "docs" / "research").mkdir(parents=True)
+        (self.root / "ROADMAP.md").write_bytes(ROADMAP.encode())
+        (self.root / "docs" / "research" / "README.md").write_bytes(INDEX.encode())
+        git(self.root, "init", "-q")
+        git(self.root, "add", "-A")
+        git(self.root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base")
+        self.head = git(self.root, "rev-parse", "HEAD")
+        self.evidence = base / "evidence"
+        self.make_evidence(self.head, "pass")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def make_evidence(self, revision, status, tamper=False):
+        files = {"fuzz/execution.json": b"{}\n", "logs/fuzz-0.log": b"ok\n"}
+        for name, data in files.items():
+            (self.evidence / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.evidence / name).write_bytes(data)
+        manifest = {
+            "kind": "nightly",
+            "revision": revision,
+            "status": status,
+            "host": "Linux",
+            "jobs": [{"name": "fuzz"}],
+            "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
+        }
+        (self.evidence / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        if tamper:
+            (self.evidence / "fuzz" / "execution.json").write_bytes(b"changed\n")
+
+    def draft(self, *rows):
+        return declare_rows.draft(self.root, list(rows), "HEAD", [self.evidence], DAY)
+
+    def research(self):
+        return sorted(path.name for path in (self.root / "docs" / "research").iterdir())
+
+    def assert_refused_without_writing(self, *rows):
+        before = self.research()
+        with self.assertRaises(declare_rows.DeclareError):
+            self.draft(*rows)
+        self.assertEqual(self.research(), before)
+
+    def fill(self, record):
+        text = record.read_text(encoding="utf-8").replace("FILL", "stated")
+        record.write_bytes(text.encode())
+
+    def test_a_draft_quotes_the_rows_and_retains_reports_not_logs(self):
+        record = self.draft("G-002")
+        text = record.read_text(encoding="utf-8")
+        self.assertIn(f"| Source revision | `{self.head}` |", text)
+        self.assertIn("](../../docs/decisions/0001-x.md)", text)
+        self.assertIn("](../../ROADMAP.md#stages)", text)
+        self.assertIn("FILL", text)
+        artifacts = self.root / "docs" / "research" / "artifacts" / f"nightly-{self.head[:7]}"
+        self.assertTrue((artifacts / "fuzz" / "execution.json").is_file())
+        self.assertTrue((artifacts / "manifest.json").is_file())
+        self.assertFalse((artifacts / "logs").exists())
+
+    def test_a_row_may_depend_on_another_in_the_batch(self):
+        self.assertTrue(self.draft("G-002", "G-003").is_file())
+
+    def test_unready_unknown_and_held_rows_are_refused(self):
+        self.assert_refused_without_writing("G-003")
+        self.assert_refused_without_writing("G-001")
+        self.assert_refused_without_writing("G-999")
+
+    def test_evidence_that_does_not_bind_the_revision_is_refused(self):
+        self.make_evidence("0" * 40, "pass")
+        self.assert_refused_without_writing("G-002")
+
+    def test_failed_or_tampered_evidence_is_refused(self):
+        self.make_evidence(self.head, "fail")
+        self.assert_refused_without_writing("G-002")
+        self.make_evidence(self.head, "pass", tamper=True)
+        self.assert_refused_without_writing("G-002")
+
+    def test_apply_refuses_an_unfinished_record(self):
+        record = self.draft("G-002")
+        with self.assertRaises(declare_rows.DeclareError):
+            declare_rows.apply(self.root, record)
+        self.assertEqual((self.root / "ROADMAP.md").read_bytes(), ROADMAP.encode())
+
+    def test_apply_holds_the_rows_and_indexes_the_record(self):
+        record = self.draft("G-002", "G-003")
+        self.fill(record)
+        self.assertEqual(declare_rows.apply(self.root, record), ["G-002", "G-003"])
+        roadmap = (self.root / "ROADMAP.md").read_text(encoding="utf-8")
+        link = f"docs/research/{record.name}"
+        for row in ("G-002", "G-003"):
+            line = next(line for line in roadmap.split("\n") if line.startswith(f"| {row} "))
+            self.assertIn(" | held | ", line)
+            self.assertIn(link, line)
+        index = (self.root / "docs" / "research" / "README.md").read_text(encoding="utf-8")
+        new, old = [line for line in index.split("\n") if " | declaration | " in line]
+        self.assertTrue(new.startswith(f"| [{record.name}]({record.name}) | declaration | "))
+        self.assertIn("2026-09-06", old)
+        self.assertNotIn("\r", roadmap + index)
+
+    def test_apply_refuses_a_revision_off_this_branch(self):
+        record = self.draft("G-002")
+        self.fill(record)
+        text = record.read_text(encoding="utf-8").replace(self.head, "f" * 40)
+        record.write_bytes(text.encode())
+        with self.assertRaises(declare_rows.DeclareError):
+            declare_rows.apply(self.root, record)
+        self.assertEqual((self.root / "ROADMAP.md").read_bytes(), ROADMAP.encode())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -29,7 +29,31 @@ cargo build --locked
 cargo test --locked
 ```
 
-From the repository root, run these checks before a pull request:
+[AGENTS.md](AGENTS.md) contains the working standards for human and AI contributors.
+For documentation, read [docs/writing.md](docs/writing.md) and run the
+[documentation checks](docs/README.md#changing-a-fact) before the change merges.
+
+## Checks run in tiers
+
+A check runs at the least frequent moment that still gives its signal in time
+([ADR-0148](docs/decisions/0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md)).
+Cheap checks run constantly so that a lot of code can land between the expensive ones, and
+nobody waits on the expensive ones.
+
+`python scripts/check.py` runs the commit tier for the paths changed since `main`;
+`--tier merge` runs the full suite; `--dry-run` prints either without running it. A tier
+that passed is stamped against the exact tree state and is not run again until the tree
+changes. On Linux, `python scripts/nightly.py` runs the nightly tier at a clean `HEAD` and
+writes a manifest with the digest of every retained report, which a declaration cites.
+
+| Tier | When | What | Takes |
+| --- | --- | --- | --- |
+| Writing | After each batch of edits | `cargo check` on the crate, and the unit tests of the module being changed, for example `cargo test -p wizc --lib check::infer` | Seconds |
+| Commit | Every commit | `cargo fmt --all`; `cargo clippy -p <crate> --all-targets --locked -- -D warnings` for each touched crate; the touched modules' unit tests and the integration test files that cover the change or that its acceptance names, for example `cargo test -p wizc --test vm` | Minutes |
+| Merge | Once, before a lane's work merges to `main` | The full suite below | About an hour |
+| Nightly | Unattended on the Linux runner | The scheduled jobs in [CI](.github/workflows/ci.yml): compiler-memory, fuzz, Miri, and soak, plus coverage | Overnight |
+
+The full suite, from the repository root:
 
 ```sh
 cargo fmt --all
@@ -39,20 +63,24 @@ cargo test --locked
 ```
 
 Each must succeed. The feature-enabled Clippy command checks the G-020 measurement
-runner, which `--all-targets` alone does not build.
+runner, which `--all-targets` alone does not build. `python scripts/check.py --tier merge`
+runs these four, the script tests, the lane check, and the
+[documentation checks](docs/README.md#changing-a-fact).
 [CI](.github/workflows/ci.yml) also defines Linux, macOS, and Windows tests, crate
 packaging, WebAssembly compilation, dependency advisory and license checks, and CLI
-acceptance examples. Differential, soak, and self-hosting rehearsal gates run nightly.
-[STATUS.md](STATUS.md#implemented-and-tested) records which platforms have actually run.
+acceptance examples. [STATUS.md](STATUS.md#implemented-and-tested) records which platforms
+have actually run.
 
-[AGENTS.md](AGENTS.md) contains the working standards for human and AI contributors.
-For documentation, read [docs/writing.md](docs/writing.md) and run the
-[documentation checks](docs/README.md#changing-a-fact).
+A merge-tier failure blocks the merge. A nightly failure blocks the next declaration and is
+fixed by the lane whose change caused it. No task runs, waits on, or polls a nightly job.
+A check's result binds a revision, and a check that passed at a revision is not run again
+there.
 
 ## Task boundaries
 
-Keep the original objective, base commit, allowed paths, and acceptance fixed throughout
-the task. Review the cumulative diff from that base. Fix an observed failure where it
+A task is sized to a roadmap row or one of its delivery stages, not to a patch, and commits
+as often as it likes under one contract. Keep the original objective, base commit, allowed
+paths, and acceptance fixed throughout the task. Review the cumulative diff from that base. Fix an observed failure where it
 occurred; a local fix becomes repository policy only with owner authorization and evidence.
 
 The contract is a small JSON file. The task's owner writes it, keeps it outside the

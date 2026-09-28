@@ -600,6 +600,36 @@ fn an_archived_report_lives_in_the_archive_and_says_so() {
     }
 }
 
+/// The check tiers in CONTRIBUTING.md and AGENTS.md are the ones [ADR-0148]
+/// records, or the full suite quietly returns to every commit.
+#[test]
+fn the_check_tiers_agree_with_their_record() {
+    let record = "0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md";
+    let contributing =
+        std::fs::read_to_string(root().join("CONTRIBUTING.md")).expect("CONTRIBUTING.md");
+    let (_, section) = contributing
+        .split_once("## Checks run in tiers")
+        .expect("the tier section");
+    let section = section.split("\n## ").next().expect("the section body");
+    for required in [
+        record,
+        "| Writing |",
+        "| Commit |",
+        "| Merge |",
+        "| Nightly |",
+        "cargo test --locked",
+    ] {
+        assert!(
+            section.contains(required),
+            "the tier section does not state {required:?}"
+        );
+    }
+    let agents = std::fs::read_to_string(root().join("AGENTS.md")).expect("AGENTS.md");
+    assert!(agents.contains("CONTRIBUTING.md#checks-run-in-tiers"));
+    assert!(agents.contains(record));
+    assert!(!agents.contains("Before any commit"));
+}
+
 /// The published sign-off rule and [ADR-0142] decide the same scope, or a
 /// contributor reads a requirement the project does not hold them to.
 #[test]

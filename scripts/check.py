@@ -1,0 +1,267 @@
+"""Run the checks a change needs, at the tier it has reached (ADR-0148).
+
+`commit` (the default) derives the checks from the paths changed since the base:
+formatting, Clippy on each touched crate, and only the tests that cover the change.
+`merge` runs the full suite once, before a lane's work merges to `main`.
+
+A pass is stamped against the exact tree state, so running the same tier again on an
+unchanged tree does nothing. `--report DIR` writes a manifest a declaration can cite;
+it binds a revision only when the tree is clean.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import platform
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PY = sys.executable
+DOC_TESTS = ("law", "thesis", "program", "records", "claims", "links", "core_law")
+LANE_FILES = ("ROADMAP.md", "docs/lanes.md")
+
+MERGE = (
+    ("cargo", "fmt", "--all", "--", "--check"),
+    ("cargo", "clippy", "--all-targets", "--locked", "--", "-D", "warnings"),
+    (
+        "cargo", "clippy", "--all-targets", "--features", "stack-profile", "--locked",
+        "--", "-D", "warnings",
+    ),
+    ("cargo", "test", "--locked"),
+    (PY, "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"),
+    (PY, "scripts/lanes.py", "--check"),
+    ("node", "scripts/generate_agent_reference.mjs", "--check"),
+    ("pnpm", "--dir", "site", "check"),
+)
+
+
+class CheckError(Exception):
+    """The repository state could not be read."""
+
+
+@dataclass
+class Scope:
+    clippy: bool = False
+    whole_lib: bool = False
+    lib: set[str] = field(default_factory=set)
+    bins: bool = False
+    all_tests: bool = False
+    tests: set[str] = field(default_factory=set)
+
+
+def git(root: Path, *args: str) -> bytes:
+    done = subprocess.run(["git", *args], cwd=root, capture_output=True)
+    if done.returncode != 0:
+        raise CheckError(f"git {' '.join(args)}: {done.stderr.decode(errors='replace').strip()}")
+    return done.stdout
+
+
+def changed_paths(root: Path, base: str) -> list[str]:
+    diff = git(root, "diff", "--name-only", "-z", base).split(b"\0")
+    new = git(root, "ls-files", "--others", "--exclude-standard", "-z").split(b"\0")
+    return sorted({path.decode() for path in diff + new if path})
+
+
+def default_base(root: Path) -> str:
+    return git(root, "merge-base", "HEAD", "main").decode().strip()
+
+
+def module_of(parts: list[str]) -> str | None:
+    """The Rust module path of a source file under `src/`, or None for the crate root."""
+    if not parts[-1].endswith(".rs"):
+        return None
+    stem = parts[-1][:-3]
+    names = parts[:-1] if stem == "mod" else [*parts[:-1], stem]
+    if names in (["lib"], ["main"]):
+        return None
+    return "::".join(names)
+
+
+def commit_plan(paths: list[str], root: Path) -> list[tuple[str, ...]]:
+    crates: dict[str, Scope] = {}
+    rust = workspace = docs = lanes = False
+    scripts: set[str] = set()
+    for path in paths:
+        parts = path.split("/")
+        if path in ("Cargo.toml", "Cargo.lock"):
+            rust = workspace = True
+        elif parts[0] == "crates" and len(parts) > 2 and not path.endswith(".md"):
+            rust = True
+            scope = crates.setdefault(parts[1], Scope())
+            scope.clippy = True
+            crate = root / "crates" / parts[1]
+            if parts[2] == "src":
+                module = module_of(parts[3:])
+                if not (crate / "src" / "lib.rs").exists():
+                    scope.bins = True
+                elif module is None:
+                    scope.whole_lib = True
+                else:
+                    scope.lib.add(module)
+            elif parts[2] == "tests" and len(parts) == 4 and path.endswith(".rs"):
+                scope.tests.add(parts[3][:-3])
+            elif parts[2] == "tests" and (crate / "tests" / parts[3] / "main.rs").exists():
+                scope.tests.add(parts[3])
+            elif parts[2] == "tests":
+                scope.all_tests = True
+            elif parts[2] in ("Cargo.toml", "build.rs"):
+                scope.whole_lib = (crate / "src" / "lib.rs").exists()
+                scope.bins = not scope.whole_lib
+        elif parts[0] == "examples":
+            crates.setdefault("wizc", Scope()).tests.add("corpus")
+        elif parts[0] == "scripts" and path.endswith(".py"):
+            name = parts[-1]
+            test = name if name.startswith("test_") else f"test_{name}"
+            if (root / "scripts" / test).exists():
+                scripts.add(test)
+        if path.endswith(".md") or parts[0] == "site":
+            docs = True
+        if path in LANE_FILES:
+            lanes = True
+    if docs:
+        crates.setdefault("wizc", Scope()).tests.update(DOC_TESTS)
+
+    plan: list[tuple[str, ...]] = []
+    if rust:
+        plan.append(("cargo", "fmt", "--all", "--", "--check"))
+    if workspace:
+        plan.append(("cargo", "clippy", "--all-targets", "--locked", "--", "-D", "warnings"))
+    for name, scope in sorted(crates.items()):
+        if scope.clippy and not workspace:
+            plan.append(
+                ("cargo", "clippy", "-p", name, "--all-targets", "--locked", "--", "-D", "warnings")
+            )
+    for name, scope in sorted(crates.items()):
+        if scope.whole_lib:
+            plan.append(("cargo", "test", "-p", name, "--lib", "--locked"))
+        elif scope.lib:
+            plan.append(("cargo", "test", "-p", name, "--lib", "--locked", "--", *sorted(scope.lib)))
+        if scope.bins:
+            plan.append(("cargo", "test", "-p", name, "--bins", "--locked"))
+        if scope.all_tests:
+            plan.append(("cargo", "test", "-p", name, "--tests", "--locked"))
+        elif scope.tests:
+            targets = [arg for test in sorted(scope.tests) for arg in ("--test", test)]
+            plan.append(("cargo", "test", "-p", name, "--locked", *targets))
+    for test in sorted(scripts):
+        plan.append((PY, "-m", "unittest", "discover", "-s", "scripts", "-p", test))
+    if lanes:
+        plan.append((PY, "scripts/lanes.py", "--check"))
+    return plan
+
+
+def tree_state(root: Path) -> str:
+    """A digest of the exact working tree: HEAD's tree, the diff from it, and new files."""
+    digest = hashlib.sha256(git(root, "rev-parse", "HEAD^{tree}"))
+    digest.update(git(root, "diff", "HEAD", "--binary"))
+    for name in sorted(git(root, "ls-files", "--others", "--exclude-standard", "-z").split(b"\0")):
+        if name:
+            digest.update(name + b"\0" + hashlib.sha256((root / name.decode()).read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def clean_revision(root: Path) -> str | None:
+    if git(root, "status", "--porcelain"):
+        return None
+    return git(root, "rev-parse", "HEAD").decode().strip()
+
+
+def run_command(argv: tuple[str, ...], root: Path) -> int:
+    resolved = shutil.which(argv[0]) or argv[0]
+    return subprocess.run([resolved, *argv[1:]], cwd=root).returncode
+
+
+def execute(
+    tier: str,
+    plan: list[tuple[str, ...]],
+    root: Path,
+    *,
+    force: bool = False,
+    keep_going: bool = False,
+    report: Path | None = None,
+    run=run_command,
+) -> int:
+    state = tree_state(root)
+    key = hashlib.sha256(json.dumps([tier, state, plan]).encode()).hexdigest()
+    stamp = root / "target" / "check-stamps" / f"{key}.json"
+    if not plan:
+        print(f"{tier}: nothing to check")
+        return 0
+    if stamp.exists() and not force and report is None:
+        print(f"{tier}: already passed at this tree state; nothing to run")
+        return 0
+    revision = clean_revision(root)
+    results = []
+    status = "pass"
+    for argv in plan:
+        print(f"$ {' '.join(argv)}", flush=True)
+        started = time.monotonic()
+        try:
+            code = run(argv, root)
+        except KeyboardInterrupt:
+            print(f"{tier}: interrupted; nothing stamped", file=sys.stderr)
+            return 130
+        results.append(
+            {"argv": list(argv), "exit": code, "seconds": round(time.monotonic() - started, 1)}
+        )
+        if code != 0:
+            status = "fail"
+            print(f"{tier}: failed ({code}): {' '.join(argv)}", file=sys.stderr)
+            if not keep_going:
+                break
+    if report is not None:
+        report.mkdir(parents=True, exist_ok=True)
+        manifest = {
+            "kind": tier,
+            "revision": revision,
+            "tree_state": state,
+            "status": status,
+            "host": platform.platform(),
+            "commands": results,
+            "files": {},
+        }
+        with open(report / "manifest.json", "w", encoding="utf-8", newline="\n") as out:
+            out.write(json.dumps(manifest, indent=2) + "\n")
+    if status != "pass":
+        return 1
+    stamp.parent.mkdir(parents=True, exist_ok=True)
+    stamp.write_text(json.dumps({"tier": tier, "plan": plan}), encoding="utf-8")
+    print(f"{tier}: pass ({len(plan)} checks)")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--tier", choices=("commit", "merge"), default="commit")
+    parser.add_argument("--base", help="compare against this ref (default: merge-base with main)")
+    parser.add_argument("--dry-run", action="store_true", help="print the checks, run nothing")
+    parser.add_argument("--force", action="store_true", help="run even if already stamped")
+    parser.add_argument("--keep-going", action="store_true", help="run every check after a failure")
+    parser.add_argument("--report", type=Path, help="write a manifest.json into this directory")
+    args = parser.parse_args(argv)
+    try:
+        if args.tier == "merge":
+            plan = [tuple(argv) for argv in MERGE]
+        else:
+            plan = commit_plan(changed_paths(ROOT, args.base or default_base(ROOT)), ROOT)
+        if args.dry_run:
+            for argv in plan:
+                print(" ".join(argv))
+            return 0
+        return execute(
+            args.tier, plan, ROOT, force=args.force, keep_going=args.keep_going, report=args.report
+        )
+    except CheckError as error:
+        print(error, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
