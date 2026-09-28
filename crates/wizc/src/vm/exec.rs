@@ -3896,83 +3896,8 @@ impl<'a> Vm<'a> {
             let cancelling = task.cancelling;
             let task_state = std::mem::replace(&mut task.state, TaskState::Running);
             self.current = id;
-            match task_state {
-                TaskState::Ready(saved) => self.install(saved),
-                TaskState::ReadyStart(pending) => {
-                    self.task(id)
-                        .heap
-                        .as_ref()
-                        .expect("a VM task has a heap context")
-                        .activate();
-                    self.stack = pending.stack;
-                    self.fuel = FUEL;
-                    self.enter_task(pending.body, pending.captures, pending.site);
-                }
-                #[cfg(not(target_family = "wasm"))]
-                TaskState::ReadyNative(pending) => {
-                    // Defensive: a drop in the first chunk, if one exists,
-                    // defers to the child's own queue under the turn budget.
-                    match &self.task(id).heap {
-                        Some(heap) => heap.activate(),
-                        None => self.task_mut(id).heap = Some(TaskContext::new(true)),
-                    }
-                    self.stack = pending.stack;
-                    self.fuel = FUEL;
-                    let native = self
-                        .native
-                        .expect("a native task requires a native program");
-                    let mut started = None;
-                    if !cancelling && native.supports_closure(pending.body, &pending.captures) {
-                        let mut state = native
-                            .start_closure(pending.body, &pending.captures)
-                            .expect("native closure eligibility and capture initialization agree");
-                        let entry = state.pc();
-                        // The chunk runs with the fuel left after the entry,
-                        // as it would in the frame `enter_task` pushes.
-                        let key = self.current_key();
-                        let fuel = self.fuel.saturating_sub(1);
-                        let chunk = native
-                            .run_chunk(&mut state, &mut self.task_mut(id).depth, key, fuel)
-                            .expect("native closure eligibility and execution agree");
-                        if let (crate::native::NativeChunk::Returned(value), left) = chunk
-                            && state.owns_nothing()
-                            && !state.started_tasks()
-                        {
-                            self.fuel = left;
-                            let root = self
-                                .task_mut(id)
-                                .entry
-                                .take()
-                                .expect("a child reserves its root before publication");
-                            root.retire(&mut self.task_mut(id).depth);
-                            native.keep_closure_state(state);
-                            self.complete_task(native_value(value));
-                            continue;
-                        }
-                        started = Some((state, entry, chunk));
-                    }
-                    let captures = pending
-                        .captures
-                        .into_iter()
-                        .map(|value| Capture::Snapshot(native_value(value)))
-                        .collect();
-                    self.enter_task(pending.body, captures, pending.site);
-                    if let Some((state, entry, chunk)) = started {
-                        let frame = self.frames.last_mut().expect("the admitted child root");
-                        frame.pc = entry as usize;
-                        frame.native_chunk = Some(chunk);
-                        if frame.pc != 0 {
-                            frame.entry_params = None;
-                            frame.plan = resume_plan(
-                                &self.program.cleanups,
-                                self.program.body(frame.body).unwind[frame.pc],
-                            );
-                        }
-                        frame.native = Some(state);
-                        frame.native_resident = true;
-                    }
-                }
-                _ => unreachable!("the ready queue contains only ready tasks"),
+            if !self.run_ready(id, task_state) {
+                continue;
             }
             if cancelling && !self.cleanup_shielded() {
                 let site = self.current_site(site);
@@ -3984,6 +3909,99 @@ impl<'a> Vm<'a> {
             return Ok(());
         }
         Err(self.raise_boxed(site.module, site.span, DEADLOCK.to_string()))
+    }
+
+    /// Makes the chosen ready task the running one. False when a native task's
+    /// first chunk finished it without a frame, so the scheduler chooses again.
+    fn run_ready(&mut self, id: usize, task_state: TaskState) -> bool {
+        match task_state {
+            TaskState::Ready(saved) => self.install(saved),
+            TaskState::ReadyStart(pending) => {
+                self.task(id)
+                    .heap
+                    .as_ref()
+                    .expect("a VM task has a heap context")
+                    .activate();
+                self.stack = pending.stack;
+                self.fuel = FUEL;
+                self.enter_task(pending.body, pending.captures, pending.site);
+            }
+            #[cfg(not(target_family = "wasm"))]
+            TaskState::ReadyNative(pending) => {
+                return self.start_native_task(id, pending);
+            }
+            _ => unreachable!("the ready queue contains only ready tasks"),
+        }
+        true
+    }
+
+    /// Starts a native closure task, running its first chunk before it has a
+    /// frame. False when that chunk finished the task.
+    #[cfg(not(target_family = "wasm"))]
+    fn start_native_task(&mut self, id: usize, pending: PendingNativeTask) -> bool {
+        let cancelling = self.task(id).cancelling;
+        // Defensive: a drop in the first chunk, if one exists,
+        // defers to the child's own queue under the turn budget.
+        match &self.task(id).heap {
+            Some(heap) => heap.activate(),
+            None => self.task_mut(id).heap = Some(TaskContext::new(true)),
+        }
+        self.stack = pending.stack;
+        self.fuel = FUEL;
+        let native = self
+            .native
+            .expect("a native task requires a native program");
+        let mut started = None;
+        if !cancelling && native.supports_closure(pending.body, &pending.captures) {
+            let mut state = native
+                .start_closure(pending.body, &pending.captures)
+                .expect("native closure eligibility and capture initialization agree");
+            let entry = state.pc();
+            // The chunk runs with the fuel left after the entry,
+            // as it would in the frame `enter_task` pushes.
+            let key = self.current_key();
+            let fuel = self.fuel.saturating_sub(1);
+            let chunk = native
+                .run_chunk(&mut state, &mut self.task_mut(id).depth, key, fuel)
+                .expect("native closure eligibility and execution agree");
+            if let (crate::native::NativeChunk::Returned(value), left) = chunk
+                && state.owns_nothing()
+                && !state.started_tasks()
+            {
+                self.fuel = left;
+                let root = self
+                    .task_mut(id)
+                    .entry
+                    .take()
+                    .expect("a child reserves its root before publication");
+                root.retire(&mut self.task_mut(id).depth);
+                native.keep_closure_state(state);
+                self.complete_task(native_value(value));
+                return false;
+            }
+            started = Some((state, entry, chunk));
+        }
+        let captures = pending
+            .captures
+            .into_iter()
+            .map(|value| Capture::Snapshot(native_value(value)))
+            .collect();
+        self.enter_task(pending.body, captures, pending.site);
+        if let Some((state, entry, chunk)) = started {
+            let frame = self.frames.last_mut().expect("the admitted child root");
+            frame.pc = entry as usize;
+            frame.native_chunk = Some(chunk);
+            if frame.pc != 0 {
+                frame.entry_params = None;
+                frame.plan = resume_plan(
+                    &self.program.cleanups,
+                    self.program.body(frame.body).unwind[frame.pc],
+                );
+            }
+            frame.native = Some(state);
+            frame.native_resident = true;
+        }
+        true
     }
 
     fn wake(&mut self, key: TaskKey, token: WaitToken) -> bool {
