@@ -1,6 +1,8 @@
-use super::tests::{KNOWN_PHASE_WORK, warm_role_work};
+use super::tests::{KNOWN_PHASE_WORK, LOWER_DAG, warm_role_work};
 use super::*;
-use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerRequest, CompilerUsage};
+use crate::compiler_control::{
+    ACCOUNTING_VERSION, CompilerLimits, CompilerRequest, CompilerUsage, LOGICAL_NODE_BYTES,
+};
 use crate::db::SalsaDatabase;
 use crate::db::{AnalysisPurpose, AnalysisRole};
 use salsa::Setter;
@@ -36,6 +38,25 @@ fn usage(work: u64, storage: u64) -> CompilerUsage {
     }
 }
 
+/// The analysis of the empty module `empty` at `empty.wzi`: its materialization
+/// (one unit, two nodes and nine slots, then the three texts copied, five and
+/// nine bytes and none), its publication, and the five resolutions that read
+/// the module's name, path and source.
+const ANALYZE_EXCLUSIVE: CompilerUsage = CompilerUsage {
+    work: (1 + 5 + 9) + (1 + 1 + 1) + 5,
+    storage: (2 * LOGICAL_NODE_BYTES + 9 * 8 + 5 + 9) + LOGICAL_NODE_BYTES,
+    operation_source_bytes: 0,
+    modules: 0,
+    import_edges: 0,
+    program_targets: 0,
+    diagnostics: 0,
+    answer_bytes: 0,
+};
+
+fn analysis_dag() -> CompilerUsage {
+    LOWER_DAG.checked_add(ANALYZE_EXCLUSIVE).unwrap()
+}
+
 fn analysis_phase(db: &SalsaDatabase, module: ModuleFile) -> Arc<CompletedPhase> {
     let request = generous_request();
     let (admitted, handle, source) = request.admit_module_input(db, module).unwrap();
@@ -44,7 +65,7 @@ fn analysis_phase(db: &SalsaDatabase, module: ModuleFile) -> Arc<CompletedPhase>
         purpose: AnalysisPurpose::Check,
     };
     let phase = operation::run(db, &request, &role, || {
-        operation::outcome(db, operation::seed_module(db, module, handle, source));
+        operation::seed_module(db, module, handle, source)?;
         super::analyze(db, module)
     })
     .unwrap();
@@ -64,15 +85,16 @@ fn assert_analysis_dag(node: &CompletedPhase) {
     };
     assert!(Arc::ptr_eq(lex, parse_lex));
     assert!(matches!(&lex.dependencies, PhaseDependencies::Lex));
-    let parse_usage = lex.exclusive.checked_add(parse.exclusive).unwrap();
-    assert_eq!(parse_usage, usage(15 + 2 * 2, 960));
-    assert_eq!(lower.exclusive, usage(2 + 2, 128));
-    let lower_usage = parse_usage.checked_add(lower.exclusive).unwrap();
-    assert_eq!(lower_usage, usage(17 + 3 * 2, 1088));
-    assert_eq!(node.exclusive, usage(15 + 4 + 5, 214));
+    let lower_usage = lex
+        .exclusive
+        .checked_add(parse.exclusive)
+        .and_then(|usage| usage.checked_add(lower.exclusive))
+        .unwrap();
+    assert_eq!(lower_usage, LOWER_DAG);
+    assert_eq!(node.exclusive, ANALYZE_EXCLUSIVE);
     assert_eq!(
         lower_usage.checked_add(node.exclusive).unwrap(),
-        usage(32 + 3 * 2 + 4 + 5, 1302)
+        analysis_dag()
     );
 }
 
@@ -112,8 +134,9 @@ fn role(purpose: AnalysisPurpose) -> AnalysisRole {
     }
 }
 
-/// Runs the analysis memo itself in an operation seeded with `module`.
-fn direct_analysis(
+/// Runs the analysis in an operation seeded with `module`, past the request's
+/// own analysis entry point.
+fn seeded_analysis(
     db: &SalsaDatabase,
     request: &CompilerRequest,
     role: &AnalysisRole,
@@ -121,8 +144,8 @@ fn direct_analysis(
 ) -> Result<Arc<ModuleData>, CompilerError> {
     let (_, handle, source) = request.admit_module_input(db, module)?;
     let phase = operation::run(db, request, role, || {
-        operation::outcome(db, operation::seed_module(db, module, handle, source));
-        analyze_memo(db, module)
+        operation::seed_module(db, module, handle, source)?;
+        super::analyze(db, module)
     })?;
     Ok(Arc::clone(analyzed(&phase)))
 }
@@ -241,8 +264,10 @@ fn original_path_and_name_are_materialized_without_rebinding_shared_frontend_val
     request.try_publish().unwrap();
 }
 
+/// A module record is one version: equal inputs share it and its analysis,
+/// and a change to any field of the input is a different record with its own.
 #[test]
-fn direct_validation_guard_records_every_real_module_input_before_retained_return() {
+fn every_real_module_input_field_selects_its_own_analysis() {
     for changed in 0..4 {
         let mut db = SalsaDatabase::default();
         let first = module(&db, "empty.wzi", "empty", "");
@@ -250,9 +275,9 @@ fn direct_validation_guard_records_every_real_module_input_before_retained_retur
         let request = CompilerRequest::new(Default::default());
         let role = role(AnalysisPurpose::Check);
         let original = request.analyze_in(&db, first, &role).unwrap();
-        let retained = direct_analysis(&db, &request, &role, spare).unwrap();
+        let retained = seeded_analysis(&db, &request, &role, spare).unwrap();
         assert!(Arc::ptr_eq(&original, &retained));
-        assert_eq!(db.query_counts().analyze, 2);
+        assert_eq!(db.query_counts().analyze, 1);
         request.try_publish().unwrap();
         let source = spare.source(&db);
         match changed {
@@ -273,8 +298,8 @@ fn direct_validation_guard_records_every_real_module_input_before_retained_retur
         }
         let fresh = CompilerRequest::new(Default::default());
         fresh.input_module_admission(&db, spare).unwrap();
-        let actual = direct_analysis(&db, &fresh, &role, spare).unwrap();
-        assert_eq!(db.query_counts().analyze, 3);
+        let actual = seeded_analysis(&db, &fresh, &role, spare).unwrap();
+        assert_eq!(db.query_counts().analyze, 2);
         assert!(!Arc::ptr_eq(
             actual.execution_identity(),
             original.execution_identity()
@@ -284,13 +309,14 @@ fn direct_validation_guard_records_every_real_module_input_before_retained_retur
         assert_eq!(actual.source, spare.source(&db).text(&db).as_str());
         assert!(!actual.is_prelude());
         fresh.try_publish().unwrap();
+        drop(request);
     }
 }
 
 #[test]
-fn authentic_module_fields_are_validated_on_warm_and_direct_memo_paths() {
+fn authentic_module_fields_are_validated_on_the_request_and_seeded_paths() {
     let canonical = include_str!("../../prelude.wzi");
-    for direct in [false, true] {
+    for seeded in [false, true] {
         for changed in 0..4 {
             let mut db = SalsaDatabase::default();
             let first = CompilerRequest::new(Default::default());
@@ -317,8 +343,8 @@ fn authentic_module_fields_are_validated_on_warm_and_direct_memo_paths() {
                 _ => unreachable!(),
             }
             let stopped = CompilerRequest::new(Default::default());
-            let result = if direct {
-                direct_analysis(&db, &stopped, &role, input)
+            let result = if seeded {
+                seeded_analysis(&db, &stopped, &role, input)
             } else {
                 stopped.analyze_in(&db, input, &role)
             };
@@ -336,7 +362,7 @@ fn authentic_module_fields_are_validated_on_warm_and_direct_memo_paths() {
             input.set_source(&mut db).to(source);
             let fresh = CompilerRequest::new(Default::default());
             fresh.input_module_admission(&db, input).unwrap();
-            let restored = direct_analysis(&db, &fresh, &role, input).unwrap();
+            let restored = seeded_analysis(&db, &fresh, &role, input).unwrap();
             assert!(restored.is_prelude());
             assert_eq!(restored.name, crate::project::PRELUDE);
             assert_eq!(restored.path, crate::project::PRELUDE);
@@ -356,20 +382,23 @@ fn equivalent_authentic_source_handles_keep_identity_and_track_the_replacement()
     let expected = first.analyze_in(&db, input, &role).unwrap();
     let replacement = input_source(&db, crate::project::PRELUDE, canonical);
     input.set_source(&mut db).to(replacement);
-    let actual = direct_analysis(&db, &first, &role, input).unwrap();
+    let actual = seeded_analysis(&db, &first, &role, input).unwrap();
     assert!(actual.is_prelude());
     assert_eq!(actual.source, expected.source);
     assert!(Arc::ptr_eq(&actual, &expected));
     first.try_publish().unwrap();
     replacement.set_text(&mut db).to("\n".into());
     let stopped = CompilerRequest::new(Default::default());
-    let result = direct_analysis(&db, &stopped, &role, input);
+    let result = seeded_analysis(&db, &stopped, &role, input);
     assert_eq!(result.err(), Some(CompilerError::Invalidated));
     assert_eq!(stopped.try_publish(), Err(CompilerError::Invalidated));
 }
 
+/// A request stopped one unit short of a cold analysis ends at the analysis's
+/// ledger admission, after its publication: a resumed request replays the
+/// whole published graph for each of its roles and recomputes nothing.
 #[test]
-fn analysis_roles_pay_retained_materializations_after_a_late_stopped_request() {
+fn analysis_roles_pay_published_materializations_after_a_late_stopped_request() {
     let measured_db = SalsaDatabase::default();
     let measured_input = module(&measured_db, "empty.wzi", "empty", "");
     let measured = generous_request();
@@ -387,6 +416,7 @@ fn analysis_roles_pay_retained_materializations_after_a_late_stopped_request() {
     );
     assert_eq!(stopped.try_publish(), Err(stopped_error));
     let counts = db.query_counts();
+    assert_eq!(db.arena_store().counts().cache_cells, 4);
     let resumed = generous_request();
     let first = resumed
         .analyze_in(&db, input, &role(AnalysisPurpose::Check))
@@ -400,14 +430,11 @@ fn analysis_roles_pay_retained_materializations_after_a_late_stopped_request() {
     let second_role_usage = resumed.control().usage().checked_sub(first_usage).unwrap();
     assert!(Arc::ptr_eq(&first, &second));
     assert_eq!(db.query_counts(), after_retry);
-    assert!(
-        second_role_usage
-            .checked_sub(usage(32 + 3 * 2 + 4 + 5, 1302))
-            .is_some()
-    );
+    assert!(second_role_usage.checked_sub(analysis_dag()).is_some());
     assert_eq!(second_role_usage.modules, 0);
     assert_eq!(resumed.control().usage().modules, 1);
     resumed.try_publish().unwrap();
+    drop(stopped);
 }
 
 #[test]
@@ -419,11 +446,11 @@ fn a_known_module_is_validated_in_constant_work_for_any_source_length() {
         let request = generous_request();
         let (_, handle, source) = request.admit_module_input(&db, input).unwrap();
         let known = operation::run(&db, &request, &role(AnalysisPurpose::Check), || {
-            operation::outcome(&db, operation::seed_module(&db, input, handle, source));
-            super::analyze(&db, input);
+            operation::seed_module(&db, input, handle, source)?;
+            super::analyze(&db, input)?;
             let before = request.control().usage();
-            super::analyze(&db, input);
-            request.control().usage().checked_sub(before).unwrap()
+            super::analyze(&db, input)?;
+            Ok(request.control().usage().checked_sub(before).unwrap())
         })
         .unwrap();
         assert_eq!(known, usage(KNOWN_PHASE_WORK, 0), "{} bytes", text.len());

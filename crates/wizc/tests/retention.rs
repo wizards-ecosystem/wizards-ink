@@ -204,8 +204,10 @@ struct Withdrawals {
 /// input and one spare program input while a candidate is prepared or was
 /// just discarded.
 ///
-/// Between operations the arenas hold only what memoized phases own: at most the active,
-/// spare and one retiring version per input plus its three names; the rest die with a request.
+/// Between operations the arenas hold only what the check memos own: the active and spare
+/// programs and the one memo replaced since the last revision, at most the active, spare and
+/// one retiring version per input plus its three names, and the four phase cells per version;
+/// the rest die with a request.
 fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static str> {
     if now.source_inputs != first.source_inputs {
         return Some("source inputs");
@@ -230,7 +232,7 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
     if arenas.roles != 0 {
         return Some("arena roles");
     }
-    if arenas.programs != 0 {
+    if arenas.programs > 3 {
         return Some("arena programs");
     }
     if arenas.sources > versions {
@@ -241,6 +243,9 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
     }
     if arenas.texts > 3 * first.source_inputs + versions {
         return Some("arena texts");
+    }
+    if arenas.cache_cells > 4 * versions {
+        return Some("arena cache cells");
     }
     if arenas.logical_capacity != first.arenas.logical_capacity {
         return Some("arena logical capacity");
@@ -342,8 +347,8 @@ impl Measurement {
                 "{separator}{{\"operations\":{},\"liveBytes\":{},\"sourceInputs\":{},\
                  \"spareSourceInputs\":{},\"programInputs\":{},\"spareProgramInputs\":{},\
                  \"traitTables\":{},\"arenaTexts\":{},\"arenaSources\":{},\"arenaModules\":{},\
-                 \"arenaPrograms\":{},\"arenaRoles\":{},\"arenaRoots\":{},\"arenaFreeSlots\":{},\
-                 \"arenaLogicalCapacity\":{}}}",
+                 \"arenaPrograms\":{},\"arenaRoles\":{},\"arenaRoots\":{},\"arenaCacheCells\":{},\
+                 \"arenaFreeSlots\":{},\"arenaLogicalCapacity\":{}}}",
                 sample.operations,
                 sample.live_bytes,
                 sample.retained.source_inputs,
@@ -357,6 +362,7 @@ impl Measurement {
                 arenas.programs,
                 arenas.roles,
                 arenas.roots,
+                arenas.cache_cells,
                 arenas.free_slots,
                 arenas.logical_capacity,
             );
@@ -778,11 +784,13 @@ const WARMED: RetainedCounts = RetainedCounts {
         texts: 3 * 10 + 21,
         sources: 21,
         modules: 21,
-        programs: 0,
+        programs: 3,
         roles: 0,
         roots: 0,
+        cache_cells: 4 * 21,
         free_slots: 3,
-        logical_capacity: 51 + 21 + 21 + 3,
+        // Every live text, source, module and program, and the three free slots.
+        logical_capacity: 51 + 21 + 21 + 3 + 3,
     },
 };
 
@@ -846,7 +854,7 @@ type Grow = fn(&mut RetainedCounts);
 /// Every owner dimension the session reports is gated, and the failure names it.
 #[test]
 fn every_retained_owner_dimension_is_gated() {
-    let grown: [(&str, Grow); 13] = [
+    let grown: [(&str, Grow); 14] = [
         ("source inputs", |counts| counts.source_inputs += 1),
         ("spare source inputs", |counts| {
             counts.spare_source_inputs = counts.source_inputs + 1
@@ -859,9 +867,10 @@ fn every_retained_owner_dimension_is_gated() {
         ("arena texts", |counts| counts.arenas.texts += 1),
         ("arena sources", |counts| counts.arenas.sources += 1),
         ("arena modules", |counts| counts.arenas.modules += 1),
-        ("arena programs", |counts| counts.arenas.programs = 1),
+        ("arena programs", |counts| counts.arenas.programs += 1),
         ("arena roles", |counts| counts.arenas.roles = 1),
         ("arena roots", |counts| counts.arenas.roots = 1),
+        ("arena cache cells", |counts| counts.arenas.cache_cells += 1),
         ("arena free slots", |counts| counts.arenas.free_slots += 1),
         ("arena logical capacity", |counts| {
             counts.arenas.logical_capacity += 1
@@ -897,9 +906,10 @@ fn a_large_but_bounded_retained_state_passes() {
             texts: 400,
             sources: 200,
             modules: 200,
-            programs: 0,
+            programs: 2,
             roles: 0,
             roots: 0,
+            cache_cells: 4 * 200,
             free_slots: 24,
             logical_capacity: 1024,
         },

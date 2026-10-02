@@ -208,19 +208,17 @@ fn changing_the_private_origin_revalidates_an_unchanged_canonical_source() {
     let counts = db.query_counts();
     first.try_publish().unwrap();
 
+    // Without its prelude origin the input is the module version `ordinary`
+    // already is, whose published analysis it now reads.
     authentic.set_origin(&mut db).to(ModuleOrigin::default());
     let fresh = request();
     let actual = fresh.analyze(&db, authentic).unwrap();
     assert!(!actual.is_prelude());
     assert!(!Arc::ptr_eq(&actual, &previous));
-    assert!(Arc::ptr_eq(&actual.lowered, &expected.lowered));
-    let next = db.query_counts();
-    assert_eq!(
-        (next.lex, next.parse, next.lower),
-        (counts.lex, counts.parse, counts.lower)
-    );
-    assert_eq!(next.analyze, counts.analyze + 1);
+    assert!(Arc::ptr_eq(&actual, &expected));
+    assert_eq!(db.query_counts(), counts);
     fresh.try_publish().unwrap();
+    drop(first);
 }
 
 #[test]

@@ -203,15 +203,17 @@ fn a_program_check_leaves_only_memo_owned_records_behind() {
     request.try_publish().unwrap();
     drop(request);
     let after = db.arena_store().counts();
-    assert_eq!((after.roots, after.roles, after.programs), (0, 0, 0));
+    assert_eq!((after.roots, after.roles, after.programs), (0, 0, 1));
     assert_eq!((after.sources, after.modules), (2, 2));
+    assert_eq!(after.cache_cells, 2 * 4);
     assert_eq!(after.logical_capacity, during.logical_capacity);
     drop(checked);
     drop(db);
 }
 
 /// After the first cycle both texts have inputs and memos, so every later
-/// cycle is pure reuse: no record moves and no slot is freed.
+/// cycle is pure reuse: no record moves and no slot is freed. The active and
+/// the spare program input's check memos each own their program.
 #[test]
 fn edit_and_revert_cycles_keep_every_arena_count_at_its_first_cycle_value() {
     use crate::api::Session;
@@ -229,7 +231,7 @@ fn edit_and_revert_cycles_keep_every_arena_count_at_its_first_cycle_value() {
         assert!(session.edit("main.wzi", edited.to_string()).unwrap());
         assert!(session.edit("main.wzi", original.to_string()).unwrap());
         let counts = session.retained().arenas;
-        assert_eq!((counts.roots, counts.roles, counts.programs), (0, 0, 0));
+        assert_eq!((counts.roots, counts.roles, counts.programs), (0, 0, 2));
         match first {
             None => first = Some(counts),
             Some(expected) => assert_eq!(counts, expected, "cycle {cycle}"),

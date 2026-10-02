@@ -76,6 +76,7 @@ const CHAIN: ArenaCounts = ArenaCounts {
     programs: 1,
     roles: 1,
     roots: 1,
+    cache_cells: 0,
     free_slots: 0,
     logical_capacity: 4 * 6 + 4,
 };
@@ -88,6 +89,7 @@ fn released(after: ArenaCounts) -> ArenaCounts {
         programs: 0,
         roles: 0,
         roots: 0,
+        cache_cells: 0,
         free_slots: after.texts
             + after.sources
             + after.modules

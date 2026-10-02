@@ -13,9 +13,11 @@ use crate::compiler_control::{
     CompilerAnswer, CompilerControl, CompilerError, CompilerProfile, CompilerUsage,
 };
 
-use super::accounting::{AnalysisRole, ArenaStore, Ledger, ModuleHandle, RoleHandle, SourceHandle};
+use super::accounting::{
+    AnalysisRole, ArenaStore, Ledger, ModuleHandle, ProgramHandle, RoleHandle, SourceHandle,
+};
 use super::root::{RootHandle, ScopedRoot};
-use super::{Db, ModuleFile, SourceFile};
+use super::{Db, ModuleFile, Program, SourceFile};
 
 const INPUT_KEY_BYTES: u64 = 8;
 
@@ -415,6 +417,7 @@ struct Inputs {
     sources_capacity: u64,
     modules: HashMap<ModuleFile, (ModuleHandle, SourceHandle)>,
     modules_capacity: u64,
+    program: Option<(Program, ProgramHandle)>,
 }
 
 struct Entered<'a> {
@@ -474,7 +477,7 @@ pub(super) fn run<T>(
     db: &dyn Db,
     request: &Request,
     role: &AnalysisRole,
-    work: impl FnOnce() -> T,
+    work: impl FnOnce() -> Result<T, CompilerError>,
 ) -> Result<T, CompilerError> {
     require_detached(request)?;
     let control = request.control();
@@ -500,7 +503,11 @@ pub(super) fn run<T>(
         drop(registration);
         drop(entered);
         match result {
-            Ok(value) => finish_success(control, value),
+            Ok(Ok(value)) => finish_success(control, value),
+            Ok(Err(error)) => {
+                control.stop(error.clone());
+                Err(control.stop_reason().unwrap_or(error))
+            }
             Err(salsa::Cancelled::Local) => match control.stop_reason() {
                 Some(error) => Err(error),
                 None => resume_unwind(Box::new(salsa::Cancelled::Local)),
@@ -589,6 +596,7 @@ pub(super) fn seed_module(
         sources_capacity,
         modules,
         modules_capacity,
+        ..
     } = &mut *inputs;
     remember(
         &control,
@@ -598,6 +606,37 @@ pub(super) fn seed_module(
         (handle, source),
     )?;
     remember(&control, sources, sources_capacity, file, source)
+}
+
+/// Seeds the program an operation checks; an operation checks one.
+pub(super) fn seed_program(
+    db: &dyn Db,
+    program: Program,
+    handle: ProgramHandle,
+) -> Result<(), CompilerError> {
+    let control = context(db).request.control;
+    control.work(1)?;
+    let mut inputs = db.operation_context().inputs.borrow_mut();
+    match inputs.program {
+        None => {
+            inputs.program = Some((program, handle));
+            Ok(())
+        }
+        Some(seeded) if seeded == (program, handle) => Ok(()),
+        Some(_) => Err(control.stop_error(CompilerError::Invalidated)),
+    }
+}
+
+pub(super) fn seeded_program(
+    db: &dyn Db,
+    program: Program,
+) -> Result<ProgramHandle, CompilerError> {
+    let control = context(db).request.control;
+    control.work(1)?;
+    match db.operation_context().inputs.borrow().program {
+        Some((seeded, handle)) if seeded == program => Ok(handle),
+        _ => Err(control.stop_error(CompilerError::Invalidated)),
+    }
 }
 
 fn remember<K: Copy + Eq + Hash, V: Copy + Eq>(
@@ -648,8 +687,8 @@ mod tests {
         outcome(db, active.request.control.charge(usage));
     }
 
-    fn poll(db: &dyn Db) {
-        charge(db, CompilerUsage::default());
+    fn poll(db: &dyn Db) -> Result<(), CompilerError> {
+        context(db).request.control.poll()
     }
 
     fn role() -> AnalysisRole {
@@ -1222,14 +1261,14 @@ mod tests {
             let (_, source) = first.admit_source_input(&db, file).unwrap();
             let ended = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 run(&db, &first, &role(), || {
-                    outcome(&db, seed_source(&db, file, source));
-                    assert_eq!(outcome(&db, seeded_source(&db, file)), source);
+                    seed_source(&db, file, source)?;
+                    assert_eq!(seeded_source(&db, file)?, source);
                     match exit {
-                        Exit::Success => {}
-                        Exit::Error => outcome(&db, Err::<(), _>(CompilerError::Invalidated)),
+                        Exit::Success => Ok(()),
+                        Exit::Error => Err(CompilerError::Invalidated),
                         Exit::Cancellation => {
                             assert!(first.cancel_handle().cancel());
-                            outcome(&db, first.poll());
+                            first.poll()
                         }
                         Exit::Panic => panic!("the operation panics"),
                     }
@@ -1244,12 +1283,12 @@ mod tests {
             let next = Request::new(CompilerProfile::default());
             let inputs = run(&db, &next, &role(), || {
                 let inputs = db.operation_context().inputs.borrow();
-                (
+                Ok((
                     inputs.sources.len(),
                     inputs.sources_capacity,
                     inputs.modules.len(),
                     inputs.modules_capacity,
-                )
+                ))
             });
             assert_eq!(inputs, Ok((0, 0, 0, 0)), "{exit:?}");
         }
@@ -1281,12 +1320,12 @@ mod tests {
         let input = OrdinaryInput::new(&db, 7);
         let warm = Request::new(CompilerProfile::default());
         assert_eq!(
-            run(&db, &warm, &role(), || ordinary_query(&db, input)),
+            run(&db, &warm, &role(), || Ok(ordinary_query(&db, input))),
             Ok(7)
         );
         let measured = Request::new(CompilerProfile::default());
         assert_eq!(
-            run(&db, &measured, &role(), || ordinary_query(&db, input)),
+            run(&db, &measured, &role(), || Ok(ordinary_query(&db, input))),
             Ok(7)
         );
         let full = measured.control().usage().work;
@@ -1298,13 +1337,13 @@ mod tests {
             .validate()
             .unwrap(),
         );
-        let first = run(&db, &limited, &role(), || ordinary_query(&db, input));
+        let first = run(&db, &limited, &role(), || Ok(ordinary_query(&db, input)));
         assert_eq!(first, Err(limited.control().stop_reason().unwrap()));
         assert!(!db.cancellation_token().is_cancelled());
 
         let next = Request::new(CompilerProfile::default());
         assert_eq!(
-            run(&db, &next, &role(), || ordinary_query(&db, input)),
+            run(&db, &next, &role(), || Ok(ordinary_query(&db, input))),
             Ok(7)
         );
         assert_eq!(next.control().usage().work, full);
@@ -1321,7 +1360,7 @@ mod tests {
         assert_eq!(
             run(&db, &next, &role(), || {
                 assert!(old_handle.cancel());
-                poll(&db);
+                poll(&db)
             }),
             Ok(())
         );
@@ -1346,7 +1385,10 @@ mod tests {
         let next = Request::new(CompilerProfile::default());
         let called = std::cell::Cell::new(false);
         assert_eq!(
-            run(&db, &next, &role(), || called.set(true)),
+            run(&db, &next, &role(), || {
+                called.set(true);
+                Ok(())
+            }),
             Err(CompilerError::Invalidated)
         );
         assert!(!called.get());
@@ -1360,7 +1402,10 @@ mod tests {
         let called = std::cell::Cell::new(false);
         db.attach(|_| {
             assert_eq!(
-                run(&db, &first, &role(), || called.set(true)),
+                run(&db, &first, &role(), || {
+                    called.set(true);
+                    Ok(())
+                }),
                 Err(CompilerError::Invalidated)
             );
             assert!(!db.cancellation_token().is_cancelled());
@@ -1377,7 +1422,10 @@ mod tests {
         request.control().try_publish().unwrap();
         let called = std::cell::Cell::new(false);
         assert_eq!(
-            run(&db, &request, &role(), || called.set(true)),
+            run(&db, &request, &role(), || {
+                called.set(true);
+                Ok(())
+            }),
             Err(CompilerError::Invalidated)
         );
         assert!(!called.get());
@@ -1400,13 +1448,16 @@ mod tests {
             run(&db, &shared, &role(), || {
                 entered.send(()).unwrap();
                 resume.recv_timeout(Duration::from_secs(10)).unwrap();
-                poll(&db);
+                poll(&db)
             })
         });
         ready.recv_timeout(Duration::from_secs(10)).unwrap();
         let db = SalsaDatabase::default();
         let called = std::cell::Cell::new(false);
-        let second = run(&db, &request, &role(), || called.set(true));
+        let second = run(&db, &request, &role(), || {
+            called.set(true);
+            Ok(())
+        });
         release.send(()).unwrap();
         let first = worker.join().unwrap();
         assert_eq!(second, Err(CompilerError::Invalidated));

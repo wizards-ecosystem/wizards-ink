@@ -409,6 +409,12 @@ implementation work.
 The [compiler-owned query-spine proposal](compiler-owned-query-spine-2026-09-12.md) records
 the proposed replacement boundary. No G-024 or G-025 milestone is declared held.
 
+> **2026-10-02:** the lex, parse, lower and analyze results now live in compiler-owned cells
+> of their arena records, admitted before their work and released with their records,
+> instead of in Salsa memos ([spine record](compiler-owned-spine-2026-10-02.md)). Salsa
+> still owns the inputs, their revisions and the whole-program check memo, so the gap stated
+> above is narrower but open.
+
 ## Determinism-pass phase accounting, 2026-09-12
 
 The implemented shared text and collection producers admit destruction work before

@@ -74,8 +74,8 @@ pub struct Session {
 
 /// Application-owned session counts exposed to retention measurements.
 ///
-/// Salsa-owned inputs, memos, revisions, and database state are excluded,
-/// except through the arena records its memoized phase results own.
+/// Salsa-owned inputs, check memos, revisions, and database state are
+/// excluded, except through the program records the check memos own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[doc(hidden)]
 pub struct RetainedCounts {

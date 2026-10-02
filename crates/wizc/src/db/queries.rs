@@ -8,13 +8,20 @@ use crate::project::{self, ModuleData};
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 
-use super::accounting::{CompletedPhase, ModuleHandle, SourceHandle};
+use super::accounting::{CompletedPhase, ModuleHandle, ProgramOwner, SourceHandle};
 use super::operation::{self, Request};
 use super::{AnalysisPurpose, AnalysisRole, Db, ModuleFile, Program, SourceFile, frontend};
 
 pub(crate) struct CheckedProgram {
     pub(crate) modules: Vec<ModuleData>,
     pub(crate) checked: Arc<Checked>,
+}
+
+/// A memoized check and the program record whose module cells it read, kept
+/// alive while the memo is.
+struct CheckMemo {
+    program: Arc<CheckedProgram>,
+    _owner: ProgramOwner,
 }
 
 fn role(root: Arc<str>) -> AnalysisRole {
@@ -24,14 +31,16 @@ fn role(root: Arc<str>) -> AnalysisRole {
     }
 }
 
+type SourcePhase = fn(&dyn Db, SourceFile) -> Result<Arc<CompletedPhase>, CompilerError>;
+
 /// Runs a source phase in an operation that already knows the admitted input.
 fn source_phase(
     db: &dyn Db,
     file: SourceFile,
     source: SourceHandle,
-    phase: fn(&dyn Db, SourceFile) -> Arc<CompletedPhase>,
-) -> Arc<CompletedPhase> {
-    operation::outcome(db, operation::seed_source(db, file, source));
+    phase: SourcePhase,
+) -> Result<Arc<CompletedPhase>, CompilerError> {
+    operation::seed_source(db, file, source)?;
     phase(db, file)
 }
 
@@ -40,8 +49,8 @@ fn module_phase(
     module: ModuleFile,
     handle: ModuleHandle,
     source: SourceHandle,
-) -> Arc<CompletedPhase> {
-    operation::outcome(db, operation::seed_module(db, module, handle, source));
+) -> Result<Arc<CompletedPhase>, CompilerError> {
+    operation::seed_module(db, module, handle, source)?;
     frontend::analyze(db, module)
 }
 
@@ -188,16 +197,17 @@ impl Request {
         } else {
             Some(project::prelude_input(self, db)?)
         };
-        let (_, inputs) = self.admit_program_inputs(db, program, implicit_prelude)?;
+        let (handle, inputs) = self.admit_program_inputs(db, program, implicit_prelude)?;
         operation::run(db, self, role, || {
             for &(module, handle, source) in &inputs {
-                operation::outcome(db, operation::seed_module(db, module, handle, source));
+                operation::seed_module(db, module, handle, source)?;
             }
+            operation::seed_program(db, program, handle)?;
             for module in program.files(db) {
-                analyze_attached(db, *module);
+                analyze_attached(db, *module)?;
             }
             if let Some(prelude) = implicit_prelude {
-                analyze_attached(db, prelude);
+                analyze_attached(db, prelude)?;
             }
             check_memo(db, program, implicit_prelude)
         })
@@ -235,22 +245,20 @@ pub(crate) fn single_source_with_request<T>(
     work(request, &db, file)
 }
 
-fn analyze_attached(db: &dyn Db, module: ModuleFile) -> Arc<ModuleData> {
-    Arc::clone(frontend::analyzed(&frontend::analyze(db, module)))
+fn analyze_attached(db: &dyn Db, module: ModuleFile) -> Result<Arc<ModuleData>, CompilerError> {
+    let phase = frontend::analyze(db, module)?;
+    Ok(Arc::clone(frontend::analyzed(&phase)))
 }
 
 fn check_memo(
     db: &dyn Db,
     program: Program,
     implicit_prelude: Option<ModuleFile>,
-) -> Arc<CheckedProgram> {
+) -> Result<Arc<CheckedProgram>, CompilerError> {
     let cached = check_cache(db, program, implicit_prelude);
     let active = operation::context(db);
-    let result = operation::outcome(
-        db,
-        super::check_output::ResultHandleProducer::prepare(active.request.control()),
-    );
-    result.create(cached)
+    let result = super::check_output::ResultHandleProducer::prepare(active.request.control())?;
+    Ok(result.create(&cached.program))
 }
 
 #[salsa::tracked(no_eq)]
@@ -258,11 +266,17 @@ fn check_cache(
     db: &dyn Db,
     program: Program,
     implicit_prelude: Option<ModuleFile>,
-) -> Arc<CheckedProgram> {
+) -> Arc<CheckMemo> {
     db.query_counters().check.fetch_add(1, Ordering::Relaxed);
     let files = program.files(db);
     let entry = program.entry(db);
-    let request = operation::context(db).request;
+    let active = operation::context(db);
+    let request = active.request;
+    let handle = operation::outcome(db, operation::seeded_program(db, program));
+    let owner = operation::outcome(
+        db,
+        active.bound.store().own_program(request.control(), handle),
+    );
     let output = operation::outcome(
         db,
         super::check_output::CheckedProgramProducer::prepare(request.control()),
@@ -278,13 +292,17 @@ fn check_cache(
     for module in files {
         operation::outcome(
             db,
-            sources.push(request.control(), || analyze_attached(db, *module)),
+            sources.push(request.control(), || {
+                operation::outcome(db, analyze_attached(db, *module))
+            }),
         );
     }
     if let Some(prelude) = implicit_prelude {
         operation::outcome(
             db,
-            sources.push(request.control(), || analyze_attached(db, prelude)),
+            sources.push(request.control(), || {
+                operation::outcome(db, analyze_attached(db, prelude))
+            }),
         );
     }
     let modules = operation::outcome(db, super::check_output::copy_modules(&request, &sources));
@@ -299,7 +317,10 @@ fn check_cache(
         Ok(ready) => ready,
         Err(error) => operation::outcome(db, Err(error)),
     };
-    output.publish(modules, ready)
+    Arc::new(CheckMemo {
+        program: output.publish(modules, ready),
+        _owner: owner,
+    })
 }
 
 #[cfg(test)]
@@ -500,8 +521,8 @@ mod tests {
             // Beyond admission: the result handle's slot and retirement, the
             // binding visit, the role over "p\0main.wzi", the seeds of the module
             // and the implicit prelude (a lookup each in the module and source
-            // maps, and each map's first four slots), the two known analyses,
-            // and the check result's handle.
+            // maps, and each map's first four slots), the program's seed, the
+            // two known analyses, and the check result's handle.
             assert_eq!(
                 called.checked_sub(admission).unwrap(),
                 CompilerUsage {
@@ -509,6 +530,7 @@ mod tests {
                         + 1
                         + warm_role_work("p\0main.wzi".len() as u64)
                         + 4 * 9
+                        + 1
                         + 2 * KNOWN_PHASE_WORK
                         + 1,
                     storage: LOGICAL_SLOT_BYTES + 2 * 4 * LOGICAL_SLOT_BYTES + LOGICAL_SLOT_BYTES,

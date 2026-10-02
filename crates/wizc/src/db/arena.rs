@@ -142,10 +142,7 @@ impl<T> Arena<T> {
         handle: Handle<T>,
     ) -> Result<&T, CompilerError> {
         budget.work(1)?;
-        self.records
-            .get(handle.slot as usize)
-            .filter(|record| record.generation == handle.generation)
-            .and_then(|record| record.value.as_ref())
+        self.get(handle)
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
     }
 
@@ -169,10 +166,17 @@ impl<T> Arena<T> {
     }
 
     /// Unmetered access for bookkeeping the budget already admitted: bucket
-    /// positions and root membership.
+    /// positions, root membership and published cells.
     pub(super) fn update(&mut self, handle: Handle<T>) -> Option<&mut T> {
         self.record_mut(handle)
             .and_then(|record| record.value.as_mut())
+    }
+
+    pub(super) fn get(&self, handle: Handle<T>) -> Option<&T> {
+        self.records
+            .get(handle.slot as usize)
+            .filter(|record| record.generation == handle.generation)
+            .and_then(|record| record.value.as_ref())
     }
 
     /// Drops one owner; the freed value comes back so its own handles can be released.

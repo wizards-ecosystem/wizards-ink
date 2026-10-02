@@ -114,8 +114,14 @@ impl Fixture {
         exclusive: CompilerUsage,
         dependencies: PhaseDependencies,
     ) -> Arc<CompletedPhase> {
-        let owner = self.store.retain_phase(&self.control, key).unwrap();
-        CompletedPhase::new(owner, value, exclusive, dependencies)
+        CompletedPhase::new(key, value, exclusive, dependencies)
+    }
+
+    fn publish(&self, node: &Arc<CompletedPhase>) {
+        self.store
+            .prepare_cell(&self.control, node.key())
+            .unwrap()
+            .publish(Arc::clone(node));
     }
 }
 
@@ -876,29 +882,153 @@ fn stopped_ledger_returns_its_sticky_reason() {
 }
 
 #[test]
-fn completed_phases_own_their_records_until_they_drop() {
+fn published_cells_live_and_die_with_their_records_which_results_never_own() {
     let fixture = Fixture::new();
     let graph = graph(&fixture);
+    for node in graph.nodes() {
+        fixture.publish(node);
+    }
     let store = Arc::clone(&fixture.store);
     let counts = store.counts();
-    assert_eq!((counts.sources, counts.modules, counts.roots), (1, 1, 1));
+    assert_eq!(
+        (
+            counts.sources,
+            counts.modules,
+            counts.roots,
+            counts.cache_cells
+        ),
+        (1, 1, 1, 4)
+    );
+    for node in graph.nodes() {
+        let published = store
+            .published(&generous_control(), node.key())
+            .unwrap()
+            .expect("a published cell");
+        assert!(Arc::ptr_eq(&published, node));
+    }
     let Fixture { control, root, .. } = fixture;
     drop(root);
     let counts = store.counts();
-    assert_eq!((counts.sources, counts.modules, counts.roots), (1, 1, 0));
-    let Graph {
-        lex,
-        parse,
-        lower,
-        analyze,
-    } = graph;
-    drop(analyze);
-    assert_eq!((store.counts().sources, store.counts().modules), (1, 0));
-    drop((lex, parse));
-    assert_eq!(store.counts().sources, 1);
-    drop(lower);
-    assert_eq!((store.counts().sources, store.counts().texts), (0, 0));
-    drop(control);
+    assert_eq!(
+        (
+            counts.texts,
+            counts.sources,
+            counts.modules,
+            counts.roots,
+            counts.cache_cells
+        ),
+        (0, 0, 0, 0, 0)
+    );
+    // What is left is the graph itself: each node and the dependents that name it.
+    for (node, references) in graph.nodes().into_iter().zip([3, 2, 2, 1]) {
+        assert_eq!(Arc::strong_count(node), references);
+    }
+    drop((graph, control));
+}
+
+/// The record's resolution, then the retained reference's retirement.
+const PUBLISHED_READ: u64 = 1 + 1;
+
+#[test]
+fn reading_a_cell_charges_its_resolution_and_reference_and_refuses_one_under() {
+    let fixture = Fixture::new();
+    let graph = graph(&fixture);
+    let key = graph.lower.key();
+    let empty = control(1, 0);
+    assert!(fixture.store.published(&empty, key).unwrap().is_none());
+    assert_eq!(empty.usage(), usage(1, 0));
+    fixture.publish(&graph.lower);
+    let exact = control(PUBLISHED_READ, 0);
+    let read = fixture.store.published(&exact, key).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&read, &graph.lower));
+    assert_eq!(exact.usage(), usage(PUBLISHED_READ, 0));
+    let short = control(PUBLISHED_READ - 1, 0);
+    assert!(matches!(
+        fixture.store.published(&short, key),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    drop(read);
+    // The graph's own, the analysis's dependency and the cell's.
+    assert_eq!(Arc::strong_count(&graph.lower), 3);
+}
+
+#[test]
+fn a_cell_publishes_once_into_a_live_record_that_names_it() {
+    let fixture = Fixture::new();
+    let graph = graph(&fixture);
+    let PhaseKey::Analyze { module, source } = graph.analyze.key() else {
+        panic!("the graph analyzes a module")
+    };
+    fixture.publish(&graph.lex);
+    let other = fixture.source("other.wzi", "x");
+    for key in [
+        graph.lex.key(),
+        PhaseKey::Analyze {
+            module,
+            source: other,
+        },
+    ] {
+        let refused = generous_control();
+        assert_eq!(
+            fixture.store.prepare_cell(&refused, key).err(),
+            Some(CompilerError::Invalidated)
+        );
+        assert_eq!(refused.poll(), Err(CompilerError::Invalidated));
+    }
+    assert_eq!(fixture.store.counts().cache_cells, 1);
+    let stale = PhaseKey::Lex(source);
+    let Fixture {
+        control,
+        store,
+        root,
+    } = fixture;
+    drop(root);
+    assert_eq!(store.counts().sources, 0);
+    assert_eq!(
+        store.prepare_cell(&generous_control(), stale).err(),
+        Some(CompilerError::Invalidated)
+    );
+    assert_eq!(
+        store.published(&generous_control(), stale).err(),
+        Some(CompilerError::Invalidated)
+    );
+    drop(ScopedRoot::new(Arc::clone(&store), &control).unwrap());
+}
+
+#[test]
+fn cancellation_or_a_panic_reading_a_cell_leaves_it_published_and_the_store_whole() {
+    let probe_fixture = Fixture::new();
+    let probe_graph = graph(&probe_fixture);
+    probe_fixture.publish(&probe_graph.parse);
+    let probe = ProbeBudget::new(generous_control(), Fault::None);
+    probe_fixture
+        .store
+        .published(&probe, probe_graph.parse.key())
+        .unwrap()
+        .unwrap();
+    let (charges, polls) = (probe.charges.get(), probe.polls.get());
+    let faults =
+        ProbeBudget::faults(charges, polls).chain((1..=charges).map(Fault::PanicAfterCharge));
+    for fault in faults {
+        let fixture = Fixture::new();
+        let graph = graph(&fixture);
+        fixture.publish(&graph.parse);
+        let probe = ProbeBudget::new(generous_control(), fault);
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            fixture.store.published(&probe, graph.parse.key()).map(drop)
+        }));
+        match fault {
+            Fault::PanicAfterCharge(_) => assert!(result.is_err()),
+            _ => assert_eq!(result.unwrap(), Err(CompilerError::Cancelled)),
+        }
+        assert_eq!(Arc::strong_count(&graph.parse), 3);
+        let read = fixture
+            .store
+            .published(&generous_control(), graph.parse.key())
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&read, &graph.parse));
+    }
 }
 
 type CollidingPrograms = Programs<BuildHasherDefault<Collision>>;
@@ -1022,49 +1152,6 @@ fn colliding_programs_share_a_bucket_and_resolve_by_their_module_handles() {
     assert_eq!(find_program(&colliding, &generous_control(), &[a]), None);
     assert!(colliding.release(second).is_some());
     assert_eq!(colliding.buckets.len(), 0);
-}
-
-/// A module over its source, both owned by the fixture's root alone.
-fn analyze_key(fixture: &Fixture) -> PhaseKey {
-    let source = fixture.source("main.wzi", "");
-    let module = fixture.module("main", "main.wzi", source, false);
-    PhaseKey::Analyze { module, source }
-}
-
-fn analyze_retention_boundaries() -> (usize, usize) {
-    let fixture = Fixture::new();
-    let key = analyze_key(&fixture);
-    let probe = ProbeBudget::new(generous_control(), Fault::None);
-    drop(fixture.store.retain_phase(&probe, key).unwrap());
-    (probe.charges.get(), probe.polls.get())
-}
-
-#[test]
-fn a_cancelled_or_unwound_analyze_retention_returns_the_module_and_source_owners() {
-    let (charges, polls) = analyze_retention_boundaries();
-    let faults =
-        ProbeBudget::faults(charges, polls).chain((1..=charges).map(Fault::PanicAfterCharge));
-    for fault in faults {
-        let fixture = Fixture::new();
-        let key = analyze_key(&fixture);
-        let Fixture {
-            control,
-            store,
-            root,
-        } = fixture;
-        let probe = ProbeBudget::new(generous_control(), fault);
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            store.retain_phase(&probe, key).map(drop)
-        }));
-        match fault {
-            Fault::PanicAfterCharge(_) => assert!(result.is_err()),
-            _ => assert_eq!(result.unwrap(), Err(CompilerError::Cancelled)),
-        }
-        drop(root);
-        let counts = store.counts();
-        assert_eq!((counts.texts, counts.sources, counts.modules), (0, 0, 0));
-        drop(ScopedRoot::new(Arc::clone(&store), &control).unwrap());
-    }
 }
 
 #[test]
