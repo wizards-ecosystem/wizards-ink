@@ -317,7 +317,7 @@ impl Parser<'_, '_, '_> {
                     Step::Close(mark, UnaryExpr),
                 ])?;
             }
-            T::Reserved | T::Opaque => {
+            T::Reserved | T::Opaque | T::Interface | T::Conform => {
                 let text = self.cur_text()?;
                 let diagnostic = self.reserved_diagnostic()?;
                 self.push_diagnostic(diagnostic)?;

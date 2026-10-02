@@ -146,7 +146,9 @@ whichever functions happen to be in scope
 ([ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md), superseding
 [ADR-0024](../decisions/0024-derived-traits.md) decision 4). A requirement may carry an
 authority ceiling, and one prelude error-conversion interface will serve `try` across
-differing error types. Both spellings are reserved landing sites under
-[ADR-0122](../decisions/0122-the-freeze-covers-what-compiles.md): nothing compiles with
-them until the M1 implementing record lands them with the eight G-046 crucibles
+differing error types. `interface` and `conform` are keywords ([chapter 1](01-lexical.md)),
+and both declarations parse, but they are still reserved landing sites under
+[ADR-0122](../decisions/0122-the-freeze-covers-what-compiles.md): a program that declares
+either is refused with `unchecked-interface`, so nothing compiles with them until the M1
+implementing record lands their checker with the eight G-046 crucibles
 ([program map](../../ROADMAP.md#program-map)).

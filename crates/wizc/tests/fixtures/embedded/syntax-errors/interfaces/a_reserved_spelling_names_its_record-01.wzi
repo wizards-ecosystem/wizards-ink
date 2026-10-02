@@ -1,0 +1,7 @@
+struct Plugin {
+    interface: String
+}
+
+fn name(interface: Plugin) -> String {
+    interface.interface
+}

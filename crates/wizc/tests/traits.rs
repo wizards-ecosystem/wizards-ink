@@ -400,3 +400,61 @@ fn an_unknown_trait_name_is_an_error() {
         "unknown-trait",
     );
 }
+
+// ---- explicit interfaces (ADR-0133) ----
+
+/// `interface` and `conform` are keywords, and a program that uses either as a
+/// name is told which record took the word.
+#[test]
+fn a_reserved_spelling_names_its_record() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/syntax-errors/interfaces/a_reserved_spelling_names_its_record-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/syntax-errors/interfaces/a_reserved_spelling_names_its_record-02.wzi"
+        ),
+    ] {
+        let parsed = wizc::syntax::parse(source).expect("the parser never panics");
+        assert!(!parsed.diagnostics.is_empty(), "{source}");
+        for diagnostic in &parsed.diagnostics {
+            assert_eq!(diagnostic.code, "keyword-name", "{source}");
+            assert!(
+                diagnostic.message.contains("ADR-0133"),
+                "{}",
+                diagnostic.message
+            );
+        }
+    }
+}
+
+/// The refusal of `trait` and `impl` names the mechanism Wizzy has instead.
+#[test]
+fn trait_and_impl_point_at_interfaces() {
+    for (source, keyword) in [
+        (
+            include_str!(
+                "fixtures/embedded/syntax-errors/resilience/one_mistake_is_reported_once-01.wzi"
+            ),
+            "interface",
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/syntax-errors/resilience/one_mistake_is_reported_once-02.wzi"
+            ),
+            "conform",
+        ),
+    ] {
+        let parsed = wizc::syntax::parse(source).expect("the parser never panics");
+        let refusal = parsed
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "no-user-traits")
+            .expect("a `trait` or `impl` item is refused");
+        assert!(
+            refusal.message.contains(&format!("`{keyword}`")),
+            "{}",
+            refusal.message
+        );
+    }
+}

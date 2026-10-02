@@ -773,13 +773,80 @@ See docs/spec/12-resources.md.",
     (
         "no-user-traits",
         "\
-Wizzy has no user-written `trait` or `impl` declarations.
+Wizzy has no `trait` or `impl` declarations. The mechanism it has is an
+`interface`: a named set of function signatures, which a type meets only where a
+`conform` block says so. The functions in that block are ordinary functions, called
+by name or by dot like any other, so there is no second way to call a function.
 
-Eq, Ord, Hash, and Show are structural properties the compiler derives. A type
-cannot replace their meaning with code, so a reader never has to hunt for a
+Show, Eq, Ord, Hash, Data, and Copy are structural properties the compiler derives.
+A type cannot replace their meaning with code, so a reader never has to hunt for a
 hidden equality, ordering, hash, or display implementation.
 
+See docs/spec/10-traits.md and
+docs/decisions/0133-an-interface-is-conformed-to-explicitly.md.",
+    ),
+    (
+        "unchecked-interface",
+        "\
+`interface` and `conform` declarations parse, but the checker that gives them a
+meaning has not landed yet. A program that declares one is refused rather than run
+with a declaration nothing checked.
+
+G-046 delivers the checker under ADR-0133. Until then, write the shared behavior as
+ordinary functions, or pass a function value where a generic would take an interface.
+
+See docs/spec/10-traits.md and
+docs/decisions/0133-an-interface-is-conformed-to-explicitly.md.",
+    ),
+    (
+        "requirement-body",
+        "\
+An interface lists signatures; it holds no function bodies. Each type that meets the
+interface supplies its own body in a `conform` block:
+
+    interface Describe {
+        fn describe(value: Self) -> String
+    }
+
+    conform Point to Describe {
+        fn describe(point: Point) -> String {
+            \"({point.x}, {point.y})\"
+        }
+    }
+
+There are no default implementations, so what a conforming type does is always
+written in that type's own conformance.
+
 See docs/spec/10-traits.md.",
+    ),
+    (
+        "expected-requirement",
+        "\
+The body of an `interface` holds only function signatures, one per line, each
+starting with `fn` and with no body. Types, constants, and helper functions belong at
+the top level of the module.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "expected-implementation",
+        "\
+The body of a `conform` block holds only the functions that implement its interface's
+requirements. A helper they share is an ordinary function at the top level of the
+module, which the implementations call like any other function.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "pub-conformance",
+        "\
+A conformance has no visibility. Whether a type meets an interface is one answer for
+the whole program, so it holds in every module that can name both the type and the
+interface. The functions inside a `conform` block keep their own `pub`, like any
+other function.
+
+See docs/spec/10-traits.md and
+docs/decisions/0133-an-interface-is-conformed-to-explicitly.md.",
     ),
     (
         "no-unsafe",

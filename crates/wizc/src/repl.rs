@@ -1132,6 +1132,8 @@ fn is_item(entry: &str) -> bool {
         "import ",
         "effect ",
         "test ",
+        "interface ",
+        "conform ",
     ] {
         if head.starts_with(keyword) {
             return true;

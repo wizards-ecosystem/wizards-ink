@@ -1,6 +1,7 @@
 mod controls;
 mod driver;
 mod expressions;
+mod items;
 mod literals;
 mod metering;
 mod patterns;
@@ -406,10 +407,20 @@ impl<'s> Parser<'s, '_, '_> {
     }
 
     fn name_keyword_diagnostic(&mut self) -> Result<Diagnostic, CompilerError> {
-        if self.nth(0)? == T::Reserved {
+        let kind = self.nth(0)?;
+        if kind == T::Reserved {
             return self.reserved_diagnostic();
         }
         let text = self.cur_text()?;
+        if matches!(kind, T::Interface | T::Conform) {
+            return self.meter.diagnostic(
+                "keyword-name",
+                self.cur_span()?,
+                format_args!(
+                    "`{text}` is a keyword and cannot be used as a name: ADR-0133 took it for interfaces at M1"
+                ),
+            );
+        }
         self.meter.diagnostic(
             "keyword-name",
             self.cur_span()?,
@@ -418,7 +429,7 @@ impl<'s> Parser<'s, '_, '_> {
     }
 
     fn reserved_diagnostic(&mut self) -> Result<Diagnostic, CompilerError> {
-        if self.nth(0)? == T::Opaque {
+        if matches!(self.nth(0)?, T::Opaque | T::Interface | T::Conform) {
             return self.name_keyword_diagnostic();
         }
         let text = self.cur_text()?;
@@ -427,7 +438,8 @@ impl<'s> Parser<'s, '_, '_> {
         _ if self.text_is(text, "do")? => self.meter.diagnostic("no-do-while", span, format_args!("Wizzy has no `do while` loop: use `loop` with an internal `break`")),
         _ if self.text_is(text, "where")? => self.meter.diagnostic("no-where-clause", span, format_args!("Wizzy has no `where` clauses: write bounds inline as `T: Ord`; match guards use `if`")),
         _ if self.text_is(text, "defer")? => self.meter.diagnostic("no-defer", span, format_args!("Wizzy has no `defer`: a resource binding is closed automatically when its scope exits")),
-        _ if self.text_is(text, "trait")? || self.text_is(text, "impl")? => self.meter.diagnostic("no-user-traits", span, format_args!("Wizzy has no `{text}` declarations: Eq, Ord, Hash, and Show are derived structurally")),
+        _ if self.text_is(text, "trait")? => self.meter.diagnostic("no-user-traits", span, format_args!("Wizzy has no `trait` declarations: declare an `interface`, and `conform` each type to it explicitly")),
+        _ if self.text_is(text, "impl")? => self.meter.diagnostic("no-user-traits", span, format_args!("Wizzy has no `impl` blocks: a `conform` block supplies an interface's functions, which stay ordinary functions")),
         _ if self.text_is(text, "unsafe")? => self.meter.diagnostic("no-unsafe", span, format_args!("Wizzy has no `unsafe` escape hatch: foreign authority belongs behind a component boundary or a generated native binding (ADR-0128)")),
         _ => match self.decided(text)? {
             Some(what) => self.meter.diagnostic("reserved-word", span, format_args!("`{text}` is reserved: {what}")),
@@ -555,6 +567,8 @@ impl<'s> Parser<'s, '_, '_> {
             T::Let => self.const_item()?,
             T::Test => self.test_item()?,
             T::Effect => self.effect_item()?,
+            T::Interface => self.interface_item()?,
+            T::Conform => self.conform_item()?,
             // A reserved word where an item goes names a whole construct Wizzy
             // does not have, so the whole construct is what is refused. Taking
             // only the word left `Foo {` to be reported as a missing newline
@@ -577,7 +591,7 @@ impl<'s> Parser<'s, '_, '_> {
                     "expected-item",
                     format_args!(
                         "{}",
-                        "expected an item: `import`, `struct`, `enum`, `fn`, `let`, or `test`"
+                        "expected an item: `import`, `struct`, `enum`, `fn`, `let`, `test`, `interface`, or `conform`"
                     ),
                 )?;
                 self.sync_to_newline()?;
@@ -1147,6 +1161,8 @@ fn token_name(kind: TokenKind) -> &'static str {
         T::Struct => "`struct`",
         T::Resource => "`resource`",
         T::Opaque => "`opaque`",
+        T::Interface => "`interface`",
+        T::Conform => "`conform`",
         T::Enum => "`enum`",
         T::Match => "`match`",
         T::Test => "`test`",
@@ -1368,6 +1384,64 @@ mod tests {
         parse_ok("let LIMIT = 100\n");
         parse_ok("fn main() uses io {\n    print(\"hi\")\n}\n");
         parse_ok("test \"adds\" {\n    assert 1 + 1 == 2\n}\n");
+    }
+
+    /// Both declarations parse into their own nodes, losslessly, and each is
+    /// refused by name until the checker that gives it a meaning lands.
+    #[test]
+    fn interface_and_conform_declarations_parse_and_wait_for_their_checker() {
+        let source = "pub interface Sink<Item> {\n    /// Takes one item.\n    fn take(sink: inout Self, item: Item) uses io\n    fn count(sink: Self) -> Int\n}\n\nconform shapes.Buffer<T: Show> to Sink<T> {\n    pub fn take(buffer: inout Buffer<T>, item: T) uses io {\n        print(\"{item}\")\n    }\n\n    fn count(buffer: Buffer<T>) -> Int {\n        0\n    }\n}\n";
+        let lexed = lex(source);
+        let parsed = parse(source, &lexed);
+        assert_eq!(parsed.tree.reconstruct(&lexed, source), source, "lossless");
+        let codes: Vec<_> = parsed.diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(codes, vec!["unchecked-interface", "unchecked-interface"]);
+        assert!(parsed.diagnostics[0].message.contains("ADR-0133"));
+        let tree = &parsed.tree;
+        let interface = tree
+            .node_of(tree.root, InterfaceItem)
+            .expect("an interface");
+        assert!(tree.node_of(interface, GenericParamList).is_some());
+        let requirements: Vec<_> = tree.nodes_of(interface, RequirementItem).collect();
+        assert_eq!(requirements.len(), 2);
+        assert!(tree.node_of(requirements[0], UsesClause).is_some());
+        assert!(tree.node_of(requirements[0], Block).is_none());
+        let conform = tree.node_of(tree.root, ConformItem).expect("a conformance");
+        let target = tree.node_of(conform, ConformTarget).expect("its type");
+        assert!(tree.node_of(target, GenericParamList).is_some());
+        assert!(tree.node_of(conform, PathType).is_some());
+        assert_eq!(tree.nodes_of(conform, FnItem).count(), 2);
+    }
+
+    #[test]
+    fn a_malformed_interface_or_conformance_is_one_refusal_per_mistake() {
+        let checked = ["unchecked-interface"];
+        for (source, expected) in [
+            (
+                "interface Describe {\n    fn describe(value: Self) -> String {\n        \"x\"\n    }\n}\n",
+                vec!["requirement-body"],
+            ),
+            (
+                "interface Describe {\n    let limit = 3\n    fn describe(value: Self) -> String\n}\n",
+                vec!["expected-requirement"],
+            ),
+            (
+                "conform Point to Describe {\n    let limit = 3\n}\n",
+                vec!["expected-implementation"],
+            ),
+            (
+                "pub conform Point to Describe {\n}\n",
+                vec!["pub-conformance"],
+            ),
+            ("conform Point Describe {\n}\n", vec!["expected"]),
+        ] {
+            reconstructs(source);
+            let found: Vec<_> = parse_codes(source)
+                .into_iter()
+                .filter(|code| !checked.contains(code))
+                .collect();
+            assert_eq!(found, expected, "{source}");
+        }
     }
 
     #[test]

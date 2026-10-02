@@ -1,0 +1,8 @@
+fn conform(value: Int) -> Int {
+    value
+}
+
+fn main() {
+    let conform = conform(1)
+    assert conform == 1
+}
