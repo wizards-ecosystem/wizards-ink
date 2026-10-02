@@ -524,3 +524,122 @@ initialization analysis keeps its pre-instruction owner check for pending-call p
 as before. The evidence that the table equals the base commit's plans at every instruction
 and every abnormal exit is in the
 [implementation record](wirm-plans-2026-09-22.md).
+
+## Metamorphic relations, 2026-10-02
+
+A metamorphic relation pairs a program with a rewrite of it that means the same thing by
+construction and requires each backend to answer the same for both. Backend agreement
+holds the tree walker and the VM to each other, so a defect they share passes it; a
+relation holds each backend to itself. This slice delivers the five rewrites the second
+level of [G-023's validation ladder](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
+names, held over the generated corpus of
+[`tests/differential.rs`](../../crates/wizc/tests/differential.rs) by
+[`tests/metamorphic.rs`](../../crates/wizc/tests/metamorphic.rs). It is `tested` evidence
+on that corpus, with each rewrite's construction `argued` from its code and checked by unit
+tests. It does not establish semantic preservation for other programs and does not close
+G-023, M1 or the Foundation gate.
+
+### What the generator records
+
+A rewrite reads facts the [generator](../../crates/wizc/tests/support/generated.rs) records
+where it writes each piece, instead of parsing the program again. Every name the generator
+binds is kept apart from the text around it, at its binding and at every read: the
+bindings of `main`, pattern bindings, loop locals, closure and function parameters, and the
+names of generated functions. A statement records the bindings of `main` it declares,
+whether it prints or calls something that does, and whether it may panic; a `let` of one
+name records its value. A piece may panic when it holds `Int` arithmetic, `Float`
+arithmetic (the [Float contract](../spec/03-types.md) panics on an infinite or NaN result
+and on division by zero), or a call to a function whose body may. No generated form
+suspends: the generator writes no `spawn`, `scope`, channel or sleep.
+
+The restructured generator writes byte-identical programs. A scratch test, run at the base
+and at the change and not committed, wrote every program the existing generated tests and
+the ignored soak draw (21,932 programs, 62,441,253 bytes); both files hash to sha256
+`00ba0a55aa53280f3abfbd81ff343d70424ac07ae1894ece5798179498cd3b30`. The runner the
+generated tests share (`outcome`, `native_outcome`, `per_seed`) moved with it from
+`tests/differential.rs` to the support module, unchanged, so both test binaries run
+programs and report seeds one way.
+
+### The five rewrites
+
+The rewrites live in [`metamorphic/transform.rs`](../../crates/wizc/tests/metamorphic/transform.rs).
+Each refuses a target whose condition fails rather than producing a program of another
+meaning.
+
+| Rewrite | Construction | Refused when |
+| --- | --- | --- |
+| Rename a bound name | Every recorded occurrence of the name becomes a name the program does not contain anywhere, so each read keeps its binding and nothing can capture one or be captured | The new name occurs in the program |
+| Reorder independent items | Two neighbouring generated functions trade places, or two neighbouring statements when the second reads nothing the first declares and at most one of them prints or may panic; no statement writes a binding another declares | Either condition fails |
+| Inline a `let` | A `let` of one name, whose value cannot panic, print or suspend and which is read exactly once, is removed and its read replaced by the value in parentheses; the bindings the value reads are the same bindings at the read, because no generated binding shares a name with one of `main` | The value may panic, or the binding is read other than once |
+| Extract a function | A run of one to three consecutive statements moves into a new function: the bindings of `main` it reads become parameters of the same names, passed by value, and each binding it declares that a later statement reads is written back through an `inout` parameter into a `var` the caller declares first with the generator's simplest value of its type; the function says `uses io` exactly when the run prints | The run is not consecutive |
+| Add a dead branch | `if false` holding a generated `print` over the bindings in scope goes between two statements | A binding the body reads is declared after it |
+
+Unit tests in the same file check each construction on the 720 programs of the backend
+differential, without running them. Renaming back restores the original text exactly. An
+admitted reorder, inline or extract meets its conditions and a refused one fails one; the
+corpus exercises every refusal (394 neighbouring statements refused because the second
+reads the first, 2,204 because both print or may panic, 97 lets whose value may panic, 425
+read other than once, and a run with a gap in every program of three or more statements).
+An admitted inline removes exactly the binding and adds exactly
+the parenthesized value. An extract passes exactly the bindings its run reads and writes
+back exactly the bindings later statements read. A dead branch begins with `if false` and
+leaves every other piece as it was. A further test checks the record itself: no binding of
+`main` is declared twice or written before its declaration, and no recorded name longer
+than one letter appears in the text around the recorded names. The one-letter names (`n`,
+`v`, `x`, `p`, `l`, `t`, `i`) are letters of other words, so that they are always recorded
+is `argued` from the generator's code.
+
+### How a relation is held
+
+For each relation and each of the backend differential's 12 seeds, the test draws that
+differential's programs in order and rewrites the first 60 the relation fits, choosing
+the target from a separate stream: 720 rewritten programs per relation. Renaming fits 720
+of the first 723 programs drawn, reordering 720 of 1,298, inlining 720 of 10,319 (at most
+1,021 for one seed), and extraction and dead branches every program. A program and its
+rewrite must print the same output and panic with the same message on the tree walker and
+on the VM, each backend compared with itself. The panic is compared by its message, not
+its location, because every rewrite moves code, as the formatting relation already does; a
+generated program never calls `exit`, so the same panic, or none, is the same exit status.
+Natively, the first 8 rewritten programs of each seed, 96 per relation, run on the VM with
+native regions and must agree in output, error output and panic message, before and after.
+
+A disagreement fails the test with the smallest list of pieces on which the rewrite still
+applies and still changes an observation, found by the existing shrinker; the rewrite's
+target follows the pieces the shrinker keeps. The failure path has its own test,
+`a_rewrite_that_changes_meaning_is_reported_on_a_smaller_program`: a branch made live is
+caught and reported on a smaller program that still shows the change. The relation tests
+are its success path.
+
+### Results
+
+All five relations hold on the tree walker and the VM over 720 rewritten programs each,
+and the rename, reorder, inline and dead-branch relations hold natively over 96 each
+(`tested`, Windows GNU debug build at the change).
+
+The extract relation does not hold natively. At seed 55, case 4, the rewritten program
+printed a different tree natively than on the VM. Reduced by hand to the differential
+prelude and `fn id(n: Int) -> Int { n }`, the statement
+`print("{id(match Some(7) { Some(q) => 3, _ => 0 })}")` prints `3` on the VM and `0`
+natively, in `main` or in a function it calls; with the match bound to a `let` first, with
+the call's result returned instead of interpolated, or with an `if` in place of the match,
+the two agree. The native differential's 96 programs never held this shape; moving the
+statement into a function changed what native code it reached. The fix belongs to the
+native tier, which is not part of this slice, so the native extract test is not added:
+it is not done, and nothing is disabled or skipped in its place.
+
+While the relations were written, the inline relation caught one unsound fact of the
+generator's own: `Float` arithmetic was recorded as unable to panic, so a `let` whose
+value divided a `Float` by zero was inlined past a `print`, and the panic moved after the
+output (seed 1, case 125). The fact now follows the Float contract, and the generated text
+did not change.
+
+### Limits
+
+The relations cover the generator's shapes and the five rewrites applied one at a time,
+never composed. A rewrite's meaning preservation rests on the recorded facts, whose
+soundness is `argued` from the generator and tested only as far as the relations
+themselves would expose it. Panic locations, the frames a panic prints, allocation and
+reference-count observations and scheduler behavior are not compared. Native execution is
+compared on 96 programs per relation. The generated programs hold no resources, no loops
+with `break` or `continue` and no suspension, so the relations say nothing about cleanup
+order, abnormal unwind or scheduling.
