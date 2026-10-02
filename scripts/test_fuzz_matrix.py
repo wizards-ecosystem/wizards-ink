@@ -236,9 +236,7 @@ class ValidationTests(unittest.TestCase):
                 "[build]\nrustflags = ['--cfg', 'unbound']\n", encoding="utf-8"
             )
             with self.assertRaisesRegex(ValueError, "cargo-home"):
-                cargo_configuration_policy(
-                    root, {"CARGO_HOME": str(cargo_home)}, [root.parent]
-                )
+                cargo_configuration_policy(root, {"CARGO_HOME": str(cargo_home)})
 
         with tempfile.TemporaryDirectory() as directory:
             parent = Path(directory) / "parent"
@@ -251,11 +249,7 @@ class ValidationTests(unittest.TestCase):
                 "[build]\nrustc-wrapper = '/unbound/wrapper'\n", encoding="utf-8"
             )
             with self.assertRaisesRegex(ValueError, r"parent[\\/]\.cargo[\\/]config"):
-                cargo_configuration_policy(
-                    root,
-                    {"CARGO_HOME": str(parent / "cargo-home")},
-                    [root.parent, parent.parent],
-                )
+                cargo_configuration_policy(root, {"CARGO_HOME": str(parent / "cargo-home")})
 
     def test_core_pattern_policy_rejects_piped_crash_handlers(self):
         with tempfile.TemporaryDirectory() as directory:
