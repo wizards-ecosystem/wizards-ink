@@ -745,10 +745,11 @@ fn a_repl_session_runs_its_compiler_work_as_uses_one_at_a_time() {
     assert_eq!(live(last.get()), [0; 7]);
 }
 
-/// A use opened inside another binds its own roots, releases them when it
-/// ends, by returning or by unwinding, and gives the outer use back its own.
+/// A use opened inside another joins it: its requests bind the outer use's
+/// roots, what they admit stays until the outer use ends, also when the inner
+/// use unwinds, and then it goes.
 #[test]
-fn a_use_inside_another_releases_its_own_roots_and_restores_the_outer_one() {
+fn a_use_inside_another_joins_it_until_the_outer_use_ends() {
     let db = RootDatabase::default();
     let store = Arc::clone(db.database().arena_store());
     let request = CompilerRequest::new(CompilerProfile::default());
@@ -762,19 +763,52 @@ fn a_use_inside_another_releases_its_own_roots_and_restores_the_outer_one() {
         for panics in [false, true] {
             let inner = catch_unwind(AssertUnwindSafe(|| {
                 db.with_database(|inner| {
-                    SourceFile::new(&request, inner, "inner.wzi".into(), String::new()).unwrap();
-                    assert_eq!(held(), (2, 2));
+                    let path = format!("inner{}.wzi", u8::from(panics));
+                    SourceFile::new(&request, inner, path, String::new()).unwrap();
                     if panics {
                         panic!("the inner use panics");
                     }
                 })
             }));
             assert_eq!(inner.is_err(), panics);
-            assert_eq!(held(), (1, 1));
         }
+        assert_eq!(held(), (1, 3));
         let again = SourceFile::new(&request, outer, "outer.wzi".into(), String::new()).unwrap();
         assert_eq!(again, first);
-        assert_eq!(held(), (1, 1));
     });
     assert_eq!(live(store.counts()), [0; 7]);
+}
+
+/// The three project helpers a REPL compile runs, with one request on one
+/// database. Each as a use of its own, the check analyzes the module and the
+/// prelude again, because the earlier uses took their records with them;
+/// inside one enclosing use, the helpers' uses join it and every phase of the
+/// two modules runs once, and the enclosing use still leaves nothing.
+#[test]
+fn project_helpers_inside_one_use_compute_each_phase_once() {
+    use crate::project;
+
+    let compile = |request: &CompilerRequest, db: &RootDatabase| {
+        let source = "fn main() {}\n".to_string();
+        let module =
+            project::analyze_source_with_request(request, db, "repl", "repl.wzi", source).unwrap();
+        let modules = project::with_prelude_with_request(request, db, vec![module]).unwrap();
+        project::check_modules_with_request(request, db, &modules, 0).unwrap();
+    };
+    let phases = |db: &RootDatabase| {
+        let counts = db.query_counts();
+        (counts.lex, counts.parse, counts.lower, counts.analyze)
+    };
+    let separate = RootDatabase::default();
+    let alone = CompilerRequest::new(CompilerProfile::default());
+    compile(&alone, &separate);
+    assert_eq!(phases(&separate), (4, 4, 4, 4));
+
+    let joined = RootDatabase::default();
+    let together = CompilerRequest::new(CompilerProfile::default());
+    joined.with_database(|_| compile(&together, &joined));
+    assert_eq!(phases(&joined), (2, 2, 2, 2));
+    assert_eq!(live(joined.arena_counts()), [0; 7]);
+    let (once, twice) = (together.usage(), alone.usage());
+    assert!(once.work < twice.work && once.storage < twice.storage);
 }

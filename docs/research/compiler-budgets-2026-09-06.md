@@ -429,6 +429,13 @@ the proposed replacement boundary. No G-024 or G-025 milestone is declared held.
 > outside the arenas, so the Salsa-lifecycle gap stated above is closed in the
 > implementation. The retained-state plateau over owner counts and logical capacity is the
 > evidence still to come, and no G-024 milestone is declared held.
+>
+> **2026-10-03, stage 4:** the retention gate holds every owner count and the logical
+> capacity to the plateau rule beside its structural bounds, and a release soak keeps every
+> live-bytes floor, owner count and logical capacity flat across its seven workloads, buffer
+> open and close among them ([results](../../benchmarks/editor-retention/RESULTS.md)). That
+> is the retained-state evidence G-024's holds clause names; holding the row is the owner's
+> decision, and its other conditions stay open.
 
 ## Determinism-pass phase accounting, 2026-09-12
 

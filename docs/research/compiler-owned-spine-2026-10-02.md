@@ -2,8 +2,7 @@
 
 - Date: 2026-10-02
 - Lifecycle: implementation record
-- Status: stages 1 to 3 and stage 4's gate implemented and tested on `lane/spine` from base
-  `ff3358c`; stage 4's retained soak follows in this record
+- Status: stages 1 to 4 implemented and tested on `lane/spine` from base `ff3358c`
 
 This record carries [ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md)
 from its first two migration steps, which landed on 2026-09-22 and 2026-09-23 (their
@@ -43,7 +42,10 @@ a Salsa check memo that owns a program record, ends only when stage 2 removes it
   ends.
 - The *ledger* is a request's account of the phase results it has paid for, per analysis
   role. A request pays for a result once per role, whether it computed the result or found
-  it published, so its bill does not depend on what the database already held.
+  it published, so its bill does not depend on what the database already held. A ledger
+  lives with the root it belongs to: for the request's life outside any use, and for one use
+  inside one, so a request that runs several uses of a database one after another pays each
+  use's phases.
 
 ## Stage 1: the frontend phases publish into cells
 
@@ -329,6 +331,7 @@ marked unpinned are derived from the code.
 | Admitting a source record (unpinned) | the path normalized, then the registry | the registry only | the record holds the file key (`admit_key`) |
 | A session's structural retirement walk | 55, 58 with a spare | 46, 47 | the shell (1), the modules (1 + 3 x 9), the checked tables and the entry (1 + 1), the module inputs and the revisions (1 + 3 each), the project flag (1), the role (3), and the versions (3, or 4 with a spare); the program input slot is gone, and a module input is one handle |
 | An edit's publication reserve, the larger of its commit and its drop (unpinned) | a commit: 8, the displaced spare module and spare program inputs (1 or 2 each), the modules and 3; a drop: 2 + 5 and the candidate's modules | a commit: 8, the replaced module input, the modules, the checked tables and the revision; a drop: 2, the index, module input, checked tables and revision, and the candidate's modules | the candidate holds no program input, and the spare's inputs are records whose release charges nothing; the whole reserve still refuses one unit short (`edit_publication_retirement_refuses_one_under_without_publishing`) |
+| A request that runs several helpers on one database, each a use of its own (unpinned) | one root and ledger carried the request's records and results from one call to the next | each use's root and ledger go when it ends, so a later helper computes and pays again the phases of a module an earlier one computed | a REPL compile's three project helpers analyze the session's module and the prelude twice: every phase count is 4 where it was 2, and the request's work and storage rise 10 and 19 percent, from 251,243 to 277,006 work and from 2,274,638 to 2,703,697 storage, in a reviewer's probe of `b83a1cf` and `c5b3f12`; the standard inventory and rename's validation run several helpers the same way. Stage 4 lets one enclosing use carry them |
 
 Warm calls that find their result in the request's own ledger cost what they did, and the
 work beyond admission of a warm `lex`, `lower_source`, `analyze_in` and program check is still
@@ -401,8 +404,8 @@ sources, modules, programs, roles, roots, cache cells, buckets, free slots and l
 capacity), the smallest value over the second half of the sampled window may not exceed
 the smallest over the first. The byte rule compares the same floors with an allowance; the
 owner rule has none, since a count is exact and one record more on the floor is growth.
-Comparing floors keeps the rule blind to a count that alternates between operations, as a
-spare version does, and sensitive to one that accumulates.
+Comparing floors keeps the rule from reading a count that differs between kinds of
+operation as growth, and sensitive to one that accumulates.
 
 The structural bounds of stage 2 stay beside the new rule: two roots and two programs, the
 active version of every input and the spare's one other, and the cells, names and buckets
@@ -418,7 +421,17 @@ refreshes the session with that (`prepare_refresh`), which replaces the session'
 A buffer over a file no program holds gets a session of its own, which closing drops. No
 other workload refreshes a session.
 
-**Tests** (`tested`: the retention test's 8 tests, in 284 s).
+A use opened inside another use of the same database now joins it instead of binding roots
+of its own (`root::scoped::Use`): the inner use's requests bind the outer use's roots and
+ledgers, and only the outer use's guard releases them, on every exit as before. A caller
+that runs several helpers on one database can therefore wrap them in one use and keep what
+each computed for the next, which stage 3's per-call uses lost (the last row of stage 3's
+cost table). The REPL compile (`repl.rs`), the standard inventory (`inventory.rs`) and
+rename's validation (`api/rename.rs`) are the callers that need the wrap, one each; those
+files are outside this record's change, so until they wrap their helpers, each still
+computes its module and prelude phases twice.
+
+**Tests** (`tested`: the retention test's 8 tests, in 284 s, and the root module's 18).
 
 - `an_owner_count_that_rises_inside_its_bound_fails_the_floor_rule`: a session that holds one
   version over the first half and two over the second stays inside the bounds and fails the
@@ -427,21 +440,43 @@ other workload refreshes a session.
   throughout leave every floor flat and fail the bounds.
 - `every_retained_owner_dimension_is_gated`: growth in any of the twelve dimensions at the
   last sample fails and names the owner.
+- `project_helpers_inside_one_use_compute_each_phase_once`: the three project helpers a
+  REPL compile runs, with one request on one database, compute every phase of the module
+  and the prelude twice as uses of their own (each count 4) and once inside one enclosing
+  use (each count 2), at a smaller bill in work and storage, and the enclosing use leaves
+  nothing. `a_use_inside_another_joins_it_until_the_outer_use_ends`: what an inner use
+  admits stays with the outer use's root, also when the inner use unwinds, until the outer
+  use ends.
 - The fast gate (`retained_editor_state_plateaus`): in every workload each owner count and
   the logical capacity stayed constant, at stage 3's values in the six earlier workloads,
   and the live-bytes floors of the two halves were equal. `buffer-open-close` holds what a
   freshly opened session holds, one root, one program, ten sources and modules, 41 cells,
   40 buckets and a logical capacity of 484, the values `session-cycles` holds.
 
-**What remains of the contract.** The soak (`WIZZY_RETENTION_SOAK=1`) is retained as
-`benchmarks/editor-retention/soak-<date>.json` and entered in
-`benchmarks/editor-retention/RESULTS.md`, from the revision that carries this gate.
+**The soak** (`tested`, one release run on one machine). `WIZZY_RETENTION_SOAK=1` ran the
+seven workloads at their full counts, from 25,000 to 100,000 operations each, from the clean
+tree of `82d34b2` in 4,624 s, retained as
+[soak-2026-10-03.json](../../benchmarks/editor-retention/soak-2026-10-03.json) and entered
+in [RESULTS.md](../../benchmarks/editor-retention/RESULTS.md). In every workload the
+live-bytes floors of the two halves are equal to the byte, and every owner count and the
+logical capacity holds one value across the window, so none of them has a positive slope
+against operation count while the project size is fixed. Other contributors' builds and
+tests held the machine's other build slots for most of the run, at a median processor load
+of 50 percent, which the wall times carry and the counts and bytes do not; it decides only
+which class each request of `cancelled-edits` falls in. The joining rule above came after
+this run and changes no path its workloads take: none of them opens a use inside another.
 
-The admission of each input still reads its whole text on every call. A request that checks
-a program admits every module of it by its text, as at the base: the request's source
-registry copies a text it has not seen and compares one it has, at about 5 units of work a
-byte, inside the request's declared source limits, and the copy goes with the request, so
-the cost is per operation and never retained. A constant-time repeated admission belongs to
-edit latency, which
+**What remains.** The admission of each input still reads its whole text on every call. A
+request that checks a program admits every module of it by its text, as at the base: the
+request's source registry copies a text it has not seen and compares one it has, at about 5
+units of work a byte, inside the request's declared source limits, and the copy goes with
+the request, so the cost is per operation and never retained. A constant-time repeated
+admission belongs to edit latency, which
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)'s scale
-gate measures, rather than to the retention G-024 bounds; it stays open there.
+gate measures, rather than to the retention G-024 bounds; it stays open there. The REPL
+compile, the standard inventory and rename's validation compute their phases twice until
+they wrap their helpers in one use. Whether the program cell records the check's bill and
+replays it on a hit, as phases do, is the owner's decision; under that rule a warm edit of a
+large program would be billed its whole check, so an edit that fits a limit today could
+refuse. G-024's other conditions, a frontend profile control on the CLI, the LSP and MCP, a
+nightly memory-ceiling job and the fuzzed diagnostic matrix, are outside this record.

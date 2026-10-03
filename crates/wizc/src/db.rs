@@ -91,10 +91,12 @@ impl RootDatabase {
         self.database.arenas.counts()
     }
 
-    /// Runs `work` as one use of this database. A request that binds to the
-    /// database during the use gets a root private to the use, which owns what
-    /// the request admits; the use's guard releases those roots when the use
-    /// ends, on success, error, cancellation or panic.
+    /// Runs `work` as one use of this database, or inside the use already open
+    /// on it. A request that binds to the database during the use gets a root
+    /// private to the use, which owns what the request admits; the guard of the
+    /// use that opened it releases those roots when that use ends, on success,
+    /// error, cancellation or panic. Helpers run inside one use therefore share
+    /// their roots and what they computed.
     pub(crate) fn with_database<'db, T>(&'db self, work: impl FnOnce(&'db Database) -> T) -> T {
         let _use = self.database.uses.open();
         work(&self.database)
