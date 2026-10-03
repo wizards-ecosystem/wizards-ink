@@ -54,7 +54,7 @@ anything; the prefixes bound what it may write.
 
 The fuzzing lane retired on 2026-09-22 when G-025 held
 ([declaration](research/milestone-declarations-2026-09-22.md)); `fuzz/`, its runner and its
-record returned to the owner. A fifth lane is drawn and not activated: **launch** would own `docs/launch/` without its two
+record returned to the owner. A sixth lane is drawn and not activated: **launch** would own `docs/launch/` without its two
 reserved files, `site/src/content/docs/`, `site/src/pages/`, and `README.md`, and work
 G-123, G-130 and G-131. Activating it means moving those three ids out of the parked table
 into a lane row. The surface lane was drawn on 2026-10-01 with G-046's first task contract:
