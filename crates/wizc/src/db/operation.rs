@@ -1,11 +1,12 @@
 mod admission;
 mod source;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hash};
 use std::ops::{Deref, DerefMut};
-use std::panic::{AssertUnwindSafe, resume_unwind};
+use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::compiler_control::materialize::{Budget, RetirementPermit, next_len, reserve_map};
@@ -13,11 +14,9 @@ use crate::compiler_control::{
     CompilerAnswer, CompilerControl, CompilerError, CompilerProfile, CompilerUsage,
 };
 
-use super::accounting::{
-    AnalysisRole, ArenaStore, Ledger, ModuleHandle, ProgramHandle, RoleHandle, SourceHandle,
-};
+use super::accounting::{AnalysisRole, ArenaStore, Ledger, ModuleHandle, RoleHandle, SourceHandle};
 use super::root::{RootHandle, ScopedRoot};
-use super::{Db, ModuleFile, Program, SourceFile};
+use super::{Db, ModuleFile, SourceFile};
 
 const INPUT_KEY_BYTES: u64 = 8;
 
@@ -28,6 +27,16 @@ pub struct Request {
     modules: Arc<Mutex<RequestState<admission::module::ModuleRegistry>>>,
     targets: Arc<Mutex<RequestState<admission::target::TargetRegistry>>>,
     bindings: Arc<Mutex<RequestState<Bindings>>>,
+    operating: Arc<AtomicBool>,
+}
+
+/// The request's one running operation, released when dropped.
+struct Claimed<'a>(&'a AtomicBool);
+
+impl Drop for Claimed<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 enum RequestState<T> {
@@ -197,7 +206,16 @@ impl Request {
                 admission::target::TargetRegistry::default(),
             ))),
             bindings: Arc::new(Mutex::new(RequestState::Ready(Bindings::default()))),
+            operating: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Claims the request for one operation; a second, overlapping one stops it.
+    fn claim(&self) -> Result<Claimed<'_>, CompilerError> {
+        if self.operating.swap(true, Ordering::AcqRel) {
+            return Err(self.stop(CompilerError::Invalidated));
+        }
+        Ok(Claimed(&self.operating))
     }
 
     pub(crate) fn control(&self) -> &CompilerControl {
@@ -417,7 +435,6 @@ struct Inputs {
     sources_capacity: u64,
     modules: HashMap<ModuleFile, (ModuleHandle, SourceHandle)>,
     modules_capacity: u64,
-    program: Option<(Program, ProgramHandle)>,
 }
 
 struct Entered<'a> {
@@ -463,10 +480,32 @@ impl Drop for Entered<'_> {
     }
 }
 
+thread_local! {
+    #[cfg_attr(all(windows, target_env = "gnu"), allow(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
+    static OPERATING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Marks this thread as inside an operation until dropped.
+struct Operating;
+
+impl Operating {
+    fn enter() -> Self {
+        OPERATING.with(|operating| operating.set(true));
+        Self
+    }
+}
+
+impl Drop for Operating {
+    fn drop(&mut self) {
+        OPERATING.with(|operating| operating.set(false));
+    }
+}
+
+/// Refuses to start an operation on a thread that is already inside one.
 pub(crate) fn require_detached(request: &Request) -> Result<(), CompilerError> {
     let control = request.control();
     request.poll()?;
-    if salsa::with_attached_database(|_| ()).is_some() {
+    if OPERATING.with(Cell::get) {
         control.stop(CompilerError::Invalidated);
         return Err(control.stop_reason().unwrap_or(CompilerError::Invalidated));
     }
@@ -480,45 +519,24 @@ pub(super) fn run<T>(
     work: impl FnOnce() -> Result<T, CompilerError>,
 ) -> Result<T, CompilerError> {
     require_detached(request)?;
+    let claimed = request.claim()?;
     let control = request.control();
     let bound = request.bind(db)?;
     let role = bound.store().retain_role(control, bound.root(), role)?;
-    salsa::attach(db, || {
-        let entered = db.operation_context().enter(request, bound, role)?;
-        let token = db.cancellation_token();
-        let registration = match control.register_signal(move || token.cancel()) {
-            Ok(registration) => registration,
-            Err(error) => {
-                control.stop(error.clone());
-                return Err(control.stop_reason().unwrap_or(error));
-            }
-        };
-        control.poll()?;
-        let result = salsa::Cancelled::catch(AssertUnwindSafe(|| {
-            let value = work();
-            db.unwind_if_revision_cancelled();
-            value
-        }));
-        // Retire the lease before Salsa clears this handle's cancellation flag.
-        drop(registration);
-        drop(entered);
-        match result {
-            Ok(Ok(value)) => finish_success(control, value),
-            Ok(Err(error)) => {
-                control.stop(error.clone());
-                Err(control.stop_reason().unwrap_or(error))
-            }
-            Err(salsa::Cancelled::Local) => match control.stop_reason() {
-                Some(error) => Err(error),
-                None => resume_unwind(Box::new(salsa::Cancelled::Local)),
-            },
-            Err(salsa::Cancelled::PendingWrite) => {
-                control.stop(CompilerError::Invalidated);
-                Err(control.stop_reason().unwrap_or(CompilerError::Invalidated))
-            }
-            Err(other) => resume_unwind(Box::new(other)),
+    let operating = Operating::enter();
+    let entered = db.operation_context().enter(request, bound, role)?;
+    control.poll()?;
+    let result = work();
+    drop(entered);
+    drop(operating);
+    drop(claimed);
+    match result {
+        Ok(value) => finish_success(control, value),
+        Err(error) => {
+            control.stop(error.clone());
+            Err(control.stop_reason().unwrap_or(error))
         }
-    })
+    }
 }
 
 pub(super) fn finish_success<T>(
@@ -608,37 +626,6 @@ pub(super) fn seed_module(
     remember(&control, sources, sources_capacity, file, source)
 }
 
-/// Seeds the program an operation checks; an operation checks one.
-pub(super) fn seed_program(
-    db: &dyn Db,
-    program: Program,
-    handle: ProgramHandle,
-) -> Result<(), CompilerError> {
-    let control = context(db).request.control;
-    control.work(1)?;
-    let mut inputs = db.operation_context().inputs.borrow_mut();
-    match inputs.program {
-        None => {
-            inputs.program = Some((program, handle));
-            Ok(())
-        }
-        Some(seeded) if seeded == (program, handle) => Ok(()),
-        Some(_) => Err(control.stop_error(CompilerError::Invalidated)),
-    }
-}
-
-pub(super) fn seeded_program(
-    db: &dyn Db,
-    program: Program,
-) -> Result<ProgramHandle, CompilerError> {
-    let control = context(db).request.control;
-    control.work(1)?;
-    match db.operation_context().inputs.borrow().program {
-        Some((seeded, handle)) if seeded == program => Ok(handle),
-        _ => Err(control.stop_error(CompilerError::Invalidated)),
-    }
-}
-
 fn remember<K: Copy + Eq + Hash, V: Copy + Eq>(
     budget: &dyn Budget,
     known: &mut HashMap<K, V>,
@@ -658,34 +645,12 @@ fn remember<K: Copy + Eq + Hash, V: Copy + Eq>(
     Ok(())
 }
 
-pub(super) fn outcome<T>(db: &dyn Db, result: Result<T, CompilerError>) -> T {
-    match result {
-        Ok(value) => {
-            db.unwind_if_revision_cancelled();
-            value
-        }
-        Err(error) => {
-            let active = context(db);
-            active.request.control.stop(error);
-            db.cancellation_token().cancel();
-            db.unwind_if_revision_cancelled();
-            unreachable!("stopped compiler query did not unwind")
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::compiler_control::{CompilerLimits, CompilerProfile};
     use crate::db::SalsaDatabase;
     use crate::db::accounting::{AnalysisPurpose, PhaseKey};
-    use salsa::Database;
-
-    fn charge(db: &dyn Db, usage: CompilerUsage) {
-        let active = context(db);
-        outcome(db, active.request.control.charge(usage));
-    }
 
     fn poll(db: &dyn Db) -> Result<(), CompilerError> {
         context(db).request.control.poll()
@@ -1294,22 +1259,12 @@ mod tests {
         }
     }
 
-    #[salsa::input]
-    struct OrdinaryInput {
-        #[returns(copy)]
-        value: u32,
-    }
-
-    #[salsa::tracked(returns(copy))]
-    fn ordinary_query(db: &dyn Db, input: OrdinaryInput) -> u32 {
-        charge(
-            db,
-            CompilerUsage {
-                work: 2,
-                ..CompilerUsage::default()
-            },
-        );
-        input.value(db)
+    fn ordinary_work(db: &dyn Db) -> Result<u32, CompilerError> {
+        context(db).request.control.charge(CompilerUsage {
+            work: 2,
+            ..CompilerUsage::default()
+        })?;
+        Ok(7)
     }
 
     /// The warm-up request stays alive so every later request finds its role
@@ -1317,17 +1272,10 @@ mod tests {
     #[test]
     fn a_budget_stop_leaves_the_database_handle_ready_for_a_new_operation() {
         let db = SalsaDatabase::default();
-        let input = OrdinaryInput::new(&db, 7);
         let warm = Request::new(CompilerProfile::default());
-        assert_eq!(
-            run(&db, &warm, &role(), || Ok(ordinary_query(&db, input))),
-            Ok(7)
-        );
+        assert_eq!(run(&db, &warm, &role(), || ordinary_work(&db)), Ok(7));
         let measured = Request::new(CompilerProfile::default());
-        assert_eq!(
-            run(&db, &measured, &role(), || Ok(ordinary_query(&db, input))),
-            Ok(7)
-        );
+        assert_eq!(run(&db, &measured, &role(), || ordinary_work(&db)), Ok(7));
         let full = measured.control().usage().work;
         let limited = Request::new(
             CompilerLimits {
@@ -1337,15 +1285,11 @@ mod tests {
             .validate()
             .unwrap(),
         );
-        let first = run(&db, &limited, &role(), || Ok(ordinary_query(&db, input)));
+        let first = run(&db, &limited, &role(), || ordinary_work(&db));
         assert_eq!(first, Err(limited.control().stop_reason().unwrap()));
-        assert!(!db.cancellation_token().is_cancelled());
 
         let next = Request::new(CompilerProfile::default());
-        assert_eq!(
-            run(&db, &next, &role(), || Ok(ordinary_query(&db, input))),
-            Ok(7)
-        );
+        assert_eq!(run(&db, &next, &role(), || ordinary_work(&db)), Ok(7));
         assert_eq!(next.control().usage().work, full);
     }
 
@@ -1364,7 +1308,6 @@ mod tests {
             }),
             Ok(())
         );
-        assert!(!db.cancellation_token().is_cancelled());
         assert_eq!(
             first.control().stop_reason(),
             Some(CompilerError::Cancelled)
@@ -1395,22 +1338,41 @@ mod tests {
         drop(entered);
     }
 
+    /// An operation started inside another on the same thread, even on another
+    /// database, is refused; the outer one finishes and the thread is free again.
     #[test]
-    fn an_external_attachment_cannot_own_the_operation_token_reset() {
-        let db = SalsaDatabase::default();
-        let first = Request::new(CompilerProfile::default());
+    fn an_operation_inside_another_on_the_same_thread_is_refused() {
+        let outer_db = SalsaDatabase::default();
+        let inner_db = SalsaDatabase::default();
+        let outer = Request::new(CompilerProfile::default());
+        let inner = Request::new(CompilerProfile::default());
         let called = std::cell::Cell::new(false);
-        db.attach(|_| {
-            assert_eq!(
-                run(&db, &first, &role(), || {
-                    called.set(true);
-                    Ok(())
-                }),
-                Err(CompilerError::Invalidated)
-            );
-            assert!(!db.cancellation_token().is_cancelled());
+        let finished = run(&outer_db, &outer, &role(), || {
+            let nested = run(&inner_db, &inner, &role(), || {
+                called.set(true);
+                Ok(())
+            });
+            assert_eq!(nested, Err(CompilerError::Invalidated));
+            poll(&outer_db)
         });
+        assert_eq!(finished, Ok(()));
         assert!(!called.get());
+        assert_eq!(inner.try_publish(), Err(CompilerError::Invalidated));
+        outer.try_publish().unwrap();
+        let next = Request::new(CompilerProfile::default());
+        assert_eq!(run(&inner_db, &next, &role(), || poll(&inner_db)), Ok(()));
+    }
+
+    #[test]
+    fn a_panicking_operation_frees_its_thread_and_its_database() {
+        let db = SalsaDatabase::default();
+        let panicking = Request::new(CompilerProfile::default());
+        let unwound = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            run(&db, &panicking, &role(), || -> Result<(), CompilerError> {
+                panic!("the operation panics")
+            })
+        }));
+        assert!(unwound.is_err());
         let next = Request::new(CompilerProfile::default());
         assert_eq!(run(&db, &next, &role(), || poll(&db)), Ok(()));
     }
@@ -1429,7 +1391,6 @@ mod tests {
             Err(CompilerError::Invalidated)
         );
         assert!(!called.get());
-        assert!(!db.cancellation_token().is_cancelled());
         let next = Request::new(CompilerProfile::default());
         assert_eq!(run(&db, &next, &role(), || poll(&db)), Ok(()));
     }
@@ -1467,6 +1428,5 @@ mod tests {
             request.control().try_publish(),
             Err(CompilerError::Invalidated)
         );
-        assert!(!db.cancellation_token().is_cancelled());
     }
 }

@@ -15,6 +15,7 @@ use crate::syntax::parser::Parsed;
 
 use super::arena::{Arena, Handle, Reserved};
 use super::intern::{BucketSlot, Buckets, Interner, TextHandle};
+use super::queries::CheckedProgram;
 use super::root::{Owned, RootHandle, RootSet};
 
 const MAX_PHASE_NODES: usize = 4;
@@ -69,6 +70,8 @@ pub(super) struct ProgramRecord {
     implicit_prelude: Option<ModuleHandle>,
     fingerprint: u64,
     position: u32,
+    /// The whole-program check of this version.
+    check: Option<Arc<CheckedProgram>>,
 }
 
 pub(super) type ProgramHandle = Handle<ProgramRecord>;
@@ -106,7 +109,10 @@ pub(super) struct ModuleTexts {
     pub(super) is_prelude: bool,
 }
 
-/// Live records, returned slots and reserved slots of one database's arenas.
+/// What one database's store holds: its live records, the published cells
+/// they carry, its fingerprint buckets, the slots its free lists hold for
+/// reuse, and every slot its arenas, free lists, indexes, buckets and root
+/// sets have reserved.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[doc(hidden)]
 pub struct ArenaCounts {
@@ -117,6 +123,7 @@ pub struct ArenaCounts {
     pub roles: usize,
     pub roots: usize,
     pub cache_cells: usize,
+    pub buckets: usize,
     pub free_slots: usize,
     pub logical_capacity: u64,
 }
@@ -200,6 +207,10 @@ impl<R: Copy + Eq + Hash, C: Default> Keyed<R, C> {
         let entry = self.arena.release(handle)?;
         self.index.remove(&entry.record);
         Some(entry)
+    }
+
+    fn logical_capacity(&self) -> u64 {
+        self.arena.logical_capacity() + self.index_capacity
     }
 }
 
@@ -400,11 +411,45 @@ impl Drop for Taking<'_> {
         for taken in self.held.iter_mut().filter_map(Option::take) {
             match taken {
                 Taken::Text(text) => self.arenas.texts.release(text),
-                Taken::Owned(owned) => self.arenas.release_owned(owned),
+                Taken::Owned(owned) => release_with(owned, &mut |owned| self.arenas.free(owned)),
             }
         }
         for module in std::mem::take(&mut self.modules) {
-            self.arenas.release_module(module);
+            release_with(Owned::Module(module), &mut |owned| self.arenas.free(owned));
+        }
+    }
+}
+
+/// What a record held when its last owner let it go: its published results
+/// and the references it owned, which are released in turn.
+enum Freed {
+    Source(SourceCells),
+    Module(ModuleCells, SourceHandle),
+    Program(ProgramRecord),
+}
+
+/// Releases `owned` and whatever only it kept alive, one record per call of
+/// `free`. A freed record's results drop after `free` has returned, so a
+/// `free` that leases the store frees them outside the lease.
+fn release_with(owned: Owned, free: &mut impl FnMut(Owned) -> Option<Freed>) {
+    match free(owned) {
+        None => {}
+        Some(Freed::Source(cells)) => drop(cells),
+        Some(Freed::Module(cells, source)) => {
+            drop(cells);
+            release_with(Owned::Source(source), free);
+        }
+        Some(Freed::Program(record)) => {
+            let ProgramRecord {
+                modules,
+                implicit_prelude,
+                check,
+                ..
+            } = record;
+            drop(check);
+            for module in modules.into_iter().chain(implicit_prelude) {
+                release_with(Owned::Module(module), free);
+            }
         }
     }
 }
@@ -453,14 +498,6 @@ impl Arenas {
             .insert(budget, SourceRecord { file, text })?;
         taking.hand_on();
         Ok(source)
-    }
-
-    fn release_source(&mut self, source: SourceHandle) {
-        if let Some(entry) = self.sources.release(source) {
-            self.cells -= filled(&entry.cells);
-            self.texts.release(entry.record.text);
-            self.texts.release(entry.record.file);
-        }
     }
 
     fn intern_module(
@@ -512,15 +549,6 @@ impl Arenas {
         Ok(module)
     }
 
-    fn release_module(&mut self, module: ModuleHandle) {
-        if let Some(entry) = self.modules.release(module) {
-            self.cells -= filled(&entry.cells);
-            self.release_source(entry.record.source);
-            self.texts.release(entry.record.original_path);
-            self.texts.release(entry.record.name);
-        }
-    }
-
     fn intern_program(
         &mut self,
         budget: &dyn Budget,
@@ -560,19 +588,9 @@ impl Arenas {
                 implicit_prelude,
                 fingerprint,
                 position: 0,
+                check: None,
             },
         ))
-    }
-
-    fn release_program(&mut self, program: ProgramHandle) {
-        if let Some(record) = self.programs.release(program) {
-            for module in record.modules {
-                self.release_module(module);
-            }
-            if let Some(prelude) = record.implicit_prelude {
-                self.release_module(prelude);
-            }
-        }
     }
 
     fn intern_role(
@@ -629,15 +647,6 @@ impl Arenas {
         Ok(handle)
     }
 
-    fn release_role(&mut self, role: RoleHandle) {
-        if let Some(entry) = self.roles.release(role) {
-            if let RolePurpose::Speculation(selection) = entry.record.purpose {
-                self.texts.release(selection);
-            }
-            self.texts.release(entry.record.root);
-        }
-    }
-
     /// Hands the caller's reference to the root; a reference the root already
     /// holds, or a refused adoption, releases it instead.
     fn adopt(
@@ -654,19 +663,36 @@ impl Arenas {
         Ok(())
     }
 
-    fn release_owned(&mut self, owned: Owned) {
+    /// Drops one owner of `owned`. When that was the last, the record and its
+    /// texts go, and what it held comes back.
+    fn free(&mut self, owned: Owned) -> Option<Freed> {
         match owned {
-            Owned::Source(source) => self.release_source(source),
-            Owned::Module(module) => self.release_module(module),
-            Owned::Program(program) => self.release_program(program),
-            Owned::Role(role) => self.release_role(role),
-        }
-    }
-
-    fn release_root(&mut self, root: RootHandle) {
-        if let Some(record) = self.roots.release(root) {
-            for owned in record.into_members() {
-                self.release_owned(owned);
+            Owned::Source(source) => {
+                let entry = self.sources.release(source)?;
+                self.cells -= filled(&entry.cells);
+                self.texts.release(entry.record.text);
+                self.texts.release(entry.record.file);
+                Some(Freed::Source(entry.cells))
+            }
+            Owned::Module(module) => {
+                let entry = self.modules.release(module)?;
+                self.cells -= filled(&entry.cells);
+                self.texts.release(entry.record.original_path);
+                self.texts.release(entry.record.name);
+                Some(Freed::Module(entry.cells, entry.record.source))
+            }
+            Owned::Program(program) => {
+                let record = self.programs.release(program)?;
+                self.cells -= usize::from(record.check.is_some());
+                Some(Freed::Program(record))
+            }
+            Owned::Role(role) => {
+                let entry = self.roles.release(role)?;
+                if let RolePurpose::Speculation(selection) = entry.record.purpose {
+                    self.texts.release(selection);
+                }
+                self.texts.release(entry.record.root);
+                None
             }
         }
     }
@@ -726,6 +752,7 @@ impl Arenas {
             roles: self.roles.arena.live(),
             roots: self.roots.live(),
             cache_cells: self.cells,
+            buckets: self.texts.buckets() + self.programs.buckets.len(),
             free_slots: self.texts.free_slots()
                 + self.sources.arena.free_slots()
                 + self.modules.arena.free_slots()
@@ -733,10 +760,11 @@ impl Arenas {
                 + self.roles.arena.free_slots()
                 + self.roots.free_slots(),
             logical_capacity: self.texts.logical_capacity()
-                + self.sources.arena.logical_capacity()
-                + self.modules.arena.logical_capacity()
+                + self.sources.logical_capacity()
+                + self.modules.logical_capacity()
                 + self.programs.arena.logical_capacity()
-                + self.roles.arena.logical_capacity()
+                + self.programs.buckets.logical_capacity()
+                + self.roles.logical_capacity()
                 + self.roots.logical_capacity(),
         }
     }
@@ -755,15 +783,21 @@ struct StoreState {
 pub(super) const RELEASE_ON_LEASING_THREAD: &str =
     "an arena release on the thread that holds the store's lease would wait for itself";
 
+#[cfg(test)]
+type ReturnObserver = Box<dyn FnMut(ArenaCounts) + Send>;
+
 /// One database's arenas. Metered work runs on a lease with the mutex
-/// released; releases wait for the lease, and they charge nothing. Every
-/// operation releases what it took before it fails or unwinds, so a lease
-/// always returns the arenas whole.
+/// released; releases wait for the lease, and they charge nothing. A release
+/// leases the store for one record at a time and drops the results a freed
+/// record held after returning the lease. Every operation releases what it
+/// took before it fails or unwinds, so a lease always returns the arenas whole.
 pub(crate) struct ArenaStore {
     state: Mutex<StoreState>,
     returned: Condvar,
     #[cfg(test)]
     inside_next_lease: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    #[cfg(test)]
+    after_each_return: Mutex<Option<ReturnObserver>>,
 }
 
 struct StoreLease<'a> {
@@ -795,10 +829,13 @@ impl Drop for StoreLease<'_> {
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        state.counts = arenas.counts();
+        let counts = arenas.counts();
+        state.counts = counts;
         state.arenas = StoreArenas::Ready(arenas);
         drop(state);
         self.store.returned.notify_all();
+        #[cfg(test)]
+        self.store.run_after_return(counts);
     }
 }
 
@@ -812,6 +849,8 @@ impl Default for ArenaStore {
             returned: Condvar::new(),
             #[cfg(test)]
             inside_next_lease: Mutex::new(None),
+            #[cfg(test)]
+            after_each_return: Mutex::new(None),
         }
     }
 }
@@ -875,8 +914,14 @@ impl ArenaStore {
         self.lease(budget)?.roots.create(budget)
     }
 
+    /// Releases `root` and everything only it kept alive.
     pub(super) fn release_root(&self, root: RootHandle) {
-        self.lease_for_release().release_root(root);
+        let Some(record) = self.lease_for_release().roots.release(root) else {
+            return;
+        };
+        for owned in record.into_members() {
+            release_with(owned, &mut |owned| self.lease_for_release().free(owned));
+        }
     }
 
     pub(super) fn retain_source(
@@ -986,17 +1031,53 @@ impl ArenaStore {
         Ok(PreparedCell { lease, key })
     }
 
-    /// One more reference to `program`, held by the check that read it.
-    pub(super) fn own_program(
-        self: &Arc<Self>,
+    /// The check published for `program`: a transient reference, from which
+    /// the caller makes the handle it prepaid.
+    pub(super) fn published_check(
+        &self,
         budget: &dyn Budget,
         program: ProgramHandle,
-    ) -> Result<ProgramOwner, CompilerError> {
-        self.lease(budget)?.programs.arena.retain(budget, program)?;
-        Ok(ProgramOwner {
-            store: Arc::clone(self),
-            program,
-        })
+    ) -> Result<Option<Arc<CheckedProgram>>, CompilerError> {
+        let arenas = self.lease(budget)?;
+        let published = arenas
+            .programs
+            .arena
+            .resolve(budget, program)?
+            .check
+            .clone();
+        budget.poll()?;
+        Ok(published)
+    }
+
+    /// Leases the store to publish `program`'s check: its record must still be
+    /// live, its cell empty, and the operation not stopped.
+    pub(super) fn prepare_check(
+        &self,
+        budget: &dyn Budget,
+        program: ProgramHandle,
+    ) -> Result<PreparedCheck<'_>, CompilerError> {
+        let mut lease = self.lease(budget)?;
+        let empty = matches!(
+            lease.programs.arena.update(program),
+            Some(record) if record.check.is_none()
+        );
+        if !empty {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+        budget.poll()?;
+        Ok(PreparedCheck { lease, program })
+    }
+
+    /// Makes `root` an owner of `program`.
+    pub(super) fn adopt_program(
+        &self,
+        budget: &dyn Budget,
+        root: RootHandle,
+        program: ProgramHandle,
+    ) -> Result<(), CompilerError> {
+        let mut arenas = self.lease(budget)?;
+        arenas.programs.arena.retain(budget, program)?;
+        arenas.adopt(budget, root, Owned::Program(program))
     }
 
     #[cfg(test)]
@@ -1015,6 +1096,23 @@ impl ArenaStore {
         let work = self.inside_next_lease.lock().unwrap().take();
         if let Some(work) = work {
             work();
+        }
+    }
+
+    /// Runs `observe` with the store's counts each time a lease is returned.
+    #[cfg(test)]
+    pub(super) fn after_each_return(&self, observe: impl FnMut(ArenaCounts) + Send + 'static) {
+        *self.after_each_return.lock().unwrap() = Some(Box::new(observe));
+    }
+
+    #[cfg(test)]
+    fn run_after_return(&self, counts: ArenaCounts) {
+        let mut observer = self
+            .after_each_return
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(observe) = observer.as_mut() {
+            observe(counts);
         }
     }
 }
@@ -1073,15 +1171,21 @@ impl PreparedCell<'_> {
     }
 }
 
-/// One reference to a program record, released when dropped.
-pub(super) struct ProgramOwner {
-    store: Arc<ArenaStore>,
+/// A program's check cell and the store lease that will fill it.
+pub(super) struct PreparedCheck<'a> {
+    lease: StoreLease<'a>,
     program: ProgramHandle,
 }
 
-impl Drop for ProgramOwner {
-    fn drop(&mut self) {
-        self.store.lease_for_release().release_program(self.program);
+impl PreparedCheck<'_> {
+    pub(super) fn publish(mut self, checked: Arc<CheckedProgram>) {
+        self.lease
+            .programs
+            .arena
+            .update(self.program)
+            .expect("a prepared check stays live")
+            .check = Some(checked);
+        self.lease.cells += 1;
     }
 }
 

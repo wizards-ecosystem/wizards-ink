@@ -55,20 +55,6 @@ impl ModuleFile {
     }
 }
 
-/// Reads every field of `file`, which makes it a dependency of the calling query.
-pub(super) fn depend_on_source(db: &dyn Db, file: SourceFile) {
-    file.path(db);
-    file.text(db);
-}
-
-/// Reads every field of `module` and of its source, which makes them
-/// dependencies of the calling query.
-pub(super) fn depend_on_module(db: &dyn Db, module: ModuleFile) {
-    module.name(db);
-    module.origin(db);
-    depend_on_source(db, module.source(db));
-}
-
 pub(super) struct ModuleView<'db> {
     pub(super) name: &'db str,
     pub(super) path: &'db str,

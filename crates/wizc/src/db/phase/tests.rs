@@ -109,9 +109,11 @@ fn assert_lower_dag(node: &CompletedPhase) {
 }
 
 // These fixed payload builders exercise the cells and their accounting, not
-// frontend semantics.
+// frontend semantics. Each work starts by checking that the miss admitted its
+// publication before it.
 fn lex_phase(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, CompilerError> {
     phase(db, key(db, file, PhaseKey::Lex)?, |meter| {
+        assert_eq!(meter.exclusive.get(), PUBLISHED);
         meter.charge(usage(1, 8))?;
         meter.charge(usage(1, 8))?;
         let end = u32::try_from(file.text(db).len()).unwrap();
@@ -128,6 +130,7 @@ fn lex_phase(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, Compi
 
 fn parse_phase(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, CompilerError> {
     phase(db, key(db, file, PhaseKey::Parse)?, |meter| {
+        assert_eq!(meter.exclusive.get(), PUBLISHED);
         meter.charge(usage(1, 8))?;
         let lex = lex_phase(db, file)?;
         meter.charge(usage(2, 16))?;
@@ -159,6 +162,7 @@ fn lower_with(
     during: impl FnOnce(&PhaseMeter<'_>) -> Result<(), CompilerError>,
 ) -> Result<Arc<CompletedPhase>, CompilerError> {
     phase(db, key(db, file, PhaseKey::Lower)?, |meter| {
+        assert_eq!(meter.exclusive.get(), PUBLISHED);
         meter.charge(usage(2, 16))?;
         let lex = lex_phase(db, file)?;
         let parse = parse_phase(db, file)?;
@@ -191,18 +195,6 @@ fn retained_phase(
         .unwrap()
 }
 
-#[salsa::tracked(returns(copy))]
-fn observed_end(db: &dyn Db, file: SourceFile) -> u32 {
-    db.query_counters()
-        .check
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let node = operation::outcome(db, lex_phase(db, file));
-    let PhaseValue::Lex(value) = &node.value else {
-        panic!("the test leaf returns its lexical payload")
-    };
-    value.tokens[0].span.end
-}
-
 #[test]
 fn a_warm_parent_admits_all_children_without_double_billing_shared_dependencies() {
     let db = SalsaDatabase::default();
@@ -229,28 +221,37 @@ fn a_warm_parent_admits_all_children_without_double_billing_shared_dependencies(
     drop(cold);
 }
 
+type SourceBuilder = fn(&dyn Db, SourceFile) -> Result<Arc<CompletedPhase>, CompilerError>;
+
+/// Two inputs with one file and text are one source version. Each read of the
+/// second runs in a request of its own while the first request still owns the
+/// record, so only the cells can answer it.
 #[test]
 fn identical_inputs_share_one_record_and_its_cells() {
     let db = SalsaDatabase::default();
     let first = input_source(&db, "ordinary.wzi", "a");
     let second = input_source(&db, "ordinary.wzi", "a");
     assert!(first != second);
-    let request = request();
-    operation::run(&db, &request, &check(), || {
-        let original = lower_phase(&db, first)?;
-        assert_lower_dag(&original);
-        let counts = db.query_counts();
-        assert!(Arc::ptr_eq(&original, &lower_phase(&db, second)?));
-        let PhaseDependencies::Lower { lex, parse } = &original.dependencies else {
-            panic!("lowering returned another dependency topology")
-        };
-        assert!(Arc::ptr_eq(lex, &lex_phase(&db, second)?));
-        assert!(Arc::ptr_eq(parse, &parse_phase(&db, second)?));
-        assert_eq!(db.query_counts(), counts);
-        Ok(())
-    })
-    .unwrap();
+    let owner = request();
+    let original = operation::run(&db, &owner, &check(), || lower_phase(&db, first)).unwrap();
+    assert_lower_dag(&original);
+    let counts = db.query_counts();
+    let PhaseDependencies::Lower { lex, parse } = &original.dependencies else {
+        panic!("lowering returned another dependency topology")
+    };
+    let reads: [(SourceBuilder, &Arc<CompletedPhase>); 3] = [
+        (lex_phase, lex),
+        (parse_phase, parse),
+        (lower_phase, &original),
+    ];
+    for (read, published) in reads {
+        let reader = request();
+        let found = operation::run(&db, &reader, &check(), || read(&db, second)).unwrap();
+        assert!(Arc::ptr_eq(&found, published));
+    }
+    assert_eq!(db.query_counts(), counts);
     assert_eq!(db.arena_store().counts().sources, 1);
+    drop(owner);
 }
 
 #[test]
@@ -299,39 +300,21 @@ fn sequential_roles_share_the_cells_but_each_owe_the_full_dag() {
     assert_eq!(db.query_counts(), counts);
 }
 
-/// The Salsa check memo of this stage reads a phase through its input, so an
-/// input change reruns the memo, which finds an equal record's cell.
+/// A changed input is the version its new text names: where another input
+/// already published that version, the changed one reads its cell.
 #[test]
-fn a_memo_over_a_phase_reruns_on_an_input_change_and_reuses_an_equal_records_cell() {
+fn a_changed_input_reads_the_cell_an_equal_input_published() {
     let mut db = SalsaDatabase::default();
     let first = input_source(&db, "ordinary.wzi", "a");
     let second = input_source(&db, "ordinary.wzi", "bb");
-    let initial = request();
-    assert_eq!(
-        operation::run(&db, &initial, &check(), || Ok(observed_end(&db, first))),
-        Ok(1)
-    );
-    drop(initial);
+    let holder = request();
+    let published = operation::run(&db, &holder, &check(), || lex_phase(&db, second)).unwrap();
     first.set_text(&mut db).to("bb".into());
-
     let next = request();
-    operation::run(&db, &next, &check(), || {
-        let retained = lex_phase(&db, second)?;
-        assert_eq!(observed_end(&db, first), 2);
-        assert!(Arc::ptr_eq(&retained, &lex_phase(&db, first)?));
-        Ok(())
-    })
-    .unwrap();
-    // "a" lexed once, "bb" once for both inputs; the memo ran twice.
-    assert_eq!((db.query_counts().lex, db.query_counts().check), (2, 2));
-
-    first.set_text(&mut db).to("ccc".into());
-    let last = request();
-    assert_eq!(
-        operation::run(&db, &last, &check(), || Ok(observed_end(&db, first))),
-        Ok(3)
-    );
-    assert_eq!((db.query_counts().lex, db.query_counts().check), (3, 3));
+    let changed = operation::run(&db, &next, &check(), || lex_phase(&db, first)).unwrap();
+    assert!(Arc::ptr_eq(&changed, &published));
+    assert_eq!(db.query_counts().lex, 1);
+    drop(holder);
 }
 
 #[test]

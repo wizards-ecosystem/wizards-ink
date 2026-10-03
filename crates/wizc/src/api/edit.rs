@@ -77,6 +77,7 @@ impl PreparedSessionEdit<'_> {
                 } = *edited;
                 self.session.module_files[index].publish(module_file);
                 self.session.program.publish(program);
+                self.session.versions.publish();
                 self.session.modules = modules;
                 self.session.checked = checked;
                 self.session.revisions[index] = revision;
@@ -115,6 +116,7 @@ impl Session {
             db,
             program,
             module_files,
+            versions,
             revisions,
             complete_project,
             role,
@@ -124,6 +126,7 @@ impl Session {
             db,
             program,
             module_files,
+            versions,
             revisions,
             complete_project,
             role,
@@ -259,9 +262,11 @@ impl Session {
             }
         };
         request.work(1)?;
-        let pair = self
+        let (pair, version) = self
             .db
             .with_database(|db| request.checked_program_in(db, program, &self.role))?;
+        self.db
+            .with_database(|db| self.versions.stage(control, db, version))?;
         request.work(1)?;
         let modules = project::copy_modules(request, &pair.modules)?;
         control.charge_work(1)?;
@@ -430,9 +435,17 @@ fn input_slots_retirement_work<T>(
     request: &CompilerRequest,
     slots: &InputSlots<T>,
 ) -> Result<u64, CompilerError> {
+    active_and_spare_retirement_work(request, slots.spare.is_some())
+}
+
+/// An active owner and an optional spare one, each one scalar.
+fn active_and_spare_retirement_work(
+    request: &CompilerRequest,
+    has_spare: bool,
+) -> Result<u64, CompilerError> {
     request.work(1)?;
     let active = scalar_retirement_work(request)?;
-    let spare = option_handle_retirement_work(request, slots.spare.is_some())?;
+    let spare = option_handle_retirement_work(request, has_spare)?;
     add_work(request, add_work(request, 1, active)?, spare)
 }
 
@@ -479,6 +492,11 @@ fn session_retirement_work(
     work = add_work(
         request,
         work,
+        active_and_spare_retirement_work(request, session.versions.has_spare())?,
+    )?;
+    work = add_work(
+        request,
+        work,
         scalar_vec_retirement_work(request, &session.revisions)?,
     )?;
     work = add_work(request, work, scalar_retirement_work(request)?)?;
@@ -502,6 +520,11 @@ fn session_without_modules_retirement_work(
         request,
         work,
         input_slots_vec_retirement_work(request, &session.module_files)?,
+    )?;
+    work = add_work(
+        request,
+        work,
+        active_and_spare_retirement_work(request, session.versions.has_spare())?,
     )?;
     work = add_work(
         request,

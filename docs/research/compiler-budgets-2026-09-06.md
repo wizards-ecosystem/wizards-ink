@@ -414,6 +414,13 @@ the proposed replacement boundary. No G-024 or G-025 milestone is declared held.
 > instead of in Salsa memos ([spine record](compiler-owned-spine-2026-10-02.md)). Salsa
 > still owns the inputs, their revisions and the whole-program check memo, so the gap stated
 > above is narrower but open.
+>
+> **2026-10-03:** the whole-program check now lives in a cell of its program record, also
+> admitted before its work and released with the record, and a live session owns its active
+> and spare versions through two roots whose release frees what only they kept alive, so no
+> Salsa memo remains ([spine record](compiler-owned-spine-2026-10-02.md)). Salsa still owns
+> the source, module and program inputs and their revisions, so the gap stated above stays
+> open until they move to the arenas.
 
 ## Determinism-pass phase accounting, 2026-09-12
 

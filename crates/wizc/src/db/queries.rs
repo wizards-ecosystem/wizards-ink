@@ -1,27 +1,21 @@
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
-use crate::check::Checked;
+use crate::check::{Checked, ReadyChecked};
 use crate::compiler_control::{CompilerError, CompilerProfile};
 use crate::lower::Lowered;
 use crate::project::{self, ModuleData};
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 
-use super::accounting::{CompletedPhase, ModuleHandle, ProgramOwner, SourceHandle};
+use super::accounting::{CompletedPhase, ModuleHandle, SourceHandle};
+use super::check_output::ModuleSources;
 use super::operation::{self, Request};
+use super::spine::{self, ProgramVersion};
 use super::{AnalysisPurpose, AnalysisRole, Db, ModuleFile, Program, SourceFile, frontend};
 
 pub(crate) struct CheckedProgram {
     pub(crate) modules: Vec<ModuleData>,
     pub(crate) checked: Arc<Checked>,
-}
-
-/// A memoized check and the program record whose module cells it read, kept
-/// alive while the memo is.
-struct CheckMemo {
-    program: Arc<CheckedProgram>,
-    _owner: ProgramOwner,
 }
 
 fn role(root: Arc<str>) -> AnalysisRole {
@@ -177,16 +171,18 @@ impl Request {
         with_result_handle(
             self,
             || self.checked_program_in(db, program, role),
-            |program| &program.checked,
+            |(program, _)| &program.checked,
         )
     }
 
+    /// Checks `program` and names the version it checked, which a session
+    /// keeps alive to reuse its cells.
     pub(crate) fn checked_program_in(
         &self,
         db: &dyn Db,
         program: Program,
         role: &AnalysisRole,
-    ) -> Result<Arc<CheckedProgram>, CompilerError> {
+    ) -> Result<(Arc<CheckedProgram>, ProgramVersion), CompilerError> {
         operation::require_detached(self)?;
         let mut has_prelude = false;
         for module in program.files(db) {
@@ -198,19 +194,19 @@ impl Request {
             Some(project::prelude_input(self, db)?)
         };
         let (handle, inputs) = self.admit_program_inputs(db, program, implicit_prelude)?;
-        operation::run(db, self, role, || {
+        let checked = operation::run(db, self, role, || {
             for &(module, handle, source) in &inputs {
                 operation::seed_module(db, module, handle, source)?;
             }
-            operation::seed_program(db, program, handle)?;
             for module in program.files(db) {
                 analyze_attached(db, *module)?;
             }
             if let Some(prelude) = implicit_prelude {
                 analyze_attached(db, prelude)?;
             }
-            check_memo(db, program, implicit_prelude)
-        })
+            spine::checked(db, handle, || check_work(db, program, implicit_prelude))
+        })?;
+        Ok((checked, ProgramVersion(handle)))
     }
 }
 
@@ -250,77 +246,27 @@ fn analyze_attached(db: &dyn Db, module: ModuleFile) -> Result<Arc<ModuleData>, 
     Ok(Arc::clone(frontend::analyzed(&phase)))
 }
 
-fn check_memo(
+/// The whole-program check of `program` over its modules' analyses, ready for
+/// the program cell to publish.
+pub(super) fn check_work(
     db: &dyn Db,
     program: Program,
     implicit_prelude: Option<ModuleFile>,
-) -> Result<Arc<CheckedProgram>, CompilerError> {
-    let cached = check_cache(db, program, implicit_prelude);
-    let active = operation::context(db);
-    let result = super::check_output::ResultHandleProducer::prepare(active.request.control())?;
-    Ok(result.create(&cached.program))
-}
-
-#[salsa::tracked(no_eq)]
-fn check_cache(
-    db: &dyn Db,
-    program: Program,
-    implicit_prelude: Option<ModuleFile>,
-) -> Arc<CheckMemo> {
-    db.query_counters().check.fetch_add(1, Ordering::Relaxed);
+) -> Result<(Vec<ModuleData>, ReadyChecked), CompilerError> {
+    let request = operation::context(db).request;
+    let control = request.control();
     let files = program.files(db);
-    let entry = program.entry(db);
-    let active = operation::context(db);
-    let request = active.request;
-    let handle = operation::outcome(db, operation::seeded_program(db, program));
-    let owner = operation::outcome(
-        db,
-        active.bound.store().own_program(request.control(), handle),
-    );
-    let output = operation::outcome(
-        db,
-        super::check_output::CheckedProgramProducer::prepare(request.control()),
-    );
-    let mut sources = operation::outcome(
-        db,
-        super::check_output::ModuleSources::prepare(
-            request.control(),
-            files.len(),
-            implicit_prelude.is_some(),
-        ),
-    );
-    for module in files {
-        operation::outcome(
-            db,
-            sources.push(request.control(), || {
-                operation::outcome(db, analyze_attached(db, *module))
-            }),
-        );
+    let mut sources = ModuleSources::prepare(control, files.len(), implicit_prelude.is_some())?;
+    for module in files.iter().copied().chain(implicit_prelude) {
+        let analyzed = analyze_attached(db, module)?;
+        sources.push(control, || analyzed)?;
     }
-    if let Some(prelude) = implicit_prelude {
-        operation::outcome(
-            db,
-            sources.push(request.control(), || {
-                operation::outcome(db, analyze_attached(db, prelude))
-            }),
-        );
-    }
-    let modules = operation::outcome(db, super::check_output::copy_modules(&request, &sources));
-    let checked_result =
-        project::check_modules_inner(request.control(), &modules, entry, sources.fallback());
-    let checked = match sources.finish_checked(request.control(), checked_result) {
-        Ok(checked) => checked,
-        Err(error) => operation::outcome(db, Err(error)),
-    };
-    db.unwind_if_revision_cancelled();
-    let ready = match checked.prepare_publish(request.control(), request.control().poll()) {
-        Ok(ready) => ready,
-        Err(error) => operation::outcome(db, Err(error)),
-    };
-    Arc::new(CheckMemo {
-        program: output.publish(modules, ready),
-        _owner: owner,
-    })
+    let modules = super::check_output::copy_modules(&request, &sources)?;
+    let checked =
+        project::check_modules_inner(control, &modules, program.entry(db), sources.fallback());
+    let checked = sources.finish_checked(control, checked)?;
+    let ready = checked.prepare_publish(control, control.poll())?;
+    Ok((modules, ready))
 }
 
 #[cfg(test)]
@@ -521,8 +467,8 @@ mod tests {
             // Beyond admission: the result handle's slot and retirement, the
             // binding visit, the role over "p\0main.wzi", the seeds of the module
             // and the implicit prelude (a lookup each in the module and source
-            // maps, and each map's first four slots), the program's seed, the
-            // two known analyses, and the check result's handle.
+            // maps, and each map's first four slots), the two known analyses,
+            // the program cell's resolution, and the check result's handle.
             assert_eq!(
                 called.checked_sub(admission).unwrap(),
                 CompilerUsage {
@@ -530,8 +476,8 @@ mod tests {
                         + 1
                         + warm_role_work("p\0main.wzi".len() as u64)
                         + 4 * 9
-                        + 1
                         + 2 * KNOWN_PHASE_WORK
+                        + 1
                         + 1,
                     storage: LOGICAL_SLOT_BYTES + 2 * 4 * LOGICAL_SLOT_BYTES + LOGICAL_SLOT_BYTES,
                     ..CompilerUsage::default()

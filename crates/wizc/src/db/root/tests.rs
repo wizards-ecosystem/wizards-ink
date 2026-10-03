@@ -69,6 +69,17 @@ fn chain(
     Ok(Owned::Program(program))
 }
 
+/// Each arena reserves its record slots and its free list's alike: eight for
+/// the six texts, four for every other arena.
+const ARENA_SLOTS: u64 = 2 * (8 + 4 + 4 + 4 + 4 + 4);
+/// Six text buckets of four slots in a map of eight, and one program bucket of
+/// four in a map of four.
+const BUCKET_SLOTS: u64 = (8 + 6 * 4) + (4 + 4);
+/// The source, module and role indexes, four slots each.
+const INDEX_SLOTS: u64 = 3 * 4;
+/// The root's five members.
+const MEMBER_SLOTS: u64 = 8;
+
 const CHAIN: ArenaCounts = ArenaCounts {
     texts: 6,
     sources: 1,
@@ -77,28 +88,25 @@ const CHAIN: ArenaCounts = ArenaCounts {
     roles: 1,
     roots: 1,
     cache_cells: 0,
+    buckets: 6 + 1,
     free_slots: 0,
-    logical_capacity: 4 * 6 + 4,
+    logical_capacity: ARENA_SLOTS + BUCKET_SLOTS + INDEX_SLOTS + MEMBER_SLOTS,
 };
 
-fn released(after: ArenaCounts) -> ArenaCounts {
-    ArenaCounts {
-        texts: 0,
-        sources: 0,
-        modules: 0,
-        programs: 0,
-        roles: 0,
-        roots: 0,
-        cache_cells: 0,
-        free_slots: after.texts
-            + after.sources
-            + after.modules
-            + after.programs
-            + after.roles
-            + after.roots,
-        logical_capacity: after.logical_capacity,
-    }
-}
+/// Every slot back on its free list; the buckets and the root's member set go
+/// with their last entries, while the arenas, maps and indexes keep their slots.
+const RELEASED: ArenaCounts = ArenaCounts {
+    texts: 0,
+    sources: 0,
+    modules: 0,
+    programs: 0,
+    roles: 0,
+    roots: 0,
+    cache_cells: 0,
+    buckets: 0,
+    free_slots: 6 + 1 + 2 + 1 + 1 + 1,
+    logical_capacity: ARENA_SLOTS + (8 + 4) + INDEX_SLOTS,
+};
 
 #[test]
 fn dropping_a_root_releases_the_whole_chain_into_the_free_lists() {
@@ -110,7 +118,7 @@ fn dropping_a_root_releases_the_whole_chain_into_the_free_lists() {
     let before = budget.usage();
     drop(root);
     assert_eq!(budget.usage(), before);
-    assert_eq!(store.counts(), released(CHAIN));
+    assert_eq!(store.counts(), RELEASED);
 }
 
 #[test]
@@ -128,7 +136,7 @@ fn rebuilding_after_release_reuses_every_slot_and_grows_nothing() {
             None => first = Some((counts, after)),
             Some(expected) => assert_eq!((counts, after), expected, "cycle {cycle}"),
         }
-        assert_eq!(after, released(CHAIN));
+        assert_eq!(after, RELEASED);
     }
 }
 
@@ -213,7 +221,7 @@ fn a_panic_inside_a_scoped_root_returns_every_slot() {
         panic!("work inside the scope failed");
     }));
     assert!(result.is_err());
-    assert_eq!(store.counts(), released(CHAIN));
+    assert_eq!(store.counts(), RELEASED);
     let root = ScopedRoot::new(Arc::clone(&store), &generous()).unwrap();
     chain(&store, &generous(), root.root()).unwrap();
     assert_eq!(store.counts(), CHAIN);

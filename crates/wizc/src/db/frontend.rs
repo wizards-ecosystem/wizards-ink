@@ -8,15 +8,13 @@ use crate::syntax::parser::{self, Parsed};
 
 use super::accounting::{CompletedPhase, PhaseDependencies, PhaseKey, PhaseValue, SourceHandle};
 use super::phase::{self, PhaseMeter};
-use super::{Db, ModuleFile, SourceFile, input, operation};
+use super::{Db, ModuleFile, SourceFile, operation};
 
 fn source_key(db: &dyn Db, file: SourceFile) -> Result<SourceHandle, CompilerError> {
-    input::depend_on_source(db, file);
     operation::seeded_source(db, file)
 }
 
 fn module_key(db: &dyn Db, module: ModuleFile) -> Result<PhaseKey, CompilerError> {
-    input::depend_on_module(db, module);
     let (module, source) = operation::seeded_module(db, module)?;
     Ok(PhaseKey::Analyze { module, source })
 }

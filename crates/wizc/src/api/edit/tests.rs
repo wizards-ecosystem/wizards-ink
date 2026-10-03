@@ -646,7 +646,7 @@ fn refresh_admits_foreign_cached_work_before_publishing_its_original_assembly() 
 
     let request = CompilerRequest::new(CompilerProfile::default());
     let foreign = replacement();
-    let foreign_pair = foreign
+    let (foreign_pair, _) = foreign
         .db
         .with_database(|db| request.checked_program_in(db, foreign.program.active, &foreign.role))
         .unwrap();
@@ -684,7 +684,9 @@ fn refresh_admits_foreign_cached_work_before_publishing_its_original_assembly() 
 fn whole_session_retirement_has_an_exact_sticky_request_boundary() {
     use crate::compiler_control::CompilerLimits;
 
-    for (warm, retirement) in [(false, 52), (true, 54)] {
+    // The versions add their shell and active root, and the spare root's
+    // option: 3 units with no spare, 4 with one.
+    for (warm, retirement) in [(false, 52 + 3), (true, 54 + 4)] {
         for work in [2 * retirement - 1, 2 * retirement] {
             let mut session = session();
             if warm {
@@ -927,4 +929,114 @@ fn panic_after_preparation_drops_the_candidate_without_publishing_it() {
         .commit();
     assert_eq!(session.revision("values.wzi").unwrap(), Some(1));
     assert_fresh(&session);
+}
+
+fn edited(answer: u32) -> String {
+    format!("pub fn answer() -> Int {{ {answer} }}\n")
+}
+
+/// The roots and program versions the session's database holds.
+fn versions(session: &Session) -> (usize, usize) {
+    let counts = session.retained().arenas;
+    assert_eq!(counts.roles, 0);
+    (counts.roots, counts.programs)
+}
+
+/// Through the public counts, a session owns one active version and at most
+/// one spare, whatever its edits come to.
+#[test]
+fn a_session_owns_one_active_and_at_most_one_spare_version_whatever_its_edits_come_to() {
+    use crate::compiler_control::CompilerLimits;
+
+    let mut editor = session();
+    assert_eq!(versions(&editor), (1, 1));
+    assert!(editor.edit("values.wzi", CHANGED.to_string()).unwrap());
+    assert_eq!(versions(&editor), (2, 2));
+    drop(editor.prepare_edit("values.wzi", edited(43)).unwrap());
+    assert_eq!(versions(&editor), (2, 2));
+
+    let cancelled = CompilerRequest::new(CompilerProfile::default());
+    assert!(cancelled.cancel_handle().cancel());
+    assert_eq!(
+        editor
+            .prepare_edit_with_request(&cancelled, "values.wzi", &edited(44))
+            .err(),
+        Some(CompilerError::Cancelled)
+    );
+    assert_eq!(versions(&editor), (2, 2));
+
+    // Withdrawn once checked: the staged candidate is never published.
+    let withdrawn = CompilerRequest::new(CompilerProfile::default());
+    let handle = withdrawn.cancel_handle();
+    drop(
+        editor
+            .prepare_edit_with_request(&withdrawn, "values.wzi", &edited(45))
+            .unwrap(),
+    );
+    assert!(handle.cancel());
+    assert_eq!(withdrawn.try_publish(), Err(CompilerError::Cancelled));
+    drop(withdrawn);
+    assert_eq!(versions(&editor), (2, 2));
+
+    assert!(editor.edit("values.wzi", VALUES.to_string()).unwrap());
+    assert_eq!(versions(&editor), (2, 2));
+    assert_fresh(&editor);
+
+    // Refused at its first units, partway through, and at its last unit, which
+    // follows the staging of the checked candidate.
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    drop(
+        session()
+            .prepare_edit_with_request(&measured, "values.wzi", CHANGED)
+            .unwrap(),
+    );
+    let bill = measured.usage().work;
+    for (work, staged) in [(16, false), (bill / 2, false), (bill - 1, true)] {
+        let mut fresh = session();
+        let refused = CompilerRequest::new(
+            CompilerLimits {
+                work,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        assert!(matches!(
+            fresh.prepare_edit_with_request(&refused, "values.wzi", CHANGED),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+        drop(refused);
+        let expected = if staged { (2, 2) } else { (1, 1) };
+        assert_eq!(versions(&fresh), expected, "{work} of {bill}");
+        assert!(fresh.edit("values.wzi", CHANGED.to_string()).unwrap());
+        assert_eq!(versions(&fresh), (2, 2));
+    }
+}
+
+#[test]
+fn dropping_a_session_releases_every_record_cell_and_root() {
+    use crate::db::Db;
+
+    let mut session = session();
+    assert!(session.edit("values.wzi", CHANGED.to_string()).unwrap());
+    drop(session.prepare_edit("values.wzi", edited(43)).unwrap());
+    let store = session.db.with_database(|db| Arc::clone(db.arena_store()));
+    let held = store.counts();
+    assert_eq!((held.roots, held.programs), (2, 2));
+    assert!(held.cache_cells > 0);
+    drop(session);
+    let counts = store.counts();
+    assert_eq!(
+        [
+            counts.texts,
+            counts.sources,
+            counts.modules,
+            counts.programs,
+            counts.roles,
+            counts.roots,
+            counts.cache_cells,
+            counts.buckets,
+        ],
+        [0; 8]
+    );
 }

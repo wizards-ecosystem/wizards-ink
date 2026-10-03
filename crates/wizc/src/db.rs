@@ -12,11 +12,13 @@ mod queries;
 mod root;
 #[cfg(test)]
 mod salsa_tests;
+mod spine;
 
 pub use accounting::ArenaCounts;
 pub(crate) use accounting::{AnalysisPurpose, AnalysisRole};
 pub(crate) use input::ModuleFile;
 pub(crate) use queries::{single_source, single_source_with_request};
+pub(crate) use spine::Versions;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};

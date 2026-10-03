@@ -190,30 +190,43 @@ fn cancelled_checked_program_request_does_not_run_the_check_query() {
     assert_eq!(db.query_counts(), before);
 }
 
+/// A check's records and cells, the program's own cell among them, go with the
+/// request that owned them; the checked result stays the caller's.
 #[test]
-fn a_program_check_leaves_only_memo_owned_records_behind() {
+fn a_program_check_leaves_nothing_behind_once_its_request_is_gone() {
     let db = SalsaDatabase::default();
     let (_, program) = setup_program(&db, "fn main() {}\n");
     let request = CompilerRequest::new(CompilerProfile::default());
-    let checked = request
+    let (checked, _) = request
         .checked_program_in(&db, program, &check_role())
         .unwrap();
     let during = db.arena_store().counts();
     assert_eq!((during.roots, during.roles, during.programs), (1, 1, 1));
+    assert_eq!(during.cache_cells, 2 * 4 + 1);
     request.try_publish().unwrap();
     drop(request);
     let after = db.arena_store().counts();
-    assert_eq!((after.roots, after.roles, after.programs), (0, 0, 1));
-    assert_eq!((after.sources, after.modules), (2, 2));
-    assert_eq!(after.cache_cells, 2 * 4);
-    assert_eq!(after.logical_capacity, during.logical_capacity);
-    drop(checked);
+    assert_eq!(
+        (
+            after.roots,
+            after.roles,
+            after.programs,
+            after.sources,
+            after.modules,
+            after.cache_cells
+        ),
+        (0, 0, 0, 0, 0, 0)
+    );
+    // The buckets and the request's member set went with their last entries.
+    assert_eq!(after.buckets, 0);
+    assert!(after.logical_capacity < during.logical_capacity);
+    assert_eq!(checked.modules[0].name, "main");
     drop(db);
 }
 
-/// After the first cycle both texts have inputs and memos, so every later
-/// cycle is pure reuse: no record moves and no slot is freed. The active and
-/// the spare program input's check memos each own their program.
+/// After the first cycle both texts have inputs and versions, so every later
+/// cycle is pure reuse: no record moves and no slot is freed. The session's two
+/// roots own its active and spare programs.
 #[test]
 fn edit_and_revert_cycles_keep_every_arena_count_at_its_first_cycle_value() {
     use crate::api::Session;
@@ -231,7 +244,7 @@ fn edit_and_revert_cycles_keep_every_arena_count_at_its_first_cycle_value() {
         assert!(session.edit("main.wzi", edited.to_string()).unwrap());
         assert!(session.edit("main.wzi", original.to_string()).unwrap());
         let counts = session.retained().arenas;
-        assert_eq!((counts.roots, counts.roles, counts.programs), (0, 0, 2));
+        assert_eq!((counts.roots, counts.roles, counts.programs), (2, 0, 2));
         match first {
             None => first = Some(counts),
             Some(expected) => assert_eq!(counts, expected, "cycle {cycle}"),
@@ -246,12 +259,12 @@ fn checked_cache_replacement_and_database_drop_preserve_external_results() {
     let role = check_role();
 
     let first_request = CompilerRequest::new(CompilerProfile::default());
-    let first = first_request
+    let (first, _) = first_request
         .checked_program_in(&db, program, &role)
         .unwrap();
     first_request.try_publish().unwrap();
     let warm_request = CompilerRequest::new(CompilerProfile::default());
-    let warm = warm_request
+    let (warm, _) = warm_request
         .checked_program_in(&db, program, &role)
         .unwrap();
     warm_request.try_publish().unwrap();
@@ -262,7 +275,7 @@ fn checked_cache_replacement_and_database_drop_preserve_external_results() {
         .set_text(&mut db)
         .to("fn main() { let changed = 1 }\n".into());
     let second_request = CompilerRequest::new(CompilerProfile::default());
-    let second = second_request
+    let (second, _) = second_request
         .checked_program_in(&db, program, &role)
         .unwrap();
     second_request.try_publish().unwrap();

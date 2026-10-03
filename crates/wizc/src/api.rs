@@ -31,7 +31,7 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 pub use crate::db::ArenaCounts;
 use crate::db::{AnalysisPurpose, AnalysisRole};
-use crate::db::{ModuleFile, Program, QueryCounts, SourceFile};
+use crate::db::{ModuleFile, Program, QueryCounts, SourceFile, Versions};
 use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
 use crate::span::Span;
@@ -67,6 +67,7 @@ pub struct Session {
     db: RootDatabase,
     program: InputSlots<Program>,
     module_files: Vec<InputSlots<ModuleFile>>,
+    versions: Versions,
     revisions: Vec<u64>,
     complete_project: bool,
     role: AnalysisRole,
@@ -74,8 +75,7 @@ pub struct Session {
 
 /// Application-owned session counts exposed to retention measurements.
 ///
-/// Salsa-owned inputs, check memos, revisions, and database state are
-/// excluded, except through the program records the check memos own.
+/// Salsa-owned inputs, revisions and database state are excluded.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[doc(hidden)]
 pub struct RetainedCounts {

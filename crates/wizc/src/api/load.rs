@@ -376,11 +376,11 @@ impl Session {
             slots.push(InputSlots::new(*file));
         }
         control.charge_work(1)?;
-        let (program, pair) = db.with_database(|database| {
+        let (program, pair, versions) = db.with_database(|database| {
             let program = Program::new(request, database, module_files, entry)?;
-            request
-                .checked_program_in(database, program, &role)
-                .map(|pair| (program, pair))
+            let (pair, version) = request.checked_program_in(database, program, &role)?;
+            let versions = Versions::new(control, database, version)?;
+            Ok::<_, CompilerError>((program, pair, versions))
         })?;
         let modules = project::copy_modules(request, &pair.modules)?;
         control.charge_storage(LOGICAL_SLOT_BYTES)?;
@@ -404,6 +404,7 @@ impl Session {
             db,
             program: InputSlots::new(program),
             module_files: slots,
+            versions,
             revisions,
             complete_project,
             role,

@@ -25,6 +25,7 @@ fn push<T>(arena: &mut Arena<T>, budget: &dyn Budget, value: T) -> Handle<T> {
     arena.insert(reserved, value)
 }
 
+/// Live records, free slots, and the record and free-list slots reserved alike.
 fn snapshot<T>(arena: &Arena<T>) -> (usize, usize, u64) {
     (arena.live(), arena.free_slots(), arena.logical_capacity())
 }
@@ -127,17 +128,17 @@ fn insertion_prefers_a_freed_slot_and_keeps_the_capacity() {
     let mut arena = Arena::default();
     let a = push(&mut arena, &budget, "a");
     let b = push(&mut arena, &budget, "b");
-    assert_eq!(snapshot(&arena), (2, 0, 4));
+    assert_eq!(snapshot(&arena), (2, 0, 8));
     assert_eq!(arena.release(a), Some("a"));
-    assert_eq!(snapshot(&arena), (1, 1, 4));
+    assert_eq!(snapshot(&arena), (1, 1, 8));
     let c = push(&mut arena, &budget, "c");
-    assert_eq!(snapshot(&arena), (2, 0, 4));
+    assert_eq!(snapshot(&arena), (2, 0, 8));
     assert_eq!(arena.resolve(&budget, b).unwrap(), &"b");
     assert_eq!(arena.resolve(&budget, c).unwrap(), &"c");
     for value in ["d", "e", "f", "g"] {
         push(&mut arena, &budget, value);
     }
-    assert_eq!(snapshot(&arena), (6, 0, 8));
+    assert_eq!(snapshot(&arena), (6, 0, 16));
 }
 
 #[test]
@@ -162,7 +163,7 @@ fn a_stale_generation_refuses_resolve_and_retain_with_invalidated() {
     assert_eq!(retaining.stop_reason(), Some(CompilerError::Invalidated));
     assert_eq!(arena.release(stale), None);
     assert_eq!(arena.resolve(&generous(), fresh), Ok(&2));
-    assert_eq!(snapshot(&arena), (1, 0, 4));
+    assert_eq!(snapshot(&arena), (1, 0, 8));
 }
 
 #[test]
@@ -176,9 +177,9 @@ fn every_owner_releases_once_and_the_last_release_returns_the_value() {
     assert_eq!(arena.release(handle), None);
     assert_eq!(arena.live(), 1);
     assert_eq!(arena.release(handle), Some("shared"));
-    assert_eq!(snapshot(&arena), (0, 1, 4));
+    assert_eq!(snapshot(&arena), (0, 1, 8));
     assert_eq!(arena.release(handle), None);
-    assert_eq!(snapshot(&arena), (0, 1, 4));
+    assert_eq!(snapshot(&arena), (0, 1, 8));
 }
 
 fn insertion_usage() -> CompilerUsage {
@@ -204,7 +205,7 @@ fn insertion_charges_records_and_the_free_list_before_reserving() {
         if (work, storage) == (usage.work, usage.storage) {
             let reserved = result.unwrap();
             arena.insert(reserved, 1);
-            assert_eq!(snapshot(&arena), (1, 0, 4));
+            assert_eq!(snapshot(&arena), (1, 0, 8));
         } else {
             let error = result.err().unwrap();
             assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
@@ -224,7 +225,7 @@ fn growth_charges_relocation_work_for_the_records_that_move() {
     let usage = budget.usage();
     assert_eq!(usage.storage, 2 * 8 * LOGICAL_SLOT_BYTES);
     assert_eq!(usage.work, 5 + 4);
-    assert_eq!(arena.logical_capacity(), 8);
+    assert_eq!(arena.logical_capacity(), 2 * 8);
 }
 
 fn retain_usage() -> CompilerUsage {
@@ -305,5 +306,5 @@ fn releases_charge_nothing() {
         arena.release(handle);
     }
     assert_eq!(budget.usage(), before);
-    assert_eq!(snapshot(&arena), (0, 5, 8));
+    assert_eq!(snapshot(&arena), (0, 5, 16));
 }

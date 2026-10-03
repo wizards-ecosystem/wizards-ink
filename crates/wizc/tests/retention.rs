@@ -204,9 +204,10 @@ struct Withdrawals {
 /// input and one spare program input while a candidate is prepared or was
 /// just discarded.
 ///
-/// Between operations the arenas hold only what the check memos own: the active and spare
-/// programs and the one memo replaced since the last revision, at most the active, spare and
-/// one retiring version per input plus its three names, and the four phase cells per version;
+/// Between operations the arenas hold only what the session's two roots own: the active and
+/// spare programs, which differ in at most one input, so the active version of every input and
+/// the spare's one other version, each input's three names, the four phase cells of every
+/// version and each program's check cell, and one fingerprint bucket per live text or program;
 /// the rest die with a request.
 fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static str> {
     if now.source_inputs != first.source_inputs {
@@ -225,14 +226,14 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
         return Some("trait tables");
     }
     let arenas = now.arenas;
-    let versions = 2 * first.source_inputs + 1;
-    if arenas.roots != 0 {
+    let versions = first.source_inputs + 1;
+    if arenas.roots > 2 {
         return Some("arena roots");
     }
     if arenas.roles != 0 {
         return Some("arena roles");
     }
-    if arenas.programs > 3 {
+    if arenas.programs > 2 {
         return Some("arena programs");
     }
     if arenas.sources > versions {
@@ -244,8 +245,11 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
     if arenas.texts > 3 * first.source_inputs + versions {
         return Some("arena texts");
     }
-    if arenas.cache_cells > 4 * versions {
+    if arenas.cache_cells > 4 * versions + arenas.programs {
         return Some("arena cache cells");
+    }
+    if arenas.buckets > arenas.texts + arenas.programs {
+        return Some("arena buckets");
     }
     if arenas.logical_capacity != first.arenas.logical_capacity {
         return Some("arena logical capacity");
@@ -348,7 +352,7 @@ impl Measurement {
                  \"spareSourceInputs\":{},\"programInputs\":{},\"spareProgramInputs\":{},\
                  \"traitTables\":{},\"arenaTexts\":{},\"arenaSources\":{},\"arenaModules\":{},\
                  \"arenaPrograms\":{},\"arenaRoles\":{},\"arenaRoots\":{},\"arenaCacheCells\":{},\
-                 \"arenaFreeSlots\":{},\"arenaLogicalCapacity\":{}}}",
+                 \"arenaBuckets\":{},\"arenaFreeSlots\":{},\"arenaLogicalCapacity\":{}}}",
                 sample.operations,
                 sample.live_bytes,
                 sample.retained.source_inputs,
@@ -363,6 +367,7 @@ impl Measurement {
                 arenas.roles,
                 arenas.roots,
                 arenas.cache_cells,
+                arenas.buckets,
                 arenas.free_slots,
                 arenas.logical_capacity,
             );
@@ -472,8 +477,14 @@ fn edit_fits(session: &mut Session, file: &str, source: String, work: u64) -> bo
         .is_ok()
 }
 
-/// One unit of work short of the cheapest source the workload edits, so every
-/// refusal happens partway through checking rather than at the first charge.
+/// One unit of work short of the cheapest edit the workload can make, so every
+/// refusal happens partway through an edit rather than at its first charge.
+///
+/// Each source is measured twice, because an edit's bill depends on what the
+/// session retains: the first prepare of a source checks it, and a second
+/// prepare of the same source finds the version the first staged as the spare,
+/// whose cells answer its check. A request's usage is exactly the least work
+/// limit it fits, so the bills are read, not searched for.
 fn refusal_work(project: &Project, session: &mut Session, file: &str) -> u64 {
     // The first prepare claims this file's spare input, which later ones reuse;
     // calibrating before that would calibrate a different operation.
@@ -486,21 +497,15 @@ fn refusal_work(project: &Project, session: &mut Session, file: &str) -> u64 {
 
     let mut least = u64::MAX;
     for round in 0..8 {
-        let (mut refuses, mut fits) = (0, 1_024);
-        while !edit_fits(session, file, project.variant(0, round), fits) {
-            refuses = fits;
-            fits = fits
-                .checked_mul(2)
-                .expect("an edit costs less than the whole V1 work limit");
+        for _ in 0..2 {
+            let request = CompilerRequest::new(CompilerProfile::default());
+            let prepared = session
+                .prepare_edit_with_request(&request, file, &project.variant(0, round))
+                .expect("an unconstrained edit")
+                .expect("the file is in this program");
+            drop(prepared);
+            least = least.min(request.usage().work);
         }
-        while refuses + 1 < fits {
-            let middle = refuses + (fits - refuses) / 2;
-            match edit_fits(session, file, project.variant(0, round), middle) {
-                true => fits = middle,
-                false => refuses = middle,
-            }
-        }
-        least = least.min(fits);
     }
     least - 1
 }
@@ -781,16 +786,17 @@ const WARMED: RetainedCounts = RetainedCounts {
     spare_program_inputs: 1,
     trait_tables: 5,
     arenas: ArenaCounts {
-        texts: 3 * 10 + 21,
-        sources: 21,
-        modules: 21,
-        programs: 3,
+        texts: 3 * 10 + 11,
+        sources: 11,
+        modules: 11,
+        programs: 2,
         roles: 0,
-        roots: 0,
-        cache_cells: 4 * 21,
+        roots: 2,
+        cache_cells: 4 * 11 + 2,
+        buckets: 41 + 2,
         free_slots: 3,
-        // Every live text, source, module and program, and the three free slots.
-        logical_capacity: 51 + 21 + 21 + 3 + 3,
+        // Every live text, source, module, program and root, and the three free slots.
+        logical_capacity: 41 + 11 + 11 + 2 + 2 + 3,
     },
 };
 
@@ -854,7 +860,7 @@ type Grow = fn(&mut RetainedCounts);
 /// Every owner dimension the session reports is gated, and the failure names it.
 #[test]
 fn every_retained_owner_dimension_is_gated() {
-    let grown: [(&str, Grow); 14] = [
+    let grown: [(&str, Grow); 15] = [
         ("source inputs", |counts| counts.source_inputs += 1),
         ("spare source inputs", |counts| {
             counts.spare_source_inputs = counts.source_inputs + 1
@@ -869,8 +875,9 @@ fn every_retained_owner_dimension_is_gated() {
         ("arena modules", |counts| counts.arenas.modules += 1),
         ("arena programs", |counts| counts.arenas.programs += 1),
         ("arena roles", |counts| counts.arenas.roles = 1),
-        ("arena roots", |counts| counts.arenas.roots = 1),
+        ("arena roots", |counts| counts.arenas.roots += 1),
         ("arena cache cells", |counts| counts.arenas.cache_cells += 1),
+        ("arena buckets", |counts| counts.arenas.buckets += 1),
         ("arena free slots", |counts| counts.arenas.free_slots += 1),
         ("arena logical capacity", |counts| {
             counts.arenas.logical_capacity += 1
@@ -893,7 +900,8 @@ fn every_retained_owner_dimension_is_gated() {
 }
 
 /// A large session that stays the same size is not growth: the wide project
-/// keeps one spare input per edited file, bounded by the project.
+/// keeps one spare input per edited file, and its arenas the two versions of
+/// the program, bounded by the project.
 #[test]
 fn a_large_but_bounded_retained_state_passes() {
     let wide = RetainedCounts {
@@ -903,13 +911,14 @@ fn a_large_but_bounded_retained_state_passes() {
         spare_program_inputs: 1,
         trait_tables: 5,
         arenas: ArenaCounts {
-            texts: 400,
-            sources: 200,
-            modules: 200,
+            texts: 3 * 102 + 103,
+            sources: 103,
+            modules: 103,
             programs: 2,
             roles: 0,
-            roots: 0,
-            cache_cells: 4 * 200,
+            roots: 2,
+            cache_cells: 4 * 103 + 2,
+            buckets: 3 * 102 + 103 + 2,
             free_slots: 24,
             logical_capacity: 1024,
         },

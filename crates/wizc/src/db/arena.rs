@@ -94,8 +94,9 @@ impl<T> Arena<T> {
         self.free.len()
     }
 
+    /// The record slots and the free list's slots reserved.
     pub(super) fn logical_capacity(&self) -> u64 {
-        self.capacity
+        self.capacity + self.free_capacity
     }
 
     /// Admits one insertion: record growth, the free list that must later take
