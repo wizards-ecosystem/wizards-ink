@@ -644,9 +644,9 @@ did not change.
 
 Each relation has an isolated negative control, run on 2026-10-03 at `a720376`. In a fresh
 copy of that commit, one rewrite was made deliberately wrong, and the relation's unchanged
-test caught it on generated programs, reporting each catch on a shrunk program; the same
-copy without the change passed first. No production code changed in any control: the wrong
-code is the test's own rewrite.
+test caught it on generated programs, reporting each catch on a shrunk program; an
+unchanged copy of the same commit passed first. No production code changed in any control:
+the wrong code is the test's own rewrite.
 
 | Wrong rewrite | Seeds caught | What the shrunk reports show |
 | --- | --- | --- |
@@ -662,7 +662,8 @@ catch. The procedure, an extract of every run, and a manifest with each wrong re
 diff and each test executable's sha256 are in the
 [controls' artifacts](artifacts/metamorphic-2026-10-02/README.md). The full logs are
 retained with the round's task records in the private records mirror, in
-`2026-10-03-round-4/evidence-oracles/stage-2/`, with a `MANIFEST.sha256`.
+`2026-10-03-round-4/evidence-oracles/stage-2/`, each listed with its sha256 in
+`evidence-oracles/MANIFEST.sha256`.
 
 ### Limits
 
@@ -732,10 +733,11 @@ fewer than half of those 53 keep a native region.
 The admitted subset is: `Int` and `Bool` values; `let`, `var`, `=` and `+=` on `Int`
 locals; `+`, `-`, `<` and `==`; `if` (the machine also takes an `else`, which no program
 writes); `for` over an exclusive `Int` range whose start and end are evaluated once, in that
-order; `while` with its test before every pass; `break`, `continue`, and `return` from inside a loop; direct calls of functions
-declared earlier, with `Int` parameters passed by value or `inout`, value arguments
-evaluated left to right, `inout` places taken left to right once the values are ready and
-written back left to right on return, an early return included; and `print` of an `Int`.
+order; `while` with its test before every pass; `break`, `continue`, and `return` from
+inside a loop; direct calls of functions declared earlier, with `Int` parameters passed by
+value or `inout`, value arguments evaluated left to right, `inout` places taken left to
+right once the values are ready and written back left to right on return, an early return
+included; and `print` of an `Int`.
 
 Outside it remain recursion and the call-depth budget, closures, captures and function
 values, aggregates, lists, strings beyond a print's label, `match`, `loop` without a test,
@@ -744,3 +746,19 @@ cleanup, resources, tasks and suspension, and arithmetic overflow, which the gen
 bounds exclude. Every name is unique within its function, so shadowing is not exercised,
 and the generator never passes one place twice to a call, which the checker's exclusivity
 rule would refuse.
+
+### Sensitivity to a wrong shared lowering
+
+The tree walker and the VM share one lowering, so a defect there passes backend agreement;
+the reference is meant to catch it. In a fresh copy of `94091dd`, the lowering of a range
+(`N::RangeExpr` in `crates/wizc/src/lower/finish.rs`) was changed to take a range's first
+operand as its end and its second as its start; an unchanged copy of the same commit
+passed first. With the change, the test failed on its first program, seed 0: in
+`for i4 in f0(14, 0)..f0(15, 2)`, both backends printed `e:15` before `e:14` and ran no
+pass, so the tree walker and the VM printed the same output as each other, and the
+reference's expectation rejected both. This is one experiment showing that the reference
+can reject a defect the backends share; it does not measure what share of lowering
+defects the reference catches. The logs, both test executables' sha256 and the change as a
+diff are retained with the round's task records in the private records mirror, in
+`2026-10-03-round-4/evidence-oracles/stage-3/`, each listed with its sha256 in
+`evidence-oracles/MANIFEST.sha256`.

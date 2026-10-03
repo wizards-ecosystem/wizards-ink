@@ -303,8 +303,9 @@ owner decided on 2026-09-06 to build it in M1 as row
 fixes its admitted fragment, its three-valued answer, its budget behavior and its
 independent witnesses. The decoding-side queries that would consume it inside an
 inference loop stay set aside under ADR-0029 until Wizzy owns such a loop, and deferring
-them defers nothing of G-031. The shipped queries are incremental on the Salsa spine and
-serve structure editors and refactoring tools as well as agents: one API, two audiences.
+them defers nothing of G-031. The shipped queries are incremental on compiler-owned cells
+under [ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md) and serve
+structure editors and refactoring tools as well as agents: one API, two audiences.
 
 **The context an answer is bound to.** `contextFor` today returns the hole (its expected
 type, the enclosing `uses` allowance, the symbols in scope and the ranked fits), the

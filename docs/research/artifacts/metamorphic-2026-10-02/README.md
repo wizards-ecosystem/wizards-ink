@@ -55,5 +55,5 @@ Each control ran in two phases, the unchanged phase first:
   sha256.
 
 The full logs, unfiltered, are retained with the round's task records in the private
-records mirror, in `2026-10-03-round-4/evidence-oracles/stage-2/`, with a
-`MANIFEST.sha256`.
+records mirror, in `2026-10-03-round-4/evidence-oracles/stage-2/`, each listed with its
+sha256 in `evidence-oracles/MANIFEST.sha256`.
