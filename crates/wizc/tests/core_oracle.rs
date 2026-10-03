@@ -1,5 +1,7 @@
 mod core_reference;
 
+use core_reference::calls::{self, Arg, Expr, Program, Stmt, Taken};
+use core_reference::loops::Loop;
 use core_reference::{Case, ReturnKind};
 use std::collections::BTreeSet;
 use wizc::{interp, project, vm};
@@ -179,5 +181,248 @@ fn the_case_population_covers_each_contract_boundary() {
             .filter(|expected| expected.events.contains(&6))
             .count(),
         36
+    );
+}
+
+/// A generated program in Wizzy, the function at index `k` named `fk`.
+fn render_program(program: &Program) -> String {
+    let mut out = String::new();
+    for (index, function) in program.functions.iter().enumerate() {
+        let params: Vec<String> = function
+            .params
+            .iter()
+            .map(|param| {
+                let mode = if param.inout { "inout " } else { "" };
+                format!("{}: {mode}Int", param.name)
+            })
+            .collect();
+        line(
+            &mut out,
+            0,
+            &format!("fn f{index}({}) -> Int uses io {{", params.join(", ")),
+        );
+        statements(&mut out, 1, &function.body);
+        line(&mut out, 1, &expr(&function.result));
+        line(&mut out, 0, "}");
+        out.push('\n');
+    }
+    line(&mut out, 0, "fn main() uses io {");
+    statements(&mut out, 1, &program.main);
+    line(&mut out, 0, "}");
+    out
+}
+
+fn line(out: &mut String, depth: usize, text: &str) {
+    out.push_str(&"    ".repeat(depth));
+    out.push_str(text);
+    out.push('\n');
+}
+
+fn statements(out: &mut String, depth: usize, body: &[Stmt]) {
+    for statement in body {
+        match statement {
+            Stmt::Let(name, value) => line(out, depth, &format!("let {name} = {}", expr(value))),
+            Stmt::Var(name, value) => line(out, depth, &format!("var {name} = {}", expr(value))),
+            Stmt::Assign(name, value) => line(out, depth, &format!("{name} = {}", expr(value))),
+            Stmt::AddAssign(name, value) => {
+                line(out, depth, &format!("{name} += {}", expr(value)));
+            }
+            Stmt::Print(label, value) => {
+                line(
+                    out,
+                    depth,
+                    &format!("print(\"{label}:{{{}}}\")", expr(value)),
+                );
+            }
+            Stmt::If(test, yes, no) => {
+                line(out, depth, &format!("if {} {{", expr(test)));
+                statements(out, depth + 1, yes);
+                if !no.is_empty() {
+                    line(out, depth, "} else {");
+                    statements(out, depth + 1, no);
+                }
+                line(out, depth, "}");
+            }
+            Stmt::Loop(Loop::For {
+                index,
+                start,
+                end,
+                body,
+            }) => {
+                line(
+                    out,
+                    depth,
+                    &format!("for {index} in {}..{} {{", operand(start), operand(end)),
+                );
+                statements(out, depth + 1, body);
+                line(out, depth, "}");
+            }
+            Stmt::Loop(Loop::While { test, body }) => {
+                line(out, depth, &format!("while {} {{", expr(test)));
+                statements(out, depth + 1, body);
+                line(out, depth, "}");
+            }
+            Stmt::Break => line(out, depth, "break"),
+            Stmt::Continue => line(out, depth, "continue"),
+            Stmt::Return(value) => line(out, depth, &format!("return {}", expr(value))),
+        }
+    }
+}
+
+fn expr(value: &Expr) -> String {
+    match value {
+        Expr::Int(value) => value.to_string(),
+        Expr::Local(name) => name.clone(),
+        Expr::Add(left, right) => format!("{} + {}", operand(left), operand(right)),
+        Expr::Sub(left, right) => format!("{} - {}", operand(left), operand(right)),
+        Expr::Less(left, right) => format!("{} < {}", operand(left), operand(right)),
+        Expr::Equal(left, right) => format!("{} == {}", operand(left), operand(right)),
+        Expr::Call(callee, arguments) => {
+            let arguments: Vec<String> = arguments
+                .iter()
+                .map(|argument| match argument {
+                    Arg::Value(value) => expr(value),
+                    Arg::Place(place) => format!("&{place}"),
+                })
+                .collect();
+            format!("f{callee}({})", arguments.join(", "))
+        }
+    }
+}
+
+/// `value` where it is an operand: parenthesized when it is itself an
+/// operation.
+fn operand(value: &Expr) -> String {
+    match value {
+        Expr::Add(..) | Expr::Sub(..) | Expr::Less(..) | Expr::Equal(..) => {
+            format!("({})", expr(value))
+        }
+        Expr::Int(_) | Expr::Local(_) | Expr::Call(..) => expr(value),
+    }
+}
+
+#[test]
+fn loops_and_calls_between_generated_functions_match_an_independent_core_reference() {
+    for seed in 0..calls::PROGRAMS {
+        let program = calls::program(seed);
+        let expected = calls::evaluate(&program).output;
+        let source = render_program(&program);
+        let [tree, vm] = execute(&source);
+        assert!(
+            tree == expected && vm == expected,
+            "seed {seed}: a backend disagrees with the Core reference\n{source}\n\
+             expected: {expected:?}\ntree walker: {tree:?}\nVM: {vm:?}"
+        );
+    }
+}
+
+#[test]
+fn the_loop_and_call_population_reaches_each_transition() {
+    let taken: Vec<Taken> = (0..calls::PROGRAMS)
+        .map(|seed| calls::evaluate(&calls::program(seed)).taken)
+        .collect();
+    let total = |field: fn(&Taken) -> usize| taken.iter().map(field).sum::<usize>();
+    let calls = total(|taken| taken.calls);
+    let writebacks = total(|taken| taken.writebacks);
+    let passes = total(|taken| taken.passes);
+    let empty = total(|taken| taken.empty_loops);
+    let breaks = total(|taken| taken.breaks);
+    let continues = total(|taken| taken.continues);
+    let returns = total(|taken| taken.loop_returns);
+    let deepest = taken.iter().map(|taken| taken.deepest).max().unwrap_or(0);
+    // Half of each count the 96 programs reached when this test was written.
+    assert!(
+        calls >= 849
+            && writebacks >= 68
+            && passes >= 190
+            && empty >= 36
+            && breaks >= 14
+            && continues >= 16
+            && returns >= 22
+            && deepest >= 4,
+        "{calls} calls, {writebacks} writebacks, {passes} passes, {empty} empty loops, \
+         {breaks} breaks, {continues} continues, {returns} returns from a loop, \
+         {deepest} calls deep"
+    );
+}
+
+/// What `main` prints with native regions, and how many of the generated
+/// functions hold a region native code enters.
+#[cfg(not(target_family = "wasm"))]
+fn execute_natively(source: &str) -> (String, usize) {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = vm::compile(&checked, &units).expect("the oracle program compiles");
+    let native = wizc::native::NativeProgram::compile(&program).expect("native lowering");
+    let generated = |name: &str| {
+        name.strip_prefix('f')
+            .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let entered = program
+        .bodies()
+        .iter()
+        .enumerate()
+        .filter(|(_, body)| generated(&body.name))
+        .filter(|(index, body)| {
+            let id = vm::code::BodyId(*index as u32);
+            (0..body.code.len()).any(|pc| native.supports_region(id, pc))
+        })
+        .count();
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let outcome = {
+        let mut driver = wizc::runtime::ProductionDriver::new(
+            vec!["main.wzi".to_owned()],
+            interp::eval::TEST_SEED,
+            &mut stdout,
+            &mut stderr,
+        );
+        let launch = wizc::authority::Launch::unflagged(&checked);
+        vm::run_main_on(
+            &checked,
+            &units,
+            &launch,
+            &mut driver,
+            wizc::execution::ExecutionProfile::default(),
+            Some(vm::NativeTier {
+                program: &program,
+                native: &native,
+            }),
+        )
+    };
+    assert!(
+        outcome.failure.is_none(),
+        "native run failed: {:?}\n{source}",
+        outcome.failure
+    );
+    (
+        String::from_utf8(stdout).expect("UTF-8 native output"),
+        entered,
+    )
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn loops_and_calls_between_generated_functions_match_the_core_reference_natively() {
+    let mut entered = 0;
+    for seed in 0..calls::PROGRAMS {
+        let program = calls::program(seed);
+        let expected = calls::evaluate(&program).output;
+        let source = render_program(&program);
+        let (observed, regions) = execute_natively(&source);
+        assert_eq!(
+            observed, expected,
+            "seed {seed}: native execution disagrees with the Core reference\n{source}"
+        );
+        entered += regions;
+    }
+    // Half of the 53 generated functions that held a native region when this test was written.
+    assert!(
+        entered >= 26,
+        "only {entered} generated functions hold a native region"
     );
 }

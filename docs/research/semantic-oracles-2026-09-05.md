@@ -674,3 +674,73 @@ reference-count observations and scheduler behavior are not compared. Native exe
 compared on 96 programs per relation. The generated programs hold no resources, no loops
 with `break` or `continue` and no suspension, so the relations say nothing about cleanup
 order, abnormal unwind or scheduling.
+
+## Loops and calls in the Core reference, 2026-10-03
+
+The [Core reference](../../crates/wizc/tests/core_reference/mod.rs) now admits a bounded
+loop form and direct calls between generated functions, beside its Boolean control, call
+phases and scalar locals. [`calls.rs`](../../crates/wizc/tests/core_reference/calls.rs)
+holds a small-step machine whose every step is one transition of the
+[Core relation](../formal/core.md): `[R-CONTEXT]` order for operands and arguments,
+`[R-CALL]` for entry, return and `inout` writeback, and `[R-CONTROL]` for branches and
+loops, whose `for` and `while` forms and their pass, `break` and `continue` transitions
+live in [`loops.rs`](../../crates/wizc/tests/core_reference/loops.rs). The machine holds
+integers, Booleans and names, and imports nothing but the standard library, so it shares
+no type, checker, lowering or runtime value with the compiler. This is finite conformance
+evidence, `tested` on the programs below; it is not a proof, and the
+[propositions](../formal/core.md#8-stated-properties) these rules serve, T1, T3 and T7,
+stay `specified`.
+
+### The programs
+
+A seeded generator in `calls.rs` writes 96 programs, one per seed. Function `f0(event,
+value)` prints `e:event` and returns `value`; it is an ordinary generated function and a
+call of it an ordinary call, so when each operand is evaluated is part of what a program
+prints. Each program then declares two to four functions over `Int`, each calling only
+functions declared before it, so every program ends. A function prints its first argument
+through `f0`, accumulates into a `var`, and holds one loop: a `for` over a range whose start
+and end are read through `f0`, so evaluating them once shows, or a `while` counting down
+from at most 3 whose test reads through `f0`, so every evaluation of the test shows. Each
+pass adds the counter, sometimes leaves under a test of the counter with `break`,
+`continue` or `return`, and sometimes calls an earlier function with value arguments read
+through `f0` and the accumulator as an `inout` argument. A function with an `inout`
+parameter adds its accumulator to it last. `main` calls two functions, the last declared
+first, and prints each result and the variable each wrote back.
+
+The [harness](../../crates/wizc/tests/core_oracle.rs) computes each program's expected
+output with the machine before invoking the compiler, renders the program from the same
+description as Wizzy source, requires it to check with no diagnostic at all, and runs it on
+the tree walker, on the VM and on the VM with native regions. Each backend's output is
+compared with the expectation separately. A program written by hand pins the machine
+itself: its expected output and transitions were calculated by hand and are written in the
+test.
+
+The 96 programs reach every transition the subset names: 1,698 calls, 137 `inout`
+writebacks, 381 loop passes, 72 loops that run no pass, 29 `break`s, 33 `continue`s, 45
+`return`s from inside a loop, and calls four deep. The population test requires at least
+half of each count, and calls four deep, so it fails if the generator stops reaching one.
+
+### Result and subset
+
+All 96 programs match the expectation on the tree walker and on the VM (`tested`,
+Windows GNU debug build at the change). They also match it on the VM with native
+regions, but native code covers only parts of them: it can enter 53 of the 287 generated
+functions other than `f0`, in 46 of the 96 programs, and no generated function compiles
+to native code whole, because each calls `f0`, which prints. The native test fails if
+fewer than half of those 53 keep a native region.
+
+The admitted subset is: `Int` and `Bool` values; `let`, `var`, `=` and `+=` on `Int`
+locals; `+`, `-`, `<` and `==`; `if` (the machine also takes an `else`, which no program
+writes); `for` over an exclusive `Int` range whose start and end are evaluated once, in that
+order; `while` with its test before every pass; `break`, `continue`, and `return` from inside a loop; direct calls of functions
+declared earlier, with `Int` parameters passed by value or `inout`, value arguments
+evaluated left to right, `inout` places taken left to right once the values are ready and
+written back left to right on return, an early return included; and `print` of an `Int`.
+
+Outside it remain recursion and the call-depth budget, closures, captures and function
+values, aggregates, lists, strings beyond a print's label, `match`, `loop` without a test,
+`for` over a list and mutating iteration, labeled control, panics with abnormal exit and
+cleanup, resources, tasks and suspension, and arithmetic overflow, which the generator's
+bounds exclude. Every name is unique within its function, so shadowing is not exercised,
+and the generator never passes one place twice to a call, which the checker's exclusivity
+rule would refuse.
