@@ -126,12 +126,16 @@ class NightlyTests(unittest.TestCase):
         report = self.root / "target" / "miri-scope.lcov"
         report.parent.mkdir(parents=True)
         report.write_text("SF:earlier\n", encoding="utf-8")
+        kept = self.root / "target" / "debug" / "kept"
+        kept.parent.mkdir()
+        kept.write_text("build\n", encoding="utf-8")
         jobs = {"miri": (py("raise SystemExit(1)"),)}
         self.assertEqual(self.run_jobs(jobs), 1)
         manifest = self.manifest(jobs)
         self.assertEqual(manifest["jobs"][0]["status"], "fail")
         self.assertFalse(report.exists())
         self.assertFalse(any(name.startswith("miri/") for name in manifest["files"]))
+        self.assertTrue(kept.exists())
 
     def test_a_passing_job_retains_the_report_it_wrote(self):
         report = self.root / "target" / "miri-scope.lcov"

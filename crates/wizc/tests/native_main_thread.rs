@@ -5,8 +5,8 @@
 //! thread's stack is left when the program starts, so the direct calls must
 //! stop at the thread's own low bound; the compile runs first, with more stack.
 //! The recursion is the one `native_direct_calls.rs` runs on 1 MiB threads; here
-//! too `deep` is entered natively, and the stack floor, not the register windows
-//! alone, ends its direct calls.
+//! too `deep` is entered natively, some of its calls are direct, and the stack
+//! floor, not the register windows alone, ends them.
 
 #[cfg(not(target_family = "wasm"))]
 fn main() {
@@ -87,8 +87,9 @@ fn main() {
         std::process::exit(1);
     }
     // The 256 register windows alone make at most one call exit per 256 calls:
-    // three for 600. More exits than that are the stack floor's.
-    if transitions.call_exits <= 600_u64.div_ceil(256) {
+    // three for 600. More exits than that are the stack floor's, and fewer exits
+    // than the 600 calls mean some were direct.
+    if transitions.call_exits <= 600_u64.div_ceil(256) || transitions.call_exits >= 600 {
         eprintln!("the stack floor did not end the direct calls: {transitions:?}");
         std::process::exit(1);
     }

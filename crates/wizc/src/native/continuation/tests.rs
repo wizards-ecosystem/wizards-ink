@@ -793,8 +793,10 @@ fn stage_call_refuses_a_window_outside_the_direct_call_windows() {
 /// A captured variable lives in a cell register that a native region carries
 /// from its entry to the VM: a resume entry keeps the cell's own tag, not the
 /// scalar kind of what the cell holds, so the VM reads the callback's update.
-/// Every native entry of `main` lies after its call to `run`, so the one region
-/// the native run starts is compiled code resuming `main` after the callback.
+/// Every native entry of `main` lies after its call to `run`, and the native run
+/// starts one region and exports one state to a VM frame. Only `main`'s region
+/// exports here (`first`'s returns owning nothing, and `run` and the callback
+/// have no entry), so compiled code resumed `main` after the callback.
 #[test]
 fn a_cell_register_keeps_its_cell_across_a_native_region() {
     let source = include_str!(
@@ -837,7 +839,11 @@ fn a_cell_register_keeps_its_cell_across_a_native_region() {
     let vm = run_through_vm(source, ExecutionProfile::default(), false);
     assert_eq!(vm.stdout, "1\n2\n");
     assert_eq!((natively.stdout, natively.failure), (vm.stdout, vm.failure));
-    assert_eq!(transitions.region_starts, 1, "{transitions:?}");
+    assert_eq!(
+        (transitions.region_starts, transitions.exports),
+        (1, 1),
+        "{transitions:?}"
+    );
 }
 
 /// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then
