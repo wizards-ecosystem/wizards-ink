@@ -147,7 +147,7 @@ impl Parser<'_, '_, '_> {
     }
 
     /// Until the checker gives these declarations a meaning, a program that
-    /// writes one must not compile with none.
+    /// writes one must not compile.
     fn unchecked(&mut self, word: &str) -> Result<(), CompilerError> {
         self.err_here(
             "unchecked-interface",

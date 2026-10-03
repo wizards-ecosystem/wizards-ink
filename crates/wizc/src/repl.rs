@@ -1112,7 +1112,16 @@ fn incomplete_with_request(
     let head = kinds.iter().find(|k| **k != T::Pub).copied();
     if matches!(
         head,
-        Some(T::Fn | T::Test | T::Struct | T::Enum | T::Resource | T::Opaque)
+        Some(
+            T::Fn
+                | T::Test
+                | T::Struct
+                | T::Enum
+                | T::Resource
+                | T::Opaque
+                | T::Interface
+                | T::Conform
+        )
     ) {
         return Ok(!kinds.contains(&T::RBrace));
     }
@@ -2291,6 +2300,27 @@ mod tests {
         assert_eq!(printed(&mut repl, "values"), "[3, 1, 2]\n");
     }
 
+    /// Each entry is a declaration, refused by the code that names its checker
+    /// rather than as a keyword used for a name, and leaves nothing behind.
+    #[test]
+    fn an_interface_or_conformance_entry_is_refused_as_a_declaration() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "struct Point {\n    x: Int\n}");
+        printed(&mut repl, "let p = Point(x: 1)");
+        let before = repl.source().unwrap();
+        for entry in [
+            "interface Describe {\n    fn describe(value: Self) -> String\n}",
+            "conform Point to Describe {\n    fn describe(point: Point) -> String {\n        \"{point.x}\"\n    }\n}",
+        ] {
+            let Answer::Rejected(report) = repl.feed(entry).unwrap() else {
+                panic!("expected `{entry}` to be rejected");
+            };
+            assert_eq!(report.code, Some("unchecked-interface"), "{report}");
+            assert_eq!(repl.source().unwrap(), before);
+        }
+        assert_eq!(printed(&mut repl, "p.x"), "1\n");
+    }
+
     #[test]
     fn a_diagnostic_is_the_compilers_own_words() {
         let mut repl = Repl::new();
@@ -2429,8 +2459,13 @@ mod tests {
         assert!(incomplete("let x = value?.").unwrap());
         // Rule 4, and the body every declaration needs.
         assert!(incomplete("fn f()").unwrap());
+        assert!(incomplete("interface Describe").unwrap());
+        assert!(incomplete("conform Point to Describe").unwrap());
         assert!(incomplete("fn f()\n    -> Int").unwrap());
         assert!(!incomplete("fn f() -> Int {\n    1\n}").unwrap());
+        assert!(
+            !incomplete("interface Describe {\n    fn describe(value: Self) -> String\n}").unwrap()
+        );
         assert!(incomplete("struct P {").unwrap());
         // A brace inside a string is text, not structure.
         assert!(!incomplete("print(\"{n}\")").unwrap());

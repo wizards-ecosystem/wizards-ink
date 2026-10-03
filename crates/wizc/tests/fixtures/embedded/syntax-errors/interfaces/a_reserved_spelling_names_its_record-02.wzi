@@ -6,3 +6,17 @@ fn main() {
     let conform = conform(1)
     assert conform == 1
 }
+
+struct Rule {
+    conform: Bool
+}
+
+fn strict(rule: Rule) -> Rule {
+    match rule {
+        Rule(conform: _) => Rule(conform: true)
+    }
+}
+
+fn applies(rule: conform) -> Bool {
+    true
+}

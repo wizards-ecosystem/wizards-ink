@@ -438,8 +438,8 @@ impl<'s> Parser<'s, '_, '_> {
         _ if self.text_is(text, "do")? => self.meter.diagnostic("no-do-while", span, format_args!("Wizzy has no `do while` loop: use `loop` with an internal `break`")),
         _ if self.text_is(text, "where")? => self.meter.diagnostic("no-where-clause", span, format_args!("Wizzy has no `where` clauses: write bounds inline as `T: Ord`; match guards use `if`")),
         _ if self.text_is(text, "defer")? => self.meter.diagnostic("no-defer", span, format_args!("Wizzy has no `defer`: a resource binding is closed automatically when its scope exits")),
-        _ if self.text_is(text, "trait")? => self.meter.diagnostic("no-user-traits", span, format_args!("Wizzy has no `trait` declarations: declare an `interface`, and `conform` each type to it explicitly")),
-        _ if self.text_is(text, "impl")? => self.meter.diagnostic("no-user-traits", span, format_args!("Wizzy has no `impl` blocks: a `conform` block supplies an interface's functions, which stay ordinary functions")),
+        _ if self.text_is(text, "trait")? => self.meter.diagnostic("no-user-traits", span, format_args!("Wizzy has no `trait` declarations: declare an `interface`, and `conform` each type to it explicitly (until G-046's checker lands, an `interface` or `conform` declaration is refused with `unchecked-interface`)")),
+        _ if self.text_is(text, "impl")? => self.meter.diagnostic("no-user-traits", span, format_args!("Wizzy has no `impl` blocks: a `conform` block supplies an interface's functions, which stay ordinary functions (until G-046's checker lands, an `interface` or `conform` declaration is refused with `unchecked-interface`)")),
         _ if self.text_is(text, "unsafe")? => self.meter.diagnostic("no-unsafe", span, format_args!("Wizzy has no `unsafe` escape hatch: foreign authority belongs behind a component boundary or a generated native binding (ADR-0128)")),
         _ => match self.decided(text)? {
             Some(what) => self.meter.diagnostic("reserved-word", span, format_args!("`{text}` is reserved: {what}")),
@@ -591,7 +591,7 @@ impl<'s> Parser<'s, '_, '_> {
                     "expected-item",
                     format_args!(
                         "{}",
-                        "expected an item: `import`, `struct`, `enum`, `fn`, `let`, `test`, `interface`, or `conform`"
+                        "expected an item: `import`, `struct`, `enum`, `fn`, `let`, or `test`"
                     ),
                 )?;
                 self.sync_to_newline()?;
@@ -1396,6 +1396,9 @@ mod tests {
         assert_eq!(parsed.tree.reconstruct(&lexed, source), source, "lossless");
         let codes: Vec<_> = parsed.diagnostics.iter().map(|d| d.code).collect();
         assert_eq!(codes, vec!["unchecked-interface", "unchecked-interface"]);
+        for code in &codes {
+            assert!(crate::explain::explain(code).is_some(), "`{code}`");
+        }
         assert!(parsed.diagnostics[0].message.contains("ADR-0133"));
         let tree = &parsed.tree;
         let interface = tree
@@ -1436,7 +1439,11 @@ mod tests {
             ("conform Point Describe {\n}\n", vec!["expected"]),
         ] {
             reconstructs(source);
-            let found: Vec<_> = parse_codes(source)
+            let codes = parse_codes(source);
+            for code in codes.iter().filter(|code| **code != "expected") {
+                assert!(crate::explain::explain(code).is_some(), "`{code}`");
+            }
+            let found: Vec<_> = codes
                 .into_iter()
                 .filter(|code| !checked.contains(code))
                 .collect();

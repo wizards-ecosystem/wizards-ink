@@ -5,3 +5,13 @@ struct Plugin {
 fn name(interface: Plugin) -> String {
     interface.interface
 }
+
+fn renamed(plugin: Plugin, text: String) -> Plugin {
+    match plugin {
+        Plugin(interface: _) => Plugin(interface: text)
+    }
+}
+
+fn describe(plugin: interface) -> String {
+    name(plugin)
+}

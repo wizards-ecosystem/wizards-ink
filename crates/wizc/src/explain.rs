@@ -777,6 +777,8 @@ Wizzy has no `trait` or `impl` declarations. The mechanism it has is an
 `interface`: a named set of function signatures, which a type meets only where a
 `conform` block says so. The functions in that block are ordinary functions, called
 by name or by dot like any other, so there is no second way to call a function.
+Until G-046's checker lands, an `interface` or `conform` declaration is refused with
+`unchecked-interface`.
 
 Show, Eq, Ord, Hash, Data, and Copy are structural properties the compiler derives.
 A type cannot replace their meaning with code, so a reader never has to hunt for a
@@ -814,8 +816,12 @@ interface supplies its own body in a `conform` block:
         }
     }
 
+Until G-046's checker lands, an `interface` or `conform` declaration is refused with
+`unchecked-interface`, so neither declaration above compiles yet.
+
 There are no default implementations, so what a conforming type does is always
-written in that type's own conformance.
+written in that type's own conformance. This rule can still change before the checker
+lands: under ADR-0122, a shape no program compiles with is reserved, not frozen.
 
 See docs/spec/10-traits.md.",
     ),
@@ -824,7 +830,9 @@ See docs/spec/10-traits.md.",
         "\
 The body of an `interface` holds only function signatures, one per line, each
 starting with `fn` and with no body. Types, constants, and helper functions belong at
-the top level of the module.
+the top level of the module. Until G-046's checker lands, an `interface` or `conform`
+declaration is refused with `unchecked-interface`. This rule can still change before
+then: under ADR-0122, a shape no program compiles with is reserved, not frozen.
 
 See docs/spec/10-traits.md.",
     ),
@@ -833,7 +841,10 @@ See docs/spec/10-traits.md.",
         "\
 The body of a `conform` block holds only the functions that implement its interface's
 requirements. A helper they share is an ordinary function at the top level of the
-module, which the implementations call like any other function.
+module, which the implementations call like any other function. Until G-046's checker
+lands, an `interface` or `conform` declaration is refused with `unchecked-interface`.
+This rule can still change before then: under ADR-0122, a shape no program compiles
+with is reserved, not frozen.
 
 See docs/spec/10-traits.md.",
     ),
@@ -843,7 +854,9 @@ See docs/spec/10-traits.md.",
 A conformance has no visibility. Whether a type meets an interface is one answer for
 the whole program, so it holds in every module that can name both the type and the
 interface. The functions inside a `conform` block keep their own `pub`, like any
-other function.
+other function. Until G-046's checker lands, an `interface` or `conform` declaration
+is refused with `unchecked-interface`. This rule can still change before then: under
+ADR-0122, a shape no program compiles with is reserved, not frozen.
 
 See docs/spec/10-traits.md and
 docs/decisions/0133-an-interface-is-conformed-to-explicitly.md.",

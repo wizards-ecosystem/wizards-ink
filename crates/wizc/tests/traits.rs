@@ -428,6 +428,10 @@ fn a_reserved_spelling_names_its_record() {
     }
 }
 
+/// What every text that shows an interface says until the checker lands.
+const UNTIL_CHECKED: &str =
+    "an `interface` or `conform` declaration is refused with `unchecked-interface`";
+
 /// The refusal of `trait` and `impl` names the mechanism Wizzy has instead.
 #[test]
 fn trait_and_impl_point_at_interfaces() {
@@ -456,5 +460,25 @@ fn trait_and_impl_point_at_interfaces() {
             "{}",
             refusal.message
         );
+        assert!(
+            refusal.message.contains(UNTIL_CHECKED),
+            "{}",
+            refusal.message
+        );
+    }
+}
+
+#[test]
+fn explanations_that_show_an_interface_say_it_is_refused() {
+    for code in [
+        "no-user-traits",
+        "requirement-body",
+        "expected-requirement",
+        "expected-implementation",
+        "pub-conformance",
+    ] {
+        let explanation = wizc::explain::explain(code).expect("an explanation");
+        let normalized = explanation.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(normalized.contains(UNTIL_CHECKED), "{code}: {normalized}");
     }
 }
