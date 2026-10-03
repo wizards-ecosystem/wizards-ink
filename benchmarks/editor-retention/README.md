@@ -6,8 +6,8 @@ editor operations, the retained-state half of
 
 It is not a byte ceiling. A session is allowed to hold whatever a project of its size
 costs; what it may not do is hold more because more edits have gone by. The rule is a
-**plateau**: with the live project size fixed, retained live bytes and retained owner
-counts stop growing.
+**plateau**: with the live project size fixed, retained live bytes, retained owner counts
+and the arenas' logical capacity stop growing.
 
 ## What runs
 
@@ -25,6 +25,7 @@ system's noise in it.
 | `budget-failures` | an edit under a profile one unit of work short of the cheapest source it edits, refused partway through checking |
 | `cancelled-edits` | an edit whose request a withdrawer cancels after a swept delay measured from the edit's start, so the sweep covers withdrawal before, during and after the check; every outcome is classified as completed, withdrawn during the check, or withdrawn before publication, and any other result fails the workload |
 | `file-cycling` | edits rotating through 100 modules while the live project size stays fixed |
+| `buffer-open-close` | editor buffers opened and closed as the language service handles them: a buffer over a project file is committed as an edit when it opens, and closing it reloads the project from disk and refreshes the session with that, replacing its graph; a buffer over a file outside the project gets a session of its own, which closing drops |
 | `session-cycles` | a whole session opened, edited and dropped |
 
 Each workload discards a warmup, then samples live bytes and the session's retained
@@ -62,23 +63,33 @@ per operation for the fast gate's 2,000 alternating edits, about 2 bytes per ope
 for a 100,000-operation soak workload and about 8 for a 25,000-operation one. A leak
 below that rate is invisible to this gate, and a failure message states the rate.
 
-The retained owner counts are checked separately and absolutely against the first sample
-after the warmup: the module-input count and the trait-table count never change, and the
-database's arenas hold only what the session's active and spare versions own. That is two
-roots and two programs, the active version of every input and the spare's one other, each
-input's three names, the four phase cells of every version and each program's check cell,
-one fingerprint bucket per live text or program, no roles, and a logical capacity that
-never changes. Those are the owners that would grow first if a discarded candidate stopped
-being reclaimed, and `every_retained_owner_dimension_is_gated` pins that growth in each of
-the twelve fails and names the owner.
+The same rule covers each of the twelve owner dimensions the session reports, the arenas'
+logical capacity among them, with no allowance: the smallest value over the second half
+may not exceed the smallest over the first, so one record more on the floor is growth.
+`an_owner_count_that_rises_inside_its_bound_fails_the_floor_rule` pins a count that rises
+from one version to two, which the bounds below allow.
+
+A leak that stops growing before the first sample leaves both floors equal, so the owner
+counts are also checked absolutely against the first sample after the warmup: the
+module-input count and the trait-table count never change, and the database's arenas hold
+only what the session's active and spare versions own. That is two roots and two
+programs, the active version of every input and the spare's one other, each input's three
+names, the four phase cells of every version and each program's check cell, one
+fingerprint bucket per live text or program, no roles, and a logical capacity that never
+changes. Those bounds are what caught a reviewer's control in which a freed program kept
+its modules: the leaked versions are keyed by content, so the leak saturated during the
+warmup and every floor stayed flat
+(`a_leak_that_stopped_before_the_first_sample_is_caught_by_a_bound`).
+`every_retained_owner_dimension_is_gated` pins that growth in each of the twelve
+dimensions fails and names the owner.
 
 ## Running it
 
 The fast gate is the default and runs with every `cargo test`: 2,000 alternating edits,
 500 prepared and discarded, 1,000 budget failures, 300 cancelled edits, 600 file-cycling
-edits and 200 session cycles. It takes about two minutes in a debug build, most of it
-checking rather than retention, because a one-token edit still re-checks the whole
-program.
+edits, 200 buffer open-and-close cycles and 200 session cycles. It takes about five
+minutes in a debug build, most of it checking rather than retention, because a one-token
+edit still re-checks the whole program.
 
 ```sh
 cargo test -p wizc --test retention
@@ -86,7 +97,7 @@ cargo test -p wizc --test retention
 
 The soak runs the full counts (100,000 alternating edits, 100,000 prepared and
 discarded, 25,000 budget failures, 25,000 cancelled edits, 50,000 file-cycling edits,
-50,000 session cycles) and prints one JSON record:
+25,000 buffer open-and-close cycles, 50,000 session cycles) and prints one JSON record:
 
 ```sh
 cargo test --release -p wizc --test retention -- --nocapture

@@ -1,10 +1,11 @@
 //! What a long-lived editor session still owns after many operations.
 //!
 //! The gate is not a byte ceiling. It is a plateau: with the live project size
-//! fixed, retained bytes and retained owner counts must stop growing, so nothing
-//! is proportional to how many edits have gone by. The default run is the fast
-//! gate; `WIZZY_RETENTION_SOAK=1` runs the full workload counts and prints one
-//! JSON record for `benchmarks/editor-retention`.
+//! fixed, retained bytes, owner counts and logical capacity must stop growing,
+//! so nothing is proportional to how many edits have gone by, and the owner
+//! counts must also stay inside the bounds the session's two versions set. The
+//! default run is the fast gate; `WIZZY_RETENTION_SOAK=1` runs the full workload
+//! counts and prints one JSON record for `benchmarks/editor-retention`.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::fmt::Write as _;
@@ -255,6 +256,27 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
     None
 }
 
+/// Every owner count a sample reports, and the logical capacity, by the name
+/// the gate gives it.
+fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 12] {
+    let arenas = retained.arenas;
+    let count = |value: usize| value as u64;
+    [
+        ("module inputs", count(retained.module_inputs)),
+        ("trait tables", count(retained.trait_tables)),
+        ("arena texts", count(arenas.texts)),
+        ("arena sources", count(arenas.sources)),
+        ("arena modules", count(arenas.modules)),
+        ("arena programs", count(arenas.programs)),
+        ("arena roles", count(arenas.roles)),
+        ("arena roots", count(arenas.roots)),
+        ("arena cache cells", count(arenas.cache_cells)),
+        ("arena buckets", count(arenas.buckets)),
+        ("arena free slots", count(arenas.free_slots)),
+        ("arena logical capacity", arenas.logical_capacity),
+    ]
+}
+
 impl Measurement {
     /// The floor growth the byte rule tolerates over the window, which is also
     /// the smallest sustained growth it can detect: the rule bounds growth per
@@ -290,6 +312,35 @@ impl Measurement {
         (floor(early), floor(late))
     }
 
+    /// The same rule for every owner count and the logical capacity, with no
+    /// allowance: one record more on the second half's floor is growth. A leak
+    /// that stops growing before the first sample leaves both floors equal, so
+    /// the structural bounds below stay beside this rule; they are what catches
+    /// such a leak.
+    fn owner_floors_hold(&self) -> Result<(), String> {
+        let (early, late) = self.samples.split_at(self.samples.len() / 2);
+        let floors = |samples: &[Sample]| {
+            let mut floors = owner_dimensions(samples[0].retained);
+            for sample in samples {
+                for (floor, (_, value)) in floors.iter_mut().zip(owner_dimensions(sample.retained))
+                {
+                    floor.1 = floor.1.min(value);
+                }
+            }
+            floors
+        };
+        for ((owner, first), (_, second)) in floors(early).into_iter().zip(floors(late)) {
+            if second > first {
+                return Err(format!(
+                    "{}: retained {owner} grew with operation count: a floor of {first} over the \
+                     first half, {second} over the second",
+                    self.name
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn plateaus(&self) -> Result<(), String> {
         let (early, late) = self.floors();
         let allowed = Self::allowance(early);
@@ -302,6 +353,7 @@ impl Measurement {
                 self.name
             ));
         }
+        self.owner_floors_hold()?;
         let first = self.samples[0].retained;
         for sample in &self.samples {
             if let Some(owner) = grown_owner(first, sample.retained) {
@@ -627,6 +679,42 @@ fn file_cycling(project: &Project, cycles: usize) -> Measurement {
     )
 }
 
+/// Editor buffers opened and closed as the language service handles them. A
+/// buffer over a file the program already holds is committed as an edit when
+/// it opens, and closing it reloads the project from disk and refreshes the
+/// session with that, replacing its graph; a buffer over a file no program
+/// holds gets a session of its own, which closing drops.
+fn buffer_open_and_close(project: &Project, cycles: usize) -> Measurement {
+    let mut session = project.session();
+    let file = project.file(&session, 0);
+    let outside = project.root.join("scratch.wzi");
+    std::fs::write(&outside, "fn main() {}\n").expect("a file outside the project");
+    let outside_key = outside.to_string_lossy().into_owned();
+    measure(
+        "buffer-open-close",
+        cycles,
+        8,
+        &mut session,
+        |session, cycle| {
+            assert!(
+                session
+                    .edit(&file, project.variant(0, cycle % 8))
+                    .expect("an opened buffer")
+            );
+            let disk = Session::open_project(&project.root).expect("the project on disk");
+            session
+                .prepare_refresh(disk)
+                .expect("a closed buffer")
+                .commit();
+            let buffer = format!("fn main() {{ let opened = {} }}\n", cycle % 8);
+            let anchored = Session::open_with_sources(&outside, &[(outside_key.clone(), buffer)])
+                .expect("a buffer outside the project");
+            let _ = anchored.diagnostics().unwrap().len();
+            drop(anchored);
+        },
+    )
+}
+
 /// A whole session per cycle: opened, edited, dropped. Nothing may survive it.
 fn session_cycles(project: &Project, cycles: usize) -> Measurement {
     let mut held = project.session();
@@ -646,17 +734,25 @@ fn soak() -> bool {
     std::env::var_os("WIZZY_RETENTION_SOAK").is_some_and(|value| value != "0")
 }
 
-fn counts() -> [usize; 6] {
+fn counts() -> [usize; 7] {
     if soak() {
-        [100_000, 100_000, 25_000, 25_000, 50_000, 50_000]
+        [100_000, 100_000, 25_000, 25_000, 50_000, 25_000, 50_000]
     } else {
-        [2_000, 500, 1_000, 300, 600, 200]
+        [2_000, 500, 1_000, 300, 600, 200, 200]
     }
 }
 
 #[test]
 fn retained_editor_state_plateaus() {
-    let [alternating, prepared, budget, cancelled, cycling, sessions] = counts();
+    let [
+        alternating,
+        prepared,
+        budget,
+        cancelled,
+        cycling,
+        buffers,
+        sessions,
+    ] = counts();
     let small = Project::write("small", 8, 4);
     let wide = Project::write("wide", 100, 1);
 
@@ -666,6 +762,7 @@ fn retained_editor_state_plateaus() {
         budget_failures(&small, budget),
         cancelled_edits(&small, cancelled),
         file_cycling(&wide, cycling),
+        buffer_open_and_close(&small, buffers),
         session_cycles(&small, sessions),
     ];
 
@@ -872,6 +969,55 @@ fn every_retained_owner_dimension_is_gated() {
         let error = measurement.plateaus().expect_err(owner);
         assert!(error.contains(owner), "{error}");
     }
+}
+
+/// A count that rises inside its structural bound is growth all the same: the
+/// session below holds one version over the first half and two over the second,
+/// which the bounds allow and the floors do not.
+#[test]
+fn an_owner_count_that_rises_inside_its_bound_fails_the_floor_rule() {
+    let lean = RetainedCounts {
+        arenas: ArenaCounts {
+            programs: 1,
+            roots: 1,
+            cache_cells: WARMED.arenas.cache_cells - 1,
+            buckets: WARMED.arenas.buckets - 1,
+            ..WARMED.arenas
+        },
+        ..WARMED
+    };
+    let grown = synthetic(
+        |_| 64 * 1_048_576,
+        |step| if step <= 8 { lean } else { WARMED },
+    );
+    let error = grown
+        .plateaus()
+        .expect_err("a second version taken mid-run");
+    assert!(error.contains("grew with operation count"), "{error}");
+    assert!(error.contains("arena programs"), "{error}");
+    let flat = synthetic(|_| 64 * 1_048_576, |_| lean);
+    assert!(flat.plateaus().is_ok());
+}
+
+/// A leak that stops growing before the first sample leaves every floor flat,
+/// so only the structural bounds catch it, as they caught the review's
+/// saturating leak of module versions.
+#[test]
+fn a_leak_that_stopped_before_the_first_sample_is_caught_by_a_bound() {
+    let saturated = RetainedCounts {
+        arenas: ArenaCounts {
+            programs: 3,
+            ..WARMED.arenas
+        },
+        ..WARMED
+    };
+    let measurement = synthetic(|_| 64 * 1_048_576, |_| saturated);
+    assert!(measurement.owner_floors_hold().is_ok());
+    let error = measurement
+        .plateaus()
+        .expect_err("three programs is one more than two versions hold");
+    assert!(error.contains("left their warmed bound"), "{error}");
+    assert!(error.contains("arena programs"), "{error}");
 }
 
 /// A large session that stays the same size is not growth: the wide project's

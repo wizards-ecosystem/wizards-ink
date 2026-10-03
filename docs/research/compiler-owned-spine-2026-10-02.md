@@ -2,8 +2,8 @@
 
 - Date: 2026-10-02
 - Lifecycle: implementation record
-- Status: stages 1 to 3 implemented and tested on `lane/spine` from base `ff3358c`; stage 4
-  follows in this record as it lands
+- Status: stages 1 to 3 and stage 4's gate implemented and tested on `lane/spine` from base
+  `ff3358c`; stage 4's retained soak follows in this record
 
 This record carries [ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md)
 from its first two migration steps, which landed on 2026-09-22 and 2026-09-23 (their
@@ -390,3 +390,58 @@ to one an equal input had published went with the setters.
 **Left for stage 4.** The retention plateau rule extends to owner counts and logical
 capacity, and a soak record is retained, as G-024 requires. The admission of each input still
 reads its whole text on every call, as the proposal's row records.
+
+## Stage 4: the retained-state plateau
+
+**What changed** (`implemented`). The retention gate's plateau rule now covers the owner
+counts and the arenas' logical capacity as well as live bytes
+(`crates/wizc/tests/retention.rs`, `owner_floors_hold`). For each of the twelve owner
+dimensions a session reports (its module inputs and trait tables, and the arenas' texts,
+sources, modules, programs, roles, roots, cache cells, buckets, free slots and logical
+capacity), the smallest value over the second half of the sampled window may not exceed
+the smallest over the first. The byte rule compares the same floors with an allowance; the
+owner rule has none, since a count is exact and one record more on the floor is growth.
+Comparing floors keeps the rule blind to a count that alternates between operations, as a
+spare version does, and sensitive to one that accumulates.
+
+The structural bounds of stage 2 stay beside the new rule: two roots and two programs, the
+active version of every input and the spare's one other, and the cells, names and buckets
+they carry. A leak that stops growing before the first sample leaves both floors equal. The
+review of stages 1 and 2 met one: its control in which a freed program dropped its module
+handles without releasing them leaked module versions that are keyed by content, so each
+workload's leak saturated during the warmup, and only the bounds caught it.
+
+A seventh workload, `buffer-open-close`, drives editor buffers through the session the way
+the language service handles them. A buffer over a file the program already holds is
+committed as an edit when it opens, and closing it reloads the project from disk and
+refreshes the session with that (`prepare_refresh`), which replaces the session's graph.
+A buffer over a file no program holds gets a session of its own, which closing drops. No
+other workload refreshes a session.
+
+**Tests** (`tested`: the retention test's 8 tests, in 284 s).
+
+- `an_owner_count_that_rises_inside_its_bound_fails_the_floor_rule`: a session that holds one
+  version over the first half and two over the second stays inside the bounds and fails the
+  floor rule, naming the arena's programs; the same lean state held throughout passes.
+- `a_leak_that_stopped_before_the_first_sample_is_caught_by_a_bound`: three programs held
+  throughout leave every floor flat and fail the bounds.
+- `every_retained_owner_dimension_is_gated`: growth in any of the twelve dimensions at the
+  last sample fails and names the owner.
+- The fast gate (`retained_editor_state_plateaus`): in every workload each owner count and
+  the logical capacity stayed constant, at stage 3's values in the six earlier workloads,
+  and the live-bytes floors of the two halves were equal. `buffer-open-close` holds what a
+  freshly opened session holds, one root, one program, ten sources and modules, 41 cells,
+  40 buckets and a logical capacity of 484, the values `session-cycles` holds.
+
+**What remains of the contract.** The soak (`WIZZY_RETENTION_SOAK=1`) is retained as
+`benchmarks/editor-retention/soak-<date>.json` and entered in
+`benchmarks/editor-retention/RESULTS.md`, from the revision that carries this gate.
+
+The admission of each input still reads its whole text on every call. A request that checks
+a program admits every module of it by its text, as at the base: the request's source
+registry copies a text it has not seen and compares one it has, at about 5 units of work a
+byte, inside the request's declared source limits, and the copy goes with the request, so
+the cost is per operation and never retained. A constant-time repeated admission belongs to
+edit latency, which
+[G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)'s scale
+gate measures, rather than to the retention G-024 bounds; it stays open there.
