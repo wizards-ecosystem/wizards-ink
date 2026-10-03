@@ -199,10 +199,8 @@ struct Withdrawals {
 }
 
 /// The owner dimension that left its warmed bound, if any. With the live
-/// project fixed, a warmed session owns a constant number of source inputs,
-/// program inputs, and trait tables, and keeps at most one spare per source
-/// input and one spare program input while a candidate is prepared or was
-/// just discarded.
+/// project fixed, a warmed session owns a constant number of module inputs
+/// and trait tables.
 ///
 /// Between operations the arenas hold only what the session's two roots own: the active and
 /// spare programs, which differ in at most one input, so the active version of every input and
@@ -210,23 +208,14 @@ struct Withdrawals {
 /// version and each program's check cell, and one fingerprint bucket per live text or program;
 /// the rest die with a request.
 fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static str> {
-    if now.source_inputs != first.source_inputs {
-        return Some("source inputs");
-    }
-    if now.spare_source_inputs > now.source_inputs {
-        return Some("spare source inputs");
-    }
-    if now.program_inputs != first.program_inputs {
-        return Some("program inputs");
-    }
-    if now.spare_program_inputs > 1 {
-        return Some("spare program inputs");
+    if now.module_inputs != first.module_inputs {
+        return Some("module inputs");
     }
     if now.trait_tables != first.trait_tables {
         return Some("trait tables");
     }
     let arenas = now.arenas;
-    let versions = first.source_inputs + 1;
+    let versions = first.module_inputs + 1;
     if arenas.roots > 2 {
         return Some("arena roots");
     }
@@ -242,7 +231,7 @@ fn grown_owner(first: RetainedCounts, now: RetainedCounts) -> Option<&'static st
     if arenas.modules > versions {
         return Some("arena modules");
     }
-    if arenas.texts > 3 * first.source_inputs + versions {
+    if arenas.texts > 3 * first.module_inputs + versions {
         return Some("arena texts");
     }
     if arenas.cache_cells > 4 * versions + arenas.programs {
@@ -348,17 +337,13 @@ impl Measurement {
             let arenas = sample.retained.arenas;
             let _ = write!(
                 out,
-                "{separator}{{\"operations\":{},\"liveBytes\":{},\"sourceInputs\":{},\
-                 \"spareSourceInputs\":{},\"programInputs\":{},\"spareProgramInputs\":{},\
+                "{separator}{{\"operations\":{},\"liveBytes\":{},\"moduleInputs\":{},\
                  \"traitTables\":{},\"arenaTexts\":{},\"arenaSources\":{},\"arenaModules\":{},\
                  \"arenaPrograms\":{},\"arenaRoles\":{},\"arenaRoots\":{},\"arenaCacheCells\":{},\
                  \"arenaBuckets\":{},\"arenaFreeSlots\":{},\"arenaLogicalCapacity\":{}}}",
                 sample.operations,
                 sample.live_bytes,
-                sample.retained.source_inputs,
-                sample.retained.spare_source_inputs,
-                sample.retained.program_inputs,
-                sample.retained.spare_program_inputs,
+                sample.retained.module_inputs,
                 sample.retained.trait_tables,
                 arenas.texts,
                 arenas.sources,
@@ -780,10 +765,7 @@ fn withdrawal_is_classified_by_the_phase_it_reaches() {
 
 /// A warmed session at every arena bound, so one more of anything trips it.
 const WARMED: RetainedCounts = RetainedCounts {
-    source_inputs: 10,
-    spare_source_inputs: 1,
-    program_inputs: 1,
-    spare_program_inputs: 1,
+    module_inputs: 10,
     trait_tables: 5,
     arenas: ArenaCounts {
         texts: 3 * 10 + 11,
@@ -860,15 +842,8 @@ type Grow = fn(&mut RetainedCounts);
 /// Every owner dimension the session reports is gated, and the failure names it.
 #[test]
 fn every_retained_owner_dimension_is_gated() {
-    let grown: [(&str, Grow); 15] = [
-        ("source inputs", |counts| counts.source_inputs += 1),
-        ("spare source inputs", |counts| {
-            counts.spare_source_inputs = counts.source_inputs + 1
-        }),
-        ("program inputs", |counts| counts.program_inputs += 1),
-        ("spare program inputs", |counts| {
-            counts.spare_program_inputs = 2
-        }),
+    let grown: [(&str, Grow); 12] = [
+        ("module inputs", |counts| counts.module_inputs += 1),
         ("trait tables", |counts| counts.trait_tables += 1),
         ("arena texts", |counts| counts.arenas.texts += 1),
         ("arena sources", |counts| counts.arenas.sources += 1),
@@ -899,16 +874,12 @@ fn every_retained_owner_dimension_is_gated() {
     }
 }
 
-/// A large session that stays the same size is not growth: the wide project
-/// keeps one spare input per edited file, and its arenas the two versions of
-/// the program, bounded by the project.
+/// A large session that stays the same size is not growth: the wide project's
+/// arenas hold the two versions of the program, bounded by the project.
 #[test]
 fn a_large_but_bounded_retained_state_passes() {
     let wide = RetainedCounts {
-        source_inputs: 102,
-        spare_source_inputs: 100,
-        program_inputs: 1,
-        spare_program_inputs: 1,
+        module_inputs: 102,
         trait_tables: 5,
         arenas: ArenaCounts {
             texts: 3 * 102 + 103,

@@ -78,12 +78,7 @@ fn dropping_a_prepared_edit_preserves_the_published_assembly() {
     let checked = Arc::clone(&session.checked);
     let revisions = session.revisions.clone();
     let counts = session.query_counts();
-    let active = session
-        .module_files
-        .iter()
-        .map(|slot| slot.active)
-        .collect::<Vec<_>>();
-    let program = session.program.active;
+    let files = session.module_files.clone();
 
     drop(
         session
@@ -95,13 +90,8 @@ fn dropping_a_prepared_edit_preserves_the_published_assembly() {
     assert_eq!(answers(&session), before);
     assert!(Arc::ptr_eq(&session.checked, &checked));
     assert_eq!(session.revisions, revisions);
-    assert!(session.program.active == program);
-    for ((old, new), (slot, active)) in modules
-        .iter()
-        .zip(&session.modules)
-        .zip(session.module_files.iter().zip(active))
-    {
-        assert!(slot.active == active);
+    assert_eq!(session.module_files, files);
+    for (old, new) in modules.iter().zip(&session.modules) {
         assert!(Arc::ptr_eq(&old.lexed, &new.lexed));
         assert!(Arc::ptr_eq(&old.parsed, &new.parsed));
         assert!(Arc::ptr_eq(&old.lowered, &new.lowered));
@@ -138,6 +128,7 @@ fn dropping_a_prepared_edit_preserves_the_published_assembly() {
 fn unchanged_and_unknown_preparations_do_not_create_inputs_or_query() {
     let mut session = session();
     let counts = session.query_counts();
+    let retained = session.retained();
     let checked = Arc::clone(&session.checked);
     drop(
         session
@@ -156,8 +147,8 @@ fn unchanged_and_unknown_preparations_do_not_create_inputs_or_query() {
             .unwrap()
             .is_none()
     );
-    assert!(session.module_files.iter().all(|slot| slot.spare.is_none()));
-    assert!(session.program.spare.is_none());
+    assert!(!session.versions.has_spare());
+    assert_eq!(session.retained(), retained);
     assert!(session.revisions.iter().all(|revision| *revision == 0));
     assert_eq!(session.query_counts(), counts);
     assert!(Arc::ptr_eq(&session.checked, &checked));
@@ -170,6 +161,7 @@ fn source_and_work_limits_refuse_edits_before_creating_spare_inputs() {
     let mut session = session();
     let checked = Arc::clone(&session.checked);
     let counts = session.query_counts();
+    let retained = session.retained();
     let revisions = session.revisions.clone();
     for source in [MAIN.to_string(), format!("{MAIN}\n")] {
         for limits in [
@@ -199,8 +191,8 @@ fn source_and_work_limits_refuse_edits_before_creating_spare_inputs() {
             assert_eq!(session.query_counts(), counts);
             assert_eq!(session.revisions, revisions);
             assert!(Arc::ptr_eq(&session.checked, &checked));
-            assert!(session.module_files.iter().all(|slot| slot.spare.is_none()));
-            assert!(session.program.spare.is_none());
+            assert!(!session.versions.has_spare());
+            assert_eq!(session.retained(), retained);
         }
     }
 
@@ -295,8 +287,8 @@ fn no_op_aliases_share_source_admission_and_pay_for_each_exact_comparison() {
         let mut session = session();
         let checked = Arc::clone(&session.checked);
         let counts = session.query_counts();
-        let active = session.module_files[0].active;
-        let program = session.program.active;
+        let retained = session.retained();
+        let files = session.module_files.clone();
         let request = CompilerRequest::new(
             CompilerLimits {
                 source_bytes: bytes,
@@ -319,10 +311,9 @@ fn no_op_aliases_share_source_admission_and_pay_for_each_exact_comparison() {
             assert_eq!(request.try_publish(), Err(error));
         }
         assert_eq!(session.query_counts(), counts);
-        assert!(session.module_files[0].active == active);
-        assert!(session.program.active == program);
-        assert!(session.module_files.iter().all(|slot| slot.spare.is_none()));
-        assert!(session.program.spare.is_none());
+        assert_eq!(session.module_files, files);
+        assert!(!session.versions.has_spare());
+        assert_eq!(session.retained(), retained);
         assert!(session.revisions.iter().all(|revision| *revision == 0));
         assert!(Arc::ptr_eq(&session.checked, &checked));
     }
@@ -370,12 +361,12 @@ fn byte_comparison_charges_only_the_inspected_pairs() {
     }
 }
 
+/// A candidate is the current modules with the edited one replaced, so the
+/// arenas hold the active version and a spare that differs from it in one
+/// module, whatever the edits commit or drop.
 #[test]
-fn later_candidates_use_only_current_modules_and_reuse_two_input_slots() {
+fn later_candidates_use_only_current_modules_and_hold_two_versions() {
     let mut session = session();
-    let mut module_ids = vec![Vec::new(); session.modules.len()];
-    let mut source_ids = vec![Vec::new(); session.modules.len()];
-    let mut programs = Vec::new();
     let mut expected = [MAIN.to_string(), VALUES.to_string()];
     let mut revisions = [0, 0];
     for step in 0..32 {
@@ -386,58 +377,42 @@ fn later_candidates_use_only_current_modules_and_reuse_two_input_slots() {
         } else {
             format!("pub fn answer() -> Int {{ {step} }}\n")
         };
+        let mut files = session.module_files.clone();
         let prepared = session
             .prepare_edit(file, next.clone())
             .unwrap()
             .expect("known module");
-        for (index, slots) in prepared.session.module_files.iter().enumerate() {
-            for module in std::iter::once(slots.active).chain(slots.spare) {
-                if !module_ids[index].contains(&module) {
-                    module_ids[index].push(module);
-                }
-                let source = prepared.session.db.with_database(|db| module.source(db));
-                if !source_ids[index].contains(&source) {
-                    source_ids[index].push(source);
-                }
-            }
-        }
-        for program in
-            std::iter::once(prepared.session.program.active).chain(prepared.session.program.spare)
-        {
-            if !programs.contains(&program) {
-                programs.push(program);
-            }
-        }
+        let Change::Edited(edited) = &prepared.change else {
+            panic!("a changed module")
+        };
+        assert_eq!(edited.index, index);
+        assert!(!files.contains(&edited.module_file));
         if step % 3 == 0 {
             drop(prepared);
         } else {
+            files[index] = edited.module_file;
             prepared.commit();
             expected[index] = next;
             revisions[index] += 1;
         }
+        assert_eq!(session.module_files, files);
         for index in 0..2 {
             assert_eq!(session.modules[index].source, expected[index]);
             assert_eq!(session.revisions[index], revisions[index]);
         }
-        assert!(session.db.with_database(|db| {
-            session.program.active.files(db)
-                == &session
-                    .module_files
-                    .iter()
-                    .map(|slots| slots.active)
-                    .collect::<Vec<_>>()
-        }));
+        let arenas = session.retained().arenas;
+        assert_eq!(
+            (
+                arenas.roots,
+                arenas.programs,
+                arenas.modules,
+                arenas.sources
+            ),
+            (2, 2, 4, 4),
+            "step {step}"
+        );
         assert_fresh(&session);
     }
-    assert_eq!(programs.len(), 2);
-    assert_eq!(
-        module_ids.iter().map(Vec::len).collect::<Vec<_>>(),
-        vec![2, 2, 1]
-    );
-    assert_eq!(
-        source_ids.iter().map(Vec::len).collect::<Vec<_>>(),
-        vec![2, 2, 1]
-    );
     assert!(session.edit("main.wzi", MAIN.to_string()).unwrap());
     assert_eq!(
         session.revision("main.wzi").unwrap(),
@@ -485,6 +460,7 @@ fn stopped_requests_refuse_even_unchanged_preparations() {
     let mut session = session();
     let before = answers(&session);
     let counts = session.query_counts();
+    let retained = session.retained();
     for published in [false, true] {
         let request = CompilerRequest::new(CompilerProfile::default());
         let expected = if published {
@@ -499,13 +475,8 @@ fn stopped_requests_refuse_even_unchanged_preparations() {
     }
     assert_eq!(answers(&session), before);
     assert_eq!(session.query_counts(), counts);
-    assert!(
-        session
-            .module_files
-            .iter()
-            .all(|slots| slots.spare.is_none())
-    );
-    assert!(session.program.spare.is_none());
+    assert!(!session.versions.has_spare());
+    assert_eq!(session.retained(), retained);
 }
 
 #[test]
@@ -648,7 +619,10 @@ fn refresh_admits_foreign_cached_work_before_publishing_its_original_assembly() 
     let foreign = replacement();
     let (foreign_pair, _) = foreign
         .db
-        .with_database(|db| request.checked_program_in(db, foreign.program.active, &foreign.role))
+        .with_database(|db| {
+            let program = Program::new(&request, db, &foreign.module_files, foreign.entry)?;
+            request.checked_program_in(db, program, &foreign.role)
+        })
         .unwrap();
     assert!(Arc::ptr_eq(&foreign_pair.checked, &foreign.checked));
     let next = replacement();
@@ -684,9 +658,12 @@ fn refresh_admits_foreign_cached_work_before_publishing_its_original_assembly() 
 fn whole_session_retirement_has_an_exact_sticky_request_boundary() {
     use crate::compiler_control::CompilerLimits;
 
-    // The versions add their shell and active root, and the spare root's
+    // Over main, values and the prelude: the shell (1), the modules (1 + 3 x
+    // 9), the checked tables and the entry (1 + 1), the module inputs and the
+    // revisions (1 + 3 each), the project flag (1) and the role (3), 43 units;
+    // the versions add their shell and active root, and the spare root's
     // option: 3 units with no spare, 4 with one.
-    for (warm, retirement) in [(false, 52 + 3), (true, 54 + 4)] {
+    for (warm, retirement) in [(false, 43 + 3), (true, 43 + 4)] {
         for work in [2 * retirement - 1, 2 * retirement] {
             let mut session = session();
             if warm {
@@ -757,8 +734,7 @@ fn edit_publication_retirement_refuses_one_under_without_publishing() {
         let checked = Arc::clone(&session.checked);
         let revisions = session.revisions.clone();
         let counts = session.query_counts();
-        let active = session.module_files[1].active;
-        let program = session.program.active;
+        let files = session.module_files.clone();
         let request = CompilerRequest::new(
             CompilerLimits {
                 work,
@@ -788,8 +764,7 @@ fn edit_publication_retirement_refuses_one_under_without_publishing() {
             assert!(Arc::ptr_eq(&session.checked, &checked));
             assert_eq!(session.revisions, revisions);
             assert_eq!(session.query_counts(), counts);
-            assert!(session.module_files[1].active == active);
-            assert!(session.program.active == program);
+            assert_eq!(session.module_files, files);
         }
     }
 }

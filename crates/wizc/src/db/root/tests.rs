@@ -1,15 +1,19 @@
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
 use super::*;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+use crate::RootDatabase;
+use crate::compiler_control::{
+    CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerRequest, CompilerUsage,
+};
 use crate::db::accounting::{
-    AnalysisPurpose, AnalysisRole, ArenaCounts, RELEASE_ON_LEASING_THREAD,
+    AnalysisPurpose, AnalysisRole, ArenaCounts, RELEASE_ON_LEASING_THREAD, observe_returns,
 };
 use crate::db::arena::tests::{Fault, ProbeBudget};
+use crate::db::{Db, SourceFile};
 
 fn control(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -406,31 +410,35 @@ fn a_release_on_the_leasing_thread_fails_loudly() {
 }
 
 #[test]
-fn retention_stops_with_the_store_mutex_unlocked() {
+fn retention_charges_and_stops_with_the_store_mutex_unlocked() {
     let store = Arc::new(ArenaStore::default());
     let setup = generous();
     let root = ScopedRoot::new(Arc::clone(&store), &setup).unwrap();
-    let refused = control(0, 1_000_000);
-    let observed = Arc::new(AtomicBool::new(false));
-    let callback_observed = Arc::clone(&observed);
-    let callback_store = Arc::clone(&store);
-    let _registration = refused
-        .register_signal(move || {
-            callback_observed.store(callback_store.mutex_is_available(), Ordering::SeqCst);
-        })
-        .unwrap();
+    let watching = |control| {
+        let store = Arc::clone(&store);
+        ProbeBudget::new(control, Fault::None).watching(move || store.mutex_is_available())
+    };
+    let refused = watching(control(0, 1_000_000));
     assert!(matches!(
         store.retain_source(&refused, root.root(), &text("a.wzi"), &text("")),
         Err(CompilerError::BudgetExceeded { .. })
     ));
-    assert!(observed.load(Ordering::SeqCst));
+    assert!(refused.watched.get() > 0);
+    assert_eq!(refused.held.get(), 0);
     assert_eq!(store.counts().sources, 0);
+    let retained = watching(generous());
+    store
+        .retain_source(&retained, root.root(), &text("a.wzi"), &text(""))
+        .unwrap();
+    assert!(retained.watched.get() > 0);
+    assert_eq!(retained.held.get(), 0);
+    assert_eq!(store.counts().sources, 1);
 }
 
 /// Tries a second store operation, budgeted by `inner`, inside its own lease.
 struct Reentrant<'a> {
     control: &'a CompilerControl,
-    inner: CompilerControl,
+    inner: ProbeBudget,
     store: &'a ArenaStore,
     observed: RefCell<Option<Result<RootHandle, CompilerError>>>,
 }
@@ -462,7 +470,7 @@ fn a_store_operation_inside_another_is_refused_as_invalidated() {
     let control = generous();
     let reentrant = Reentrant {
         control: &control,
-        inner: generous(),
+        inner: ProbeBudget::new(generous(), Fault::None),
         store: &store,
         observed: RefCell::new(None),
     };
@@ -480,18 +488,11 @@ fn a_store_operation_inside_another_is_refused_as_invalidated() {
 fn a_refused_lease_stops_its_budget_with_the_store_mutex_unlocked() {
     let store = Arc::new(ArenaStore::default());
     let control = generous();
-    let inner = generous();
-    let observed = Arc::new(AtomicBool::new(false));
-    let callback_observed = Arc::clone(&observed);
-    let callback_store = Arc::clone(&store);
-    let _registration = inner
-        .register_signal(move || {
-            callback_observed.store(callback_store.mutex_is_available(), Ordering::SeqCst);
-        })
-        .unwrap();
+    let watched = Arc::clone(&store);
     let reentrant = Reentrant {
         control: &control,
-        inner,
+        inner: ProbeBudget::new(generous(), Fault::None)
+            .watching(move || watched.mutex_is_available()),
         store: &store,
         observed: RefCell::new(None),
     };
@@ -501,10 +502,13 @@ fn a_refused_lease_stops_its_budget_with_the_store_mutex_unlocked() {
         Some(Err(CompilerError::Invalidated))
     );
     assert_eq!(
-        reentrant.inner.stop_reason(),
+        reentrant.inner.control.stop_reason(),
         Some(CompilerError::Invalidated)
     );
-    assert!(observed.load(Ordering::SeqCst));
+    assert_eq!(
+        (reentrant.inner.watched.get(), reentrant.inner.held.get()),
+        (1, 0)
+    );
     store.release_root(root);
 }
 
@@ -580,4 +584,197 @@ fn a_release_from_another_thread_waits_for_the_lease_and_then_lands() {
     assert_eq!((store.counts().roots, store.counts().sources), (1, 1));
     drop(held);
     assert_eq!((store.counts().roots, store.counts().sources), (0, 0));
+}
+
+/// The records, roles, roots and cells a store holds.
+fn live(counts: ArenaCounts) -> [usize; 7] {
+    [
+        counts.texts,
+        counts.sources,
+        counts.modules,
+        counts.programs,
+        counts.roles,
+        counts.roots,
+        counts.cache_cells,
+    ]
+}
+
+/// How a one-shot use of a database ends.
+#[derive(Clone, Copy, Debug)]
+enum Ending {
+    Success,
+    Refusal,
+    Cancellation,
+    Panic,
+}
+
+type OneShot<'a> = &'a dyn Fn(&CompilerRequest, &RootDatabase) -> Result<(), CompilerError>;
+
+/// Runs `user` as a use of a database of its own, ending as `ending` says: a
+/// refusal at half the work `bill` took, or a cancellation or a panic as soon
+/// as the use holds a source record. Returns the most roots the store held
+/// during the use and what it holds after it, and checks that the database
+/// serves the next use.
+fn end_use(user: OneShot<'_>, ending: Ending, bill: CompilerUsage) -> (usize, [usize; 7]) {
+    let db = RootDatabase::default();
+    let store = Arc::clone(db.database().arena_store());
+    let request = match ending {
+        Ending::Refusal => CompilerRequest::new(
+            CompilerLimits {
+                work: bill.work / 2,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        ),
+        _ => CompilerRequest::new(CompilerProfile::default()),
+    };
+    let peak = Rc::new(Cell::new(0));
+    let observed = Rc::clone(&peak);
+    let fired = Cell::new(false);
+    let handle = request.cancel_handle();
+    let observing = observe_returns(move |counts| {
+        observed.set(observed.get().max(counts.roots));
+        if counts.sources > 0 && !fired.replace(true) {
+            match ending {
+                Ending::Cancellation => {
+                    handle.cancel();
+                }
+                Ending::Panic => panic!("a panic inside a one-shot use"),
+                Ending::Success | Ending::Refusal => {}
+            }
+        }
+    });
+    let result = catch_unwind(AssertUnwindSafe(|| user(&request, &db)));
+    drop(observing);
+    match ending {
+        Ending::Success => assert_eq!(result.unwrap(), Ok(())),
+        Ending::Refusal => assert!(matches!(
+            result.unwrap(),
+            Err(CompilerError::BudgetExceeded { .. })
+        )),
+        Ending::Cancellation => assert_eq!(result.unwrap(), Err(CompilerError::Cancelled)),
+        Ending::Panic => assert!(result.is_err()),
+    }
+    let held = live(store.counts());
+    let next = CompilerRequest::new(CompilerProfile::default());
+    assert_eq!(user(&next, &db), Ok(()));
+    assert_eq!(live(store.counts()), held);
+    (peak.get(), held)
+}
+
+/// Each one-shot user runs as a use of the database it is given: its requests
+/// bind roots private to the use, and the use's guard releases them however
+/// the use ends, so the database holds nothing once the call returns or
+/// unwinds.
+#[test]
+fn one_shot_users_release_their_scoped_roots_however_the_use_ends() {
+    use crate::fmt::{FormatError, format_file_with_request};
+    use crate::project;
+
+    let main = project::analyze_source("main", "main.wzi", "fn main() {}\n".into()).unwrap();
+    let modules = project::with_prelude(vec![main]).unwrap();
+    let users: [(&str, OneShot<'_>); 5] = [
+        ("formatter", &|request: &CompilerRequest,
+                        db: &RootDatabase| {
+            match format_file_with_request(request, db, "main.wzi", "fn main() {}\n") {
+                Ok(_) => Ok(()),
+                Err(FormatError::Compiler(error)) => Err(error),
+                Err(FormatError::Diagnostics(diagnostics)) => panic!("{diagnostics:?}"),
+            }
+        }),
+        ("merge", &|request: &CompilerRequest, db: &RootDatabase| {
+            let base = "fn main() {}\n";
+            crate::merge::merge_with_request(request, db, base, "fn main() {}\n\n", base).map(drop)
+        }),
+        ("analysis", &|request: &CompilerRequest,
+                       db: &RootDatabase| {
+            project::analyze_source_with_request(request, db, "main", "main.wzi", "".into())
+                .map(drop)
+        }),
+        ("prelude", &|request: &CompilerRequest,
+                      db: &RootDatabase| {
+            project::with_prelude_with_request(request, db, Vec::new()).map(drop)
+        }),
+        ("check", &|request: &CompilerRequest, db: &RootDatabase| {
+            project::check_modules_with_request(request, db, &modules, 0).map(drop)
+        }),
+    ];
+    for (name, user) in users {
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        user(&measured, &RootDatabase::default()).unwrap();
+        let bill = measured.usage();
+        for ending in [
+            Ending::Success,
+            Ending::Refusal,
+            Ending::Cancellation,
+            Ending::Panic,
+        ] {
+            let (peak, held) = end_use(user, ending, bill);
+            assert!(peak > 0, "{name}, {ending:?}");
+            assert_eq!(held, [0; 7], "{name}, {ending:?}");
+        }
+    }
+}
+
+/// A REPL session runs each entry's compiler work as uses of a database that
+/// lives as long as the entry. Through a declaration, an expression, a
+/// rejected entry, an entry over three lines and `:source`, no store holds
+/// more than one use's root at a time, and the last use leaves its store
+/// empty.
+#[test]
+fn a_repl_session_runs_its_compiler_work_as_uses_one_at_a_time() {
+    let peak = Rc::new(Cell::new(0));
+    let last = Rc::new(Cell::new(ArenaCounts::default()));
+    let observing = observe_returns({
+        let (peak, last) = (Rc::clone(&peak), Rc::clone(&last));
+        move |counts| {
+            peak.set(peak.get().max(counts.roots));
+            last.set(counts);
+        }
+    });
+    let input = "fn saved() -> Int { 7 }\nsaved()\nmissing_name\nfn block() -> Int {\n    1\n}\n:source\n:quit\n";
+    let mut out = Vec::new();
+    crate::repl::run(crate::repl::Repl::new(), &mut input.as_bytes(), &mut out).unwrap();
+    drop(observing);
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("7\n"), "{out}");
+    assert!(out.contains("missing_name"), "{out}");
+    assert!(out.contains("fn block() -> Int"), "{out}");
+    assert_eq!(peak.get(), 1);
+    assert_eq!(live(last.get()), [0; 7]);
+}
+
+/// A use opened inside another binds its own roots, releases them when it
+/// ends, by returning or by unwinding, and gives the outer use back its own.
+#[test]
+fn a_use_inside_another_releases_its_own_roots_and_restores_the_outer_one() {
+    let db = RootDatabase::default();
+    let store = Arc::clone(db.database().arena_store());
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let held = || {
+        let counts = store.counts();
+        (counts.roots, counts.sources)
+    };
+    db.with_database(|outer| {
+        let first = SourceFile::new(&request, outer, "outer.wzi".into(), String::new()).unwrap();
+        assert_eq!(held(), (1, 1));
+        for panics in [false, true] {
+            let inner = catch_unwind(AssertUnwindSafe(|| {
+                db.with_database(|inner| {
+                    SourceFile::new(&request, inner, "inner.wzi".into(), String::new()).unwrap();
+                    assert_eq!(held(), (2, 2));
+                    if panics {
+                        panic!("the inner use panics");
+                    }
+                })
+            }));
+            assert_eq!(inner.is_err(), panics);
+            assert_eq!(held(), (1, 1));
+        }
+        let again = SourceFile::new(&request, outer, "outer.wzi".into(), String::new()).unwrap();
+        assert_eq!(again, first);
+        assert_eq!(held(), (1, 1));
+    });
+    assert_eq!(live(store.counts()), [0; 7]);
 }

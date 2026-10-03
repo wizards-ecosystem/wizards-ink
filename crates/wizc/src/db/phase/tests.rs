@@ -4,7 +4,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use super::*;
 use crate::ast::Module;
 use crate::compiler_control::{CompilerLimits, CompilerProfile, LOGICAL_NODE_BYTES};
-use crate::db::SalsaDatabase;
+use crate::db::Database;
 use crate::db::SourceFile;
 use crate::db::accounting::{AnalysisPurpose, AnalysisRole, ArenaStore};
 use crate::lower::Lowered;
@@ -15,7 +15,6 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::{Child, Node, NodeId, SyntaxTree};
-use salsa::Setter;
 
 fn request() -> Request {
     Request::new(CompilerLimits::default().validate().unwrap())
@@ -33,11 +32,8 @@ fn limited(usage: CompilerUsage) -> Request {
     )
 }
 
-fn input_source(db: &SalsaDatabase, path: &str, text: &str) -> SourceFile {
-    let request = request();
-    let file = SourceFile::new(&request, db, path.into(), text.into()).unwrap();
-    request.try_publish().unwrap();
-    file
+fn input_source(owner: &Request, db: &Database, path: &str, text: &str) -> SourceFile {
+    SourceFile::new(owner, db, path.into(), text.into()).unwrap()
 }
 
 fn role(purpose: AnalysisPurpose) -> AnalysisRole {
@@ -51,22 +47,24 @@ fn check() -> AnalysisRole {
     role(AnalysisPurpose::Check)
 }
 
-/// Admits the input's text to the active request and keys it in the arena.
+/// Admits the input to the active request, whose root then owns its record,
+/// and keys the record.
 fn key(
     db: &dyn Db,
     file: SourceFile,
     phase: fn(SourceHandle) -> PhaseKey,
 ) -> Result<PhaseKey, CompilerError> {
-    let active = operation::context(db);
-    let admitted = active
+    operation::context(db)
         .request
-        .source_admission(file.path(db), file.text(db))?;
-    Ok(phase(active.bound.store().retain_source(
-        active.request.control(),
-        active.bound.root(),
-        &admitted.file,
-        &admitted.text,
-    )?))
+        .admit_source_input(db, file)?;
+    Ok(phase(file.0))
+}
+
+/// The length of the input's text, read outside every bill.
+fn end(db: &dyn Db, file: SourceFile) -> u32 {
+    let unbounded = CompilerControl::new(CompilerProfile::INTERNAL_UNBOUNDED);
+    let text = db.arena_store().source_text(&unbounded, file.0).unwrap();
+    u32::try_from(text.len()).unwrap()
 }
 
 fn usage(work: u64, storage: u64) -> CompilerUsage {
@@ -116,7 +114,7 @@ fn lex_phase(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, Compi
         assert_eq!(meter.exclusive.get(), PUBLISHED);
         meter.charge(usage(1, 8))?;
         meter.charge(usage(1, 8))?;
-        let end = u32::try_from(file.text(db).len()).unwrap();
+        let end = end(db, file);
         let value = PhaseValue::Lex(Arc::new(Lexed {
             tokens: vec![Token {
                 kind: TokenKind::Eof,
@@ -134,7 +132,7 @@ fn parse_phase(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, Com
         meter.charge(usage(1, 8))?;
         let lex = lex_phase(db, file)?;
         meter.charge(usage(2, 16))?;
-        let end = u32::try_from(file.text(db).len()).unwrap();
+        let end = end(db, file);
         let value = PhaseValue::Parse(Arc::new(Parsed {
             tree: SyntaxTree {
                 nodes: vec![Node {
@@ -197,8 +195,9 @@ fn retained_phase(
 
 #[test]
 fn a_warm_parent_admits_all_children_without_double_billing_shared_dependencies() {
-    let db = SalsaDatabase::default();
-    let file = input_source(&db, "ordinary.wzi", "a");
+    let db = Database::default();
+    let owner = request();
+    let file = input_source(&owner, &db, "ordinary.wzi", "a");
     let cold = request();
     let original = operation::run(&db, &cold, &check(), || lower_phase(&db, file)).unwrap();
     assert_lower_dag(&original);
@@ -228,11 +227,11 @@ type SourceBuilder = fn(&dyn Db, SourceFile) -> Result<Arc<CompletedPhase>, Comp
 /// record, so only the cells can answer it.
 #[test]
 fn identical_inputs_share_one_record_and_its_cells() {
-    let db = SalsaDatabase::default();
-    let first = input_source(&db, "ordinary.wzi", "a");
-    let second = input_source(&db, "ordinary.wzi", "a");
-    assert!(first != second);
+    let db = Database::default();
     let owner = request();
+    let first = input_source(&owner, &db, "ordinary.wzi", "a");
+    let second = input_source(&owner, &db, "./ordinary.wzi", "a");
+    assert_eq!(first, second);
     let original = operation::run(&db, &owner, &check(), || lower_phase(&db, first)).unwrap();
     assert_lower_dag(&original);
     let counts = db.query_counts();
@@ -256,9 +255,9 @@ fn identical_inputs_share_one_record_and_its_cells() {
 
 #[test]
 fn sequential_roles_share_the_cells_but_each_owe_the_full_dag() {
-    let db = SalsaDatabase::default();
-    let file = input_source(&db, "ordinary.wzi", "a");
+    let db = Database::default();
     let request = request();
+    let file = input_source(&request, &db, "ordinary.wzi", "a");
     let discovery = role(AnalysisPurpose::ImportDiscovery);
     let first = operation::run(&db, &request, &check(), || lower_phase(&db, file)).unwrap();
     assert_lower_dag(&first);
@@ -300,27 +299,11 @@ fn sequential_roles_share_the_cells_but_each_owe_the_full_dag() {
     assert_eq!(db.query_counts(), counts);
 }
 
-/// A changed input is the version its new text names: where another input
-/// already published that version, the changed one reads its cell.
-#[test]
-fn a_changed_input_reads_the_cell_an_equal_input_published() {
-    let mut db = SalsaDatabase::default();
-    let first = input_source(&db, "ordinary.wzi", "a");
-    let second = input_source(&db, "ordinary.wzi", "bb");
-    let holder = request();
-    let published = operation::run(&db, &holder, &check(), || lex_phase(&db, second)).unwrap();
-    first.set_text(&mut db).to("bb".into());
-    let next = request();
-    let changed = operation::run(&db, &next, &check(), || lex_phase(&db, first)).unwrap();
-    assert!(Arc::ptr_eq(&changed, &published));
-    assert_eq!(db.query_counts().lex, 1);
-    drop(holder);
-}
-
 #[test]
 fn cancellation_keeps_completed_children_published_and_a_retry_owes_their_bill() {
-    let db = SalsaDatabase::default();
-    let file = input_source(&db, "ordinary.wzi", "a");
+    let db = Database::default();
+    let owner = request();
+    let file = input_source(&owner, &db, "ordinary.wzi", "a");
     let cancelled = request();
     let handle = cancelled.control().cancel_handle();
     let completed_usage = Cell::new(CompilerUsage::default());
@@ -357,8 +340,9 @@ fn cancellation_keeps_completed_children_published_and_a_retry_owes_their_bill()
 #[test]
 fn a_failed_or_panicking_miss_leaves_its_cell_empty_and_a_retry_publishes() {
     for panics in [false, true] {
-        let db = SalsaDatabase::default();
-        let file = input_source(&db, "ordinary.wzi", "a");
+        let db = Database::default();
+        let owner = request();
+        let file = input_source(&owner, &db, "ordinary.wzi", "a");
         let failing = request();
         let ended = catch_unwind(AssertUnwindSafe(|| {
             operation::run(&db, &failing, &check(), || {
@@ -395,10 +379,11 @@ fn a_failed_or_panicking_miss_leaves_its_cell_empty_and_a_retry_publishes() {
 /// anywhere refuses with the typed outcome, and the exact bill publishes.
 #[test]
 fn a_miss_publishes_at_its_exact_bill_and_refuses_one_unit_short_anywhere() {
-    let run_lower = |request: &Request| {
-        let db = SalsaDatabase::default();
-        let file = input_source(&db, "ordinary.wzi", "a");
-        let result = operation::run(&db, request, &check(), || lower_phase(&db, file));
+    let run_lower = |runner: &Request| {
+        let db = Database::default();
+        let owner = request();
+        let file = input_source(&owner, &db, "ordinary.wzi", "a");
+        let result = operation::run(&db, runner, &check(), || lower_phase(&db, file));
         let cells = db.arena_store().counts().cache_cells;
         (result, cells)
     };
@@ -440,13 +425,15 @@ fn a_miss_publishes_at_its_exact_bill_and_refuses_one_unit_short_anywhere() {
 #[test]
 fn a_refusal_after_publication_leaves_the_paid_result_to_the_next_request() {
     let measured = request();
-    let db = SalsaDatabase::default();
-    let file = input_source(&db, "ordinary.wzi", "a");
+    let db = Database::default();
+    let owner = request();
+    let file = input_source(&owner, &db, "ordinary.wzi", "a");
     operation::run(&db, &measured, &check(), || lower_phase(&db, file)).unwrap();
     let bill = measured.control().usage();
 
-    let db = SalsaDatabase::default();
-    let file = input_source(&db, "ordinary.wzi", "a");
+    let db = Database::default();
+    let owner = request();
+    let file = input_source(&owner, &db, "ordinary.wzi", "a");
     let refused = limited(CompilerUsage {
         work: bill.work - 1,
         ..bill
@@ -573,8 +560,9 @@ fn assert_released_and_usable(store: &ArenaStore) {
 #[test]
 fn cancellation_delivered_while_the_store_lease_is_held_publishes_nothing() {
     for call in [StoreCall::Resolve, StoreCall::Text, StoreCall::Finish] {
-        let db = SalsaDatabase::default();
-        let file = input_source(&db, "ordinary.wzi", "a");
+        let db = Database::default();
+        let owner = request();
+        let file = input_source(&owner, &db, "ordinary.wzi", "a");
         let store = Arc::clone(db.arena_store());
         let cancelled = request();
         let handle = cancelled.cancel_handle();
@@ -595,7 +583,7 @@ fn cancellation_delivered_while_the_store_lease_is_held_publishes_nothing() {
             Ok(())
         });
         assert_eq!(result, Err(CompilerError::Cancelled), "{call:?}");
-        drop((db, cancelled));
+        drop((db, cancelled, owner));
         assert_released_and_usable(&store);
     }
 }
@@ -603,8 +591,9 @@ fn cancellation_delivered_while_the_store_lease_is_held_publishes_nothing() {
 #[test]
 fn a_panic_while_the_store_lease_is_held_returns_the_store_and_publishes_nothing() {
     for call in [StoreCall::Resolve, StoreCall::Text, StoreCall::Finish] {
-        let db = SalsaDatabase::default();
-        let file = input_source(&db, "ordinary.wzi", "a");
+        let db = Database::default();
+        let owner = request();
+        let file = input_source(&owner, &db, "ordinary.wzi", "a");
         let store = Arc::clone(db.arena_store());
         let panicking = request();
         let before = Cell::new(None);
@@ -619,16 +608,18 @@ fn a_panic_while_the_store_lease_is_held_returns_the_store_and_publishes_nothing
         assert!(unwound.is_err(), "{call:?}");
         assert_eq!(Some(store.counts()), before.get(), "{call:?}");
         assert!(store.mutex_is_available());
-        drop((db, panicking));
+        drop((db, panicking, owner));
         assert_released_and_usable(&store);
     }
 }
 
+/// A handle to a released record is stale and refuses; an input made again is
+/// a new record whose cells a later miss computes again.
 #[test]
 fn a_record_and_its_cells_die_with_their_last_owner_and_a_later_miss_recomputes() {
-    let db = SalsaDatabase::default();
-    let file = input_source(&db, "ordinary.wzi", "a");
+    let db = Database::default();
     let cold = request();
+    let file = input_source(&cold, &db, "ordinary.wzi", "a");
     let original = operation::run(&db, &cold, &check(), || lower_phase(&db, file)).unwrap();
     assert_eq!(db.arena_store().counts().cache_cells, 3);
     drop(cold);
@@ -642,8 +633,16 @@ fn a_record_and_its_cells_die_with_their_last_owner_and_a_later_miss_recomputes(
         ),
         (0, 0, 0, 0)
     );
+    let stale = request();
+    assert_eq!(
+        operation::run(&db, &stale, &check(), || lower_phase(&db, file)).map(drop),
+        Err(CompilerError::Invalidated)
+    );
+    drop(stale);
     let later = request();
-    let again = operation::run(&db, &later, &check(), || lower_phase(&db, file)).unwrap();
+    let fresh = input_source(&later, &db, "ordinary.wzi", "a");
+    assert_ne!(fresh, file);
+    let again = operation::run(&db, &later, &check(), || lower_phase(&db, fresh)).unwrap();
     assert!(!Arc::ptr_eq(&again, &original));
     assert_lower_dag(&again);
     assert_eq!(db.query_counts().lower, 2);

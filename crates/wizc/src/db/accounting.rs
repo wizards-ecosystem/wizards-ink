@@ -107,6 +107,15 @@ pub(super) struct ModuleTexts {
     pub(super) path: Arc<str>,
     pub(super) text: Arc<str>,
     pub(super) is_prelude: bool,
+    pub(super) source: SourceHandle,
+}
+
+/// A program record's fields: its modules in order, its entry and its
+/// implicit prelude.
+pub(super) struct ProgramParts {
+    pub(super) modules: Vec<ModuleHandle>,
+    pub(super) entry: usize,
+    pub(super) implicit_prelude: Option<ModuleHandle>,
 }
 
 /// What one database's store holds: its live records, the published cells
@@ -740,6 +749,7 @@ impl Arenas {
             path,
             text,
             is_prelude: record.is_prelude,
+            source: record.source,
         })
     }
 
@@ -784,7 +794,41 @@ pub(super) const RELEASE_ON_LEASING_THREAD: &str =
     "an arena release on the thread that holds the store's lease would wait for itself";
 
 #[cfg(test)]
-type ReturnObserver = Box<dyn FnMut(ArenaCounts) + Send>;
+type ReturnObserver = Box<dyn FnMut(ArenaCounts)>;
+
+#[cfg(test)]
+thread_local! {
+    static RETURN_OBSERVER: std::cell::RefCell<Option<ReturnObserver>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `observe` with a store's counts each time any store returns a lease
+/// on this thread, until the returned guard drops.
+#[cfg(test)]
+pub(super) fn observe_returns(observe: impl FnMut(ArenaCounts) + 'static) -> ObservedReturns {
+    RETURN_OBSERVER.with(|observer| *observer.borrow_mut() = Some(Box::new(observe)));
+    ObservedReturns
+}
+
+#[cfg(test)]
+#[must_use]
+pub(super) struct ObservedReturns;
+
+#[cfg(test)]
+impl Drop for ObservedReturns {
+    fn drop(&mut self) {
+        RETURN_OBSERVER.with(|observer| observer.borrow_mut().take());
+    }
+}
+
+#[cfg(test)]
+fn observe_return(counts: ArenaCounts) {
+    RETURN_OBSERVER.with(|observer| {
+        if let Some(observe) = observer.borrow_mut().as_mut() {
+            observe(counts);
+        }
+    });
+}
 
 /// One database's arenas. Metered work runs on a lease with the mutex
 /// released; releases wait for the lease, and they charge nothing. A release
@@ -796,8 +840,6 @@ pub(crate) struct ArenaStore {
     returned: Condvar,
     #[cfg(test)]
     inside_next_lease: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    #[cfg(test)]
-    after_each_return: Mutex<Option<ReturnObserver>>,
 }
 
 struct StoreLease<'a> {
@@ -835,7 +877,7 @@ impl Drop for StoreLease<'_> {
         drop(state);
         self.store.returned.notify_all();
         #[cfg(test)]
-        self.store.run_after_return(counts);
+        observe_return(counts);
     }
 }
 
@@ -849,8 +891,6 @@ impl Default for ArenaStore {
             returned: Condvar::new(),
             #[cfg(test)]
             inside_next_lease: Mutex::new(None),
-            #[cfg(test)]
-            after_each_return: Mutex::new(None),
         }
     }
 }
@@ -996,6 +1036,61 @@ impl ArenaStore {
         Ok(Arc::clone(arenas.texts.resolve(budget, record.text)?))
     }
 
+    /// The canonical file and the text of `source`.
+    pub(super) fn resolve_source(
+        &self,
+        budget: &dyn Budget,
+        source: SourceHandle,
+    ) -> Result<(Arc<str>, Arc<str>), CompilerError> {
+        let arenas = self.lease(budget)?;
+        let record = *arenas.sources.resolve(budget, source)?;
+        let file = Arc::clone(arenas.texts.resolve(budget, record.file)?);
+        let text = Arc::clone(arenas.texts.resolve(budget, record.text)?);
+        Ok((file, text))
+    }
+
+    pub(super) fn is_prelude(
+        &self,
+        budget: &dyn Budget,
+        module: ModuleHandle,
+    ) -> Result<bool, CompilerError> {
+        Ok(self
+            .lease(budget)?
+            .modules
+            .resolve(budget, module)?
+            .is_prelude)
+    }
+
+    pub(super) fn module_source(
+        &self,
+        budget: &dyn Budget,
+        module: ModuleHandle,
+    ) -> Result<SourceHandle, CompilerError> {
+        Ok(self.lease(budget)?.modules.resolve(budget, module)?.source)
+    }
+
+    /// A copy of `program`'s fields, its module list in slots charged first.
+    pub(super) fn resolve_program(
+        &self,
+        budget: &dyn Budget,
+        program: ProgramHandle,
+    ) -> Result<ProgramParts, CompilerError> {
+        let arenas = self.lease(budget)?;
+        let record = arenas.programs.arena.resolve(budget, program)?;
+        let mut modules = Vec::new();
+        let mut capacity = 0;
+        reserve_vec(budget, &mut modules, &mut capacity, record.modules.len())?;
+        for &module in &record.modules {
+            budget.work(1)?;
+            modules.push(module);
+        }
+        Ok(ProgramParts {
+            modules,
+            entry: record.entry,
+            implicit_prelude: record.implicit_prelude,
+        })
+    }
+
     /// The result published in `key`'s cell, retained for the caller.
     pub(super) fn published(
         &self,
@@ -1068,16 +1163,21 @@ impl ArenaStore {
         Ok(PreparedCheck { lease, program })
     }
 
-    /// Makes `root` an owner of `program`.
-    pub(super) fn adopt_program(
+    /// Makes `root` an owner of the live record `owned` names.
+    pub(super) fn adopt(
         &self,
         budget: &dyn Budget,
         root: RootHandle,
-        program: ProgramHandle,
+        owned: Owned,
     ) -> Result<(), CompilerError> {
         let mut arenas = self.lease(budget)?;
-        arenas.programs.arena.retain(budget, program)?;
-        arenas.adopt(budget, root, Owned::Program(program))
+        match owned {
+            Owned::Source(source) => arenas.sources.retain(budget, source)?,
+            Owned::Module(module) => arenas.modules.retain(budget, module)?,
+            Owned::Program(program) => arenas.programs.arena.retain(budget, program)?,
+            Owned::Role(role) => arenas.roles.retain(budget, role)?,
+        }
+        arenas.adopt(budget, root, owned)
     }
 
     #[cfg(test)]
@@ -1096,23 +1196,6 @@ impl ArenaStore {
         let work = self.inside_next_lease.lock().unwrap().take();
         if let Some(work) = work {
             work();
-        }
-    }
-
-    /// Runs `observe` with the store's counts each time a lease is returned.
-    #[cfg(test)]
-    pub(super) fn after_each_return(&self, observe: impl FnMut(ArenaCounts) + Send + 'static) {
-        *self.after_each_return.lock().unwrap() = Some(Box::new(observe));
-    }
-
-    #[cfg(test)]
-    fn run_after_return(&self, counts: ArenaCounts) {
-        let mut observer = self
-            .after_each_return
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some(observe) = observer.as_mut() {
-            observe(counts);
         }
     }
 }

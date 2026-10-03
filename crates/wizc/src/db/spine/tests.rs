@@ -10,10 +10,7 @@ use crate::db::accounting::ArenaCounts;
 use crate::db::arena::tests::{Fault, ProbeBudget};
 use crate::db::operation::Request;
 use crate::db::root::RootHandle;
-use crate::db::{
-    AnalysisPurpose, AnalysisRole, ModuleFile, Program, SalsaDatabase, SourceFile, frontend,
-    queries,
-};
+use crate::db::{AnalysisPurpose, AnalysisRole, Database, ModuleFile, Program, frontend, queries};
 
 fn generous() -> CompilerControl {
     CompilerControl::new(CompilerProfile::default())
@@ -31,12 +28,12 @@ fn limited(usage: CompilerUsage) -> CompilerControl {
     )
 }
 
-fn root(db: &SalsaDatabase) -> ScopedRoot {
+fn root(db: &Database) -> ScopedRoot {
     ScopedRoot::new(Arc::clone(db.arena_store()), &generous()).unwrap()
 }
 
 /// A one-module program over `text`, owned by `owner` until it drops.
-fn program(db: &SalsaDatabase, owner: &ScopedRoot, text: &str) -> ProgramVersion {
+fn program(db: &Database, owner: &ScopedRoot, text: &str) -> ProgramVersion {
     let store = db.arena_store();
     let budget = generous();
     let source = store
@@ -84,7 +81,7 @@ fn spare_root(versions: &Versions) -> Option<RootHandle> {
 }
 
 /// Versions with "a" active and "b" spare, and a candidate "c" its maker owns.
-fn staged(db: &SalsaDatabase) -> (Versions, ScopedRoot, ProgramVersion) {
+fn staged(db: &Database) -> (Versions, ScopedRoot, ProgramVersion) {
     let maker = root(db);
     let mut versions = Versions::new(&generous(), db, program(db, &maker, "a")).unwrap();
     versions
@@ -96,7 +93,7 @@ fn staged(db: &SalsaDatabase) -> (Versions, ScopedRoot, ProgramVersion) {
 
 #[test]
 fn versions_own_the_active_and_the_staged_program_past_the_roots_that_made_them() {
-    let db = SalsaDatabase::default();
+    let db = Database::default();
     let maker = root(&db);
     let first = program(&db, &maker, "a");
     let mut versions = Versions::new(&generous(), &db, first).unwrap();
@@ -128,7 +125,7 @@ fn versions_own_the_active_and_the_staged_program_past_the_roots_that_made_them(
 fn a_stage_has_an_exact_bill_and_one_unit_short_keeps_both_versions() {
     let measured = generous();
     {
-        let db = SalsaDatabase::default();
+        let db = Database::default();
         let (mut versions, _maker, candidate) = staged(&db);
         versions.stage(&measured, &db, candidate).unwrap();
     }
@@ -142,7 +139,7 @@ fn a_stage_has_an_exact_bill_and_one_unit_short_keeps_both_versions() {
         ..bill
     };
     for (limits, refused) in [(bill, false), (short_work, true), (short_storage, true)] {
-        let db = SalsaDatabase::default();
+        let db = Database::default();
         let (mut versions, maker, candidate) = staged(&db);
         let spare = spare_root(&versions);
         let budget = limited(limits);
@@ -164,7 +161,7 @@ fn a_stage_has_an_exact_bill_and_one_unit_short_keeps_both_versions() {
 fn cancellation_or_a_panic_at_any_boundary_of_a_stage_keeps_both_versions() {
     let probe = ProbeBudget::new(generous(), Fault::None);
     {
-        let db = SalsaDatabase::default();
+        let db = Database::default();
         let (mut versions, _maker, candidate) = staged(&db);
         versions.stage(&probe, &db, candidate).unwrap();
     }
@@ -172,7 +169,7 @@ fn cancellation_or_a_panic_at_any_boundary_of_a_stage_keeps_both_versions() {
     let faults =
         ProbeBudget::faults(charges, polls).chain((1..=charges).map(Fault::PanicAfterCharge));
     for fault in faults {
-        let db = SalsaDatabase::default();
+        let db = Database::default();
         let (mut versions, maker, candidate) = staged(&db);
         let spare = spare_root(&versions);
         let probe = ProbeBudget::new(generous(), fault);
@@ -245,53 +242,44 @@ fn limited_request(usage: CompilerUsage) -> Request {
     )
 }
 
-/// A database holding a one-module program over `text`.
-fn database(text: &str) -> (SalsaDatabase, Program) {
-    let db = SalsaDatabase::default();
-    let setup = Request::new(CompilerProfile::default());
-    let file = SourceFile::new(&setup, &db, "main.wzi".into(), text.into()).unwrap();
-    let module = ModuleFile::new(&setup, &db, file, "main".into()).unwrap();
-    let program = Program::new(&setup, &db, vec![module], 0).unwrap();
-    setup.try_publish().unwrap();
-    (db, program)
+/// The one-module program over `fn main() {}` and its implicit prelude, which
+/// `request` makes and owns.
+fn main_program(request: &Request, db: &Database) -> Result<Program, CompilerError> {
+    let main = ModuleFile::new(request, db, "main.wzi", "fn main() {}\n", "main")?;
+    Program::new(request, db, &[main], 0)
 }
 
-/// `checked_program_in` for `program` with its implicit prelude, with `ask`
-/// run just before the program cell is asked, `during` as the first statement
-/// of the check's work, and `after` once that work is done.
+/// `checked_program_in` for the program `main_program` makes, with `ask` run
+/// just before the program cell is asked, `during` as the first statement of
+/// the check's work, and `after` once that work is done.
 fn check_with(
     request: &Request,
-    db: &SalsaDatabase,
-    program: Program,
+    db: &Database,
     ask: impl FnOnce(),
     during: impl FnOnce(),
     after: impl FnOnce(),
 ) -> Result<Arc<CheckedProgram>, CompilerError> {
-    let prelude = crate::project::prelude_input(request, db)?;
-    let (handle, inputs) = request.admit_program_inputs(db, program, Some(prelude))?;
+    let program = main_program(request, db)?;
+    let inputs = request.admit_program_inputs(db, program)?;
     operation::run(db, request, &check_role(), || {
-        for &(module, handle, source) in &inputs {
-            operation::seed_module(db, module, handle, source)?;
+        for &(module, source) in &inputs.modules {
+            operation::seed_module(db, module, source)?;
         }
-        for module in program.files(db).iter().copied().chain([prelude]) {
+        for &(module, _) in &inputs.modules {
             frontend::analyze(db, module)?;
         }
         ask();
-        checked(db, handle, || {
+        checked(db, program.0, || {
             during();
-            let work = queries::check_work(db, program, Some(prelude));
+            let work = queries::check_work(db, &inputs);
             after();
             work
         })
     })
 }
 
-fn check(
-    request: &Request,
-    db: &SalsaDatabase,
-    program: Program,
-) -> Result<Arc<CheckedProgram>, CompilerError> {
-    check_with(request, db, program, || {}, || {}, || {})
+fn check(request: &Request, db: &Database) -> Result<Arc<CheckedProgram>, CompilerError> {
+    check_with(request, db, || {}, || {}, || {})
 }
 
 /// The records, cells and buckets a store holds.
@@ -315,13 +303,13 @@ const PHASE_CELLS: usize = 2 * 4;
 fn a_stage_and_a_first_version_charge_the_derived_bill() {
     let measured = generous();
     {
-        let db = SalsaDatabase::default();
+        let db = Database::default();
         let (mut versions, _maker, candidate) = staged(&db);
         versions.stage(&measured, &db, candidate).unwrap();
     }
     assert_eq!(measured.usage(), STAGE);
     // A first version's root takes the second slot of the same arena.
-    let db = SalsaDatabase::default();
+    let db = Database::default();
     let maker = root(&db);
     let version = program(&db, &maker, "a");
     let first = generous();
@@ -350,14 +338,13 @@ fn a_stage_and_a_first_version_charge_the_derived_bill() {
 
 #[test]
 fn a_miss_admits_the_cell_before_its_work_and_a_later_request_reads_the_cell() {
-    let (db, program) = database("fn main() {}\n");
+    let db = Database::default();
     let cold = Request::new(CompilerProfile::default());
     let asked = Cell::new(CompilerUsage::default());
     let worked = Cell::new(false);
     let first = check_with(
         &cold,
         &db,
-        program,
         || asked.set(cold.usage()),
         || {
             assert_eq!(cold.usage().checked_sub(asked.get()), Some(MISS_ADMISSION));
@@ -378,7 +365,6 @@ fn a_miss_admits_the_cell_before_its_work_and_a_later_request_reads_the_cell() {
     let second = check_with(
         &warm,
         &db,
-        program,
         || asked.set(warm.usage()),
         || panic!("a hit runs no work"),
         || {},
@@ -392,20 +378,12 @@ fn a_miss_admits_the_cell_before_its_work_and_a_later_request_reads_the_cell() {
 
 #[test]
 fn a_hit_and_a_miss_admission_have_exact_bills_and_refuse_one_unit_short() {
-    let (db, program) = database("fn main() {}\n");
+    let db = Database::default();
     let owner = Request::new(CompilerProfile::default());
-    check(&owner, &db, program).unwrap();
+    check(&owner, &db).unwrap();
     let measured = Request::new(CompilerProfile::default());
     let asked = Cell::new(CompilerUsage::default());
-    check_with(
-        &measured,
-        &db,
-        program,
-        || asked.set(measured.usage()),
-        || {},
-        || {},
-    )
-    .unwrap();
+    check_with(&measured, &db, || asked.set(measured.usage()), || {}, || {}).unwrap();
     let hit = measured.usage();
     assert_eq!(hit.checked_sub(asked.get()), Some(HIT));
     let shorts = |usage: CompilerUsage| {
@@ -421,12 +399,12 @@ fn a_hit_and_a_miss_admission_have_exact_bills_and_refuse_one_unit_short() {
         ]
     };
     let exact = limited_request(hit);
-    check(&exact, &db, program).unwrap();
+    check(&exact, &db).unwrap();
     assert_eq!(exact.usage(), hit);
     for short in shorts(hit) {
         let refused = limited_request(short);
         assert!(matches!(
-            check(&refused, &db, program),
+            check(&refused, &db),
             Err(CompilerError::BudgetExceeded { .. })
         ));
     }
@@ -437,11 +415,10 @@ fn a_hit_and_a_miss_admission_have_exact_bills_and_refuse_one_unit_short() {
     // and publishes nothing; the exact admission reaches the work.
     let measured = Request::new(CompilerProfile::default());
     let asked = Cell::new(CompilerUsage::default());
-    let (cold_db, cold_program) = database("fn main() {}\n");
+    let cold_db = Database::default();
     check_with(
         &measured,
         &cold_db,
-        cold_program,
         || asked.set(measured.usage()),
         || {},
         || {},
@@ -462,10 +439,10 @@ fn a_hit_and_a_miss_admission_have_exact_bills_and_refuse_one_unit_short() {
         (generous_work, true),
         (shorts(generous_work)[1], false),
     ] {
-        let (db, program) = database("fn main() {}\n");
+        let db = Database::default();
         let request = limited_request(limits);
         let worked = Cell::new(false);
-        let result = check_with(&request, &db, program, || {}, || worked.set(true), || {});
+        let result = check_with(&request, &db, || {}, || worked.set(true), || {});
         assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
         assert_eq!(worked.get(), reaches, "{limits:?}");
         assert_eq!(db.arena_store().counts().cache_cells, PHASE_CELLS);
@@ -477,18 +454,10 @@ fn a_hit_and_a_miss_admission_have_exact_bills_and_refuse_one_unit_short() {
 /// cell empty; once the request goes, nothing is left.
 #[test]
 fn limits_inside_a_check_leave_the_cell_empty_and_nothing_once_the_request_drops() {
-    let (db, program) = database("fn main() {}\n");
+    let db = Database::default();
     let measured = Request::new(CompilerProfile::default());
     let asked = Cell::new(CompilerUsage::default());
-    check_with(
-        &measured,
-        &db,
-        program,
-        || asked.set(measured.usage()),
-        || {},
-        || {},
-    )
-    .unwrap();
+    check_with(&measured, &db, || asked.set(measured.usage()), || {}, || {}).unwrap();
     let full = measured.usage();
     let asked = asked.get();
     let span = full.work - asked.work;
@@ -503,11 +472,11 @@ fn limits_inside_a_check_leave_the_cell_empty_and_nothing_once_the_request_drops
     ]
     .map(|storage| CompilerUsage { storage, ..full });
     for limits in work.chain(storage) {
-        let (db, program) = database("fn main() {}\n");
+        let db = Database::default();
         let request = limited_request(limits);
         assert!(
             matches!(
-                check(&request, &db, program),
+                check(&request, &db),
                 Err(CompilerError::BudgetExceeded { .. })
             ),
             "{limits:?}"
@@ -518,12 +487,12 @@ fn limits_inside_a_check_leave_the_cell_empty_and_nothing_once_the_request_drops
         assert_eq!(held(db.arena_store().counts()), [0; 8], "{limits:?}");
         // The retry computes and publishes.
         let retry = Request::new(CompilerProfile::default());
-        check(&retry, &db, program).unwrap();
+        check(&retry, &db).unwrap();
         assert_eq!(db.arena_store().counts().cache_cells, PHASE_CELLS + 1);
     }
-    let (db, program) = database("fn main() {}\n");
+    let db = Database::default();
     let exact = limited_request(full);
-    check(&exact, &db, program).unwrap();
+    check(&exact, &db).unwrap();
     assert_eq!(exact.usage(), full);
 }
 
@@ -541,11 +510,11 @@ enum CellLease {
 fn cancellation_or_a_panic_while_the_cell_is_leased_publishes_nothing_and_releases_everything() {
     for lease in [CellLease::Miss, CellLease::Hit, CellLease::Publication] {
         for panics in [false, true] {
-            let (db, program) = database("fn main() {}\n");
+            let db = Database::default();
             let store = Arc::clone(db.arena_store());
             let owner = Request::new(CompilerProfile::default());
             if matches!(lease, CellLease::Hit) {
-                check(&owner, &db, program).unwrap();
+                check(&owner, &db).unwrap();
             }
             let counts = db.query_counts();
             let request = Request::new(CompilerProfile::default());
@@ -562,10 +531,8 @@ fn cancellation_or_a_panic_while_the_cell_is_leased_publishes_nothing_and_releas
                 }
             };
             let result = catch_unwind(AssertUnwindSafe(|| match lease {
-                CellLease::Miss | CellLease::Hit => {
-                    check_with(&request, &db, program, inject, || {}, || {})
-                }
-                CellLease::Publication => check_with(&request, &db, program, || {}, || {}, inject),
+                CellLease::Miss | CellLease::Hit => check_with(&request, &db, inject, || {}, || {}),
+                CellLease::Publication => check_with(&request, &db, || {}, || {}, inject),
             }));
             let case = format!("{lease:?}, panics {panics}");
             match result {
@@ -587,7 +554,7 @@ fn cancellation_or_a_panic_while_the_cell_is_leased_publishes_nothing_and_releas
             drop((request, owner));
             assert_eq!(held(store.counts()), [0; 8], "{case}");
             let retry = Request::new(CompilerProfile::default());
-            check(&retry, &db, program).unwrap();
+            check(&retry, &db).unwrap();
             assert_eq!(store.counts().cache_cells, PHASE_CELLS + 1, "{case}");
         }
     }
@@ -598,11 +565,11 @@ fn cancellation_or_a_panic_while_the_cell_is_leased_publishes_nothing_and_releas
 /// store reports moves on the way.
 #[test]
 fn every_arena_count_moves_with_a_check_and_its_release() {
-    let (db, program) = database("fn main() {}\n");
+    let db = Database::default();
     let store = Arc::clone(db.arena_store());
     assert_eq!(store.counts(), ArenaCounts::default());
     let request = Request::new(CompilerProfile::default());
-    let output = check(&request, &db, program).unwrap();
+    let output = check(&request, &db).unwrap();
     let during = store.counts();
     assert!(held(during).iter().all(|&count| count > 0), "{during:?}");
     assert_eq!(during.cache_cells, PHASE_CELLS + 1);
@@ -625,7 +592,7 @@ fn every_arena_count_moves_with_a_check_and_its_release() {
 
     // The next check reuses every freed slot and grows nothing.
     let again = Request::new(CompilerProfile::default());
-    check(&again, &db, program).unwrap();
+    check(&again, &db).unwrap();
     assert_eq!(store.counts(), during);
 }
 
@@ -633,9 +600,10 @@ fn every_arena_count_moves_with_a_check_and_its_release() {
 /// them, goes with the last of them, and the store with it.
 #[test]
 fn final_destruction_releases_every_retained_output() {
-    let (db, program) = database("fn main() {}\n");
+    let db = Database::default();
     let store = Arc::downgrade(db.arena_store());
     let request = Request::new(CompilerProfile::default());
+    let program = main_program(&request, &db).unwrap();
     let (output, version) = request
         .checked_program_in(&db, program, &check_role())
         .unwrap();
@@ -648,4 +616,74 @@ fn final_destruction_releases_every_retained_output() {
     drop(versions);
     assert!(store.upgrade().is_none());
     assert!(kept.upgrade().is_none());
+}
+
+/// A cancelled request checks nothing: it admits nothing, binds no root and
+/// runs no query.
+#[test]
+fn a_cancelled_request_checks_nothing() {
+    let db = Database::default();
+    let owner = Request::new(CompilerProfile::default());
+    let program = main_program(&owner, &db).unwrap();
+    let before = (db.query_counts(), db.arena_store().counts());
+    let request = Request::new(CompilerProfile::default());
+    assert!(request.cancel_handle().cancel());
+    assert!(matches!(
+        request.checked_program_in(&db, program, &check_role()),
+        Err(CompilerError::Cancelled)
+    ));
+    assert_eq!((db.query_counts(), db.arena_store().counts()), before);
+}
+
+/// A checked result is the caller's: it outlives the records it was checked
+/// over, a check of a changed program, and the database.
+#[test]
+fn checked_results_outlive_their_records_a_changed_program_and_the_database() {
+    let db = Database::default();
+    let check_text = |text: &str| {
+        let request = Request::new(CompilerProfile::default());
+        let main = ModuleFile::new(&request, &db, "main.wzi", text, "main").unwrap();
+        let program = Program::new(&request, &db, &[main], 0).unwrap();
+        let (checked, _) = request
+            .checked_program_in(&db, program, &check_role())
+            .unwrap();
+        request.try_publish().unwrap();
+        checked
+    };
+    let first = check_text("fn main() {}\n");
+    let second = check_text("fn main() { let changed = 1 }\n");
+    assert!(!Arc::ptr_eq(&first, &second));
+    assert_eq!(db.query_counts().check, 2);
+    assert_eq!(held(db.arena_store().counts()), [0; 8]);
+    drop(db);
+    assert_eq!(first.modules[0].source, "fn main() {}\n");
+    assert_eq!(second.modules[0].source, "fn main() { let changed = 1 }\n");
+}
+
+/// After the first edit and revert, both texts have records that the session's
+/// versions own, so every later cycle is pure reuse: no record moves and no
+/// slot is freed.
+#[test]
+fn edit_and_revert_cycles_keep_every_arena_count_at_its_first_cycle_value() {
+    use crate::api::Session;
+    use crate::project::analyze_source;
+
+    let original = "fn main() {}\n";
+    let edited = "fn main() { let changed = 1 }\n";
+    let mut session = Session::from_modules(
+        vec![analyze_source("main", "main.wzi", original.to_string()).unwrap()],
+        0,
+    )
+    .unwrap();
+    let mut first = None;
+    for cycle in 1..=6 {
+        assert!(session.edit("main.wzi", edited.to_string()).unwrap());
+        assert!(session.edit("main.wzi", original.to_string()).unwrap());
+        let counts = session.retained().arenas;
+        assert_eq!((counts.roots, counts.roles, counts.programs), (2, 0, 2));
+        match first {
+            None => first = Some(counts),
+            Some(expected) => assert_eq!(counts, expected, "cycle {cycle}"),
+        }
+    }
 }

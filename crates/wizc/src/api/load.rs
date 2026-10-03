@@ -34,15 +34,12 @@ impl DatabaseModules {
             .ok_or_else(|| control.stop_error(control.budget_error()))?;
         request.reserve_vec(&mut self.files, &mut self.capacity, required)?;
         control.charge_work(1)?;
-        let module = self.db.with_database(|db| {
-            project::module_input(request, db, name, path, source, is_prelude)
-        })?;
+        let db = self.db.database();
+        let module = project::module_input(request, db, name, path, source, is_prelude)?;
         self.files.push(module);
-        self.db.with_database(|db| {
-            request
-                .analyze_in(db, module, &self.role)?
-                .copy_with_meter(control)
-        })
+        request
+            .analyze_in(db, module, &self.role)?
+            .copy_with_meter(control)
     }
 }
 
@@ -367,21 +364,11 @@ impl Session {
         } = inputs;
         let control = request.control();
         request.work(1)?;
-        let mut slots = Vec::new();
-        let mut slots_capacity = 0;
-        request.reserve_vec(&mut slots, &mut slots_capacity, module_files.len())?;
-        for file in &module_files {
-            control.charge_storage(LOGICAL_NODE_BYTES)?;
-            control.charge_work(1)?;
-            slots.push(InputSlots::new(*file));
-        }
         control.charge_work(1)?;
-        let (program, pair, versions) = db.with_database(|database| {
-            let program = Program::new(request, database, module_files, entry)?;
-            let (pair, version) = request.checked_program_in(database, program, &role)?;
-            let versions = Versions::new(control, database, version)?;
-            Ok::<_, CompilerError>((program, pair, versions))
-        })?;
+        let database = db.database();
+        let program = Program::new(request, database, &module_files, entry)?;
+        let (pair, version) = request.checked_program_in(database, program, &role)?;
+        let versions = Versions::new(control, database, version)?;
         let modules = project::copy_modules(request, &pair.modules)?;
         control.charge_storage(LOGICAL_SLOT_BYTES)?;
         control.charge_work(1)?;
@@ -402,8 +389,7 @@ impl Session {
             checked,
             entry,
             db,
-            program: InputSlots::new(program),
-            module_files: slots,
+            module_files,
             versions,
             revisions,
             complete_project,

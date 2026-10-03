@@ -14,9 +14,10 @@ fn source_key(db: &dyn Db, file: SourceFile) -> Result<SourceHandle, CompilerErr
     operation::seeded_source(db, file)
 }
 
-fn module_key(db: &dyn Db, module: ModuleFile) -> Result<PhaseKey, CompilerError> {
+/// The analysis key of `module` and the source it reads.
+fn module_key(db: &dyn Db, module: ModuleFile) -> Result<(PhaseKey, SourceFile), CompilerError> {
     let (module, source) = operation::seeded_module(db, module)?;
-    Ok(PhaseKey::Analyze { module, source })
+    Ok((PhaseKey::Analyze { module, source }, SourceFile(source)))
 }
 
 pub(super) fn lex(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, CompilerError> {
@@ -59,9 +60,9 @@ pub(super) fn analyze(
     db: &dyn Db,
     module: ModuleFile,
 ) -> Result<Arc<CompletedPhase>, CompilerError> {
-    let key = module_key(db, module)?;
+    let (key, source) = module_key(db, module)?;
     phase::phase(db, key, |meter| {
-        let lower = lower(db, module.source(db))?;
+        let lower = lower(db, source)?;
         let value = module_value(meter, key, &lower)?;
         Ok((
             PhaseValue::Analyze(Arc::new(value)),

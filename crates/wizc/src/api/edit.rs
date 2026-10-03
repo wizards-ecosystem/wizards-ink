@@ -1,35 +1,11 @@
 use std::sync::Arc;
 
-use salsa::Setter;
-
 use super::{ProgramView, Session};
 use crate::check::Checked;
 use crate::compiler_control::materialize::{Budget, text_eq};
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::{ModuleFile, Program};
 use crate::project::{self, ModuleData};
-
-pub(super) struct InputSlots<T> {
-    active: T,
-    spare: Option<T>,
-}
-
-impl<T> InputSlots<T> {
-    pub(super) fn new(active: T) -> Self {
-        Self {
-            active,
-            spare: None,
-        }
-    }
-
-    pub(super) fn has_spare(&self) -> bool {
-        self.spare.is_some()
-    }
-
-    fn publish(&mut self, next: T) {
-        self.spare = Some(std::mem::replace(&mut self.active, next));
-    }
-}
 
 enum Change {
     Unchanged,
@@ -40,14 +16,14 @@ enum Change {
 struct Edited {
     index: usize,
     module_file: ModuleFile,
-    program: Program,
     modules: Vec<ModuleData>,
     checked: Arc<Checked>,
     revision: u64,
 }
 
 /// A checked edit that publishes only when committed. Dropping it preserves the
-/// published session; its spare inputs and query work remain available for reuse.
+/// published session; the version it staged and its query work remain the
+/// session's spare, available for reuse.
 #[must_use]
 pub struct PreparedSessionEdit<'session> {
     session: &'session mut Session,
@@ -70,13 +46,11 @@ impl PreparedSessionEdit<'_> {
                 let Edited {
                     index,
                     module_file,
-                    program,
                     modules,
                     checked,
                     revision,
                 } = *edited;
-                self.session.module_files[index].publish(module_file);
-                self.session.program.publish(program);
+                self.session.module_files[index] = module_file;
                 self.session.versions.publish();
                 self.session.modules = modules;
                 self.session.checked = checked;
@@ -114,7 +88,6 @@ impl Session {
             checked,
             entry,
             db,
-            program,
             module_files,
             versions,
             revisions,
@@ -124,7 +97,6 @@ impl Session {
         drop((
             checked,
             db,
-            program,
             module_files,
             versions,
             revisions,
@@ -147,6 +119,9 @@ impl Session {
         Ok(prepared)
     }
 
+    /// Builds the candidate from new records: the edited module's version and
+    /// a program over it and the other active modules, which the request's
+    /// root owns until the session's spare root adopts the checked version.
     pub fn prepare_edit_with_request(
         &mut self,
         request: &CompilerRequest,
@@ -161,22 +136,12 @@ impl Session {
         };
         let control = request.control();
         request.work(3)?;
-        let slots = self
-            .module_files
-            .get(index)
-            .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
-        let active = slots.active;
-        let spare = slots.spare;
-        request.work(1)?;
-        let active_source = self.db.with_database(|db| active.source(db));
-        request.work(1)?;
-        let path = self.db.with_database(|db| active_source.path(db));
-        request.admit_source(path, source)?;
-        request.work(1)?;
         let published = self
             .modules
             .get(index)
             .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+        request.admit_source(&published.path, source)?;
+        request.work(1)?;
         if text_eq(control, &published.source, source)? {
             request.work(1)?;
             return Ok(Some(PreparedSessionEdit {
@@ -185,88 +150,26 @@ impl Session {
             }));
         }
         request.work(1)?;
-        let name = self.db.with_database(|db| active.name(db));
-        request.admit_module(path, source, name, false)?;
-        let module_file = match spare {
-            Some(module_file) => {
-                request.work(1)?;
-                let source_file = self.db.with_database(|db| module_file.source(db));
-                request.work(1)?;
-                let previous = self.db.with_database(|db| source_file.text(db));
-                if !text_eq(control, previous, source)? {
-                    let retirement = scalar_retirement_work(request)?;
-                    request.work(add_work(request, retirement, 1)?)?;
-                    let source = request.copy_text(source)?;
-                    self.db
-                        .with_database_mut(|db| source_file.set_text(db).to(source));
-                }
-                module_file
-            }
-            None => {
-                let retirement = option_handle_retirement_work(request, false)?;
-                request.work(add_work(request, retirement, 1)?)?;
-                request.work(1)?;
-                let source = request.copy_text(source)?;
-                let module_file = self.db.with_database(|db| {
-                    project::module_input(request, db, name, path, source, false)
-                })?;
-                self.module_files
-                    .get_mut(index)
-                    .ok_or_else(|| request.fail(CompilerError::Invalidated))?
-                    .spare = Some(module_file);
-                module_file
-            }
-        };
+        let db = self.db.database();
+        let module_file = ModuleFile::new(request, db, &published.path, source, &published.name)?;
         request.work(1)?;
         let mut files = Vec::new();
         let mut capacity = 0;
         request.reserve_vec(&mut files, &mut capacity, self.module_files.len())?;
-        for (candidate, slots) in self.module_files.iter().enumerate() {
+        for (candidate, &active) in self.module_files.iter().enumerate() {
             control.charge_work(1)?;
             let file = if candidate == index {
                 module_file
             } else {
-                slots.active
+                active
             };
             request.push_vec(&mut files, &mut capacity, file)?;
         }
         request.work(1)?;
-        let program_spare = self.program.spare;
-        let program = match program_spare {
-            Some(program) => {
-                request.work(1)?;
-                let previous = self.db.with_database(|db| program.files(db));
-                if !same_files(request, previous, &files)? {
-                    let retirement = scalar_vec_retirement_work(request, previous)?;
-                    let publication = add_work(request, retirement, 1)?;
-                    request.work(publication)?;
-                    self.db
-                        .with_database_mut(|db| program.set_files(db).to(files));
-                } else {
-                    let retirement = scalar_vec_retirement_work(request, &files)?;
-                    request.work(retirement)?;
-                }
-                program
-            }
-            None => {
-                control.charge_work(1)?;
-                request.work(2)?;
-                let entry = self.db.with_database(|db| self.program.active.entry(db));
-                let program = self
-                    .db
-                    .with_database(|db| Program::new(request, db, files, entry))?;
-                let retirement = option_handle_retirement_work(request, false)?;
-                request.work(add_work(request, retirement, 1)?)?;
-                self.program.spare = Some(program);
-                program
-            }
-        };
+        let program = Program::new(request, db, &files, self.entry)?;
         request.work(1)?;
-        let (pair, version) = self
-            .db
-            .with_database(|db| request.checked_program_in(db, program, &self.role))?;
-        self.db
-            .with_database(|db| self.versions.stage(control, db, version))?;
+        let (pair, version) = request.checked_program_in(db, program, &self.role)?;
+        self.versions.stage(control, db, version)?;
         request.work(1)?;
         let modules = project::copy_modules(request, &pair.modules)?;
         control.charge_work(1)?;
@@ -282,14 +185,13 @@ impl Session {
             .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
         request.nodes(1)?;
         request.work(1)?;
-        let publication = edited_publication_work(request, self, index, &modules)?;
+        let publication = edited_publication_work(request, self, &modules)?;
         request.work(publication)?;
         Ok(Some(PreparedSessionEdit {
             session: self,
             change: Change::Edited(Box::new(Edited {
                 index,
                 module_file,
-                program,
                 modules,
                 checked,
                 revision,
@@ -315,9 +217,10 @@ impl Session {
     ) -> Result<PreparedSessionEdit<'_>, CompilerError> {
         request.poll()?;
         request.work(3)?;
-        let next_program = next.program.active;
-        next.db
-            .with_database(|db| request.check_program_in(db, next_program, &next.role))?;
+        next.db.with_database(|db| {
+            let program = Program::new(request, db, &next.module_files, next.entry)?;
+            request.check_program_in(db, program, &next.role)
+        })?;
         let mut revisions = Vec::new();
         let mut revisions_capacity = 0;
         request.reserve_vec(&mut revisions, &mut revisions_capacity, next.modules.len())?;
@@ -356,25 +259,6 @@ impl Session {
             change: Change::Refreshed(Box::new(next)),
         })
     }
-}
-
-fn same_files(
-    request: &CompilerRequest,
-    left: &[ModuleFile],
-    right: &[ModuleFile],
-) -> Result<bool, CompilerError> {
-    request.control().charge_work(1)?;
-    if left.len() != right.len() {
-        return Ok(false);
-    }
-    for (left, right) in left.iter().zip(right) {
-        request.control().charge_work(1)?;
-        if left != right {
-            return Ok(false);
-        }
-    }
-    request.poll()?;
-    Ok(true)
 }
 
 fn add_work(request: &CompilerRequest, left: u64, right: u64) -> Result<u64, CompilerError> {
@@ -431,13 +315,6 @@ fn option_handle_retirement_work(
     }
 }
 
-fn input_slots_retirement_work<T>(
-    request: &CompilerRequest,
-    slots: &InputSlots<T>,
-) -> Result<u64, CompilerError> {
-    active_and_spare_retirement_work(request, slots.spare.is_some())
-}
-
 /// An active owner and an optional spare one, each one scalar.
 fn active_and_spare_retirement_work(
     request: &CompilerRequest,
@@ -447,18 +324,6 @@ fn active_and_spare_retirement_work(
     let active = scalar_retirement_work(request)?;
     let spare = option_handle_retirement_work(request, has_spare)?;
     add_work(request, add_work(request, 1, active)?, spare)
-}
-
-fn input_slots_vec_retirement_work<T>(
-    request: &CompilerRequest,
-    slots: &[InputSlots<T>],
-) -> Result<u64, CompilerError> {
-    request.work(1)?;
-    let mut work = 1;
-    for slot in slots {
-        work = add_work(request, work, input_slots_retirement_work(request, slot)?)?;
-    }
-    Ok(work)
 }
 
 fn role_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
@@ -482,12 +347,7 @@ fn session_retirement_work(
     work = add_work(
         request,
         work,
-        input_slots_retirement_work(request, &session.program)?,
-    )?;
-    work = add_work(
-        request,
-        work,
-        input_slots_vec_retirement_work(request, &session.module_files)?,
+        scalar_vec_retirement_work(request, &session.module_files)?,
     )?;
     work = add_work(
         request,
@@ -514,12 +374,7 @@ fn session_without_modules_retirement_work(
     work = add_work(
         request,
         work,
-        input_slots_retirement_work(request, &session.program)?,
-    )?;
-    work = add_work(
-        request,
-        work,
-        input_slots_vec_retirement_work(request, &session.module_files)?,
+        scalar_vec_retirement_work(request, &session.module_files)?,
     )?;
     work = add_work(
         request,
@@ -535,27 +390,17 @@ fn session_without_modules_retirement_work(
     add_work(request, work, role_retirement_work(request)?)
 }
 
+/// What publishing an edit retires, or what dropping the candidate does,
+/// whichever is more: a commit replaces one module input, the modules, the
+/// checked tables and a revision; a dropped candidate retires its index, its
+/// module input, its checked tables, its revision and its modules.
 fn edited_publication_work(
     request: &CompilerRequest,
     session: &Session,
-    index: usize,
     candidate_modules: &[ModuleData],
 ) -> Result<u64, CompilerError> {
-    let slots = session
-        .module_files
-        .get(index)
-        .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
     let mut committed = 8;
-    committed = add_work(
-        request,
-        committed,
-        option_handle_retirement_work(request, slots.spare.is_some())?,
-    )?;
-    committed = add_work(
-        request,
-        committed,
-        option_handle_retirement_work(request, session.program.spare.is_some())?,
-    )?;
+    committed = add_work(request, committed, scalar_retirement_work(request)?)?;
     committed = add_work(
         request,
         committed,
@@ -563,11 +408,10 @@ fn edited_publication_work(
     )?;
     committed = add_work(request, committed, scalar_retirement_work(request)?)?;
     committed = add_work(request, committed, scalar_retirement_work(request)?)?;
-    committed = add_work(request, committed, scalar_retirement_work(request)?)?;
 
     request.work(1)?;
     let mut abandoned = 2;
-    for _ in 0..5 {
+    for _ in 0..4 {
         abandoned = add_work(request, abandoned, scalar_retirement_work(request)?)?;
     }
     abandoned = add_work(

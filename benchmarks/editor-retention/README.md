@@ -63,12 +63,14 @@ for a 100,000-operation soak workload and about 8 for a 25,000-operation one. A 
 below that rate is invisible to this gate, and a failure message states the rate.
 
 The retained owner counts are checked separately and absolutely against the first sample
-after the warmup: the source-input count and the program-input count never change, the
-trait-table count never changes, spare source inputs never exceed the active ones, and
-there is never more than one spare program input. Those are the owners that would grow
-first if a discarded candidate stopped being reclaimed, and
-`every_retained_owner_dimension_is_gated` pins that growth in each of the five fails and
-names the owner.
+after the warmup: the module-input count and the trait-table count never change, and the
+database's arenas hold only what the session's active and spare versions own. That is two
+roots and two programs, the active version of every input and the spare's one other, each
+input's three names, the four phase cells of every version and each program's check cell,
+one fingerprint bucket per live text or program, no roles, and a logical capacity that
+never changes. Those are the owners that would grow first if a discarded candidate stopped
+being reclaimed, and `every_retained_owner_dimension_is_gated` pins that growth in each of
+the twelve fails and names the owner.
 
 ## Running it
 

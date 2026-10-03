@@ -1388,7 +1388,7 @@ fn a_release_returns_the_lease_before_dropping_what_a_freed_record_held() {
     let returns = Arc::new(Mutex::new(Vec::new()));
     let observed = Arc::clone(&returns);
     let watched = (check.clone(), analysis.clone(), source_cells.clone());
-    fixture.store.after_each_return(move |counts| {
+    let _observing = observe_returns(move |counts| {
         let (check, analysis, source_cells) = &watched;
         observed.lock().unwrap().push((
             counts,

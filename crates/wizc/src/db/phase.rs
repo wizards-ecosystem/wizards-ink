@@ -206,7 +206,7 @@ pub(crate) fn with_test_meter<T>(
         Ok(profile) => profile,
         Err(error) => return (Err(error), CompilerUsage::default()),
     };
-    let db = super::SalsaDatabase::default();
+    let db = super::Database::default();
     let request = Request::new(crate::compiler_control::CompilerProfile::INTERNAL_UNBOUNDED);
     let phase_control = CompilerControl::new(profile);
     let role = AnalysisRole {

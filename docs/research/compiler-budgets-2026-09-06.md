@@ -421,6 +421,14 @@ the proposed replacement boundary. No G-024 or G-025 milestone is declared held.
 > Salsa memo remains ([spine record](compiler-owned-spine-2026-10-02.md)). Salsa still owns
 > the source, module and program inputs and their revisions, so the gap stated above stays
 > open until they move to the arenas.
+>
+> **2026-10-03, stage 3:** the source, module and program inputs are arena records as well,
+> owned by the roots of the requests, session versions and one-shot uses that admitted them,
+> and Salsa is removed from the workspace and both lockfiles
+> ([spine record](compiler-owned-spine-2026-10-02.md)). No incremental compiler state lives
+> outside the arenas, so the Salsa-lifecycle gap stated above is closed in the
+> implementation. The retained-state plateau over owner counts and logical capacity is the
+> evidence still to come, and no G-024 milestone is declared held.
 
 ## Determinism-pass phase accounting, 2026-09-12
 

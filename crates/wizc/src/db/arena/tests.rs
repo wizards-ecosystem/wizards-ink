@@ -39,11 +39,16 @@ pub(in crate::db) enum Fault {
 }
 
 pub(in crate::db) struct ProbeBudget {
-    control: CompilerControl,
+    pub(in crate::db) control: CompilerControl,
     fault: Fault,
+    lock: Option<Box<dyn Fn() -> bool>>,
     pub(in crate::db) charges: Cell<usize>,
     pub(in crate::db) polls: Cell<usize>,
     pub(in crate::db) charged: RefCell<Vec<CompilerUsage>>,
+    /// The charges, polls and stops a watching probe saw, and how many of
+    /// them found the watched lock held.
+    pub(in crate::db) watched: Cell<usize>,
+    pub(in crate::db) held: Cell<usize>,
 }
 
 impl ProbeBudget {
@@ -51,9 +56,30 @@ impl ProbeBudget {
         Self {
             control,
             fault,
+            lock: None,
             charges: Cell::new(0),
             polls: Cell::new(0),
             charged: RefCell::new(Vec::new()),
+            watched: Cell::new(0),
+            held: Cell::new(0),
+        }
+    }
+
+    /// Asks `available` at every charge, poll and stop whether the lock it
+    /// watches is free.
+    pub(in crate::db) fn watching(self, available: impl Fn() -> bool + 'static) -> Self {
+        Self {
+            lock: Some(Box::new(available)),
+            ..self
+        }
+    }
+
+    fn watch(&self) {
+        if let Some(available) = &self.lock {
+            self.watched.set(self.watched.get() + 1);
+            if !available() {
+                self.held.set(self.held.get() + 1);
+            }
         }
     }
 
@@ -67,6 +93,7 @@ impl ProbeBudget {
 
 impl Budget for ProbeBudget {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.watch();
         self.control.charge(usage)?;
         let count = self.charges.get() + 1;
         self.charges.set(count);
@@ -87,6 +114,7 @@ impl Budget for ProbeBudget {
     }
 
     fn poll(&self) -> Result<(), CompilerError> {
+        self.watch();
         let count = self.polls.get() + 1;
         self.polls.set(count);
         if matches!(self.fault, Fault::CancelBeforePoll(target) if target == count) {
@@ -96,10 +124,12 @@ impl Budget for ProbeBudget {
     }
 
     fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.watch();
         self.control.stop_error(error)
     }
 
     fn overflow_error(&self) -> CompilerError {
+        self.watch();
         self.control.stop_error(self.control.budget_error())
     }
 }

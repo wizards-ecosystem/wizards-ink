@@ -1,10 +1,8 @@
 use std::sync::Arc;
 
-use salsa::Setter;
-
 use super::*;
 use crate::compiler_control::{CompilerLimits, CompilerUsage};
-use crate::db::SalsaDatabase;
+use crate::db::{ArenaCounts, Database};
 use crate::project;
 
 fn request() -> CompilerRequest {
@@ -36,212 +34,185 @@ fn assert_prelude(module: &project::ModuleData) {
     assert_eq!(module.source, PRELUDE_SOURCE);
 }
 
-fn ordinary_input(db: &SalsaDatabase) -> ModuleFile {
-    let request = request();
-    let source = SourceFile::new(&request, db, "ordinary.wzi".into(), "".into()).unwrap();
-    let module = ModuleFile::new(&request, db, source, "ordinary".into()).unwrap();
-    request.try_publish().unwrap();
-    module
+/// The texts, sources, modules, programs and roots a store holds.
+fn live(db: &Database) -> [usize; 5] {
+    let counts = db.arena_store().counts();
+    [
+        counts.texts,
+        counts.sources,
+        counts.modules,
+        counts.programs,
+        counts.roots,
+    ]
 }
 
-fn wait_for_waiters(prelude: &ImplicitPrelude, count: usize) {
-    use std::time::{Duration, Instant};
+type Make = fn(&CompilerRequest, &Database) -> Result<(), CompilerError>;
 
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while prelude.waiter_count() != count {
-        assert!(Instant::now() < deadline, "prelude waiter did not arrive");
-        std::thread::yield_now();
-    }
-}
-
+/// Each constructor admits its input to the request and retains the record
+/// under the request's root: the exact bill succeeds, one unit short of it
+/// refuses, and either way nothing is left once the request drops; a stopped
+/// request touches nothing.
 #[test]
-fn a_stop_becomes_visible_before_waiting_for_the_publication_lock() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::{Duration, Instant};
+fn input_constructors_have_exact_bills_and_leave_nothing_behind_their_requests() {
+    let constructors: [(&str, Make); 4] = [
+        ("source", |request, db| {
+            SourceFile::new(request, db, "main.wzi".into(), "fn main() {}".into()).map(drop)
+        }),
+        ("module", |request, db| {
+            ModuleFile::new(request, db, "main.wzi", "fn main() {}", "main").map(drop)
+        }),
+        ("prelude", |request, db| {
+            ModuleFile::prelude(request, db).map(drop)
+        }),
+        ("program", |request, db| {
+            let main = ModuleFile::new(request, db, "main.wzi", "fn main() {}", "main")?;
+            Program::new(request, db, &[main], 0).map(drop)
+        }),
+    ];
+    for (name, make) in constructors {
+        let measured_db = Database::default();
+        let measured = request();
+        make(&measured, &measured_db).unwrap();
+        let usage = measured.usage();
 
-    let prelude = ImplicitPrelude::default();
-    let stopped = Arc::new(AtomicBool::new(false));
-    let state = prelude.shared.state.lock().unwrap();
-    let shared = Arc::clone(&prelude.shared);
-    let callback_stopped = Arc::clone(&stopped);
-    let callback = std::thread::spawn(move || shared.stop_waiter(&callback_stopped));
+        let db = Database::default();
+        let exact = request_for(usage);
+        make(&exact, &db).unwrap();
+        assert_eq!(exact.usage(), usage, "{name}");
+        assert_eq!(live(&db), live(&measured_db), "{name}");
+        exact.try_publish().unwrap();
+        drop(exact);
+        assert_eq!(live(&db), [0; 5], "{name}");
 
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !stopped.load(Ordering::Acquire) {
-        assert!(
-            Instant::now() < deadline,
-            "the stop callback did not publish its flag"
+        for short in [
+            CompilerUsage {
+                work: usage.work - 1,
+                ..usage
+            },
+            CompilerUsage {
+                storage: usage.storage - 1,
+                ..usage
+            },
+        ] {
+            let db = Database::default();
+            let refused = request_for(short);
+            let error = make(&refused, &db).unwrap_err();
+            assert!(
+                matches!(error, CompilerError::BudgetExceeded { .. }),
+                "{name}"
+            );
+            assert_eq!(refused.try_publish(), Err(error));
+            drop(refused);
+            assert_eq!(live(&db), [0; 5], "{name}");
+        }
+
+        let db = Database::default();
+        let cancelled = request();
+        assert!(cancelled.cancel_handle().cancel());
+        assert_eq!(
+            make(&cancelled, &db),
+            Err(CompilerError::Cancelled),
+            "{name}"
         );
-        std::thread::yield_now();
+        assert_eq!(db.arena_store().counts(), ArenaCounts::default(), "{name}");
     }
-    assert!(!callback.is_finished());
-
-    drop(state);
-    callback.join().unwrap();
 }
 
-/// The arena store and the prelude publication lock are never held together:
-/// a waiter parked on the prelude leaves the store free for another operation.
+/// Inputs are keyed by their content: two spellings of one file with one text
+/// are one source version, and a module or program version is one record
+/// however many requests construct it, owned by each of them.
 #[test]
-fn the_arena_store_stays_free_while_a_prelude_waiter_waits() {
-    use std::sync::mpsc;
-    use std::time::Duration;
+fn equal_inputs_are_one_record_owned_by_every_request_that_made_it() {
+    let db = Database::default();
+    let first = request();
+    let second = request();
+    let source = SourceFile::new(&first, &db, "main.wzi".into(), "".into()).unwrap();
+    let alias = SourceFile::new(&second, &db, "./main.wzi".into(), "".into()).unwrap();
+    assert_eq!(source, alias);
+    let changed = SourceFile::new(&second, &db, "main.wzi".into(), "\n".into()).unwrap();
+    assert_ne!(changed, source);
+    let module = ModuleFile::new(&first, &db, "main.wzi", "", "main").unwrap();
+    assert_eq!(
+        ModuleFile::new(&second, &db, "main.wzi", "", "main").unwrap(),
+        module
+    );
+    assert_ne!(
+        ModuleFile::new(&second, &db, "./main.wzi", "", "main").unwrap(),
+        module
+    );
+    let program = Program::new(&first, &db, &[module], 0).unwrap();
+    assert_eq!(Program::new(&second, &db, &[module], 0).unwrap(), program);
+    assert_ne!(Program::new(&second, &db, &[module], 1).unwrap(), program);
+    let counts = db.arena_store().counts();
+    assert_eq!(
+        (
+            counts.sources,
+            counts.modules,
+            counts.programs,
+            counts.roots
+        ),
+        (3, 3, 2, 2)
+    );
+    drop(second);
+    let counts = db.arena_store().counts();
+    assert_eq!(
+        (
+            counts.sources,
+            counts.modules,
+            counts.programs,
+            counts.roots
+        ),
+        (2, 2, 1, 1)
+    );
+    drop(first);
+    assert_eq!(live(&db), [0; 5]);
+}
 
-    let db = SalsaDatabase::default();
-    let input = ordinary_input(&db);
-    let prelude = Arc::new(ImplicitPrelude::default());
-    let (entered, ready) = mpsc::channel();
-    let (release, resume) = mpsc::channel();
-
-    let builder_prelude = Arc::clone(&prelude);
-    let builder = std::thread::spawn(move || {
-        let request = request();
-        builder_prelude.get_or_build(&request, Ok, || {
-            entered.send(()).unwrap();
-            resume.recv_timeout(Duration::from_secs(10)).unwrap();
-            Ok(input)
-        })
-    });
-    ready.recv_timeout(Duration::from_secs(10)).unwrap();
-
-    let waiter_prelude = Arc::clone(&prelude);
-    let waiter = std::thread::spawn(move || {
-        let request = request();
-        waiter_prelude.get_or_build(&request, Ok, || {
-            panic!("a waiter must not become the builder")
-        })
-    });
-    wait_for_waiters(&prelude, 1);
-
+#[test]
+fn a_program_names_the_implicit_prelude_only_when_none_of_its_files_is_the_prelude() {
+    let db = Database::default();
+    let owner = request();
+    let main = ModuleFile::new(&owner, &db, "main.wzi", "", "main").unwrap();
+    let prelude = ModuleFile::prelude(&owner, &db).unwrap();
+    let implicit = Program::new(&owner, &db, &[main], 0).unwrap();
+    let explicit = Program::new(&owner, &db, &[main, prelude], 0).unwrap();
+    assert_ne!(explicit, implicit);
     let store = db.arena_store();
-    assert!(store.mutex_is_available());
-    let request = request();
-    let bound = request.bind(&db).unwrap();
-    bound
-        .store()
-        .retain_source(
-            request.control(),
-            bound.root(),
-            &Arc::from("free.wzi"),
-            &Arc::from(""),
-        )
-        .unwrap();
-    assert_eq!(store.counts().sources, 1);
-
-    release.send(()).unwrap();
-    assert!(builder.join().unwrap().is_ok_and(|actual| actual == input));
-    assert!(waiter.join().unwrap().is_ok_and(|actual| actual == input));
+    let parts = |program: Program| store.resolve_program(owner.control(), program.0).unwrap();
+    assert_eq!(parts(implicit).modules, [main.0]);
+    assert_eq!(parts(implicit).implicit_prelude, Some(prelude.0));
+    assert_eq!(parts(explicit).modules, [main.0, prelude.0]);
+    assert_eq!(parts(explicit).implicit_prelude, None);
 }
 
+/// Only `ModuleFile::prelude` makes a prelude: an ordinary module with the
+/// prelude's name, path and text is another record with its own analysis,
+/// sharing the source's lowering.
 #[test]
-fn ordinary_construction_and_builder_defaults_do_not_confer_prelude_origin() {
-    let db = SalsaDatabase::default();
-    let setup = request();
-    let source = SourceFile::new(&setup, &db, PRELUDE.into(), PRELUDE_SOURCE.into()).unwrap();
-    let ordinary = ModuleFile::new(&setup, &db, source, PRELUDE.into()).unwrap();
-    let built =
-        ModuleFile::new_with_origin(&setup, &db, source, PRELUDE.into(), ModuleOrigin::default())
-            .unwrap();
-    setup.try_publish().unwrap();
-    let request = request();
-    let first = request.analyze(&db, ordinary).unwrap();
-    let second = request.analyze(&db, built).unwrap();
-    assert!(!first.is_prelude());
-    assert!(Arc::ptr_eq(&first, &second));
-
-    let authentic = project::prelude_input(&request, &db).unwrap();
-    let prelude = request.analyze(&db, authentic).unwrap();
-    assert_prelude(&prelude);
-    assert!(!Arc::ptr_eq(&first, &prelude));
-    assert!(Arc::ptr_eq(&first.lowered, &prelude.lowered));
+fn ordinary_construction_never_confers_prelude_origin() {
+    let db = Database::default();
+    let owner = request();
+    let ordinary = ModuleFile::new(&owner, &db, PRELUDE, PRELUDE_SOURCE, PRELUDE).unwrap();
+    let prelude = ModuleFile::prelude(&owner, &db).unwrap();
+    assert_ne!(ordinary, prelude);
+    let first = request();
+    let plain = first.analyze(&db, ordinary).unwrap();
+    assert!(!plain.is_prelude());
+    let analyzed = first.analyze(&db, prelude).unwrap();
+    assert_prelude(&analyzed);
+    assert!(!Arc::ptr_eq(&plain, &analyzed));
+    assert!(Arc::ptr_eq(&plain.lowered, &analyzed.lowered));
+    first.try_publish().unwrap();
     let counts = db.query_counts();
-    assert!(project::prelude_input(&request, &db).unwrap() == authentic);
+
+    let again = request();
+    assert_eq!(ModuleFile::prelude(&again, &db).unwrap(), prelude);
     assert!(Arc::ptr_eq(
-        &request.analyze(&db, authentic).unwrap(),
-        &prelude
+        &again.analyze(&db, prelude).unwrap(),
+        &analyzed
     ));
     assert_eq!(db.query_counts(), counts);
-    request.try_publish().unwrap();
-}
-
-#[test]
-fn implicit_prelude_strings_are_metered_at_an_exact_request_boundary() {
-    let measured_db = SalsaDatabase::default();
-    let measured = request();
-    project::prelude_input(&measured, &measured_db).unwrap();
-    let usage = measured.usage();
-    let text_bytes = u64::try_from(2 * PRELUDE.len() + PRELUDE_SOURCE.len()).unwrap();
-    assert!(usage.work >= text_bytes);
-    assert!(usage.storage >= text_bytes);
-    measured.try_publish().unwrap();
-
-    let exact_db = SalsaDatabase::default();
-    let exact = request_for(usage);
-    project::prelude_input(&exact, &exact_db).unwrap();
-    assert_eq!(exact.usage(), usage);
-    exact.try_publish().unwrap();
-
-    let mut refused_usage = usage;
-    refused_usage.storage -= 1;
-    let refused_db = SalsaDatabase::default();
-    let refused = request_for(refused_usage);
-    let error = project::prelude_input(&refused, &refused_db)
-        .err()
-        .expect("one unit below prelude admission");
-    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
-    assert_eq!(refused.try_publish(), Err(error));
-
-    let recovered = request();
-    project::prelude_input(&recovered, &refused_db).unwrap();
-    recovered.try_publish().unwrap();
-}
-
-#[test]
-fn changing_the_private_origin_revalidates_an_unchanged_canonical_source() {
-    let mut db = SalsaDatabase::default();
-    let first = request();
-    let authentic = project::prelude_input(&first, &db).unwrap();
-    let ordinary = ModuleFile::new(&first, &db, authentic.source(&db), PRELUDE.into()).unwrap();
-    let expected = first.analyze(&db, ordinary).unwrap();
-    let previous = first.analyze(&db, authentic).unwrap();
-    assert_prelude(&previous);
-    let counts = db.query_counts();
-    first.try_publish().unwrap();
-
-    // Without its prelude origin the input is the module version `ordinary`
-    // already is, whose published analysis it now reads.
-    authentic.set_origin(&mut db).to(ModuleOrigin::default());
-    let fresh = request();
-    let actual = fresh.analyze(&db, authentic).unwrap();
-    assert!(!actual.is_prelude());
-    assert!(!Arc::ptr_eq(&actual, &previous));
-    assert!(Arc::ptr_eq(&actual, &expected));
-    assert_eq!(db.query_counts(), counts);
-    fresh.try_publish().unwrap();
-    drop(first);
-}
-
-#[test]
-fn stopped_cached_prelude_lookup_refuses_without_poisoning_a_fresh_request() {
-    let db = SalsaDatabase::default();
-    let first = request();
-    let input = project::prelude_input(&first, &db).unwrap();
-    let expected = first.analyze(&db, input).unwrap();
-    first.try_publish().unwrap();
-    let counts = db.query_counts();
-
-    let stopped = request();
-    assert!(stopped.cancel_handle().cancel());
-    assert_eq!(
-        project::prelude_input(&stopped, &db).err(),
-        Some(CompilerError::Cancelled)
-    );
-    assert_eq!(stopped.try_publish(), Err(CompilerError::Cancelled));
-    let fresh = request();
-    assert!(project::prelude_input(&fresh, &db).unwrap() == input);
-    assert!(Arc::ptr_eq(&fresh.analyze(&db, input).unwrap(), &expected));
-    assert_eq!(db.query_counts(), counts);
-    fresh.try_publish().unwrap();
+    again.try_publish().unwrap();
 }
 
 #[test]
@@ -253,182 +224,4 @@ fn reconstructing_flagged_module_data_uses_the_compiler_owned_input() {
     let session = crate::api::Session::from_modules(vec![prelude], 0).unwrap();
     assert_eq!(session.modules.len(), 1);
     assert_prelude(&session.modules[0]);
-}
-
-#[test]
-fn a_failed_or_cancelled_builder_leaves_the_prelude_ready_to_retry() {
-    let db = SalsaDatabase::default();
-    let input = ordinary_input(&db);
-
-    let failed_prelude = ImplicitPrelude::default();
-    let failed = request();
-    let error = CompilerError::AllocationFailed;
-    assert_eq!(
-        failed_prelude
-            .get_or_build(&failed, Ok, || Err(failed.fail(error.clone())))
-            .err(),
-        Some(error.clone())
-    );
-    assert_eq!(failed.try_publish(), Err(error));
-    let recovered = request();
-    assert!(
-        failed_prelude
-            .get_or_build(&recovered, Ok, || Ok(input))
-            .is_ok_and(|actual| actual == input)
-    );
-    recovered.try_publish().unwrap();
-
-    let cancelled_prelude = ImplicitPrelude::default();
-    let cancelled = request();
-    assert_eq!(
-        cancelled_prelude
-            .get_or_build(&cancelled, Ok, || {
-                assert!(cancelled.cancel_handle().cancel());
-                cancelled.poll()?;
-                Ok(input)
-            })
-            .err(),
-        Some(CompilerError::Cancelled)
-    );
-    assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
-    let recovered = request();
-    assert!(
-        cancelled_prelude
-            .get_or_build(&recovered, Ok, || Ok(input))
-            .is_ok_and(|actual| actual == input)
-    );
-    recovered.try_publish().unwrap();
-}
-
-#[test]
-fn a_panicking_builder_resets_the_prelude_and_wakes_the_next_builder() {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
-
-    let db = SalsaDatabase::default();
-    let input = ordinary_input(&db);
-    let prelude = ImplicitPrelude::default();
-    let panicking = request();
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        let _ = prelude.get_or_build(&panicking, Ok, || -> Result<ModuleFile, CompilerError> {
-            panic!("prelude construction panic");
-        });
-    }));
-    assert!(result.is_err());
-
-    let recovered = request();
-    assert!(
-        prelude
-            .get_or_build(&recovered, Ok, || Ok(input))
-            .is_ok_and(|actual| actual == input)
-    );
-    recovered.try_publish().unwrap();
-}
-
-#[test]
-fn concurrent_callers_publish_one_prelude_input() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::mpsc;
-    use std::time::Duration;
-
-    let db = SalsaDatabase::default();
-    let input = ordinary_input(&db);
-    let prelude = Arc::new(ImplicitPrelude::default());
-    let builds = Arc::new(AtomicUsize::new(0));
-    let (entered, ready) = mpsc::channel();
-    let (release, resume) = mpsc::channel();
-
-    let first_prelude = Arc::clone(&prelude);
-    let first_builds = Arc::clone(&builds);
-    let first = std::thread::spawn(move || {
-        let request = request();
-        let result = first_prelude.get_or_build(&request, Ok, || {
-            first_builds.fetch_add(1, Ordering::SeqCst);
-            entered.send(()).unwrap();
-            resume.recv_timeout(Duration::from_secs(10)).unwrap();
-            Ok(input)
-        });
-        let published = request.try_publish();
-        (result, published)
-    });
-    ready.recv_timeout(Duration::from_secs(10)).unwrap();
-
-    let second_prelude = Arc::clone(&prelude);
-    let second_builds = Arc::clone(&builds);
-    let second = std::thread::spawn(move || {
-        let request = request();
-        let result = second_prelude.get_or_build(&request, Ok, || {
-            second_builds.fetch_add(1, Ordering::SeqCst);
-            Ok(input)
-        });
-        let published = request.try_publish();
-        (result, published)
-    });
-    wait_for_waiters(&prelude, 1);
-    assert_eq!(builds.load(Ordering::SeqCst), 1);
-    release.send(()).unwrap();
-
-    let (first_value, first_publication) = first.join().unwrap();
-    assert!(first_value.is_ok_and(|actual| actual == input));
-    assert_eq!(first_publication, Ok(()));
-    let (second_value, second_publication) = second.join().unwrap();
-    assert!(second_value.is_ok_and(|actual| actual == input));
-    assert_eq!(second_publication, Ok(()));
-    assert_eq!(builds.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn cancelling_a_waiter_wakes_it_without_disturbing_the_builder() {
-    use std::sync::mpsc;
-    use std::time::Duration;
-
-    let db = SalsaDatabase::default();
-    let input = ordinary_input(&db);
-    let prelude = Arc::new(ImplicitPrelude::default());
-    let (entered, ready) = mpsc::channel();
-    let (release, resume) = mpsc::channel();
-
-    let builder_prelude = Arc::clone(&prelude);
-    let builder = std::thread::spawn(move || {
-        let request = request();
-        let result = builder_prelude.get_or_build(&request, Ok, || {
-            entered.send(()).unwrap();
-            resume.recv_timeout(Duration::from_secs(10)).unwrap();
-            Ok(input)
-        });
-        let published = request.try_publish();
-        (result, published)
-    });
-    ready.recv_timeout(Duration::from_secs(10)).unwrap();
-
-    let waiter_prelude = Arc::clone(&prelude);
-    let waiter_request = request();
-    let cancel = waiter_request.cancel_handle();
-    let (finished, result) = mpsc::channel();
-    let waiter = std::thread::spawn(move || {
-        let value = waiter_prelude.get_or_build(&waiter_request, Ok, || {
-            panic!("a cancelled waiter must not become the builder")
-        });
-        let published = waiter_request.try_publish();
-        finished.send((value, published)).unwrap();
-    });
-    wait_for_waiters(&prelude, 1);
-    assert!(cancel.cancel());
-    let (waiter_value, waiter_publication) = result.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert_eq!(waiter_value.err(), Some(CompilerError::Cancelled));
-    assert_eq!(waiter_publication, Err(CompilerError::Cancelled));
-    waiter.join().unwrap();
-
-    release.send(()).unwrap();
-    let (builder_value, builder_publication) = builder.join().unwrap();
-    assert!(builder_value.is_ok_and(|actual| actual == input));
-    assert_eq!(builder_publication, Ok(()));
-    let fresh = request();
-    assert!(
-        prelude
-            .get_or_build(&fresh, Ok, || {
-                panic!("the completed builder must remain published")
-            })
-            .is_ok_and(|actual| actual == input)
-    );
-    fresh.try_publish().unwrap();
 }

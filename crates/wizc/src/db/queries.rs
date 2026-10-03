@@ -7,9 +7,9 @@ use crate::project::{self, ModuleData};
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 
-use super::accounting::{CompletedPhase, ModuleHandle, SourceHandle};
+use super::accounting::CompletedPhase;
 use super::check_output::ModuleSources;
-use super::operation::{self, Request};
+use super::operation::{self, ProgramInputs, Request};
 use super::spine::{self, ProgramVersion};
 use super::{AnalysisPurpose, AnalysisRole, Db, ModuleFile, Program, SourceFile, frontend};
 
@@ -27,24 +27,22 @@ fn role(root: Arc<str>) -> AnalysisRole {
 
 type SourcePhase = fn(&dyn Db, SourceFile) -> Result<Arc<CompletedPhase>, CompilerError>;
 
-/// Runs a source phase in an operation that already knows the admitted input.
+/// Runs a source phase in an operation over an input its request admitted.
 fn source_phase(
     db: &dyn Db,
     file: SourceFile,
-    source: SourceHandle,
     phase: SourcePhase,
 ) -> Result<Arc<CompletedPhase>, CompilerError> {
-    operation::seed_source(db, file, source)?;
+    operation::seed_source(db, file)?;
     phase(db, file)
 }
 
 fn module_phase(
     db: &dyn Db,
     module: ModuleFile,
-    handle: ModuleHandle,
-    source: SourceHandle,
+    source: SourceFile,
 ) -> Result<Arc<CompletedPhase>, CompilerError> {
-    operation::seed_module(db, module, handle, source)?;
+    operation::seed_module(db, module, source)?;
     frontend::analyze(db, module)
 }
 
@@ -61,12 +59,12 @@ fn with_result_handle<S, T>(
 impl Request {
     pub(crate) fn lex(&self, db: &dyn Db, file: SourceFile) -> Result<Arc<Lexed>, CompilerError> {
         operation::require_detached(self)?;
-        let (canonical, source) = self.admit_source_input(db, file)?;
+        let canonical = self.admit_source_input(db, file)?;
         with_result_handle(
             self,
             || {
                 operation::run(db, self, &role(canonical), || {
-                    source_phase(db, file, source, frontend::lex)
+                    source_phase(db, file, frontend::lex)
                 })
             },
             |phase| frontend::lexed(phase),
@@ -80,14 +78,10 @@ impl Request {
         role: &AnalysisRole,
     ) -> Result<Arc<Lexed>, CompilerError> {
         operation::require_detached(self)?;
-        let (_, source) = self.admit_source_input(db, file)?;
+        self.admit_source_input(db, file)?;
         with_result_handle(
             self,
-            || {
-                operation::run(db, self, role, || {
-                    source_phase(db, file, source, frontend::lex)
-                })
-            },
+            || operation::run(db, self, role, || source_phase(db, file, frontend::lex)),
             |phase| frontend::lexed(phase),
         )
     }
@@ -98,12 +92,12 @@ impl Request {
         file: SourceFile,
     ) -> Result<Arc<Parsed>, CompilerError> {
         operation::require_detached(self)?;
-        let (canonical, source) = self.admit_source_input(db, file)?;
+        let canonical = self.admit_source_input(db, file)?;
         with_result_handle(
             self,
             || {
                 operation::run(db, self, &role(canonical), || {
-                    source_phase(db, file, source, frontend::parse)
+                    source_phase(db, file, frontend::parse)
                 })
             },
             |phase| frontend::parsed(phase),
@@ -116,12 +110,12 @@ impl Request {
         file: SourceFile,
     ) -> Result<Arc<Lowered>, CompilerError> {
         operation::require_detached(self)?;
-        let (canonical, source) = self.admit_source_input(db, file)?;
+        let canonical = self.admit_source_input(db, file)?;
         with_result_handle(
             self,
             || {
                 operation::run(db, self, &role(canonical), || {
-                    source_phase(db, file, source, frontend::lower)
+                    source_phase(db, file, frontend::lower)
                 })
             },
             |phase| frontend::lowered(phase),
@@ -135,12 +129,12 @@ impl Request {
         module: ModuleFile,
     ) -> Result<Arc<ModuleData>, CompilerError> {
         operation::require_detached(self)?;
-        let (admitted, handle, source) = self.admit_module_input(db, module)?;
+        let (admitted, source) = self.admit_module_input(db, module)?;
         with_result_handle(
             self,
             || {
                 operation::run(db, self, &role(admitted.source.file), || {
-                    module_phase(db, module, handle, source)
+                    module_phase(db, module, source)
                 })
             },
             |phase| frontend::analyzed(phase),
@@ -154,10 +148,10 @@ impl Request {
         role: &AnalysisRole,
     ) -> Result<Arc<ModuleData>, CompilerError> {
         operation::require_detached(self)?;
-        let (_, handle, source) = self.admit_module_input(db, module)?;
+        let (_, source) = self.admit_module_input(db, module)?;
         with_result_handle(
             self,
-            || operation::run(db, self, role, || module_phase(db, module, handle, source)),
+            || operation::run(db, self, role, || module_phase(db, module, source)),
             |phase| frontend::analyzed(phase),
         )
     }
@@ -184,29 +178,17 @@ impl Request {
         role: &AnalysisRole,
     ) -> Result<(Arc<CheckedProgram>, ProgramVersion), CompilerError> {
         operation::require_detached(self)?;
-        let mut has_prelude = false;
-        for module in program.files(db) {
-            has_prelude |= super::input::module_view(self, db, *module)?.is_prelude;
-        }
-        let implicit_prelude = if has_prelude {
-            None
-        } else {
-            Some(project::prelude_input(self, db)?)
-        };
-        let (handle, inputs) = self.admit_program_inputs(db, program, implicit_prelude)?;
+        let inputs = self.admit_program_inputs(db, program)?;
         let checked = operation::run(db, self, role, || {
-            for &(module, handle, source) in &inputs {
-                operation::seed_module(db, module, handle, source)?;
+            for &(module, source) in &inputs.modules {
+                operation::seed_module(db, module, source)?;
             }
-            for module in program.files(db) {
-                analyze_attached(db, *module)?;
+            for &(module, _) in &inputs.modules {
+                analyze_attached(db, module)?;
             }
-            if let Some(prelude) = implicit_prelude {
-                analyze_attached(db, prelude)?;
-            }
-            spine::checked(db, handle, || check_work(db, program, implicit_prelude))
+            spine::checked(db, program.0, || check_work(db, &inputs))
         })?;
-        Ok((checked, ProgramVersion(handle)))
+        Ok((checked, ProgramVersion(program.0)))
     }
 }
 
@@ -219,26 +201,29 @@ fn single<T>(work: impl FnOnce(&Request) -> Result<T, CompilerError>) -> Result<
 
 pub(crate) fn single_source<T>(
     source: &str,
-    work: impl FnOnce(&Request, &super::SalsaDatabase, SourceFile) -> Result<T, CompilerError>,
+    work: impl FnOnce(&Request, &super::Database, SourceFile) -> Result<T, CompilerError>,
 ) -> Result<T, CompilerError> {
     single(|request| single_source_with_request(request, source, work))
 }
 
+/// Runs `work` over `source` as one use of a database of its own.
 pub(crate) fn single_source_with_request<T>(
     request: &Request,
     source: &str,
-    work: impl FnOnce(&Request, &super::SalsaDatabase, SourceFile) -> Result<T, CompilerError>,
+    work: impl FnOnce(&Request, &super::Database, SourceFile) -> Result<T, CompilerError>,
 ) -> Result<T, CompilerError> {
     operation::require_detached(request)?;
     request.admit_source("<source>", source)?;
-    let db = super::SalsaDatabase::default();
-    let file = SourceFile::new(
-        request,
-        &db,
-        request.copy_text("<source>")?,
-        request.copy_text(source)?,
-    )?;
-    work(request, &db, file)
+    let db = super::RootDatabase::default();
+    db.with_database(|db| {
+        let file = SourceFile::new(
+            request,
+            db,
+            request.copy_text("<source>")?,
+            request.copy_text(source)?,
+        )?;
+        work(request, db, file)
+    })
 }
 
 fn analyze_attached(db: &dyn Db, module: ModuleFile) -> Result<Arc<ModuleData>, CompilerError> {
@@ -246,24 +231,22 @@ fn analyze_attached(db: &dyn Db, module: ModuleFile) -> Result<Arc<ModuleData>, 
     Ok(Arc::clone(frontend::analyzed(&phase)))
 }
 
-/// The whole-program check of `program` over its modules' analyses, ready for
-/// the program cell to publish.
+/// The whole-program check of the admitted `inputs` over their modules'
+/// analyses, ready for the program cell to publish.
 pub(super) fn check_work(
     db: &dyn Db,
-    program: Program,
-    implicit_prelude: Option<ModuleFile>,
+    inputs: &ProgramInputs,
 ) -> Result<(Vec<ModuleData>, ReadyChecked), CompilerError> {
     let request = operation::context(db).request;
     let control = request.control();
-    let files = program.files(db);
-    let mut sources = ModuleSources::prepare(control, files.len(), implicit_prelude.is_some())?;
-    for module in files.iter().copied().chain(implicit_prelude) {
+    let has_prelude = inputs.modules.len() > inputs.files;
+    let mut sources = ModuleSources::prepare(control, inputs.files, has_prelude)?;
+    for &(module, _) in &inputs.modules {
         let analyzed = analyze_attached(db, module)?;
         sources.push(control, || analyzed)?;
     }
     let modules = super::check_output::copy_modules(&request, &sources)?;
-    let checked =
-        project::check_modules_inner(control, &modules, program.entry(db), sources.fallback());
+    let checked = project::check_modules_inner(control, &modules, inputs.entry, sources.fallback());
     let checked = sources.finish_checked(control, checked)?;
     let ready = checked.prepare_publish(control, control.poll())?;
     Ok((modules, ready))
@@ -447,11 +430,10 @@ mod tests {
 
         let long = "w".repeat(4_096);
         for text in ["", long.as_str()] {
-            let db = crate::db::SalsaDatabase::default();
+            let db = crate::db::Database::default();
             let setup = Request::new(CompilerProfile::default());
-            let file = SourceFile::new(&setup, &db, "main.wzi".into(), text.into()).unwrap();
-            let module = ModuleFile::new(&setup, &db, file, "main".into()).unwrap();
-            let program = Program::new(&setup, &db, vec![module], 0).unwrap();
+            let module = ModuleFile::new(&setup, &db, "main.wzi", text, "main").unwrap();
+            let program = Program::new(&setup, &db, &[module], 0).unwrap();
             setup.try_publish().unwrap();
             let role = role(Arc::from(project::file_key("main.wzi")));
             let warm = Request::new(CompilerProfile::default());
@@ -460,9 +442,7 @@ mod tests {
             warm.check_program_in(&db, program, &role).unwrap();
             let called = warm.usage().checked_sub(before).unwrap();
             let before = warm.usage();
-            let prelude = project::prelude_input(&warm, &db).unwrap();
-            warm.admit_program_inputs(&db, program, Some(prelude))
-                .unwrap();
+            warm.admit_program_inputs(&db, program).unwrap();
             let admission = warm.usage().checked_sub(before).unwrap();
             // Beyond admission: the result handle's slot and retirement, the
             // binding visit, the role over "p\0main.wzi", the seeds of the module

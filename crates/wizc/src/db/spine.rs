@@ -14,7 +14,7 @@ use super::accounting::{ArenaStore, ProgramHandle};
 use super::check_output::{CheckedProgramProducer, ResultHandleProducer};
 use super::operation;
 use super::queries::CheckedProgram;
-use super::root::ScopedRoot;
+use super::root::{Owned, ScopedRoot};
 
 /// Admitted before a check's work: the scalar revalidation of its program
 /// record at publication. The producer prepays the shells the cell keeps.
@@ -101,7 +101,7 @@ fn own(
     version: ProgramVersion,
 ) -> Result<ScopedRoot, CompilerError> {
     let root = ScopedRoot::new(Arc::clone(store), budget)?;
-    store.adopt_program(budget, root.root(), version.0)?;
+    store.adopt(budget, root.root(), Owned::Program(version.0))?;
     Ok(root)
 }
 

@@ -10,6 +10,8 @@ use super::accounting::{ArenaStore, ModuleHandle, ProgramHandle, RoleHandle, Sou
 use super::arena::{Arena, Handle};
 use super::intern::FINGERPRINT_BYTES;
 
+pub(super) mod scoped;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Owned {
     Source(SourceHandle),
