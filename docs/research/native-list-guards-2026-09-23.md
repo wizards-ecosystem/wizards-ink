@@ -14,8 +14,8 @@ failed guard keeps its region on the VM for the rest of the activation
 - Lifecycle: implementation record
 - Change: `fbe9a73` (the repair and its tests), `91e6592` (two of those tests extended
   to the programs existing tests run) and `4d3eb1b` (a test for the call-continuation
-  shape), on `lane/list-guards` from `1458d1c` (`lane/native-sign`); the 2026-10-03
-  change on `lane/runtime-tcb` from `ff3358c`
+  shape), on `lane/list-guards` from `1458d1c` (`lane/native-sign`); `e99d931` (the
+  2026-10-03 change and its tests), on `lane/runtime-tcb` from `ff3358c`
 - Evidence classes: `tested` unless a paragraph says otherwise
 
 ## What a list guard licenses
@@ -358,6 +358,21 @@ comments. This record's earlier tests pass unchanged, among them
 `every_native_path_to_an_unchecked_access_runs_its_guard`, as do
 `a_hot_native_loop_carries_only_what_it_uses` and
 `every_memory_workload_agrees_natively_and_on_the_vm`.
+
+### Negative controls
+
+Each control took two fresh `git archive` copies of `e99d931`, ran the named tests on the
+unchanged copy first and then on the copy with one edit, each copy built from its own
+directory into its own target directory with `cargo test -v`, and kept both logs, the edit
+and the sha256 of every test executable it ran (retained with the round-4 task records,
+`s1-no-alias-reload`, `s1-guard-rejects-shared` and `s1-no-refusal`). Every unchanged copy
+passed.
+
+| Control | Edit | The edited copy |
+| --- | --- | --- |
+| `s1-no-alias-reload` | `object_aliases` adds no register beyond the helper's operands | the body built by hand finds its copy changed to `[99, 2, 3, 4]`; `a_trap_through_a_borrow_exported_across_a_copy_of_its_owner_matches_the_vm` and `a_copied_list_reloads_its_tag_after_clone_object` stop the host with "every native borrowed register retains its exact owner" (on the VM the first traps at index -1 and the second prints `358`) |
+| `s1-guard-rejects-shared` | the guard accepts only a uniquely owned list, as before | `a_read_only_native_loop_over_a_shared_list_stays_native` fails on its yields, 0 where it requires 50: the read loop's guard fails at its entry and the VM runs the loop |
+| `s1-no-refusal` | the VM enters a refused region again at its next entry | `a_failed_guard_does_not_re_enter_every_turn` fails with 250,002 region starts, fallbacks and exports where it requires 2; `a_trap_in_a_refused_loop_region_matches_the_vm` counts 6 of each where it requires 1 |
 
 ## What this does not settle
 
