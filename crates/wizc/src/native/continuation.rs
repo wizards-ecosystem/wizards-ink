@@ -10,7 +10,7 @@ impl NativeProgram {
     ) -> Result<(NativeChunk, u32), String> {
         let chunk = self.drive_chunk(state, depth, task, fuel);
         match chunk {
-            Ok((NativeChunk::VmFallback, _)) => {
+            Ok((NativeChunk::VmFallback | NativeChunk::GuardFailed, _)) => {
                 count_transition(|count| count.vm_fallbacks += 1);
             }
             Ok((NativeChunk::Yielded, _)) => count_transition(|count| count.yields += 1),
@@ -125,6 +125,7 @@ impl NativeProgram {
                 STATUS_HANDOFF => continue,
                 STATUS_YIELDED => return Ok((NativeChunk::Yielded, remaining)),
                 STATUS_VM_FALLBACK => return Ok((NativeChunk::VmFallback, remaining)),
+                STATUS_GUARD_FAILED => return Ok((NativeChunk::GuardFailed, remaining)),
                 STATUS_INVALID_PC => {
                     return Err(format!(
                         "body {} resumed at invalid native instruction {}",

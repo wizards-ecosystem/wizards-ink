@@ -5,13 +5,17 @@ repair in `fbe9a73`. From `cd619af` through `1458d1c`, a hoisted list guard ran 
 native execution was dispatched at one instruction of the loop it protected, while the
 accesses it licensed skipped their checks on every path, so native code wrote past the end
 of a list, or into a list another binding shared, where the VM traps or copies. The guard
-now belongs to the access's loop region and runs on every entry into it.
+now belongs to the access's loop region and runs on every entry into it. Since 2026-10-03 a
+guard accepts a list another binding shares, a guarded write checks its owner's tag, and a
+failed guard keeps its region on the VM for the rest of the activation
+([the section of that date](#shared-lists-the-per-write-check-and-refusal-2026-10-03)).
 
-- Date: 2026-09-23
+- Date: 2026-09-23, revised 2026-10-03
 - Lifecycle: implementation record
 - Change: `fbe9a73` (the repair and its tests), `91e6592` (two of those tests extended
   to the programs existing tests run) and `4d3eb1b` (a test for the call-continuation
-  shape), on `lane/list-guards` from `1458d1c` (`lane/native-sign`)
+  shape), on `lane/list-guards` from `1458d1c` (`lane/native-sign`); the 2026-10-03
+  change on `lane/runtime-tcb` from `ff3358c`
 - Evidence classes: `tested` unless a paragraph says otherwise
 
 ## What a list guard licenses
@@ -28,6 +32,10 @@ or writes through the list's data pointer with no check at all (`emit_int_list_r
 access, the guard has run after the last instruction that could change the owner.
 [ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)
 requires that proof: absence of proof disables the optimization.
+
+On 2026-10-03 the guard stopped requiring a uniquely owned list: it licenses the bounds,
+and a guarded write checks on its own whether the list is shared
+([the section of that date](#shared-lists-the-per-write-check-and-refusal-2026-10-03)).
 
 ## The defect
 
@@ -269,6 +277,88 @@ record, including the workspace suite and the site check, belong to the lane's h
 the round's task records: a record cannot quote the checks of the commit that contains
 it.
 
+## Shared lists, the per-write check and refusal (2026-10-03)
+
+On 2026-10-03 a list guard stopped promising that its list is unique. A guard now accepts an
+integer list that another binding shares, a guarded write checks its owner's tag before it
+writes in place, every helper that can make a list shared also refreshes the other registers
+that may hold the list, and a failed guard keeps its loop region on the VM for the rest of
+the activation. These are items B4 and B5 of the native tier's open evidence for G-026.
+Evidence classes are `tested` unless a paragraph says otherwise.
+
+### A tag cached across a copy
+
+Compiled code keeps each register's representation tag (an integer list, unique or shared,
+or a borrowed view of one) in a machine value and trusts it at the register's next use. A
+helper that can change whether a list is shared, `clone_object`, `list_write`, `list_push` or
+`map_write`, retags every register in the state's memory that points at the list
+(`retag_specialized`), but compiled code read back only the helper's operands, so any other
+live register that held the same list kept the tag it had cached. That happens in two shapes:
+
+- A borrow live across a copy of its owner, which source produces. In
+  `total += xs[xs.len() - 1 - i % 8]`, the borrow of `xs` that feeds the read is live while
+  `len` takes a copy of `xs`, and the copy makes the list shared. When compiled code then
+  leaves for the VM at `len`, the export finds the borrow still tagged as a view of a unique
+  list beside its owner's shared tag, and stops the host with "every native borrowed
+  register retains its exact owner".
+- A copy of a borrow, which leaves the owner tagged unique, so that a write through the
+  owner lands in place in the list the copy shares. No compiled program copies a borrow: a
+  scan of 655 corpus programs at `ff3358c` lists every instruction that reads a borrow, and
+  none is a copy (retained with the round-3 task records). A body built by hand tests this
+  shape.
+
+Each of those helpers now also publishes before the call, and reloads after it, every live
+register that can hold the same object (`object_aliases`): the parameters, which a caller may
+pass as borrows of one owner, and the destination and the owner of every borrow
+(`aliasable_registers`).
+
+### What a guard licenses now
+
+A list guard checks that its owner holds an integer list, unique or shared, with at least the
+length its region's accesses need. A guarded read needs nothing more. A guarded write
+compares the owner's tag with the unique tag before it writes through the data pointer (one
+comparison, with the shared path in a cold block), and for a shared list it calls the
+`list_write` helper, which copies the list first, as the VM does. A guarded borrow takes its
+borrowed tag, shared or not, from its owner's. The write's comparison reads the owner's own
+tag, which is current because every helper that can share the list reloads the registers that
+may hold it; that soundness argument is `argued`, and the agreement tests below check it.
+
+A loop that only reads a list another binding shares therefore runs natively. Before, a guard
+required a unique list, and both a `let` copy and a parameter, which a function stores as a
+copy at its entry, share their list, so such a loop failed its guard at every entry and ran on
+the VM.
+
+### A failed guard
+
+A failed guard exits with its own status, `STATUS_GUARD_FAILED`, which the trampoline reports
+as `NativeChunk::GuardFailed` and counts as a VM fallback. The VM records the guard's loop
+region on the activation's frame (`Frame.native_refused`) and, for the rest of that
+activation, does not enter native code at that region's entries
+(`NativeProgram::guarded_region`). A region is a strongly connected component, so native code
+enters a refused region at most once per activation. Before, the VM ran the instruction where
+the guard failed and re-entered native code at the loop's next turn, where the guard failed
+again: one region start and one fallback per turn.
+
+### Tests
+
+| Test | Where | What it shows |
+| --- | --- | --- |
+| `a_copied_list_reloads_its_tag_after_clone_object` | `crates/wizc/tests/native_agreement.rs` | the `len` shape, reading (`-01`, prints `358`) and writing the sum back into the list (`-02`, `1306 1279 1210`), agrees on both tiers |
+| `a_read_only_guard_accepts_a_shared_list` | same | a read loop over a `let` copy, over a parameter, and over two parameters that share one list, each with its own guard, agrees on both tiers |
+| `a_failed_guard_stops_re_entry_for_the_activation` | same | a read loop and a write loop over a list shorter than their index bound agree on both tiers |
+| `a_read_only_native_loop_over_a_shared_list_stays_native` | `crates/wizc/tests/memory.rs` | 200,000 turns that read a shared list make 50 native yields, one per 4,000-unit quantum, with 1 fallback, and 1 region start and 1 export over a `let` copy or 2 of each over a parameter |
+| `a_failed_guard_does_not_re_enter_every_turn` | same | a failing guard makes 2 region starts, 2 fallbacks and 2 exports in `main`, and 4 of each over four calls of a function |
+| `a_write_through_an_owner_after_a_copy_of_its_borrow_leaves_the_copy_alone` | `crates/wizc/src/native/list_guard_tests.rs` | a body built by hand copies a borrow and writes through its owner: the copy keeps `[1, 2, 3, 4]` and the owner holds `[99, 2, 3, 4]` |
+| `a_trap_in_a_refused_loop_region_matches_the_vm` | same | a list of five fails a guard that needs eight: compiled code starts 1 region and exports once, and the VM traps at index 5 in the refused region, with the message and site it gives alone |
+| `a_trap_through_a_borrow_exported_across_a_copy_of_its_owner_matches_the_vm` | same | the `len` shape exports its live borrow beside the shared owner in its first turn, and the VM traps at index -1 through that borrow, with the message and site it gives alone |
+
+The count tests assert exact counts, derived from each program's bytecode in their doc
+comments. This record's earlier tests pass unchanged, among them
+`loops_keep_their_unchecked_list_accesses` and
+`every_native_path_to_an_unchecked_access_runs_its_guard`, as do
+`a_hot_native_loop_carries_only_what_it_uses` and
+`every_memory_workload_agrees_natively_and_on_the_vm`.
+
 ## What this does not settle
 
 - A region is a whole strongly connected component, so an instruction that changes the
@@ -279,7 +369,17 @@ it.
   the owner ends its guard, which the base allowed. No program in the corpus loses an
   elision to it.
 - A failed guard still sends its whole region to the VM at every entry, as before; the
-  trade between one guard per entry and per-access checks is unchanged.
+  trade between one guard per entry and per-access checks is unchanged. Since 2026-10-03 a
+  failed guard keeps its region on the VM for the rest of the activation instead.
+- On 2026-10-03: once a region is refused, the VM runs it more slowly than it runs the same
+  loop alone. The VM reads a list that compiled code exported by copying it back into a guest
+  list at every read (`Slot::Native` in `slot_value` and `read_absolute`), so each read costs
+  time in proportion to the list's length (`argued` from the code). In the debug build, on a
+  machine with other builds running, the 200,000-turn program
+  `a_failed_guard_does_not_re_enter_every_turn-01` took 824, 842 and 826 ms with the native
+  tier, whose read loop the VM runs after the guard fails, against 311, 412 and 320 ms on
+  the VM alone (`measured` with a probe outside the repository, retained with the round-4
+  task records). Converting an exported slot once is a later change.
 - The soundness argument is `argued` and checked by the path search and the agreement
   tests; it is not mechanized. The first affected commit is established from source.
 - The memory gate was not run: it refuses on every commit since `583a4a2` for an unrelated

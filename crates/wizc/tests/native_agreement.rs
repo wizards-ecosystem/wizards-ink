@@ -339,6 +339,77 @@ fn a_direct_body_runs_every_instruction_a_struct_fusion_would_cover() {
     );
 }
 
+/// `xs.len()` copies `xs` while the borrow that feeds `xs[...]` is live, and
+/// the copy makes the list shared. Every register that can hold the list
+/// reloads its tag after the copy, so the borrow and its owner stay paired when
+/// native code leaves for the VM at `len`.
+#[test]
+fn a_copied_list_reloads_its_tag_after_clone_object() {
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_copied_list_reloads_its_tag_after_clone_object-01.wzi"
+        ),
+        "main",
+        "358\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_copied_list_reloads_its_tag_after_clone_object-02.wzi"
+        ),
+        "main",
+        "1306 1279 1210\n",
+    );
+}
+
+/// A loop region's list guard accepts a list another binding shares: one copied
+/// with `let`, a parameter the callee stores as a shared copy, and two parameters
+/// sharing one list, each with its own guard.
+#[test]
+fn a_read_only_guard_accepts_a_shared_list() {
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_read_only_guard_accepts_a_shared_list-01.wzi"
+        ),
+        "main",
+        "16274104 961\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_read_only_guard_accepts_a_shared_list-02.wzi"
+        ),
+        "weighted",
+        "285000 17\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_read_only_guard_accepts_a_shared_list-03.wzi"
+        ),
+        "pairs",
+        "450000 8\n",
+    );
+}
+
+/// A guard over a list shorter than its loop's index bound fails; the VM runs
+/// that loop region for the rest of the activation, reading or writing with its
+/// own checks.
+#[test]
+fn a_failed_guard_stops_re_entry_for_the_activation() {
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_failed_guard_stops_re_entry_for_the_activation-01.wzi"
+        ),
+        "main",
+        "350000\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_failed_guard_stops_re_entry_for_the_activation-02.wzi"
+        ),
+        "main",
+        "99980000 100000004\n",
+    );
+}
+
 /// The launcher runs a native program only beside the program it was compiled
 /// from. Both runs replay a recording of the VM's run, so the replay's report
 /// of recorded events it never saw shows that the refused launch still

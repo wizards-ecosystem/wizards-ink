@@ -1,0 +1,20 @@
+fn partial(size: Int, rounds: Int) -> Int {
+    var xs: List<Int> = []
+    for i in 0..size {
+        xs.push(i + 1)
+    }
+    var total = 0
+    for i in 0..rounds {
+        let j = i % 8
+        if j < size {
+            total += xs[j]
+        }
+    }
+    total
+}
+
+fn main() uses io {
+    let total =
+        partial(6, 50000) + partial(7, 50000) + partial(5, 50000) + partial(6, 50000)
+    print("{total}")
+}

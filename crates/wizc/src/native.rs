@@ -223,6 +223,8 @@ const STATUS_SPAWN: u32 = 5;
 /// A direct call's frame continues in its body's resumable entry at the exit
 /// pc, where the instruction can use the state's register window.
 const STATUS_HANDOFF: u32 = 6;
+/// A loop region's list guard failed at the exit pc.
+const STATUS_GUARD_FAILED: u32 = 7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -3871,7 +3873,13 @@ pub(crate) enum NativeChunk {
     ResourceLimit(ResourceLimit),
     Yielded,
     VmFallback,
-    Spawn { dst: Reg, src: Reg },
+    /// A VM fallback at a guarded loop entry whose list guard failed: the VM
+    /// runs that loop region for the rest of the activation.
+    GuardFailed,
+    Spawn {
+        dst: Reg,
+        src: Reg,
+    },
 }
 
 struct CompiledBody {
@@ -3884,6 +3892,8 @@ struct CompiledBody {
     captures: Vec<ScalarKind>,
     capture_preloads: Vec<(Reg, usize)>,
     entries: Vec<bool>,
+    /// The loop region of each instruction whose region carries list guards.
+    guard_regions: Vec<Option<u32>>,
 }
 
 struct NativeHelpers {
@@ -3947,6 +3957,9 @@ struct EmitContext<'a> {
     body: &'a Body,
     guarded_lists: &'a [Option<Reg>],
     guarded_borrows: &'a [bool],
+    /// Registers that can hold the same compact object as another register: a
+    /// parameter, a borrow, or the local a borrow names.
+    aliasable: &'a [bool],
     sign: &'a SignFacts,
     guards: &'a RangeGuards,
     program: &'a Program,
@@ -4614,6 +4627,7 @@ impl NativeProgram {
             .max()
             .unwrap_or(0);
         let mut direct_frames = vec![0; program.bodies.len()];
+        let mut guard_regions = vec![Vec::new(); program.bodies.len()];
         for (index, plan) in prepared.iter().enumerate() {
             let Some((kinds, native, _, direct, _, _, _, entries)) = plan else {
                 continue;
@@ -4628,7 +4642,7 @@ impl NativeProgram {
                 } else {
                     functions[index].expect("prepared body has a function")
                 };
-                let (next, frame) = compile_body(
+                let compiled = compile_body(
                     &mut module,
                     &helpers,
                     observe,
@@ -4653,9 +4667,11 @@ impl NativeProgram {
                         tree_read_only: direct_tree_read_only[index],
                     },
                 )?;
-                handoffs = next;
+                handoffs = compiled.handoffs;
                 if direct_entry {
-                    direct_frames[index] = frame;
+                    direct_frames[index] = compiled.frame;
+                } else {
+                    guard_regions[index] = compiled.guard_regions;
                 }
             }
         }
@@ -4679,7 +4695,8 @@ impl NativeProgram {
             .into_iter()
             .zip(functions)
             .zip(&program.bodies)
-            .map(|((compiled, function), body)| {
+            .zip(guard_regions)
+            .map(|(((compiled, function), body), guard_regions)| {
                 compiled.map(
                     |(
                         kinds,
@@ -4720,6 +4737,7 @@ impl NativeProgram {
                             captures,
                             capture_preloads,
                             entries,
+                            guard_regions,
                         }
                     },
                 )
@@ -4903,6 +4921,15 @@ impl NativeProgram {
             .unwrap_or(false)
     }
 
+    /// The loop region `pc` lies in, when that region runs list guards.
+    pub(crate) fn guarded_region(&self, body: BodyId, pc: usize) -> Option<u32> {
+        self.bodies
+            .get(body.0 as usize)
+            .and_then(Option::as_ref)
+            .and_then(|body| body.guard_regions.get(pc).copied())
+            .flatten()
+    }
+
     pub fn run_scalar(&self, body: BodyId, args: &[NativeValue]) -> Result<NativeOutcome, String> {
         self.run_scalar_with_profile(body, args, ExecutionProfile::default())
     }
@@ -4934,7 +4961,10 @@ impl NativeProgram {
                     break Ok(NativeOutcome::ResourceLimit(limit));
                 }
                 Ok((NativeChunk::Yielded, _)) => fuel = u32::MAX,
-                Ok((NativeChunk::VmFallback | NativeChunk::Spawn { .. }, _)) => {
+                Ok((
+                    NativeChunk::VmFallback | NativeChunk::GuardFailed | NativeChunk::Spawn { .. },
+                    _,
+                )) => {
                     break Err(format!(
                         "body {} exited an allegedly complete native lowering",
                         body.0
@@ -7003,12 +7033,36 @@ struct BodyCompile<'a> {
     tree_read_only: bool,
 }
 
+/// A compiled function: the instructions a direct entry handed to the
+/// resumable entry, the direct frame's size, and each instruction's guarded
+/// loop region.
+struct CompiledFunction {
+    handoffs: Vec<usize>,
+    frame: usize,
+    guard_regions: Vec<Option<u32>>,
+}
+
+/// The registers of `body` that can share a compact object with another
+/// register: parameters, which a caller may pass as borrows of one owner, and
+/// the destination and owner of every borrow.
+fn aliasable_registers(body: &Body) -> Vec<bool> {
+    let mut aliasable = vec![false; body.registers as usize];
+    aliasable[..body.params as usize].fill(true);
+    for op in &body.code {
+        if let Op::Borrow(dst, Root::Local(owner)) = *op {
+            aliasable[dst as usize] = true;
+            aliasable[owner as usize] = true;
+        }
+    }
+    aliasable
+}
+
 fn compile_body(
     module: &mut JITModule,
     helpers: &NativeHelpers,
     observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
     plan: BodyCompile<'_>,
-) -> Result<(Vec<usize>, usize), String> {
+) -> Result<CompiledFunction, String> {
     let BodyCompile {
         id: body_id,
         function: id,
@@ -7032,6 +7086,7 @@ fn compile_body(
     let sign = SignFacts::analyze(body, program);
     let guards = RangeGuards::analyze(body, program);
     let list_guards = native_list_guards(body, program, native, &sign);
+    let aliasable = aliasable_registers(body);
     let mut resumable = native_resume_points(body, native, entries);
     let mut handoffs = handoffs.to_vec();
     for &pc in &handoffs {
@@ -7275,6 +7330,7 @@ fn compile_body(
             body,
             guarded_lists: &list_guards.lists,
             guarded_borrows: &list_guards.borrows,
+            aliasable: &aliasable,
             sign: &sign,
             guards: &guards,
             program,
@@ -7374,7 +7430,19 @@ fn compile_body(
         .compiled_code()
         .and_then(|code| code.buffer.frame_layout())
         .map_or(0, |layout| layout.frame_to_fp_offset as usize);
-    Ok((handoffs, frame + NATIVE_FRAME_SETUP))
+    let guard_regions = list_guards
+        .regions
+        .iter()
+        .map(|&region| {
+            (!list_guards.guards[region].is_empty())
+                .then(|| u32::try_from(region).expect("a body's loop regions fit u32"))
+        })
+        .collect();
+    Ok(CompiledFunction {
+        handoffs,
+        frame: frame + NATIVE_FRAME_SETUP,
+        guard_regions,
+    })
 }
 
 /// Removes each block parameter that every edge sets to one value, or to one
@@ -7809,7 +7877,16 @@ fn emit_op(
                 copy_reg(builder, context, pc, dst, src, false);
             } else if context.guarded_borrows[pc] {
                 let view = load_reg(builder, regs, src);
+                let tag = load_tag(builder, regs, src);
+                let shared =
+                    builder
+                        .ins()
+                        .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_LIST_OBJECT);
+                let shared_borrowed = builder
+                    .ins()
+                    .iconst(types::I64, SLOT_SHARED_INT_LIST_BORROWED);
                 let borrowed = builder.ins().iconst(types::I64, SLOT_INT_LIST_BORROWED);
+                let borrowed = builder.ins().select(shared, shared_borrowed, borrowed);
                 store_tagged(builder, regs, dst, view, borrowed);
             } else {
                 borrow_reg(builder, regs, exit, pc, dst, src);
@@ -8108,19 +8185,7 @@ fn emit_op(
             let value = start
                 .checked_add(1)
                 .ok_or_else(|| format!("instruction {pc} has an invalid argument run"))?;
-            emit_int_list_push(
-                builder,
-                state,
-                regs,
-                exit,
-                pc,
-                dst,
-                writeback,
-                value,
-                writeback,
-                kinds[value as usize] == Some(ScalarKind::Int),
-                helpers.list_push,
-            );
+            emit_int_list_push(builder, context, pc, dst, writeback, value, writeback);
             next(builder)?;
         }
         Op::Call(dst, Callee::Builtin(id), _, 0, 0)
@@ -8954,11 +9019,22 @@ fn emit_vm_fallback(
     exit: Value,
     pc: usize,
 ) {
+    emit_vm_exit(builder, regs, exit, pc, STATUS_VM_FALLBACK);
+}
+
+/// Leaves compiled code for the VM to run `pc`, with `status` saying why.
+fn emit_vm_exit(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    exit: Value,
+    pc: usize,
+    status: u32,
+) {
     regs.spill_published(builder, pc);
     regs.spill_fuel(builder, exit);
     let pc = builder.ins().iconst(types::I32, pc as i64);
     store_exit(builder, exit, EXIT_PC, pc);
-    let status = builder.ins().iconst(types::I32, STATUS_VM_FALLBACK as i64);
+    let status = builder.ins().iconst(types::I32, status as i64);
     store_exit(builder, exit, EXIT_STATUS, status);
     regs.return_control(builder);
 }
@@ -9046,6 +9122,21 @@ fn emit_register_helper_call(
     regs.reload(builder, affected.iter().copied());
 }
 
+/// The registers a helper call must publish and read back when it may change
+/// whether the compact object in one of `operands` is shared: the operands,
+/// and every live register that can hold the same object, which the helper
+/// retags in memory.
+fn object_aliases(context: EmitContext<'_>, pc: usize, operands: &[Reg]) -> Vec<Reg> {
+    let mut affected = operands.to_vec();
+    for (reg, live) in context.regs.published[pc].iter().copied().enumerate() {
+        let reg = reg as Reg;
+        if live && context.aliasable[reg as usize] && !affected.contains(&reg) {
+            affected.push(reg);
+        }
+    }
+    affected
+}
+
 fn emit_clone_object(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -9065,11 +9156,10 @@ fn emit_clone_object(
         builder.ins().iconst(types::I32, dst as i64),
         builder.ins().iconst(types::I32, src as i64),
     ];
-    let affected = [dst, src];
     emit_helper_call(
         builder,
         regs,
-        &affected,
+        &object_aliases(context, pc, &[dst, src]),
         helpers.clone_object,
         &args,
         exit,
@@ -9231,6 +9321,8 @@ fn emit_list_index(
     (value, out_of_bounds)
 }
 
+/// A loop region's guard: the owner holds an integer list, shared or not, of at
+/// least the length the region's accesses need.
 fn emit_int_list_guard(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -9241,10 +9333,13 @@ fn emit_int_list_guard(
         state, regs, exit, ..
     } = context;
     let tag = load_tag(builder, regs, guard.owner);
-    let unsupported = builder
-        .ins()
-        .icmp_imm_s(IntCC::NotEqual, tag, SLOT_INT_LIST_OBJECT);
-    fallback_if(builder, regs, unsupported, exit, pc);
+    let list = emit_tag_in(
+        builder,
+        tag,
+        &[SLOT_INT_LIST_OBJECT, SLOT_SHARED_INT_LIST_OBJECT],
+    );
+    let unsupported = builder.ins().icmp_imm_s(IntCC::Equal, list, 0);
+    exit_if(builder, regs, unsupported, exit, pc, STATUS_GUARD_FAILED);
     let view = load_reg(builder, regs, guard.owner);
     let pointer = builder.func.dfg.value_type(state);
     let view = resize_integer(builder, view, pointer);
@@ -9255,7 +9350,7 @@ fn emit_int_list_guard(
         builder
             .ins()
             .icmp_imm_s(IntCC::UnsignedLessThan, len, guard.minimum_len as i64);
-    fallback_if(builder, regs, too_short, exit, pc);
+    exit_if(builder, regs, too_short, exit, pc, STATUS_GUARD_FAILED);
 }
 
 fn emit_int_list_check(
@@ -9439,7 +9534,38 @@ fn emit_int_list_write(
         kinds,
         ..
     } = context;
+    let slow = builder.create_block();
+    let fast = builder.create_block();
+    let joined = builder.create_block();
+    let write_helper = |builder: &mut FunctionBuilder<'_>| {
+        let args = [
+            state,
+            builder.ins().iconst(types::I32, root as i64),
+            builder.ins().iconst(types::I32, index as i64),
+            builder.ins().iconst(types::I32, value as i64),
+        ];
+        emit_helper_call(
+            builder,
+            regs,
+            &object_aliases(context, pc, &[root, index, value]),
+            helpers.list_write,
+            &args,
+            exit,
+            pc,
+        );
+        builder.ins().jump(joined, &[]);
+    };
+    // The guard licenses the bounds; whether the list is shared is the
+    // owner's own tag, which every helper that can share it reloads.
     if let Some(owner) = guarded_lists[pc] {
+        let tag = load_tag(builder, regs, owner);
+        let unique = builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_LIST_OBJECT);
+        builder.set_cold_block(slow);
+        builder.ins().brif(unique, fast, &[], slow, &[]);
+
+        builder.switch_to_block(fast);
         let view = load_reg(builder, regs, owner);
         let pointer = builder.func.dfg.value_type(state);
         let view = resize_integer(builder, view, pointer);
@@ -9455,12 +9581,14 @@ fn emit_int_list_write(
             .ins()
             .store(MemFlagsData::trusted(), new_value, element, 0);
         clear_reg(builder, regs, value);
+        builder.ins().jump(joined, &[]);
+
+        builder.switch_to_block(slow);
+        write_helper(builder);
+        builder.switch_to_block(joined);
         return;
     }
-    let slow = builder.create_block();
     let candidate = builder.create_block();
-    let fast = builder.create_block();
-    let joined = builder.create_block();
     let tag = load_tag(builder, regs, root);
     let owned = builder
         .ins()
@@ -9504,24 +9632,7 @@ fn emit_int_list_write(
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);
-    let args = [
-        state,
-        builder.ins().iconst(types::I32, root as i64),
-        builder.ins().iconst(types::I32, index as i64),
-        builder.ins().iconst(types::I32, value as i64),
-    ];
-    let affected = [root, index, value];
-    emit_helper_call(
-        builder,
-        regs,
-        &affected,
-        helpers.list_write,
-        &args,
-        exit,
-        pc,
-    );
-    builder.ins().jump(joined, &[]);
-
+    write_helper(builder);
     builder.switch_to_block(joined);
 }
 
@@ -9659,7 +9770,7 @@ fn emit_int_map_write(
     emit_helper_call(
         builder,
         regs,
-        &[root, key, value],
+        &object_aliases(context, pc, &[root, key, value]),
         helpers.map_write,
         &args,
         exit,
@@ -9670,20 +9781,24 @@ fn emit_int_map_write(
     builder.switch_to_block(joined);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn emit_int_list_push(
     builder: &mut FunctionBuilder<'_>,
-    state: Value,
-    regs: &NativeRegisters,
-    exit: Value,
+    context: EmitContext<'_>,
     pc: usize,
     dst: Reg,
     list: Reg,
     value: Reg,
     writeback: Reg,
-    value_is_int: bool,
-    helper: FuncRef,
 ) {
+    let EmitContext {
+        state,
+        regs,
+        exit,
+        helpers,
+        kinds,
+        ..
+    } = context;
+    let value_is_int = kinds[value as usize] == Some(ScalarKind::Int);
     let slow = builder.create_block();
     let candidate = builder.create_block();
     let fast = builder.create_block();
@@ -9752,8 +9867,8 @@ fn emit_int_list_push(
         builder.ins().iconst(types::I32, value as i64),
         builder.ins().iconst(types::I32, writeback as i64),
     ];
-    let affected = [dst, list, value, writeback];
-    emit_helper_call(builder, regs, &affected, helper, &args, exit, pc);
+    let affected = object_aliases(context, pc, &[dst, list, value, writeback]);
+    emit_helper_call(builder, regs, &affected, helpers.list_push, &args, exit, pc);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
@@ -10142,11 +10257,22 @@ fn fallback_if(
     exit: Value,
     pc: usize,
 ) {
+    exit_if(builder, regs, condition, exit, pc, STATUS_VM_FALLBACK);
+}
+
+fn exit_if(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    condition: Value,
+    exit: Value,
+    pc: usize,
+    status: u32,
+) {
     let fallback = builder.create_block();
     let continued = builder.create_block();
     builder.ins().brif(condition, fallback, &[], continued, &[]);
     builder.switch_to_block(fallback);
-    emit_vm_fallback(builder, regs, exit, pc);
+    emit_vm_exit(builder, regs, exit, pc, status);
     builder.switch_to_block(continued);
 }
 
@@ -11267,6 +11393,7 @@ mod tests {
                         NativeChunk::ResourceLimit(_) => "ResourceLimit".to_owned(),
                         NativeChunk::Yielded => "Yielded".to_owned(),
                         NativeChunk::VmFallback => "VmFallback".to_owned(),
+                        NativeChunk::GuardFailed => "GuardFailed".to_owned(),
                         NativeChunk::Spawn { .. } => "Spawn".to_owned(),
                     },
                     state.pc(),
@@ -12249,7 +12376,9 @@ mod tests {
                     break;
                 }
                 NativeChunk::Trapped(trap) => panic!("unexpected native trap: {trap:?}"),
-                NativeChunk::VmFallback => panic!("a complete scalar loop cannot fall back"),
+                NativeChunk::VmFallback | NativeChunk::GuardFailed => {
+                    panic!("a complete scalar loop cannot fall back")
+                }
                 NativeChunk::ResourceLimit(limit) => panic!("unexpected limit: {limit:?}"),
                 NativeChunk::Spawn { .. } => panic!("a scalar loop cannot spawn"),
             }

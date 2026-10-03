@@ -126,8 +126,7 @@ class NightlyTests(unittest.TestCase):
         report = self.root / "target" / "miri-scope.lcov"
         report.parent.mkdir(parents=True)
         report.write_text("SF:earlier\n", encoding="utf-8")
-        kept = self.root / "target" / "debug" / "kept"
-        kept.parent.mkdir()
+        kept = self.root / "target" / "kept"
         kept.write_text("build\n", encoding="utf-8")
         jobs = {"miri": (py("raise SystemExit(1)"),)}
         self.assertEqual(self.run_jobs(jobs), 1)
