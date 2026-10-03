@@ -428,15 +428,7 @@ fn a_reserved_spelling_names_its_record() {
     }
 }
 
-/// What every text that shows an interface says until the checker lands.
-const UNTIL_CHECKED: &str =
-    "an `interface` or `conform` declaration is refused with `unchecked-interface`";
-
-/// What a text that states a reserved choice as a rule says beside it.
-const RESERVED: &str = "a shape no program compiles with is reserved, not frozen";
-
-/// The refusal of `trait` and `impl` names the mechanism Wizzy has instead,
-/// apart from the caveat that follows it, which names both words too.
+/// The refusal of `trait` and `impl` names the mechanism Wizzy has instead.
 #[test]
 fn trait_and_impl_point_at_interfaces() {
     for (source, keyword) in [
@@ -459,41 +451,51 @@ fn trait_and_impl_point_at_interfaces() {
             .iter()
             .find(|diagnostic| diagnostic.code == "no-user-traits")
             .expect("a `trait` or `impl` item is refused");
-        let (mechanism, caveat) = refusal
-            .message
-            .split_once(" (until ")
-            .expect("the interim caveat follows the mechanism");
         assert!(
-            mechanism.contains(&format!("`{keyword}`")),
+            refusal.message.contains(&format!("`{keyword}`")),
             "{}",
             refusal.message
         );
-        assert!(caveat.contains(UNTIL_CHECKED), "{}", refusal.message);
     }
 }
 
-/// Every explanation that shows an interface says it is refused, and the
-/// four that state a reserved choice as a rule say it can still change.
+/// Each code the interface checker draws has an explanation, and none still
+/// says a declaration is refused.
 #[test]
-fn explanations_that_show_an_interface_say_it_is_refused() {
-    for (code, states_a_rule) in [
-        ("no-user-traits", false),
-        ("requirement-body", true),
-        ("expected-requirement", true),
-        ("expected-implementation", true),
-        ("pub-conformance", true),
+fn every_interface_code_is_explained() {
+    for code in [
+        "no-user-traits",
+        "requirement-body",
+        "expected-requirement",
+        "expected-implementation",
+        "pub-conformance",
+        "requirement-receiver",
+        "generic-requirement",
+        "requirement-default",
+        "reserved-interface-name",
+        "interface-as-type",
+        "not-an-interface",
+        "conformance-target",
+        "missing-requirement",
+        "unknown-requirement",
+        "duplicate-implementation",
+        "requirement-mismatch",
+        "ceiling-exceeded",
+        "duplicate-conformance",
+        "foreign-conformance",
+        "interface-bound-place",
+        "unexecuted-bound",
     ] {
         let explanation = wizc::explain::explain(code).expect("an explanation");
-        let normalized = explanation.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(normalized.contains(UNTIL_CHECKED), "{code}: {normalized}");
-        assert_eq!(normalized.contains(RESERVED), states_a_rule, "{code}");
+        assert!(!explanation.contains("unchecked-interface"), "{code}");
     }
+    assert!(wizc::explain::explain("unchecked-interface").is_none());
 }
 
-/// Both declarations parse and format, and the checker refuses each one a
-/// program declares, so no program compiles with an interface yet.
+/// Both formatter programs check, and the one thing each is refused is its
+/// interface bound, which runs from the execution stage.
 #[test]
-fn the_checker_refuses_each_interface_and_conformance() {
+fn interface_declarations_check_and_their_bounds_wait_for_execution() {
     for source in [
         include_str!(
             "fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-01.wzi"
@@ -502,32 +504,145 @@ fn the_checker_refuses_each_interface_and_conformance() {
             "fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-02.wzi"
         ),
     ] {
-        let modules = project::with_prelude(vec![
-            project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-        ])
-        .unwrap();
-        let syntax = modules[0].syntax_diagnostics();
-        assert!(syntax.is_empty(), "{syntax:?}");
-        let checked = project::check_modules(&modules, 0).unwrap();
-        assert!(checked.has_errors());
-        let refusals: Vec<_> = checked
-            .module_tables()
-            .iter()
-            .flat_map(|table| table.diagnostics.iter())
-            .filter(|diagnostic| diagnostic.code == "unchecked-interface")
-            .collect();
-        assert_eq!(refusals.len(), 2, "one interface and one conformance");
-        for refusal in refusals {
-            assert!(refusal.message.contains("G-046"), "{}", refusal.message);
-            assert!(refusal.message.contains("ADR-0133"), "{}", refusal.message);
-            assert!(
-                refusal
-                    .message
-                    .ends_with("its shape is reserved, not frozen (ADR-0122)"),
-                "{}",
-                refusal.message
-            );
-        }
+        assert_eq!(codes(source), ["unexecuted-bound"], "{source}");
     }
-    assert!(wizc::explain::explain("unchecked-interface").is_some());
+}
+
+/// Loads `main` with the named modules beside it.
+fn group(main: &str, modules: &[(&str, &str)]) -> Vec<project::ModuleData> {
+    let mut loaded = vec![project::analyze_source("main", "main.wzi", main.to_string()).unwrap()];
+    for (name, source) in modules {
+        loaded.push(
+            project::analyze_source(name, &format!("{name}.wzi"), source.to_string()).unwrap(),
+        );
+    }
+    loaded
+}
+
+/// Runs `main` on the tree walker, the VM, and the VM with its native tier,
+/// requires one answer from all three, and returns it.
+fn run_everywhere(main: &str, modules: &[(&str, &str)]) -> String {
+    let main = main.to_string();
+    let modules: Vec<(String, String)> = modules
+        .iter()
+        .map(|(name, source)| (name.to_string(), source.to_string()))
+        .collect();
+    std::thread::spawn(move || {
+        let named: Vec<(&str, &str)> = modules
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect();
+        let loaded = project::with_prelude(group(&main, &named)).unwrap();
+        let checked = project::check_modules(&loaded, 0).unwrap();
+        for table in checked.module_tables() {
+            assert!(table.diagnostics.is_empty(), "{:?}", table.diagnostics);
+        }
+        let units: Vec<_> = loaded.iter().map(|module| module.unit()).collect();
+        let mut walked = Vec::new();
+        wizc::interp::run_main(
+            &checked,
+            &units,
+            vec!["main".into()],
+            wizc::interp::eval::TEST_SEED,
+            &mut walked,
+        )
+        .expect("the tree walker runs it");
+        let mut compiled = Vec::new();
+        wizc::vm::run_main(
+            &checked,
+            &units,
+            vec!["main".into()],
+            wizc::interp::eval::TEST_SEED,
+            &mut compiled,
+        )
+        .expect("the VM runs it");
+        assert_eq!(walked, compiled, "the tree walker and the VM agree");
+        let program = wizc::vm::compile(&checked, &units).expect("the program compiles");
+        let native = wizc::native::NativeProgram::compile(&program).expect("it lowers natively");
+        let launch = wizc::authority::Launch::unflagged(&checked);
+        let mut driver = wizc::runtime::SimulationDriver::new(wizc::interp::eval::TEST_SEED);
+        driver.strategy = wizc::runtime::ScheduleStrategy::Fifo;
+        let outcome = wizc::vm::run_main_on(
+            &checked,
+            &units,
+            &launch,
+            &mut driver,
+            wizc::execution::ExecutionProfile::default(),
+            Some(wizc::vm::NativeTier {
+                program: &program,
+                native: &native,
+            }),
+        );
+        assert_eq!((outcome.code, outcome.failure), (0, None));
+        let walked = String::from_utf8(walked).expect("utf-8");
+        assert_eq!(driver.stdout, walked, "the native tier agrees");
+        walked
+    })
+    .join()
+    .expect("no panic")
+}
+
+/// A program conforms its own type to its own interface, and a standard type
+/// to an interface it declares; each function the block declares is called
+/// by dot and by name on every backend.
+#[test]
+fn a_conformance_lives_with_the_type_or_the_interface() {
+    assert_eq!(
+        run_everywhere(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_conformance_lives_with_the_type_or_the_interface-01.wzi"
+            ),
+            &[]
+        ),
+        "(1, 2)\n#7\n3 items\n(3, 4)\n"
+    );
+}
+
+const SHAPES: &str = include_str!("fixtures/embedded/programs/interfaces/shapes-01.wzi");
+
+/// Whether a type conforms is one answer across the modules of a program:
+/// conformances of one type to two instances of an interface are two pairs,
+/// and a second conformance of a pair is refused in the module that imports
+/// the first, naming it.
+#[test]
+fn one_conformance_per_pair_per_package_graph() {
+    assert_eq!(
+        run_everywhere(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/one_conformance_per_pair_per_package_graph-01.wzi"
+            ),
+            &[("shapes", SHAPES)]
+        ),
+        "(1, 2)\n[origin]\n3 1,2 kept\n"
+    );
+    for main in [
+        include_str!(
+            "fixtures/embedded/programs/interfaces/one_conformance_per_pair_per_package_graph-02.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/interfaces/one_conformance_per_pair_per_package_graph-03.wzi"
+        ),
+    ] {
+        let modules = project::with_prelude(group(main, &[("shapes", SHAPES)])).unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let tables = checked.module_tables();
+        let found: Vec<_> = tables[0]
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect();
+        assert_eq!(found, ["duplicate-conformance"], "{main}");
+        assert!(
+            tables[0].diagnostics[0]
+                .message
+                .contains("in module `shapes`"),
+            "{}",
+            tables[0].diagnostics[0].message
+        );
+        assert!(
+            tables[1].diagnostics.is_empty(),
+            "{:?}",
+            tables[1].diagnostics
+        );
+    }
 }

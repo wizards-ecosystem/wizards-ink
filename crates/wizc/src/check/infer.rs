@@ -46,7 +46,7 @@ use crate::check::types::*;
 
 use crate::check::traits::{Trait, TraitSet};
 use crate::check::world::{
-    Builtin, ReceiverUse, TypeDef, UfcsCandidates, UfcsSelection, ValueDef, World,
+    BoundWitness, Builtin, ReceiverUse, TypeDef, UfcsCandidates, UfcsSelection, ValueDef, World,
 };
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind,
@@ -56,7 +56,9 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 type CheckResult<T> = Result<T, CompilerError>;
 type RecoveredBindings = (recovery::Bindings, HashMap<Span, (usize, usize)>);
 use super::transaction::copy::BeforeImage;
-use crate::compiler_control::materialize::{Budget, copy_text, format_text, reserve_vec};
+use crate::compiler_control::materialize::{
+    Budget, RetirementPermit, copy_text, format_text, reserve_vec,
+};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
@@ -110,6 +112,7 @@ pub(crate) fn check_fn_body_in(
         generics,
         bounds,
     )?;
+    checker.witnesses = &info.witnesses;
     checker.push_body(info.body, checker.copy_ty(&info.ret)?, false)?;
     let mut roots = Vec::new();
     reserve_vec(budget, &mut roots, &mut 0, info.params.len())?;
@@ -259,6 +262,8 @@ pub(in crate::check) fn check_const_body_in(
     Ok((resolved, checker.finish()?))
 }
 
+/// The names a function's type parameters are written with: a conformance's
+/// parameters lead those of the functions its block declares.
 fn fn_generic_names(
     budget: &dyn Budget,
     ast: &ast::Module,
@@ -271,10 +276,27 @@ fn fn_generic_names(
             && def.body == body
             && def.span == span
         {
-            return materialize::sequence(budget, &def.generics, |generic| {
+            let leading: &[ast::GenericParam] =
+                match def.conformance.map(|item| &ast.items[item as usize]) {
+                    Some(ast::Item::Conform(conform)) => &conform.generics,
+                    _ => &[],
+                };
+            budget.nodes(1)?;
+            let mut names = RetirementPermit::new(budget, 1)?.create(Vec::new);
+            reserve_vec(
+                budget,
+                names.as_mut(),
+                &mut 0,
+                leading.len() + def.generics.len(),
+            )?;
+            for generic in leading.iter().chain(&def.generics) {
+                budget.work(1)?;
                 budget.nodes(1)?;
-                copy_text(budget, &generic.name.text)
-            });
+                let name = copy_text(budget, &generic.name.text)?;
+                names.as_mut().push(name);
+            }
+            budget.poll()?;
+            return Ok(names.into_inner());
         }
     }
     Ok(Vec::new())
@@ -516,6 +538,7 @@ inference_checker! {
         world: &'a World,
         ast: &'a ast::Module,
         const_tys: &'a [Ty],
+        witnesses: &'a [BoundWitness],
     }
     state {
         module_id: ModuleId => Cloned,
@@ -569,6 +592,7 @@ impl<'a> Checker<'a> {
             module_id,
             ast,
             const_tys,
+            witnesses: &[],
             table_storage,
             resources,
             tables,
@@ -658,6 +682,7 @@ impl<'a> Checker<'a> {
                 module: self.module_id,
                 unifier: &mut self.u,
                 bounds: &self.param_bounds,
+                witnesses: self.witnesses,
                 names: &self.generic_names,
             },
         )
@@ -761,6 +786,7 @@ impl<'a> Checker<'a> {
             module: self.module_id,
             unifier: &self.u,
             bounds: &self.param_bounds,
+            witnesses: self.witnesses,
             names: &self.generic_names,
         }
     }
@@ -806,6 +832,12 @@ impl<'a> Checker<'a> {
         receiver_use: ReceiverUse,
     ) -> CheckResult<Vec<CallTarget>> {
         let receiver = self.known(recv_ty)?;
+        if let Ty::Param(param) = receiver {
+            let found = self.requirement_candidates(name, param, receiver_use)?;
+            if !found.is_empty() {
+                return Ok(found);
+            }
+        }
         let found = self
             .world
             .ufcs_candidates_for_use_in(
@@ -846,6 +878,25 @@ impl<'a> Checker<'a> {
                 let args = self.fresh_many(sig.generics as usize)?;
                 Some((self.instantiate_ty(first, &args)?, false, sig.first_inout))
             }
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                bound,
+            } => {
+                let info = &world.interface_info(interface).requirements[requirement as usize];
+                let Some(first) = info.params.first() else {
+                    return Ok(None);
+                };
+                let substitution = self.requirement_substitution(bound)?;
+                let expected = match self.instantiate_ty(&first.ty, &substitution) {
+                    Ok(expected) => expected,
+                    Err(error) => {
+                        return Err(retire::reject_owner(self.budget, substitution, error));
+                    }
+                };
+                retire::finish(self.budget, substitution, Ok(()))?;
+                Some((expected, first.nonescaping, first.inout))
+            }
             _ => None,
         })
     }
@@ -873,7 +924,97 @@ impl<'a> Checker<'a> {
                 .first()
                 .is_some_and(|param| param.inout),
             CallTarget::Builtin(id) => self.world.builtin(id).first_inout,
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            } => self.world.interface_info(interface).requirements[requirement as usize]
+                .params
+                .first()
+                .is_some_and(|param| param.inout),
             _ => false,
         })
+    }
+
+    /// The requirements named `name` that a bound on type parameter `param`
+    /// supplies: the nearest candidates for a call on it.
+    fn requirement_candidates(
+        &self,
+        name: &str,
+        param: u32,
+        receiver_use: ReceiverUse,
+    ) -> CheckResult<Vec<CallTarget>> {
+        let mut found = Vec::new();
+        let mut capacity = 0;
+        for (bound, witness) in self.witnesses.iter().enumerate() {
+            self.budget.work(1)?;
+            if witness.param != param {
+                continue;
+            }
+            let info = self.world.interface_info(witness.interface);
+            for (index, requirement) in info.requirements.iter().enumerate() {
+                self.budget.work(1)?;
+                if !crate::compiler_control::materialize::text_eq(
+                    self.budget,
+                    &requirement.name,
+                    name,
+                )? {
+                    continue;
+                }
+                if !receiver_use.accepts(requirement.params.first().is_some_and(|p| p.inout)) {
+                    continue;
+                }
+                let required = found
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| self.budget.overflow_error())?;
+                reserve_vec(self.budget, &mut found, &mut capacity, required)?;
+                self.budget.nodes(1)?;
+                found.push(CallTarget::Requirement {
+                    interface: witness.interface,
+                    requirement: index as u32,
+                    bound: bound as u32,
+                });
+            }
+        }
+        Ok(found)
+    }
+
+    /// Whether a bound in scope supplies a requirement named `name`, which a
+    /// call by name may then reach.
+    fn requirement_named(&self, name: &str) -> CheckResult<bool> {
+        for witness in self.witnesses {
+            self.budget.work(1)?;
+            for requirement in &self.world.interface_info(witness.interface).requirements {
+                self.budget.work(1)?;
+                if crate::compiler_control::materialize::text_eq(
+                    self.budget,
+                    &requirement.name,
+                    name,
+                )? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// What a requirement's signature reads through bound `bound`: the
+    /// interface's parameters as the bound's arguments, then `Self` as the
+    /// bounded parameter.
+    fn requirement_substitution(&self, bound: u32) -> CheckResult<Vec<Ty>> {
+        let witness = &self.witnesses[bound as usize];
+        self.budget.nodes(1)?;
+        let mut values = RetirementPermit::new(self.budget, 1)?.create(Vec::new);
+        reserve_vec(self.budget, values.as_mut(), &mut 0, witness.args.len() + 1)?;
+        for arg in &witness.args {
+            self.budget.work(1)?;
+            let copy = self.copy_ty(arg)?;
+            values.as_mut().push(copy);
+        }
+        self.budget.work(1)?;
+        let receiver = materialize::param_type(self.budget, witness.param)?;
+        values.as_mut().push(receiver);
+        Ok(values.into_inner())
     }
 }

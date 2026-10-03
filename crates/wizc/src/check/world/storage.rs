@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::super::types::materialize::{Materializer, Producer};
-use super::{EnumId, FnId, FunctionSet, ModuleId, TypeDef, ValueDef, ast};
+use super::{EnumId, FnId, FunctionSet, InterfaceId, ModuleId, TypeDef, ValueDef, ast};
 
 #[derive(Default)]
 pub(super) struct WorldStorage {
@@ -15,6 +15,8 @@ pub(super) struct WorldStorage {
     pub(super) fn_sites: SiteStorage,
     pub(super) consts: u64,
     pub(super) tests: u64,
+    pub(super) interfaces: u64,
+    pub(super) conformances: u64,
 }
 
 #[derive(Default)]
@@ -24,6 +26,7 @@ pub(super) struct ModuleStorage {
     pub(super) variants: MapStorage,
     pub(super) imports: MapStorage,
     pub(super) marked_imports: MapStorage,
+    pub(super) interfaces: MapStorage,
 }
 
 #[derive(Default)]
@@ -172,6 +175,12 @@ impl MapValue for TypeDef {
 }
 
 impl MapValue for ModuleId {
+    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(1)
+    }
+}
+
+impl MapValue for InterfaceId {
     fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
         meter.work(1)
     }

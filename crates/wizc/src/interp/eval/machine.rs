@@ -2089,6 +2089,11 @@ impl Machine<'_, '_> {
                 payload: Heap::new(state.params),
             }),
             CallTarget::Value => unreachable!("value call is dispatched separately"),
+            CallTarget::Requirement { .. } => {
+                unreachable!(
+                    "the checker refuses a call through a bound until G-046's execution stage"
+                )
+            }
         }
     }
 

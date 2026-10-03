@@ -193,6 +193,33 @@ impl Checker<'_> {
         )
     }
 
+    /// That `ty` conforms to `interface<args>`, checked once inference settles.
+    pub(super) fn push_interface_obligation(
+        &mut self,
+        ty: Ty,
+        args: Vec<Ty>,
+        interface: InterfaceId,
+        span: Span,
+        why: &str,
+    ) -> CheckResult<()> {
+        let mut parts = Vec::new();
+        reserve_vec(self.budget, &mut parts, &mut 0, args.len() + 1)?;
+        parts.push(ty);
+        for arg in args {
+            self.budget.work(1)?;
+            parts.push(arg);
+        }
+        let tuple = materialize::tuple_type(self.budget, parts)?;
+        self.obligations.push_interface(
+            tuple,
+            span,
+            interface,
+            why,
+            self.budget,
+            &mut self.resources.obligations,
+        )
+    }
+
     #[cfg(test)]
     pub(super) fn push_obligation(
         &mut self,
@@ -210,6 +237,14 @@ impl Checker<'_> {
             Requirement::Bound { wanted, why } => {
                 self.push_bound_obligation(ty, span, wanted, &why)
             }
+            Requirement::Interface { interface, why } => self.obligations.push_interface(
+                ty,
+                span,
+                interface,
+                &why,
+                self.budget,
+                &mut self.resources.obligations,
+            ),
         }
     }
     pub(super) fn push_diagnostic(

@@ -2300,25 +2300,25 @@ mod tests {
         assert_eq!(printed(&mut repl, "values"), "[3, 1, 2]\n");
     }
 
-    /// Each entry is a declaration, refused by the code that names its checker
-    /// rather than as a keyword used for a name, and leaves nothing behind.
+    /// Each entry is a declaration, not a statement inside `main`, and the
+    /// conformance's function is called like any other.
     #[test]
-    fn an_interface_or_conformance_entry_is_refused_as_a_declaration() {
+    fn an_interface_and_a_conformance_entry_join_the_session() {
         let mut repl = Repl::new();
         printed(&mut repl, "struct Point {\n    x: Int\n}");
         printed(&mut repl, "let p = Point(x: 1)");
-        let before = repl.source().unwrap();
-        for entry in [
-            "interface Describe {\n    fn describe(value: Self) -> String\n}",
-            "conform Point to Describe {\n    fn describe(point: Point) -> String {\n        \"{point.x}\"\n    }\n}",
-        ] {
-            let Answer::Rejected(report) = repl.feed(entry).unwrap() else {
-                panic!("expected `{entry}` to be rejected");
-            };
-            assert_eq!(report.code, Some("unchecked-interface"), "{report}");
-            assert_eq!(repl.source().unwrap(), before);
-        }
-        assert_eq!(printed(&mut repl, "p.x"), "1\n");
+        printed(
+            &mut repl,
+            "interface Measure {\n    fn measure(value: Self) -> Int\n}",
+        );
+        printed(
+            &mut repl,
+            "conform Point to Measure {\n    fn measure(point: Point) -> Int {\n        point.x * 10\n    }\n}",
+        );
+        let source = repl.source().unwrap();
+        assert!(source.contains("interface Measure"), "{source}");
+        assert!(source.contains("conform Point to Measure"), "{source}");
+        assert_eq!(printed(&mut repl, "p.measure()"), "10\n");
     }
 
     #[test]

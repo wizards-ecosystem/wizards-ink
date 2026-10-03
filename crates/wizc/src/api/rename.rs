@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::{Session, copy_temporary_text};
 use crate::ast::{self, ExprId, PatId, TypeId};
 use crate::check::effects::EffectId;
-use crate::check::types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
+use crate::check::types::{ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId, Ty};
 use crate::check::world::TypeDef;
 use crate::check::{ArgSource, CallTarget, NameRes, PatRes};
 use crate::compiler_control::materialize::{
@@ -118,6 +118,9 @@ enum Identity {
     Effect(EffectId),
     /// An interface, by the module and name span of its declaration.
     Interface(usize, Span),
+    /// A requirement together with every function that implements it: one
+    /// name, so they are renamed together.
+    Requirement(InterfaceId, u32),
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -1131,7 +1134,7 @@ impl Session {
                         push(
                             meter,
                             out,
-                            Identity::Function(id),
+                            self.function_identity(meter, id)?,
                             index,
                             def.name.span,
                             Role::Token,
@@ -1186,8 +1189,35 @@ impl Session {
                             out,
                             (&mut interfaces, &mut interfaces_capacity),
                         )?;
+                        let declared = self.declared_interface(meter, module_id, def)?;
                         for requirement in &def.requirements {
                             meter.work(1)?;
+                            if let Some(interface) = declared {
+                                let info = world.interface_info(interface);
+                                let mut found = None;
+                                for (position, registered) in info.requirements.iter().enumerate() {
+                                    meter.work(1)?;
+                                    if registered.span == requirement.span {
+                                        found = Some(position);
+                                        break;
+                                    }
+                                }
+                                if let Some(position) = found {
+                                    push(
+                                        meter,
+                                        out,
+                                        Identity::Requirement(
+                                            interface,
+                                            u32::try_from(position)
+                                                .map_err(|_| meter.overflow_error())?,
+                                        ),
+                                        index,
+                                        requirement.name.span,
+                                        Role::Token,
+                                        true,
+                                    )?;
+                                }
+                            }
                             self.collect_generic_declarations(
                                 meter,
                                 index,
@@ -1649,7 +1679,7 @@ impl Session {
             } => {
                 meter.lookup(4)?;
                 if let Some(call) = tables.call_res.get(&id) {
-                    if let Some(identity) = target_identity(call.target) {
+                    if let Some(identity) = self.target_identity(meter, call.target)? {
                         push(meter, out, identity, index, name.span, Role::Token, false)?;
                     }
                     if let CallTarget::Variant(enm, _) = call.target
@@ -1691,7 +1721,7 @@ impl Session {
                 meter.lookup(4)?;
                 if let Some(call) = tables.call_res.get(&id) {
                     let callee = module.expr(*callee);
-                    if let Some(mut identity) = target_identity(call.target) {
+                    if let Some(mut identity) = self.target_identity(meter, call.target)? {
                         let span = terminal_name_span(callee).unwrap_or(callee.span);
                         if let (CallTarget::StructCtor(structure), ast::ExprKind::Name(name)) =
                             (call.target, &callee.kind)
@@ -1815,7 +1845,10 @@ impl Session {
                         }
                     }
                 }
-                CallTarget::Builtin(_) | CallTarget::Variant(_, _) | CallTarget::Value => {}
+                CallTarget::Builtin(_)
+                | CallTarget::Variant(_, _)
+                | CallTarget::Value
+                | CallTarget::Requirement { .. } => {}
             }
         }
         meter.poll()
@@ -2004,6 +2037,11 @@ impl Session {
                 span.text(&self.modules[index].source),
                 NameClass::UpperCamel,
             )),
+            Identity::Requirement(interface, requirement) => world
+                .interface_info(interface)
+                .requirements
+                .get(requirement as usize)
+                .map(|requirement| (requirement.name.as_str(), NameClass::Snake)),
             Identity::Effect(id) => {
                 let path = world.effects.path(id);
                 meter.work(
@@ -2038,13 +2076,73 @@ impl Session {
                 self.binding_identity(meter, index, name, offset)?
             }
             NameRes::Const(id) => Some(Identity::Constant(id)),
-            NameRes::Fn(id) => Some(Identity::Function(id)),
+            NameRes::Fn(id) => Some(self.function_identity(meter, id)?),
             NameRes::Variant(id, variant) => Some(Identity::Variant(id, variant)),
             NameRes::StructCtor(id) => Some(Identity::Struct(id)),
             NameRes::Builtin(_) => None,
         };
         meter.poll()?;
         Ok(identity)
+    }
+
+    /// What a call names: an implementation is renamed with its requirement.
+    fn target_identity(
+        &self,
+        meter: &dyn Budget,
+        target: CallTarget,
+    ) -> Result<Option<Identity>, CompilerError> {
+        Ok(match target {
+            CallTarget::Fn(id) => Some(self.function_identity(meter, id)?),
+            CallTarget::StructCtor(id) => Some(Identity::Struct(id)),
+            CallTarget::Variant(id, variant) => Some(Identity::Variant(id, variant)),
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            } => Some(Identity::Requirement(interface, requirement)),
+            CallTarget::Builtin(_) | CallTarget::Value => None,
+        })
+    }
+
+    /// A function, or the requirement it implements.
+    fn function_identity(&self, meter: &dyn Budget, id: FnId) -> Result<Identity, CompilerError> {
+        let world = &self.checked.world;
+        meter.work(1)?;
+        let Some(conformance) = world.fn_info(id).conformance else {
+            return Ok(Identity::Function(id));
+        };
+        let info = world.conformance_info(conformance);
+        let Some(interface) = info.interface else {
+            return Ok(Identity::Function(id));
+        };
+        for (position, implementation) in info.implementations.iter().enumerate() {
+            meter.work(1)?;
+            if *implementation == Some(id) {
+                let requirement = u32::try_from(position).map_err(|_| meter.overflow_error())?;
+                return Ok(Identity::Requirement(interface, requirement));
+            }
+        }
+        Ok(Identity::Function(id))
+    }
+
+    /// The registered interface an `interface` item of `module` declares.
+    fn declared_interface(
+        &self,
+        meter: &dyn Budget,
+        module: ModuleId,
+        def: &ast::InterfaceDef,
+    ) -> Result<Option<InterfaceId>, CompilerError> {
+        let world = &self.checked.world;
+        meter.lookup(u64_len(meter, def.name.text.len())?)?;
+        Ok(world
+            .module(module)
+            .interfaces
+            .get(&def.name.text)
+            .copied()
+            .filter(|id| {
+                let info = world.interface_info(*id);
+                info.module == module && info.span == def.span
+            }))
     }
 
     fn binding_identity(
@@ -2502,15 +2600,6 @@ fn target_at(
     }
     meter.poll()?;
     Ok(best.map(|(identity, _)| identity))
-}
-
-fn target_identity(target: CallTarget) -> Option<Identity> {
-    match target {
-        CallTarget::Fn(id) => Some(Identity::Function(id)),
-        CallTarget::StructCtor(id) => Some(Identity::Struct(id)),
-        CallTarget::Variant(id, variant) => Some(Identity::Variant(id, variant)),
-        CallTarget::Builtin(_) | CallTarget::Value => None,
-    }
 }
 
 fn type_identity(definition: TypeDef) -> Identity {
@@ -3682,6 +3771,9 @@ fn identity_key(identity: Identity) -> (u8, u64, u32, u32) {
         Identity::Binding(index, span) => (9, index as u64, span.start, span.end),
         Identity::Effect(id) => (10, u64::from(id.0), 0, 0),
         Identity::Interface(index, span) => (11, index as u64, span.start, span.end),
+        Identity::Requirement(interface, requirement) => {
+            (12, u64::from(interface.0), requirement, 0)
+        }
     }
 }
 
@@ -4790,5 +4882,55 @@ mod tests {
                 "struct Shown {\n    x: Int\n}\n\nfn shown<T: Show>(value: T) -> T {\n    value\n}\n\nfn make() -> Shown {\n    Shown(x: 1)\n}\n"
             ]
         );
+    }
+
+    const REQUIREMENT: &str = "interface Describe {\n    fn describe(value: Self) -> String\n}\n\nstruct Point {\n    x: Int\n}\n\nstruct Label {\n    text: String\n}\n\nconform Point to Describe {\n    fn describe(point: Point) -> String {\n        \"point\"\n    }\n}\n\nconform Label to Describe {\n    fn describe(label: Label) -> String {\n        label.text\n    }\n}\n\nfn twice<T: Describe>(value: T) -> String {\n    value.describe()\n}\n\nfn show() -> String {\n    let label = Label(text: \"a\")\n    \"{Point(x: 1).describe()} {describe(label)}\"\n}\n";
+
+    /// A requirement and the functions that implement it are one name, renamed
+    /// together with every call that reaches them, from any of them.
+    #[test]
+    fn a_requirement_renames_with_its_implementations_and_their_calls() {
+        let session = session_of(&[("main", REQUIREMENT)]);
+        let expected = REQUIREMENT.replace("describe(", "render(");
+        assert_eq!(expected.matches("render(").count(), 6);
+        for needle in [
+            "describe(value: Self",
+            "describe(label: Label",
+            "describe(label)",
+        ] {
+            assert_eq!(
+                renamed(&session, "main.wzi", needle, "render"),
+                std::slice::from_ref(&expected),
+                "from {needle}"
+            );
+        }
+    }
+
+    /// An interface and a type share a module's names, so a rename that
+    /// would make them clash is refused in either direction.
+    #[test]
+    fn an_interface_and_a_type_never_rename_into_one_name() {
+        let session = session_of(&[(
+            "main",
+            "interface Describe {\n    fn describe(value: Self) -> String\n}\n\nstruct Point {\n    x: Int\n}\n",
+        )]);
+        let index = session
+            .modules
+            .iter()
+            .position(|module| module.path == "main.wzi")
+            .unwrap();
+        for (needle, new_name) in [("Describe", "Point"), ("Point", "Describe")] {
+            let offset = session.modules[index].source.find(needle).unwrap() as u32;
+            let Err(RenameError::Rejected(failure)) = session.rename("main.wzi", offset, new_name)
+            else {
+                panic!("renaming `{needle}` to `{new_name}` is refused");
+            };
+            assert_eq!(failure.code, "rename-collision");
+            assert!(
+                failure.message.contains("`duplicate-name`"),
+                "{}",
+                failure.message
+            );
+        }
     }
 }

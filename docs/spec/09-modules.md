@@ -68,6 +68,10 @@ import geometry.Shape as Shape      // a pub type inside that module
   stay unconstructible outside their module, and a new import can turn a bare use into an
   error but never into a different program. The module form still works, so
   `lexer.TokenKind.Plus` needs no type import.
+- A path may end at a `pub` interface the same way, `import shapes.Describe as Describe`,
+  and the binding then names the interface in this file's bounds and conformances
+  ([chapter 10](10-traits.md#interfaces)). An interface and a type share a module's names,
+  so one binding cannot be both.
 - **Case is grammar in the path too.** A `snake_case` last segment names a module and an
   `UpperCamel` one names a type, and the binding takes that segment's class:
   `import lexer.TokenKind as tok` is a naming error.

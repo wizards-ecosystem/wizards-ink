@@ -1,10 +1,8 @@
 use super::*;
 use crate::check::traits::Trait;
-use crate::check::transaction::TransferredVec;
 use crate::check::types::materialize::Controlled;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerUsage};
-use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
 fn control(work: u64, storage: u64) -> CompilerControl {
@@ -54,16 +52,8 @@ fn resolve_controlled(
     budget: &dyn Budget,
     module: &ast::Module,
     params: &[ast::GenericParam],
-) -> Result<(Vec<TraitSet>, TransferredVec<Diagnostic>), CompilerError> {
-    let meter = Controlled(budget);
-    let mut diagnostics = meter.diagnostic_staging()?;
-    match resolve_bounds_with(&meter, module, params, &mut diagnostics) {
-        Ok(bounds) => Ok((bounds, diagnostics)),
-        Err(error) => match diagnostics.finish().finish_in(budget, Err(error)) {
-            Ok(()) => unreachable!("failed bound resolution cannot retire successfully"),
-            Err(error) => Err(error),
-        },
-    }
+) -> Result<Vec<TraitSet>, CompilerError> {
+    resolve_bounds_with(&Controlled(budget), module, params)
 }
 
 #[test]
@@ -106,30 +96,22 @@ fn generic_bound_resolution_owns_output_scratch_and_closed_members() {
     let unbounded = vec![param(&mut module, &[])];
     let ordered = vec![param(&mut module, &[("Ord", 3)])];
     for (params, expected, work, storage) in [
-        (Vec::new(), Vec::new(), 3, 64),
-        (unbounded, vec![TraitSet::new()], 10, 224),
+        (Vec::new(), Vec::new(), 2, 64),
+        (unbounded, vec![TraitSet::new()], 9, 224),
         (
             ordered,
             vec![TraitSet::from([Trait::Eq, Trait::Ord])],
-            34,
+            33,
             448,
         ),
     ] {
         let budget = control(work, storage);
-        let mut diagnostics = Vec::new();
-        let (actual, staged) = resolve_controlled(&budget, &module, &params).unwrap();
+        let actual = resolve_controlled(&budget, &module, &params).unwrap();
         assert_eq!(actual, expected);
         assert_eq!(
-            ordinary(resolve_bounds_with(
-                &Ordinary,
-                &module,
-                &params,
-                &mut diagnostics
-            )),
+            ordinary(resolve_bounds_with(&Ordinary, &module, &params)),
             expected
         );
-        assert!(diagnostics.is_empty());
-        assert!(staged.as_slice().is_empty());
         assert_eq!(
             budget.usage(),
             CompilerUsage {
@@ -138,7 +120,6 @@ fn generic_bound_resolution_owns_output_scratch_and_closed_members() {
                 ..CompilerUsage::default()
             }
         );
-        let _ = staged.finish().finish_in(&budget, Ok(()));
         for (work, storage) in [(work - 1, storage), (work, storage - 1)] {
             assert!(matches!(
                 resolve_controlled(&control(work, storage), &module, &params),
@@ -148,41 +129,11 @@ fn generic_bound_resolution_owns_output_scratch_and_closed_members() {
     }
 }
 
+/// A bound that names no derived trait, with a path or arguments or under
+/// another name, is an interface bound that signature lowering reads once
+/// imports resolve; a bound the parser already refused says nothing more.
 #[test]
-fn rejected_bound_keeps_diagnostic_order_and_later_valid_bounds() {
-    let mut module = ast::Module::default();
-    let params = [param(
-        &mut module,
-        &[("Missing", 3), ("Ord", 12), ("Other", 18)],
-    )];
-    let budget = control(1024, 4096);
-    let (actual, diagnostics) = resolve_controlled(&budget, &module, &params).unwrap();
-    assert_eq!(actual, [TraitSet::from([Trait::Eq, Trait::Ord])]);
-    assert_eq!(diagnostics.as_slice().len(), 2);
-    assert_eq!(diagnostics.as_slice()[0].span, Span::new(3, 3));
-    assert_eq!(diagnostics.as_slice()[1].span, Span::new(18, 18));
-    assert_eq!(
-        diagnostics.as_slice()[0].message,
-        "no trait `Missing`: v0.2 derives Show, Eq, Ord, Hash, and Data structurally"
-    );
-    let mut ordinary_diagnostics = Vec::new();
-    assert_eq!(
-        ordinary(resolve_bounds_with(
-            &Ordinary,
-            &module,
-            &params,
-            &mut ordinary_diagnostics
-        )),
-        actual
-    );
-    assert_eq!(diagnostics.as_slice(), ordinary_diagnostics);
-    diagnostics.finish().finish_in(&budget, Ok(())).unwrap();
-}
-
-/// A bound with a path or arguments can only be an interface, which waits
-/// for its checker; a bound the parser already refused says nothing more.
-#[test]
-fn an_interface_bound_waits_for_its_checker_and_a_missing_bound_is_silent() {
+fn bounds_other_than_derived_traits_are_left_to_signature_lowering() {
     let mut module = ast::Module::default();
     let int = path(&mut module, "Int", 13);
     let iterator = ty(
@@ -203,42 +154,16 @@ fn an_interface_bound_waits_for_its_checker_and_a_missing_bound_is_silent() {
     );
     let missing = ty(&mut module, ast::TypeRefKind::Missing, Span::new(38, 38));
     let ord = path(&mut module, "Ord", 40);
+    let describe = path(&mut module, "Describe", 45);
     let params = [ast::GenericParam {
         name: name("T", 0),
-        bounds: vec![iterator, qualified, missing, ord],
+        bounds: vec![iterator, qualified, missing, ord, describe],
     }];
     let budget = control(1024, 4096);
-    let (actual, diagnostics) = resolve_controlled(&budget, &module, &params).unwrap();
+    let actual = resolve_controlled(&budget, &module, &params).unwrap();
     assert_eq!(actual, [TraitSet::from([Trait::Eq, Trait::Ord])]);
-    let found: Vec<_> = diagnostics
-        .as_slice()
-        .iter()
-        .map(|diagnostic| (diagnostic.code, diagnostic.span))
-        .collect();
     assert_eq!(
-        found,
-        [
-            ("unknown-trait", Span::new(4, 17)),
-            ("unknown-trait", Span::new(20, 35))
-        ]
-    );
-    for diagnostic in diagnostics.as_slice() {
-        assert!(
-            diagnostic.message.contains("G-046"),
-            "{}",
-            diagnostic.message
-        );
-    }
-    let mut ordinary_diagnostics = Vec::new();
-    assert_eq!(
-        ordinary(resolve_bounds_with(
-            &Ordinary,
-            &module,
-            &params,
-            &mut ordinary_diagnostics
-        )),
+        ordinary(resolve_bounds_with(&Ordinary, &module, &params)),
         actual
     );
-    assert_eq!(diagnostics.as_slice(), ordinary_diagnostics);
-    diagnostics.finish().finish_in(&budget, Ok(())).unwrap();
 }

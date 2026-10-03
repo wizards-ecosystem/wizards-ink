@@ -122,8 +122,10 @@ fn diagnostic_module() -> ast::Module {
     module
 }
 
+/// `interface Describe { fn describe(...) }` and a conformance of
+/// `shapes.Point` to it whose block declares `describe`.
 fn interface_module() -> ast::Module {
-    let mut module = ast::Module::default();
+    let mut module = functions(&[]);
     module.types.push(ast::TypeRef {
         kind: ast::TypeRefKind::Path {
             segments: vec![name("Describe", 30)],
@@ -135,7 +137,15 @@ fn interface_module() -> ast::Module {
         docs: String::new(),
         name: name("Describe", 10),
         generics: Vec::new(),
-        requirements: Vec::new(),
+        requirements: vec![ast::Requirement {
+            docs: String::new(),
+            name: name("describe", 12),
+            generics: Vec::new(),
+            params: Vec::new(),
+            ret: None,
+            uses: None,
+            span: Span::new(12, 18),
+        }],
         is_pub: false,
         span: Span::new(0, 20),
     }));
@@ -144,6 +154,20 @@ fn interface_module() -> ast::Module {
         generics: Vec::new(),
         interface: ast::TypeId(0),
         span: Span::new(21, 40),
+    }));
+    module.items.push(ast::Item::Fn(ast::FnDef {
+        site: ast::ItemId::Item(2),
+        docs: String::new(),
+        name: name("describe", 33),
+        generics: Vec::new(),
+        params: Vec::new(),
+        ret: None,
+        uses: None,
+        sig_end: 0,
+        body: ast::ExprId(0),
+        is_pub: false,
+        span: Span::new(33, 39),
+        conformance: Some(1),
     }));
     module
 }
@@ -159,11 +183,11 @@ struct EffectSnapshot {
 
 #[derive(Debug, PartialEq, Eq)]
 struct RegistrationSnapshot {
-    lengths: [usize; 7],
+    lengths: [usize; 9],
     fn_sites: std::collections::HashMap<(ModuleId, ast::ItemId), FnId>,
     effects: Vec<EffectSnapshot>,
     trait_tables: (bool, usize),
-    storage: ([u64; 6], (u64, usize), (u64, u64, usize)),
+    storage: ([u64; 8], (u64, usize), (u64, u64, usize)),
     diagnostics: Vec<Diagnostic>,
     diagnostic_capacity: u64,
 }
@@ -182,6 +206,8 @@ fn snapshot(
             world.consts.len(),
             world.tests.len(),
             world.effects.all().count(),
+            world.interfaces.len(),
+            world.conformances.len(),
         ],
         fn_sites: world.fn_sites.clone(),
         effects: world
@@ -207,6 +233,8 @@ fn snapshot(
                 world.storage.fns,
                 world.storage.consts,
                 world.storage.tests,
+                world.storage.interfaces,
+                world.storage.conformances,
             ],
             world.storage.fn_sites.state(),
             world.effects.storage_state(),
@@ -219,10 +247,10 @@ fn snapshot(
 #[test]
 fn empty_module_admission_has_an_exact_publication_boundary() {
     for (work, storage, success) in [
-        (51, 1220, true),
-        (52, 1221, true),
-        (50, 1220, false),
-        (51, 1219, false),
+        (56, 1412, true),
+        (57, 1413, true),
+        (55, 1412, false),
+        (56, 1411, false),
     ] {
         let mut world = World::new();
         let initial = world.modules.len();
@@ -241,7 +269,7 @@ fn empty_module_admission_has_an_exact_publication_boundary() {
             let id = result.unwrap();
             assert_eq!(id, ModuleId(initial as u32));
             assert_eq!(world.modules[id.0 as usize].name, "m");
-            usage(&control, 51, 1220);
+            usage(&control, 56, 1412);
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
             assert_eq!(world.modules.len(), initial);
@@ -252,16 +280,16 @@ fn empty_module_admission_has_an_exact_publication_boundary() {
 
 #[test]
 fn function_sites_pay_for_their_complete_portable_key() {
-    for (site, work) in [(ast::ItemId::Item(0), 134), (ast::ItemId::Main, 121)] {
+    for (site, work) in [(ast::ItemId::Item(0), 140), (ast::ItemId::Main, 127)] {
         let mut module = functions(&["f"]);
         let ast::Item::Fn(def) = &mut module.items[0] else {
             unreachable!()
         };
         def.site = site;
         for (limit_work, storage, success) in [
-            (work, 2416, true),
-            (work - 1, 2416, false),
-            (work, 2415, false),
+            (work, 2672, true),
+            (work - 1, 2672, false),
+            (work, 2671, false),
         ] {
             let mut world = World::new();
             let initial = world.modules.len();
@@ -280,7 +308,7 @@ fn function_sites_pay_for_their_complete_portable_key() {
                 };
                 assert_eq!(&**set, &[FnId(0)]);
                 assert!(diagnostics.is_empty());
-                usage(&control, work, 2416);
+                usage(&control, work, 2672);
             } else {
                 assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
                 assert_eq!(world.modules.len(), initial);
@@ -293,7 +321,7 @@ fn function_sites_pay_for_their_complete_portable_key() {
 #[test]
 fn interleaved_overload_groups_keep_independent_growth_and_source_order() {
     let module = functions(&["f", "g", "f", "f", "f", "f"]);
-    for (work, storage, success) in [(541, 6684, true), (540, 6684, false), (541, 6683, false)] {
+    for (work, storage, success) in [(552, 7260, true), (551, 7260, false), (552, 7259, false)] {
         let mut world = World::new();
         let initial = world.modules.len();
         let control = control(work, storage);
@@ -325,7 +353,7 @@ fn interleaved_overload_groups_keep_independent_growth_and_source_order() {
                 ["f", "g", "f", "f", "f", "f"]
             );
             assert!(diagnostics.is_empty());
-            usage(&control, 541, 6684);
+            usage(&control, 552, 7260);
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
             assert_eq!(world.modules.len(), initial);
@@ -443,8 +471,8 @@ impl Budget for AdmissionBoundary {
 #[test]
 fn final_cancellation_cannot_publish_the_prepared_module() {
     for (module, admission, work, storage) in [
-        (ast::Module::default(), 21, 43, 1220),
-        (functions(&["f"]), 40, 126, 2416),
+        (ast::Module::default(), 24, 48, 1412),
+        (functions(&["f"]), 44, 132, 2672),
     ] {
         let mut world = World::new();
         let table_storage = TableStorage::default();
@@ -745,11 +773,11 @@ fn registration_preserves_diagnostic_prefixes_and_malformed_type_identities() {
     assert_ne!(info.types["\u{0}20"], info.types["\u{0}24"]);
 }
 
-/// Until G-046's checker lands, an interface and a conformance are each
-/// refused and register nothing, at an exact boundary, and a stop at the last
-/// admission publishes neither.
+/// An interface, a conformance and the function its block declares register
+/// together at an exact boundary, the function leading with the conformance;
+/// a stop at the last admission publishes none of them.
 #[test]
-fn an_interface_or_conformance_is_refused_and_registers_nothing() {
+fn an_interface_and_a_conformance_register_with_their_function() {
     let module = interface_module();
     let mut world = World::new();
     let storage = TableStorage::default();
@@ -761,28 +789,47 @@ fn an_interface_or_conformance_is_refused_and_registers_nothing() {
         calls: Cell::new(0),
         panic: false,
     };
-    world
+    let id = world
         .register_module_in(&counter, "m", &module, &mut diagnostics, &storage)
         .unwrap();
-    assert_eq!(
-        diagnostics
-            .iter()
-            .map(|diagnostic| (diagnostic.code, diagnostic.span))
-            .collect::<Vec<_>>(),
-        [
-            ("unchecked-interface", Span::new(10, 10)),
-            ("unchecked-interface", Span::new(22, 29))
-        ]
-    );
-    assert!(
-        diagnostics[0]
-            .message
-            .starts_with("`interface` declarations")
-    );
-    assert!(diagnostics[1].message.starts_with("`conform` declarations"));
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let after = snapshot(&world, &diagnostics, &storage);
     assert_eq!(after.lengths[0], before.lengths[0] + 1);
-    assert_eq!(after.lengths[1..], before.lengths[1..]);
+    assert_eq!(after.lengths[3], before.lengths[3] + 1);
+    assert_eq!(after.lengths[7], before.lengths[7] + 1);
+    assert_eq!(after.lengths[8], before.lengths[8] + 1);
+    let interface = &world.interfaces[before.lengths[7]];
+    assert_eq!(
+        (
+            interface.module,
+            interface.name.as_str(),
+            interface.generics
+        ),
+        (id, "Describe", 0)
+    );
+    assert_eq!(
+        interface
+            .requirements
+            .iter()
+            .map(|requirement| requirement.name.as_str())
+            .collect::<Vec<_>>(),
+        ["describe"]
+    );
+    assert_eq!(
+        world.modules[id.0 as usize].interfaces.get("Describe"),
+        Some(&InterfaceId(before.lengths[7] as u32))
+    );
+    let conformance = &world.conformances[before.lengths[8]];
+    assert_eq!(
+        (conformance.module, conformance.item, conformance.span),
+        (id, 1, Span::new(22, 30))
+    );
+    assert_eq!((conformance.head, conformance.interface), (None, None));
+    let function = &world.fns[before.lengths[3]];
+    assert_eq!(
+        function.conformance,
+        Some(ConformanceId(before.lengths[8] as u32))
+    );
 
     let usage = counter.control.usage();
     for (work, limit, success) in [
@@ -798,7 +845,7 @@ fn an_interface_or_conformance_is_refused_and_registers_nothing() {
         let result = world.register_module_in(&control, "m", &module, &mut diagnostics, &storage);
         if success {
             result.unwrap();
-            assert_eq!(diagnostics.len(), 2);
+            assert!(diagnostics.is_empty());
             assert_eq!(control.usage(), usage);
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
@@ -836,4 +883,52 @@ fn an_interface_or_conformance_is_refused_and_registers_nothing() {
         assert_eq!(budget.calls.get(), last);
         assert_eq!(snapshot(&world, &diagnostics, &storage), before);
     }
+}
+
+/// An interface never takes a derived trait's name, and an interface and a
+/// type never share one.
+#[test]
+fn an_interface_name_is_neither_a_trait_nor_a_type_already_declared() {
+    let mut module = functions(&[]);
+    for (text, start) in [("Ord", 1), ("Shape", 2)] {
+        module.items.push(ast::Item::Interface(ast::InterfaceDef {
+            docs: String::new(),
+            name: name(text, start),
+            generics: Vec::new(),
+            requirements: Vec::new(),
+            is_pub: false,
+            span: Span::new(start, start),
+        }));
+    }
+    module.items.push(ast::Item::Struct(ast::StructDef {
+        docs: String::new(),
+        is_resource: false,
+        is_opaque: false,
+        name: name("Shape", 3),
+        generics: Vec::new(),
+        fields: Vec::new(),
+        is_pub: false,
+        span: Span::new(3, 3),
+    }));
+    let mut world = World::new();
+    let mut diagnostics = Vec::new();
+    let id = world.register_module("m", &module, &mut diagnostics);
+    assert_eq!(
+        diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.span))
+            .collect::<Vec<_>>(),
+        [
+            ("reserved-interface-name", Span::new(1, 1)),
+            ("duplicate-name", Span::new(3, 3))
+        ]
+    );
+    assert_eq!(
+        world.modules[id.0 as usize]
+            .interfaces
+            .keys()
+            .collect::<Vec<_>>(),
+        ["Shape"]
+    );
+    assert!(world.modules[id.0 as usize].types.is_empty());
 }

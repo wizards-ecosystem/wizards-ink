@@ -306,6 +306,11 @@ impl<'a> Compiler<'a> {
             CallTarget::StructCtor(id) => Callee::Struct(id),
             CallTarget::Variant(enm, index) => Callee::Variant(enm, index),
             CallTarget::Value => unreachable!("value calls are compiled separately"),
+            CallTarget::Requirement { .. } => {
+                unreachable!(
+                    "the checker refuses a call through a bound until G-046's execution stage"
+                )
+            }
         };
         let table = self.program.intern_writebacks(writebacks);
         self.emit_pending(

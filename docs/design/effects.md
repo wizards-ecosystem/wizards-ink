@@ -64,7 +64,12 @@ never implies equality of the summary: two functions with the same `uses` clause
 differ in provenance, cleanup positions or facets, and the summary's own equality compares
 every component. Unknown never becomes authority-free or pure: erasing a concrete callable
 behind a structural annotation makes its facets unknown, never absent. A declared ceiling
-bounds inferred exercise and never replaces it. The facets are independent axes, not a
+bounds inferred exercise and never replaces it. A call through an interface bound reaches
+whichever implementation the caller's type argument selects, so its summary is the
+requirement's declared ceiling, with `supplied` provenance, and every behavior facet; the
+implementation's own inferred exercise is held under that ceiling where its conformance
+is declared ([ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md),
+[chapter 10](../spec/10-traits.md#interfaces)). The facets are independent axes, not a
 tree: a tree-shaped classifier of the kind the capability-classification literature
 studies (`cited` in the [reset record](../research/documentation-reset-2026-09-06.md#research-recheck))
 is a candidate vocabulary for ceilings and grants over the nominal effect forest, and

@@ -134,7 +134,7 @@
           }
         },
         {
-          "match": "\\b(struct|enum|resource|opaque)\\s+([A-Z](?:[a-z0-9]+[A-Z]?)*)\\b",
+          "match": "\\b(struct|enum|resource|opaque|interface)\\s+([A-Z](?:[a-z0-9]+[A-Z]?)*)\\b",
           "captures": {
             "1": { "name": "storage.type.wzi" },
             "2": { "name": "entity.name.type.wzi" }
@@ -194,11 +194,11 @@
     },
     "keywords": {
       "name": "keyword.control.wzi",
-      "match": "\\b(?:fn|let|var|struct|enum|match|if|else|for|while|loop|in|break|continue|return|try|import|as|pub|inout|true|false|test|assert|uses|effect|spawn|scope|resource|opaque)\\b"
+      "match": "\\b(?:fn|let|var|struct|enum|match|if|else|for|while|loop|in|break|continue|return|try|import|as|pub|inout|true|false|test|assert|uses|effect|spawn|scope|resource|opaque|interface|conform)\\b"
     },
     "future-keywords": {
       "name": "keyword.other.future-reserved.wzi",
-      "match": "\\b(?:actor|shared|query|fip|component|requires|ensures|spec|deterministic|interface|conform)\\b"
+      "match": "\\b(?:actor|shared|query|fip|component|requires|ensures|spec|deterministic)\\b"
     },
     "shut-keywords": {
       "name": "invalid.illegal.shut-keyword.wzi",

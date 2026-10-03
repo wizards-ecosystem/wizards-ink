@@ -210,6 +210,10 @@ without impersonating another module's authority or requiring a compiler change.
   [design/effects.md](../design/effects.md) and needs the v0.3 capability runtime.
 - **`ambient`.** The convenience-mode authority effect ([design/authority.md](../design/authority.md),
   [ADR-0039](../decisions/0039-ambient-boundary.md)) is not implemented.
-- **Interface requirement effect ceilings.** An authority ceiling on an interface
-  requirement that every conformance must fit is accepted for M1
-  ([ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md)), not built.
+- **Running a call through an interface bound.** The checker holds each implementation
+  under its requirement's `uses` ceiling where its conformance is declared
+  (`ceiling-exceeded`), and gives a call through a bound that ceiling as authority and
+  every behavior facet ([chapter 10](10-traits.md#interfaces),
+  [ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md)). Running such
+  a call waits for G-046's execution stage, so a program with an interface bound is
+  refused with `unexecuted-bound`.

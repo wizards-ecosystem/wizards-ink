@@ -23,6 +23,8 @@ pub mod world;
 
 #[cfg(test)]
 mod binding_tests;
+#[cfg(test)]
+mod interfaces;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -255,6 +257,14 @@ pub enum CallTarget {
     Variant(EnumId, u32),
     /// The callee expression evaluates to a function value.
     Value,
+    /// A requirement called through an interface bound of the enclosing
+    /// function, `bound` indexing its witnesses: the conforming type's
+    /// implementation is what runs.
+    Requirement {
+        interface: types::InterfaceId,
+        requirement: u32,
+        bound: u32,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -414,6 +424,9 @@ fn check_all(
         table_storage.push(budget, storage)?;
         ids.push(budget, id)?;
     }
+    // Every module's bounds may name the prelude's interfaces, and signature
+    // lowering reads them before the prelude's functions are published.
+    world.prelude_module = Some(ids.as_slice()[prelude_index]);
     let by_name = module_names::index(budget, modules, ids.as_slice())?;
     for ((((_, module), id), table), storage) in modules
         .iter()
@@ -483,6 +496,7 @@ fn check_all(
     {
         world.check_overloads_in(budget, *id, &mut table.diagnostics, storage)?;
         world.check_public_signatures_in(budget, *id, &mut table.diagnostics, storage)?;
+        world.check_conformances_in(budget, *id, &mut table.diagnostics, storage)?;
     }
 
     world.publish_prelude_in(budget, ids.as_slice()[prelude_index])?;

@@ -219,7 +219,7 @@ fn function_return_box_preserves_abnormal_stops_after_admitting_the_whole_input(
 
 #[test]
 fn an_empty_module_begins_with_owned_empty_maps_and_storage() {
-    for (work, storage, success) in [(11, 452, true), (10, 452, false), (11, 451, false)] {
+    for (work, storage, success) in [(12, 516, true), (11, 516, false), (12, 515, false)] {
         let control = control(work, storage);
         let result = module(&Controlled(&control), &[], "m", &[], &[]);
         if success {
@@ -230,9 +230,10 @@ fn an_empty_module_begins_with_owned_empty_maps_and_storage() {
             assert!(info.variants.is_empty());
             assert!(info.imports.is_empty());
             assert!(info.marked_imports.is_empty());
+            assert!(info.interfaces.is_empty());
             assert_eq!(info.storage.types.capacity, 0);
             assert_eq!(info.storage.values.capacity, 0);
-            assert_usage(&control, 11, 452);
+            assert_usage(&control, 12, 516);
         } else {
             assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
         }

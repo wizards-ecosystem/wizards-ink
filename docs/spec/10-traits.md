@@ -87,9 +87,9 @@ struct Keyed<K: Hash, V> {
 ```
 
 - Several bounds are joined with `+`: `<T: Show + Ord>`.
-- A bound is read as a type, so `I: Iterator<Int>` and `T: shapes.Describe` parse: that
-  is the shape an interface bound takes. Until G-046's checker lands, a bound other than
-  the six traits is refused with `unknown-trait`.
+- A bound names one of the six traits or an interface ([below](#interfaces)), written as a
+  type: `<T: Describe>`, `<I: Iterator<Int>>`, `<T: shapes.Describe>`. A bound that names
+  neither is `unknown-trait`, and one that names a type is `not-an-interface`.
 - `Ord` and `Hash` each **imply** `Eq`, so `T: Ord` never needs `+ Eq`.
 - `Data` implies `Copy`; no other bound implies `Data`.
 - For every ordered value, `a == b` exactly when its derived order compares equal.
@@ -139,19 +139,136 @@ order, but does not roll back effects the callback already performed. After all 
 return, sorting is stable: equal keys retain their input order, including signed-zero
 Float ties under `Desc`.
 
-## User-defined traits
+## Interfaces
 
-There are none yet, and when they arrive they will not be `trait`/`impl` blocks; Wizzy
-has no methods to attach an impl to. Their shape is decided: a named `interface`
-declaration whose requirements are ordinary UFCS functions, conformed to **explicitly**
-with `conform Type to Interface`, coherent per package graph, and never satisfied by
-whichever functions happen to be in scope
+An **interface** is a named set of function signatures, its **requirements**. A type meets
+an interface only where a `conform` declaration says so, and the declaration supplies one
+ordinary function per requirement
 ([ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md), superseding
-[ADR-0024](../decisions/0024-derived-traits.md) decision 4). A requirement may carry an
-authority ceiling, and one prelude error-conversion interface will serve `try` across
-differing error types. `interface` and `conform` are keywords ([chapter 1](01-lexical.md)),
-and both declarations parse, but they are still reserved landing sites under
-[ADR-0122](../decisions/0122-the-freeze-covers-what-compiles.md): a program that declares
-either is refused with `unchecked-interface`, so nothing compiles with them until the M1
-implementing record lands their checker with the eight G-046 crucibles
-([program map](../../ROADMAP.md#program-map)).
+[ADR-0024](../decisions/0024-derived-traits.md) decision 4). Whether a type conforms never
+depends on which functions a module happens to import, and there is no `trait` or `impl`.
+
+```wzi
+interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+conform Point to Describe {
+    fn describe(point: Point) -> String {
+        "({point.x}, {point.y})"
+    }
+}
+
+fn main() uses io {
+    print(Point(x: 1, y: 2).describe())
+}
+```
+
+### Declaring an interface
+
+- An interface holds requirements and nothing else: function signatures with no body.
+  A requirement with a body is `requirement-body`, and any other member is
+  `expected-requirement`.
+- `Self` names the conforming type, and only inside an interface. Every requirement takes
+  the conforming type first, as `Self` or `inout Self`; that parameter is what a call
+  dispatches on (`requirement-receiver`). `Self` may appear elsewhere in the signature too.
+- An interface may take type parameters, `interface Iterator<Item>`, which each
+  conformance and bound supplies. Its parameters take derived bounds only. A requirement
+  takes no type parameters of its own (`generic-requirement`) and no defaults
+  (`requirement-default`).
+- A requirement's `uses` clause is its **authority ceiling**: every implementation must fit
+  under it, and a requirement with no clause admits no authority. Widening a public
+  interface's ceiling is an interface break
+  ([ADR-0080](../decisions/0080-uses-projects-nominal-captures.md)).
+- A function-typed requirement parameter is lent for the call: a caller may pass a closure
+  that captures its `var`s, so no implementation stores it, returns it, or captures it in
+  a closure of its own ([chapter 5](05-functions.md)).
+- `pub interface` exports the interface, and its requirements may not name a private type
+  (`private-in-public`). An interface's name is never one of the six traits'
+  (`reserved-interface-name`), so `T: Ord` always means the trait.
+- An interface is not a type: `fn show(x: Describe)` is `interface-as-type`. A function
+  takes any conforming type through a bounded type parameter, `fn show<T: Describe>(x: T)`.
+
+### Conforming a type
+
+```wzi no-parse
+conform Pair<T: Describe> to Describe { ... }
+```
+
+- The header names the conforming type and then exactly its own type parameters, in
+  order, each with the bounds the conformance needs: `conform Point to Describe`,
+  `conform List<T: Show> to Describe`. The conformance covers the type for every argument;
+  a parameter named like a type, as in `conform List<Int> to Describe`, is
+  `conformance-target`. The type may be a struct, an enum, or a built-in or prelude type.
+- The block holds one function for each requirement, with the requirement's name, and
+  nothing else (`expected-implementation`, `missing-requirement`,
+  `duplicate-implementation`, `unknown-requirement`). Each is an ordinary function of the
+  module, callable by name and by dot wherever its visibility allows, including before the
+  block, and overloaded by its first parameter like any other function. The conformance's
+  type parameters are its leading type parameters, with their bounds; it declares none of
+  its own.
+- An implementation has its requirement's signature with `Self` read as the conforming
+  type and the interface's parameters as the conformance's arguments: the same parameter
+  types, `inout` marks, parameter names after the receiver, and result, and no defaults
+  (`requirement-mismatch`, which names the requirement).
+- An implementation's inferred authority must fit under its requirement's ceiling. The
+  check runs where the conformance is declared, not where it is called
+  (`ceiling-exceeded`), because a call through the interface is checked against the
+  ceiling alone.
+- A conformance has no visibility of its own (`pub-conformance`): it holds wherever its
+  type and its interface can be named.
+
+### Where a conformance may be declared
+
+A conformance is declared with the type or with the interface: in the package that owns
+one of them. Every module of one program is one package until packages land (G-073), so
+a program may conform any of its own types to any interface, and any type to an interface
+it declares. A conformance between a standard type and a standard interface is
+`foreign-conformance`; the program wraps the type in a struct it declares and conforms
+that.
+
+### One conformance per type and interface
+
+A type conforms to an interface in at most one place in a program. A second conformance
+is `duplicate-conformance`, naming the module of the first, wherever the two are declared.
+Interface arguments tell interfaces apart: `conform ParseFailure to ConvertsTo<AppError>`
+and `conform ParseFailure to ConvertsTo<CliError>` are two pairs. Two conformances whose
+arguments could be equal, such as `conform Box<T> to ConvertsTo<T>` beside
+`conform Box<T> to ConvertsTo<Int>`, are one pair.
+
+### Calling through a bound
+
+A bound names an interface beside the derived traits: `<T: Describe>`,
+`<T: Show + Describe>`, `<I: Iterator<Int>>`. It is checked where the generic is used, like
+a derived bound; a type argument that does not conform is `missing-bound`. Only a
+function's or a conformance's type parameters take an interface bound
+(`interface-bound-place`), because only a call goes through one.
+
+On a receiver whose type is a bounded parameter, the bound's requirements are the
+nearest candidates for a call by dot or by name, so `value.describe()` and
+`describe(value)` call the requirement; two bounds of one parameter that both require the
+name are `ambiguous-call`. On a concrete receiver the call is ordinary UFCS and resolves
+to the function the conformance declared. There is no second dispatch path: a requirement
+call runs the implementation that the type argument's conformance supplies.
+
+A call through a bound carries its requirement's ceiling as authority, supplied by the
+caller's type argument, and every behavior facet, because the implementation it reaches is
+chosen by that argument.
+
+The checker resolves and checks all of this today. Running it needs conformances passed to
+the code that takes a bound, which G-046's execution stage delivers: until it lands, every
+interface bound is refused with `unexecuted-bound`, so a program with one does not
+compile, and under [ADR-0122](../decisions/0122-the-freeze-covers-what-compiles.md) the
+rules of this section are reserved, not frozen, until one does.
+
+### What interfaces do not have
+
+No default implementations, no interfaces extending interfaces, no interface values or
+existential types, no requirement-level type parameters, and no associated types or
+constants. Each is outside ADR-0133 and waits for a program that needs it. One prelude
+error-conversion interface will serve `try` across differing error types under G-057.

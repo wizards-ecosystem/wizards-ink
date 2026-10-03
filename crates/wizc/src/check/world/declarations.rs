@@ -3,17 +3,35 @@ use crate::ast;
 use crate::check::traits::TraitSet;
 use crate::check::types::materialize::{Ordinary, ordinary};
 
+/// The derived traits each of `generics` is bounded by, closed under
+/// implication. A bound that names no derived trait is an interface bound,
+/// which signature lowering reads once imports resolve.
 pub(super) fn resolve_bounds_with<M: Policy>(
     meter: &M,
     module: &ast::Module,
     generics: &[ast::GenericParam],
-    diagnostics: &mut M::DiagnosticStaging,
+) -> Result<Vec<TraitSet>, M::Error> {
+    resolve_bounds_after_with(meter, module, &[], generics)
+}
+
+/// A copy of `leading`, then the bounds of `generics`.
+pub(super) fn resolve_bounds_after_with<M: Policy>(
+    meter: &M,
+    module: &ast::Module,
+    leading: &[TraitSet],
+    generics: &[ast::GenericParam],
 ) -> Result<Vec<TraitSet>, M::Error> {
     meter.work(1)?;
     meter.nodes(1)?;
     meter.prepay_retirement(1)?;
     let mut result = Vec::new();
     let mut capacity = 0;
+    for set in leading {
+        meter.work(1)?;
+        let copy = set.copy_with(meter)?;
+        meter.grow(&mut result, &mut capacity, 1)?;
+        result.push(copy);
+    }
     for param in generics {
         meter.work(1)?;
         meter.nodes(1)?;
@@ -34,34 +52,14 @@ pub(super) fn resolve_bounds_with<M: Policy>(
                 _ => None,
             };
             let Some(name) = name else {
-                meter.staged_diagnostic(
-                    diagnostics,
-                    "unknown-trait",
-                    bound.span,
-                    format_args!(
-                        "{}",
-                        "interface bounds wait for G-046's checker: until then a bound names a derived trait such as `Ord`"
-                    ),
-                )?;
                 continue;
             };
-            match meter.parse_trait(&name.text)? {
-                Some(value) => {
-                    meter.work(1)?;
-                    meter.nodes(1)?;
-                    meter.grow(&mut named, &mut named_capacity, 1)?;
-                    meter.prepay_retirement(1)?;
-                    named.push(value);
-                }
-                None => meter.staged_diagnostic(
-                    diagnostics,
-                    "unknown-trait",
-                    name.span,
-                    format_args!(
-                        "no trait `{}`: v0.2 derives Show, Eq, Ord, Hash, and Data structurally",
-                        name.text
-                    ),
-                )?,
+            if let Some(value) = meter.parse_trait(&name.text)? {
+                meter.work(1)?;
+                meter.nodes(1)?;
+                meter.grow(&mut named, &mut named_capacity, 1)?;
+                meter.prepay_retirement(1)?;
+                named.push(value);
             }
         }
         let closed = meter.close_traits(&named)?;

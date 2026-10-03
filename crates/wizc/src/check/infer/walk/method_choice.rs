@@ -106,6 +106,17 @@ impl<'a> Walk<'a> {
                     input.call.span,
                 )?;
             }
+            [CallTarget::Requirement { .. }, ..] => {
+                checker.error(
+                    "ambiguous-call",
+                    input.name.span,
+                    format_args!(
+                        "`{}` is required by more than one interface bound on this type parameter",
+                        input.name.text
+                    ),
+                )?;
+                self.result(materialize::error_type(self.budget)?)?;
+            }
             _ => {
                 checker.error(
                     "ambiguous-call",

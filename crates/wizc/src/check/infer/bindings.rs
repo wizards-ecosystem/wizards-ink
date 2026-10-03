@@ -735,6 +735,30 @@ impl Checker<'_> {
         self.push_bound_name(name, slot)
     }
 
+    /// Whether `name` is a local or a capture the current body can see.
+    pub(super) fn binds_local(&self, name: &str) -> CheckResult<bool> {
+        let top = self.bodies.len() - 1;
+        for capture in &self.bodies[top].captures {
+            self.budget.work(1)?;
+            if text_eq(self.budget, &capture.name, name)? {
+                return Ok(true);
+            }
+        }
+        for level in (0..=top).rev() {
+            self.budget.work(1)?;
+            for scope in self.bodies[level].scopes.iter().rev() {
+                self.budget.work(1)?;
+                for (bound, _) in scope.iter() {
+                    self.budget.work(1)?;
+                    if text_eq(self.budget, bound, name)? {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn lookup_local(&mut self, name: &str) -> CheckResult<Option<LocalLookup>> {
         let top = self.bodies.len() - 1;
         for (index, capture) in self.bodies[top].captures.iter().enumerate() {

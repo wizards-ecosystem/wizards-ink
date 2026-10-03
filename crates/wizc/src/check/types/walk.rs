@@ -360,6 +360,25 @@ pub(super) fn equal<M: Producer>(
     right: &Ty,
     materializer: &M,
 ) -> Result<bool, M::Error> {
+    compare(left, right, materializer, false)
+}
+
+/// Equality where an error type matches anything, so a type that already
+/// failed draws no second diagnostic.
+pub(super) fn agree<M: Producer>(
+    left: &Ty,
+    right: &Ty,
+    materializer: &M,
+) -> Result<bool, M::Error> {
+    compare(left, right, materializer, true)
+}
+
+fn compare<M: Producer>(
+    left: &Ty,
+    right: &Ty,
+    materializer: &M,
+    lenient: bool,
+) -> Result<bool, M::Error> {
     let mut pending = PrepaidWorkspace::new_for(materializer)?;
     let result = (|| {
         pending.frame(materializer, || (left, right))?;
@@ -373,6 +392,7 @@ pub(super) fn equal<M: Producer>(
                 | (Ty::Str, Ty::Str)
                 | (Ty::Never, Ty::Never)
                 | (Ty::Error, Ty::Error) => {}
+                (Ty::Error, _) | (_, Ty::Error) if lenient => {}
                 (Ty::Param(left), Ty::Param(right)) | (Ty::Var(left), Ty::Var(right))
                     if left == right => {}
                 (Ty::Tuple(left), Ty::Tuple(right)) if left.len() == right.len() => {

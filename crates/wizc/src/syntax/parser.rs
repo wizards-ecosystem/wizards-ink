@@ -438,8 +438,8 @@ impl<'s> Parser<'s, '_, '_> {
         _ if self.text_is(text, "do")? => self.meter.diagnostic("no-do-while", span, format_args!("Wizzy has no `do while` loop: use `loop` with an internal `break`")),
         _ if self.text_is(text, "where")? => self.meter.diagnostic("no-where-clause", span, format_args!("Wizzy has no `where` clauses: write bounds inline as `T: Ord`; match guards use `if`")),
         _ if self.text_is(text, "defer")? => self.meter.diagnostic("no-defer", span, format_args!("Wizzy has no `defer`: a resource binding is closed automatically when its scope exits")),
-        _ if self.text_is(text, "trait")? => self.meter.diagnostic("no-user-traits", span, format_args!("Wizzy has no `trait` declarations: declare an `interface`, and `conform` each type to it explicitly (until G-046's checker lands, an `interface` or `conform` declaration is refused with `unchecked-interface`)")),
-        _ if self.text_is(text, "impl")? => self.meter.diagnostic("no-user-traits", span, format_args!("Wizzy has no `impl` blocks: a `conform` block supplies an interface's functions, which stay ordinary functions (until G-046's checker lands, an `interface` or `conform` declaration is refused with `unchecked-interface`)")),
+        _ if self.text_is(text, "trait")? => self.meter.diagnostic("no-user-traits", span, format_args!("Wizzy has no `trait` declarations: declare an `interface`, and `conform` each type to it explicitly")),
+        _ if self.text_is(text, "impl")? => self.meter.diagnostic("no-user-traits", span, format_args!("Wizzy has no `impl` blocks: a `conform` block supplies an interface's functions, which stay ordinary functions")),
         _ if self.text_is(text, "unsafe")? => self.meter.diagnostic("no-unsafe", span, format_args!("Wizzy has no `unsafe` escape hatch: foreign authority belongs behind a component boundary or a generated native binding (ADR-0128)")),
         _ => match self.decided(text)? {
             Some(what) => self.meter.diagnostic("reserved-word", span, format_args!("`{text}` is reserved: {what}")),
@@ -591,7 +591,7 @@ impl<'s> Parser<'s, '_, '_> {
                     "expected-item",
                     format_args!(
                         "{}",
-                        "expected an item: `import`, `struct`, `enum`, `fn`, `let`, or `test`"
+                        "expected an item: `import`, `struct`, `enum`, `interface`, `conform`, `fn`, `let`, or `test`"
                     ),
                 )?;
                 self.sync_to_newline()?;
@@ -1397,10 +1397,9 @@ mod tests {
         parse_ok("test \"adds\" {\n    assert 1 + 1 == 2\n}\n");
     }
 
-    /// Both declarations parse into their own nodes, losslessly, and wait for
-    /// the checker, which refuses them until it gives them a meaning.
+    /// Both declarations parse into their own nodes, losslessly.
     #[test]
-    fn interface_and_conform_declarations_parse_and_wait_for_their_checker() {
+    fn interface_and_conform_declarations_parse_into_their_own_nodes() {
         let source = "pub interface Sink<Item> {\n    /// Takes one item.\n    fn take(sink: inout Self, item: Item) uses io\n    fn count(sink: Self) -> Int\n}\n\nconform shapes.Buffer<T: Show> to Sink<T> {\n    pub fn take(buffer: inout Buffer<T>, item: T) uses io {\n        print(\"{item}\")\n    }\n\n    fn count(buffer: Buffer<T>) -> Int {\n        0\n    }\n}\n";
         let parsed = parse_ok(source);
         let tree = &parsed.tree;

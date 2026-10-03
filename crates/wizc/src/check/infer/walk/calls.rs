@@ -240,6 +240,24 @@ impl<'a> Walk<'a> {
                     }
                     generic_args =
                         checker.instantiate_for_call(expr, &info.bounds, &info.name, span)?;
+                    for witness in &info.witnesses {
+                        checker.budget.work(1)?;
+                        let subject = checker.copy_ty(&generic_args[witness.param as usize])?;
+                        let args = materialize::instantiate_tys(
+                            checker.budget,
+                            &witness.args,
+                            &generic_args,
+                        )?;
+                        let why =
+                            format_text(checker.budget, format_args!("`{}` needs it", info.name))?;
+                        checker.push_interface_obligation(
+                            subject,
+                            args,
+                            witness.interface,
+                            span,
+                            &why,
+                        )?;
+                    }
                     params = materialize::sequence(checker.budget, &info.params, |p| {
                         checker.budget.nodes(1)?;
                         Ok(ParamView {
@@ -297,7 +315,57 @@ impl<'a> Walk<'a> {
                     params = built;
                     ret = checker.instantiate_ty(&sig.ret, &generic_args)?;
                 }
-                _ => unreachable!("check_fn_call handles fns and builtins"),
+                CallTarget::Requirement {
+                    interface,
+                    requirement,
+                    bound,
+                } => {
+                    let info =
+                        &checker.world.interface_info(interface).requirements[requirement as usize];
+                    generic_args = checker.instantiate_for_call(expr, &[], &info.name, span)?;
+                    let substitution = checker.requirement_substitution(bound)?;
+                    let built = (|| {
+                        let views = materialize::sequence(checker.budget, &info.params, |p| {
+                            checker.budget.nodes(1)?;
+                            Ok(ParamView {
+                                name: p
+                                    .label
+                                    .as_ref()
+                                    .map(|name| {
+                                        crate::compiler_control::materialize::copy_text(
+                                            checker.budget,
+                                            name,
+                                        )
+                                    })
+                                    .transpose()?,
+                                inout: p.inout,
+                                ty: checker.instantiate_ty(&p.ty, &substitution)?,
+                                default: None,
+                                nonescaping: p.nonescaping,
+                            })
+                        })?;
+                        let ret = checker.instantiate_ty(&info.ret, &substitution)?;
+                        Ok((views, ret))
+                    })();
+                    let (views, result) = match built {
+                        Ok(built) => built,
+                        Err(error) => {
+                            return Err(crate::check::transaction::retire::reject_owner(
+                                checker.budget,
+                                substitution,
+                                error,
+                            ));
+                        }
+                    };
+                    crate::check::transaction::retire::finish(
+                        checker.budget,
+                        substitution,
+                        Ok(()),
+                    )?;
+                    params = views;
+                    ret = result;
+                }
+                _ => unreachable!("check_fn_call handles fns, builtins and requirements"),
             }
 
             let filled = materialize::sequence(checker.budget, &params, |_| Ok(None))?;

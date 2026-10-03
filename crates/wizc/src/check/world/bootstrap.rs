@@ -77,6 +77,8 @@ fn build<M: BootstrapProducer>(meter: &M) -> Result<World, M::Error> {
         fn_sites: dictionary(meter)?,
         consts: vector(meter)?,
         tests: vector(meter)?,
+        interfaces: vector(meter)?,
+        conformances: vector(meter)?,
         builtins,
         prelude_values,
         prelude_fns: dictionary(meter)?,
@@ -134,6 +136,7 @@ pub(super) fn module<M: Producer>(
             variants: dictionary(meter)?,
             imports: dictionary(meter)?,
             marked_imports: dictionary(meter)?,
+            interfaces: dictionary(meter)?,
             storage: record(meter, || Ok(ModuleStorage::default()))?,
         })
     })?;

@@ -168,6 +168,7 @@ pub(crate) fn check(
         effects_erased |= report_outcome(budget, walker.finish()?, info.module, tables, storage)?;
     }
     verify::clauses(budget, world, &analysis, tables, storage, effects_erased)?;
+    verify::ceilings(budget, world, &analysis, tables, storage)?;
     budget.poll()?;
     Ok(analysis)
 }

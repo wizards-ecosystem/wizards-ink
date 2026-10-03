@@ -444,6 +444,10 @@ fn scalar_type(budget: &dyn Budget, make: impl FnOnce() -> Ty) -> CheckResult<Ty
     Ok(type_owner(budget)?.create(make).into_inner())
 }
 
+pub(super) fn param_type(budget: &dyn Budget, index: u32) -> CheckResult<Ty> {
+    scalar_type(budget, || Ty::Param(index))
+}
+
 fn empty_type_arguments(budget: &dyn Budget) -> CheckResult<Prepaid<Vec<Ty>>> {
     budget.nodes(1)?;
     Ok(RetirementPermit::new(budget, 1)?.create(Vec::new))
