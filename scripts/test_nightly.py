@@ -101,22 +101,51 @@ class NightlyTests(unittest.TestCase):
         self.assertEqual(self.manifest(jobs)["status"], "interrupted")
 
     def test_only_a_jobs_reports_are_retained(self):
-        base = self.root / "target" / "fuzz-matrix"
-        for name in (
+        names = (
             "execution.json",
             "targets/lexer/afl-output/default/fuzzer_stats",
             "targets/lexer/afl-output/default/queue/id-0",
             "build/debug/lexer",
-        ):
-            (base / name).parent.mkdir(parents=True, exist_ok=True)
-            (base / name).write_text("r\n", encoding="utf-8")
-        jobs = {"fuzz": (py("pass"),)}
+        )
+        write = (
+            "import pathlib\n"
+            f"for name in {names!r}:\n"
+            "    path = pathlib.Path('target/fuzz-matrix') / name\n"
+            "    path.parent.mkdir(parents=True, exist_ok=True)\n"
+            "    path.write_text('r')\n"
+        )
+        jobs = {"fuzz": (py(write),)}
         self.run_jobs(jobs)
         retained = {name for name in self.manifest(jobs)["files"] if name.startswith("fuzz/")}
         self.assertEqual(
             retained,
             {"fuzz/execution.json", "fuzz/targets/lexer/afl-output/default/fuzzer_stats"},
         )
+
+    def test_a_failing_job_retains_no_report_from_an_earlier_run(self):
+        report = self.root / "target" / "miri-scope.lcov"
+        report.parent.mkdir(parents=True)
+        report.write_text("SF:earlier\n", encoding="utf-8")
+        kept = self.root / "target" / "debug" / "kept"
+        kept.parent.mkdir()
+        kept.write_text("build\n", encoding="utf-8")
+        jobs = {"miri": (py("raise SystemExit(1)"),)}
+        self.assertEqual(self.run_jobs(jobs), 1)
+        manifest = self.manifest(jobs)
+        self.assertEqual(manifest["jobs"][0]["status"], "fail")
+        self.assertFalse(report.exists())
+        self.assertFalse(any(name.startswith("miri/") for name in manifest["files"]))
+        self.assertTrue(kept.exists())
+
+    def test_a_passing_job_retains_the_report_it_wrote(self):
+        report = self.root / "target" / "miri-scope.lcov"
+        report.parent.mkdir(parents=True)
+        report.write_text("SF:earlier\n", encoding="utf-8")
+        write = "import pathlib; pathlib.Path('target/miri-scope.lcov').write_text('SF:now')"
+        jobs = {"miri": (py(write),)}
+        self.assertEqual(self.run_jobs(jobs), 0)
+        run = self.out / f"{self.head}-miri"
+        self.assertEqual((run / "miri" / "miri-scope.lcov").read_text(), "SF:now")
 
     def test_a_command_reads_the_stdout_an_earlier_command_printed(self):
         lines = py("import sys; print('--a'); print('noise', file=sys.stderr); print('b c')")

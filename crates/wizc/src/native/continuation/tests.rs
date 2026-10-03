@@ -793,15 +793,57 @@ fn stage_call_refuses_a_window_outside_the_direct_call_windows() {
 /// A captured variable lives in a cell register that a native region carries
 /// from its entry to the VM: a resume entry keeps the cell's own tag, not the
 /// scalar kind of what the cell holds, so the VM reads the callback's update.
+/// Every native entry of `main` lies after its call to `run`, and the native run
+/// starts one region and exports one state to a VM frame. Only `main`'s region
+/// exports here (`first`'s returns owning nothing, and `run` and the callback
+/// have no entry), so compiled code resumed `main` after the callback.
 #[test]
 fn a_cell_register_keeps_its_cell_across_a_native_region() {
     let source = include_str!(
         "../../../tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-02.wzi"
     );
-    let native = run_through_vm(source, ExecutionProfile::default(), true);
+    let module =
+        crate::project::analyze_source("main", "main.wzi", source.to_string()).expect("analyzes");
+    let session = crate::api::Session::from_modules(vec![module], 0).expect("program session");
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let program = crate::vm::compile(&session.checked, &units).expect("program compiles");
+    let native = NativeProgram::compile(&program).expect("program lowers natively");
+    let body = |name: &str| {
+        let index = program
+            .bodies
+            .iter()
+            .position(|body| body.name == name)
+            .expect("fixture function");
+        BodyId(index as u32)
+    };
+    let (main, run) = (body("main"), body("run"));
+    let call = program
+        .body(main)
+        .code
+        .iter()
+        .position(|op| {
+            matches!(*op, Op::Call(_, Callee::Fn(id), _, _, _) if program.fn_body(id) == Some(run))
+        })
+        .expect("main calls run");
+    let entries: Vec<_> = (0..program.body(main).code.len())
+        .filter(|pc| native.supports_region(main, *pc))
+        .collect();
+    assert!(
+        !entries.is_empty() && entries.iter().all(|pc| *pc > call),
+        "{entries:?}"
+    );
+
+    crate::native::reset_transitions();
+    let natively = run_through_vm(source, ExecutionProfile::default(), true);
+    let transitions = crate::native::transitions();
     let vm = run_through_vm(source, ExecutionProfile::default(), false);
     assert_eq!(vm.stdout, "1\n2\n");
-    assert_eq!((native.stdout, native.failure), (vm.stdout, vm.failure));
+    assert_eq!((natively.stdout, natively.failure), (vm.stdout, vm.failure));
+    assert_eq!(
+        (transitions.region_starts, transitions.exports),
+        (1, 1),
+        "{transitions:?}"
+    );
 }
 
 /// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then
