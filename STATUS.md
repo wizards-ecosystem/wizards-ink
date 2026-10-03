@@ -52,9 +52,11 @@ restrictions; hosted platform qualification remains open.
 - **Native tier.** Cranelift lowering executes hot regions and is covered by
   VM/native differential tests, but there is no user-facing native-output command.
 - **Query spine routing.** The CLI and the shared service both run on the persistent query
-  spine, with atomic preparation/publication, still on Salsa 0.28.2.
-  [ADR-0143](docs/decisions/0143-the-compiler-owns-its-incremental-state.md) replaces that
-  engine with a compiler-owned spine behind the same facade; the replacement is not built.
+  spine, with atomic preparation/publication. Under
+  [ADR-0143](docs/decisions/0143-the-compiler-owns-its-incremental-state.md) the phase and
+  whole-program check results live in compiler-owned cells and a session's versions under
+  its own roots behind the same facade; the inputs still sit on Salsa 0.28.5, which the
+  record's remaining steps remove.
   Finer-grained checker invalidation is funded work under G-028 in the
   [program map](ROADMAP.md#program-map): a one-token edit re-checks the whole program.
 - **Compiler-question catalogue.** The service and MCP share one catalogue; LSP maps the
@@ -128,7 +130,7 @@ restrictions; hosted platform qualification remains open.
   code-action, hole-fit, diagnostic-publication, and staged-document values until each is
   transferred or retired.
   Focused tests pin field-by-field exact formulas, one-under work and storage, and ordinary
-  failure, cancellation and panic. Salsa-owned inputs, memos, revisions and
+  failure, cancellation and panic. Salsa-owned inputs, revisions and
   final database destruction still lack a bounded retirement contract, which
   [ADR-0143](docs/decisions/0143-the-compiler-owns-its-incremental-state.md) decided to
   close by owning the spine rather than by mirroring it. The local memory
