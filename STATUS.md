@@ -54,9 +54,10 @@ restrictions; hosted platform qualification remains open.
 - **Query spine routing.** The CLI and the shared service both run on the persistent query
   spine, with atomic preparation/publication. Under
   [ADR-0143](docs/decisions/0143-the-compiler-owns-its-incremental-state.md) the spine is
-  the compiler's own, behind the same facade: the inputs, the phase and whole-program check
-  results and a session's versions are records in generational arenas under roots, and
-  Salsa is no longer a dependency.
+  the compiler's own, behind the same facade: the inputs are records in generational
+  arenas under roots, the phase and whole-program check results live in those records'
+  cells, a session's versions sit under its own roots, and Salsa is no longer a
+  dependency.
   Finer-grained checker invalidation is funded work under G-028 in the
   [program map](ROADMAP.md#program-map): a one-token edit re-checks the whole program.
 - **Compiler-question catalogue.** The service and MCP share one catalogue; LSP maps the
