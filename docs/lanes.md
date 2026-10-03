@@ -46,18 +46,23 @@ anything; the prefixes bound what it may write.
 
 | Lane | Owns | Rows | Holds | Exit |
 | --- | --- | --- | --- | --- |
-| oracles | crates/wizc/src/vm/verify.rs crates/wizc/src/vm/verify/ crates/wizc/tests/core_oracle.rs crates/wizc/tests/scalar_oracle.rs crates/wizc/tests/differential.rs crates/wizc/tests/properties.rs crates/wizc/tests/call_depth_oracle.rs crates/wizc/tests/core_reference/ crates/wizc/tests/shrink/ scripts/scalar_oracle_vectors.py docs/research/semantic-oracles-2026-09-05.md | G-023 | pass-contracts core-index | G-023 is held |
-| spine | crates/wizc/src/db.rs crates/wizc/src/db/ crates/wizc/src/api.rs crates/wizc/src/api/ crates/wizc/src/compiler_control.rs crates/wizc/src/compiler_control/ crates/wzi/src/ crates/wizc/tests/incremental.rs crates/wizc/tests/retention.rs crates/wizc/tests/resilience.rs crates/wizc/tests/queries.rs scripts/compiler_memory_gate.py scripts/test_compiler_memory_gate.py benchmarks/scale/ docs/research/compiler-budgets-2026-09-06.md docs/research/compiler-owned-query-spine-2026-09-12.md docs/research/module-structure-plan-2026-09-12.md | G-024, G-028 | lowering lowering-driver | G-024 and G-028 are both held |
+| oracles | crates/wizc/src/vm/verify.rs crates/wizc/src/vm/verify/ crates/wizc/tests/core_oracle.rs crates/wizc/tests/scalar_oracle.rs crates/wizc/tests/differential.rs crates/wizc/tests/properties.rs crates/wizc/tests/call_depth_oracle.rs crates/wizc/tests/core_reference/ crates/wizc/tests/shrink/ scripts/scalar_oracle_vectors.py docs/research/semantic-oracles-2026-09-05.md | G-023 | pass-contracts | G-023 is held |
+| spine | crates/wizc/src/db.rs crates/wizc/src/db/ crates/wizc/src/api.rs crates/wizc/src/api/ crates/wizc/src/compiler_control.rs crates/wizc/src/compiler_control/ crates/wzi/src/ crates/wizc/tests/incremental.rs crates/wizc/tests/retention.rs crates/wizc/tests/resilience.rs crates/wizc/tests/queries.rs scripts/compiler_memory_gate.py scripts/test_compiler_memory_gate.py benchmarks/scale/ docs/research/compiler-budgets-2026-09-06.md docs/research/compiler-owned-query-spine-2026-09-12.md docs/research/module-structure-plan-2026-09-12.md | G-024, G-028 | none | G-024 and G-028 are both held |
 | runtime-tcb | crates/wizc/src/interp/ crates/wizc/src/native.rs crates/wizc/src/native/ crates/wizc/src/project/loading/access/directory/ crates/wizrt/ crates/wizc/tests/memory.rs crates/wizc/tests/in_place.rs crates/wizc/tests/type_drop.rs benchmarks/memory/ | G-026 | allocator allocator-parts ci-workflow | G-026 is held |
 | audit | evals/ docs/research/audit-suite-integration-2026-09-05.md | G-110 | none | G-110 is held |
+| surface | crates/wizc/src/syntax/ crates/wizc/src/ast.rs crates/wizc/src/ast/ crates/wizc/src/check/ crates/wizc/src/fmt/ crates/wizc/src/vm/code.rs crates/wizc/src/vm/compile.rs crates/wizc/src/vm/compile/ crates/wizc/src/docgen.rs crates/wizc/src/explain.rs crates/wizc/src/inventory.rs crates/wizc/src/naming.rs crates/wizc/src/naming/ crates/wizc/src/prelude.wzi crates/wizc/tests/traits.rs crates/wizc/tests/fmt.rs crates/wizc/tests/explain.rs crates/wizc/tests/prelude.rs crates/wizc/tests/rename.rs crates/wizc/tests/vocabulary.rs crates/wizc/tests/fixtures/embedded/programs/fmt/ docs/spec/ docs/formal/core.md examples/ | G-046 | lowering lowering-driver core-index walker walker-parts rename-api projection-api | G-046 is held |
 
 The fuzzing lane retired on 2026-09-22 when G-025 held
 ([declaration](research/milestone-declarations-2026-09-22.md)); `fuzz/`, its runner and its
 record returned to the owner. A fifth lane is drawn and not activated: **launch** would own `docs/launch/` without its two
 reserved files, `site/src/content/docs/`, `site/src/pages/`, and `README.md`, and work
 G-123, G-130 and G-131. Activating it means moving those three ids out of the parked table
-into a lane row. Four technical lanes suit three to four contributors; the fifth exists so
-the owner can trade one for the documentation work without redesigning anything.
+into a lane row. The surface lane was drawn on 2026-10-01 with G-046's first task contract:
+it owns the syntax, checker, formatter and bytecode-compiler files the surface batch writes,
+and holds the lowering, Core-index, walker, rename and projection surfaces while that row is
+open. Five technical
+lanes suit three to five contributors; the launch lane exists so the owner can trade one for
+the documentation work without redesigning anything.
 
 ## Shared surfaces
 
@@ -71,12 +76,16 @@ released loan is deleted, because a loan nobody holds changes no grant.
 | Surface | Path | Why shared | Held by | For |
 | --- | --- | --- | --- | --- |
 | pass-contracts | docs/design/compiler-architecture.md | G-023 writes the pass-contract table and G-028 the checker decomposition, in one normative page | oracles | G-023 |
-| core-index | docs/formal/core-index.md | G-023 adds the depth-budget fixtures the index names, beside the theory track that also edits it | oracles | G-023 |
-| lowering | crates/wizc/src/lower/ | G-024 meters the lowering phases and G-023 adds per-pass invariant hooks to the same passes | spine | G-024 |
-| lowering-driver | crates/wizc/src/lower.rs | The lowering driver, for the same two rows as the passes it drives | spine | G-024 |
+| core-index | docs/formal/core-index.md | G-023 adds the depth-budget fixtures the index names, G-046 adds the interface rules it ships (G-120), and the theory track also edits it | surface | G-046 |
+| lowering | crates/wizc/src/lower/ | G-024 meters the lowering phases, G-023 adds per-pass invariant hooks to the same passes, and each surface row lowers its construct through them | surface | G-046 |
+| lowering-driver | crates/wizc/src/lower.rs | The lowering driver, for the same rows as the passes it drives | surface | G-046 |
 | allocator | crates/wizc/src/compiler_control/allocation.rs | Every budgeted path in the compiler charges through it, and G-026 owns its invariants and fault injection | runtime-tcb | G-026 |
 | allocator-parts | crates/wizc/src/compiler_control/allocation/ | The allocator internals, for the same row | runtime-tcb | G-026 |
 | ci-workflow | .github/workflows/ci.yml | G-026 adds the Miri and sanitizer jobs; the fuzz matrix jobs are the owner's since G-025 held | runtime-tcb | G-026 |
+| walker | crates/wizc/src/interp/eval.rs | The tree-walking reference backend executes each construct a surface row ships, while runtime-tcb owns the heap and native paths beside it | surface | G-046 |
+| walker-parts | crates/wizc/src/interp/eval/ | The walker's machine and tests, for the same row | surface | G-046 |
+| rename-api | crates/wizc/src/api/rename.rs | Rename matches every item and bound exhaustively, so each surface row that adds one edits it, while the spine lane owns the rest of the API layer | surface | G-046 |
+| projection-api | crates/wizc/src/api/projection.rs | Hover and definition match every call target exhaustively, for the same rows | surface | G-046 |
 
 ### Requesting and releasing one
 
@@ -100,7 +109,6 @@ left unaccounted for.
 | G-120 | Extending Core before a construct ships is a standing duty of the row that ships it, not a lane of its own |
 | G-135 | The lane mechanism itself is owner work outside every lane; it holds when the owner declares it |
 | G-123, G-130, G-131 | Launch copy waits on the content it describes; the launch lane above activates when it does |
-| G-046 | The surface batch's first row writes the high-fan-out checker files that ADR-0144 left out of the surface table until a lane first needs one; its lane and those surfaces are drawn with its first task contract |
 | G-072 | The M2-S1 threat model and its adversarial fixtures live in files that do not exist yet, so no lane prefix can name them; its first task contract grants them |
 
 The theory track takes no lane. It gates nothing, its proofs are about artifacts rather than
