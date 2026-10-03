@@ -1,0 +1,24 @@
+fn id(n: Int) -> Int {
+    n
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+fn sum() uses io {
+    print(
+        "{add(match Some(7) { Some(q) => q, _ => 5 }, match Some(4) { Some(q) => q, _ => 1 })}",
+    )
+}
+
+fn main() uses io {
+    print(
+        "{id(match Some(7) { Some(q) => q, _ => 5 })} {twice(match Some(4) { Some(q) => q, _ => 1 })}",
+    )
+    sum()
+}

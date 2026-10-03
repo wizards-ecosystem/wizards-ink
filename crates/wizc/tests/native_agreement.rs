@@ -410,6 +410,45 @@ fn a_failed_guard_stops_re_entry_for_the_activation() {
     );
 }
 
+/// A `match` passed as a call argument keeps its selected arm's value natively:
+/// interpolated in `main` (`-01`), in a function (`-02`), twice in one
+/// expression (`-03`), and bound by a `let` first (`-04`). Each body prints, so
+/// the VM runs the match and native code starts at the call. The compiler
+/// types the copy that passes the result by the match's unreachable last
+/// write, `Unit`, so native code must take the argument's kind from the
+/// writes that reach the call.
+#[test]
+fn a_match_passed_as_a_call_argument_keeps_its_arm() {
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_match_passed_as_a_call_argument_keeps_its_arm-01.wzi"
+        ),
+        "main",
+        "7\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_match_passed_as_a_call_argument_keeps_its_arm-02.wzi"
+        ),
+        "show",
+        "7\n5\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_match_passed_as_a_call_argument_keeps_its_arm-03.wzi"
+        ),
+        "main",
+        "7 8\n11\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_match_passed_as_a_call_argument_keeps_its_arm-04.wzi"
+        ),
+        "main",
+        "3\n7\n5\n",
+    );
+}
+
 /// The launcher runs a native program only beside the program it was compiled
 /// from. Both runs replay a recording of the VM's run, so the replay's report
 /// of recorded events it never saw shows that the refused launch still

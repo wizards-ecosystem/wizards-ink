@@ -17,7 +17,61 @@ enum ScalarStep {
     Merge(ScalarFrame),
 }
 
-pub(super) fn scalar_kind_at(body: &Body, before: usize, reg: Reg) -> Option<ScalarKind> {
+/// The register a copy writes and the one it reads. The compiler types the
+/// destination by the latest write to the source in program order.
+pub(super) fn copied_register(op: Op) -> Option<(Reg, Reg)> {
+    match op {
+        Op::Dup(dst, src)
+        | Op::Move(dst, src)
+        | Op::Load(dst, Root::Local(src))
+        | Op::Borrow(dst, Root::Local(src))
+        | Op::TakeLoad(dst, Root::Local(src))
+        | Op::Store(Root::Local(dst), src)
+        | Op::TakeStore(Root::Local(dst), src) => Some((dst, src)),
+        _ => None,
+    }
+}
+
+/// Each register's lifetime scalar kind as native code relies on it: the
+/// compiler's register-wide type, dropped where a copy's source is not proven
+/// to hold that kind at the copy, since the latest write in program order
+/// proves nothing where branches join (ADR-0107).
+pub(super) fn register_kinds(body: &Body) -> Vec<Option<ScalarKind>> {
+    let mut kinds: Vec<_> = body
+        .scalar_types
+        .iter()
+        .map(|kind| kind.map(ScalarKind::from))
+        .collect();
+    loop {
+        let mut dropped = false;
+        for (pc, op) in body.code.iter().copied().enumerate() {
+            let Some((dst, src)) = copied_register(op) else {
+                continue;
+            };
+            let Some(kind) = kinds[dst as usize] else {
+                continue;
+            };
+            if kinds[src as usize] != Some(kind)
+                && scalar_kind_at(body, &kinds, pc, src) != Some(kind)
+            {
+                kinds[dst as usize] = None;
+                dropped = true;
+            }
+        }
+        if !dropped {
+            return kinds;
+        }
+    }
+}
+
+/// The scalar kind `reg` holds before `before`, from its reaching writes or from
+/// `kinds`, register-wide kinds that `register_kinds` checked.
+pub(super) fn scalar_kind_at(
+    body: &Body,
+    kinds: &[Option<ScalarKind>],
+    before: usize,
+    reg: Reg,
+) -> Option<ScalarKind> {
     #[cfg(feature = "stack-profile")]
     crate::stack_profile::sample("native.proof.scalar");
     let mut visiting = HashSet::new();
@@ -30,8 +84,8 @@ pub(super) fn scalar_kind_at(body: &Body, before: usize, reg: Reg) -> Option<Sca
                     matches!(op, Op::VariantRef(dst, _, _) | Op::TakeProject(dst, _, _)
                         | Op::Call(dst, _, _, _, _) if dst == reg)
                 });
-                if !shape_changes && let Some(kind) = body.scalar_types[reg as usize] {
-                    result = Some(kind.into());
+                if !shape_changes && let Some(kind) = kinds[reg as usize] {
+                    result = Some(kind);
                     continue;
                 }
                 if !visiting.insert(query) {
@@ -61,6 +115,9 @@ pub(super) fn scalar_kind_at(body: &Body, before: usize, reg: Reg) -> Option<Sca
                 pending.push(ScalarStep::Merge(frame));
                 result = if let Some(kind) = body.scalar_results[at] {
                     Some(kind.into())
+                } else if let Some((_, src)) = copied_register(op) {
+                    pending.push(ScalarStep::Enter((at, src)));
+                    None
                 } else {
                     match op {
                         Op::Int(..)
@@ -94,16 +151,6 @@ pub(super) fn scalar_kind_at(body: &Body, before: usize, reg: Reg) -> Option<Sca
                         | Op::Ge(..)
                         | Op::IsVariant(..) => Some(ScalarKind::Bool),
                         Op::Unit(..) => Some(ScalarKind::Unit),
-                        Op::Dup(_, src)
-                        | Op::Move(_, src)
-                        | Op::Load(_, Root::Local(src))
-                        | Op::Borrow(_, Root::Local(src))
-                        | Op::TakeLoad(_, Root::Local(src))
-                        | Op::Store(Root::Local(_), src)
-                        | Op::TakeStore(Root::Local(_), src) => {
-                            pending.push(ScalarStep::Enter((at, src)));
-                            None
-                        }
                         _ => return None,
                     }
                 };

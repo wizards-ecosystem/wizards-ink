@@ -29,7 +29,8 @@ fn dependency_chains_use_the_default_stack_for_every_preparation_proof() {
         code.push(Op::Return(DEPTH));
         let program = without_scalar_annotations(code, DEPTH + 1);
         let body = &program.bodies[0];
-        assert!(scalar_kind_at(body, before, DEPTH) == Some(ScalarKind::Int));
+        let kinds = register_kinds(body);
+        assert!(scalar_kind_at(body, &kinds, before, DEPTH) == Some(ScalarKind::Int));
 
         let mut code = vec![Op::Borrow(1, Root::Local(0))];
         for reg in 2..=DEPTH {
@@ -48,7 +49,7 @@ fn dependency_chains_use_the_default_stack_for_every_preparation_proof() {
             borrowed_list_origin(body, &program, before, DEPTH),
             Some((0, 0))
         );
-        assert!(scalar_kind_at(body, before, DEPTH).is_none());
+        assert!(scalar_kind_at(body, &register_kinds(body), before, DEPTH).is_none());
     })
     .join()
     .expect("native preparation uses the ordinary thread stack");
@@ -69,7 +70,73 @@ fn shared_dependencies_are_revisited_after_each_predecessor() {
         ],
         4,
     );
-    assert!(scalar_kind_at(&program.bodies[0], 7, 2) == Some(ScalarKind::Int));
+    let body = &program.bodies[0];
+    assert!(scalar_kind_at(body, &register_kinds(body), 7, 2) == Some(ScalarKind::Int));
     program.bodies[0].code[6] = Op::Float(2, 4.0);
-    assert!(scalar_kind_at(&program.bodies[0], 7, 2).is_none());
+    let body = &program.bodies[0];
+    assert!(scalar_kind_at(body, &register_kinds(body), 7, 2).is_none());
+}
+
+/// The compiler types a copy by the latest write to its source in program
+/// order. A `match` ends with an unreachable `Unit` write to its result after
+/// the last arm's jump, so the copy that passes the result to a call is typed
+/// `Unit` though every arm writes an `Int`. That type is not the register's:
+/// the arms reach the copy, and the copy's source has no one kind there. A
+/// straight-line copy of a reused register keeps the type of the write that
+/// reaches it.
+#[test]
+fn a_copy_keeps_its_register_wide_kind_only_where_its_source_proves_it() {
+    let mut joined = program(
+        vec![
+            Op::Bool(0, true),
+            Op::JumpIfFalse(0, 4),
+            Op::Int(1, 3),
+            Op::Jump(7),
+            Op::Int(1, 0),
+            Op::Jump(7),
+            Op::Unit(1),
+            Op::Move(2, 1),
+            Op::Return(2),
+        ],
+        3,
+    );
+    let body = &mut joined.bodies[0];
+    body.scalar_types = vec![Some(ScalarType::Bool), None, Some(ScalarType::Unit)];
+    body.scalar_results = vec![
+        Some(ScalarType::Bool),
+        None,
+        Some(ScalarType::Int),
+        None,
+        Some(ScalarType::Int),
+        None,
+        Some(ScalarType::Unit),
+        None,
+        None,
+    ];
+    let body = &joined.bodies[0];
+    let kinds = register_kinds(body);
+    assert!(kinds == [Some(ScalarKind::Bool), None, None]);
+    assert!(scalar_kind_at(body, &kinds, 8, 2).is_none());
+
+    let mut straight = program(
+        vec![
+            Op::Int(1, 5),
+            Op::Move(2, 1),
+            Op::Bool(1, true),
+            Op::Move(3, 1),
+            Op::Return(2),
+        ],
+        4,
+    );
+    let body = &mut straight.bodies[0];
+    body.scalar_types = vec![None, None, Some(ScalarType::Int), Some(ScalarType::Bool)];
+    body.scalar_results = vec![
+        Some(ScalarType::Int),
+        None,
+        Some(ScalarType::Bool),
+        None,
+        None,
+    ];
+    let kinds = register_kinds(&straight.bodies[0]);
+    assert!(kinds == [None, None, Some(ScalarKind::Int), Some(ScalarKind::Bool)]);
 }

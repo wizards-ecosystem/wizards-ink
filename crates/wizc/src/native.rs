@@ -39,7 +39,7 @@ use dataflow::{
 };
 use sign::{RangeGuards, SignFacts};
 
-use preparation::{borrowed_list_origin, scalar_kind_at};
+use preparation::{borrowed_list_origin, register_kinds, scalar_kind_at};
 
 type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
 
@@ -3848,9 +3848,17 @@ fn packed_field_tags(child: bool) -> &'static [u8] {
 
 /// The field tags a construction's schema records: each field's proven scalar
 /// kind at the construction, otherwise a tree.
-fn construction_tags(body: &Body, pc: usize, start: Reg, count: u32) -> Vec<u8> {
+fn construction_tags(
+    body: &Body,
+    kinds: &[Option<ScalarKind>],
+    pc: usize,
+    start: Reg,
+    count: u32,
+) -> Vec<u8> {
     (start..start + count)
-        .map(|reg| scalar_kind_at(body, pc, reg).map_or(SLOT_TREE_OBJECT, ScalarKind::tag) as u8)
+        .map(|reg| {
+            scalar_kind_at(body, kinds, pc, reg).map_or(SLOT_TREE_OBJECT, ScalarKind::tag) as u8
+        })
         .collect()
 }
 
@@ -4458,11 +4466,13 @@ impl NativeProgram {
         jit.symbol(SPAWN_HELPER, continuation::start_task as *const u8);
         let mut module = JITModule::new(jit);
         let helpers = declare_helpers(&mut module)?;
+        let body_kinds: Vec<_> = program.bodies.iter().map(regional_kinds).collect();
         let closure_plans = Rc::new(
             program
                 .bodies
                 .iter()
-                .flat_map(|outer| {
+                .zip(&body_kinds)
+                .flat_map(|(outer, kinds)| {
                     outer
                         .code
                         .iter()
@@ -4470,7 +4480,7 @@ impl NativeProgram {
                         .enumerate()
                         .filter_map(|(pc, op)| match op {
                             Op::Closure(_, body, captures) => {
-                                scalar_closure_plan(outer, pc, body, captures, program)
+                                scalar_closure_plan(outer, kinds, pc, body, captures, program)
                                     .map(|plan| ((body.0, captures), Rc::new(plan)))
                             }
                             _ => None,
@@ -4478,7 +4488,7 @@ impl NativeProgram {
                 })
                 .collect(),
         );
-        let (tree_schemas, tree_schema_tags) = collect_tree_schemas(program);
+        let (tree_schemas, tree_schema_tags) = collect_tree_schemas(program, &body_kinds);
         let tree_schemas: Rc<[TreeSchema]> = tree_schemas.into();
         let tree_schema_tags: Rc<[Vec<u8>]> = tree_schema_tags.into();
         let guarded_returns = program
@@ -4496,7 +4506,7 @@ impl NativeProgram {
         } = direct_parameter_analysis(program, &direct_bodies);
 
         for (index, body) in program.bodies.iter().enumerate() {
-            let kinds = regional_kinds(body);
+            let kinds = body_kinds[index].clone();
             let native: Vec<_> = body
                 .code
                 .iter()
@@ -5115,12 +5125,7 @@ fn result_kind(body: &Body, kinds: &[Option<ScalarKind>]) -> Option<ScalarKind> 
 }
 
 fn regional_kinds(body: &Body) -> Vec<Option<ScalarKind>> {
-    let mut kinds: Vec<_> = body
-        .scalar_types
-        .iter()
-        .copied()
-        .map(|kind| kind.map(ScalarKind::from))
-        .collect();
+    let mut kinds = register_kinds(body);
     for op in &body.code {
         let dst = match *op {
             Op::VariantRef(dst, _, _)
@@ -5174,6 +5179,7 @@ fn native_capture_preloads(body: &Body) -> Option<Vec<(Reg, usize)>> {
 
 fn scalar_closure_plan(
     outer: &Body,
+    kinds: &[Option<ScalarKind>],
     pc: usize,
     body: BodyId,
     captures: u32,
@@ -5192,7 +5198,7 @@ fn scalar_closure_plan(
         .into_iter()
         .map(|(reg, moved)| {
             (!outer.cells.contains(&reg))
-                .then(|| scalar_kind_at(outer, pc, reg))
+                .then(|| scalar_kind_at(outer, kinds, pc, reg))
                 .flatten()
                 .map(|kind| (reg, moved, kind))
         })
@@ -5644,7 +5650,7 @@ fn op_is_native(
         Op::TakeProject(dst, src, _) => local(dst) && local(src),
         Op::List(dst, _, 0) => local(dst),
         Op::Closure(dst, closure, captures) => {
-            local(dst) && scalar_closure_plan(body, pc, closure, captures, program).is_some()
+            local(dst) && scalar_closure_plan(body, kinds, pc, closure, captures, program).is_some()
         }
         Op::Spawn(dst, src) => local(dst) && local(src),
         Op::IterLen(dst, src) => local(dst) && local(src),
@@ -6437,22 +6443,25 @@ fn aggregate_construction(op: Op) -> Option<(Reg, Reg, u32, PackedKind)> {
     }
 }
 
-fn collect_tree_schemas(program: &Program) -> (Vec<TreeSchema>, Vec<Vec<u8>>) {
+fn collect_tree_schemas(
+    program: &Program,
+    body_kinds: &[Vec<Option<ScalarKind>>],
+) -> (Vec<TreeSchema>, Vec<Vec<u8>>) {
     let mut schemas = Vec::new();
     let mut schema_tags = Vec::new();
-    for body in &program.bodies {
+    for (body, kinds) in program.bodies.iter().zip(body_kinds) {
         for (pc, op) in body.code.iter().copied().enumerate() {
             let Some((_, start, fields, kind)) = aggregate_construction(op) else {
                 continue;
             };
-            let tags = construction_tags(body, pc, start, fields);
+            let tags = construction_tags(body, kinds, pc, start, fields);
             if TreeAggregate::simple_schema(&schemas, &schema_tags, kind, &tags).is_none() {
                 schemas.push(TreeSchema::simple(kind, &tags).expect("field count fits"));
                 schema_tags.push(tags);
             }
         }
     }
-    for body in &program.bodies {
+    for (body, kinds) in program.bodies.iter().zip(body_kinds) {
         for (pc, ops) in body.code.windows(3).enumerate() {
             let Some((inner_dst, inner_start, inner_fields, inner_kind)) =
                 aggregate_construction(ops[0])
@@ -6468,7 +6477,7 @@ fn collect_tree_schemas(program: &Program) -> (Vec<TreeSchema>, Vec<Vec<u8>>) {
             if moved != inner_dst || outer_start != intermediate {
                 continue;
             }
-            let tags = construction_tags(body, pc, inner_start, inner_fields);
+            let tags = construction_tags(body, kinds, pc, inner_start, inner_fields);
             let inner = TreeAggregate::simple_schema(&schemas, &schema_tags, inner_kind, &tags)
                 .expect("simple tree schema was collected first");
             let schema = TreeSchema::wrapper(outer_kind, inner);
@@ -6483,6 +6492,7 @@ fn collect_tree_schemas(program: &Program) -> (Vec<TreeSchema>, Vec<Vec<u8>>) {
 
 fn fused_tree_wrappers(
     body: &Body,
+    kinds: &[Option<ScalarKind>],
     native: &[bool],
     entries: &[bool],
     schemas: &[TreeSchema],
@@ -6528,7 +6538,7 @@ fn fused_tree_wrappers(
         {
             continue;
         }
-        let tags = construction_tags(body, pc, start, count);
+        let tags = construction_tags(body, kinds, pc, start, count);
         let inner = TreeAggregate::simple_schema(schemas, schema_tags, inner_kind, &tags)
             .expect("inner tree schema exists");
         let expected = TreeSchema::wrapper(outer_kind, inner);
@@ -6750,6 +6760,7 @@ fn direct_guarded_returns(
 
 fn fused_struct_projects(
     body: &Body,
+    kinds: &[Option<ScalarKind>],
     native: &[bool],
     entries: &[bool],
     covered: &mut [bool],
@@ -6764,7 +6775,12 @@ fn fused_struct_projects(
         predecessors.as_slice() == [pc - 1]
     }
 
-    fn scalar_shuffle(body: &Body, pc: usize, forbidden: [Reg; 3]) -> bool {
+    fn scalar_shuffle(
+        body: &Body,
+        kinds: &[Option<ScalarKind>],
+        pc: usize,
+        forbidden: [Reg; 3],
+    ) -> bool {
         let (dst, src) = match body.code[pc] {
             Op::Dup(dst, src)
             | Op::Move(dst, src)
@@ -6776,7 +6792,7 @@ fn fused_struct_projects(
         };
         !forbidden.contains(&dst)
             && !forbidden.contains(&src)
-            && scalar_kind_at(body, pc, src).is_some()
+            && scalar_kind_at(body, kinds, pc, src).is_some()
     }
 
     let mut fused = vec![None; body.code.len()];
@@ -6822,7 +6838,7 @@ fn fused_struct_projects(
                 || (pc..=project_pc).any(|at| !native[at] || covered[at])
                 || (store_pc..=project_pc)
                     .any(|at| entries[at] || !only_fallthrough_predecessor(body, at))
-                || (middle == 1 && !scalar_shuffle(body, pc + 2, [local, taken, project]))
+                || (middle == 1 && !scalar_shuffle(body, kinds, pc + 2, [local, taken, project]))
             {
                 continue;
             }
@@ -7099,7 +7115,7 @@ fn compile_body(
     let (fused_structs, struct_skipped) = if direct {
         (vec![None; body.code.len()], vec![false; body.code.len()])
     } else {
-        fused_struct_projects(body, native, entries, &mut covered)
+        fused_struct_projects(body, kinds, native, entries, &mut covered)
     };
     let (fused_pairs, pair_skipped) = if direct {
         (vec![None; body.code.len()], vec![false; body.code.len()])
@@ -7109,6 +7125,7 @@ fn compile_body(
     let (fused_tree_wrappers, wrapper_skipped) = if direct {
         fused_tree_wrappers(
             body,
+            kinds,
             native,
             entries,
             tree_schemas,
@@ -8587,8 +8604,8 @@ fn direct_scalar_kind_at(
         if context.body.cells.contains(&reg) {
             return None;
         }
-        if let Some(kind) =
-            context.kinds[reg as usize].or_else(|| scalar_kind_at(context.body, before, reg))
+        if let Some(kind) = context.kinds[reg as usize]
+            .or_else(|| scalar_kind_at(context.body, context.kinds, before, reg))
         {
             return Some(kind);
         }
@@ -8820,7 +8837,7 @@ fn emit_tree_construct(
     count: u32,
     kind: PackedKind,
 ) {
-    let tags = construction_tags(context.body, pc, start, count);
+    let tags = construction_tags(context.body, context.kinds, pc, start, count);
     let schema =
         TreeAggregate::simple_schema(context.tree_schemas, context.tree_schema_tags, kind, &tags)
             .expect("native aggregate construction has a tree schema");
@@ -11530,7 +11547,8 @@ mod tests {
         branch_body.scalar_types[0] = None;
         branch_body.scalar_results[1] = Some(ScalarType::Float);
         branch_body.code[1] = Op::Float(0, 0.0);
-        assert!(scalar_kind_at(&branch_program.bodies[0], 2, 0).is_none());
+        let branch_body = &branch_program.bodies[0];
+        assert!(scalar_kind_at(branch_body, &register_kinds(branch_body), 2, 0).is_none());
     }
 
     #[test]
@@ -12143,7 +12161,7 @@ mod tests {
         node.resource_states = vec![0; 6];
         node.unwind = vec![0; 6];
         node.spans = vec![Span::new(0, 0); 6];
-        assert!(scalar_kind_at(node, 4, 2) == Some(ScalarKind::Int));
+        assert!(scalar_kind_at(node, &register_kinds(node), 4, 2) == Some(ScalarKind::Int));
 
         let native = NativeProgram::compile(&program).expect("compile projection");
         let mut depth = CallDepth::new(ExecutionProfile::default());
@@ -12316,7 +12334,8 @@ mod tests {
                 .collect();
             let entries = &native.bodies[0].as_ref().expect("compiled body").entries;
             let mut covered = vec![false; body.code.len()];
-            let (fused, skipped) = fused_struct_projects(body, &supported, entries, &mut covered);
+            let (fused, skipped) =
+                fused_struct_projects(body, &kinds, &supported, entries, &mut covered);
             let fused = fused[construct].expect("compilation fuses the construction");
             let after = construct + if shuffle { 5 } else { 4 };
             assert_eq!(fused.shuffle, shuffle.then_some(construct + 2));
