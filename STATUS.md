@@ -226,6 +226,12 @@ specifies and builds it; until then the reserved spellings are landing sites, no
   total stack bounds ([repair evidence](docs/research/compiler-stack-repair-2026-09-05.md)).
   The [contributor gate](CONTRIBUTING.md#getting-set-up) also checks the measurement
   runner behind `stack-profile`, which plain Clippy does not build.
+- **The native tier miscompiles a `match` passed as a call argument.** With
+  `fn id(n: Int) -> Int { n }`, `print("{id(match Some(7) { Some(q) => 3, _ => 0 })}")`
+  prints `3` on the VM and `0` natively. The metamorphic extract relation found it on
+  2026-10-02 and the
+  [oracle record](docs/research/semantic-oracles-2026-09-05.md) reduces it; the fix belongs
+  to the native tier under G-026, and the native extract relation waits for it.
 - Deadlock is a runtime error. The language offers no static liveness guarantee.
 - Scheduling is single-threaded and schedule-deterministic. That is a property of this
   scheduler, not a language guarantee, and it is weaker than the schedule independence a
