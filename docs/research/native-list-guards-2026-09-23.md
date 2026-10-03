@@ -302,15 +302,22 @@ live register that held the same list kept the tag it had cached. That happens i
   list beside its owner's shared tag, and stops the host with "every native borrowed
   register retains its exact owner".
 - A copy of a borrow, which leaves the owner tagged unique, so that a write through the
-  owner lands in place in the list the copy shares. No compiled program copies a borrow: a
-  scan of 655 corpus programs at `ff3358c` lists every instruction that reads a borrow, and
-  none is a copy (retained with the round-3 task records). A body built by hand tests this
-  shape.
+  owner lands in place in the list the copy shares. A scan of 655 corpus programs at
+  `ff3358c`, which follows each borrow forward in program order and lists the instructions
+  that read it, finds no copy of one (retained with the round-3 task records), so a body built
+  by hand tests this shape.
 
 Each of those helpers now also publishes before the call, and reloads after it, every live
 register that can hold the same object (`object_aliases`): the parameters, which a caller may
 pass as borrows of one owner, and the destination and the owner of every borrow
-(`aliasable_registers`).
+(`aliasable_registers`). That set is complete for the code the compiler emits today
+(`argued`, not tested). A borrow comes only from the memory pass's two rewrites of a `Load`
+(`crates/wizc/src/vm/memory.rs`), for the one read that consumes it or for a call's argument.
+A call seats its arguments in its window only after every given argument has been evaluated,
+and evaluates nothing between those seats but default arguments (`finish_call` in
+`crates/wizc/src/vm/compile/calls.rs`), which cannot name the caller's locals. So while a helper
+runs, a borrow is still in its own destination register. A change that ran such a helper after
+an argument is seated would need the window's registers in the set.
 
 ### What a guard licenses now
 
