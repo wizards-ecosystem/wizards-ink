@@ -725,19 +725,22 @@ half of each count, and calls four deep, so it fails if the generator stops reac
 
 All 96 programs match the expectation on the tree walker and on the VM (`tested`,
 Windows GNU debug build at the change). They also match it on the VM with native
-regions, but native code covers only parts of them: it can enter 53 of the 287 generated
-functions other than `f0`, in 46 of the 96 programs, and no generated function compiles
-to native code whole, because each calls `f0`, which prints. The native test fails if
-fewer than half of those 53 keep a native region.
+regions, but native code covers only parts of them. 53 of the 287 generated functions
+other than `f0`, in 46 of the 96 programs, hold a region native code can enter, a static
+count of the compiled programs; no generated function compiles to native code whole,
+because each calls `f0`, which prints. The runs themselves start a native region 67 times,
+in 32 of the programs; in the other 64 no native code runs. The native test fails if fewer
+than half of the 53, of the 67 or of the 32 remain (`tested`).
 
 The admitted subset is: `Int` and `Bool` values; `let`, `var`, `=` and `+=` on `Int`
 locals; `+`, `-`, `<` and `==`; `if` (the machine also takes an `else`, which no program
 writes); `for` over an exclusive `Int` range whose start and end are evaluated once, in that
 order; `while` with its test before every pass; `break`, `continue`, and `return` from
 inside a loop; direct calls of functions declared earlier, with `Int` parameters passed by
-value or `inout`, value arguments evaluated left to right, `inout` places taken left to
-right once the values are ready and written back left to right on return, an early return
-included; and `print` of an `Int`.
+value or `inout`, value arguments evaluated left to right, and an `inout` place taken once
+the values are ready and written back on return, an early return included; and `print` of
+an `Int`. Each function has at most one `inout` parameter, so the order in which several
+places are taken and written back is the machine's rule, and no program checks it.
 
 Outside it remain recursion and the call-depth budget, closures, captures and function
 values, aggregates, lists, strings beyond a print's label, `match`, `loop` without a test,
@@ -762,3 +765,30 @@ defects the reference catches. The logs, both test executables' sha256 and the c
 diff are retained with the round's task records in the private records mirror, in
 `2026-10-03-round-4/evidence-oracles/stage-3/`, each listed with its sha256 in
 `evidence-oracles/MANIFEST.sha256`.
+
+## Test cost of the relations and the widened Core reference, 2026-10-03
+
+This slice adds one test binary, `metamorphic`, and changes two: `differential`, whose
+runner moved to the shared support module, and `core_oracle`, which gained the
+loop-and-call tests. Each side was built from its own `git archive` copy, the base
+`ff3358c` and the head `e6a2b7f`, in a Windows GNU debug build. Each executable then ran
+alone inside a build slot, base before head, binary by binary, in two rounds. The times are
+each executable's own wall clock, without the wait for a slot (`measured`).
+
+| Binary | Base, rounds 1 and 2 | Head, rounds 1 and 2 | Tests, base and head |
+| --- | --- | --- | --- |
+| `differential` | 62.1 s, 52.4 s | 61.9 s, 52.9 s | 9 passed and 2 ignored on both |
+| `core_oracle` | 16.0 s, 14.3 s | 16.5 s, 15.0 s | 3 passed; 7 passed |
+| `metamorphic` | absent | 164.2 s, 166.7 s | 21 passed |
+
+The host was not quiet. Before and after every run, one or both of the other two build
+slots held other work: a reviewer's full commit tier throughout, and another lane's test
+runs and checks. `differential` is the same code on both sides, so its ten-second drop
+between rounds is that load changing. Within a round, base and head ran under the same load
+and differ by under a second for `differential` and `core_oracle`. On this measurement the
+slice adds about 165 s of test time per run of these binaries, nearly all of it the
+metamorphic relations; the moved runner costs nothing measurable, and the four new Core
+tests about half a second. The logs, the executables' sha256, the other slots' holders
+around each run and the harness are retained with the round's task records in the private
+records mirror, in `2026-10-03-round-4/evidence-oracles/stage-4/`, each listed with its
+sha256 in `evidence-oracles/MANIFEST.sha256`.

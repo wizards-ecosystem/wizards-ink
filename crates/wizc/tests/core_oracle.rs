@@ -346,10 +346,10 @@ fn the_loop_and_call_population_reaches_each_transition() {
     );
 }
 
-/// What `main` prints with native regions, and how many of the generated
-/// functions hold a region native code enters.
+/// What `main` prints with native regions, how many of the generated functions
+/// hold a region native code can enter, and how many regions the run started.
 #[cfg(not(target_family = "wasm"))]
-fn execute_natively(source: &str) -> (String, usize) {
+fn execute_natively(source: &str) -> (String, usize, u64) {
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
     ])
@@ -362,7 +362,7 @@ fn execute_natively(source: &str) -> (String, usize) {
         name.strip_prefix('f')
             .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
     };
-    let entered = program
+    let holding = program
         .bodies()
         .iter()
         .enumerate()
@@ -374,6 +374,7 @@ fn execute_natively(source: &str) -> (String, usize) {
         .count();
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
+    wizc::native::reset_transitions();
     let outcome = {
         let mut driver = wizc::runtime::ProductionDriver::new(
             vec!["main.wzi".to_owned()],
@@ -394,6 +395,7 @@ fn execute_natively(source: &str) -> (String, usize) {
             }),
         )
     };
+    let starts = wizc::native::transitions().region_starts;
     assert!(
         outcome.failure.is_none(),
         "native run failed: {:?}\n{source}",
@@ -401,28 +403,33 @@ fn execute_natively(source: &str) -> (String, usize) {
     );
     (
         String::from_utf8(stdout).expect("UTF-8 native output"),
-        entered,
+        holding,
+        starts,
     )
 }
 
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn loops_and_calls_between_generated_functions_match_the_core_reference_natively() {
-    let mut entered = 0;
+    let (mut holding, mut starts, mut started) = (0, 0, 0);
     for seed in 0..calls::PROGRAMS {
         let program = calls::program(seed);
         let expected = calls::evaluate(&program).output;
         let source = render_program(&program);
-        let (observed, regions) = execute_natively(&source);
+        let (observed, regions, region_starts) = execute_natively(&source);
         assert_eq!(
             observed, expected,
             "seed {seed}: native execution disagrees with the Core reference\n{source}"
         );
-        entered += regions;
+        holding += regions;
+        starts += region_starts;
+        started += usize::from(region_starts > 0);
     }
-    // Half of the 53 generated functions that held a native region when this test was written.
+    // Half of what the 96 programs reached when this test was written: 53 generated
+    // functions holding a native region, and runs starting one 67 times in 32 programs.
     assert!(
-        entered >= 26,
-        "only {entered} generated functions hold a native region"
+        holding >= 26 && starts >= 33 && started >= 16,
+        "{holding} generated functions hold a native region; runs started one {starts} \
+         times, in {started} programs"
     );
 }
