@@ -126,8 +126,10 @@ counter needs to record an exception.
 >   ([native cost record](../research/native-cost-2026-09-27.md)). Nothing is deferred in
 >   that test's programs, so it holds the per-turn bound only trivially;
 >   `tearing_down_a_vm_with_a_resident_task_retires_its_deep_value_through_bounded_turns`
->   observes it, a resident child's 2,000-deep chain retiring through 12 synthetic turns of at
->   most 256 with `unbudgeted_drained` at 0, and fails when teardown drains without the budget.
+>   observes it: a resident child's 2,000-deep chain retires through synthetic turns with no
+>   batch above 256 and `unbudgeted_drained` at 0, and the test fails when teardown drains
+>   without the budget; the measured turn count and the budget-bypassed control are the test's
+>   row in the [native cost record](../research/native-cost-2026-09-27.md) (note of 2026-10-01).
 >   The portable format is unchanged.
 > - **Self-hosting:** none.
 

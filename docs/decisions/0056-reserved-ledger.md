@@ -10,6 +10,8 @@
   [ADR-0081](0081-opaque-types-seal-construction.md) and
   [ADR-0083](0083-one-runtime-driver.md), which claim `opaque` and `deterministic`;
   [ADR-0117](0117-one-spelling-per-loop-intent.md), which spends `while` and `loop`
+- Amended by: [ADR-0133](0133-an-interface-is-conformed-to-explicitly.md), which claims
+  `interface` and `conform` for explicit interfaces and moves them into the lexer at M1
 - Amended by: [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md), which claims `~`, `^`, `<<`, and `>>` and spends `&` and `|` in
   binary-expression position under this record's own Revisit-if
 
