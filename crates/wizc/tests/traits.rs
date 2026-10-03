@@ -482,3 +482,38 @@ fn explanations_that_show_an_interface_say_it_is_refused() {
         assert!(normalized.contains(UNTIL_CHECKED), "{code}: {normalized}");
     }
 }
+
+/// Both declarations parse and format, and the checker refuses each one a
+/// program declares, so no program compiles with an interface yet.
+#[test]
+fn the_checker_refuses_each_interface_and_conformance() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-02.wzi"
+        ),
+    ] {
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+        ])
+        .unwrap();
+        let syntax = modules[0].syntax_diagnostics();
+        assert!(syntax.is_empty(), "{syntax:?}");
+        let checked = project::check_modules(&modules, 0).unwrap();
+        assert!(checked.has_errors());
+        let refusals: Vec<_> = checked
+            .module_tables()
+            .iter()
+            .flat_map(|table| table.diagnostics.iter())
+            .filter(|diagnostic| diagnostic.code == "unchecked-interface")
+            .collect();
+        assert_eq!(refusals.len(), 2, "one interface and one conformance");
+        for refusal in refusals {
+            assert!(refusal.message.contains("G-046"), "{}", refusal.message);
+            assert!(refusal.message.contains("ADR-0133"), "{}", refusal.message);
+        }
+    }
+    assert!(wizc::explain::explain("unchecked-interface").is_some());
+}

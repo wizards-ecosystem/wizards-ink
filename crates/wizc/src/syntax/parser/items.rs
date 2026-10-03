@@ -6,7 +6,6 @@ impl Parser<'_, '_, '_> {
     pub(super) fn interface_item(&mut self) -> Result<(), CompilerError> {
         let m = self.open()?;
         self.eat(T::Pub)?;
-        self.unchecked("interface")?;
         self.expect(T::Interface)?;
         self.expect(T::Ident)?;
         if self.at(T::Lt)? {
@@ -91,7 +90,6 @@ impl Parser<'_, '_, '_> {
             )?;
             self.advance()?;
         }
-        self.unchecked("conform")?;
         self.expect(T::Conform)?;
         let target = self.open()?;
         self.expect(T::Ident)?;
@@ -144,17 +142,6 @@ impl Parser<'_, '_, '_> {
         self.expect(T::RBrace)?;
         self.close(m, ConformItem)?;
         Ok(())
-    }
-
-    /// Until the checker gives these declarations a meaning, a program that
-    /// writes one must not compile.
-    fn unchecked(&mut self, word: &str) -> Result<(), CompilerError> {
-        self.err_here(
-            "unchecked-interface",
-            format_args!(
-                "`{word}` declarations are not checked yet: G-046 delivers their checker under ADR-0133, and until it does a program that declares one does not compile"
-            ),
-        )
     }
 
     /// Recovers inside a member block: to the end of the line, without taking

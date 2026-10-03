@@ -60,6 +60,44 @@ fn empty_lowering_charges_its_root_visit_eof_child_and_result_owners() {
     }
 }
 
+/// An interface, a conformance and its function lower under one exact budget;
+/// a unit less of either work or storage stops the lowering.
+#[test]
+fn interface_and_conformance_lowering_has_exact_boundaries() {
+    let source = "interface Describe<Item: Show> {\n    fn describe(value: Self, item: Item) -> String uses io\n}\n\nconform Pair<T: Show + Iterator<Int>> to Describe<T> {\n    fn describe(pair: Pair<T>, item: T) -> String uses io {\n        \"{item}\"\n    }\n}\n";
+    let lexed = crate::syntax::lex(source).unwrap();
+    let parsed = crate::syntax::parse(source).unwrap();
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let (result, usage) = with_test_meter(CompilerLimits::V1, source, |meter, _| {
+        lower_with_meter(source, &lexed, &parsed.tree, meter)
+    });
+    let lowered = result.unwrap();
+    assert!(matches!(
+        lowered.module.items.as_slice(),
+        [Item::Interface(_), Item::Conform(_), Item::Fn(_)]
+    ));
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let limits = CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        };
+        let (result, exact) = with_test_meter(limits, source, |meter, _| {
+            lower_with_meter(source, &lexed, &parsed.tree, meter)
+        });
+        if success {
+            result.unwrap();
+            assert_eq!(exact, usage);
+        } else {
+            assert_eq!(result.unwrap_err(), budget(limits));
+        }
+    }
+}
+
 #[test]
 fn first_closure_reserves_both_private_indexes_and_the_expression_arena() {
     let lexed = crate::syntax::lex("").unwrap();

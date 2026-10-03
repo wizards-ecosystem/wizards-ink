@@ -11,7 +11,9 @@ reserved spelling awaiting the owner's sitting, ADR-0133 and
 what holds today.
 
 G-046 lands in stages, each reviewed on its own under
-[ADR-0150](../decisions/0150-work-reaches-main-daily-by-reviewed-pull-request.md).
+[ADR-0150](../decisions/0150-work-reaches-main-daily-by-reviewed-pull-request.md). Each
+stage's section records what that stage changed, and a later section says what it
+replaced.
 
 ## Stage 1a: the two words move into the lexer
 
@@ -73,19 +75,86 @@ that milestone". This stage does that and nothing that needs the checker.
   with `unchecked-interface` and leaves the session as it was) and
   `an_entry_ends_where_the_language_says_a_line_does`.
 
+## Stage 1b: an AST for both declarations, and the refusal moves into the checker
+
+This stage gives both declarations their place in the AST, reads every bound as a type,
+and moves the refusal from the parser to the checker, so the declarations now parse
+cleanly, lower, format and rename while a program that declares one still does not
+compile.
+
+- `Item::Interface` holds the name, the type parameters and the requirement signatures,
+  and `Item::Conform` holds the target's path, its own parameters and the interface as a
+  type. A conform block's functions follow it as ordinary `Item::Fn` items that name it
+  (`FnDef::conformance`), each with its own source site, so every consumer of functions
+  already handles them. `implemented`, and `tested` in `crates/wizc/src/lower.rs` by
+  `interfaces_and_conformances_lower_to_their_items`,
+  `a_requirement_with_a_refused_body_returns_nothing`, and the recovered-name tests
+  `item_keywords_recover_as_names_without_becoming_modifiers` and
+  `item_modifiers_are_recognized_only_before_the_declaration_keyword`; lowering both under
+  an exact budget is `tested` by `interface_and_conformance_lowering_has_exact_boundaries`.
+- A bound is parsed and lowered as a type, so `I: Iterator<Int>` and `T: shapes.Describe`
+  have their shape; a missing bound is one `expected-type` that leaves the `>` or `+`
+  after it in place. The checker reads a one-word bound as before and refuses any other
+  bound with `unknown-trait`, saying interface bounds wait for G-046. `implemented`, and
+  `tested` by `a_bound_is_written_as_a_type` and
+  `an_interface_bound_waits_for_its_checker_and_a_missing_bound_is_silent`. A one-word
+  bound costs what it did: the exact budgets of
+  `generic_bound_resolution_owns_output_scratch_and_closed_members` (34 work and 448
+  storage for `T: Ord`) are unchanged.
+- The parser no longer refuses the declarations; registration refuses each interface and
+  each conformance with `unchecked-interface`, with the same message, and registers
+  nothing for either. `implemented`, and `tested` by
+  `an_interface_or_conformance_is_refused_and_registers_nothing` in
+  `crates/wizc/src/check/world/register/tests.rs` (exact budget, a unit under on work or
+  storage, cancellation and panic at the last admission, none of which publishes) and by
+  `the_checker_refuses_each_interface_and_conformance` in `crates/wizc/tests/traits.rs`,
+  which runs the whole front end over two programs, finds no syntax diagnostic and one
+  refusal per declaration, and asserts the code's explanation. The REPL test above still
+  holds with the refusal coming from the checker. That no program compiles with one stays
+  `argued`: a checker error stops compilation. In this stage a conformance's parameters
+  are not yet in scope where the checker reads its functions, so a generic conformance
+  draws further diagnostics beside the refusal; the checker stage puts them in scope.
+- The naming check covers what each declaration declares: an interface's name
+  (UpperCamel), its parameters, each requirement's name (snake_case) and parameters, and
+  a conformance's parameters, but not its target, which is a type declared elsewhere.
+  `tested` by `interface_and_conformance_names_are_checked_where_they_are_declared`.
+- The formatter lays out both declarations: requirements one per line, a conformance's
+  functions separated by blank lines as items are, and a requirement too long for the
+  line keeping its parameters together and moving its `uses` clause to the next line.
+  `tested` by `interface_declarations_format_idempotently` in `crates/wizc/tests/fmt.rs`
+  over two programs in canonical form, formatting each twice and from a noisy layout; the
+  fixture test holds both canonical.
+- Rename treats an interface as an identity: its declaration, the bounds and conformance
+  headers that name it in its module, the path of an import that brings it into another
+  module, and a bound qualified by a module import. A bound that names a derived trait is
+  never a type reference, so renaming a type that shares the trait's name leaves the
+  bound alone, and a conformance's parameters are in scope in its functions. `tested` by
+  four unit tests in `crates/wizc/src/api/rename.rs`:
+  `an_interface_renames_with_its_bounds_and_conformances`,
+  `an_interface_renames_across_the_modules_that_import_it`,
+  `a_conformance_parameter_renames_with_its_uses_in_the_block` and
+  `a_type_named_like_a_derived_trait_leaves_bounds_alone`. Two limits hold until the
+  checker stage: a requirement and its implementations are not yet renamed together, and
+  because the checker does not register interfaces yet, a rename that gives an interface
+  a name a type already has is not refused until that stage reports the clash.
+- Wizzy Core indexes the two new item keys, `item.interface` and `item.conformance`, under
+  `E-PROGRAM`, which now says that the checker refuses both until G-046 gives them a
+  meaning, so elaboration never meets one. No Core rule is added before the checker stage
+  gives them one. `tested` by `every_lowered_surface_variant_is_indexed` in
+  `crates/wizc/tests/core_law.rs`.
+
 ## What the later stages deliver
 
-The checker stage moves the refusal into the checker, gives both declarations an AST,
-lowers bounds as types so an interface bound can carry a path and arguments, lands
-formatting with its idempotence fixtures, and adds the two declarations to the items
-`expected-item` suggests. It then records interfaces and conformances as
-nominal facts and checks exactly one conformance per type and interface pair, treating
-every module of one program as one package until G-073 delivers packages. It matches each
-implementation against its requirement, holds each implementation's inferred authority
-under its requirement's `uses` ceiling where the conformance is declared, and resolves
-`x.req()` on a bounded parameter through UFCS. The execution stage passes conformances to
-generic bodies as dictionaries of ordinary function values on the tree walker, the VM and
-the native tier. The last stage runs the eight crucibles, extends
+The checker stage records interfaces and conformances as nominal facts and checks exactly
+one conformance per type and interface pair, treating every module of one program as one
+package until G-073 delivers packages. It puts a conformance's parameters in scope in its
+functions, matches each implementation against its requirement, holds each
+implementation's inferred authority under its requirement's `uses` ceiling where the
+conformance is declared, and resolves `x.req()` on a bounded parameter through UFCS. It
+removes `unchecked-interface` and every interim caveat, and adds the two declarations to
+the items `expected-item` suggests. The execution stage passes conformances to generic
+bodies as dictionaries of ordinary function values on the tree walker, the VM and the
+native tier. The last stage runs the eight crucibles, extends
 [Wizzy Core](../formal/core.md) with total elaboration for the construct (G-120), and
 rewrites chapter 10 as the law of the tree.
 

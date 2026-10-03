@@ -117,6 +117,8 @@ variant therefore fails compilation until its stable key is mapped here.
 | `item.constant` | `E-PROGRAM`, `R-CONST` | `crates/wizc/tests/const_stack.rs` |
 | `item.test` | `E-PROGRAM` | `crates/wizc/tests/run.rs` |
 | `item.effect` | `E-PROGRAM`, `G-SUMMARY` | `crates/wizc/tests/effects.rs` |
+| `item.interface` | `E-PROGRAM` | `crates/wizc/tests/traits.rs` |
+| `item.conformance` | `E-PROGRAM` | `crates/wizc/tests/traits.rs` |
 | `expr.missing` | `E-EXPR`, `S-MARK` | `crates/wizc/tests/resilience.rs` |
 | `expr.hole` | `E-EXPR`, `S-MARK` | `crates/wizc/tests/holes.rs` |
 | `expr.break` | `E-EXPR`, `R-CONTROL` | `crates/wizc/tests/run.rs` |

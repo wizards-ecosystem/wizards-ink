@@ -76,6 +76,8 @@ surface_map!(item_key, Item, ITEM_KEYS, {
     Item::Const(..) => "item.constant",
     Item::Test(..) => "item.test",
     Item::Effect(..) => "item.effect",
+    Item::Interface(..) => "item.interface",
+    Item::Conform(..) => "item.conformance",
 });
 
 surface_map!(expr_key, ExprKind, EXPR_KEYS, {

@@ -723,6 +723,7 @@ impl LateFixture {
                         body: ast::ExprId(0),
                         is_pub: false,
                         span: Span::new(2 + index, 3 + index),
+                        conformance: None,
                     }));
                 }
             }

@@ -153,6 +153,48 @@ pub enum Item {
     Const(ConstDef),
     Test(TestDef),
     Effect(EffectDef),
+    Interface(InterfaceDef),
+    Conform(ConformDef),
+}
+
+/// `interface Name<Params> { fn requirement(...) }`: signatures a type meets
+/// only where a `conform` block supplies them
+/// ([ADR-0133](../../../docs/decisions/0133-an-interface-is-conformed-to-explicitly.md)).
+#[derive(Clone, Debug)]
+pub struct InterfaceDef {
+    /// The `///` lines written above it.
+    pub docs: String,
+    pub name: Name,
+    pub generics: Vec<GenericParam>,
+    pub requirements: Vec<Requirement>,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+/// A function signature with no body. `Self` in it names the conforming type.
+#[derive(Clone, Debug)]
+pub struct Requirement {
+    /// The `///` lines written above it.
+    pub docs: String,
+    pub name: Name,
+    pub generics: Vec<GenericParam>,
+    pub params: Vec<Param>,
+    pub ret: Option<TypeId>,
+    pub uses: Option<UsesClause>,
+    pub span: Span,
+}
+
+/// `conform Target<Params> to Interface<Args> { fn ... }`. Its functions are
+/// ordinary `Item::Fn` items that name it in [`FnDef::conformance`].
+#[derive(Clone, Debug)]
+pub struct ConformDef {
+    /// The conforming type's path as written: `Point`, `shapes.Point`, `List`.
+    pub target: Vec<Name>,
+    /// The type's own parameters, in order, with the bounds the conformance needs.
+    pub generics: Vec<GenericParam>,
+    /// The interface and its arguments, written as a type.
+    pub interface: TypeId,
+    pub span: Span,
 }
 
 /// `effect ai`: declaring an effect (and, implicitly, every namespace above it).
@@ -185,12 +227,13 @@ pub struct UsesClause {
     pub span: Span,
 }
 
-/// A type parameter and the traits it is bounded by. An unbounded parameter
-/// supports only what every type supports (ADR-0012).
+/// A type parameter and what it is bounded by. An unbounded parameter
+/// supports only what every type supports (ADR-0012). Each bound is written
+/// as a type: `Ord`, `Iterator<Int>`, `shapes.Describe`.
 #[derive(Clone, Debug)]
 pub struct GenericParam {
     pub name: Name,
-    pub bounds: Vec<Name>,
+    pub bounds: Vec<TypeId>,
 }
 
 #[derive(Clone, Debug)]
@@ -273,6 +316,8 @@ pub struct FnDef {
     pub body: ExprId,
     pub is_pub: bool,
     pub span: Span,
+    /// The index in [`Module::items`] of the `conform` block that declares it.
+    pub conformance: Option<u32>,
 }
 
 #[derive(Clone, Debug)]

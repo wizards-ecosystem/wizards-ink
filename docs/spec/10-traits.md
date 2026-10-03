@@ -87,6 +87,9 @@ struct Keyed<K: Hash, V> {
 ```
 
 - Several bounds are joined with `+`: `<T: Show + Ord>`.
+- A bound is read as a type, so `I: Iterator<Int>` and `T: shapes.Describe` parse: that
+  is the shape an interface bound takes. Until G-046's checker lands, a bound other than
+  the six traits is refused with `unknown-trait`.
 - `Ord` and `Hash` each **imply** `Eq`, so `T: Ord` never needs `+ Eq`.
 - `Data` implies `Copy`; no other bound implies `Data`.
 - For every ordered value, `a == b` exactly when its derived order compares equal.

@@ -53,6 +53,7 @@ fn functions(names: &[&str]) -> ast::Module {
             body: ast::ExprId(0),
             is_pub: false,
             span: Span::new(index as u32, index as u32),
+            conformance: None,
         }));
     }
     module
@@ -118,6 +119,32 @@ fn diagnostic_module() -> ast::Module {
             span: Span::new(start, start),
         }));
     }
+    module
+}
+
+fn interface_module() -> ast::Module {
+    let mut module = ast::Module::default();
+    module.types.push(ast::TypeRef {
+        kind: ast::TypeRefKind::Path {
+            segments: vec![name("Describe", 30)],
+            args: Vec::new(),
+        },
+        span: Span::new(30, 30),
+    });
+    module.items.push(ast::Item::Interface(ast::InterfaceDef {
+        docs: String::new(),
+        name: name("Describe", 10),
+        generics: Vec::new(),
+        requirements: Vec::new(),
+        is_pub: false,
+        span: Span::new(0, 20),
+    }));
+    module.items.push(ast::Item::Conform(ast::ConformDef {
+        target: vec![name("shapes", 22), name("Point", 29)],
+        generics: Vec::new(),
+        interface: ast::TypeId(0),
+        span: Span::new(21, 40),
+    }));
     module
 }
 
@@ -716,4 +743,97 @@ fn registration_preserves_diagnostic_prefixes_and_malformed_type_identities() {
     assert!(info.types.contains_key("\u{0}20"));
     assert!(info.types.contains_key("\u{0}24"));
     assert_ne!(info.types["\u{0}20"], info.types["\u{0}24"]);
+}
+
+/// Until G-046's checker lands, an interface and a conformance are each
+/// refused and register nothing, at an exact boundary, and a stop at the last
+/// admission publishes neither.
+#[test]
+fn an_interface_or_conformance_is_refused_and_registers_nothing() {
+    let module = interface_module();
+    let mut world = World::new();
+    let storage = TableStorage::default();
+    let mut diagnostics = Vec::new();
+    let before = snapshot(&world, &diagnostics, &storage);
+    let counter = AdmissionBoundary {
+        control: CompilerControl::new(CompilerProfile::default()),
+        at: usize::MAX,
+        calls: Cell::new(0),
+        panic: false,
+    };
+    world
+        .register_module_in(&counter, "m", &module, &mut diagnostics, &storage)
+        .unwrap();
+    assert_eq!(
+        diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code, diagnostic.span))
+            .collect::<Vec<_>>(),
+        [
+            ("unchecked-interface", Span::new(10, 10)),
+            ("unchecked-interface", Span::new(22, 29))
+        ]
+    );
+    assert!(
+        diagnostics[0]
+            .message
+            .starts_with("`interface` declarations")
+    );
+    assert!(diagnostics[1].message.starts_with("`conform` declarations"));
+    let after = snapshot(&world, &diagnostics, &storage);
+    assert_eq!(after.lengths[0], before.lengths[0] + 1);
+    assert_eq!(after.lengths[1..], before.lengths[1..]);
+
+    let usage = counter.control.usage();
+    for (work, limit, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let mut world = World::new();
+        let storage = TableStorage::default();
+        let mut diagnostics = Vec::new();
+        let before = snapshot(&world, &diagnostics, &storage);
+        let control = control(work, limit);
+        let result = world.register_module_in(&control, "m", &module, &mut diagnostics, &storage);
+        if success {
+            result.unwrap();
+            assert_eq!(diagnostics.len(), 2);
+            assert_eq!(control.usage(), usage);
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+            assert_eq!(snapshot(&world, &diagnostics, &storage), before);
+        }
+    }
+
+    let last = counter.calls.get();
+    assert!(last > 0);
+    for panic in [false, true] {
+        let mut world = World::new();
+        let storage = TableStorage::default();
+        let mut diagnostics = Vec::new();
+        let before = snapshot(&world, &diagnostics, &storage);
+        let budget = AdmissionBoundary {
+            control: CompilerControl::new(CompilerProfile::default()),
+            at: last,
+            calls: Cell::new(0),
+            panic,
+        };
+        if panic {
+            assert!(
+                catch_unwind(AssertUnwindSafe(|| {
+                    let _ =
+                        world.register_module_in(&budget, "m", &module, &mut diagnostics, &storage);
+                }))
+                .is_err()
+            );
+        } else {
+            assert_eq!(
+                world.register_module_in(&budget, "m", &module, &mut diagnostics, &storage),
+                Err(CompilerError::Cancelled)
+            );
+        }
+        assert_eq!(budget.calls.get(), last);
+        assert_eq!(snapshot(&world, &diagnostics, &storage), before);
+    }
 }

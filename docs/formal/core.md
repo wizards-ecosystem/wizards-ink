@@ -436,7 +436,9 @@ not runtime layout. Functions populate `F`; tests become named roots; effects be
 nominal ids; constants populate `K` with the checker's acyclic dependency order. Generic
 calls substitute inferred/explicit type arguments and bounds before Core, so every runtime
 body is a typed instance. Derived traits become `[P-PURE]` operations. No user dispatch
-remains.
+remains. An `interface` or `conform` item is refused by the checker with
+`unchecked-interface` until G-046 gives it a meaning, so no checked program holds one and
+elaboration never meets one.
 
 `[E-TYPE]` A path type becomes its resolved nominal/intrinsic type; `T?` becomes
 `Option<T>`; tuples and structural functions map componentwise; a missing or rejected

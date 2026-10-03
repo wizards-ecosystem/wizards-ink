@@ -5,6 +5,7 @@ use crate::check::types::materialize::{Ordinary, ordinary};
 
 pub(super) fn resolve_bounds_with<M: Policy>(
     meter: &M,
+    module: &ast::Module,
     generics: &[ast::GenericParam],
     diagnostics: &mut M::DiagnosticStaging,
 ) -> Result<Vec<TraitSet>, M::Error> {
@@ -21,7 +22,30 @@ pub(super) fn resolve_bounds_with<M: Policy>(
         let mut named_capacity = 0;
         for bound in &param.bounds {
             meter.work(1)?;
-            match meter.parse_trait(&bound.text)? {
+            let bound = module.ty(*bound);
+            let name = match &bound.kind {
+                ast::TypeRefKind::Missing => continue,
+                ast::TypeRefKind::Path { segments, args } if args.is_empty() => {
+                    match segments.as_slice() {
+                        [name] => Some(name),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let Some(name) = name else {
+                meter.staged_diagnostic(
+                    diagnostics,
+                    "unknown-trait",
+                    bound.span,
+                    format_args!(
+                        "{}",
+                        "interface bounds wait for G-046's checker: until then a bound names a derived trait such as `Ord`"
+                    ),
+                )?;
+                continue;
+            };
+            match meter.parse_trait(&name.text)? {
                 Some(value) => {
                     meter.work(1)?;
                     meter.nodes(1)?;
@@ -32,10 +56,10 @@ pub(super) fn resolve_bounds_with<M: Policy>(
                 None => meter.staged_diagnostic(
                     diagnostics,
                     "unknown-trait",
-                    bound.span,
+                    name.span,
                     format_args!(
                         "no trait `{}`: v0.2 derives Show, Eq, Ord, Hash, and Data structurally",
-                        bound.text
+                        name.text
                     ),
                 )?,
             }

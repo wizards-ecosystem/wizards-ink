@@ -147,7 +147,12 @@ impl World {
                             docs: text(meter, &def.docs)?,
                             generics: meter.index(def.generics.len())?,
                             generic_names: generic_names(meter, &def.generics)?,
-                            bounds: resolve_bounds_with(meter, &def.generics, staged_diagnostics)?,
+                            bounds: resolve_bounds_with(
+                                meter,
+                                module,
+                                &def.generics,
+                                staged_diagnostics,
+                            )?,
                             fields: vector(meter)?,
                             is_pub: def.is_pub,
                             is_opaque: def.is_opaque,
@@ -180,7 +185,12 @@ impl World {
                             docs: text(meter, &def.docs)?,
                             generics: meter.index(def.generics.len())?,
                             generic_names: generic_names(meter, &def.generics)?,
-                            bounds: resolve_bounds_with(meter, &def.generics, staged_diagnostics)?,
+                            bounds: resolve_bounds_with(
+                                meter,
+                                module,
+                                &def.generics,
+                                staged_diagnostics,
+                            )?,
                             variants: vector(meter)?,
                             is_pub: def.is_pub,
                             is_opaque: def.is_opaque,
@@ -205,6 +215,7 @@ impl World {
                     // once signatures exist.
                     self.register_function(
                         meter,
+                        module,
                         def,
                         FunctionRegistration {
                             module_id,
@@ -280,6 +291,16 @@ impl World {
                     push_staged(meter, &mut staged_tests, &mut tests_capacity, value)?;
                 }
                 ast::Item::Import(_) => {}
+                ast::Item::Interface(def) => {
+                    refuse_unchecked(meter, staged_diagnostics, "interface", def.name.span)?;
+                }
+                ast::Item::Conform(def) => {
+                    let span = match (def.target.first(), def.target.last()) {
+                        (Some(first), Some(last)) => Span::new(first.span.start, last.span.end),
+                        _ => Span::new(def.span.start, def.span.start),
+                    };
+                    refuse_unchecked(meter, staged_diagnostics, "conform", span)?;
+                }
             }
         }
 
@@ -364,6 +385,7 @@ impl World {
     fn register_function<M: Policy>(
         &mut self,
         meter: &M,
+        module: &ast::Module,
         def: &ast::FnDef,
         registration: FunctionRegistration<'_, M::DiagnosticStaging>,
     ) -> Result<(), M::Error> {
@@ -409,7 +431,7 @@ impl World {
                 docs: text(meter, &def.docs)?,
                 generics: meter.index(def.generics.len())?,
                 generic_names: generic_names(meter, &def.generics)?,
-                bounds: resolve_bounds_with(meter, &def.generics, diagnostics)?,
+                bounds: resolve_bounds_with(meter, module, &def.generics, diagnostics)?,
                 params: vector(meter)?,
                 ret: tuple(meter, vector(meter)?)?,
                 declared_effects: EffectSet::new_for(meter)?,
@@ -525,6 +547,24 @@ fn generic_names<M: Policy>(
         names.push(text_record(meter, &generic.name.text)?);
     }
     Ok(names)
+}
+
+/// Until G-046's checker gives them a meaning, a program that declares an
+/// interface or a conformance does not compile, and nothing is registered for it.
+fn refuse_unchecked<M: Policy>(
+    meter: &M,
+    diagnostics: &mut M::DiagnosticStaging,
+    word: &str,
+    span: Span,
+) -> Result<(), M::Error> {
+    meter.staged_diagnostic(
+        diagnostics,
+        "unchecked-interface",
+        span,
+        format_args!(
+            "`{word}` declarations are not checked yet: G-046 delivers their checker under ADR-0133, and until it does a program that declares one does not compile"
+        ),
+    )
 }
 
 fn check_type_name<M: Policy>(

@@ -744,7 +744,7 @@ impl<'s> Parser<'s, '_, '_> {
             self.expect(T::Ident)?;
             if self.eat(T::Colon)? {
                 loop {
-                    self.expect(T::Ident)?;
+                    self.bound()?;
                     if !self.eat(T::Plus)? {
                         break;
                     }
@@ -763,6 +763,17 @@ impl<'s> Parser<'s, '_, '_> {
         self.expect(T::Gt)?;
         self.restore_nl(saved)?;
         self.close(m, GenericParamList)?;
+        Ok(())
+    }
+
+    /// A bound is written as a type: `Ord`, `Iterator<Int>`, `shapes.Describe`.
+    /// A missing one is reported where it belongs, without taking the `>` or
+    /// `+` that follows.
+    fn bound(&mut self) -> Result<(), CompilerError> {
+        if matches!(self.nth(0)?, T::Gt | T::Plus) {
+            return self.err_here("expected-type", format_args!("{}", "expected a type"));
+        }
+        self.type_ref()?;
         Ok(())
     }
 
@@ -1386,20 +1397,12 @@ mod tests {
         parse_ok("test \"adds\" {\n    assert 1 + 1 == 2\n}\n");
     }
 
-    /// Both declarations parse into their own nodes, losslessly, and each is
-    /// refused by name until the checker that gives it a meaning lands.
+    /// Both declarations parse into their own nodes, losslessly, and wait for
+    /// the checker, which refuses them until it gives them a meaning.
     #[test]
     fn interface_and_conform_declarations_parse_and_wait_for_their_checker() {
         let source = "pub interface Sink<Item> {\n    /// Takes one item.\n    fn take(sink: inout Self, item: Item) uses io\n    fn count(sink: Self) -> Int\n}\n\nconform shapes.Buffer<T: Show> to Sink<T> {\n    pub fn take(buffer: inout Buffer<T>, item: T) uses io {\n        print(\"{item}\")\n    }\n\n    fn count(buffer: Buffer<T>) -> Int {\n        0\n    }\n}\n";
-        let lexed = lex(source);
-        let parsed = parse(source, &lexed);
-        assert_eq!(parsed.tree.reconstruct(&lexed, source), source, "lossless");
-        let codes: Vec<_> = parsed.diagnostics.iter().map(|d| d.code).collect();
-        assert_eq!(codes, vec!["unchecked-interface", "unchecked-interface"]);
-        for code in &codes {
-            assert!(crate::explain::explain(code).is_some(), "`{code}`");
-        }
-        assert!(parsed.diagnostics[0].message.contains("ADR-0133"));
+        let parsed = parse_ok(source);
         let tree = &parsed.tree;
         let interface = tree
             .node_of(tree.root, InterfaceItem)
@@ -1411,14 +1414,40 @@ mod tests {
         assert!(tree.node_of(requirements[0], Block).is_none());
         let conform = tree.node_of(tree.root, ConformItem).expect("a conformance");
         let target = tree.node_of(conform, ConformTarget).expect("its type");
-        assert!(tree.node_of(target, GenericParamList).is_some());
+        let params = tree
+            .node_of(target, GenericParamList)
+            .expect("its parameters");
+        let param = tree.node_of(params, GenericParam).expect("a parameter");
+        assert!(tree.node_of(param, PathType).is_some(), "a bound is a type");
         assert!(tree.node_of(conform, PathType).is_some());
         assert_eq!(tree.nodes_of(conform, FnItem).count(), 2);
     }
 
+    /// A bound is read as a type, so an interface bound has its shape: a path,
+    /// and arguments. A missing bound does not take the `>` or `+` after it.
+    #[test]
+    fn a_bound_is_written_as_a_type() {
+        let parsed = parse_ok(
+            "fn total<I: Iterator<Int>, T: shapes.Describe + Show>(items: I, value: T) {\n}\n",
+        );
+        let tree = &parsed.tree;
+        let function = tree.node_of(tree.root, FnItem).expect("a function");
+        let params = tree
+            .node_of(function, GenericParamList)
+            .expect("parameters");
+        let bounds: Vec<usize> = tree
+            .nodes_of(params, GenericParam)
+            .map(|param| tree.nodes_of(param, PathType).count())
+            .collect();
+        assert_eq!(bounds, vec![1, 2]);
+        for source in ["fn f<T: >() {\n}\n", "fn f<T: + Ord>() {\n}\n"] {
+            reconstructs(source);
+            assert_eq!(parse_codes(source), vec!["expected-type"], "{source}");
+        }
+    }
+
     #[test]
     fn a_malformed_interface_or_conformance_is_one_refusal_per_mistake() {
-        let checked = ["unchecked-interface"];
         for (source, expected) in [
             (
                 "interface Describe {\n    fn describe(value: Self) -> String {\n        \"x\"\n    }\n}\n",
@@ -1443,11 +1472,7 @@ mod tests {
             for code in codes.iter().filter(|code| **code != "expected") {
                 assert!(crate::explain::explain(code).is_some(), "`{code}`");
             }
-            let found: Vec<_> = codes
-                .into_iter()
-                .filter(|code| !checked.contains(code))
-                .collect();
-            assert_eq!(found, expected, "{source}");
+            assert_eq!(codes, expected, "{source}");
         }
     }
 

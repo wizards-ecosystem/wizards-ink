@@ -1,0 +1,43 @@
+/// Collects items one at a time.
+pub interface Sink<Item> {
+    /// Takes one item.
+    fn take(sink: inout Self, item: Item) uses io
+    fn count(sink: Self) -> Int
+    fn take_all(sink: inout Self, items: List<Item>, separator: String, limit: Int) -> Int
+        uses fs.write, io
+}
+
+struct Buffer<T> {
+    items: List<T>
+}
+
+conform Buffer<T: Show> to Sink<T> {
+    fn take(buffer: inout Buffer<T>, item: T) uses io {
+        print("{item}")
+        buffer.items.push(item)
+    }
+
+    fn count(buffer: Buffer<T>) -> Int {
+        buffer.items.len()
+    }
+
+    fn take_all(
+        buffer: inout Buffer<T>,
+        items: List<T>,
+        separator: String,
+        limit: Int,
+    ) -> Int
+        uses fs.write, io
+    {
+        for item in items {
+            buffer.items.push(item)
+        }
+        buffer.items.len()
+    }
+}
+
+fn fill<S: Sink<Int> + Show>(sink: inout S, items: List<Int>) uses io {
+    for item in items {
+        sink.take(item)
+    }
+}
