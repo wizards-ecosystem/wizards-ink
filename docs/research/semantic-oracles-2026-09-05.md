@@ -627,9 +627,9 @@ The extract relation does not hold natively. At seed 55, case 4, the rewritten p
 printed a different tree natively than on the VM. Reduced by hand to the differential
 prelude and `fn id(n: Int) -> Int { n }`, the statement
 `print("{id(match Some(7) { Some(q) => 3, _ => 0 })}")` prints `3` on the VM and `0`
-natively, in `main` or in a function it calls; with the match bound to a `let` first, with
-the call's result returned instead of interpolated, or with an `if` in place of the match,
-the two agree. The native differential's 96 programs never held this shape; moving the
+natively, in `main` or in a function it calls; with the call's result returned instead of
+interpolated, or with an `if` in place of the match, the two agree. The native
+differential's 96 programs never held this shape; moving the
 statement into a function changed what native code it reached. The runtime-tcb lane, which
 owns the native tier, carries the fix as item B7 of its task; the native extract relation is
 added here once the fix is on `main`. Until then it is not done, and nothing is disabled or
