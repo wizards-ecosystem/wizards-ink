@@ -530,10 +530,10 @@ and every abnormal exit is in the
 A metamorphic relation pairs a program with a rewrite of it that means the same thing by
 construction and requires each backend to answer the same for both. Backend agreement
 holds the tree walker and the VM to each other, so a defect they share passes it; a
-relation holds each backend to itself. This slice delivers the five rewrites the second
-level of [G-023's validation ladder](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
-names, held over the generated corpus of
-[`tests/differential.rs`](../../crates/wizc/tests/differential.rs) by
+relation holds each backend to itself. This slice delivers the five rewrites that
+[G-023's acceptance](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)
+names, as part of the second level of its validation ladder, held over the generated
+corpus of [`tests/differential.rs`](../../crates/wizc/tests/differential.rs) by
 [`tests/metamorphic.rs`](../../crates/wizc/tests/metamorphic.rs). It is `tested` evidence
 on that corpus, with each rewrite's construction `argued` from its code and checked by unit
 tests. It does not establish semantic preservation for other programs and does not close
@@ -552,13 +552,20 @@ arithmetic (the [Float contract](../spec/03-types.md) panics on an infinite or N
 and on division by zero), or a call to a function whose body may. No generated form
 suspends: the generator writes no `spawn`, `scope`, channel or sleep.
 
-The restructured generator writes byte-identical programs. A scratch test, run at the base
-and at the change and not committed, wrote every program the existing generated tests and
-the ignored soak draw (21,932 programs, 62,441,253 bytes); both files hash to sha256
-`00ba0a55aa53280f3abfbd81ff343d70424ac07ae1894ece5798179498cd3b30`. The runner the
-generated tests share (`outcome`, `native_outcome`, `per_seed`) moved with it from
-`tests/differential.rs` to the support module, unchanged, so both test binaries run
-programs and report seeds one way.
+The restructured generator writes byte-identical programs. A reviewer's side-by-side
+harness takes the base's generator and the change's from Git objects, builds both into one
+standalone Rust program that does not link the compiler, draws each program from both off
+the same state, and requires the same text and the same generator state after every draw.
+It passed over the 21,932 programs the existing generated tests and the ignored soak draw
+(62,441,253 bytes, each program followed by a newline) and over 128,800 further draws:
+2,400 per seed from the backend differential's stream, as many as a relation may draw, and
+25 from each of 4,000 arbitrary states. The harness and its output are retained with the
+review's records in the private records mirror, in
+`2026-10-01-round-3/reviews/oracles-review-1-evidence/genid/` (`prep.py`, `main.rs`,
+`run-sep.log`), each file listed with its sha256 in that evidence directory's
+`MANIFEST.sha256`. The runner the generated tests share (`outcome`, `native_outcome`,
+`per_seed`) moved with it from `tests/differential.rs` to the support module, unchanged, so
+both test binaries run programs and report seeds one way.
 
 ### The five rewrites
 
@@ -623,9 +630,10 @@ prelude and `fn id(n: Int) -> Int { n }`, the statement
 natively, in `main` or in a function it calls; with the match bound to a `let` first, with
 the call's result returned instead of interpolated, or with an `if` in place of the match,
 the two agree. The native differential's 96 programs never held this shape; moving the
-statement into a function changed what native code it reached. The fix belongs to the
-native tier, which is not part of this slice, so the native extract test is not added:
-it is not done, and nothing is disabled or skipped in its place.
+statement into a function changed what native code it reached. The runtime-tcb lane, which
+owns the native tier, carries the fix as item B7 of its task; the native extract relation is
+added here once the fix is on `main`. Until then it is not done, and nothing is disabled or
+skipped in its place.
 
 While the relations were written, the inline relation caught one unsound fact of the
 generator's own: `Float` arithmetic was recorded as unable to panic, so a `let` whose

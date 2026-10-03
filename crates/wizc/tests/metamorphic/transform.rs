@@ -569,6 +569,14 @@ mod tests {
     }
 
     #[test]
+    fn renaming_refuses_a_name_no_piece_records() {
+        for pieces in corpus() {
+            assert!(assemble(&pieces).contains("fn twice("));
+            assert!(rename(&pieces, "twice", &fresh(&pieces, "renamed", &[])).is_none());
+        }
+    }
+
+    #[test]
     fn reordering_trades_only_independent_neighbours() {
         let (mut traded, mut reading, mut both_effectful) = (0, 0, 0);
         for pieces in corpus() {
@@ -734,6 +742,18 @@ mod tests {
     }
 
     #[test]
+    fn extracting_refuses_a_run_that_starts_at_a_function() {
+        let mut functions = 0;
+        for pieces in corpus() {
+            for at in (0..pieces.len()).filter(|&at| pieces[at].item) {
+                assert!(extract(&pieces, &[at]).is_none());
+                functions += 1;
+            }
+        }
+        assert!(functions > 100, "only {functions} functions");
+    }
+
+    #[test]
     fn a_dead_branch_is_false_and_reads_only_what_is_declared_before_it() {
         let mut refused = 0;
         for (case, pieces) in corpus().into_iter().enumerate() {
@@ -762,6 +782,15 @@ mod tests {
             }
         }
         assert!(refused > 90, "only {refused} branches read a binding");
+    }
+
+    #[test]
+    fn a_dead_branch_goes_at_the_end_and_not_past_it() {
+        let body = print_any(&mut Rng(0), &[]);
+        for pieces in corpus() {
+            assert!(dead_branch(&pieces, pieces.len(), &body, &[]).is_some());
+            assert!(dead_branch(&pieces, pieces.len() + 1, &body, &[]).is_none());
+        }
     }
 
     #[test]
