@@ -629,17 +629,40 @@ prelude and `fn id(n: Int) -> Int { n }`, the statement
 `print("{id(match Some(7) { Some(q) => 3, _ => 0 })}")` prints `3` on the VM and `0`
 natively, in `main` or in a function it calls; with the call's result returned instead of
 interpolated, or with an `if` in place of the match, the two agree. The native
-differential's 96 programs never held this shape; moving the
-statement into a function changed what native code it reached. The runtime-tcb lane, which
-owns the native tier, carries the fix as item B7 of its task; the native extract relation is
-added here once the fix is on `main`. Until then it is not done, and nothing is disabled or
-skipped in its place.
+differential's 96 programs never held this shape; moving the statement into a function
+changed what native code it reached. The runtime-tcb lane, which owns the native tier,
+carries the fix; the native extract relation is added here once the fix is on `main`.
+Until then it is not done, and nothing is disabled or skipped in its place.
 
 While the relations were written, the inline relation caught one unsound fact of the
 generator's own: `Float` arithmetic was recorded as unable to panic, so a `let` whose
 value divided a `Float` by zero was inlined past a `print`, and the panic moved after the
 output (seed 1, case 125). The fact now follows the Float contract, and the generated text
 did not change.
+
+### Negative controls
+
+Each relation has an isolated negative control, run on 2026-10-03 at `a720376`. In a fresh
+copy of that commit, one rewrite was made deliberately wrong, and the relation's unchanged
+test caught it on generated programs, reporting each catch on a shrunk program; the same
+copy without the change passed first. No production code changed in any control: the wrong
+code is the test's own rewrite.
+
+| Wrong rewrite | Seeds caught | What the shrunk reports show |
+| --- | --- | --- |
+| A rename that captures: the new name is a binding of the same type inside a piece that reads the renamed one | 5 of 12 | Four programs that still check and change their output, a read now meeting the inner binding; one that no longer checks |
+| A reorder across a dependency: any two neighbouring statements trade places | 12 of 12 | A statement moved before the binding it reads, two prints in the other order, or a panic moved across a print |
+| An inline past an effect: a `let` whose value may panic is inlined | 8 of 12 | A panic that now follows output, or vanishes because the run never evaluates the inlined read |
+| An extract that drops a writeback: the first binding it should write back is not | 11 of 12 | A binding that keeps the placeholder its `var` was declared with, so the output changes |
+| A branch that is not dead: `if true` in place of `if false` | 12 of 12 | An extra printed line, or a panic while evaluating it |
+
+This is `tested` evidence that each relation fails on a wrong rewrite of its class over its
+own corpus; it does not measure what share of a class's mistakes the relations would
+catch. The procedure, an extract of every run, and a manifest with each wrong rewrite as a
+diff and each test executable's sha256 are in the
+[controls' artifacts](artifacts/metamorphic-2026-10-02/README.md). The full logs are
+retained with the round's task records in the private records mirror, in
+`2026-10-03-round-4/evidence-oracles/stage-2/`, with a `MANIFEST.sha256`.
 
 ### Limits
 
