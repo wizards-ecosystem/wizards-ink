@@ -228,9 +228,8 @@ specifies and builds it; until then the reserved spellings are landing sites, no
   runner behind `stack-profile`, which plain Clippy does not build.
 - **The native tier miscompiles a `match` passed as a call argument.** With
   `fn id(n: Int) -> Int { n }`, `print("{id(match Some(7) { Some(q) => 3, _ => 0 })}")`
-  prints `3` on the VM and `0` natively; the two agree when the match is bound by a `let`
-  first, returned instead of interpolated, or written with `if`. The metamorphic extract
-  relation found it on 2026-10-02 and the
+  prints `3` on the VM and `0` natively. The metamorphic extract relation found it on
+  2026-10-02 and the
   [oracle record](docs/research/semantic-oracles-2026-09-05.md) reduces it; the fix belongs
   to the native tier under G-026, and the native extract relation waits for it.
 - Deadlock is a runtime error. The language offers no static liveness guarantee.
