@@ -432,7 +432,11 @@ fn a_reserved_spelling_names_its_record() {
 const UNTIL_CHECKED: &str =
     "an `interface` or `conform` declaration is refused with `unchecked-interface`";
 
-/// The refusal of `trait` and `impl` names the mechanism Wizzy has instead.
+/// What a text that states a reserved choice as a rule says beside it.
+const RESERVED: &str = "a shape no program compiles with is reserved, not frozen";
+
+/// The refusal of `trait` and `impl` names the mechanism Wizzy has instead,
+/// apart from the caveat that follows it, which names both words too.
 #[test]
 fn trait_and_impl_point_at_interfaces() {
     for (source, keyword) in [
@@ -455,31 +459,34 @@ fn trait_and_impl_point_at_interfaces() {
             .iter()
             .find(|diagnostic| diagnostic.code == "no-user-traits")
             .expect("a `trait` or `impl` item is refused");
+        let (mechanism, caveat) = refusal
+            .message
+            .split_once(" (until ")
+            .expect("the interim caveat follows the mechanism");
         assert!(
-            refusal.message.contains(&format!("`{keyword}`")),
+            mechanism.contains(&format!("`{keyword}`")),
             "{}",
             refusal.message
         );
-        assert!(
-            refusal.message.contains(UNTIL_CHECKED),
-            "{}",
-            refusal.message
-        );
+        assert!(caveat.contains(UNTIL_CHECKED), "{}", refusal.message);
     }
 }
 
+/// Every explanation that shows an interface says it is refused, and the
+/// four that state a reserved choice as a rule say it can still change.
 #[test]
 fn explanations_that_show_an_interface_say_it_is_refused() {
-    for code in [
-        "no-user-traits",
-        "requirement-body",
-        "expected-requirement",
-        "expected-implementation",
-        "pub-conformance",
+    for (code, states_a_rule) in [
+        ("no-user-traits", false),
+        ("requirement-body", true),
+        ("expected-requirement", true),
+        ("expected-implementation", true),
+        ("pub-conformance", true),
     ] {
         let explanation = wizc::explain::explain(code).expect("an explanation");
         let normalized = explanation.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(normalized.contains(UNTIL_CHECKED), "{code}: {normalized}");
+        assert_eq!(normalized.contains(RESERVED), states_a_rule, "{code}");
     }
 }
 
@@ -513,6 +520,13 @@ fn the_checker_refuses_each_interface_and_conformance() {
         for refusal in refusals {
             assert!(refusal.message.contains("G-046"), "{}", refusal.message);
             assert!(refusal.message.contains("ADR-0133"), "{}", refusal.message);
+            assert!(
+                refusal
+                    .message
+                    .ends_with("its shape is reserved, not frozen (ADR-0122)"),
+                "{}",
+                refusal.message
+            );
         }
     }
     assert!(wizc::explain::explain("unchecked-interface").is_some());

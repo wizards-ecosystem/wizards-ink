@@ -562,7 +562,7 @@ fn refuse_unchecked<M: Policy>(
         "unchecked-interface",
         span,
         format_args!(
-            "`{word}` declarations are not checked yet: G-046 delivers their checker under ADR-0133, and until it does a program that declares one does not compile"
+            "`{word}` declarations are not checked yet: G-046 delivers their checker under ADR-0133, and until it does a program that declares one does not compile; its shape is reserved, not frozen (ADR-0122)"
         ),
     )
 }

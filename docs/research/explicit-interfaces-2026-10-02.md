@@ -6,8 +6,8 @@ explicit interfaces under
 [ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md): what each
 delivery stage changed, the tests that hold it, the evidence class of each claim, and the
 design choices ADR-0133 leaves open. It decides nothing: each choice it records is a
-reserved spelling awaiting the owner's sitting, ADR-0133 and
-[spec chapter 10](../spec/10-traits.md) govern, and [STATUS.md](../../STATUS.md) owns
+reserved spelling awaiting [the owner's sitting](../../GOVERNANCE.md#proposals), ADR-0133
+and [spec chapter 10](../spec/10-traits.md) govern, and [STATUS.md](../../STATUS.md) owns
 what holds today.
 
 G-046 lands in stages, each reviewed on its own under
@@ -102,14 +102,20 @@ compile.
   `generic_bound_resolution_owns_output_scratch_and_closed_members` (34 work and 448
   storage for `T: Ord`) are unchanged.
 - The parser no longer refuses the declarations; registration refuses each interface and
-  each conformance with `unchecked-interface`, with the same message, and registers
-  nothing for either. `implemented`, and `tested` by
+  each conformance with `unchecked-interface` and registers nothing for either. Its
+  message is the parser's with one clause added: the declaration's shape is reserved, not
+  frozen (ADR-0122). The four parse messages that state a choice from the decisions
+  section below (`requirement-body`, `expected-requirement`, `expected-implementation` and
+  `pub-conformance`) are drawn only inside a declaration, and the checker runs on the
+  recovered tree, so each is reported beside that refusal and qualified by it.
+  `implemented`, and `tested` by
   `an_interface_or_conformance_is_refused_and_registers_nothing` in
   `crates/wizc/src/check/world/register/tests.rs` (exact budget, a unit under on work or
   storage, cancellation and panic at the last admission, none of which publishes) and by
   `the_checker_refuses_each_interface_and_conformance` in `crates/wizc/tests/traits.rs`,
   which runs the whole front end over two programs, finds no syntax diagnostic and one
-  refusal per declaration, and asserts the code's explanation. The REPL test above still
+  refusal per declaration ending with the clause, and asserts the code's explanation. The
+  REPL test above still
   holds with the refusal coming from the checker. That no program compiles with one stays
   `argued`: a checker error stops compilation. In this stage a conformance's parameters
   are not yet in scope where the checker reads its functions, so a generic conformance
@@ -142,6 +148,9 @@ compile.
   meaning, so elaboration never meets one. No Core rule is added before the checker stage
   gives them one. `tested` by `every_lowered_surface_variant_is_indexed` in
   `crates/wizc/tests/core_law.rs`.
+- The site's syntax grammar, `site/src/languages/wzi.tmLanguage.json`, highlights
+  `interface` and `conform` as future keywords, beside the other claimed words, while every
+  declaration is refused. `implemented`; no test reads the grammar's keyword groups.
 
 ## What the later stages deliver
 
@@ -151,10 +160,13 @@ package until G-073 delivers packages. It puts a conformance's parameters in sco
 functions, matches each implementation against its requirement, holds each
 implementation's inferred authority under its requirement's `uses` ceiling where the
 conformance is declared, and resolves `x.req()` on a bounded parameter through UFCS. It
-removes `unchecked-interface` and every interim caveat, and adds the two declarations to
-the items `expected-item` suggests. The execution stage passes conformances to generic
-bodies as dictionaries of ordinary function values on the tree walker, the VM and the
-native tier. The last stage runs the eight crucibles, extends
+removes `unchecked-interface` and every interim caveat, moves `interface` and `conform`
+to the site grammar's keywords, and adds the two declarations to the items
+`expected-item` suggests. The execution stage passes conformances to generic bodies as
+dictionaries on the tree walker, the VM and the native tier. A requirement that takes
+`inout Self`, such as an iterator's `next`, needs its own account there, because
+[chapter 5](../spec/05-functions.md) lets a function with an `inout` parameter be called
+but not passed as a value. The last stage runs the eight crucibles, extends
 [Wizzy Core](../formal/core.md) with total elaboration for the construct (G-120), and
 rewrites chapter 10 as the law of the tree.
 
@@ -164,8 +176,12 @@ ADR-0133 fixes the mechanism and says every spelling in its sketch is reserved, 
 frozen. Where it is silent, the implementation has to choose. Each choice below is a
 **reserved spelling awaiting the owner's sitting**: under ADR-0122 it can still change,
 and it freezes the first time a program compiles with it. No spec chapter states any of
-them as law, and the explanation of each code that enforces one says the rule can still
-change before the checker lands. Each later stage adds the choices it makes.
+them as law. The explanation of each code that enforces one says the rule can still
+change before the checker lands, and each parse message that enforces one is reported
+beside the refusal that says the declaration's shape is reserved, not frozen; `tested` by
+`explanations_that_show_an_interface_say_it_is_refused` and
+`the_checker_refuses_each_interface_and_conformance`. Each later stage adds the choices it
+makes.
 
 1. **A requirement names its receiver as an ordinary parameter of type `Self`:**
    `fn next(items: inout Self) -> Option<Item>`. `Self` names the conforming type, and
