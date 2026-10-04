@@ -11,7 +11,8 @@ test the scope analysis found missing; one AddressSanitizer run over the interpr
 retained; and the compiler's own allocator has allocation-failure injection through the
 public checking API. The one G-026 item that still waits, Miri over the host-drivable
 native heap paths, is planned in detail at the end and lands after `lane/native-sign`
-merges, because both edit `crates/wizc/src/native.rs`.
+merges, because both edit `crates/wizc/src/native.rs`. It landed on 2026-10-04, and
+[the native heap paths record](native-heap-paths-2026-10-02.md) holds it.
 
 ## The Miri job runs a measured set
 
@@ -319,12 +320,12 @@ The ADR's other acceptance items pass on the landed commit as ordinary tests:
 
 ## G-026's acceptance, item by item
 
-| G-026 clause | State at this record |
-| --- | --- |
-| Every `unsafe` block names its invariant under a structural test | Held since 2026-09-14 through the workspace-denied `clippy::undocumented_unsafe_blocks` lint |
-| Miri covers the native heap paths Cranelift does not need | Open; the plan is the next section and lands after `lane/native-sign` merges |
-| One AddressSanitizer run on Linux is retained | Held for `interp::` by the run above; `native::` joins with the same plan |
-| Allocator fault-injection tests exist | Held: the heap's `fault_tests.rs` scenarios (FD-07) and the compiler allocator's `compiler_allocation_faults.rs` |
+| G-026 clause | State | Evidence class |
+| --- | --- | --- |
+| Every `unsafe` block names its invariant under a structural test | Held since 2026-09-14 through the workspace-denied `clippy::undocumented_unsafe_blocks` lint | `tested`: Clippy denies a block without its `SAFETY` comment at every commit tier and in CI; the lint checks that the invariant is named, not that it holds |
+| Miri covers the native heap paths Cranelift does not need | Open at this record; held on 2026-10-04 at `bea738b` by [the native heap paths record](native-heap-paths-2026-10-02.md), whose scoped Miri run executes every host-drivable helper and the tier's state tests, with `native.rs` under the gate | `tested`, under Miri's exposed provenance as that record's limits say; its exemption of the five JIT-only blocks is `argued` |
+| One AddressSanitizer run on Linux is retained | Held for `interp::` by the run above, and for `interp::` and `native::` by the run [the native heap paths record](native-heap-paths-2026-10-02.md) retains | `tested` |
+| Allocator fault-injection tests exist | Held: the heap's `fault_tests.rs` scenarios (FD-07) and the compiler allocator's `compiler_allocation_faults.rs` | `tested` |
 
 The row also relies on the scoped Miri job for its "expanded Miri" wording, which now
 means the measured set with its coverage gate rather than a run that could not finish.
@@ -332,6 +333,12 @@ The row's evidence column in `ROADMAP.md` is outside this task's paths; its upda
 point at this record is pending the owner.
 
 ## The plan for the native tier
+
+The plan below landed on 2026-10-04 with three differences, which
+[the native heap paths record](native-heap-paths-2026-10-02.md) gives with their measurements:
+the scoped set takes the tier's state and helper tests rather than every `native::` test, the
+helper tests sit in a module of their own, and the AddressSanitizer job turns the sanitizer's
+fake stack off rather than excluding tests by name.
 
 `crates/wizc/src/native.rs` at `61e2335` carries 49 `unsafe` sites by line: 28 `unsafe {`
 blocks and 21 `unsafe extern "C" fn` helper declarations, and no `unsafe impl`. They fall
@@ -396,4 +403,5 @@ The steps, once `lane/native-sign` has merged and `native.rs` is quiet:
   at the same boundary with the same assertions, and an infallible allocation of that
   layout at one of those depths would abort the binary loudly rather than pass.
 - The native tier's host-drivable paths are not yet under Miri or the sanitizer; the
-  section above is a plan, not a result.
+  section above is a plan, not a result. On 2026-10-04 they are, in
+  [the native heap paths record](native-heap-paths-2026-10-02.md).
