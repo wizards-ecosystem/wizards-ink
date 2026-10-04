@@ -773,7 +773,7 @@ runner moved to the shared support module, and `core_oracle`, which gained the
 loop-and-call tests. Each side was built from its own `git archive` copy, the base
 `ff3358c` and the head `e6a2b7f`, in a Windows GNU debug build. Each executable then ran
 alone inside a build slot, base before head, binary by binary, in two rounds. The times are
-each executable's own wall clock, without the wait for a slot (`measured`).
+each executable's own wall clock, without the wait for a slot (measured).
 
 | Binary | Base, rounds 1 and 2 | Head, rounds 1 and 2 | Tests, base and head |
 | --- | --- | --- | --- |
@@ -782,7 +782,7 @@ each executable's own wall clock, without the wait for a slot (`measured`).
 | `metamorphic` | absent | 164.2 s, 166.7 s | 21 passed |
 
 The host was not quiet. Before and after every run, one or both of the other two build
-slots held other work: a reviewer's full commit tier throughout, and another lane's test
+slots held other work: a reviewer's full commit tier throughout, and other lanes' test
 runs and checks. `differential` is the same code on both sides, so its ten-second drop
 between rounds is that load changing. Within a round, base and head ran under the same load
 and differ by under a second for `differential` and `core_oracle`. On this measurement the
