@@ -46,7 +46,8 @@ use crate::check::types::*;
 
 use crate::check::traits::{Trait, TraitSet};
 use crate::check::world::{
-    BoundWitness, Builtin, ReceiverUse, TypeDef, UfcsCandidates, UfcsSelection, ValueDef, World,
+    BoundScope, BoundWitness, Builtin, Entailment, Evidence, ParamSig, ReceiverUse, TypeDef,
+    UfcsCandidates, UfcsSelection, ValueDef, World,
 };
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind,
@@ -113,6 +114,7 @@ pub(crate) fn check_fn_body_in(
         bounds,
     )?;
     checker.witnesses = &info.witnesses;
+    checker.params = &info.params;
     checker.push_body(info.body, checker.copy_ty(&info.ret)?, false)?;
     let mut roots = Vec::new();
     reserve_vec(budget, &mut roots, &mut 0, info.params.len())?;
@@ -120,6 +122,12 @@ pub(crate) fn check_fn_body_in(
         budget.work(1)?;
         budget.nodes(1)?;
         roots.push(checker.reserve_param(param.inout, checker.copy_ty(&param.ty)?)?);
+    }
+    // A caller passes one dictionary per interface bound after the arguments,
+    // so they land in the slots right after the parameters.
+    for _ in &info.witnesses {
+        budget.work(1)?;
+        checker.reserve_hidden(materialize::dictionary_type(budget)?)?;
     }
     for (param, root) in info.params.iter().zip(roots) {
         budget.work(1)?;
@@ -320,10 +328,27 @@ struct LocalInfo {
 #[derive(Clone, Debug, PartialEq)]
 struct CaptureInfo {
     source: CaptureSource,
-    name: String,
+    key: CaptureKey,
     ty: Ty,
     mutability: Mutability,
     is_fn_param: bool,
+}
+
+/// What a capture carries: a name the closure mentions, or one of the
+/// enclosing function's dictionaries, which every closure in it carries first.
+#[derive(Clone, Debug, PartialEq)]
+enum CaptureKey {
+    Name(String),
+    Dictionary(u32),
+}
+
+impl CaptureKey {
+    fn names(&self, budget: &dyn Budget, name: &str) -> CheckResult<bool> {
+        match self {
+            Self::Name(own) => crate::compiler_control::materialize::text_eq(budget, own, name),
+            Self::Dictionary(_) => Ok(false),
+        }
+    }
 }
 
 /// Whether a captured name can be assigned through, and if not, why not.
@@ -539,6 +564,7 @@ inference_checker! {
         ast: &'a ast::Module,
         const_tys: &'a [Ty],
         witnesses: &'a [BoundWitness],
+        params: &'a [ParamSig],
     }
     state {
         module_id: ModuleId => Cloned,
@@ -593,6 +619,7 @@ impl<'a> Checker<'a> {
             ast,
             const_tys,
             witnesses: &[],
+            params: &[],
             table_storage,
             resources,
             tables,

@@ -161,6 +161,10 @@ pub struct ModuleTables {
     pub(crate) storage_roots: HashMap<ast::ExprId, StorageRoot>,
     pub call_res: HashMap<ast::ExprId, CallRes>,
     pub call_type_args: HashMap<ast::ExprId, Vec<types::Ty>>,
+    /// For a call to a function with interface bounds, how the call's types
+    /// meet each bound, one after another: the dictionaries the call passes
+    /// are built from this.
+    pub dictionaries: HashMap<ast::ExprId, Vec<world::Evidence>>,
     pub field_res: HashMap<ast::ExprId, u32>,
     pub index_kind: HashMap<ast::ExprId, IndexKind>,
     pub pat_res: HashMap<ast::PatId, PatRes>,

@@ -16,7 +16,7 @@ mod type_lowering;
 
 pub(crate) use conformances::{BoundScope, Entailment};
 pub use conformances::{
-    BoundWitness, ConformanceInfo, Head, InterfaceInfo, RequirementInfo, RequirementNames,
+    BoundWitness, ConformanceInfo, Evidence, Head, InterfaceInfo, RequirementInfo, RequirementNames,
 };
 use conformances::{ConformanceUpdate, InterfaceUpdate};
 pub use declarations::key_of;

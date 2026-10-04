@@ -11,7 +11,7 @@ struct Buffer<T> {
     items: List<T>
 }
 
-conform Buffer<T: Show> to Sink<T> {
+conform Buffer<T: Show + Copy> to Sink<T> {
     fn take(buffer: inout Buffer<T>, item: T) uses io {
         print("{item}")
         buffer.items.push(item)
@@ -27,9 +27,10 @@ conform Buffer<T: Show> to Sink<T> {
         separator: String,
         limit: Int,
     ) -> Int
-        uses fs.write, io
+        uses io
     {
         for item in items {
+            print("{item}{separator}")
             buffer.items.push(item)
         }
         buffer.items.len()

@@ -1,0 +1,49 @@
+import driver as driver
+import driver.DbError as DbError
+import driver.Driver as Driver
+
+struct LoggingDriver {
+    executed: Int
+}
+
+struct MemoryDriver {
+    executed: Int
+    refuse: String
+}
+
+conform LoggingDriver to Driver {
+    fn execute(db: inout LoggingDriver, statement: String) -> Result<Int, DbError>
+        uses io
+    {
+        print("execute {statement}")
+        db.executed += 1
+        Ok(db.executed)
+    }
+}
+
+conform MemoryDriver to Driver {
+    fn execute(db: inout MemoryDriver, statement: String) -> Result<Int, DbError> {
+        if statement == db.refuse {
+            return Err(DbError.Rejected(statement))
+        }
+        db.executed += 1
+        Ok(db.executed)
+    }
+}
+
+fn report(result: Result<Int, DbError>) -> String {
+    match result {
+        Ok(applied) => "applied {applied}"
+        Err(DbError.Rejected(statement)) => "rejected {statement}"
+    }
+}
+
+fn main() uses io {
+    let statements = ["create users", "create posts"]
+    var logging = LoggingDriver(executed: 0)
+    var memory = MemoryDriver(executed: 0, refuse: "drop users")
+    print(report(driver.migrate(&logging, statements)))
+    print(report(driver.migrate(&memory, statements)))
+    print(report(driver.migrate(&memory, ["drop users"])))
+    print("{logging.executed} {memory.executed}")
+}

@@ -372,6 +372,20 @@ impl Checker<'_> {
             &self.table_storage.closures,
         )
     }
+    pub(super) fn insert_dictionaries(
+        &mut self,
+        key: ExprId,
+        value: Vec<Evidence>,
+    ) -> CheckResult<()> {
+        self.tables.insert_in(
+            |tables| &mut tables.dictionaries,
+            key,
+            value,
+            self.budget,
+            &mut self.resources.tables,
+            &self.table_storage.dictionaries,
+        )
+    }
     pub(super) fn insert_opt_flatten(&mut self, key: ExprId, value: bool) -> CheckResult<()> {
         self.tables.insert_in(
             |tables| &mut tables.opt_flatten,

@@ -215,8 +215,8 @@ enum NamedBound {
 /// One step of how a type meets an interface bound. An answer lists them in
 /// preorder: a conformance is followed by the evidence for each of its own
 /// interface bounds, in order.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Evidence {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Evidence {
     /// The asking generic's own bound, by its index among its witnesses.
     Bound(u32),
     Conformance(ConformanceId),
@@ -451,12 +451,22 @@ impl World {
                             break;
                         }
                     }
-                    missing |= hit.is_none();
+                    if hit.is_none() {
+                        if unsettled(meter, None, &args)? {
+                            unknown = true;
+                        } else {
+                            missing = true;
+                        }
+                    }
                     hit
                 }
                 _ => match self.conformance_for(meter, from, ty, interface, &args, scope)? {
                     None => {
-                        missing = true;
+                        if unsettled(meter, Some(ty), &args)? {
+                            unknown = true;
+                        } else {
+                            missing = true;
+                        }
                         None
                     }
                     Some(id) => {
@@ -695,6 +705,34 @@ fn instantiate_tys<M: Producer>(
     meter.work(substitution.len())?;
     drop(substitution);
     Ok(instantiated)
+}
+
+/// Whether a type or arguments still hold a part inference has not settled,
+/// or one that already failed: no conformance can be ruled out for them yet.
+fn unsettled<M: Producer>(meter: &M, ty: Option<&Ty>, args: &[Ty]) -> Result<bool, M::Error> {
+    meter.nodes(1)?;
+    meter.prepay_retirement(1)?;
+    let mut pending = Vec::new();
+    let mut capacity = 0;
+    meter.grow(
+        &mut pending,
+        &mut capacity,
+        args.len() + usize::from(ty.is_some()),
+    )?;
+    pending.extend(ty);
+    pending.extend(args);
+    while let Some(ty) = pending.pop() {
+        meter.work(1)?;
+        if matches!(ty, Ty::Var(_) | Ty::Error | Ty::Never) {
+            return Ok(true);
+        }
+        for child in ty.children() {
+            meter.work(1)?;
+            meter.grow(&mut pending, &mut capacity, 1)?;
+            pending.push(child);
+        }
+    }
+    Ok(false)
 }
 
 fn equal_tys<M: Producer>(meter: &M, left: &[Ty], right: &[Ty]) -> Result<bool, M::Error> {
@@ -959,7 +997,7 @@ impl World {
                         "interface-bound-place",
                         span,
                         format_args!(
-                            "an interface bound goes on a function's or a conformance's type parameter, where a call can go through it; a type's or an interface's own parameters take derived traits only, a rule that is reserved, not frozen, until a program compiles with an interface bound (ADR-0122)"
+                            "an interface bound goes on a function's or a conformance's type parameter, where a call can go through it; a type's or an interface's own parameters take derived traits only"
                         ),
                     )?;
                     continue;
@@ -993,14 +1031,6 @@ impl World {
                     drop(args);
                     continue;
                 }
-                diagnostics.error(
-                    meter,
-                    "unexecuted-bound",
-                    span,
-                    format_args!(
-                        "interface bounds are checked but not run yet: G-046's execution stage passes conformances to the code that takes a bound, and until it lands a program with one does not compile"
-                    ),
-                )?;
                 let witness = bootstrap::materialize::record(meter, || {
                     Ok(BoundWitness {
                         param: param_index,

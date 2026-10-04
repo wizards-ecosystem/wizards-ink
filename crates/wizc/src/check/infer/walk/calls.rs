@@ -512,6 +512,13 @@ impl<'a> Walk<'a> {
                     args: sources,
                 },
             )?;
+            // How the call meets its callee's interface bounds is known once its
+            // types are final; until then its entry is empty.
+            if let CallTarget::Fn(id) = target
+                && !checker.world.fn_info(id).witnesses.is_empty()
+            {
+                checker.insert_dictionaries(expr, Vec::new())?;
+            }
             checker.push_call_type_args(expr, generic_args)?;
             // A call result can be larger than its parts by more than a constant
             // ([ADR-0121]), so the ceiling is charged where the growth happens.

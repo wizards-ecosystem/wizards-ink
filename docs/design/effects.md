@@ -157,8 +157,10 @@ data**. The rule (Flix's, proven livable):
   but not stored or returned. Behavior facets remain exact for a concrete value and become
   unknown when a structural annotation erases them.
 - Interface requirements may carry `uses` ceilings that every conformance must fit
-  ([ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md)); they arrive
-  with explicit interfaces at M1.
+  ([ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md)): an
+  implementation is held under its requirement's ceiling where its conformance is declared
+  (`ceiling-exceeded`), and a call through a bound carries the ceiling
+  ([chapter 10](../spec/10-traits.md#calling-through-a-bound)).
 
 The two rules answer two different questions, and both stay. A parameter callback is
 polymorphic because its supplier is the call site, where the concrete summary is known

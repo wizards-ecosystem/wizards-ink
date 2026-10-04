@@ -154,6 +154,11 @@ This is not `dead-effect`, and it is not silent either: `wzi effects` renders it
 `later: authority-free (reserves io)`. Reservation is only for `pub`; inside a module, a dead
 clause is a dead clause.
 
+An interface requirement's clause is a ceiling of the same kind: every implementation's
+inferred authority fits under it, checked where its conformance is declared
+(`ceiling-exceeded`), and a call through a bound carries the ceiling as its authority, with
+every behavior facet ([chapter 10](10-traits.md#calling-through-a-bound)).
+
 ## What is not an authority effect
 
 **Panics are not effects.** A panic is a bug (an overflow, an index out of bounds, a failed
@@ -210,10 +215,3 @@ without impersonating another module's authority or requiring a compiler change.
   [design/effects.md](../design/effects.md) and needs the v0.3 capability runtime.
 - **`ambient`.** The convenience-mode authority effect ([design/authority.md](../design/authority.md),
   [ADR-0039](../decisions/0039-ambient-boundary.md)) is not implemented.
-- **Running a call through an interface bound.** The checker holds each implementation
-  under its requirement's `uses` ceiling where its conformance is declared
-  (`ceiling-exceeded`), and gives a call through a bound that ceiling as authority and
-  every behavior facet ([chapter 10](10-traits.md#interfaces),
-  [ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md)). Running such
-  a call waits for G-046's execution stage, so a program with an interface bound is
-  refused with `unexecuted-bound`.

@@ -484,28 +484,31 @@ fn every_interface_code_is_explained() {
         "duplicate-conformance",
         "foreign-conformance",
         "interface-bound-place",
-        "unexecuted-bound",
+        "bounded-fn-value",
     ] {
         let explanation = wizc::explain::explain(code).expect("an explanation");
         assert!(!explanation.contains("unchecked-interface"), "{code}");
     }
     assert!(wizc::explain::explain("unchecked-interface").is_none());
+    assert!(wizc::explain::explain("unexecuted-bound").is_none());
 }
 
-/// Both formatter programs check, and the one thing each is refused is its
-/// interface bound, which runs from the execution stage.
+/// Both formatter programs check, and the first runs: its call through a
+/// bound sits in a closure.
 #[test]
-fn interface_declarations_check_and_their_bounds_wait_for_execution() {
-    for source in [
-        include_str!(
-            "fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-01.wzi"
+fn the_formatter_programs_check_and_run() {
+    clean(include_str!(
+        "fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-02.wzi"
+    ));
+    assert_eq!(
+        run_everywhere(
+            include_str!(
+                "fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-01.wzi"
+            ),
+            &[]
         ),
-        include_str!(
-            "fixtures/embedded/programs/fmt/interface_declarations_format_idempotently-02.wzi"
-        ),
-    ] {
-        assert_eq!(codes(source), ["unexecuted-bound"], "{source}");
-    }
+        "(1, 2)\n"
+    );
 }
 
 /// Loads `main` with the named modules beside it.
@@ -584,7 +587,8 @@ fn run_everywhere(main: &str, modules: &[(&str, &str)]) -> String {
 
 /// A program conforms its own type to its own interface, and a standard type
 /// to an interface it declares; each function the block declares is called
-/// by dot and by name on every backend.
+/// by dot and by name on every backend. A standard type conformed to the
+/// prelude's interface belongs to neither, and is refused.
 #[test]
 fn a_conformance_lives_with_the_type_or_the_interface() {
     assert_eq!(
@@ -596,6 +600,339 @@ fn a_conformance_lives_with_the_type_or_the_interface() {
         ),
         "(1, 2)\n#7\n3 items\n(3, 4)\n"
     );
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/interfaces/a_conformance_lives_with_the_type_or_the_interface-02.wzi"
+        )),
+        ["foreign-conformance"]
+    );
+}
+
+/// The diagnostics `main` draws with the named modules beside it, each
+/// module's in order, and what each says.
+fn refusals(main: &str, modules: &[(&str, &str)]) -> Vec<(&'static str, String)> {
+    let loaded = project::with_prelude(group(main, modules)).unwrap();
+    let checked = project::check_modules(&loaded, 0).unwrap();
+    checked
+        .module_tables()
+        .iter()
+        .flat_map(|table| table.diagnostics.iter())
+        .map(|diagnostic| (diagnostic.code, diagnostic.message.clone()))
+        .collect()
+}
+
+/// Requires one refusal, with its code and a phrase of its message.
+fn refused_once(main: &str, modules: &[(&str, &str)], code: &str, says: &str) {
+    let found = refusals(main, modules);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, code, "{found:?}");
+    assert!(found[0].1.contains(says), "{}", found[0].1);
+}
+
+/// Runs every `test` block on the tree walker and on the VM, each of which
+/// must pass.
+fn tests_pass_everywhere(main: &str) {
+    let main = main.to_string();
+    std::thread::spawn(move || {
+        let loaded = project::with_prelude(group(&main, &[])).unwrap();
+        let checked = project::check_modules(&loaded, 0).unwrap();
+        let units: Vec<_> = loaded.iter().map(|module| module.unit()).collect();
+        let walked = wizc::interp::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None)
+            .expect("the tree walker runs the tests");
+        let compiled = wizc::vm::run_tests(&checked, &units, wizc::interp::eval::TEST_SEED, None)
+            .expect("the VM runs the tests");
+        for outcome in [walked, compiled] {
+            assert!(!outcome.tests.is_empty());
+            for test in outcome.tests {
+                assert_eq!(test.failure, None, "{}", test.name);
+            }
+        }
+    })
+    .join()
+    .expect("no panic");
+}
+
+/// A serializer and a decoder are interfaces a type conforms to by saying
+/// so: a list serializes when its elements do, and a round trip goes
+/// through both bounds. A function with a requirement's shape and no
+/// conformance does not make its type conform.
+#[test]
+fn a_serializer_and_decoder_conform_explicitly() {
+    assert_eq!(
+        run_everywhere(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-01.wzi"
+            ),
+            &[]
+        ),
+        "3,4\n[1;2;3]\n[3,4;5,6]\ndecoded (3, 4)\ntwo fields expected in `7`\n"
+    );
+    refused_once(
+        include_str!(
+            "fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-02.wzi"
+        ),
+        &[],
+        "missing-bound",
+        "no conformance of `Point` to `Serialize` holds",
+    );
+}
+
+const SINK: &str = include_str!("fixtures/embedded/programs/interfaces/sink-01.wzi");
+
+/// A sink's requirement grants `io`: one sink prints, another keeps lines
+/// without any authority, and one that writes files is refused where its
+/// conformance is declared.
+#[test]
+fn a_logger_sink_keeps_its_authority_ceiling() {
+    assert_eq!(
+        run_everywhere(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_logger_sink_keeps_its_authority_ceiling-01.wzi"
+            ),
+            &[("sink", SINK)]
+        ),
+        "> started\n> stopped\nkept, quiet\n"
+    );
+    refused_once(
+        include_str!(
+            "fixtures/embedded/programs/interfaces/a_logger_sink_keeps_its_authority_ceiling-02.wzi"
+        ),
+        &[("sink", SINK)],
+        "ceiling-exceeded",
+        "`write` uses fs.write, outside the ceiling `Sink.write` declares",
+    );
+}
+
+const DRIVER: &str = include_str!("fixtures/embedded/programs/interfaces/driver-01.wzi");
+
+/// A migration written once against a driver interface runs on a logging
+/// driver and an in-memory one, each changing the caller's driver through
+/// `inout`; a substitute must have the requirement's signature exactly.
+#[test]
+fn a_database_driver_is_swapped_by_conformance() {
+    assert_eq!(
+        run_everywhere(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_database_driver_is_swapped_by_conformance-01.wzi"
+            ),
+            &[("driver", DRIVER)]
+        ),
+        "execute create users\nexecute create posts\napplied 2\napplied 2\nrejected drop users\n2 2\n"
+    );
+    refused_once(
+        include_str!(
+            "fixtures/embedded/programs/interfaces/a_database_driver_is_swapped_by_conformance-02.wzi"
+        ),
+        &[("driver", DRIVER)],
+        "requirement-mismatch",
+        "returns `Result<Int, DbError>`",
+    );
+}
+
+/// An iterator is an interface like any other: a generic total and collect
+/// advance two kinds of iterator through their bound, and an iterator whose
+/// `next` cannot advance its caller's state is refused.
+#[test]
+fn an_iterator_is_a_conformance_not_a_privilege() {
+    assert_eq!(
+        run_everywhere(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-01.wzi"
+            ),
+            &[]
+        ),
+        "10 0\niterators are conformances 0\n"
+    );
+    refused_once(
+        include_str!(
+            "fixtures/embedded/programs/interfaces/an_iterator_is_a_conformance_not_a_privilege-02.wzi"
+        ),
+        &[],
+        "requirement-mismatch",
+        "its parameter `counter` is `inout` in only one of them",
+    );
+}
+
+/// Two error types convert into the program's own through the prelude's
+/// interface, called through a bound; a conversion that exercises authority
+/// is refused, because the requirement has no `uses` clause.
+#[test]
+fn an_error_converts_through_the_prelude_interface() {
+    assert_eq!(
+        run_everywhere(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-01.wzi"
+            ),
+            &[]
+        ),
+        "started 8084\nmissing setting `host`\n`four` is not a number\n"
+    );
+    refused_once(
+        include_str!(
+            "fixtures/embedded/programs/interfaces/an_error_converts_through_the_prelude_interface-02.wzi"
+        ),
+        &[],
+        "ceiling-exceeded",
+        "`ConvertsTo.convert` has no `uses` clause, so it admits none",
+    );
+}
+
+/// Middleware layers compose into one through a conditional conformance,
+/// with hooks before and after the handler; a layer that keeps the handler
+/// it was lent is refused.
+#[test]
+fn http_middleware_composes_through_an_interface() {
+    assert_eq!(
+        run_everywhere(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/http_middleware_composes_through_an_interface-01.wzi"
+            ),
+            &[]
+        ),
+        "-> /home\n<- 200\n200 page /home\n-> /admin\n<- 401\n401 denied\n"
+    );
+    refused_once(
+        include_str!(
+            "fixtures/embedded/programs/interfaces/http_middleware_composes_through_an_interface-02.wzi"
+        ),
+        &[],
+        "requirement-mismatch",
+        "its parameter `next` is a function the requirement lends for the call",
+    );
+}
+
+/// A recording mock conforms beside the real mailer, and the code under test
+/// runs with either; its test block passes on every backend that runs tests.
+/// A mock must supply the requirement by its name.
+#[test]
+fn a_mock_conforms_beside_the_real_implementation() {
+    let source = include_str!(
+        "fixtures/embedded/programs/interfaces/a_mock_conforms_beside_the_real_implementation-01.wzi"
+    );
+    assert_eq!(
+        run_everywhere(source, &[]),
+        "smtp mail.example: ada: welcome\n1 sent\n2 recorded\nada: welcome; lin: welcome\n"
+    );
+    tests_pass_everywhere(source);
+    assert_eq!(
+        codes(include_str!(
+            "fixtures/embedded/programs/interfaces/a_mock_conforms_beside_the_real_implementation-02.wzi"
+        )),
+        ["unknown-requirement", "missing-requirement"]
+    );
+}
+
+/// A pair conforms when its elements do, nested as deep as the values go;
+/// a pair of a type that does not conform is refused where it is used.
+#[test]
+fn a_conditional_generic_conformance_needs_its_bound() {
+    assert_eq!(
+        run_everywhere(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-01.wzi"
+            ),
+            &[]
+        ),
+        "<(1, 2) (3, 4)>\n<#1 #2>, <#3 #4>\n<<(1, 2) (1, 2)> <(1, 2) (1, 2)>>\n"
+    );
+    refused_once(
+        include_str!(
+            "fixtures/embedded/programs/interfaces/a_conditional_generic_conformance_needs_its_bound-02.wzi"
+        ),
+        &[],
+        "missing-bound",
+        "`Label` must conform to `Describe` here",
+    );
+}
+
+/// Calls through a bound by dot, by name and with a label; a generic passing
+/// its bound on; a bound met by a conformance that has its own, to any depth;
+/// closures that carry the dictionaries, stored and not; an `inout` receiver
+/// written back; an interface with an argument; and a requirement returning
+/// `Self`. A function with a bound is not a value.
+#[test]
+fn an_interface_bound_dispatches_on_every_backend() {
+    assert_eq!(
+        run_everywhere(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/an_interface_bound_dispatches_on_every_backend-01.wzi"
+            ),
+            &[]
+        ),
+        "(1, 2) (1, 2) (1, 2)\n#7 #7 #7\n<<(1, 2) (1, 2)> <(1, 2) (1, 2)>>\n<#1 #2>, <#3 #4>\n<(1, 2) (3, 4)>\n6 6\n(1, 2)\n12 abababab\n"
+    );
+    refused_once(
+        include_str!(
+            "fixtures/embedded/programs/interfaces/an_interface_bound_dispatches_on_every_backend-02.wzi"
+        ),
+        &[],
+        "bounded-fn-value",
+        "`show` has an interface bound, so it can only be called directly",
+    );
+}
+
+/// A call through a bound is an ordinary call, so the guest-call depth limit
+/// refuses it like any other: the tree walker, the VM and the native tier
+/// print the same output and fail the same way at the first call through a
+/// bound that would go one frame too deep.
+#[test]
+fn a_call_through_a_bound_meets_the_depth_limit_like_any_call() {
+    std::thread::spawn(|| {
+        let source = include_str!(
+            "fixtures/embedded/programs/interfaces/an_interface_bound_dispatches_on_every_backend-01.wzi"
+        );
+        let loaded = project::with_prelude(group(source, &[])).unwrap();
+        let checked = project::check_modules(&loaded, 0).unwrap();
+        let units: Vec<_> = loaded.iter().map(|module| module.unit()).collect();
+        let launch = wizc::authority::Launch::unflagged(&checked);
+        let profile = wizc::execution::ExecutionOptions { max_call_depth: 2 }
+            .validate()
+            .unwrap();
+        let program = wizc::vm::compile(&checked, &units).expect("the program compiles");
+        let native = wizc::native::NativeProgram::compile(&program).expect("it lowers natively");
+        let mut outcomes = Vec::new();
+        for backend in ["tree walker", "VM", "native tier"] {
+            let mut driver =
+                wizc::runtime::SimulationDriver::with_profile(wizc::interp::eval::TEST_SEED, profile);
+            driver.strategy = wizc::runtime::ScheduleStrategy::Fifo;
+            let outcome = match backend {
+                "tree walker" => wizc::interp::run_main_with_profile(
+                    &checked,
+                    &units,
+                    &launch,
+                    &mut driver,
+                    profile,
+                ),
+                "VM" => {
+                    wizc::vm::run_main_with_profile(&checked, &units, &launch, &mut driver, profile)
+                }
+                _ => wizc::vm::run_main_on(
+                    &checked,
+                    &units,
+                    &launch,
+                    &mut driver,
+                    profile,
+                    Some(wizc::vm::NativeTier {
+                        program: &program,
+                        native: &native,
+                    }),
+                ),
+            };
+            outcomes.push((backend, outcome.code, outcome.failure, driver.stdout));
+        }
+        for (backend, code, failure, stdout) in &outcomes {
+            assert_eq!(*code, 1, "{backend}");
+            assert_eq!(stdout, "", "{backend}");
+            let failure = failure.as_deref().expect("a failure");
+            assert!(
+                failure.contains("resource limit reached: guest-call-depth (limit 2, attempted 3)"),
+                "{backend}: {failure}"
+            );
+            assert_eq!(Some(failure), outcomes[0].2.as_deref(), "{backend}");
+        }
+    })
+    .join()
+    .expect("no panic");
 }
 
 const SHAPES: &str = include_str!("fixtures/embedded/programs/interfaces/shapes-01.wzi");

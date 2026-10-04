@@ -260,15 +260,64 @@ A call through a bound carries its requirement's ceiling as authority, supplied 
 caller's type argument, and every behavior facet, because the implementation it reaches is
 chosen by that argument.
 
-The checker resolves and checks all of this today. Running it needs conformances passed to
-the code that takes a bound, which G-046's execution stage delivers: until it lands, every
-interface bound is refused with `unexecuted-bound`, so a program with one does not
-compile, and under [ADR-0122](../decisions/0122-the-freeze-covers-what-compiles.md) the
-rules of this section are reserved, not frozen, until one does.
+```wzi
+interface Iterator<Item> {
+    fn next(items: inout Self) -> Item?
+}
+
+struct Countdown {
+    from: Int
+}
+
+conform Countdown to Iterator<Int> {
+    fn next(counter: inout Countdown) -> Int? {
+        if counter.from == 0 {
+            return None
+        }
+        counter.from -= 1
+        Some(counter.from + 1)
+    }
+}
+
+fn total<I: Iterator<Int>>(items: inout I) -> Int {
+    var sum = 0
+    loop {
+        match items.next() {
+            Some(n) => {
+                sum += n
+            }
+            None => break
+        }
+    }
+    sum
+}
+
+fn main() uses io {
+    var counter = Countdown(from: 4)
+    print("{total(&counter)} {counter.from}") // 10 0
+}
+```
+
+A call through a bound is an ordinary call of the implementation the type argument's
+conformance supplies: an `inout` receiver is written back, and a panic or the call-depth
+limit stops it as it stops any call. The conformance is chosen where a call to the bounded
+function is written, from the type arguments there, so:
+
+- A bound's type argument must be settled where the call is written. One that nothing
+  settles is `cannot-infer`; written type arguments settle it, as in
+  `first_of<List<Point>, Point>(points)`.
+- A function with an interface bound is called and never passed as a value
+  (`bounded-fn-value`), because a function type has no place for the conformances a call
+  passes. A closure that makes the call is a value: `values.map(fn(v) { describe(v) })`.
 
 ### What interfaces do not have
 
 No default implementations, no interfaces extending interfaces, no interface values or
 existential types, no requirement-level type parameters, and no associated types or
-constants. Each is outside ADR-0133 and waits for a program that needs it. One prelude
-error-conversion interface will serve `try` across differing error types under G-057.
+constants. Each is outside ADR-0133 and waits for a program that needs it.
+
+The prelude declares one interface, `ConvertsTo<Target>`, whose one requirement,
+`fn convert(error: Self) -> Target`, has no `uses` clause, so a conversion exercises no
+authority. An error type conforms to it for each error type it converts into. `try`
+converts through it under G-057 ([chapter 7](07-errors.md)); until then a conversion is
+an ordinary call through a bound.

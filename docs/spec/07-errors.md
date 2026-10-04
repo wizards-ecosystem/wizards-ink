@@ -58,7 +58,10 @@ fn load_config(path: String) -> Result<Config, ConfigError> {
 - A function containing `try` must return `Result<_, E2>` where the propagated `E`
   converts to `E2`. In the implemented surface, `E` and `E2` must be the same type;
   interface-based error conversion is accepted M1 work under
-  [ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md).
+  [ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md). The prelude
+  declares the interface it converts through, `ConvertsTo<Target>`
+  ([chapter 10](10-traits.md#what-interfaces-do-not-have)); until `try` uses it under
+  G-057, a conversion is a call, `error.convert()`.
 - Scanning the left edge of a function shows every failure point, which is why the prefix
   form won over postfix `?`.
 

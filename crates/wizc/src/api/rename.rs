@@ -2821,6 +2821,13 @@ fn same_semantics(
             || !same_map(
                 meter,
                 4,
+                &before.dictionaries,
+                &after.dictionaries,
+                |meter, before, after| same_iter(meter, before.iter(), after.iter()),
+            )?
+            || !same_map(
+                meter,
+                4,
                 &before.field_res,
                 &after.field_res,
                 |meter, before, after| same_scalar(meter, before, after),

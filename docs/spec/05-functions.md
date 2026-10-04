@@ -203,7 +203,8 @@ The call site says so, and the place has to be one:
   argument is evaluated.
 - **Only called, never passed.** A function with an `inout` parameter is not a value:
   `let f = bump` is `inout-fn-value`. A `fn(Int)` type has nowhere to say that its
-  argument is written back.
+  argument is written back. A function with an interface bound is not one either
+  (`bounded-fn-value`, [chapter 10](10-traits.md#calling-through-a-bound)).
 
 A function whose first parameter is `inout` is dot-callable on a mutable place, and the
 receiver is the `inout` argument, so `xs.push_twice(7)` is `push_twice(&xs, 7)`. On a `let`

@@ -1,0 +1,125 @@
+interface Describe {
+    fn describe(value: Self) -> String
+}
+
+interface Counter {
+    fn bump(counter: inout Self, by: Int) -> Int
+}
+
+interface Pick<T> {
+    fn pick(source: Self, index: Int) -> T
+}
+
+interface Double {
+    fn double(value: Self) -> Self
+}
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+struct Pair<T> {
+    first: T
+    second: T
+}
+
+struct Tally {
+    total: Int
+}
+
+conform Point to Describe {
+    fn describe(point: Point) -> String {
+        "({point.x}, {point.y})"
+    }
+}
+
+conform Int to Describe {
+    fn describe(n: Int) -> String {
+        "#{n}"
+    }
+}
+
+conform Pair<T: Describe> to Describe {
+    fn describe(pair: Pair<T>) -> String {
+        "<{pair.first.describe()} {describe(pair.second)}>"
+    }
+}
+
+conform Tally to Counter {
+    fn bump(tally: inout Tally, by: Int) -> Int {
+        tally.total += by
+        tally.total
+    }
+}
+
+conform Int to Double {
+    fn double(n: Int) -> Int {
+        n * 2
+    }
+}
+
+conform String to Double {
+    fn double(text: String) -> String {
+        "{text}{text}"
+    }
+}
+
+conform List<T: Copy> to Pick<T> {
+    fn pick(items: List<T>, index: Int) -> T {
+        items[index]
+    }
+}
+
+fn twice<T: Describe + Copy>(value: T) -> String {
+    "{value.describe()} {describe(value)} {describe(value: value)}"
+}
+
+fn through<T: Describe + Copy>(value: T) -> String {
+    twice(value)
+}
+
+fn wrapped<T: Describe + Copy>(value: T, depth: Int) -> String {
+    if depth == 0 {
+        return value.describe()
+    }
+    wrapped(Pair(first: value, second: value), depth - 1)
+}
+
+fn all<T: Describe>(values: List<T>) -> String {
+    values.map(fn(value) { value.describe() }).join(", ")
+}
+
+fn later<T: Describe + Copy>(value: T) -> fn() -> String {
+    fn() { fn() { value.describe() }() }
+}
+
+fn bump_all<C: Counter>(counter: inout C, steps: List<Int>) -> Int {
+    var last = 0
+    for step in steps {
+        last = counter.bump(step)
+    }
+    last
+}
+
+fn first_of<S: Pick<T>, T: Describe>(source: S) -> String {
+    source.pick(0).describe()
+}
+
+fn quadruple<T: Double>(value: T) -> T {
+    value.double().double()
+}
+
+fn main() uses io {
+    let point = Point(x: 1, y: 2)
+    print(twice(point))
+    print(through(7))
+    print(wrapped(point, 2))
+    print(all([Pair(first: 1, second: 2), Pair(first: 3, second: 4)]))
+    let saved = later(Pair(first: point, second: Point(x: 3, y: 4)))
+    print(saved())
+    var tally = Tally(total: 0)
+    print("{bump_all(&tally, [1, 2, 3])} {tally.total}")
+    print(first_of<List<Point>, Point>([point]))
+    print("{quadruple(3)} {quadruple("ab")}")
+}

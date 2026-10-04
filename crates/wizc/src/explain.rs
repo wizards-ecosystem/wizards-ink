@@ -1002,23 +1002,21 @@ An interface bound goes on a function's or a conformance's type parameter, where
 call can go through it. The parameters of a struct, an enum, or an interface take
 derived traits only: nothing calls through them.
 
-This rule can still change: no program compiles with an interface bound until G-046's
-execution stage, and under ADR-0122 a rule no program compiles with is reserved, not
-frozen.
-
 See docs/spec/10-traits.md.",
     ),
     (
-        "unexecuted-bound",
+        "bounded-fn-value",
         "\
-G-046 delivers interfaces in stages. The checker reads interface bounds, checks them
-where a generic is used, and resolves the calls that go through them, but running code
-that takes a bound needs each caller to pass the conformances it chose, and G-046's
-execution stage delivers that. Until it lands, a program with an interface bound does
-not compile. A program that calls a conformance's functions on concrete types compiles
-and runs now.
+A function with an interface bound is called, never passed as a value. Each call
+passes the conformances its types meet the bound with, chosen where the call is
+written, and a function type such as `fn(Point) -> String` has no place to carry
+them.
 
-See docs/spec/10-traits.md.",
+Pass a closure that makes the call instead:
+
+    values.map(fn(value) { describe(value) })
+
+See docs/spec/10-traits.md and docs/spec/05-functions.md.",
     ),
     (
         "no-unsafe",

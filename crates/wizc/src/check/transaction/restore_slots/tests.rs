@@ -145,11 +145,11 @@ fn table_storage_tracks_every_linear_map_owner_and_settlement() {
     drop(credits);
     assert!(storage.settled());
 
-    let retirement = limited(20, 0);
+    let retirement = limited(21, 0);
     assert_eq!(storage.retirement_work_in(&retirement), Ok(5));
-    assert_eq!(retirement.usage().work, 20);
+    assert_eq!(retirement.usage().work, 21);
 
-    let one_under = limited(19, 0);
+    let one_under = limited(20, 0);
     assert!(matches!(
         storage.retirement_work_in(&one_under),
         Err(CompilerError::BudgetExceeded { .. })

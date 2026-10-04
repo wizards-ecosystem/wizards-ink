@@ -1,0 +1,16 @@
+interface Iterator<Item> {
+    fn next(items: inout Self) -> Item?
+}
+
+struct Countdown {
+    from: Int
+}
+
+// An iterator advances its caller's state, so `next` takes it `inout`.
+conform Countdown to Iterator<Int> {
+    fn next(counter: Countdown) -> Int? {
+        if counter.from == 0 { None } else { Some(counter.from) }
+    }
+}
+
+fn main() {}

@@ -1,7 +1,11 @@
 //! What the checker says about interfaces, conformances and the bounds that
 //! name them ([ADR-0133](../../../../docs/decisions/0133-an-interface-is-conformed-to-explicitly.md)).
 
-use crate::check::{CallTarget, Checked};
+use crate::ast::{ExprId, ExprKind};
+use crate::check::types::{ConformanceId, StructId, Ty};
+use crate::check::world::{Evidence, Head};
+use crate::check::{CallTarget, CaptureSource, Checked};
+use crate::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::project;
 
@@ -409,16 +413,16 @@ fn an_interface_bound_goes_where_a_call_can_go_through_it() {
 ",
         ),
         "interface-bound-place",
-        "take derived traits only, a rule that is reserved, not frozen",
+        "a type's or an interface's own parameters take derived traits only",
     );
 }
 
-/// A call through a bound resolves to the requirement by dot and by name;
-/// what remains is the interim refusal of the bound itself.
+/// A call through a bound resolves to the requirement by dot, by name and
+/// with a label.
 #[test]
 fn a_call_on_a_bounded_parameter_reaches_the_requirement() {
     let source = with_describe(
-        "fn twice<T: Describe>(value: T) -> String {
+        "fn twice<T: Describe + Copy>(value: T) -> String {
     \"{value.describe()} {describe(value)} {describe(value: value)}\"
 }
 ",
@@ -430,7 +434,7 @@ fn a_call_on_a_bounded_parameter_reaches_the_requirement() {
         .flat_map(|table| table.diagnostics.iter())
         .map(|diagnostic| diagnostic.code)
         .collect();
-    assert_eq!(found, ["unexecuted-bound"]);
+    assert_eq!(found, Vec::<&str>::new());
     let targets: Vec<_> = checked.module_tables()[0]
         .call_res
         .values()
@@ -502,7 +506,7 @@ conform Point to Describe {{
 }}
 "
     );
-    assert_eq!(codes(&conforming), ["unexecuted-bound"]);
+    assert_eq!(codes(&conforming), Vec::<&str>::new());
 }
 
 #[test]
@@ -597,4 +601,281 @@ fn twice<T: Describe>(value: T) -> String {
         (location.span.start, location.span.end),
         (declared, declared + "describe".len() as u32)
     );
+}
+
+const PAIRS: &str = "interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+struct Pair<T> {
+    first: T
+    second: T
+}
+
+conform Point to Describe {
+    fn describe(point: Point) -> String {
+        \"({point.x}, {point.y})\"
+    }
+}
+
+conform Pair<T: Describe> to Describe {
+    fn describe(pair: Pair<T>) -> String {
+        \"<{pair.first.describe()} {pair.second.describe()}>\"
+    }
+}
+
+fn show<T: Describe>(value: T) -> String {
+    value.describe()
+}
+
+fn all<T: Describe + Copy>(values: List<T>) -> String {
+    values.map(fn(value) { show(Pair(first: value, second: value)) }).join(\", \")
+}
+
+fn main() uses io {
+    print(all([Point(x: 1, y: 2)]))
+}
+";
+
+/// The id of the conformance whose head is the struct named `name`.
+fn conformance_of(checked: &Checked, name: &str) -> ConformanceId {
+    let id = checked
+        .world
+        .structs
+        .iter()
+        .position(|info| info.name == name)
+        .expect("a declared struct");
+    let index = checked
+        .world
+        .conformances
+        .iter()
+        .position(|info| info.head == Some(Head::Struct(StructId(id as u32))))
+        .expect("a conformance of the struct");
+    ConformanceId(index as u32)
+}
+
+/// The call expression whose source starts where `text` does.
+fn call_at(module: &project::ModuleData, text: &str) -> ExprId {
+    let start = module.source.find(text).expect("the call is written") as u32;
+    let index = module
+        .ast()
+        .exprs
+        .iter()
+        .position(|expr| {
+            matches!(
+                expr.kind,
+                ExprKind::Call { .. } | ExprKind::MethodCall { .. }
+            ) && expr.span.start == start
+        })
+        .expect("a call starts there");
+    ExprId(index as u32)
+}
+
+/// A call to a bounded function records how its types meet each bound: a
+/// conformance followed by what meets the conformance's own bounds, down to
+/// the caller's own dictionary. A closure in a bounded function carries the
+/// function's dictionaries as its first captures, read from the slots after
+/// the function's parameters.
+#[test]
+fn a_call_records_how_each_bound_is_met() {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", PAIRS.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    let tables = &checked.module_tables()[0];
+    assert!(tables.diagnostics.is_empty(), "{:?}", tables.diagnostics);
+    let point = conformance_of(&checked, "Point");
+    let pair = conformance_of(&checked, "Pair");
+    assert_eq!(
+        tables.dictionaries[&call_at(&modules[0], "all([")],
+        [Evidence::Conformance(point)]
+    );
+    assert_eq!(
+        tables.dictionaries[&call_at(&modules[0], "show(Pair")],
+        [Evidence::Conformance(pair), Evidence::Bound(0)]
+    );
+    assert!(
+        !tables
+            .dictionaries
+            .contains_key(&call_at(&modules[0], "print("))
+    );
+    let all = checked
+        .world
+        .fns
+        .iter()
+        .find(|info| info.name == "all")
+        .expect("`all`");
+    let body = &tables.bodies[&all.body];
+    assert_eq!(body.slot_tys[1], Ty::Tuple(vec![Ty::Int]));
+    assert!(body.cells.contains(&1), "a shared closure reads the slot");
+    let closure = tables
+        .closures
+        .values()
+        .find(|info| info.captures.first() == Some(&CaptureSource::Local(1)))
+        .expect("the closure carries the dictionary first");
+    assert!(!closure.escaping);
+}
+
+/// A function with an interface bound, like one with an `inout` parameter,
+/// is called and never passed as a value, by its own name or a module's.
+#[test]
+fn a_function_with_a_bound_is_called_not_passed() {
+    refuses(
+        &with_describe(
+            "fn show<T: Describe>(value: T) -> String {
+    value.describe()
+}
+
+fn main() {
+    let shown = show
+}
+",
+        ),
+        "bounded-fn-value",
+        "`show` has an interface bound, so it can only be called directly",
+    );
+    let tools = "pub interface Describe {
+    fn describe(value: Self) -> String
+}
+
+pub fn show<T: Describe>(value: T) -> String {
+    value.describe()
+}
+
+pub fn bump(n: inout Int) {
+    n += 1
+}
+";
+    let main = "import tools as tools
+
+fn main() {
+    let shown = tools.show
+    let bumped = tools.bump
+}
+";
+    let found = errors(&[("main", main), ("tools", tools)]);
+    let codes: Vec<_> = found.iter().map(|diagnostic| diagnostic.code).collect();
+    assert_eq!(codes, ["bounded-fn-value", "inout-fn-value"], "{found:?}");
+    assert!(
+        found[0]
+            .message
+            .contains("`tools.show` has an interface bound"),
+        "{}",
+        found[0].message
+    );
+    assert!(
+        found[1]
+            .message
+            .contains("`tools.bump` has an inout parameter"),
+        "{}",
+        found[1].message
+    );
+}
+
+/// A bound's type that nothing in the program settles leaves no conformance
+/// to pass, so the call asks for an annotation; written type arguments
+/// settle it.
+#[test]
+fn a_bound_whose_type_nothing_settles_cannot_be_inferred() {
+    let source = |call: &str| {
+        with_describe(&format!(
+            "interface Pick<T> {{
+    fn pick(source: Self, index: Int) -> T
+}}
+
+conform Point to Describe {{
+    fn describe(point: Point) -> String {{
+        \"point\"
+    }}
+}}
+
+conform List<T: Copy> to Pick<T> {{
+    fn pick(items: List<T>, index: Int) -> T {{
+        items[index]
+    }}
+}}
+
+fn first_of<S: Pick<T>, T: Describe>(source: S) -> String {{
+    source.pick(0).describe()
+}}
+
+fn main() uses io {{
+    print({call})
+}}
+"
+        ))
+    };
+    refuses(
+        &source("first_of([Point(x: 1, y: 2)])"),
+        "cannot-infer",
+        "`first_of` needs it to choose a conformance to `Pick`",
+    );
+    assert_eq!(
+        codes(&source("first_of<List<Point>, Point>([Point(x: 1, y: 2)])")),
+        Vec::<&str>::new()
+    );
+}
+
+/// Settling how calls meet their bounds is part of the check's measured
+/// budget: the exact budget checks the program, and a unit under on work or
+/// storage, or a cancelled request, gives no result.
+#[test]
+fn dictionaries_are_settled_within_the_checks_budget() {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", PAIRS.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let check = |request: &CompilerRequest| {
+        project::check_modules_with_request(request, &crate::RootDatabase::default(), &modules, 0)
+    };
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    let expected = check(&measured).unwrap();
+    let usage = measured.usage();
+    measured.try_publish().unwrap();
+    let limits = |work: u64, storage: u64| {
+        CompilerRequest::new(
+            CompilerLimits {
+                operation_source_bytes: usage.operation_source_bytes,
+                modules: usage.modules,
+                import_edges: usage.import_edges,
+                program_targets: usage.program_targets,
+                work,
+                storage,
+                diagnostics: usage.diagnostics,
+                answer_bytes: usage.answer_bytes,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        )
+    };
+    let exact = limits(usage.work, usage.storage);
+    let checked = check(&exact).unwrap();
+    assert_eq!(exact.usage(), usage);
+    assert_eq!(
+        checked.module_tables()[0].dictionaries,
+        expected.module_tables()[0].dictionaries
+    );
+    exact.try_publish().unwrap();
+    for request in [
+        limits(usage.work - 1, usage.storage),
+        limits(usage.work, usage.storage - 1),
+    ] {
+        let error = check(&request).map(|_| ()).unwrap_err();
+        assert!(
+            matches!(error, CompilerError::BudgetExceeded { .. }),
+            "{error:?}"
+        );
+        assert_eq!(request.try_publish(), Err(error));
+    }
+    let cancelled = CompilerRequest::new(CompilerProfile::default());
+    cancelled.cancel_handle().cancel();
+    assert!(check(&cancelled).is_err());
+    assert!(cancelled.try_publish().is_err());
 }

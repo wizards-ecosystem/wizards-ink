@@ -24,7 +24,8 @@ use std::collections::HashMap;
 
 use crate::ast::{self, BinOp, ExprId, ExprKind, PatId, StrPart, UnOp};
 use crate::check::traits::TraitSet;
-use crate::check::types::{ConstId, FnId, ModuleId, Ty};
+use crate::check::types::{ConformanceId, ConstId, FnId, ModuleId, Ty};
+use crate::check::world::Evidence;
 use crate::check::{ArgSource, CallTarget, Checked, IndexKind, ModuleTables, NameRes, PatRes};
 use crate::interp::ModuleUnit;
 use crate::span::Span;
@@ -138,6 +139,7 @@ struct BodyPlan {
     info_key: ExprId,
     bounds_key: ExprId,
     params: u32,
+    dictionaries: Option<u32>,
     result_scalar: Option<ScalarType>,
     span: Span,
     closure: Option<ExprId>,
@@ -194,6 +196,10 @@ enum LoopLimit {
 struct FrameBuilder {
     module: ModuleId,
     param_bounds: Vec<TraitSet>,
+    /// A function's first dictionary register, after its parameters. A
+    /// closure has none: it carries its function's dictionaries as its first
+    /// captures.
+    dictionaries: Option<u32>,
     code: Vec<Op>,
     spans: Vec<Span>,
     /// Registers `0..slots` are the checker's local slots.
@@ -615,7 +621,8 @@ impl<'a> Compiler<'a> {
                         body,
                         info_key: body,
                         bounds_key: body,
-                        params,
+                        params: params + info.witnesses.len() as u32,
+                        dictionaries: Some(params),
                         result_scalar,
                         span,
                         closure: None,
@@ -644,6 +651,7 @@ impl<'a> Compiler<'a> {
                         info_key: body,
                         bounds_key,
                         params,
+                        dictionaries: None,
                         result_scalar,
                         span,
                         closure: None,
@@ -672,6 +680,7 @@ impl<'a> Compiler<'a> {
                         info_key: expr,
                         bounds_key: expr,
                         params,
+                        dictionaries: None,
                         result_scalar,
                         span,
                         closure: Some(expr),
@@ -694,6 +703,7 @@ impl<'a> Compiler<'a> {
             info_key,
             bounds_key,
             params,
+            dictionaries,
             result_scalar,
             span,
             closure,
@@ -751,6 +761,7 @@ impl<'a> Compiler<'a> {
             loops: Vec::new(),
             scopes: 0,
             param_bounds,
+            dictionaries,
         });
 
         for (index, pattern) in patterns.into_iter().enumerate() {

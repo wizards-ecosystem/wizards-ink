@@ -27,7 +27,219 @@ impl CallState {
     }
 }
 
+/// A call through an interface bound, with its arguments already seated.
+struct BoundCall {
+    dst: Reg,
+    window: Reg,
+    count: u32,
+    table: u32,
+    span: Span,
+}
+
+/// A dictionary being built: its conformance's index sits at `start`, and
+/// the dictionaries for that conformance's own bounds follow it.
+struct OpenDictionary {
+    dst: Reg,
+    start: Reg,
+    size: u32,
+    filled: u32,
+}
+
 impl<'a> Compiler<'a> {
+    /// The registers a call's window holds after its arguments: one per
+    /// dictionary it passes.
+    fn dictionary_registers(&self, target: CallTarget) -> u32 {
+        let world = &self.checked.world;
+        match target {
+            CallTarget::Fn(id) => world.fn_info(id).witnesses.len() as u32,
+            CallTarget::Requirement { interface, .. } => world
+                .conformances
+                .iter()
+                .filter(|conformance| conformance.interface == Some(interface))
+                .map(|conformance| conformance.witnesses.len() as u32)
+                .max()
+                .unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    fn dictionary_root(&mut self, bound: u32) -> Root {
+        match self.frame().dictionaries {
+            Some(first) => Root::Local(first + bound),
+            None => Root::Capture(bound),
+        }
+    }
+
+    /// Builds the dictionaries a call passes into the registers from `first`
+    /// on, and says how many there are. Each is a tuple of its conformance's
+    /// index and the dictionaries for that conformance's own bounds.
+    fn pass_dictionaries(
+        &mut self,
+        first: Reg,
+        steps: &[Evidence],
+        span: Span,
+        pending: &[CleanupDrop],
+    ) -> u32 {
+        let mut open: Vec<OpenDictionary> = Vec::new();
+        let mut passed = 0;
+        for step in steps {
+            let dst = match open.last() {
+                Some(parent) => parent.start + 1 + parent.filled,
+                None => first + passed,
+            };
+            match *step {
+                Evidence::Bound(bound) => {
+                    let root = self.dictionary_root(bound);
+                    self.emit_pending(Op::Load(dst, root), span, pending);
+                }
+                Evidence::Conformance(id) => {
+                    let size = self.checked.world.conformance_info(id).witnesses.len() as u32;
+                    let start = self.temps(1 + size);
+                    self.emit_pending(Op::Int(start, i64::from(id.0)), span, pending);
+                    if size > 0 {
+                        open.push(OpenDictionary {
+                            dst,
+                            start,
+                            size,
+                            filled: 0,
+                        });
+                        continue;
+                    }
+                    self.emit_pending(Op::Tuple(dst, start, 1), span, pending);
+                }
+            }
+            loop {
+                let Some(parent) = open.last_mut() else {
+                    passed += 1;
+                    break;
+                };
+                parent.filled += 1;
+                if parent.filled < parent.size {
+                    break;
+                }
+                let done = open.pop().expect("an open dictionary");
+                self.emit_pending(
+                    Op::Tuple(done.dst, done.start, 1 + done.size),
+                    span,
+                    pending,
+                );
+            }
+        }
+        passed
+    }
+
+    /// Calls the implementation the dictionary for `bound` names: it compares
+    /// the dictionary's conformance with each conformance to the interface,
+    /// and passes the dictionaries for that conformance's own bounds after the
+    /// arguments.
+    fn call_through_bound(
+        &mut self,
+        call: BoundCall,
+        interface: crate::check::types::InterfaceId,
+        requirement: u32,
+        bound: u32,
+        pending: &[CleanupDrop],
+    ) {
+        let BoundCall {
+            dst,
+            window,
+            count,
+            table,
+            span,
+        } = call;
+        let world = &self.checked.world;
+        let arms: Vec<(ConformanceId, FnId, u32)> = world
+            .conformances
+            .iter()
+            .enumerate()
+            .filter(|(_, conformance)| conformance.interface == Some(interface))
+            .map(|(index, conformance)| {
+                let implementation = conformance.implementations[requirement as usize]
+                    .expect("a conformance in a checked program implements every requirement");
+                (
+                    ConformanceId(index as u32),
+                    implementation,
+                    conformance.witnesses.len() as u32,
+                )
+            })
+            .collect();
+        if arms.is_empty() {
+            let text = format!(
+                "no type conforms to `{}`, so nothing reaches this call",
+                world.interface_info(interface).name
+            );
+            let pool = self.program.intern_string(&text);
+            let reg = self.temp();
+            self.emit_pending(Op::Str(reg, pool), span, pending);
+            self.emit_pending(Op::Panic(reg), span, pending);
+            return;
+        }
+        let dictionary = self.temp();
+        let root = self.dictionary_root(bound);
+        self.emit_pending(Op::Load(dictionary, root), span, pending);
+        let index = self.temp();
+        self.emit_pending(Op::Project(index, dictionary, 0), span, pending);
+        let hint = self
+            .frame()
+            .scalar_hints
+            .get(dst as usize)
+            .copied()
+            .flatten();
+        let mut ends = Vec::new();
+        for (position, (id, implementation, size)) in arms.iter().copied().enumerate() {
+            let next = if position + 1 < arms.len() {
+                let wanted = self.temp();
+                self.emit_pending(Op::Int(wanted, i64::from(id.0)), span, pending);
+                let same = self.temp();
+                self.emit_pending(Op::Eq(same, index, wanted), span, pending);
+                Some(self.emit_pending(Op::JumpIfFalse(same, 0), span, pending))
+            } else {
+                None
+            };
+            for nested in 0..size {
+                self.emit_pending(
+                    Op::Project(window + count + nested, dictionary, 1 + nested),
+                    span,
+                    pending,
+                );
+            }
+            let returns = scalar_type(&self.checked.world.fn_info(implementation).ret);
+            let target = if hint.flatten() == returns {
+                if let Some(hint) = hint {
+                    self.set_scalar_hint(dst, hint);
+                }
+                dst
+            } else {
+                let result = self.temp();
+                self.set_scalar_hint(result, returns);
+                result
+            };
+            self.emit_pending(
+                Op::Call(
+                    target,
+                    Callee::Fn(implementation),
+                    window,
+                    count + size,
+                    table,
+                ),
+                span,
+                pending,
+            );
+            if target != dst {
+                self.emit(Op::Move(dst, target), span);
+            }
+            if let Some(next) = next {
+                ends.push(self.emit(Op::Jump(0), span));
+                let here = self.here();
+                self.patch(next, here);
+            }
+        }
+        let end = self.here();
+        for jump in ends {
+            self.patch(jump, end);
+        }
+    }
+
     pub(super) fn call_value(
         &mut self,
         expr: ExprId,
@@ -138,9 +350,17 @@ impl<'a> Compiler<'a> {
                 .first()
                 .is_some_and(|p| p.inout),
             CallTarget::Builtin(id) => self.checked.world.builtin(id).first_inout,
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            } => self.checked.world.interface_info(interface).requirements[requirement as usize]
+                .params
+                .first()
+                .is_some_and(|p| p.inout),
             _ => false,
         };
-        let window = self.temps(res.args.len() as u32);
+        let window = self.temps(res.args.len() as u32 + self.dictionary_registers(res.target));
         let filled = vec![false; res.args.len()];
         let given = Vec::with_capacity(args.len());
         let mut state = CallState {
@@ -300,24 +520,42 @@ impl<'a> Compiler<'a> {
             }
         }
 
+        let table = self.program.intern_writebacks(writebacks);
+        let count = res.args.len() as u32;
         let callee = match res.target {
-            CallTarget::Fn(id) => Callee::Fn(id),
-            CallTarget::Builtin(id) => Callee::Builtin(id),
-            CallTarget::StructCtor(id) => Callee::Struct(id),
-            CallTarget::Variant(enm, index) => Callee::Variant(enm, index),
+            CallTarget::Fn(id) => Some(Callee::Fn(id)),
+            CallTarget::Builtin(id) => Some(Callee::Builtin(id)),
+            CallTarget::StructCtor(id) => Some(Callee::Struct(id)),
+            CallTarget::Variant(enm, index) => Some(Callee::Variant(enm, index)),
             CallTarget::Value => unreachable!("value calls are compiled separately"),
-            CallTarget::Requirement { .. } => {
-                unreachable!(
-                    "the checker refuses a call through a bound until G-046's execution stage"
-                )
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                bound,
+            } => {
+                let call = BoundCall {
+                    dst,
+                    window,
+                    count,
+                    table,
+                    span,
+                };
+                self.call_through_bound(call, interface, requirement, bound, &pending);
+                None
             }
         };
-        let table = self.program.intern_writebacks(writebacks);
-        self.emit_pending(
-            Op::Call(dst, callee, window, res.args.len() as u32, table),
-            span,
-            &pending,
-        );
+        if let Some(callee) = callee {
+            let module = self.module();
+            let passed = match self.tables(module).dictionaries.get(&expr) {
+                Some(steps) => self.pass_dictionaries(window + count, steps, span, &pending),
+                None => 0,
+            };
+            self.emit_pending(
+                Op::Call(dst, callee, window, count + passed, table),
+                span,
+                &pending,
+            );
+        }
 
         if optional {
             self.rewrap_optional(expr, dst, span);

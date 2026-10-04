@@ -17,6 +17,7 @@ pub(crate) struct TableStorage {
     pub(super) storage_roots: MapStorage,
     pub(super) call_res: MapStorage,
     pub(super) call_type_args: MapStorage,
+    pub(super) dictionaries: MapStorage,
     pub(super) field_res: MapStorage,
     pub(super) index_kind: MapStorage,
     pub(super) pat_res: MapStorage,
@@ -65,12 +66,13 @@ impl TableStorage {
         self.map_storages().into_iter().all(MapStorage::settled)
     }
 
-    pub(super) fn map_storages(&self) -> [&MapStorage; 19] {
+    pub(super) fn map_storages(&self) -> [&MapStorage; 20] {
         [
             &self.name_res,
             &self.storage_roots,
             &self.call_res,
             &self.call_type_args,
+            &self.dictionaries,
             &self.field_res,
             &self.index_kind,
             &self.pat_res,

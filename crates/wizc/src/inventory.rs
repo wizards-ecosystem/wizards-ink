@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use crate::check::traits::TraitSet;
 use crate::check::types::{BuiltinId, TypeNames, WithParams, with_display_in};
 use crate::check::world::{
-    self, DeterminismRequirement, ValueDef, builtin_behavior, builtin_cleanup_params,
-    builtin_determinism, builtin_effects, builtin_normal_cleanup_params,
+    self, DeterminismRequirement, RequirementNames, ValueDef, builtin_behavior,
+    builtin_cleanup_params, builtin_determinism, builtin_effects, builtin_normal_cleanup_params,
 };
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, OwnedText, TEXT_RETIREMENT_WORK,
@@ -309,6 +309,59 @@ fn collect_inventory(
                 push_inventory_entry(meter, &mut entries, &mut entries_capacity, entry)?;
                 after_entry(entries.len())?;
             }
+        }
+
+        for info in &world.interfaces {
+            meter.work(1)?;
+            if !world.is_prelude(info.module) {
+                continue;
+            }
+            let names = RequirementNames {
+                world,
+                interface: info,
+            };
+            let mut signature = OwnedText::default();
+            signature.append_format(meter, format_args!("interface {}", info.name))?;
+            append_generics(meter, &mut signature, &info.generic_names, &info.bounds)?;
+            signature.append(meter, " {")?;
+            for (index, requirement) in info.requirements.iter().enumerate() {
+                meter.work(1)?;
+                signature.append(meter, if index == 0 { " " } else { "; " })?;
+                let shown = function_signature(
+                    meter,
+                    &requirement.name,
+                    &[],
+                    &[],
+                    requirement
+                        .params
+                        .iter()
+                        .map(|param| (param.inout, &param.ty)),
+                    &requirement.ret,
+                    &names,
+                )?;
+                signature.append(meter, &shown)?;
+                retire_owned_text(meter, shown)?;
+                if !requirement.declared_effects.is_empty() {
+                    let ceiling = world
+                        .effects
+                        .render_in(meter, &requirement.declared_effects)?;
+                    signature.append_format(meter, format_args!(" uses {ceiling}"))?;
+                    retire_owned_text(meter, ceiling)?;
+                }
+            }
+            signature.append(meter, " }")?;
+            admit_inventory_entry(meter)?;
+            let entry = InventoryEntry {
+                scope: copy_owned_text(meter, "prelude")?,
+                name: copy_owned_text(meter, &info.name)?,
+                signature: signature.into_inner(),
+                implementation: "interface",
+                authority: copy_owned_text(meter, "none")?,
+                behavior: copy_owned_text(meter, "none")?,
+                deterministic_scope: "allowed",
+            };
+            push_inventory_entry(meter, &mut entries, &mut entries_capacity, entry)?;
+            after_entry(entries.len())?;
         }
         Ok(())
     })();

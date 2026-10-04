@@ -740,7 +740,7 @@ impl Checker<'_> {
         let top = self.bodies.len() - 1;
         for capture in &self.bodies[top].captures {
             self.budget.work(1)?;
-            if text_eq(self.budget, &capture.name, name)? {
+            if capture.key.names(self.budget, name)? {
                 return Ok(true);
             }
         }
@@ -759,11 +759,66 @@ impl Checker<'_> {
         Ok(false)
     }
 
+    /// Gives the closure just pushed the enclosing function's dictionaries as
+    /// its first captures, so a call in it reaches dictionary `i` as capture
+    /// `i` however deep the closure is nested.
+    pub(super) fn capture_dictionaries(&mut self) -> CheckResult<()> {
+        let top = self.bodies.len() - 1;
+        let escaping = self.bodies[top].escaping;
+        for index in 0..self.witnesses.len() {
+            self.budget.work(1)?;
+            let bound = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+            let source = if top == 1 {
+                let params =
+                    u32::try_from(self.params.len()).map_err(|_| self.budget.overflow_error())?;
+                CaptureSource::Local(
+                    params
+                        .checked_add(bound)
+                        .ok_or_else(|| self.budget.overflow_error())?,
+                )
+            } else {
+                CaptureSource::Capture(bound)
+            };
+            if !escaping {
+                match source {
+                    CaptureSource::Local(slot) => self.insert_cell(top - 1, slot)?,
+                    CaptureSource::Capture(capture) => {
+                        self.insert_capture_cell(top - 1, capture)?
+                    }
+                }
+            }
+            let ty = materialize::dictionary_type(self.budget)?;
+            self.budget.nodes(1)?;
+            let storage = self.bodies[top].storage;
+            let prepared = match self.bodies.prepare_push_in(
+                move |bodies| &mut bodies[top].captures,
+                self.budget,
+                &mut self.resources.bodies,
+                &mut self.resources.body[storage].captures,
+            ) {
+                Ok(prepared) => prepared,
+                Err(error) => return finish(self.budget, ty, Err(error)),
+            };
+            let producer = match prepared.producer() {
+                Ok(producer) => producer,
+                Err(error) => return finish(self.budget, ty, Err(error)),
+            };
+            producer.publish(|| CaptureInfo {
+                source,
+                key: CaptureKey::Dictionary(bound),
+                ty,
+                mutability: Mutability::Declared,
+                is_fn_param: false,
+            })?;
+        }
+        Ok(())
+    }
+
     pub(super) fn lookup_local(&mut self, name: &str) -> CheckResult<Option<LocalLookup>> {
         let top = self.bodies.len() - 1;
         for (index, capture) in self.bodies[top].captures.iter().enumerate() {
             self.budget.work(1)?;
-            if text_eq(self.budget, &capture.name, name)? {
+            if capture.key.names(self.budget, name)? {
                 return Ok(Some((
                     NameRes::Capture(index as u32),
                     self.copy_ty(&capture.ty)?,
@@ -824,7 +879,7 @@ impl Checker<'_> {
             let mut existing = None;
             for (at, capture) in self.bodies[body].captures.iter().enumerate() {
                 self.budget.work(1)?;
-                if text_eq(self.budget, &capture.name, name)? {
+                if capture.key.names(self.budget, name)? {
                     existing = Some(at as u32);
                     break;
                 }
@@ -854,7 +909,7 @@ impl Checker<'_> {
                 prepared.producer()?.try_publish(|| {
                     Ok(CaptureInfo {
                         source,
-                        name: copy_text(budget, name)?,
+                        key: CaptureKey::Name(copy_text(budget, name)?),
                         ty: ty.copy_in(budget)?,
                         mutability,
                         is_fn_param,

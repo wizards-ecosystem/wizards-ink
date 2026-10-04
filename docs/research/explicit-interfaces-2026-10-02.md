@@ -249,28 +249,125 @@ takes the bound, which the execution stage delivers.
   functions and is ADR-0020's revisit trigger, not a new rule; two such conformances live
   in different modules.
 
-## What the later stages deliver
+## Stage 3: execution
 
-The execution stage passes conformances to generic bodies as dictionaries on the tree
-walker, the VM and the native tier, and removes `unexecuted-bound`. A requirement that
-takes `inout Self`, such as an iterator's `next`, needs its own account there, because
-[chapter 5](../spec/05-functions.md) lets a function with an `inout` parameter be called
-but not passed as a value. It adds the prelude's error-conversion interface and runs the
-eight crucibles. The last stage extends [Wizzy Core](../formal/core.md) with total
-elaboration for the construct (G-120).
+This stage runs calls through interface bounds on the tree walker, the VM and the native
+tier, adds the prelude's error-conversion interface, and makes the eight crucibles of
+ADR-0133 tests. `unexecuted-bound` is gone: a program with interface bounds compiles and
+runs.
+
+- A function with interface bounds takes one **dictionary** per bound after its
+  parameters, in bound order, and a caller passes them after its arguments. A dictionary
+  is a tuple of a conformance's index followed by the dictionaries for that conformance's
+  own interface bounds, so `Pair<Pair<Point>>` meets `Describe` with
+  `(pair, (pair, (point)))`. The checker reserves the dictionary slots right after the
+  parameters, so the frame layout is one for every backend. A closure written in such a
+  function carries the function's dictionaries as its first captures, through the
+  checker's ordinary capture rules, so a call in a closure, however deeply nested, reads
+  dictionary `i` as capture `i`. At the end of each body's check, the checker records for
+  each call to a bounded function how its types meet each bound, as entailment evidence
+  in preorder (`ModuleTables.dictionaries`), and a backend builds the dictionaries from it
+  without deciding anything. `implemented`, and `tested` by
+  `a_call_records_how_each_bound_is_met` in `crates/wizc/src/check/interfaces.rs` and by
+  `dictionaries_are_settled_within_the_checks_budget` (the measured budget exactly, a unit
+  under on work or storage, and a cancelled request).
+- A call through a bound is an **ordinary static call** of the implementation the
+  dictionary's conformance supplies, with the dictionaries for that conformance's own
+  bounds after the arguments. The tree walker looks the conformance up by its index; the
+  VM compares the index with each conformance of the interface in turn and calls the
+  matching implementation. So an `inout` receiver is written back, the call-depth limit
+  counts the call, and a trace names the implementation, exactly as for any call, and
+  neither backend needs a new instruction or a function value. The VM's comparison is
+  linear in the number of conformances of the interface the program declares; a table
+  jump would make it constant, and nothing in the crucibles needs one. `implemented`, and
+  `tested` by every crucible below and by
+  `a_call_through_a_bound_meets_the_depth_limit_like_any_call` in
+  `crates/wizc/tests/traits.rs`, where the tree walker, the VM and the native tier print
+  nothing and fail the same way at the first call through a bound that would go one frame
+  too deep.
+- The native tier runs the VM's code, so a call through a bound reaches it as compares, a
+  tuple projection and a static call, which it compiles or, region by region, hands back
+  to the VM as it does for any code. On four crucible programs a run with the tier counted:
+  the dispatch program started 4 native regions with 3 returns to the VM, the middleware
+  program 6 and 6, and the iterator and conditional-conformance programs started none, so
+  those runs are the VM's. `tested` that the tier agrees with the tree walker and the VM on
+  every crucible; `measured` for the counts, on one Windows run. A result register whose
+  scalar kind differs between implementations takes each implementation's result through
+  a register of its own kind before the shared one, the fix for a native mismatch the
+  first run of `an_interface_bound_dispatches_on_every_backend` caught (`0` for `12`).
+- A function with an interface bound is called, never passed as a value
+  (`bounded-fn-value`, decision 16), by its own name or a module's. The same check now
+  refuses a module-qualified function with an `inout` parameter as a value, which the
+  unqualified rule of [chapter 5](../spec/05-functions.md) always meant and the qualified
+  path did not check. `tested` by `a_function_with_a_bound_is_called_not_passed`.
+- A bound's type argument that nothing settles is `cannot-infer` at the call
+  (decision 17), and an entailment question about a type that still holds an unsettled
+  part is unknown rather than missing, so no `missing-bound` names an error type.
+  `tested` by `a_bound_whose_type_nothing_settles_cannot_be_inferred`.
+- The prelude declares `ConvertsTo<Target>` with `fn convert(error: Self) -> Target`
+  (decision 8), and the generated [prelude inventory](../spec/prelude-inventory.md) lists
+  prelude interfaces. `try` converting through it is G-057, not G-046. A standard type
+  conformed to the prelude's interface is now refused in a program, not only over a world
+  built for it (`foreign-conformance`, `tested` by
+  `a_conformance_lives_with_the_type_or_the_interface`).
+- The eight crucibles are tests in `crates/wizc/tests/traits.rs` over the fixtures in
+  `crates/wizc/tests/fixtures/embedded/programs/interfaces/`; each clean program runs on
+  the tree walker, the VM and the native tier with its output asserted, and each refusal
+  asserts its code and message:
+  `a_serializer_and_decoder_conform_explicitly` (a list serializes when its elements do;
+  a function with the requirement's shape is no conformance, `missing-bound`),
+  `a_logger_sink_keeps_its_authority_ceiling` (a sink that writes files,
+  `ceiling-exceeded`), `a_database_driver_is_swapped_by_conformance` (two drivers changed
+  through `inout`, across modules; a substitute with another error type,
+  `requirement-mismatch`), `an_iterator_is_a_conformance_not_a_privilege` (`next` that
+  cannot advance its caller's state, `requirement-mismatch`),
+  `an_error_converts_through_the_prelude_interface` (a conversion that prints,
+  `ceiling-exceeded`), `http_middleware_composes_through_an_interface` (layers composed by
+  a conditional conformance with hooks before and after the handler, decision 12; a layer
+  that keeps the handler it was lent, `requirement-mismatch`),
+  `a_mock_conforms_beside_the_real_implementation` (its `test` block passes on the tree
+  walker and the VM; a mock that names its function differently, `unknown-requirement`
+  and `missing-requirement`) and `a_conditional_generic_conformance_needs_its_bound`
+  (nested pairs; a pair of a type that does not conform, `missing-bound`).
+  `an_interface_bound_dispatches_on_every_backend` covers calls by dot, by name and with a
+  label, a bound passed on, polymorphic recursion, closures stored and not, an `inout`
+  receiver, an interface with an argument, written type arguments and a requirement that
+  returns `Self`; its refusal is `bounded-fn-value`. `the_formatter_programs_check_and_run`
+  runs the first formatter program, whose call through a bound sits in a closure.
+- [Wizzy Core](../formal/core.md) gains interfaces and conformances in `G-PROGRAM`,
+  `S-CONFORM` and `S-ENTAIL`, and `E-REQUIRE`, which elaborates a call through a bound in
+  a closed instance to a direct call of the conformance's function, with
+  [index](../formal/core-index.md) rows (G-120). `specified`, with the crucibles as
+  conformance evidence.
+- Four exact numbers move, each by the one table this stage adds to a module's tables:
+  an empty map retires for one unit of work and charges one while its retirement is
+  computed, and the table's storage owner charges one. So `MODULE_TABLE_RETIREMENT_WORK`
+  goes from 24 to 25 with `table_retirement_counts_owned_payloads_without_scanning_text`
+  (24, 27 and 29 to 25, 28 and 30); `temporary_checked_retirement_matches_every_owned_field`
+  and `temporary_checked_retirement_is_exact_and_one_under` move the module-table formula
+  from (25, 25, 0) to (26, 26, 0), the field sums from 46 and 49 to 47 and 50, and the
+  fixture from 1,716 to 1,718 work; and
+  `table_storage_tracks_every_linear_map_owner_and_settlement` moves from 20 to 21 work.
+- The Core index rows for `expr.break`, `expr.continue`, `expr.return`, `expr.call`,
+  `expr.range`, `loop.iter` and `loop.while` cite `crates/wizc/tests/core_oracle.rs` as
+  well, an edit made for the oracles lane at the integrator's request.
+
+## What later work delivers
+
+G-046's stages are complete. `try` converting a propagated error through `ConvertsTo`,
+with the ownership reading it needs (decision 9), is G-057's.
 
 ## Decisions ADR-0133 leaves open
 
 ADR-0133 fixes the mechanism and says every spelling in its sketch is reserved, not
 frozen. Where it is silent, the implementation has to choose. Each choice below awaits
 **the owner's sitting**. Under ADR-0122 a choice can still change until a program compiles
-with it, and it freezes the first time one does. From stage 2 a program compiles with
-every choice whose status says so: those freeze when stage 2 reaches `main`, so the
-owner's sitting takes them up before it merges. A choice no program compiles with yet is a
-**reserved spelling**, and no spec chapter, diagnostic or explanation states one as
-settled law: chapter 10 says so beside the rules for interface bounds, and the one
-diagnostic that enforces such a choice, `interface-bound-place`, says its rule is
-reserved, as its explanation does. Each later stage adds the choices it makes.
+with it, and it freezes the first time one does. A program compiles with every choice
+whose status says so: those marked from stage 2 freeze when stage 2 reaches `main`, and
+those marked from stage 3 when stage 3 does, so the owner's sitting takes each up before
+its stage merges. A choice no program compiles with yet is a **reserved spelling**, and
+no spec chapter, diagnostic or explanation states one as settled law. From stage 3 no
+choice below is reserved.
 
 1. **A requirement names its receiver as an ordinary parameter of type `Self`:**
    `fn next(items: inout Self) -> Option<Item>`. `Self` names the conforming type, and
@@ -293,9 +390,9 @@ reserved, as its explanation does. Each later stage adds the choices it makes.
      what a conforming type does is written in its own conformance. The interface's own
      parameters (`interface Decode<T>`) do the work a requirement's would, supplied once
      by each conformance and bound. A requirement with its own type parameters would need
-     an implementation that stays generic after the conformance is chosen, and the
-     execution stage will reach an implementation as an ordinary function value, whose
-     type (`fn(Int) -> Int`) has no type parameters ([chapter 5](../spec/05-functions.md)).
+     an implementation that stays generic after the conformance is chosen, with type
+     arguments, and the conformances they bring, chosen again at every call through the
+     bound.
    - Refused: default bodies, under which a conforming type's behavior could come from
      the interface rather than its conformance; and requirement-level type parameters,
      which would need generic function values Wizzy does not have.
@@ -385,8 +482,9 @@ reserved, as its explanation does. Each later stage adds the choices it makes.
      blanket conformance, which a target that must be a named type does not allow; and a
      name with no direction, such as `Convert<T>`, which leaves the reader to guess
      whether `T` is the source or the target.
-   - Status: reserved spelling awaiting the owner's sitting. The execution stage adds it
-     to the prelude; `try` uses it under G-057, not G-046.
+   - Status: compiles from stage 3, which adds it to the prelude (`tested` by
+     `an_error_converts_through_the_prelude_interface`). It freezes when stage 3 reaches
+     `main`; `try` uses it under G-057, not G-046.
 9. **Ownership is ADR-0133's rule read literally.** A conformance is accepted only where
    the program declares the conforming type or the interface. Every module of one program
    counts as one package until G-073 delivers packages, and a standard type conformed to
@@ -422,11 +520,10 @@ reserved, as its explanation does. Each later stage adds the choices it makes.
       code.
     - Refused: interface bounds on a type's own parameters, checked where the type is
       written with nothing to call through them.
-    - Status: reserved spelling awaiting the owner's sitting, because no program compiles
-      with an interface bound before the execution stage. The checker refuses a misplaced
-      one (`interface-bound-place`, `tested` by
-      `an_interface_bound_goes_where_a_call_can_go_through_it`), and its message says the
-      rule is reserved.
+    - Status: compiles from stage 3, when a program first compiles with an interface
+      bound (`interface-bound-place`, `tested` by
+      `an_interface_bound_goes_where_a_call_can_go_through_it`). It freezes when stage 3
+      reaches `main`.
 12. **A function-typed requirement parameter is lent for the call.**
     - Reason: a caller through a bound cannot see which implementation runs, so the
       requirement fixes whether a callback may be kept. Lending it lets the caller pass a
@@ -461,10 +558,11 @@ reserved, as its explanation does. Each later stage adds the choices it makes.
       from.
     - Refused: a call qualified by the interface (`Describe.describe(x)`), a second call
       syntax; and choosing between two bounds' requirements by the order they are written.
-    - Status: reserved spelling awaiting the owner's sitting. The checker resolves such
-      calls (`tested` by `a_call_on_a_bounded_parameter_reaches_the_requirement` and
-      `two_bounds_that_require_one_name_are_ambiguous`), and no program with one compiles
-      before the execution stage.
+    - Status: compiles from stage 3 (`tested` by
+      `a_call_on_a_bounded_parameter_reaches_the_requirement`,
+      `two_bounds_that_require_one_name_are_ambiguous` and
+      `an_interface_bound_dispatches_on_every_backend`). It freezes when stage 3 reaches
+      `main`.
 15. **A call through a bound carries its requirement's ceiling as authority, supplied by
     the caller's type argument, and every behavior facet.**
     - Reason: the implementation the call reaches is chosen by the caller's type argument,
@@ -472,5 +570,33 @@ reserved, as its explanation does. Each later stage adds the choices it makes.
       behavior facets, so the call takes all of them.
     - Refused: tracking each conformance's facets to the call, which a generic body cannot
       see; and a facet clause on requirements, a declaration ADR-0133 does not have.
-    - Status: reserved spelling awaiting the owner's sitting; no program with such a call
-      compiles before the execution stage.
+    - Status: compiles from stage 3 (`tested` by
+      `a_logger_sink_keeps_its_authority_ceiling`, whose generic `log_all` declares the
+      ceiling it calls through). It freezes when stage 3 reaches `main`.
+16. **A function with an interface bound is called and never passed as a value**
+    (`bounded-fn-value`), by its own name or a module's.
+    - Reason: each call passes the conformances its type arguments meet the bound with,
+      chosen where the call is written, and a function type such as
+      `fn(Point) -> String` has no place to carry them, as it has none for an `inout`
+      write-back ([chapter 5](../spec/05-functions.md)). A closure that makes the call is
+      a value, so `values.map(fn(v) { describe(v) })` says what `values.map(describe)`
+      would.
+    - Refused: function values that capture the conformances chosen where they are taken,
+      a second kind of function value with a representation of its own; and dropping the
+      bound from the value's type, after which no call could reach an implementation.
+    - Status: compiles from stage 3 (`tested` by
+      `a_function_with_a_bound_is_called_not_passed` and by the refusal of
+      `an_interface_bound_dispatches_on_every_backend`). It freezes when stage 3 reaches
+      `main`.
+17. **A bound's type argument is settled where the call is written.** A call to a bounded
+    function whose bound names a type nothing in the program settles is `cannot-infer`;
+    written type arguments settle it.
+    - Reason: the call passes the conformance its type argument meets the bound with, so
+      the argument must be known there. A derived bound never needed this, because no
+      derived trait passes anything at run time.
+    - Refused: choosing a conformance by default when the type is unsettled, such as the
+      only conformance of the interface, under which adding a conformance anywhere would
+      change what an existing call does.
+    - Status: compiles from stage 3 (`tested` by
+      `a_bound_whose_type_nothing_settles_cannot_be_inferred`). It freezes when stage 3
+      reaches `main`.
