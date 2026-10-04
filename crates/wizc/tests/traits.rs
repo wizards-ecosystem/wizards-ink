@@ -802,6 +802,23 @@ fn http_middleware_composes_through_an_interface() {
     );
 }
 
+/// A requirement lends only a parameter it types as a function, so an
+/// implementation is held to no lending its requirement does not declare: one
+/// whose conformance makes `Handler` a concrete function type captures its
+/// handler in a closure of its own and runs on every backend.
+#[test]
+fn a_concrete_handler_is_kept_where_its_requirement_does_not_lend_it() {
+    assert_eq!(
+        run_everywhere(
+            include_str!(
+                "fixtures/embedded/programs/interfaces/a_concrete_handler_is_kept_where_its_requirement_does_not_lend_it-01.wzi"
+            ),
+            &[]
+        ),
+        "3\n"
+    );
+}
+
 /// A recording mock conforms beside the real mailer, and the code under test
 /// runs with either; its test block passes on every backend that runs tests.
 /// A mock must supply the requirement by its name.

@@ -189,7 +189,8 @@ fn main() uses io {
   that captures its `var`s, so no implementation stores it, returns it, or captures it in
   a closure of its own ([chapter 5](05-functions.md)). A parameter of any other type is
   not lent, even one a bound makes a function type: a closure passed for it is held to
-  the escaping rules, and an implementation may keep it.
+  the escaping rules, and an implementation may keep it under
+  [chapter 5's effect rules](05-functions.md#the-rank-1-boundary).
 - `pub interface` exports the interface, and its requirements may not name a private type
   (`private-in-public`). An interface's name is never one of the six traits', declared
   or imported (`reserved-interface-name`), so `T: Ord` always means the trait.

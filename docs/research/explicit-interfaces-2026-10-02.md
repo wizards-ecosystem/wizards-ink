@@ -390,8 +390,14 @@ The corrections below landed after the corpus example; decisions 18 and 19 are n
   an interface parameter (`handler: Handler`) was lent while a generic implementation
   (`handler: H`) stored it, and the closure went on writing a variable of a frame that had
   returned. Now that closure is held to the escaping rules, as when the function is called
-  directly, and an implementation is held to its requirement's own lending. `tested` by
-  `a_parameter_is_lent_only_when_the_requirement_types_it_as_a_function`.
+  directly, and an implementation is held to its requirement's own lending, so one whose
+  conformance makes `Handler` a concrete function type may capture its handler in a
+  closure of its own. `tested` by
+  `a_parameter_is_lent_only_when_the_requirement_types_it_as_a_function` and, for the
+  implementation's half, by
+  `a_concrete_handler_is_kept_where_its_requirement_does_not_lend_it`, which runs that
+  program on every backend; with the implementation held to a lending as before, it is
+  `requirement-mismatch`.
 - A resource's `close` takes no interface bound (`bounded-close`, decision 18). Before,
   cleanup called a bounded `close` with no dictionaries and stopped the host. `tested` by
   `a_resource_close_takes_no_interface_bound`, for a `close` with a bound of its own and
@@ -405,8 +411,11 @@ The corrections below landed after the corpus example; decisions 18 and 19 are n
   and the host entries of the tree walker and the VM, which the native tier enters through
   too, refuse a function with an interface bound (`tested` by
   `the_host_enters_no_function_with_an_interface_bound` and
-  `the_vms_host_entry_refuses_a_function_with_an_interface_bound`), so a route the checker
-  misses fails where the function is entered rather than inside it.
+  `the_vms_host_entry_refuses_a_function_with_an_interface_bound`). On the tree walker a
+  route the checker misses therefore fails where the function is entered. On the VM and
+  the native tier only the host entry is guarded, and any other such route fails at their
+  own invariants: when the program compiles, that a named call supplies every parameter,
+  or inside the body, that the checker guarantees definite assignment.
 - A conformance declares exactly its type's own parameters, so `conform Int<T> to Describe`
   is `conformance-target`. Before, it stopped the checker, or stood in one module beside a
   conformance of the same pair in another. `tested` by
@@ -634,8 +643,10 @@ sitting takes up each accepted part before its stage merges.
     - Status: only a parameter the requirement types as a function is lent. One of any
       other type is not, even an interface parameter a bound makes a function type, so a
       closure passed for it is held to the escaping rules and an implementation may keep
-      it (`tested` by `an_implementation_has_its_requirements_signature` and
-      `a_parameter_is_lent_only_when_the_requirement_types_it_as_a_function`). The lending
+      it under chapter 5's effect rules (`tested` by
+      `an_implementation_has_its_requirements_signature`,
+      `a_parameter_is_lent_only_when_the_requirement_types_it_as_a_function` and
+      `a_concrete_handler_is_kept_where_its_requirement_does_not_lend_it`). The lending
       binds callers from stage 3, when a call through a bound first compiles, and freezes
       when stage 3 reaches `main`.
 13. **An implementation has exactly its requirement's signature**: the same parameter
