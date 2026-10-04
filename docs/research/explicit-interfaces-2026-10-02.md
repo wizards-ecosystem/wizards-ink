@@ -288,13 +288,12 @@ runs.
   the last, so a call that reaches the k-th of the interface's N conformances, in
   declaration order, runs 3 min(k, N - 1) dispatch instructions. A table jump would make
   it constant, and nothing in the crucibles needs one. `implemented`, and `tested` by every
-  crucible below and by two tests in `crates/wizc/tests/traits.rs`:
-  `a_call_through_a_bound_meets_the_depth_limit_like_any_call`, where the tree walker, the
-  VM and the native tier print nothing and fail the same way at the first call through a
-  bound that would go one frame too deep, and
-  `a_panic_through_a_bound_is_traced_through_the_implementation`, where each backend's
-  trace of a panic inside an implementation runs from that implementation's frame through
-  the bounded function's to `main`'s.
+  crucible below and by `a_call_through_a_bound_meets_the_depth_limit_like_any_call` in
+  `crates/wizc/tests/traits.rs`, where the tree walker, the VM and the native tier fail
+  the same way at the first call through a bound that would go one frame too deep, with
+  the same output and a trace of the same frames, each named by the function it runs. At
+  a limit of five the refused call is made inside an implementation reached through a
+  bound, and the trace shows that implementation's frame (`describe`) beneath it.
 - The native tier runs the VM's code, so a call through a bound reaches it as compares, a
   tuple projection and a static call, which it compiles or, region by region, hands back
   to the VM as it does for any code. Counted with the tier on, in one Windows run of each
@@ -429,10 +428,15 @@ The corrections below landed after the corpus example; decisions 18 and 19 are n
   its polls. The check of a bounded body, the settlement of its calls' dictionaries among
   it, has an exact bill, a unit under on work and on storage, and an error, a cancellation
   and a panic at every admission and poll, after which nothing more is charged
-  (`a_bounded_body_check_stops_cleanly_at_every_admission_and_poll`). That sweep found
-  three places, the conformance lookup, an implementation's signature match and
-  settlement, that charged for retiring their temporaries after a stop; each now returns
-  the stop first, as the rest of the checker does. `tested`.
+  (`a_bounded_body_check_stops_cleanly_at_every_admission_and_poll`); the conformance pass
+  and the lowering of refused bounds are swept the same way
+  (`the_conformance_pass_stops_cleanly_at_every_admission_and_poll`,
+  `lowering_refused_bounds_stops_cleanly_at_every_admission_and_poll`). The sweeps found
+  the conformance lookup and an implementation's mismatch report charging for retiring
+  their temporaries after a stop, and three more places of this work had the same shape:
+  dictionary settlement, the signature match and the report of a refused bound. Each now
+  returns the stop first, as the rest of the checker does, and each of the five, put
+  back, fails its sweep. `tested`.
 - The corpus agreement tests in `crates/wizc/tests/vm.rs` cover `examples/v0.3`, so the
   example's VM output is held to the tree walker's, which its golden holds. `tested`.
 - The stage 3 section's dispatch cost, native counts and trace evidence are corrected in

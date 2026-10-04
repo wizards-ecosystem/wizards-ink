@@ -851,7 +851,7 @@ impl World {
         let path = dotted_text(meter, &written)?;
         prepare_texts_drop(&written, meter)?;
         drop(written);
-        let reported = match found {
+        match found {
             NamedBound::Interface(_) => unreachable!("an interface is not reported"),
             NamedBound::Private => diagnostics.error(
                 meter,
@@ -915,10 +915,10 @@ impl World {
                     format_args!("no interface `{path}` is declared or imported here"),
                 ),
             },
-        };
+        }?;
         meter.work(1)?;
         drop(path);
-        reported
+        Ok(())
     }
 
     /// The interface bounds written on `generics`, the first of them type
@@ -1850,7 +1850,7 @@ impl World {
             Mismatch::Type(index, expected) => {
                 let wanted = meter.type_text(&expected, &names)?;
                 let given = meter.type_text(&function.params[index].ty, &names)?;
-                let reported = meter.staged_diagnostic(
+                meter.staged_diagnostic(
                     staged,
                     "requirement-mismatch",
                     span,
@@ -1858,25 +1858,25 @@ impl World {
                         "`{name}` does not match `{owner}.{name}`: its parameter `{}` is `{given}`, and the requirement's, read for this conformance, is `{wanted}`",
                         label(index)
                     ),
-                );
+                )?;
                 meter.work(3)?;
                 drop((wanted, given, expected));
-                reported
+                Ok(())
             }
             Mismatch::Result(expected) => {
                 let wanted = meter.type_text(&expected, &names)?;
                 let given = meter.type_text(&function.ret, &names)?;
-                let reported = meter.staged_diagnostic(
+                meter.staged_diagnostic(
                     staged,
                     "requirement-mismatch",
                     span,
                     format_args!(
                         "`{name}` does not match `{owner}.{name}`: it returns `{given}`, and the requirement, read for this conformance, returns `{wanted}`"
                     ),
-                );
+                )?;
                 meter.work(3)?;
                 drop((wanted, given, expected));
-                reported
+                Ok(())
             }
         }
     }

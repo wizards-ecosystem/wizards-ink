@@ -1105,6 +1105,191 @@ fn late_world_boundaries_publish_only_after_the_final_poll() {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PassStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+/// Counts admissions and polls, and stops at one of them when armed, keeping
+/// the bill at the stop.
+struct PassStopBudget {
+    control: CompilerControl,
+    target: Option<(bool, usize, PassStop)>,
+    admissions: std::cell::Cell<usize>,
+    polls: std::cell::Cell<usize>,
+    usage_at_stop: std::cell::Cell<Option<CompilerUsage>>,
+}
+
+impl PassStopBudget {
+    fn new(target: Option<(bool, usize, PassStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            admissions: std::cell::Cell::new(0),
+            polls: std::cell::Cell::new(0),
+            usage_at_stop: std::cell::Cell::new(None),
+        }
+    }
+
+    fn stop(&self, admission: bool, index: usize) -> Result<(), CompilerError> {
+        let Some((at_admission, at, stop)) = self.target else {
+            return Ok(());
+        };
+        if at_admission != admission || at != index {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match stop {
+            PassStop::Error => Err(CompilerError::Invalidated),
+            PassStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                self.control.poll()
+            }
+            PassStop::Panic => panic!("injected stop in the conformance pass"),
+        }
+    }
+}
+
+impl Budget for PassStopBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        self.stop(false, poll)?;
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        let admission = self.admissions.get() + 1;
+        self.admissions.set(admission);
+        self.stop(true, admission)
+    }
+}
+
+/// Runs `run` on a fresh `setup()` to count its admissions and polls, then
+/// stops it at each with an error, a cancellation and a panic: each stop comes
+/// back as itself, nothing is charged after it, and `unchanged` holds of what
+/// the stopped run left.
+fn sweep_stops<S>(
+    setup: impl Fn() -> S,
+    run: impl Fn(&mut S, &PassStopBudget) -> Result<(), CompilerError>,
+    committed: impl FnOnce(&S),
+    unchanged: impl Fn(&S),
+) {
+    let counting = PassStopBudget::new(None);
+    let mut state = setup();
+    run(&mut state, &counting).unwrap();
+    committed(&state);
+    let targets = (1..=counting.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=counting.polls.get()).map(|index| (false, index)));
+    for (admission, index) in targets {
+        for stop in [PassStop::Error, PassStop::Cancel, PassStop::Panic] {
+            let budget = PassStopBudget::new(Some((admission, index, stop)));
+            let mut state = setup();
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut state, &budget)));
+            match (stop, result) {
+                (PassStop::Error, Ok(Err(error))) => assert_eq!(error, CompilerError::Invalidated),
+                (PassStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
+                (PassStop::Panic, Err(_)) => {}
+                _ => panic!("an unexpected outcome at {admission} {index}"),
+            }
+            assert_eq!(
+                budget.control.usage(),
+                budget.usage_at_stop.get().expect("the stop was reached"),
+                "charged after a stop at {admission} {index}"
+            );
+            unchanged(&state);
+        }
+    }
+}
+
+/// The conformance pass, an implementation's signature match and its report
+/// among it, stops at any admission or poll with that error, cancellation or
+/// panic, publishing nothing and charging nothing after the stop.
+#[test]
+fn the_conformance_pass_stops_cleanly_at_every_admission_and_poll() {
+    sweep_stops(
+        || LateFixture::new(LateBoundary::Conformances),
+        |fixture, budget| fixture.run(budget),
+        LateFixture::assert_committed,
+        LateFixture::assert_unchanged,
+    );
+}
+
+/// A bound that names a trait with arguments, and a conformance to a trait.
+const REFUSED_BOUNDS: &str = "interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Point {}
+
+fn show<T: Ord<Int>>(value: T) {}
+
+conform Point to Ord {
+    fn describe(point: Point) -> String {
+        \"point\"
+    }
+}
+";
+
+/// Signature lowering that refuses a bound and a conformance's interface stops
+/// at any admission or poll with that error, cancellation or panic, publishing
+/// nothing and charging nothing after the stop.
+#[test]
+fn lowering_refused_bounds_stops_cleanly_at_every_admission_and_poll() {
+    let module = late_source(REFUSED_BOUNDS);
+    let codes = |diagnostics: &Vec<Diagnostic>| {
+        diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>()
+    };
+    sweep_stops(
+        || {
+            let mut world = World::new();
+            let mut registration = Vec::new();
+            let module_id = world.register_module("late", &module, &mut registration);
+            assert!(registration.is_empty(), "{registration:?}");
+            let diagnostics = vec![Diagnostic::error("prefix", Span::new(0, 1), "earlier")];
+            (world, module_id, diagnostics)
+        },
+        |(world, module_id, diagnostics), budget| {
+            world
+                .lower_signatures(
+                    budget,
+                    *module_id,
+                    &module,
+                    diagnostics,
+                    &TableStorage::default(),
+                )
+                .map(drop)
+        },
+        |(_, _, diagnostics)| {
+            let found = codes(diagnostics);
+            assert_eq!(found.len(), 3, "{found:?}");
+            assert!(found.contains(&"type-arity"), "{found:?}");
+            assert!(found.contains(&"not-an-interface"), "{found:?}");
+        },
+        |(_, _, diagnostics)| assert_eq!(codes(diagnostics), ["prefix"]),
+    );
+}
+
 #[test]
 fn private_signature_types_keep_first_mention_order_in_all_containers() {
     let mut world = World::new();

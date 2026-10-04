@@ -1340,8 +1340,8 @@ impl Budget for StopBudget {
     }
 }
 
-const WRAPS: &str = "interface Describe {
-    fn describe(value: Self) -> String
+const WRAPS: &str = "interface Shown<Prefix> {
+    fn shown(value: Self, prefix: Prefix) -> String
 }
 
 struct Pair<T> {
@@ -1349,23 +1349,24 @@ struct Pair<T> {
     second: T
 }
 
-conform Pair<T: Describe> to Describe {
-    fn describe(pair: Pair<T>) -> String {
-        \"<{pair.first.describe()} {pair.second.describe()}>\"
+conform Pair<T: Shown<String>> to Shown<String> {
+    fn shown(pair: Pair<T>, prefix: String) -> String {
+        \"{prefix}<{pair.first.shown(prefix)} {pair.second.shown(prefix)}>\"
     }
 }
 
-fn show<T: Describe>(value: T) -> String {
-    value.describe()
+fn show<T: Shown<String>>(value: T) -> String {
+    value.shown(\"\")
 }
 
-fn wrap<T: Describe + Copy>(value: T) -> String {
+fn wrap<T: Shown<String> + Copy>(value: T) -> String {
     show(Pair(first: value, second: value))
 }
 ";
 
 /// Checking the body of `wrap`, whose call to a bounded function settles a
-/// dictionary from a conformance and `wrap`'s own bound, with `budget`.
+/// dictionary from a conformance and `wrap`'s own bound, for an interface
+/// with an argument, with `budget`.
 fn check_wrap_body(
     budget: &dyn Budget,
     checked: &Checked,
