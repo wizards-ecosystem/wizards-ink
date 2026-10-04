@@ -127,10 +127,11 @@ The withdrawals classify exactly. Of 25,000 requests, 10,780 completed before th
 withdrawal reached them, 14,217 were withdrawn during the check, and 3 were withdrawn after
 the check finished and before publication.
 
-Every floor is lower than in the 2026-09-07 run, by 6 percent in `session-cycles` (726,958
-against 771,895) to 37 percent in `file-cycling` (3,654,095 against 5,798,536). That run
-kept its inputs, memos and revisions in Salsa; this one keeps them in the compiler's own
-arenas ([the spine record](../../docs/research/compiler-owned-spine-2026-10-02.md)). The
+Every first-half floor is lower than the 2026-09-07 run's, by 6 percent in
+`session-cycles` (726,958 against 771,895) to 37 percent in `file-cycling` (3,654,095
+against 5,798,536). That run kept its inputs, memos and revisions in Salsa; this one keeps
+them in the compiler's own arenas
+([the spine record](../../docs/research/compiler-owned-spine-2026-10-02.md)). The
 comparison is between two single runs on one machine.
 
 ## What the numbers do not say

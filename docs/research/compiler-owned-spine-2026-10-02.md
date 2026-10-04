@@ -426,10 +426,12 @@ of its own (`root::scoped::Use`): the inner use's requests bind the outer use's 
 ledgers, and only the outer use's guard releases them, on every exit as before. A caller
 that runs several helpers on one database can therefore wrap them in one use and keep what
 each computed for the next, which stage 3's per-call uses lost (the last row of stage 3's
-cost table). The REPL compile (`repl.rs`), the standard inventory (`inventory.rs`) and
-rename's validation (`api/rename.rs`) are the callers that need the wrap, one each; those
-files are outside this record's change, so until they wrap their helpers, each still
-computes its module and prelude phases twice.
+cost table). The REPL compile (`repl.rs`, `Repl::compile_with`) now runs as one use, so
+its checks read the analyses its module sets made instead of computing them again
+(`a_compile_computes_each_phase_once_and_leaves_its_database_empty`). The standard
+inventory (`inventory.rs`) and rename's validation (`api/rename.rs`) need the same wrap,
+one each; those files are outside this record's change, so until they wrap their helpers,
+each still computes its module and prelude phases twice.
 
 **Tests** (`tested`: the retention test's 8 tests, in 284 s, and the root module's 18).
 
@@ -473,9 +475,9 @@ units of work a byte, inside the request's declared source limits, and the copy 
 the request, so the cost is per operation and never retained. A constant-time repeated
 admission belongs to edit latency, which
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)'s scale
-gate measures, rather than to the retention G-024 bounds; it stays open there. The REPL
-compile, the standard inventory and rename's validation compute their phases twice until
-they wrap their helpers in one use. Whether the program cell records the check's bill and
+gate measures, rather than to the retention G-024 bounds; it stays open there. The
+standard inventory and rename's validation compute their phases twice until they wrap
+their helpers in one use. Whether the program cell records the check's bill and
 replays it on a hit, as phases do, is the owner's decision; under that rule a warm edit of a
 large program would be billed its whole check, so an edit that fits a limit today could
 refuse. G-024's other conditions, a frontend profile control on the CLI, the LSP and MCP, a

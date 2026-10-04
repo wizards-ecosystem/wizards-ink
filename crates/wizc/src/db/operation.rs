@@ -268,7 +268,7 @@ impl Request {
     }
 
     /// The request's root and ledger in `db`'s store, created on first use:
-    /// private to the innermost open use of `db`, or else the request's own.
+    /// private to the use open on `db`, or else the request's own.
     pub(super) fn bind(&self, db: &dyn Db) -> Result<Bound, CompilerError> {
         self.control.poll()?;
         let store = db.arena_store();
