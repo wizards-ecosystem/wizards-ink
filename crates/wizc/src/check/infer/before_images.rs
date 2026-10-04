@@ -1,4 +1,4 @@
-use super::{BodyCtx, CaptureInfo, LocalInfo, ScopeBindings};
+use super::{BodyCtx, CaptureInfo, CaptureKey, LocalInfo, ScopeBindings};
 use crate::check::transaction::copy::{BeforeImage, record};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
@@ -21,10 +21,19 @@ impl BeforeImage for CaptureInfo {
         record(budget)?;
         Ok(Self {
             source: self.source,
-            name: self.name.copy_in(budget)?,
+            key: self.key.copy_in(budget)?,
             ty: self.ty.copy_in(budget)?,
             mutability: self.mutability,
             is_fn_param: self.is_fn_param,
+        })
+    }
+}
+
+impl BeforeImage for CaptureKey {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        Ok(match self {
+            Self::Name(name) => Self::Name(name.copy_in(budget)?),
+            Self::Dictionary(bound) => Self::Dictionary(*bound),
         })
     }
 }

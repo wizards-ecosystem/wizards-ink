@@ -4,10 +4,10 @@ use crate::check::transaction::retire::{
     Publication, Retirement, Transferred, add, finish, prepare_transfer, try_admit_fixed,
 };
 use crate::check::transaction::{Append, Appended, ControlledSnapshot, Snapshot, TransferredVec};
-use crate::check::types::{ModuleId, Ty, Unifier, WithParams, display_prepaid_in};
-use crate::check::world::World;
+use crate::check::types::{InterfaceId, ModuleId, Ty, Unifier, WithParams, display_prepaid_in};
+use crate::check::world::{BoundScope, BoundWitness, Entailment, World};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, copy_text, format_text, text_eq};
+use crate::compiler_control::materialize::{Budget, append_text, copy_text, format_text, text_eq};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 
@@ -20,7 +20,16 @@ pub(super) enum Requirement {
     Interpolation(Option<ast::FormatSpec>),
     MapKey,
     SetElement,
-    Bound { wanted: Trait, why: String },
+    Bound {
+        wanted: Trait,
+        why: String,
+    },
+    /// The obligation's type is a tuple of the conforming type and the
+    /// interface's arguments.
+    Interface {
+        interface: InterfaceId,
+        why: String,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,7 +55,7 @@ impl Requirement {
             Self::Discarded => Phase::Discarded,
             Self::Interpolation(_) => Phase::Interpolation,
             Self::MapKey | Self::SetElement => Phase::HashMembership,
-            Self::Bound { .. } => Phase::Bounds,
+            Self::Bound { .. } | Self::Interface { .. } => Phase::Bounds,
         }
     }
 }
@@ -62,7 +71,9 @@ impl Retirement for Requirement {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         budget.work(1)?;
         match self {
-            Self::Bound { why, .. } => add(budget, 1, why.retirement_work_in(budget)?),
+            Self::Bound { why, .. } | Self::Interface { why, .. } => {
+                add(budget, 1, why.retirement_work_in(budget)?)
+            }
             _ => Ok(1),
         }
     }
@@ -210,6 +221,26 @@ impl Obligations {
         })
     }
 
+    /// `ty` is the conforming type followed by the interface's arguments, as
+    /// one tuple, so they resolve together.
+    pub(super) fn push_interface(
+        &mut self,
+        ty: Ty,
+        span: Span,
+        interface: InterfaceId,
+        why: &str,
+        budget: &dyn Budget,
+        capacity: &mut u64,
+    ) -> Result<(), CompilerError> {
+        budget.nodes(1)?;
+        self.push_with(ty, span, budget, capacity, || {
+            Ok(Requirement::Interface {
+                interface,
+                why: try_admit_fixed(budget, || copy_text(budget, why))?,
+            })
+        })
+    }
+
     pub(super) fn discard_lookup_bounds(
         &mut self,
         start: usize,
@@ -217,7 +248,10 @@ impl Obligations {
     ) -> Result<(), CompilerError> {
         for obligation in &self.0[start..] {
             budget.work(1)?;
-            assert!(matches!(obligation.requirement, Requirement::Bound { .. }));
+            assert!(matches!(
+                obligation.requirement,
+                Requirement::Bound { .. } | Requirement::Interface { .. }
+            ));
         }
         Appended::restore(self, start);
         Ok(())
@@ -274,6 +308,7 @@ pub(super) struct Context<'a> {
     pub(super) module: ModuleId,
     pub(super) unifier: &'a Unifier,
     pub(super) bounds: &'a [TraitSet],
+    pub(super) witnesses: &'a [BoundWitness],
     pub(super) names: &'a [String],
 }
 
@@ -485,8 +520,95 @@ impl Context<'_> {
                 })?;
                 self.append(&mut diagnostics, diagnostic)?;
             }
+            Requirement::Interface { interface, why } => {
+                let Ty::Tuple(parts) = &ty else {
+                    unreachable!("an interface obligation is a tuple of its type and arguments")
+                };
+                let (subject, args) = parts.split_first().expect("an interface obligation's type");
+                let answer = self.world.entails_in(
+                    self.budget,
+                    subject,
+                    *interface,
+                    args,
+                    BoundScope {
+                        traits: self.bounds,
+                        interfaces: self.witnesses,
+                    },
+                )?;
+                let missing = matches!(answer, Entailment::Missing);
+                self.budget.work(1)?;
+                drop(answer);
+                if missing {
+                    let diagnostic =
+                        self.missing_conformance(subject, *interface, args, why, span)?;
+                    self.append(&mut diagnostics, diagnostic)?;
+                }
+            }
         }
         Ok(diagnostics.finish())
+    }
+
+    fn missing_conformance(
+        &self,
+        subject: &Ty,
+        interface: InterfaceId,
+        args: &[Ty],
+        why: &str,
+        span: Span,
+    ) -> Result<Transferred<Diagnostic>, CompilerError> {
+        let named = WithParams {
+            names: self.world,
+            params: self.names,
+        };
+        let mut wanted = String::new();
+        let mut capacity = 0;
+        append_text(
+            self.budget,
+            &mut wanted,
+            &mut capacity,
+            &self.world.interface_info(interface).name,
+        )?;
+        for (index, arg) in args.iter().enumerate() {
+            self.budget.work(1)?;
+            append_text(
+                self.budget,
+                &mut wanted,
+                &mut capacity,
+                if index == 0 { "<" } else { ", " },
+            )?;
+            let shown = display_prepaid_in(arg, &named, self.budget)?;
+            shown.retire_in(self.budget, |shown| {
+                append_text(self.budget, &mut wanted, &mut capacity, shown)
+            })?;
+        }
+        if !args.is_empty() {
+            append_text(self.budget, &mut wanted, &mut capacity, ">")?;
+        }
+        let shown = display_prepaid_in(subject, &named, self.budget)?;
+        let diagnostic = shown.retire_in(self.budget, |shown| {
+            let detail = if matches!(subject, Ty::Param(_)) {
+                format_text(
+                    self.budget,
+                    format_args!("`{shown}` is a type parameter without a `{wanted}` bound"),
+                )?
+            } else {
+                format_text(
+                    self.budget,
+                    format_args!("no conformance of `{shown}` to `{wanted}` holds"),
+                )?
+            };
+            self.error(
+                "missing-bound",
+                span,
+                format_text(
+                    self.budget,
+                    format_args!("`{shown}` must conform to `{wanted}` here: {why}, but {detail}"),
+                )?,
+            )
+        });
+        self.budget.work(1)?;
+        drop(wanted);
+        diagnostic
     }
 
     fn check_format(

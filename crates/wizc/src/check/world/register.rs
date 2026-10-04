@@ -2,7 +2,7 @@ use super::super::infer::TableStorage;
 use super::super::transaction::TransferredVec;
 use super::super::types::materialize::{Controlled, Ordinary, ordinary};
 use super::bootstrap::materialize::{record, text, text_record, tuple, vector};
-use super::declarations::{key_of_with, resolve_bounds_with};
+use super::declarations::{key_of_with, resolve_bounds_after_with, resolve_bounds_with};
 use super::policy::Policy;
 use super::*;
 use std::collections::HashSet;
@@ -12,6 +12,9 @@ mod tests;
 
 struct FunctionRegistration<'a, D> {
     module_id: ModuleId,
+    /// The conformance whose block declares the function: its parameters
+    /// and bounds lead the function's own.
+    conformance: Option<(ConformanceId, &'a ConformanceInfo)>,
     info: &'a mut ModuleInfo,
     functions: &'a mut Vec<FnInfo>,
     function_capacity: &'a mut u64,
@@ -128,8 +131,12 @@ impl World {
         let mut consts_capacity = 0;
         let mut staged_tests = vector(meter)?;
         let mut tests_capacity = 0;
+        let mut staged_interfaces = vector(meter)?;
+        let mut interfaces_capacity = 0;
+        let mut staged_conformances: Vec<ConformanceInfo> = vector(meter)?;
+        let mut conformances_capacity = 0;
         let mut staged_effects = effects::EffectDeclarations::new_for(meter)?;
-        for item in &module.items {
+        for (index, item) in module.items.iter().enumerate() {
             meter.work(1)?;
             match item {
                 ast::Item::Struct(def) => {
@@ -147,7 +154,7 @@ impl World {
                             docs: text(meter, &def.docs)?,
                             generics: meter.index(def.generics.len())?,
                             generic_names: generic_names(meter, &def.generics)?,
-                            bounds: resolve_bounds_with(meter, &def.generics, staged_diagnostics)?,
+                            bounds: resolve_bounds_with(meter, module, &def.generics)?,
                             fields: vector(meter)?,
                             is_pub: def.is_pub,
                             is_opaque: def.is_opaque,
@@ -180,7 +187,7 @@ impl World {
                             docs: text(meter, &def.docs)?,
                             generics: meter.index(def.generics.len())?,
                             generic_names: generic_names(meter, &def.generics)?,
-                            bounds: resolve_bounds_with(meter, &def.generics, staged_diagnostics)?,
+                            bounds: resolve_bounds_with(meter, module, &def.generics)?,
                             variants: vector(meter)?,
                             is_pub: def.is_pub,
                             is_opaque: def.is_opaque,
@@ -199,15 +206,30 @@ impl World {
                     push_staged(meter, &mut staged_enums, &mut enums_capacity, value)?;
                 }
                 ast::Item::Fn(def) => {
+                    let mut conformance = None;
+                    if let Some(item) = def.conformance {
+                        for (position, info) in staged_conformances.iter().enumerate() {
+                            meter.work(1)?;
+                            if info.item == item {
+                                let id = ConformanceId(
+                                    meter.index(meter.add(self.conformances.len(), position)?)?,
+                                );
+                                conformance = Some((id, info));
+                                break;
+                            }
+                        }
+                    }
                     // A name may carry several functions; whether they can be
                     // told apart is a question about their first parameters,
                     // and those are not lowered yet. `check_overloads` asks it
                     // once signatures exist.
                     self.register_function(
                         meter,
+                        module,
                         def,
                         FunctionRegistration {
                             module_id,
+                            conformance,
                             info: &mut info,
                             functions: &mut staged_fns,
                             function_capacity: &mut fns_capacity,
@@ -280,6 +302,59 @@ impl World {
                     push_staged(meter, &mut staged_tests, &mut tests_capacity, value)?;
                 }
                 ast::Item::Import(_) => {}
+                ast::Item::Interface(def) => {
+                    if !check_interface_name(meter, &def.name, &info, staged_diagnostics)? {
+                        continue;
+                    }
+                    let id = InterfaceId(
+                        meter.index(meter.add(self.interfaces.len(), staged_interfaces.len())?)?,
+                    );
+                    let value =
+                        interface_record(meter, module_id, module, def, staged_diagnostics)?;
+                    let key = key_of_with(meter, &def.name)?;
+                    meter.work(1)?;
+                    info.storage
+                        .interfaces
+                        .insert(meter, &mut info.interfaces, &key, || {
+                            record(meter, || Ok(id))
+                        })?;
+                    meter.work(1)?;
+                    drop(key);
+                    push_staged(
+                        meter,
+                        &mut staged_interfaces,
+                        &mut interfaces_capacity,
+                        value,
+                    )?;
+                }
+                ast::Item::Conform(def) => {
+                    let start = def
+                        .target
+                        .first()
+                        .map_or(def.span.start, |name| name.span.start);
+                    let end = module.ty(def.interface).span.end.max(start);
+                    let value = record(meter, || {
+                        Ok(ConformanceInfo {
+                            module: module_id,
+                            item: meter.index(index)?,
+                            span: Span::new(start, end),
+                            generics: meter.index(def.generics.len())?,
+                            generic_names: generic_names(meter, &def.generics)?,
+                            bounds: resolve_bounds_with(meter, module, &def.generics)?,
+                            witnesses: vector(meter)?,
+                            head: None,
+                            interface: None,
+                            args: vector(meter)?,
+                            implementations: vector(meter)?,
+                        })
+                    })?;
+                    push_staged(
+                        meter,
+                        &mut staged_conformances,
+                        &mut conformances_capacity,
+                        value,
+                    )?;
+                }
             }
         }
 
@@ -320,6 +395,20 @@ impl World {
             &mut world_tests_capacity,
             staged_tests.len(),
         )?;
+        let mut world_interfaces_capacity = self.storage.interfaces;
+        prepare_append(
+            meter,
+            &mut self.interfaces,
+            &mut world_interfaces_capacity,
+            staged_interfaces.len(),
+        )?;
+        let mut world_conformances_capacity = self.storage.conformances;
+        prepare_append(
+            meter,
+            &mut self.conformances,
+            &mut world_conformances_capacity,
+            staged_conformances.len(),
+        )?;
         let prepared_sites =
             self.storage
                 .fn_sites
@@ -332,6 +421,8 @@ impl World {
         prepare_set_retirement(meter, &staged_site_ids)?;
         prepare_transfer_and_staging_retirement(meter, &staged_consts)?;
         prepare_transfer_and_staging_retirement(meter, &staged_tests)?;
+        prepare_transfer_and_staging_retirement(meter, &staged_interfaces)?;
+        prepare_transfer_and_staging_retirement(meter, &staged_conformances)?;
         meter.work(1)?;
         let prepared_trait_tables = self.prepare_unsettle_trait_tables_with(meter)?;
         let staged_diagnostics = diagnostic_staging
@@ -348,6 +439,8 @@ impl World {
         self.fns.append(&mut staged_fns);
         self.consts.append(&mut staged_consts);
         self.tests.append(&mut staged_tests);
+        self.interfaces.append(&mut staged_interfaces);
+        self.conformances.append(&mut staged_conformances);
         self.storage
             .fn_sites
             .commit(&mut self.fn_sites, &mut staged_fn_sites, prepared_sites);
@@ -357,6 +450,8 @@ impl World {
         self.storage.fns = world_fns_capacity;
         self.storage.consts = world_consts_capacity;
         self.storage.tests = world_tests_capacity;
+        self.storage.interfaces = world_interfaces_capacity;
+        self.storage.conformances = world_conformances_capacity;
         self.modules.push(info);
         Ok(module_id)
     }
@@ -364,11 +459,13 @@ impl World {
     fn register_function<M: Policy>(
         &mut self,
         meter: &M,
+        module: &ast::Module,
         def: &ast::FnDef,
         registration: FunctionRegistration<'_, M::DiagnosticStaging>,
     ) -> Result<(), M::Error> {
         let FunctionRegistration {
             module_id,
+            conformance,
             info,
             functions,
             function_capacity,
@@ -400,6 +497,10 @@ impl World {
             return Ok(());
         }
         let id = FnId(meter.index(meter.add(self.fns.len(), functions.len())?)?);
+        let (leading_names, leading_bounds): (&[String], &[TraitSet]) = match conformance {
+            Some((_, info)) => (&info.generic_names, &info.bounds),
+            None => (&[], &[]),
+        };
         let value = record(meter, || {
             Ok(FnInfo {
                 module: module_id,
@@ -407,9 +508,11 @@ impl World {
                 name: text(meter, &def.name.text)?,
                 name_span: def.name.span,
                 docs: text(meter, &def.docs)?,
-                generics: meter.index(def.generics.len())?,
-                generic_names: generic_names(meter, &def.generics)?,
-                bounds: resolve_bounds_with(meter, &def.generics, diagnostics)?,
+                generics: meter.index(meter.add(leading_names.len(), def.generics.len())?)?,
+                generic_names: generic_names_after(meter, leading_names, &def.generics)?,
+                bounds: resolve_bounds_after_with(meter, module, leading_bounds, &def.generics)?,
+                witnesses: vector(meter)?,
+                conformance: conformance.map(|(id, _)| id),
                 params: vector(meter)?,
                 ret: tuple(meter, vector(meter)?)?,
                 declared_effects: EffectSet::new_for(meter)?,
@@ -517,14 +620,117 @@ fn generic_names<M: Policy>(
     meter: &M,
     generics: &[ast::GenericParam],
 ) -> Result<Vec<String>, M::Error> {
+    generic_names_after(meter, &[], generics)
+}
+
+/// `leading` followed by the names `generics` declare.
+fn generic_names_after<M: Policy>(
+    meter: &M,
+    leading: &[String],
+    generics: &[ast::GenericParam],
+) -> Result<Vec<String>, M::Error> {
     let mut names = vector(meter)?;
     let mut capacity = 0;
+    for name in leading {
+        meter.work(1)?;
+        meter.grow(&mut names, &mut capacity, 1)?;
+        names.push(text_record(meter, name)?);
+    }
     for generic in generics {
         meter.work(1)?;
         meter.grow(&mut names, &mut capacity, 1)?;
         names.push(text_record(meter, &generic.name.text)?);
     }
     Ok(names)
+}
+
+/// An interface as registration knows it: its requirements' signatures are
+/// lowered with the module's, once imports resolve.
+fn interface_record<M: Policy>(
+    meter: &M,
+    module_id: ModuleId,
+    module: &ast::Module,
+    def: &ast::InterfaceDef,
+    diagnostics: &mut M::DiagnosticStaging,
+) -> Result<InterfaceInfo, M::Error> {
+    let mut requirements: Vec<RequirementInfo> = vector(meter)?;
+    let mut capacity = 0;
+    for requirement in &def.requirements {
+        meter.work(1)?;
+        let mut repeated = false;
+        if !requirement.name.text.is_empty() {
+            for earlier in &requirements {
+                meter.work(1)?;
+                if meter.text_eq(&earlier.name, &requirement.name.text)? {
+                    repeated = true;
+                    break;
+                }
+            }
+        }
+        if repeated {
+            meter.staged_diagnostic(
+                diagnostics,
+                "duplicate-name",
+                requirement.name.span,
+                format_args!(
+                    "requirement `{}` is already declared in this interface",
+                    requirement.name.text
+                ),
+            )?;
+            continue;
+        }
+        let value = record(meter, || {
+            Ok(RequirementInfo {
+                name: text(meter, &requirement.name.text)?,
+                name_span: requirement.name.span,
+                docs: text(meter, &requirement.docs)?,
+                params: vector(meter)?,
+                ret: tuple(meter, vector(meter)?)?,
+                declared_effects: EffectSet::new_for(meter)?,
+                uses_span: requirement.uses.as_ref().map(|clause| clause.span),
+                effect_params: vector(meter)?,
+                span: requirement.span,
+            })
+        })?;
+        push_staged(meter, &mut requirements, &mut capacity, value)?;
+    }
+    record(meter, || {
+        Ok(InterfaceInfo {
+            module: module_id,
+            name: text(meter, &def.name.text)?,
+            name_span: def.name.span,
+            docs: text(meter, &def.docs)?,
+            generics: meter.index(def.generics.len())?,
+            generic_names: generic_names(meter, &def.generics)?,
+            bounds: resolve_bounds_with(meter, module, &def.generics)?,
+            requirements,
+            is_pub: def.is_pub,
+            span: def.span,
+        })
+    })
+}
+
+/// An interface never takes a derived trait's name, so `T: Ord` always means
+/// the trait.
+fn check_interface_name<M: Policy>(
+    meter: &M,
+    name: &ast::Name,
+    info: &ModuleInfo,
+    diagnostics: &mut M::DiagnosticStaging,
+) -> Result<bool, M::Error> {
+    if meter.parse_trait(&name.text)?.is_some() {
+        meter.staged_diagnostic(
+            diagnostics,
+            "reserved-interface-name",
+            name.span,
+            format_args!(
+                "`{}` is a derived trait, so no interface takes its name: a bound `T: {}` always means the trait",
+                name.text, name.text
+            ),
+        )?;
+        return Ok(false);
+    }
+    check_type_name(meter, name, info, diagnostics)
 }
 
 fn check_type_name<M: Policy>(
@@ -552,6 +758,19 @@ fn check_type_name<M: Policy>(
             "duplicate-name",
             name.span,
             format_args!("type `{}` is already defined in this module", name.text),
+        )?;
+        return Ok(false);
+    }
+    meter.work(meter.add(name.text.len(), 1)?)?;
+    if info.interfaces.contains_key(&name.text) {
+        meter.staged_diagnostic(
+            diagnostics,
+            "duplicate-name",
+            name.span,
+            format_args!(
+                "interface `{}` is already defined in this module",
+                name.text
+            ),
         )?;
         return Ok(false);
     }

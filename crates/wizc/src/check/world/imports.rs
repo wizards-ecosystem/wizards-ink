@@ -9,7 +9,7 @@ use crate::diagnostics::Diagnostic;
 use crate::naming::NameClass;
 
 use super::policy::Policy;
-use super::{ModuleId, STD_MODULES, TypeDef, World};
+use super::{InterfaceId, ModuleId, STD_MODULES, TypeDef, World};
 
 #[cfg(test)]
 mod tests;
@@ -17,6 +17,7 @@ mod tests;
 enum ImportTarget {
     Module(ModuleId),
     Type(TypeDef),
+    Interface(InterfaceId),
 }
 
 struct Declared<'a> {
@@ -150,7 +151,12 @@ impl World {
                 true
             } else {
                 meter.work(meter.add(1, alias.len())?)?;
-                info.types.contains_key(alias)
+                if info.types.contains_key(alias) {
+                    true
+                } else {
+                    meter.work(meter.add(1, alias.len())?)?;
+                    info.interfaces.contains_key(alias)
+                }
             };
             if collision {
                 if !marked {
@@ -217,6 +223,29 @@ impl World {
                             meter.nodes(1)?;
                             meter.prepay_retirement(1)?;
                             Ok(def)
+                        })?;
+                }
+                (false, Some(ImportTarget::Interface(_)))
+                    if meter.parse_trait(alias)?.is_some() =>
+                {
+                    meter.diagnostic(
+                        diagnostics,
+                        bank,
+                        "reserved-interface-name",
+                        binding.span,
+                        format_args!(
+                            "`{alias}` is a derived trait, so no interface takes its name, imported or declared: a bound `T: {alias}` always means the trait"
+                        ),
+                    )?;
+                }
+                (false, Some(ImportTarget::Interface(id))) => {
+                    info.storage
+                        .interfaces
+                        .insert(meter, &mut info.interfaces, alias, || {
+                            meter.work(1)?;
+                            meter.nodes(1)?;
+                            meter.prepay_retirement(1)?;
+                            Ok(id)
                         })?;
                 }
                 (false, None) => {}
@@ -303,9 +332,20 @@ impl World {
             meter.poll()?;
             return Ok(Some(ImportTarget::Type(def)));
         }
+        let interface = if found.is_none() {
+            self.declared_interface_with(meter, id, type_name)?
+        } else {
+            None
+        };
+        if let Some(interface) = interface
+            && self.interface_info(interface).is_pub
+        {
+            meter.poll()?;
+            return Ok(Some(ImportTarget::Interface(interface)));
+        }
         meter.work(1)?;
         let module_name = &self.modules[id.0 as usize].name;
-        if found.is_some() {
+        if found.is_some() || interface.is_some() {
             meter.diagnostic(
                 diagnostics,
                 bank,
@@ -319,7 +359,7 @@ impl World {
                 bank,
                 "unknown-type",
                 import.span,
-                format_args!("`{module_name}` has no type `{type_name}`"),
+                format_args!("`{module_name}` has no type or interface `{type_name}`"),
             )?;
         }
         Ok(None)
@@ -375,6 +415,24 @@ impl World {
         let result = (owner == module).then_some(def);
         meter.poll()?;
         Ok(result)
+    }
+
+    /// The interface `module` itself declares under `name`.
+    fn declared_interface_with<M: Materializer>(
+        &self,
+        meter: &M,
+        module: ModuleId,
+        name: &str,
+    ) -> Result<Option<InterfaceId>, M::Error> {
+        meter.work(meter.add(1, name.len())?)?;
+        let found = self
+            .module(module)
+            .interfaces
+            .get(name)
+            .copied()
+            .filter(|id| self.interface_info(*id).module == module);
+        meter.poll()?;
+        Ok(found)
     }
 
     pub fn type_is_pub(&self, def: TypeDef) -> bool {

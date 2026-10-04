@@ -1,0 +1,11 @@
+import shapes.Describe as Describe
+import shapes.Point as Point
+
+// `shapes` already conforms `Point` to `Describe`.
+conform Point to Describe {
+    fn describe(point: Point) -> String {
+        "point"
+    }
+}
+
+fn main() {}

@@ -10,7 +10,7 @@ use crate::check::transaction::{
     Snapshot,
 };
 use crate::check::types::{ModuleId, Ty, Unifier, UnifierStorage};
-use crate::check::world::World;
+use crate::check::world::{BoundWitness, World};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, reserve_vec};
 use crate::diagnostics::{Diagnostic, Severity};
@@ -349,6 +349,7 @@ pub(super) struct Context<'a> {
     pub(super) module: ModuleId,
     pub(super) unifier: &'a mut Unifier,
     pub(super) bounds: &'a [TraitSet],
+    pub(super) witnesses: &'a [BoundWitness],
     pub(super) names: &'a [String],
 }
 
@@ -360,6 +361,7 @@ impl Context<'_> {
             module: self.module,
             unifier: self.unifier,
             bounds: self.bounds,
+            witnesses: self.witnesses,
             names: self.names,
         }
     }

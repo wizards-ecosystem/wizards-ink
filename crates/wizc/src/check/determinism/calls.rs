@@ -385,7 +385,9 @@ impl<'a> Checker<'a, '_> {
                 };
                 self.enter_callable(expr, callable, actuals, callable_actuals, work)
             }
-            None => {
+            // A call through a bound reaches whichever implementation the
+            // caller's type argument selects, which this pass cannot see.
+            Some(CallTarget::Requirement { .. }) | None => {
                 work.state.suspensions = work
                     .state
                     .suspensions
@@ -401,7 +403,9 @@ impl<'a> Checker<'a, '_> {
                     work.state.facts = Some(facts);
                 }
                 work.defer(self.budget, Frame::UnknownCallResult { call: expr })?;
-                if let Some(callee) = callee {
+                if target.is_none()
+                    && let Some(callee) = callee
+                {
                     work.expr(self.budget, callee)?;
                 }
                 Ok(())

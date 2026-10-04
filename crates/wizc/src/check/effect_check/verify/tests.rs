@@ -33,6 +33,8 @@ fn function_info(is_pub: bool, declared_effects: EffectSet) -> world::FnInfo {
         generics: 0,
         generic_names: Vec::new(),
         bounds: Vec::new(),
+        witnesses: Vec::new(),
+        conformance: None,
         params: Vec::new(),
         ret: Ty::unit(),
         declared_effects,

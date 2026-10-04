@@ -1,0 +1,31 @@
+import sink as sink
+import sink.Sink as Sink
+
+struct Console {
+    prefix: String
+}
+
+struct Memory {
+    lines: List<String>
+}
+
+conform Console to Sink {
+    fn write(console: inout Console, line: String) uses io {
+        print("{console.prefix}{line}")
+    }
+}
+
+// Keeping lines needs no authority, which the ceiling allows.
+conform Memory to Sink {
+    fn write(memory: inout Memory, line: String) {
+        memory.lines.push(line)
+    }
+}
+
+fn main() uses io {
+    var console = Console(prefix: "> ")
+    var memory = Memory(lines: [])
+    sink.log_all(&console, ["started", "stopped"])
+    sink.log_all(&memory, ["kept", "quiet"])
+    print(memory.lines.join(", "))
+}

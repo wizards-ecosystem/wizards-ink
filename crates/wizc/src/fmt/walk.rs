@@ -24,6 +24,7 @@ pub(super) enum Emit {
     Item,
     Field,
     Variant,
+    Requirement,
 }
 
 #[derive(Clone, Copy)]
@@ -173,6 +174,7 @@ impl<'a> Builder<'a> {
         close: Option<usize>,
         elements: &[NodeId],
         emit: Emit,
+        blank_between: bool,
     ) -> FResult<DocId> {
         Ok({
             let boundary = self.pending.len();
@@ -188,7 +190,7 @@ impl<'a> Builder<'a> {
                     tail: false,
                     pieces: Buffer::new(),
                     previous: None,
-                    blank_between: false,
+                    blank_between,
                     finish: SequenceFinish::Braced {
                         open,
                         close,
@@ -288,6 +290,10 @@ impl<'a> Builder<'a> {
             }
             Emit::Variant => {
                 let doc = self.variant_def(node, false)?;
+                self.complete(doc)?;
+            }
+            Emit::Requirement => {
+                let doc = self.fn_item(node)?;
                 self.complete(doc)?;
             }
         };

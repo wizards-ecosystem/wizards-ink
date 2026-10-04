@@ -422,10 +422,21 @@ impl<'a> Walker<'a> {
         if resolved.is_none() {
             self.effects.unknown = true;
         }
-        let poly = match resolved.map(|res| res.target) {
+        let poly: Option<&[u32]> = match resolved.map(|res| res.target) {
             Some(CallTarget::Fn(id)) => {
                 self.budget.work(1)?;
-                Some(&self.analysis.fns[id.0 as usize].params)
+                Some(self.analysis.fns[id.0 as usize].params.as_slice())
+            }
+            Some(CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            }) => {
+                self.budget.work(1)?;
+                Some(
+                    &self.world.interface_info(interface).requirements[requirement as usize]
+                        .effect_params,
+                )
             }
             _ => None,
         };
@@ -440,7 +451,7 @@ impl<'a> Walker<'a> {
                 }
             }
         }
-        let poly_args = poly_args(self.budget, resolved, poly.map(|params| params.as_slice()))?;
+        let poly_args = poly_args(self.budget, resolved, poly)?;
         for (index, arg) in args.iter().enumerate().rev() {
             self.budget.work(1)?;
             let mut is_poly = false;
@@ -501,6 +512,16 @@ impl<'a> Walker<'a> {
             Some(CallTarget::Builtin(id)) => {
                 self.budget.work(1)?;
                 let found = self.primitive_summary(self.world.builtin(id).kind)?;
+                self.apply_call_summary(expr, &found)?;
+                self.retire_effects(found)?;
+            }
+            Some(CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            }) => {
+                self.budget.work(1)?;
+                let found = self.requirement_summary(interface, requirement)?;
                 self.apply_call_summary(expr, &found)?;
                 self.retire_effects(found)?;
             }

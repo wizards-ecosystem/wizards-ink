@@ -32,6 +32,7 @@ fn world_with_main(count: u32) -> (World, ModuleId) {
             body: ast::ExprId(index),
             is_pub: false,
             span: Span::new(index, index + 1),
+            conformance: None,
         }));
     }
     let mut world = World::new();

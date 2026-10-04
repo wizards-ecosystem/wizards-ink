@@ -1248,8 +1248,19 @@ impl<'a> Walk<'a> {
                 self.budget.lookup(4)?;
                 self.world.builtin(*id).first_inout
             }
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            } => {
+                self.budget.lookup(4)?;
+                self.world.interface_info(*interface).requirements[*requirement as usize]
+                    .params
+                    .first()
+                    .is_some_and(|parameter| parameter.inout)
+            }
             CallTarget::Value => true,
-            _ => false,
+            CallTarget::StructCtor(_) | CallTarget::Variant(..) => false,
         };
         Ok(borrows)
     }

@@ -13,6 +13,12 @@ pub enum NodeKind {
     ConstItem,
     TestItem,
     EffectItem,
+    InterfaceItem,
+    /// A function signature an interface requires: no body.
+    RequirementItem,
+    ConformItem,
+    /// The conforming type in a `conform` header: a path and its own parameters.
+    ConformTarget,
 
     GenericParamList,
     GenericParam,

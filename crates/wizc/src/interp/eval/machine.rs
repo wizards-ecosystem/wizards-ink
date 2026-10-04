@@ -1927,6 +1927,14 @@ impl Machine<'_, '_> {
                 .first()
                 .is_some_and(|param| param.inout),
             CallTarget::Builtin(id) => self.interp.world().builtin(id).first_inout,
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            } => self.interp.world().interface_info(interface).requirements[requirement as usize]
+                .params
+                .first()
+                .is_some_and(|param| param.inout),
             _ => false,
         };
         if first_inout {
@@ -2027,14 +2035,20 @@ impl Machine<'_, '_> {
             }
         }
         match state.res.target {
-            CallTarget::Fn(id) => self.enter_named(
-                id,
-                state.params,
-                state.writebacks,
-                module,
-                state.span,
-                CallAdmission::Guest,
-            ),
+            CallTarget::Fn(id) => {
+                let mut params = state.params;
+                if let Some(steps) = self.interp.tables(module).dictionaries.get(&state.expr) {
+                    params.extend(self.dictionaries(steps));
+                }
+                self.enter_named(
+                    id,
+                    params,
+                    state.writebacks,
+                    module,
+                    state.span,
+                    CallAdmission::Guest,
+                )
+            }
             CallTarget::Builtin(id) => {
                 let kind = self.interp.world().builtin(id).kind;
                 let retain = self.builtin_retain(id, state.expr);
@@ -2089,7 +2103,78 @@ impl Machine<'_, '_> {
                 payload: Heap::new(state.params),
             }),
             CallTarget::Value => unreachable!("value call is dispatched separately"),
+            CallTarget::Requirement {
+                requirement, bound, ..
+            } => {
+                let Value::Tuple(parts) = self.held_dictionary(bound) else {
+                    unreachable!("a dictionary is a tuple")
+                };
+                let Value::Int(index) = parts[0] else {
+                    unreachable!("a dictionary starts with its conformance")
+                };
+                let conformance = self
+                    .interp
+                    .world()
+                    .conformance_info(ConformanceId(index as u32));
+                let id = conformance.implementations[requirement as usize]
+                    .expect("a conformance in a checked program implements every requirement");
+                let mut params = state.params;
+                params.extend(parts[1..].iter().cloned());
+                self.enter_named(
+                    id,
+                    params,
+                    state.writebacks,
+                    module,
+                    state.span,
+                    CallAdmission::Guest,
+                )
+            }
         }
+    }
+
+    /// The current function's dictionary for its bound `bound`.
+    fn held_dictionary(&self, bound: u32) -> Value {
+        let frame = self.frame();
+        match frame.dictionaries {
+            Some(first) => self.interp.read_slot(frame, first + bound),
+            None => frame.captures[bound as usize].read(),
+        }
+    }
+
+    /// The dictionaries a call passes, built from how its types meet its
+    /// callee's bounds: each is its conformance's index, then the
+    /// dictionaries for that conformance's own bounds.
+    fn dictionaries(&self, steps: &[Evidence]) -> Vec<Value> {
+        let mut built = Vec::new();
+        let mut open: Vec<(Vec<Value>, usize)> = Vec::new();
+        for step in steps {
+            let mut value = match *step {
+                Evidence::Bound(bound) => self.held_dictionary(bound),
+                Evidence::Conformance(id) => {
+                    let nested = self.interp.world().conformance_info(id).witnesses.len();
+                    let parts = vec![Value::Int(i64::from(id.0))];
+                    if nested > 0 {
+                        open.push((parts, nested));
+                        continue;
+                    }
+                    Value::Tuple(Heap::new(parts))
+                }
+            };
+            loop {
+                let Some((parts, remaining)) = open.last_mut() else {
+                    built.push(value);
+                    break;
+                };
+                parts.push(value);
+                *remaining -= 1;
+                if *remaining > 0 {
+                    break;
+                }
+                let (parts, _) = open.pop().expect("an open dictionary");
+                value = Value::Tuple(Heap::new(parts));
+            }
+        }
+        built
     }
 
     fn next_value_arg(&mut self, mut state: ValueCall) -> Action {
@@ -2164,6 +2249,11 @@ impl Machine<'_, '_> {
         admission: CallAdmission,
     ) -> Action {
         let info = self.interp.world().fn_info(id);
+        assert_eq!(
+            args.len(),
+            info.params.len() + info.witnesses.len(),
+            "a named function is entered with its arguments and one dictionary per interface bound"
+        );
         let (module, body, callee, patterns) = (
             info.module,
             info.body,
@@ -2184,6 +2274,7 @@ impl Machine<'_, '_> {
         });
         let params = args.len();
         let mut frame = self.interp.new_frame(module, body);
+        frame.dictionaries = Some(patterns.len() as u32);
         for (index, value) in args.into_iter().enumerate() {
             self.interp.write_slot(&mut frame, index as u32, value);
         }

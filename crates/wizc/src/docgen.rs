@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use crate::api::Session;
 use crate::check::types::{Ty, WithParams, display};
-use crate::check::world::World;
+use crate::check::world::{RequirementNames, World};
 
 /// One documented item, in the order the source declares it.
 #[derive(Serialize)]
@@ -129,6 +129,66 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                 } else {
                     braced(&info.generic_names, &variants.join("\n"))
                 },
+                effects: Vec::new(),
+                declared: None,
+                reserved: Vec::new(),
+                unknown: false,
+                docs: info.docs.clone(),
+            });
+        }
+        for info in world.interfaces.iter().filter(|i| i.module == id) {
+            if info.name.is_empty() || (!info.is_pub && !private) {
+                continue;
+            }
+            let names = RequirementNames {
+                world,
+                interface: info,
+            };
+            let requirements: Vec<String> = info
+                .requirements
+                .iter()
+                .map(|requirement| {
+                    let params: Vec<String> = requirement
+                        .params
+                        .iter()
+                        .map(|p| {
+                            let inout = if p.inout { "inout " } else { "" };
+                            let pattern = session.modules[index]
+                                .lowered
+                                .module
+                                .pat(p.pattern)
+                                .span
+                                .text(&session.modules[index].source);
+                            format!("{pattern}: {inout}{}", display(&p.ty, &names))
+                        })
+                        .collect();
+                    let ret = if requirement.ret == Ty::unit() {
+                        String::new()
+                    } else {
+                        format!(" -> {}", display(&requirement.ret, &names))
+                    };
+                    let ceiling: Vec<String> = world
+                        .effects
+                        .canonical(&requirement.declared_effects)
+                        .iter()
+                        .map(|effect| world.effects.path(effect).to_string())
+                        .collect();
+                    let uses = if ceiling.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" uses {}", ceiling.join(", "))
+                    };
+                    format!(
+                        "    fn {}({}){ret}{uses}",
+                        requirement.name,
+                        params.join(", ")
+                    )
+                })
+                .collect();
+            entries.push(Entry {
+                kind: "interface",
+                name: info.name.clone(),
+                signature: braced(&info.generic_names, &requirements.join("\n")),
                 effects: Vec::new(),
                 declared: None,
                 reserved: Vec::new(),
@@ -383,3 +443,50 @@ p { margin: .5rem 0 }
 }
 </style></head><body>
 "#;
+
+#[cfg(test)]
+mod tests {
+    use crate::api::Session;
+    use crate::project;
+
+    /// A public interface is documented with each requirement's signature and
+    /// ceiling; a private one only when the page includes private items.
+    #[test]
+    fn an_interface_is_documented_with_its_requirements() {
+        let source = "/// Says what a value is.
+pub interface Describe {
+    fn describe(value: Self) -> String
+    fn tell(value: Self, prefix: String) uses io
+}
+
+interface Hidden {
+    fn hide(value: Self) -> Int
+}
+";
+        let modules =
+            vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
+        let session = Session::from_modules(modules, 0).unwrap();
+        let public = super::collect(&session, false);
+        let interfaces: Vec<_> = public[0]
+            .items
+            .iter()
+            .filter(|entry| entry.kind == "interface")
+            .collect();
+        assert_eq!(interfaces.len(), 1);
+        assert_eq!(interfaces[0].name, "Describe");
+        assert!(interfaces[0].docs.contains("Says what a value is."));
+        assert_eq!(
+            interfaces[0].signature,
+            "{\n    fn describe(value: Self) -> String\n    fn tell(value: Self, prefix: String) uses io\n}"
+        );
+        let private = super::collect(&session, true);
+        assert_eq!(
+            private[0]
+                .items
+                .iter()
+                .filter(|entry| entry.kind == "interface")
+                .count(),
+            2
+        );
+    }
+}

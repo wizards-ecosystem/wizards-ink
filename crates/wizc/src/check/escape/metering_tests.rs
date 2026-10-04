@@ -183,6 +183,7 @@ fn empty_and_nonplain_parameters_do_not_visit_an_unused_body() {
         body: ExprId(0),
         is_pub: false,
         span: Span::new(0, 0),
+        conformance: None,
     };
     let empty = control(4, 0);
     let found = nonescaping_params_in(&empty, &module, &def).unwrap();
@@ -297,6 +298,7 @@ fn nonescaping_result_elements_are_admitted_before_their_analysis() {
         body: ExprId(0),
         is_pub: false,
         span: Span::new(0, 0),
+        conformance: None,
     };
     for stop in [
         ProducerStop::Error,

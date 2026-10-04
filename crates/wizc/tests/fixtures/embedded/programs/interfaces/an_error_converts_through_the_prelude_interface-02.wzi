@@ -1,0 +1,18 @@
+enum ConfigError {
+    Missing(String)
+}
+
+enum AppError {
+    Config(ConfigError)
+}
+
+// The conversion requirement has no `uses` clause, so a conversion exercises
+// no authority.
+conform ConfigError to ConvertsTo<AppError> {
+    fn convert(error: ConfigError) -> AppError uses io {
+        print("converting")
+        AppError.Config(error)
+    }
+}
+
+fn main() {}

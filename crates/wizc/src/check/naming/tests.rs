@@ -220,6 +220,13 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
         binding: Some(name("Alias", 4)),
         span: Span::new(3, 5),
     }));
+    module.types.push(ast::TypeRef {
+        kind: ast::TypeRefKind::Path {
+            segments: vec![name("bad_bound", 7)],
+            args: Vec::new(),
+        },
+        span: Span::new(7, 7),
+    });
     module.items.push(ast::Item::Struct(ast::StructDef {
         docs: String::new(),
         is_resource: false,
@@ -227,7 +234,7 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
         name: name("bad_type", 5),
         generics: vec![ast::GenericParam {
             name: name("bad_t", 6),
-            bounds: vec![name("bad_bound", 7)],
+            bounds: vec![ast::TypeId(0)],
         }],
         fields: vec![ast::Field {
             name: name("BadField", 8),
@@ -260,6 +267,7 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
         body: ast::ExprId(0),
         is_pub: false,
         span: Span::new(11, 12),
+        conformance: None,
     }));
     module.items.push(constant("BadConst", 12));
     module.items.push(ast::Item::Effect(ast::EffectDef {
@@ -337,6 +345,70 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
     }
     assert_eq!(budget.usage().diagnostics, 13);
     assert_eq!(capacity, 16);
+    diagnostics.finish_in(&budget, Ok(())).unwrap();
+}
+
+/// An interface names a type-level contract and its requirements are
+/// functions; a conformance declares only its parameters, because its target
+/// is a type declared elsewhere.
+#[test]
+fn interface_and_conformance_names_are_checked_where_they_are_declared() {
+    let mut module = ast::Module::default();
+    module.items.push(ast::Item::Interface(ast::InterfaceDef {
+        docs: String::new(),
+        name: name("describe", 0),
+        generics: vec![ast::GenericParam {
+            name: name("item", 1),
+            bounds: Vec::new(),
+        }],
+        requirements: vec![ast::Requirement {
+            docs: String::new(),
+            name: name("Describe", 2),
+            generics: Vec::new(),
+            params: Vec::new(),
+            ret: None,
+            uses: None,
+            span: Span::new(2, 3),
+        }],
+        is_pub: false,
+        span: Span::new(0, 3),
+    }));
+    module.items.push(ast::Item::Conform(ast::ConformDef {
+        target: vec![name("point", 4)],
+        generics: vec![ast::GenericParam {
+            name: name("t", 5),
+            bounds: Vec::new(),
+        }],
+        interface: ast::TypeId(0),
+        span: Span::new(4, 6),
+    }));
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let (diagnostics, _) = finish_batch(check_module(&budget, &module).unwrap());
+    let expected = [
+        (
+            0,
+            "`describe` is not a canonical interface name; use `Describe` (UpperCamel)",
+        ),
+        (
+            1,
+            "`item` is not a canonical generic parameter name; use `Item` (UpperCamel)",
+        ),
+        (
+            2,
+            "`Describe` is not a canonical requirement name; use `describe` (snake_case)",
+        ),
+        (
+            5,
+            "`t` is not a canonical generic parameter name; use `T` (UpperCamel)",
+        ),
+    ];
+    assert_eq!(diagnostics.as_ref().len(), expected.len());
+    for (diagnostic, (start, message)) in diagnostics.as_ref().iter().zip(expected) {
+        assert_eq!(
+            *diagnostic,
+            Diagnostic::error("noncanonical-name", Span::new(start, start + 1), message)
+        );
+    }
     diagnostics.finish_in(&budget, Ok(())).unwrap();
 }
 

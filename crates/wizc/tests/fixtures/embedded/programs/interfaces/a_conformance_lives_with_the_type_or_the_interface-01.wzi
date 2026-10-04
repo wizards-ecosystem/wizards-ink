@@ -1,0 +1,37 @@
+interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+// The program declares both the type and the interface.
+conform Point to Describe {
+    fn describe(point: Point) -> String {
+        "({point.x}, {point.y})"
+    }
+}
+
+// A standard type conforms to an interface the program declares.
+conform Int to Describe {
+    fn describe(n: Int) -> String {
+        "#{n}"
+    }
+}
+
+conform List<T> to Describe {
+    fn describe(items: List<T>) -> String {
+        "{items.len()} items"
+    }
+}
+
+fn main() uses io {
+    let point = Point(x: 1, y: 2)
+    let n = 7
+    print(point.describe())
+    print(n.describe())
+    print([1, 2, 3].describe())
+    print(describe(Point(x: 3, y: 4)))
+}

@@ -154,6 +154,14 @@ impl Fixture {
                 &self.control,
                 &mut self.obligation_capacity,
             ),
+            Requirement::Interface { interface, why } => self.obligations.push_interface(
+                ty,
+                span,
+                interface,
+                &why,
+                &self.control,
+                &mut self.obligation_capacity,
+            ),
         };
         result.unwrap()
     }
@@ -187,6 +195,7 @@ impl Fixture {
                     module: ModuleId(0),
                     unifier: &mut self.unifier,
                     bounds: &[],
+                    witnesses: &[],
                     names: &[],
                 },
             )
@@ -422,6 +431,7 @@ fn candidate_finish_includes_typed_pair_admission_and_retains_on_refusal() {
                 module: ModuleId(0),
                 unifier: &mut unifier,
                 bounds: &[],
+                witnesses: &[],
                 names: &[],
             },
         );

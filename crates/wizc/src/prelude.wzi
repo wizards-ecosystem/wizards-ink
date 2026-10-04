@@ -1,7 +1,7 @@
-// The prelude: library functions written in Wizzy rather than built into the
-// compiler. A function here is an ordinary function, its effects are inferred
-// like any other, and a callback it takes runs on the Wizzy stack, so a
-// callback that blocks parks like anything else.
+// The prelude: library functions and interfaces written in Wizzy rather than
+// built into the compiler. A function here is an ordinary function, its effects
+// are inferred like any other, and a callback it takes runs on the Wizzy stack,
+// so a callback that blocks parks like anything else.
 
 pub fn slice<T>(xs: List<T>, window: Range) -> List<T> {
     xs[window]
@@ -54,4 +54,9 @@ pub fn filled<T: Copy>(count: Int, value: T) -> List<T> {
         out.push(value)
     }
     out
+}
+
+/// An error type that converts into the error type `Target`.
+pub interface ConvertsTo<Target> {
+    fn convert(error: Self) -> Target
 }

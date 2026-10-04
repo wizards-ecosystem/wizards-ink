@@ -214,9 +214,11 @@ impl<'s, 'm, 'db> Lowerer<'s, 'm, 'db> {
         self.find_token(node, |token| match kind {
             N::StructItem => matches!(token.kind, T::Struct | T::Resource),
             N::EnumItem => token.kind == T::Enum,
-            N::FnItem => token.kind == T::Fn,
+            N::FnItem | N::RequirementItem => token.kind == T::Fn,
             N::ConstItem => token.kind == T::Let,
             N::EffectItem => token.kind == T::Effect,
+            N::InterfaceItem => token.kind == T::Interface,
+            N::ConformItem => token.kind == T::Conform,
             _ => false,
         })
     }
@@ -718,6 +720,12 @@ mod tests {
         };
         assert_eq!(item.name.text, "pub");
         assert!(!item.is_pub);
+
+        let Item::Interface(item) = recovered_item("interface pub {}\n") else {
+            panic!("expected an interface")
+        };
+        assert_eq!(item.name.text, "pub");
+        assert!(!item.is_pub);
     }
 
     #[test]
@@ -777,6 +785,95 @@ mod tests {
         };
         assert_eq!(item.name.text, "pub");
         assert!(item.is_pub);
+
+        let Item::Interface(item) = recovered_item("pub interface interface {}\n") else {
+            panic!("expected an interface")
+        };
+        assert_eq!(item.name.text, "interface");
+        assert!(item.is_pub);
+    }
+
+    /// A conformance's functions follow it as ordinary function items that
+    /// name it, each with its own site, and every bound is a type.
+    #[test]
+    fn interfaces_and_conformances_lower_to_their_items() {
+        let module = lower_ok(
+            "pub interface Sink<Item: Show> {\n    /// Takes one item.\n    fn take(sink: inout Self, item: Item) uses io\n    fn count(sink: Self) -> Int\n}\n\nconform shapes.Buffer<T: Show + Iterator<Int>> to Sink<T> {\n    fn take(buffer: inout Buffer<T>, item: T) uses io {\n        print(\"{item}\")\n    }\n\n    fn count(buffer: Buffer<T>) -> Int {\n        0\n    }\n}\n\nfn after() {\n}\n",
+        );
+        let [
+            Item::Interface(interface),
+            Item::Conform(conform),
+            Item::Fn(take),
+            Item::Fn(count),
+            Item::Fn(after),
+        ] = module.items.as_slice()
+        else {
+            panic!("unexpected items: {:?}", module.items)
+        };
+        assert_eq!(interface.name.text, "Sink");
+        assert!(interface.is_pub);
+        let [item] = interface.generics.as_slice() else {
+            panic!("one interface parameter")
+        };
+        assert_eq!(item.bounds.len(), 1);
+        let [first, second] = interface.requirements.as_slice() else {
+            panic!("two requirements")
+        };
+        assert_eq!(first.name.text, "take");
+        assert_eq!(first.docs, "Takes one item.");
+        assert_eq!(first.params.len(), 2);
+        assert!(first.params[0].inout);
+        assert!(first.ret.is_none());
+        assert!(first.uses.is_some());
+        assert_eq!(second.name.text, "count");
+        assert!(second.ret.is_some());
+
+        let target: Vec<_> = conform
+            .target
+            .iter()
+            .map(|name| name.text.as_str())
+            .collect();
+        assert_eq!(target, ["shapes", "Buffer"]);
+        let [parameter] = conform.generics.as_slice() else {
+            panic!("one conformance parameter")
+        };
+        let bounds: Vec<_> = parameter
+            .bounds
+            .iter()
+            .map(|bound| match &module.ty(*bound).kind {
+                TypeRefKind::Path { segments, args } => (segments[0].text.as_str(), args.len()),
+                other => panic!("a bound lowered as {other:?}"),
+            })
+            .collect();
+        assert_eq!(bounds, [("Show", 0), ("Iterator", 1)]);
+        let TypeRefKind::Path { segments, args } = &module.ty(conform.interface).kind else {
+            panic!("the interface is a path type")
+        };
+        assert_eq!(segments[0].text, "Sink");
+        assert_eq!(args.len(), 1);
+
+        assert_eq!(take.conformance, Some(1));
+        assert_eq!(count.conformance, Some(1));
+        assert_eq!(after.conformance, None);
+        assert_eq!(
+            [take.site, count.site, after.site],
+            [ItemId::Item(2), ItemId::Item(3), ItemId::Item(4)]
+        );
+    }
+
+    /// A requirement's refused body is not read as its return type.
+    #[test]
+    fn a_requirement_with_a_refused_body_returns_nothing() {
+        let source = "interface Describe {\n    fn describe(value: Self) {\n        1\n    }\n}\n";
+        let lexed = crate::syntax::lex(source).unwrap();
+        let parsed = crate::syntax::parse(source).unwrap();
+        let codes: Vec<_> = parsed.diagnostics.iter().map(|d| d.code).collect();
+        assert_eq!(codes, ["requirement-body"]);
+        let lowered = lower(source, &lexed, &parsed.tree);
+        let [Item::Interface(interface)] = lowered.module.items.as_slice() else {
+            panic!("one interface")
+        };
+        assert!(interface.requirements[0].ret.is_none());
     }
 
     #[test]

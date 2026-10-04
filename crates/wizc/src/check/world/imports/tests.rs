@@ -101,7 +101,7 @@ fn declared_names_borrow_text_and_pay_for_growth_and_selected_disposal() {
 
 #[test]
 fn empty_ordinary_and_marked_imports_have_independent_exact_bills() {
-    for (marked, work, storage) in [(false, 35, 324), (true, 28, 292)] {
+    for (marked, work, storage) in [(false, 37, 324), (true, 30, 292)] {
         for (work_limit, storage_limit, success) in [
             (work, storage, true),
             (work - 1, storage, false),
@@ -220,7 +220,7 @@ fn ordinary_alias_admission_precedes_target_failure_and_namespace_collisions() {
 fn marked_replacements_do_not_claim_ordinary_aliases_or_types() {
     let (mut resolved, main, users) = world();
     let ast = module([import(&["x"], None, 1), import(&["x"], None, 2)]);
-    let budget = control(51, 420, 0);
+    let budget = control(55, 420, 0);
     let mut diagnostics = Vec::new();
     resolved
         .resolve_imports_in(
@@ -232,12 +232,12 @@ fn marked_replacements_do_not_claim_ordinary_aliases_or_types() {
             &TableStorage::default(),
         )
         .unwrap();
-    assert_eq!(budget.usage(), usage(51, 420));
+    assert_eq!(budget.usage(), usage(55, 420));
     assert_eq!(resolved.module(main).marked_imports["x"], Some(users["x"]));
     assert!(resolved.module(main).imports.is_empty());
     assert!(diagnostics.is_empty());
 
-    for (work, storage) in [(50, 420), (51, 419)] {
+    for (work, storage) in [(54, 420), (55, 419)] {
         let (mut limited, limited_main, limited_users) = world();
         let result = limited.resolve_imports_in(
             &control(work, storage, 0),
@@ -306,7 +306,10 @@ fn type_targets_keep_declared_ownership_visibility_and_path_classification() {
     world
         .resolve_imports_in(&budget, second, &ast, &users, &mut diagnostics, &bank)
         .unwrap();
-    assert_eq!(diagnostics.last().unwrap().message, "`m` has no type `E`");
+    assert_eq!(
+        diagnostics.last().unwrap().message,
+        "`m` has no type or interface `E`"
+    );
     assert!(world.module(second).types.is_empty());
     world.enums[world.fs_error.0 as usize].is_pub = false;
     let ast = module([import(&["std", "fs", "Error"], Some("Private"), 2)]);
@@ -486,7 +489,7 @@ fn ordinary_import_admits_every_owner_before_abnormal_exit() {
         )
         .unwrap();
     assert_eq!(budget.admitted.borrow().as_slice(), ADMISSIONS);
-    assert_eq!(budget.control.usage(), usage(35, 324));
+    assert_eq!(budget.control.usage(), usage(37, 324));
     assert_eq!(world.module(main).imports["a"], users["x"]);
     assert!(diagnostics.is_empty());
     assert_fresh_import_admission_stops(&ast, &ADMISSIONS);
@@ -510,7 +513,7 @@ fn marked_import_admits_every_owner_before_abnormal_exit() {
         )
         .unwrap();
     assert_eq!(budget.admitted.borrow().as_slice(), ADMISSIONS);
-    assert_eq!(budget.control.usage(), usage(28, 292));
+    assert_eq!(budget.control.usage(), usage(30, 292));
     assert_eq!(world.module(main).marked_imports["x"], Some(users["x"]));
     assert!(diagnostics.is_empty());
     assert_fresh_import_admission_stops(&ast, &ADMISSIONS);
@@ -550,7 +553,7 @@ fn marked_replacement_admits_the_new_value_before_abnormal_exit() {
         )
         .unwrap();
     assert_eq!(budget.admitted.borrow().as_slice(), ADMISSIONS);
-    assert_eq!(budget.control.usage(), usage(42, 192));
+    assert_eq!(budget.control.usage(), usage(48, 192));
     assert_eq!(
         world.module(main).marked_imports["Error"],
         Some(users["Error"])
@@ -617,7 +620,7 @@ fn type_import_values_have_their_own_admissions() {
         )
         .unwrap();
     assert_eq!(budget.admitted.borrow().as_slice(), [1, 1, 1, 1, 1]);
-    assert_eq!(budget.control.usage(), usage(65, 324));
+    assert_eq!(budget.control.usage(), usage(67, 324));
     assert_eq!(
         typed_world.module(main).types["E"],
         TypeDef::Enum(typed_world.fs_error)
@@ -640,7 +643,7 @@ fn type_import_values_have_their_own_admissions() {
         )
         .unwrap();
     assert_eq!(budget.admitted.borrow().as_slice(), [1, 1, 1, 1]);
-    assert_eq!(budget.control.usage(), usage(74, 229));
+    assert_eq!(budget.control.usage(), usage(80, 229));
     assert_eq!(marked_world.module(main).marked_imports["Error"], None);
     assert!(diagnostics.is_empty());
     assert_fresh_import_admission_stops(&ast, &[1, 1, 1, 1]);
@@ -697,13 +700,13 @@ fn stopped_diagnostics_and_late_cancelled_insertions_never_publish_partial_succe
         .resolve_imports_in(&budget, main, &ast, &users, &mut diagnostics, &bank)
         .unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
-    assert_eq!(budget.usage(), usage(19, 160));
+    assert_eq!(budget.usage(), usage(21, 160));
     assert_eq!(budget.poll(), Err(error));
     assert!(diagnostics.is_empty());
     assert!(world.module(main).imports.is_empty());
 
     let ast = module([import(&["x"], Some("a"), 0)]);
-    let stopped = control(35, 324, 0);
+    let stopped = control(37, 324, 0);
     stopped.cancel_handle().cancel();
     assert_eq!(
         world.resolve_imports_in(&stopped, main, &ast, &users, &mut diagnostics, &bank),
@@ -711,21 +714,21 @@ fn stopped_diagnostics_and_late_cancelled_insertions_never_publish_partial_succe
     );
     assert_eq!(stopped.usage(), CompilerUsage::default());
     let late = CancelAt {
-        control: control(35, 324, 0),
-        work: 31,
+        control: control(37, 324, 0),
+        work: 33,
     };
     assert_eq!(
         world.resolve_imports_in(&late, main, &ast, &users, &mut diagnostics, &bank),
         Err(CompilerError::Cancelled)
     );
-    assert_eq!(late.control.usage(), usage(31, 324));
+    assert_eq!(late.control.usage(), usage(33, 324));
     assert!(world.module(main).imports.is_empty());
     assert_eq!(world.modules[main.0 as usize].storage.imports.capacity, 4);
     assert_eq!(world.modules[main.0 as usize].storage.imports.key_bytes, 0);
-    let fresh = control(35, 292, 0);
+    let fresh = control(37, 292, 0);
     world
         .resolve_imports_in(&fresh, main, &ast, &users, &mut diagnostics, &bank)
         .unwrap();
-    assert_eq!(fresh.usage(), usage(35, 292));
+    assert_eq!(fresh.usage(), usage(37, 292));
     assert_eq!(world.module(main).imports["a"], users["x"]);
 }

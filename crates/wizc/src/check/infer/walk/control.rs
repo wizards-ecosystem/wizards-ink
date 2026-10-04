@@ -431,6 +431,7 @@ impl<'a> Walk<'a> {
             };
 
             checker.push_body(expr, checker.copy_ty(&ret_ty)?, escaping)?;
+            checker.capture_dictionaries()?;
             let roots = materialize::sequence(checker.budget, &param_tys, |ty| {
                 checker.reserve_param(false, checker.copy_ty(ty)?)
             })?;

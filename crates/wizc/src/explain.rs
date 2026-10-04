@@ -773,13 +773,263 @@ See docs/spec/12-resources.md.",
     (
         "no-user-traits",
         "\
-Wizzy has no user-written `trait` or `impl` declarations.
+Wizzy has no `trait` or `impl` declarations. The mechanism it has is an
+`interface`: a named set of function signatures, which a type meets only where a
+`conform` block says so. The functions in that block are ordinary functions, called
+by name or by dot like any other, so there is no second way to call a function.
 
-Eq, Ord, Hash, and Show are structural properties the compiler derives. A type
-cannot replace their meaning with code, so a reader never has to hunt for a
+Show, Eq, Ord, Hash, Data, and Copy are structural properties the compiler derives.
+A type cannot replace their meaning with code, so a reader never has to hunt for a
 hidden equality, ordering, hash, or display implementation.
 
+See docs/spec/10-traits.md and
+docs/decisions/0133-an-interface-is-conformed-to-explicitly.md.",
+    ),
+    (
+        "requirement-body",
+        "\
+An interface lists signatures; it holds no function bodies. Each type that meets the
+interface supplies its own body in a `conform` block:
+
+    interface Describe {
+        fn describe(value: Self) -> String
+    }
+
+    conform Point to Describe {
+        fn describe(point: Point) -> String {
+            \"({point.x}, {point.y})\"
+        }
+    }
+
+There are no default implementations, so what a conforming type does is always
+written in that type's own conformance.
+
 See docs/spec/10-traits.md.",
+    ),
+    (
+        "expected-requirement",
+        "\
+The body of an `interface` holds only function signatures, one per line, each
+starting with `fn` and with no body. Types, constants, and helper functions belong at
+the top level of the module.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "expected-implementation",
+        "\
+The body of a `conform` block holds only the functions that implement its interface's
+requirements. A helper they share is an ordinary function at the top level of the
+module, which the implementations call like any other function.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "pub-conformance",
+        "\
+A conformance has no visibility. Whether a type meets an interface is one answer for
+the whole program, so it holds in every module that can name both the type and the
+interface. The functions inside a `conform` block keep their own `pub`, like any
+other function.
+
+See docs/spec/10-traits.md and
+docs/decisions/0133-an-interface-is-conformed-to-explicitly.md.",
+    ),
+    (
+        "requirement-receiver",
+        "\
+Every requirement takes the conforming type first, as `value: Self` or
+`value: inout Self`. That parameter is what a dot call dispatches on, and its type
+selects the implementation a call through a bound reaches.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "generic-requirement",
+        "\
+A requirement takes no type parameters of its own: once a conformance is chosen, its
+implementation is one function with no type left open. Give the interface the
+parameter instead, as in `interface Decode<T>`, which each conformance and bound
+supplies.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "requirement-default",
+        "\
+A requirement's parameters take no defaults: a call through the interface supplies
+every argument, whichever implementation it reaches.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "reserved-interface-name",
+        "\
+An interface never takes the name of a derived trait (Show, Eq, Ord, Hash, Data, or
+Copy), declared or imported under it, so a bound such as `T: Ord` always means the
+trait, never an interface a reader would have to look up.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "interface-as-type",
+        "\
+An interface is not a type, so no value has an interface as its type. A function that
+takes any conforming type takes a type parameter bounded by the interface:
+
+    fn show<T: Describe>(value: T) -> String {
+        value.describe()
+    }
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "not-an-interface",
+        "\
+`conform` names an interface after `to`, and an interface bound names an interface;
+this names a type or a derived trait. A type's behavior comes from functions, and the
+derived traits Show, Eq, Ord, Hash, Data, and Copy are structural, so no conformance
+supplies them.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "conformance-target",
+        "\
+A conformance names a struct, an enum, or a built-in type, then exactly that type's
+own parameters, in order, each with the bounds the conformance needs:
+
+    conform Pair<T: Describe> to Describe { ... }
+
+The parameters stand for the type's own, so the conformance covers the type for every
+argument. `conform List<Int> to Describe` declares a parameter named `Int`; it does
+not conform the one instance `List<Int>`.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "missing-requirement",
+        "\
+A conformance supplies one function for every requirement of its interface. Write the
+missing function in the `conform` block, with the requirement's name and signature,
+`Self` read as the conforming type:
+
+    conform Point to Describe {
+        fn describe(point: Point) -> String {
+            \"({point.x}, {point.y})\"
+        }
+    }
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "unknown-requirement",
+        "\
+A `conform` block holds the functions its interface requires and nothing else, so a
+function in it that implements no requirement would assert nothing about the
+conformance. A helper belongs at the top level of the module, where the
+implementations call it like any other function.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "duplicate-implementation",
+        "\
+A requirement has one implementation in a conformance. Two functions with its name in
+one block would give a call through the interface two meanings.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "requirement-mismatch",
+        "\
+An implementation has its requirement's signature, with `Self` read as the conforming
+type and the interface's parameters as the conformance's arguments: the same parameter
+types, `inout` marks, parameter names after the receiver, and result, and no defaults
+or type parameters of its own. A labelled call then reads the same through a bound
+and on a concrete type.
+
+A function the requirement takes as a parameter is lent for the call: a caller through
+the interface may pass a closure that captures its own variables, so an implementation
+calls it, and never stores it, returns it, or captures it in a closure.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "ceiling-exceeded",
+        "\
+A requirement's `uses` clause is a ceiling every implementation stays under, and a
+requirement with no clause admits no authority. The check runs where the conformance
+is declared: a call through the interface is checked against the ceiling alone, so an
+implementation that reached further would exercise authority no caller agreed to.
+
+Widen the requirement's clause, which changes the interface for every implementation
+and caller, or move the extra work out of the implementation.
+
+See docs/spec/10-traits.md and docs/decisions/0080-uses-projects-nominal-captures.md.",
+    ),
+    (
+        "duplicate-conformance",
+        "\
+A type conforms to an interface in one place in a program. A second `conform` for the
+same type and interface would leave the implementation a call through the interface
+reaches up to the order the compiler read them, so the second is refused wherever the
+two are declared.
+
+Interface arguments tell interfaces apart: `ConvertsTo<AppError>` and
+`ConvertsTo<CliError>` are two interfaces. `Box<T> to Into<T>` and
+`Box<T> to Into<Int>` are one pair, because `T` can be `Int`.
+
+See docs/spec/10-traits.md and
+docs/decisions/0133-an-interface-is-conformed-to-explicitly.md.",
+    ),
+    (
+        "foreign-conformance",
+        "\
+A conformance is declared with the type or with the interface: in the package that
+owns one of them. Every module of a program is one package until packages land, so a
+program conforms its own types to any interface, and any type to its own interfaces.
+A conformance between a standard type and a standard interface belongs to neither, so
+the program wraps the type in a struct of its own and conforms that.
+
+See docs/spec/10-traits.md and
+docs/decisions/0133-an-interface-is-conformed-to-explicitly.md.",
+    ),
+    (
+        "interface-bound-place",
+        "\
+An interface bound goes on a function's or a conformance's type parameter, where a
+call can go through it. The parameters of a struct, an enum, or an interface take
+derived traits only: nothing calls through them.
+
+See docs/spec/10-traits.md.",
+    ),
+    (
+        "bounded-close",
+        "\
+A resource's `close` runs wherever the resource is cleaned up: at the end of a scope,
+on every exit, and while a panic unwinds. No call is written there to choose the
+conformances an interface bound asks for, so a `close` takes no interface bound,
+neither its own nor one its conformance gives it.
+
+Call the bounded function before the value is closed, or keep what `close` needs in the
+resource itself.
+
+See docs/spec/10-traits.md and docs/spec/12-resources.md.",
+    ),
+    (
+        "bounded-fn-value",
+        "\
+A function with an interface bound is called, never passed as a value. Each call
+passes the conformances its types meet the bound with, chosen where the call is
+written, and a function type such as `fn(Point) -> String` has no place to carry
+them.
+
+Pass a closure that makes the call instead:
+
+    values.map(fn(value) { describe(value) })
+
+See docs/spec/10-traits.md and docs/spec/05-functions.md.",
     ),
     (
         "no-unsafe",
@@ -1169,7 +1419,13 @@ needs either an annotation or a use that pins it down:
 
 An empty map states its types in its constructor: `Map<String, Int>()`.
 
-See docs/spec/03-types.md.",
+A call to a function with an interface bound passes the conformance its type argument
+meets the bound with, so that type must be settled where the call is written. When
+nothing else settles it, write the type arguments:
+
+    first_of<List<Point>, Point>(points)
+
+See docs/spec/03-types.md and docs/spec/10-traits.md.",
     ),
     (
         "unknown-name",
