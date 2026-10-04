@@ -1,0 +1,240 @@
+{
+  "head": "a7203763039300cd420a2f9a3d5afef4d548756e",
+  "toolchain": "rustc 1.97.1 (8bab26f4f 2026-07-14), host x86_64-pc-windows-gnu, the channel rust-toolchain.toml pins",
+  "test": "cargo test -v -p wizc --locked --test metamorphic -- <relation test> --exact",
+  "controls": [
+    {
+      "relation": "rename",
+      "test": "renaming_a_bound_name_changes_nothing",
+      "wrong": "a rename that captures: the new name is a binding of the same type inside a piece that reads the renamed binding, and the check that the new name is fresh is removed",
+      "diff": "--- a/crates/wizc/tests/metamorphic/transform.rs\n+++ b/crates/wizc/tests/metamorphic/transform.rs\n@@ -102,10 +102,30 @@\n         return None;\n     }\n     let from = names[rng.below(names.len())].to_string();\n-    Some(Target::Rename {\n-        from,\n-        to: fresh(pieces, \"renamed\", &[]),\n-    })\n+    let bound: Vec<(String, Ty)> = pieces\n+        .iter()\n+        .flat_map(|piece| piece.binds.iter().cloned())\n+        .collect();\n+    let to = bound\n+        .iter()\n+        .find(|(name, _)| *name == from)\n+        .and_then(|(_, ty)| {\n+            pieces\n+                .iter()\n+                .filter(|piece| !piece.binds.iter().any(|(name, _)| *name == from))\n+                .filter(|piece| piece.code.names().any(|name| name == from))\n+                .flat_map(|piece| piece.code.parts.iter())\n+                .find_map(|part| match part {\n+                    Part::Local(name, held)\n+                        if held == ty && !bound.iter().any(|(declared, _)| declared == name) =>\n+                    {\n+                        Some(name.clone())\n+                    }\n+                    _ => None,\n+                })\n+        })\n+        .unwrap_or_else(|| fresh(pieces, \"renamed\", &[]));\n+    Some(Target::Rename { from, to })\n }\n \n /// Every recorded occurrence of `from` becomes `to`, which the program does\n@@ -115,7 +135,7 @@\n     let named = pieces\n         .iter()\n         .any(|piece| piece.code.names().any(|name| name == from));\n-    if !named || assemble(pieces).contains(to) {\n+    if !named {\n         return None;\n     }\n     Some(\n",
+      "extract": "control-rename.log",
+      "extractSha256": "45ef1ba516a0ad037b50c676edd4a1e6446902bf574fd6dc9cda664a57cb3064",
+      "phases": [
+        {
+          "phase": "unchanged",
+          "exit": 0,
+          "seconds": 102.6,
+          "filesTouched": 6656,
+          "transformSha256": "401f27e4aac740d711182fd3b836bf1adcaff6219f246db7c7022d85bdb615be",
+          "executableSha256": {
+            "metamorphic-f57c14700ab4ea7a.exe": "c9c7c576c50946a1ad83df0c3f944310fb377a9aa2f8e2b52f858f6448dc0d6a"
+          },
+          "fullLog": "control-rename-unchanged.log",
+          "fullLogSha256": "8ec2b3757b6531b3a500f1353d75ba06847f0c29758b0e3e54b224c5d95a9357",
+          "seedsCaught": []
+        },
+        {
+          "phase": "wrong",
+          "exit": 101,
+          "seconds": 103.2,
+          "filesTouched": 6656,
+          "transformSha256": "53c39fa7d6f9edd0d0cc5f5071fbab5647205ec26c18b597b19ecacf89767536",
+          "executableSha256": {
+            "metamorphic-f57c14700ab4ea7a.exe": "89d6c0baba1d3187ad0b3c8db8067d2793862795d093550b5038e473275e829f"
+          },
+          "fullLog": "control-rename-wrong.log",
+          "fullLogSha256": "ab2f4d553ae0f794be037b8b35c75aec97c72de342386b1d8fc75114553ad742",
+          "seedsCaught": [
+            3,
+            34,
+            55,
+            144,
+            233
+          ]
+        }
+      ]
+    },
+    {
+      "relation": "reorder",
+      "test": "reordering_independent_pieces_changes_nothing",
+      "wrong": "a reorder across a dependency: any two neighbouring statements trade places",
+      "diff": "--- a/crates/wizc/tests/metamorphic/transform.rs\n+++ b/crates/wizc/tests/metamorphic/transform.rs\n@@ -167,9 +167,7 @@\n fn independent(first: &Piece, second: &Piece) -> bool {\n     match (first.item, second.item) {\n         (true, true) => true,\n-        (false, false) => {\n-            !reads_any(second, &first.binds) && !(effectful(first) && effectful(second))\n-        }\n+        (false, false) => true,\n         _ => false,\n     }\n }\n",
+      "extract": "control-reorder.log",
+      "extractSha256": "5e3dec689d4e6013a18fabb29ec606bf5215e4f5b9113f39baf65e930c55b0a7",
+      "phases": [
+        {
+          "phase": "unchanged",
+          "exit": 0,
+          "seconds": 115.4,
+          "filesTouched": 6656,
+          "transformSha256": "401f27e4aac740d711182fd3b836bf1adcaff6219f246db7c7022d85bdb615be",
+          "executableSha256": {
+            "metamorphic-f57c14700ab4ea7a.exe": "87a3e4ac1138e0c17f0975d436e1f420eb3ce3bc031c6bdba73209ee5dd801c4"
+          },
+          "fullLog": "control-reorder-unchanged.log",
+          "fullLogSha256": "6d689ae1a1212afa17bf3b9e3ac15c49a611e84dd057c945f87379d90fc1eb5b",
+          "seedsCaught": []
+        },
+        {
+          "phase": "wrong",
+          "exit": 101,
+          "seconds": 106.9,
+          "filesTouched": 6656,
+          "transformSha256": "6d46125c57564a5c24f167baab9a49cad27e9a4e6620868e6098fe343ae75ebb",
+          "executableSha256": {
+            "metamorphic-f57c14700ab4ea7a.exe": "4c7a310d58406cacd6c5a4a345c9ccfc189bd521ec3ad973055cfc60411e258a"
+          },
+          "fullLog": "control-reorder-wrong.log",
+          "fullLogSha256": "a5a022203998f60a3d98f7e699fc8d2ed075c1e68bf927961f1be49a078fbc2c",
+          "seedsCaught": [
+            1,
+            2,
+            3,
+            5,
+            8,
+            13,
+            21,
+            34,
+            55,
+            89,
+            144,
+            233
+          ]
+        }
+      ]
+    },
+    {
+      "relation": "inline",
+      "test": "inlining_a_pure_let_read_once_changes_nothing",
+      "wrong": "an inline past an effect: a `let` whose value may panic is inlined",
+      "diff": "--- a/crates/wizc/tests/metamorphic/transform.rs\n+++ b/crates/wizc/tests/metamorphic/transform.rs\n@@ -225,7 +225,7 @@\n     let [(name, _)] = piece.binds.as_slice() else {\n         return None;\n     };\n-    (!value.traps && reads(pieces, name, at) == 1).then_some(name.as_str())\n+    (reads(pieces, name, at) == 1).then_some(name.as_str())\n }\n \n pub fn choose_inline(pieces: &[Piece], rng: &mut impl Choices) -> Option<Target> {\n",
+      "extract": "control-inline.log",
+      "extractSha256": "f5c69af8badf8bc91f8ba6e2aee04724399e2c0165ca59a19be6f01b99936597",
+      "phases": [
+        {
+          "phase": "unchanged",
+          "exit": 0,
+          "seconds": 161.5,
+          "filesTouched": 6656,
+          "transformSha256": "401f27e4aac740d711182fd3b836bf1adcaff6219f246db7c7022d85bdb615be",
+          "executableSha256": {
+            "metamorphic-f57c14700ab4ea7a.exe": "d9ba6deb21c221784c5c40365604b4b0adbcabd36f24ceaa39c8f65d4b36b1cb"
+          },
+          "fullLog": "control-inline-unchanged.log",
+          "fullLogSha256": "21d75bd08fcbfa790e40813e0c7636e37b8e1a5c8a576d2fceb4b9d47ca93250",
+          "seedsCaught": []
+        },
+        {
+          "phase": "wrong",
+          "exit": 101,
+          "seconds": 109.2,
+          "filesTouched": 6656,
+          "transformSha256": "ebc1e7cf394a23ae01e69ed1f00bd0283e134c4795b63610986c3b8100b6314f",
+          "executableSha256": {
+            "metamorphic-f57c14700ab4ea7a.exe": "96ace5c3a12ec701efebce93c606c98f17382db4441a2910b0ea7374e0d32e18"
+          },
+          "fullLog": "control-inline-wrong.log",
+          "fullLogSha256": "b9db3eeb0ac57376f4ead14b3c0deedfe2293195c82e5da35fa6b990f6042f17",
+          "seedsCaught": [
+            1,
+            2,
+            21,
+            34,
+            55,
+            89,
+            144,
+            233
+          ]
+        }
+      ]
+    },
+    {
+      "relation": "extract",
+      "test": "extracting_a_run_of_statements_into_a_function_changes_nothing",
+      "wrong": "an extract that drops a writeback: the first binding the run declares and a later statement reads is not written back",
+      "diff": "--- a/crates/wizc/tests/metamorphic/transform.rs\n+++ b/crates/wizc/tests/metamorphic/transform.rs\n@@ -358,7 +358,7 @@\n     for piece in &moved {\n         body.push(piece.code.clone());\n     }\n-    for (out, (name, ty)) in outs.iter().zip(&returned) {\n+    for (out, (name, ty)) in outs.iter().zip(&returned).skip(1) {\n         body.push(fill(\n             \"    {} = {}\\n\",\n             vec![Code::local(out, *ty), Code::local(name, *ty)],\n",
+      "extract": "control-extract.log",
+      "extractSha256": "142fcacfc05fc44dddb867c96d37453e3cd28851a5419a4533892ffda5793ad3",
+      "phases": [
+        {
+          "phase": "unchanged",
+          "exit": 0,
+          "seconds": 114.5,
+          "filesTouched": 6656,
+          "transformSha256": "401f27e4aac740d711182fd3b836bf1adcaff6219f246db7c7022d85bdb615be",
+          "executableSha256": {
+            "metamorphic-f57c14700ab4ea7a.exe": "19283222b6f82c5adc5e1ba867182d63c41ba11a50f9fe6162ec024f2a9008ac"
+          },
+          "fullLog": "control-extract-unchanged.log",
+          "fullLogSha256": "c94126720dc979c74a08877073fd29ba88406749162011bf6705fe0d29356109",
+          "seedsCaught": []
+        },
+        {
+          "phase": "wrong",
+          "exit": 101,
+          "seconds": 110.3,
+          "filesTouched": 6656,
+          "transformSha256": "2413403b36ff864ba05f4691fab4efe9976e149fae3790c53800579967d91531",
+          "executableSha256": {
+            "metamorphic-f57c14700ab4ea7a.exe": "4783a200cfcfd6e00460f72ca1049e4b2375af822069f6fb338fe3965de46174"
+          },
+          "fullLog": "control-extract-wrong.log",
+          "fullLogSha256": "dfc9f5a1d84e857e8253e1b8818249e27d1d29b761194a6faa80e7ab9b86886f",
+          "seedsCaught": [
+            1,
+            2,
+            3,
+            5,
+            8,
+            21,
+            34,
+            55,
+            89,
+            144,
+            233
+          ]
+        }
+      ]
+    },
+    {
+      "relation": "dead-branch",
+      "test": "adding_a_dead_branch_changes_nothing",
+      "wrong": "a branch that is not dead: `if true` in place of `if false`",
+      "diff": "--- a/crates/wizc/tests/metamorphic/transform.rs\n+++ b/crates/wizc/tests/metamorphic/transform.rs\n@@ -450,7 +450,7 @@\n     {\n         return None;\n     }\n-    let mut code = Code::text(\"    if false {\\n    \");\n+    let mut code = Code::text(\"    if true {\\n    \");\n     code.push(body.clone());\n     code.push(Code::text(\"    }\\n\"));\n     let mut out = pieces.to_vec();\n",
+      "extract": "control-dead-branch.log",
+      "extractSha256": "88e7cbe0e883195e2b141b4b55942aa479008f97afc5db3299ef280c4852201e",
+      "phases": [
+        {
+          "phase": "unchanged",
+          "exit": 0,
+          "seconds": 119.6,
+          "filesTouched": 6656,
+          "transformSha256": "401f27e4aac740d711182fd3b836bf1adcaff6219f246db7c7022d85bdb615be",
+          "executableSha256": {
+            "metamorphic-f57c14700ab4ea7a.exe": "e14acbdf730b8b3fcc24e41caf191c4aabcfb6b484a69564565a5dd767d4025e"
+          },
+          "fullLog": "control-dead-branch-unchanged.log",
+          "fullLogSha256": "67418e5c16623ff3d10d8126ab0d933ba53eaf354115177f709e8d1e82d0d5c5",
+          "seedsCaught": []
+        },
+        {
+          "phase": "wrong",
+          "exit": 101,
+          "seconds": 655.5,
+          "filesTouched": 6656,
+          "transformSha256": "76a422eb44cae65d3885e8bae9439a72d0a96e612a2106daca7ee55036f816bf",
+          "executableSha256": {
+            "metamorphic-f57c14700ab4ea7a.exe": "286b4d6b3284cb1ac08576bf91fbb57c2d485793c84411b32bf89d0ff8aa928e"
+          },
+          "fullLog": "control-dead-branch-wrong.log",
+          "fullLogSha256": "daa0c3354a18b48f020494f230cafbdff686aedb4f4aefb7263bf9e6556830ce",
+          "seedsCaught": [
+            1,
+            2,
+            3,
+            5,
+            8,
+            13,
+            21,
+            34,
+            55,
+            89,
+            144,
+            233
+          ]
+        }
+      ]
+    }
+  ]
+}

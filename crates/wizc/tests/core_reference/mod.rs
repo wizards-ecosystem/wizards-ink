@@ -1,3 +1,6 @@
+pub mod calls;
+pub mod loops;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ReturnKind {
     Tail,
