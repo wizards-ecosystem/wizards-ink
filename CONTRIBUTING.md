@@ -51,7 +51,7 @@ writes a manifest with the digest of every retained report, which a declaration 
 | Writing | After each batch of edits | `cargo check` on the crate, and the unit tests of the module being changed, for example `cargo test -p wizc --lib check::infer` | Seconds |
 | Commit | Every commit | `cargo fmt --all`; `cargo clippy -p <crate> --all-targets --locked -- -D warnings` for each touched crate; the touched modules' unit tests and the integration test files that cover the change or that its acceptance names, for example `cargo test -p wizc --test vm` | Minutes |
 | Merge | Once, before a lane's work merges to `main` | The full suite below | About an hour |
-| Nightly | Unattended on the Linux runner | The scheduled jobs in [CI](.github/workflows/ci.yml): compiler-memory, fuzz, Miri, and soak, plus coverage | Overnight |
+| Nightly | Unattended on the Linux runner | The scheduled jobs in [CI](.github/workflows/ci.yml): compiler-memory, fuzz, Miri, AddressSanitizer, and soak, plus coverage | Overnight |
 
 The full suite, from the repository root:
 
