@@ -679,6 +679,37 @@ fn file_cycling(project: &Project, cycles: usize) -> Measurement {
     )
 }
 
+const OUTSIDE_FILE: &str = include_str!(
+    "fixtures/embedded/programs/retention/an_outside_file_anchors_a_buffer_session-01.wzi"
+);
+
+const OUTSIDE_BUFFERS: [&str; 8] = [
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-01.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-02.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-03.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-04.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-05.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-06.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-07.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-08.wzi"
+    ),
+];
+
 /// Editor buffers opened and closed as the language service handles them. A
 /// buffer over a file the program already holds is committed as an edit when
 /// it opens, and closing it reloads the project from disk and refreshes the
@@ -688,7 +719,7 @@ fn buffer_open_and_close(project: &Project, cycles: usize) -> Measurement {
     let mut session = project.session();
     let file = project.file(&session, 0);
     let outside = project.root.join("scratch.wzi");
-    std::fs::write(&outside, "fn main() {}\n").expect("a file outside the project");
+    std::fs::write(&outside, OUTSIDE_FILE).expect("a file outside the project");
     let outside_key = outside.to_string_lossy().into_owned();
     measure(
         "buffer-open-close",
@@ -706,7 +737,7 @@ fn buffer_open_and_close(project: &Project, cycles: usize) -> Measurement {
                 .prepare_refresh(disk)
                 .expect("a closed buffer")
                 .commit();
-            let buffer = format!("fn main() {{ let opened = {} }}\n", cycle % 8);
+            let buffer = OUTSIDE_BUFFERS[cycle % 8].to_owned();
             let anchored = Session::open_with_sources(&outside, &[(outside_key.clone(), buffer)])
                 .expect("a buffer outside the project");
             let _ = anchored.diagnostics().unwrap().len();
