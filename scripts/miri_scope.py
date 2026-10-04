@@ -1,4 +1,4 @@
-"""The scheduled Miri job's interpreter scope, and the coverage gate that keeps it honest.
+"""The scheduled Miri job's scope, and the coverage gate that keeps it honest.
 
 Miri runs a measured set rather than every `interp::` test: every `interp::heap::` test,
 the two tests outside the heap that reach the remaining unsafe blocks the interpreter

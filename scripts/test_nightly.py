@@ -216,7 +216,10 @@ class NightlyTests(unittest.TestCase):
         (command,) = nightly.JOBS["asan"]
         self.assertEqual(
             environment(command),
-            {"RUSTFLAGS": "-Zsanitizer=address", "ASAN_OPTIONS": "detect_leaks=1"},
+            {
+                "RUSTFLAGS": "-Zsanitizer=address",
+                "ASAN_OPTIONS": "detect_leaks=1:detect_stack_use_after_return=0",
+            },
         )
         self.assertEqual(command[-2:], ("interp::", "native::"))
         without_leak_check = tuple(word for word in command if not word.startswith("ASAN_OPTIONS="))

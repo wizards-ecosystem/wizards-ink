@@ -28,6 +28,8 @@ mod calls;
 mod continuation;
 mod dataflow;
 #[cfg(test)]
+mod helper_tests;
+#[cfg(test)]
 mod list_guard_tests;
 mod preparation;
 #[cfg(test)]
