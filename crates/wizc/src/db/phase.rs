@@ -4,7 +4,9 @@ mod storage;
 mod text;
 
 use std::cell::Cell;
+use std::marker::PhantomData;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
@@ -12,42 +14,51 @@ use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
 use super::Db;
 use super::accounting::{
     CompletedPhase, ModuleHandle, ModuleTexts, PhaseAccount, PhaseDependencies, PhaseKey,
-    PhaseValue, RoleHandle,
+    PhaseValue, RoleHandle, SourceHandle,
 };
 use super::operation::{self, Active, Bound, Request};
 
-pub(super) fn retained(db: &dyn Db, key: &PhaseKey) -> Option<Arc<CompletedPhase>> {
-    let active = operation::context(db);
-    let result = active
-        .bound
-        .ledger()
-        .and_then(|ledger| ledger.lookup(active.role, *key));
-    operation::outcome(db, result)
-}
+/// Admitted before a phase's work: the result's shell and its retirement, the
+/// cell's reference to it, and the scalar revalidation of its record.
+const PUBLICATION_WORK: u64 = 1 + 1 + 1;
+const PUBLICATION_NODES: u64 = 1;
 
-pub(super) fn get_or_memo(
+/// `key`'s result in this operation: the request's own, the one the database
+/// published, or one computed and published here.
+pub(super) fn phase(
     db: &dyn Db,
     key: PhaseKey,
-    memo: impl FnOnce() -> Arc<CompletedPhase>,
-) -> Arc<CompletedPhase> {
-    if let Some(node) = retained(db, &key) {
-        return node;
-    }
-    let node = memo();
+    compute: impl FnOnce(&PhaseMeter<'_>) -> Result<(PhaseValue, PhaseDependencies), CompilerError>,
+) -> Result<Arc<CompletedPhase>, CompilerError> {
     let active = operation::context(db);
-    operation::outcome(db, active.request.control().poll());
-    if node.key() != key {
-        return operation::outcome(db, Err(CompilerError::Invalidated));
+    if let Some(node) = active.bound.ledger()?.lookup(active.role, key)? {
+        return Ok(node);
     }
-    let result = active
+    if let Some(node) = active
         .bound
-        .ledger()
-        .and_then(|mut ledger| ledger.admit(active.role, node));
-    operation::outcome(db, result)
+        .store()
+        .published(active.request.control(), key)?
+    {
+        return active.bound.ledger()?.admit(active.role, node);
+    }
+    count(db, key);
+    let meter = PhaseMeter::begin(db, key)?;
+    let (value, dependencies) = compute(&meter)?;
+    meter.finish(value, dependencies)
+}
+
+fn count(db: &dyn Db, key: PhaseKey) {
+    let counters = db.query_counters();
+    let counter = match key {
+        PhaseKey::Lex(_) => &counters.lex,
+        PhaseKey::Parse(_) => &counters.parse,
+        PhaseKey::Lower(_) => &counters.lower,
+        PhaseKey::Analyze { .. } => &counters.analyze,
+    };
+    counter.fetch_add(1, Ordering::Relaxed);
 }
 
 pub(crate) struct PhaseMeter<'db> {
-    db: &'db dyn Db,
     request: Request,
     bound: Bound,
     role: RoleHandle,
@@ -55,24 +66,27 @@ pub(crate) struct PhaseMeter<'db> {
     account: PhaseAccount,
     exclusive: Cell<CompilerUsage>,
     phase_control: CompilerControl,
+    database: PhantomData<&'db dyn Db>,
 }
 
 impl<'db> PhaseMeter<'db> {
+    /// Begins `key`'s phase and admits its publication before any work.
     pub(super) fn begin(db: &'db dyn Db, key: PhaseKey) -> Result<Self, CompilerError> {
         let active = operation::context(db);
         let phase_control = active.request.control().clone();
-        Self::begin_with_control(db, active, key, phase_control)
+        let meter = Self::begin_with_control(active, key, phase_control)?;
+        meter.work(PUBLICATION_WORK)?;
+        meter.nodes(PUBLICATION_NODES)?;
+        Ok(meter)
     }
 
     fn begin_with_control(
-        db: &'db dyn Db,
         active: Active,
         key: PhaseKey,
         phase_control: CompilerControl,
     ) -> Result<Self, CompilerError> {
         let account = active.bound.ledger()?.begin(active.role, key)?;
         Ok(Self {
-            db,
             request: active.request,
             bound: active.bound,
             role: active.role,
@@ -80,16 +94,11 @@ impl<'db> PhaseMeter<'db> {
             account,
             exclusive: Cell::new(CompilerUsage::default()),
             phase_control,
+            database: PhantomData,
         })
     }
 
     pub(crate) fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.charge_recorded(usage)?;
-        self.db.unwind_if_revision_cancelled();
-        Ok(())
-    }
-
-    fn charge_recorded(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         let exclusive =
             self.bound
                 .ledger()?
@@ -119,12 +128,6 @@ impl<'db> PhaseMeter<'db> {
     }
 
     pub(crate) fn poll(&self) -> Result<(), CompilerError> {
-        self.poll_controls()?;
-        self.db.unwind_if_revision_cancelled();
-        Ok(())
-    }
-
-    fn poll_controls(&self) -> Result<(), CompilerError> {
         self.phase_control.poll()?;
         self.request.control().poll()
     }
@@ -133,23 +136,27 @@ impl<'db> PhaseMeter<'db> {
         &self,
         module: ModuleHandle,
     ) -> Result<ModuleTexts, CompilerError> {
-        let texts = self.bound.store().resolve_module(&Recorded(self), module)?;
-        self.db.unwind_if_revision_cancelled();
-        Ok(texts)
+        self.bound.store().resolve_module(self, module)
     }
 
+    pub(super) fn source_text(&self, source: SourceHandle) -> Result<Arc<str>, CompilerError> {
+        self.bound.store().source_text(self, source)
+    }
+
+    /// Publishes the paid-for result into its revalidated cell, then admits it
+    /// to the request's ledger as a hit would be: a refusal there fails the
+    /// request but leaves the complete result published.
     pub(super) fn finish(
         self,
         value: PhaseValue,
         dependencies: PhaseDependencies,
     ) -> Result<Arc<CompletedPhase>, CompilerError> {
         self.poll()?;
-        let owner = self
-            .bound
+        let node = CompletedPhase::new(self.key, value, self.exclusive.get(), dependencies);
+        self.bound
             .store()
-            .retain_phase(&Recorded(&self), self.key)?;
-        self.db.unwind_if_revision_cancelled();
-        let node = CompletedPhase::new(owner, value, self.exclusive.get(), dependencies);
+            .prepare_cell(&self, self.key)?
+            .publish(Arc::clone(&node));
         self.bound.ledger()?.admit(self.role, node)
     }
 
@@ -181,28 +188,6 @@ impl crate::compiler_control::materialize::Budget for PhaseMeter<'_> {
     }
 }
 
-/// The meter as the budget of a store operation: it records and polls but never
-/// unwinds, so a revision cancellation surfaces only after the lease returns.
-struct Recorded<'a, 'db>(&'a PhaseMeter<'db>);
-
-impl Budget for Recorded<'_, '_> {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.0.charge_recorded(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.0.poll_controls()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.0.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.0.overflow_error()
-    }
-}
-
 #[cfg(test)]
 mod tests;
 
@@ -221,7 +206,7 @@ pub(crate) fn with_test_meter<T>(
         Ok(profile) => profile,
         Err(error) => return (Err(error), CompilerUsage::default()),
     };
-    let db = super::SalsaDatabase::default();
+    let db = super::Database::default();
     let request = Request::new(crate::compiler_control::CompilerProfile::INTERNAL_UNBOUNDED);
     let phase_control = CompilerControl::new(profile);
     let role = AnalysisRole {
@@ -231,27 +216,17 @@ pub(crate) fn with_test_meter<T>(
     let text: Arc<str> = Arc::from(source);
     let result = operation::run(&db, &request, &role, || {
         let active = operation::context(&db);
-        let source = operation::outcome(
-            &db,
-            active.bound.store().retain_source(
-                active.request.control(),
-                active.bound.root(),
-                &role.root,
-                &text,
-            ),
-        );
-        let meter = operation::outcome(
-            &db,
-            PhaseMeter::begin_with_control(
-                &db,
-                active,
-                PhaseKey::Parse(source),
-                phase_control.clone(),
-            ),
-        );
-        let value = operation::outcome(&db, work(&meter, &phase_control));
-        operation::outcome(&db, phase_control.poll());
-        value
+        let source = active.bound.store().retain_source(
+            active.request.control(),
+            active.bound.root(),
+            &role.root,
+            &text,
+        )?;
+        let meter =
+            PhaseMeter::begin_with_control(active, PhaseKey::Parse(source), phase_control.clone())?;
+        let value = work(&meter, &phase_control)?;
+        phase_control.poll()?;
+        Ok(value)
     });
     (result, phase_control.usage())
 }

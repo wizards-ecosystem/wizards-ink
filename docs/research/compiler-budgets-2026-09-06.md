@@ -409,6 +409,34 @@ implementation work.
 The [compiler-owned query-spine proposal](compiler-owned-query-spine-2026-09-12.md) records
 the proposed replacement boundary. No G-024 or G-025 milestone is declared held.
 
+> **2026-10-02:** the lex, parse, lower and analyze results now live in compiler-owned cells
+> of their arena records, admitted before their work and released with their records,
+> instead of in Salsa memos ([spine record](compiler-owned-spine-2026-10-02.md)). Salsa
+> still owns the inputs, their revisions and the whole-program check memo, so the gap stated
+> above is narrower but open.
+>
+> **2026-10-03:** the whole-program check now lives in a cell of its program record, also
+> admitted before its work and released with the record, and a live session owns its active
+> and spare versions through two roots whose release frees what only they kept alive, so no
+> Salsa memo remains ([spine record](compiler-owned-spine-2026-10-02.md)). Salsa still owns
+> the source, module and program inputs and their revisions, so the gap stated above stays
+> open until they move to the arenas.
+>
+> **2026-10-03, stage 3:** the source, module and program inputs are arena records as well,
+> owned by the roots of the requests, session versions and one-shot uses that admitted them,
+> and Salsa is removed from the workspace and both lockfiles
+> ([spine record](compiler-owned-spine-2026-10-02.md)). No incremental compiler state lives
+> outside the arenas, so the Salsa-lifecycle gap stated above is closed in the
+> implementation. The retained-state plateau over owner counts and logical capacity is the
+> evidence still to come, and no G-024 milestone is declared held.
+>
+> **2026-10-03, stage 4:** the retention gate holds every owner count and the logical
+> capacity to the plateau rule beside its structural bounds, and a release soak keeps every
+> live-bytes floor, owner count and logical capacity flat across its seven workloads, buffer
+> open and close among them ([results](../../benchmarks/editor-retention/RESULTS.md)). That
+> is the retained-state evidence G-024's holds clause names; holding the row is the owner's
+> decision, and its other conditions stay open.
+
 ## Determinism-pass phase accounting, 2026-09-12
 
 The implemented shared text and collection producers admit destruction work before

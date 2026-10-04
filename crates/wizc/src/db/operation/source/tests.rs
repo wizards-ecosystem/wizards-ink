@@ -1,7 +1,9 @@
 use std::hash::BuildHasherDefault;
 
 use super::*;
-use crate::compiler_control::{CompilerLimits, CompilerProfile, LOGICAL_SLOT_BYTES};
+use crate::compiler_control::{
+    CompilerControl, CompilerLimits, CompilerProfile, LOGICAL_SLOT_BYTES,
+};
 use crate::db::intern::tests::Collision;
 
 fn request(work: u64, storage: u64) -> Request {
@@ -117,34 +119,21 @@ fn empty_admission_has_an_exact_bill_and_stops_before_insertion() {
 }
 
 #[test]
-fn source_admission_stops_with_the_registry_mutex_unlocked() {
-    use std::sync::atomic::{AtomicBool, Ordering};
+fn source_admission_charges_and_stops_with_the_registry_mutex_unlocked() {
+    use crate::db::arena::tests::{Fault, ProbeBudget};
 
-    let request = Request::new(
-        CompilerLimits {
-            work: 0,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    );
-    let sources = Arc::clone(&request.sources);
-    let observed = Arc::new(AtomicBool::new(false));
-    let callback_observed = Arc::clone(&observed);
-    let _registration = request
-        .control
-        .register_signal(move || {
-            callback_observed.store(sources.try_lock().is_ok(), Ordering::SeqCst);
-        })
-        .unwrap();
-
-    assert!(matches!(
-        request.source_admission("main.wzi", ""),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-    assert!(observed.load(Ordering::SeqCst));
-    let sources = request.source_registry().unwrap();
-    assert_eq!(sources.counts(), (0, 0));
+    for (work, admitted) in [(0, 0), (1_000_000, 1)] {
+        let request = request(work, 1_000_000);
+        let watched = Arc::clone(&request.sources);
+        let budget = ProbeBudget::new(request.control.clone(), Fault::None)
+            .watching(move || watched.try_lock().is_ok());
+        let mut sources = request.source_registry().unwrap();
+        let result = sources.admit(&budget, "main.wzi", "");
+        assert_eq!(result.is_ok(), admitted == 1);
+        assert!(budget.watched.get() > 0);
+        assert_eq!(budget.held.get(), 0);
+        assert_eq!(sources.counts().0, admitted);
+    }
 }
 
 #[test]

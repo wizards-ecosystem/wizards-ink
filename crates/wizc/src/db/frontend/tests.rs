@@ -1,19 +1,17 @@
 use super::*;
 use crate::compiler_control::{
     ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerRequest, CompilerUsage,
+    LOGICAL_NODE_BYTES,
 };
-use crate::db::SalsaDatabase;
+use crate::db::Database;
 use crate::db::{AnalysisPurpose, AnalysisRole};
 
 fn request() -> CompilerRequest {
     CompilerRequest::new(CompilerLimits::default().validate().unwrap())
 }
 
-fn source(db: &SalsaDatabase, path: &str, text: &str) -> SourceFile {
-    let request = request();
-    let source = SourceFile::new(&request, db, path.into(), text.into()).unwrap();
-    request.try_publish().unwrap();
-    source
+fn source(owner: &CompilerRequest, db: &Database, path: &str, text: &str) -> SourceFile {
+    SourceFile::new(owner, db, path.into(), text.into()).unwrap()
 }
 
 fn limited_request(usage: CompilerUsage, work_under: u64, storage_under: u64) -> CompilerRequest {
@@ -37,18 +35,18 @@ fn usage(work: u64, storage: u64) -> CompilerUsage {
 }
 
 fn source_phase(
-    db: &SalsaDatabase,
+    db: &Database,
     file: SourceFile,
-    query: fn(&dyn Db, SourceFile) -> Arc<CompletedPhase>,
+    query: fn(&dyn Db, SourceFile) -> Result<Arc<CompletedPhase>, CompilerError>,
 ) -> Arc<CompletedPhase> {
     let request = request();
-    let (canonical, source) = request.admit_source_input(db, file).unwrap();
+    let canonical = request.admit_source_input(db, file).unwrap();
     let role = AnalysisRole {
         root: canonical,
         purpose: AnalysisPurpose::Check,
     };
     let phase = operation::run(db, &request, &role, || {
-        operation::outcome(db, operation::seed_source(db, file, source));
+        operation::seed_source(db, file)?;
         query(db, file)
     })
     .unwrap();
@@ -64,11 +62,37 @@ fn parse_dag_usage(node: &CompletedPhase) -> CompilerUsage {
     lex.exclusive.checked_add(node.exclusive).unwrap()
 }
 
-/// The lexer and parser bills of an empty source, each with its phase's
-/// two-unit record retention.
+/// What a source phase pays beyond its own work: its publication, admitted
+/// before the work (the result's shell and its retirement, the cell's
+/// reference, the record's revalidation), and the two resolutions that read
+/// its text.
+pub(in crate::db) const SOURCE_PHASE_OVERHEAD: CompilerUsage = CompilerUsage {
+    work: (1 + 1 + 1) + 2,
+    storage: LOGICAL_NODE_BYTES,
+    operation_source_bytes: 0,
+    modules: 0,
+    import_edges: 0,
+    program_targets: 0,
+    diagnostics: 0,
+    answer_bytes: 0,
+};
+
+/// The lexer and parser bills of an empty source, each with its overhead.
 const PARSE_DAG: CompilerUsage = CompilerUsage {
-    work: 15 + 2 * 2,
-    storage: 960,
+    work: 15 + 2 * SOURCE_PHASE_OVERHEAD.work,
+    storage: 960 + 2 * SOURCE_PHASE_OVERHEAD.storage,
+    operation_source_bytes: 0,
+    modules: 0,
+    import_edges: 0,
+    program_targets: 0,
+    diagnostics: 0,
+    answer_bytes: 0,
+};
+
+/// The lexer, parser and lowering bills of an empty source, each with its overhead.
+pub(in crate::db) const LOWER_DAG: CompilerUsage = CompilerUsage {
+    work: 17 + 3 * SOURCE_PHASE_OVERHEAD.work,
+    storage: 1088 + 3 * SOURCE_PHASE_OVERHEAD.storage,
     operation_source_bytes: 0,
     modules: 0,
     import_edges: 0,
@@ -91,11 +115,11 @@ fn assert_lower_dag(node: &CompletedPhase) {
     assert!(Arc::ptr_eq(lex, parse_lex));
     let parse_usage = parse_dag_usage(parse);
     assert_eq!(parse_usage, PARSE_DAG);
-    assert_eq!(node.exclusive, usage(2 + 2, 128));
     assert_eq!(
-        parse_usage.checked_add(node.exclusive).unwrap(),
-        usage(17 + 3 * 2, 1088)
+        node.exclusive,
+        usage(2, 128).checked_add(SOURCE_PHASE_OVERHEAD).unwrap()
     );
+    assert_eq!(parse_usage.checked_add(node.exclusive).unwrap(), LOWER_DAG);
 }
 
 fn budget_error(request: &CompilerRequest) -> CompilerError {
@@ -105,11 +129,16 @@ fn budget_error(request: &CompilerRequest) -> CompilerError {
     }
 }
 
+/// While an owner keeps the source, a warm request finds the published cells
+/// and pays the same bill for an alias as the cold one did. Two spellings of
+/// one file with one text name one source version.
 #[test]
 fn actual_empty_frontend_has_the_same_cold_warm_and_spare_bill() {
-    let db = SalsaDatabase::default();
-    let first = source(&db, "empty.wzi", "");
-    let spare = source(&db, "./empty.wzi", "");
+    let db = Database::default();
+    let owner = request();
+    let first = source(&owner, &db, "empty.wzi", "");
+    let spare = source(&owner, &db, "./empty.wzi", "");
+    assert_eq!(first, spare);
     let cold = request();
     let expected = cold.parse(&db, first).unwrap();
     let cold_first_usage = cold.control().usage();
@@ -124,7 +153,7 @@ fn actual_empty_frontend_has_the_same_cold_warm_and_spare_bill() {
     let counts = db.query_counts();
 
     let warm = request();
-    assert_eq!(*warm.parse(&db, first).unwrap(), *expected);
+    assert!(Arc::ptr_eq(&warm.parse(&db, first).unwrap(), &expected));
     let warm_first_usage = warm.control().usage();
     assert_eq!(db.query_counts(), counts);
     assert!(Arc::ptr_eq(&warm.parse(&db, spare).unwrap(), &expected));
@@ -138,8 +167,9 @@ fn actual_empty_frontend_has_the_same_cold_warm_and_spare_bill() {
     warm.try_publish().unwrap();
 
     for (work_under, storage_under) in [(1, 0), (0, 1), (1, 1)] {
-        let cold_db = SalsaDatabase::default();
-        let file = source(&cold_db, "empty.wzi", "");
+        let cold_db = Database::default();
+        let cold_owner = request();
+        let file = source(&cold_owner, &cold_db, "empty.wzi", "");
         let cold = limited_request(cold_first_usage, work_under, storage_under);
         let warm = limited_request(warm_first_usage, work_under, storage_under);
         let cold_error = budget_error(&cold);
@@ -153,9 +183,10 @@ fn actual_empty_frontend_has_the_same_cold_warm_and_spare_bill() {
 
 #[test]
 fn actual_empty_lowering_replays_its_exclusive_and_shared_dependency_bills() {
-    let db = SalsaDatabase::default();
-    let first = source(&db, "empty.wzi", "");
-    let spare = source(&db, "./empty.wzi", "");
+    let db = Database::default();
+    let owner = request();
+    let first = source(&owner, &db, "empty.wzi", "");
+    let spare = source(&owner, &db, "./empty.wzi", "");
     let cold = request();
     let expected = cold.lower_source(&db, first).unwrap();
     let cold_first_usage = cold.control().usage();
@@ -192,8 +223,9 @@ fn actual_empty_lowering_replays_its_exclusive_and_shared_dependency_bills() {
     warm.try_publish().unwrap();
 
     for (work_under, storage_under) in [(1, 0), (0, 1), (1, 1)] {
-        let cold_db = SalsaDatabase::default();
-        let file = source(&cold_db, "empty.wzi", "");
+        let cold_db = Database::default();
+        let cold_owner = request();
+        let file = source(&cold_owner, &cold_db, "empty.wzi", "");
         let cold = limited_request(cold_first_usage, work_under, storage_under);
         let warm = limited_request(warm_first_usage, work_under, storage_under);
         let cold_error = budget_error(&cold);
@@ -219,7 +251,7 @@ pub(in crate::db) fn warm_role_work(root: u64) -> u64 {
 }
 
 /// A request entry point over one source input.
-type SourceCall = fn(&CompilerRequest, &SalsaDatabase, SourceFile) -> Result<(), CompilerError>;
+type SourceCall = fn(&CompilerRequest, &Database, SourceFile) -> Result<(), CompilerError>;
 
 #[test]
 fn warm_phase_calls_cost_the_same_work_for_any_source_length() {
@@ -232,8 +264,9 @@ fn warm_phase_calls_cost_the_same_work_for_any_source_length() {
     let long = "w".repeat(4_096);
     for text in ["", long.as_str()] {
         for (name, call) in calls {
-            let db = SalsaDatabase::default();
-            let file = source(&db, "main.wzi", text);
+            let db = Database::default();
+            let owner = request();
+            let file = source(&owner, &db, "main.wzi", text);
             let warm = request();
             call(&warm, &db, file).unwrap();
             let before = warm.control().usage();
@@ -256,20 +289,21 @@ fn warm_phase_calls_cost_the_same_work_for_any_source_length() {
             );
         }
 
-        let db = SalsaDatabase::default();
-        let file = source(&db, "main.wzi", text);
+        let db = Database::default();
+        let owner = request();
+        let file = source(&owner, &db, "main.wzi", text);
         let warm = request();
         let role = AnalysisRole {
             root: Arc::from("main.wzi"),
             purpose: AnalysisPurpose::Check,
         };
-        let (_, source) = warm.admit_source_input(&db, file).unwrap();
+        warm.admit_source_input(&db, file).unwrap();
         let known = operation::run(&db, &warm, &role, || {
-            operation::outcome(&db, operation::seed_source(&db, file, source));
-            super::lex(&db, file);
+            operation::seed_source(&db, file)?;
+            super::lex(&db, file)?;
             let before = warm.control().usage();
-            super::lex(&db, file);
-            warm.control().usage().checked_sub(before).unwrap()
+            super::lex(&db, file)?;
+            Ok(warm.control().usage().checked_sub(before).unwrap())
         })
         .unwrap();
         assert_eq!(known, usage(KNOWN_PHASE_WORK, 0), "{} bytes", text.len());
@@ -278,11 +312,10 @@ fn warm_phase_calls_cost_the_same_work_for_any_source_length() {
 
 #[test]
 fn an_operation_refuses_an_input_it_was_not_seeded_with() {
-    let db = SalsaDatabase::default();
-    let file = source(&db, "main.wzi", "");
-    let setup = request();
-    let module = ModuleFile::new(&setup, &db, file, "main".into()).unwrap();
-    setup.try_publish().unwrap();
+    let db = Database::default();
+    let owner = request();
+    let file = source(&owner, &db, "main.wzi", "");
+    let module = ModuleFile::new(&owner, &db, "main.wzi", "", "main").unwrap();
     let role = AnalysisRole {
         root: Arc::from("main.wzi"),
         purpose: AnalysisPurpose::Check,
@@ -292,9 +325,9 @@ fn an_operation_refuses_an_input_it_was_not_seeded_with() {
         unseeded.admit_module_input(&db, module).unwrap();
         let result = operation::run(&db, &unseeded, &role, || {
             if analyze {
-                super::analyze(&db, module);
+                super::analyze(&db, module).map(drop)
             } else {
-                super::lex(&db, file);
+                super::lex(&db, file).map(drop)
             }
         });
         assert_eq!(result, Err(CompilerError::Invalidated), "analyze {analyze}");
@@ -303,21 +336,60 @@ fn an_operation_refuses_an_input_it_was_not_seeded_with() {
     assert_eq!(db.query_counts(), crate::db::QueryCounts::default());
 }
 
+/// Nothing outlives the requests that own a source record: the record, its
+/// texts and its cells go with the last request, while the result handed out
+/// stays the caller's.
 #[test]
-fn source_records_outlive_the_requests_that_admitted_them_while_memos_hold_them() {
-    let db = SalsaDatabase::default();
-    let file = source(&db, "empty.wzi", "");
+fn source_records_and_their_cells_go_with_the_last_request_that_owned_them() {
+    let db = Database::default();
     let cold = request();
+    let file = source(&cold, &db, "empty.wzi", "");
     let lexed = cold.lex(&db, file).unwrap();
+    let counts = db.arena_store().counts();
+    assert_eq!(
+        (counts.sources, counts.texts, counts.cache_cells),
+        (1, 2, 1)
+    );
     cold.try_publish().unwrap();
     drop(cold);
     let counts = db.arena_store().counts();
     assert_eq!(
-        (counts.sources, counts.texts, counts.roots, counts.roles),
-        (1, 2, 0, 0)
+        (
+            counts.sources,
+            counts.texts,
+            counts.roots,
+            counts.roles,
+            counts.cache_cells
+        ),
+        (0, 0, 0, 0, 0)
     );
-    drop(lexed);
-    assert_eq!(db.arena_store().counts().sources, 1);
+    assert_eq!(lexed.tokens.len(), 1);
     let root = crate::RootDatabase::default();
     assert_eq!(root.arena_counts(), Default::default());
+}
+
+/// A result handed out stays the caller's: it outlives its record, the record
+/// of a changed input, and the database.
+#[test]
+fn lexed_results_outlive_their_records_a_changed_input_and_the_database() {
+    let root = crate::RootDatabase::default();
+    let lex = |text: &str| {
+        let request = request();
+        let lexed = root
+            .with_database(|db| {
+                let file = SourceFile::new(&request, db, "main.wzi".into(), text.into())?;
+                request.lex(db, file)
+            })
+            .unwrap();
+        request.try_publish().unwrap();
+        lexed
+    };
+    let first = lex("a");
+    let second = lex("bb");
+    assert!(!Arc::ptr_eq(&first, &second));
+    assert_eq!(root.query_counts().lex, 2);
+    assert_eq!(root.arena_counts().sources, 0);
+    drop(root);
+    assert_eq!(first.tokens.last().unwrap().span.end, 1);
+    assert_eq!(second.tokens.last().unwrap().span.end, 2);
 }

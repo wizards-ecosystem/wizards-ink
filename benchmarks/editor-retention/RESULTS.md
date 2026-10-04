@@ -82,19 +82,76 @@ The withdrawals classify exactly. Of 25,000 requests, 7,741 completed before the
 withdrawal reached them, 17,251 were withdrawn during the check, and 8 were withdrawn
 after the check finished and before publication. No request produced any other outcome.
 
+## soak-2026-10-03.json
+
+Measured on 2026-10-03 on the same Windows 11 machine (24 logical processors),
+`x86_64-pc-windows-gnu`, Rust 1.97.1, release profile, from the clean tree of `lane/spine`
+commit `82d34b2077ef71f387caa7b672875f2af0bccbb7`, with the gate described in
+[README.md](README.md): the owner rule beside the structural bounds and the
+`buffer-open-close` workload. The machine was not quiet. Other contributors' builds and
+tests held both other build slots in 63 of the 72 one-minute load samples taken while the
+workloads ran and one of them in 7 more, and the processor load ranged from 3 to 100
+percent, with a median of 50, so the wall times carry that contention. Total run 4,624 s.
+The retained record is [soak-2026-10-03.json](soak-2026-10-03.json).
+
+| Workload | Operations | Wall | Floor, first half | Floor, second half | Growth | Allowed | Detectable per operation |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `alternating-edits` | 100,000 | 13.6 s | 1,042,234 | 1,042,234 | 0 | 81,820 | 1.9 |
+| `prepared-and-discarded` | 100,000 | 797.6 s | 1,046,042 | 1,046,042 | 0 | 81,880 | 1.9 |
+| `budget-failures` | 25,000 | 43.4 s | 1,049,850 | 1,049,850 | 0 | 81,939 | 7.5 |
+| `cancelled-edits` | 25,000 | 158.7 s | 1,055,314 | 1,055,314 | 0 | 82,025 | 7.5 |
+| `file-cycling` | 50,000 | 848.1 s | 3,654,095 | 3,654,095 | 0 | 122,631 | 5.6 |
+| `buffer-open-close` | 25,000 | 1,080.6 s | 723,405 | 723,405 | 0 | 76,839 | 7.0 |
+| `session-cycles` | 50,000 | 1,679.9 s | 726,958 | 726,958 | 0 | 76,894 | 3.5 |
+
+Bytes are live allocated bytes from the benchmark's counting allocator, and the last column
+is the allowance divided by the operations in the second half of the window, as in the
+2026-09-07 table.
+
+**Every floor is flat.** In all seven workloads the smallest live-bytes sample over the
+second half of the window equals the smallest over the first, to the byte.
+
+**Every owner count and the logical capacity hold one value.** Each of the twelve owner
+dimensions the gate now holds to the plateau keeps a single value across a workload's 34
+samples, so none has a positive slope against operation count. Where a candidate has been
+prepared, in the first four workloads, the small project's session holds 10 module inputs
+and four trait tables, and its arenas 40 texts, 11 sources and 11 modules, two programs and
+two roots, 46 cells, 42 buckets and 8 free slots in a logical capacity of 496. In
+`file-cycling` the wide project's session holds 102 module inputs, and its arenas 408 texts,
+103 sources and modules, 414 cells and 410 buckets in a capacity of 3,984. In
+`buffer-open-close` and `session-cycles` it holds what a freshly opened session holds: one
+program and one root, 39 texts, 10 sources and modules, 41 cells, 40 buckets and 3 free
+slots in a capacity of 484. No workload holds a role.
+
+The withdrawals classify exactly. Of 25,000 requests, 10,780 completed before the
+withdrawal reached them, 14,217 were withdrawn during the check, and 3 were withdrawn after
+the check finished and before publication.
+
+Every first-half floor is lower than the 2026-09-07 run's, by 6 percent in
+`session-cycles` (726,958 against 771,895) to 37 percent in `file-cycling` (3,654,095
+against 5,798,536). That run kept its inputs, memos and revisions in Salsa; this one keeps
+them in the compiler's own arenas
+([the spine record](../../docs/research/compiler-owned-spine-2026-10-02.md)). The
+comparison is between two single runs on one machine.
+
 ## What the numbers do not say
 
 - One machine, one toolchain pairing, one run per record. No variance is measured.
 - The byte rule cannot see sustained growth below its allowance divided by the
   second-half operations: about 2 bytes per operation for the 100,000-operation
   workloads, between 3.5 and 7 for the 50,000-operation ones depending on their floors,
-  and about 8 for the 25,000-operation ones. The 2026-09-07 table states the limit per
-  workload. A flat floor over a finite window is evidence within that sensitivity, not a
-  proof that nothing grows.
+  and about 8 for the 25,000-operation ones. The 2026-09-07 and 2026-10-03 tables state
+  the limit per workload. A flat floor over a finite window is evidence within that
+  sensitivity, not a proof that nothing grows.
+- The owner rule, gated since 2026-10-03, has no allowance, so one record more on a
+  floor fails it, but it compares floors and cannot see a leak that stopped growing
+  before the first sample. The structural bounds are what catch that, and they are
+  only as tight as the two-version structure they encode.
 - Live allocated bytes is not resident set size. The allocator's own retained arenas and
   fragmentation are outside this count by construction.
-- `file-cycling` holds a spare source input for each of the 100 files it edits. That is
-  bounded by the project, which is the point, but it is not zero: a project keeps two
-  input slots per file it has been edited in.
+- In the runs of 2026-09-06 and 2026-09-07, `file-cycling` held a spare source input for
+  each of the 100 files it edited: bounded by the project, but not zero. Since the inputs
+  became arena records, its session holds the active version of every input and the
+  spare's one other, 103 sources and modules for its 102 inputs.
 - The one-token edit still re-checks the whole program ([G-028](../../ROADMAP.md)), so
   these wall times are dominated by checking, not by retention.

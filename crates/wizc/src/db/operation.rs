@@ -1,14 +1,17 @@
 mod admission;
 mod source;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hash};
 use std::ops::{Deref, DerefMut};
-use std::panic::{AssertUnwindSafe, resume_unwind};
+use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::compiler_control::materialize::{Budget, RetirementPermit, next_len, reserve_map};
+use crate::compiler_control::materialize::{
+    Budget, RetirementPermit, next_len, reserve_map, reserve_set,
+};
 use crate::compiler_control::{
     CompilerAnswer, CompilerControl, CompilerError, CompilerProfile, CompilerUsage,
 };
@@ -17,15 +20,30 @@ use super::accounting::{AnalysisRole, ArenaStore, Ledger, ModuleHandle, RoleHand
 use super::root::{RootHandle, ScopedRoot};
 use super::{Db, ModuleFile, SourceFile};
 
+pub(in crate::db) use admission::ProgramInputs;
+
 const INPUT_KEY_BYTES: u64 = 8;
+
+static NEXT_REQUEST: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone)]
 pub struct Request {
+    id: u64,
     control: CompilerControl,
     sources: Arc<Mutex<RequestState<source::SourceRegistry>>>,
     modules: Arc<Mutex<RequestState<admission::module::ModuleRegistry>>>,
     targets: Arc<Mutex<RequestState<admission::target::TargetRegistry>>>,
     bindings: Arc<Mutex<RequestState<Bindings>>>,
+    operating: Arc<AtomicBool>,
+}
+
+/// The request's one running operation, released when dropped.
+struct Claimed<'a>(&'a AtomicBool);
+
+impl Drop for Claimed<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 enum RequestState<T> {
@@ -134,13 +152,16 @@ impl<T> Drop for RequestLease<T> {
     }
 }
 
+/// Requests' roots and ledgers in databases, held by a request for its
+/// lifetime or by a use of one database for the use.
 #[derive(Default)]
-struct Bindings {
+pub(in crate::db) struct Bindings {
     values: Vec<Binding>,
     capacity: u64,
 }
 
 struct Binding {
+    request: u64,
     root: ScopedRoot,
     ledger: Arc<Mutex<RequestState<Ledger>>>,
 }
@@ -153,6 +174,40 @@ impl Binding {
             root: self.root.root(),
             ledger: Arc::clone(&self.ledger),
         }
+    }
+}
+
+impl Bindings {
+    /// `request`'s root and ledger in `store`, created on first use.
+    pub(in crate::db) fn bind(
+        &mut self,
+        request: &Request,
+        store: &Arc<ArenaStore>,
+    ) -> Result<Bound, CompilerError> {
+        let control = &request.control;
+        for binding in &self.values {
+            control.work(1)?;
+            if binding.request == request.id && Arc::ptr_eq(binding.root.store(), store) {
+                return Ok(binding.bound(control));
+            }
+        }
+        let required = next_len(control, self.values.len())?;
+        control.reserve_vec(&mut self.values, &mut self.capacity, required)?;
+        let root = ScopedRoot::new(Arc::clone(store), control)?;
+        let ledger = RetirementPermit::new(control, 1)?.create(|| {
+            Arc::new(Mutex::new(RequestState::Ready(Ledger::new(
+                control.clone(),
+            ))))
+        });
+        control.poll()?;
+        let binding = Binding {
+            request: request.id,
+            root,
+            ledger: ledger.into_inner(),
+        };
+        let bound = binding.bound(control);
+        self.values.push(binding);
+        Ok(bound)
     }
 }
 
@@ -184,6 +239,7 @@ impl Request {
     pub fn new(profile: CompilerProfile) -> Self {
         let control = CompilerControl::new(profile);
         Self {
+            id: NEXT_REQUEST.fetch_add(1, Ordering::Relaxed),
             control,
             sources: Arc::new(Mutex::new(RequestState::Ready(
                 source::SourceRegistry::default(),
@@ -195,42 +251,31 @@ impl Request {
                 admission::target::TargetRegistry::default(),
             ))),
             bindings: Arc::new(Mutex::new(RequestState::Ready(Bindings::default()))),
+            operating: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Claims the request for one operation; a second, overlapping one stops it.
+    fn claim(&self) -> Result<Claimed<'_>, CompilerError> {
+        if self.operating.swap(true, Ordering::AcqRel) {
+            return Err(self.stop(CompilerError::Invalidated));
+        }
+        Ok(Claimed(&self.operating))
     }
 
     pub(crate) fn control(&self) -> &CompilerControl {
         &self.control
     }
 
-    /// The request's root and ledger in `db`'s store, created on first use.
+    /// The request's root and ledger in `db`'s store, created on first use:
+    /// private to the use open on `db`, or else the request's own.
     pub(super) fn bind(&self, db: &dyn Db) -> Result<Bound, CompilerError> {
         self.control.poll()?;
         let store = db.arena_store();
-        let mut lease = RequestLease::take(&self.control, &self.bindings)?;
-        let bindings = &mut *lease;
-        for binding in &bindings.values {
-            self.control.work(1)?;
-            if Arc::ptr_eq(binding.root.store(), store) {
-                return Ok(binding.bound(&self.control));
-            }
+        if let Some(bound) = db.uses().bind(self, store)? {
+            return Ok(bound);
         }
-        let required = next_len(&self.control, bindings.values.len())?;
-        self.control
-            .reserve_vec(&mut bindings.values, &mut bindings.capacity, required)?;
-        let root = ScopedRoot::new(Arc::clone(store), &self.control)?;
-        let ledger = RetirementPermit::new(&self.control, 1)?.create(|| {
-            Arc::new(Mutex::new(RequestState::Ready(Ledger::new(
-                self.control.clone(),
-            ))))
-        });
-        self.control.poll()?;
-        let binding = Binding {
-            root,
-            ledger: ledger.into_inner(),
-        };
-        let bound = binding.bound(&self.control);
-        bindings.values.push(binding);
-        Ok(bound)
+        RequestLease::take(&self.control, &self.bindings)?.bind(self, store)
     }
 
     pub fn cancel_handle(&self) -> crate::compiler_control::CancellationHandle {
@@ -406,14 +451,14 @@ pub struct OperationContext {
     inputs: RefCell<Inputs>,
 }
 
-/// The arena handles of the inputs an operation is seeded with when its
-/// request admits them. No input changes while an operation holds the
-/// database, so a seeded input needs no further validation.
+/// The inputs an operation admitted. Its request's root owns their records
+/// until the request or its use ends, so a seeded handle stays live for the
+/// whole operation and needs no further validation.
 #[derive(Default)]
 struct Inputs {
-    sources: HashMap<SourceFile, SourceHandle>,
+    sources: HashSet<SourceFile>,
     sources_capacity: u64,
-    modules: HashMap<ModuleFile, (ModuleHandle, SourceHandle)>,
+    modules: HashMap<ModuleFile, SourceFile>,
     modules_capacity: u64,
 }
 
@@ -460,10 +505,32 @@ impl Drop for Entered<'_> {
     }
 }
 
+thread_local! {
+    #[cfg_attr(all(windows, target_env = "gnu"), allow(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
+    static OPERATING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Marks this thread as inside an operation until dropped.
+struct Operating;
+
+impl Operating {
+    fn enter() -> Self {
+        OPERATING.with(|operating| operating.set(true));
+        Self
+    }
+}
+
+impl Drop for Operating {
+    fn drop(&mut self) {
+        OPERATING.with(|operating| operating.set(false));
+    }
+}
+
+/// Refuses to start an operation on a thread that is already inside one.
 pub(crate) fn require_detached(request: &Request) -> Result<(), CompilerError> {
     let control = request.control();
     request.poll()?;
-    if salsa::with_attached_database(|_| ()).is_some() {
+    if OPERATING.with(Cell::get) {
         control.stop(CompilerError::Invalidated);
         return Err(control.stop_reason().unwrap_or(CompilerError::Invalidated));
     }
@@ -474,44 +541,27 @@ pub(super) fn run<T>(
     db: &dyn Db,
     request: &Request,
     role: &AnalysisRole,
-    work: impl FnOnce() -> T,
+    work: impl FnOnce() -> Result<T, CompilerError>,
 ) -> Result<T, CompilerError> {
     require_detached(request)?;
+    let claimed = request.claim()?;
     let control = request.control();
     let bound = request.bind(db)?;
     let role = bound.store().retain_role(control, bound.root(), role)?;
-    salsa::attach(db, || {
-        let entered = db.operation_context().enter(request, bound, role)?;
-        let token = db.cancellation_token();
-        let registration = match control.register_signal(move || token.cancel()) {
-            Ok(registration) => registration,
-            Err(error) => {
-                control.stop(error.clone());
-                return Err(control.stop_reason().unwrap_or(error));
-            }
-        };
-        control.poll()?;
-        let result = salsa::Cancelled::catch(AssertUnwindSafe(|| {
-            let value = work();
-            db.unwind_if_revision_cancelled();
-            value
-        }));
-        // Retire the lease before Salsa clears this handle's cancellation flag.
-        drop(registration);
-        drop(entered);
-        match result {
-            Ok(value) => finish_success(control, value),
-            Err(salsa::Cancelled::Local) => match control.stop_reason() {
-                Some(error) => Err(error),
-                None => resume_unwind(Box::new(salsa::Cancelled::Local)),
-            },
-            Err(salsa::Cancelled::PendingWrite) => {
-                control.stop(CompilerError::Invalidated);
-                Err(control.stop_reason().unwrap_or(CompilerError::Invalidated))
-            }
-            Err(other) => resume_unwind(Box::new(other)),
+    let operating = Operating::enter();
+    let entered = db.operation_context().enter(request, bound, role)?;
+    control.poll()?;
+    let result = work();
+    drop(entered);
+    drop(operating);
+    drop(claimed);
+    match result {
+        Ok(value) => finish_success(control, value),
+        Err(error) => {
+            control.stop(error.clone());
+            Err(control.stop_reason().unwrap_or(error))
         }
-    })
+    }
 }
 
 pub(super) fn finish_success<T>(
@@ -536,13 +586,15 @@ pub(super) fn seeded_source(db: &dyn Db, file: SourceFile) -> Result<SourceHandl
         .inputs
         .borrow()
         .sources
-        .get(&file)
-        .copied();
-    seeded.ok_or_else(|| control.stop_error(CompilerError::Invalidated))
+        .contains(&file);
+    match seeded {
+        true => Ok(file.0),
+        false => Err(control.stop_error(CompilerError::Invalidated)),
+    }
 }
 
-/// The handles of a module input this operation was seeded with; any other
-/// input is refused.
+/// The handles of a module input this operation was seeded with and of its
+/// source; any other input is refused.
 pub(super) fn seeded_module(
     db: &dyn Db,
     module: ModuleFile,
@@ -556,14 +608,13 @@ pub(super) fn seeded_module(
         .modules
         .get(&module)
         .copied();
-    seeded.ok_or_else(|| control.stop_error(CompilerError::Invalidated))
+    match seeded {
+        Some(source) => Ok((module.0, source.0)),
+        None => Err(control.stop_error(CompilerError::Invalidated)),
+    }
 }
 
-pub(super) fn seed_source(
-    db: &dyn Db,
-    file: SourceFile,
-    source: SourceHandle,
-) -> Result<(), CompilerError> {
+pub(super) fn seed_source(db: &dyn Db, file: SourceFile) -> Result<(), CompilerError> {
     let control = context(db).request.control;
     let mut inputs = db.operation_context().inputs.borrow_mut();
     let Inputs {
@@ -571,33 +622,26 @@ pub(super) fn seed_source(
         sources_capacity,
         ..
     } = &mut *inputs;
-    remember(&control, sources, sources_capacity, file, source)
+    remember_source(&control, sources, sources_capacity, file)
 }
 
-/// Seeds a module and the source file it reads.
+/// Seeds a module and the source it reads.
 pub(super) fn seed_module(
     db: &dyn Db,
     module: ModuleFile,
-    handle: ModuleHandle,
-    source: SourceHandle,
+    source: SourceFile,
 ) -> Result<(), CompilerError> {
     let control = context(db).request.control;
-    let file = module.source(db);
     let mut inputs = db.operation_context().inputs.borrow_mut();
     let Inputs {
         sources,
         sources_capacity,
         modules,
         modules_capacity,
+        ..
     } = &mut *inputs;
-    remember(
-        &control,
-        modules,
-        modules_capacity,
-        module,
-        (handle, source),
-    )?;
-    remember(&control, sources, sources_capacity, file, source)
+    remember(&control, modules, modules_capacity, module, source)?;
+    remember_source(&control, sources, sources_capacity, source)
 }
 
 fn remember<K: Copy + Eq + Hash, V: Copy + Eq>(
@@ -619,37 +663,31 @@ fn remember<K: Copy + Eq + Hash, V: Copy + Eq>(
     Ok(())
 }
 
-pub(super) fn outcome<T>(db: &dyn Db, result: Result<T, CompilerError>) -> T {
-    match result {
-        Ok(value) => {
-            db.unwind_if_revision_cancelled();
-            value
-        }
-        Err(error) => {
-            let active = context(db);
-            active.request.control.stop(error);
-            db.cancellation_token().cancel();
-            db.unwind_if_revision_cancelled();
-            unreachable!("stopped compiler query did not unwind")
-        }
+fn remember_source(
+    budget: &dyn Budget,
+    known: &mut HashSet<SourceFile>,
+    capacity: &mut u64,
+    source: SourceFile,
+) -> Result<(), CompilerError> {
+    budget.lookup(INPUT_KEY_BYTES)?;
+    if known.contains(&source) {
+        return Ok(());
     }
+    let required = next_len(budget, known.len())?;
+    reserve_set(budget, known, capacity, required)?;
+    known.insert(source);
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::compiler_control::{CompilerLimits, CompilerProfile};
-    use crate::db::SalsaDatabase;
+    use crate::db::Database;
     use crate::db::accounting::{AnalysisPurpose, PhaseKey};
-    use salsa::Database;
 
-    fn charge(db: &dyn Db, usage: CompilerUsage) {
-        let active = context(db);
-        outcome(db, active.request.control.charge(usage));
-    }
-
-    fn poll(db: &dyn Db) {
-        charge(db, CompilerUsage::default());
+    fn poll(db: &dyn Db) -> Result<(), CompilerError> {
+        context(db).request.control.poll()
     }
 
     fn role() -> AnalysisRole {
@@ -682,7 +720,7 @@ mod tests {
 
     #[test]
     fn ledger_leases_return_state_after_success_refusal_and_cancellation() {
-        let db = SalsaDatabase::default();
+        let db = Database::default();
         let exact = Request::new(CompilerProfile::default());
         let bound = exact.bind(&db).unwrap();
         let role = role_handle(&exact, &bound);
@@ -738,7 +776,7 @@ mod tests {
 
     #[test]
     fn reentrant_ledger_lease_invalidates_the_request() {
-        let db = SalsaDatabase::default();
+        let db = Database::default();
         let request = Request::new(CompilerProfile::default());
         let bound = request.bind(&db).unwrap();
         let lease = bound.ledger().unwrap();
@@ -753,7 +791,7 @@ mod tests {
         use std::sync::mpsc;
         use std::time::Duration;
 
-        let db = SalsaDatabase::default();
+        let db = Database::default();
         let request = Request::new(CompilerProfile::default());
         let bound = request.bind(&db).unwrap();
         let shared = bound.clone();
@@ -775,8 +813,8 @@ mod tests {
 
     #[test]
     fn a_request_binds_each_database_once_and_releases_its_roots_when_dropped() {
-        let first = SalsaDatabase::default();
-        let second = SalsaDatabase::default();
+        let first = Database::default();
+        let second = Database::default();
         let request = Request::new(CompilerProfile::default());
         let clone = request.clone();
         let bound = request.bind(&first).unwrap();
@@ -800,7 +838,7 @@ mod tests {
 
     #[test]
     fn a_stopped_request_cannot_bind_and_binding_charges_its_root() {
-        let db = SalsaDatabase::default();
+        let db = Database::default();
         let warm = Request::new(CompilerProfile::default());
         warm.bind(&db).unwrap();
         let measured = Request::new(CompilerProfile::default());
@@ -1214,22 +1252,22 @@ mod tests {
     #[test]
     fn an_operation_forgets_the_inputs_it_was_seeded_with_however_it_ends() {
         for exit in [Exit::Success, Exit::Error, Exit::Cancellation, Exit::Panic] {
-            let db = SalsaDatabase::default();
+            let db = Database::default();
             let setup = Request::new(CompilerProfile::default());
             let file =
                 crate::db::SourceFile::new(&setup, &db, "main.wzi".into(), String::new()).unwrap();
             let first = Request::new(CompilerProfile::default());
-            let (_, source) = first.admit_source_input(&db, file).unwrap();
+            first.admit_source_input(&db, file).unwrap();
             let ended = std::panic::catch_unwind(AssertUnwindSafe(|| {
                 run(&db, &first, &role(), || {
-                    outcome(&db, seed_source(&db, file, source));
-                    assert_eq!(outcome(&db, seeded_source(&db, file)), source);
+                    seed_source(&db, file)?;
+                    assert_eq!(seeded_source(&db, file)?, file.0);
                     match exit {
-                        Exit::Success => {}
-                        Exit::Error => outcome(&db, Err::<(), _>(CompilerError::Invalidated)),
+                        Exit::Success => Ok(()),
+                        Exit::Error => Err(CompilerError::Invalidated),
                         Exit::Cancellation => {
                             assert!(first.cancel_handle().cancel());
-                            outcome(&db, first.poll());
+                            first.poll()
                         }
                         Exit::Panic => panic!("the operation panics"),
                     }
@@ -1244,51 +1282,34 @@ mod tests {
             let next = Request::new(CompilerProfile::default());
             let inputs = run(&db, &next, &role(), || {
                 let inputs = db.operation_context().inputs.borrow();
-                (
+                Ok((
                     inputs.sources.len(),
                     inputs.sources_capacity,
                     inputs.modules.len(),
                     inputs.modules_capacity,
-                )
+                ))
             });
             assert_eq!(inputs, Ok((0, 0, 0, 0)), "{exit:?}");
         }
     }
 
-    #[salsa::input]
-    struct OrdinaryInput {
-        #[returns(copy)]
-        value: u32,
-    }
-
-    #[salsa::tracked(returns(copy))]
-    fn ordinary_query(db: &dyn Db, input: OrdinaryInput) -> u32 {
-        charge(
-            db,
-            CompilerUsage {
-                work: 2,
-                ..CompilerUsage::default()
-            },
-        );
-        input.value(db)
+    fn ordinary_work(db: &dyn Db) -> Result<u32, CompilerError> {
+        context(db).request.control.charge(CompilerUsage {
+            work: 2,
+            ..CompilerUsage::default()
+        })?;
+        Ok(7)
     }
 
     /// The warm-up request stays alive so every later request finds its role
     /// and root capacity in place and pays the same bill.
     #[test]
     fn a_budget_stop_leaves_the_database_handle_ready_for_a_new_operation() {
-        let db = SalsaDatabase::default();
-        let input = OrdinaryInput::new(&db, 7);
+        let db = Database::default();
         let warm = Request::new(CompilerProfile::default());
-        assert_eq!(
-            run(&db, &warm, &role(), || ordinary_query(&db, input)),
-            Ok(7)
-        );
+        assert_eq!(run(&db, &warm, &role(), || ordinary_work(&db)), Ok(7));
         let measured = Request::new(CompilerProfile::default());
-        assert_eq!(
-            run(&db, &measured, &role(), || ordinary_query(&db, input)),
-            Ok(7)
-        );
+        assert_eq!(run(&db, &measured, &role(), || ordinary_work(&db)), Ok(7));
         let full = measured.control().usage().work;
         let limited = Request::new(
             CompilerLimits {
@@ -1298,21 +1319,17 @@ mod tests {
             .validate()
             .unwrap(),
         );
-        let first = run(&db, &limited, &role(), || ordinary_query(&db, input));
+        let first = run(&db, &limited, &role(), || ordinary_work(&db));
         assert_eq!(first, Err(limited.control().stop_reason().unwrap()));
-        assert!(!db.cancellation_token().is_cancelled());
 
         let next = Request::new(CompilerProfile::default());
-        assert_eq!(
-            run(&db, &next, &role(), || ordinary_query(&db, input)),
-            Ok(7)
-        );
+        assert_eq!(run(&db, &next, &role(), || ordinary_work(&db)), Ok(7));
         assert_eq!(next.control().usage().work, full);
     }
 
     #[test]
     fn a_retired_handle_cannot_cancel_the_next_operation_on_the_same_database() {
-        let db = SalsaDatabase::default();
+        let db = Database::default();
         let first = Request::new(CompilerProfile::default());
         let old_handle = first.control().cancel_handle();
         assert_eq!(run(&db, &first, &role(), || poll(&db)), Ok(()));
@@ -1321,11 +1338,10 @@ mod tests {
         assert_eq!(
             run(&db, &next, &role(), || {
                 assert!(old_handle.cancel());
-                poll(&db);
+                poll(&db)
             }),
             Ok(())
         );
-        assert!(!db.cancellation_token().is_cancelled());
         assert_eq!(
             first.control().stop_reason(),
             Some(CompilerError::Cancelled)
@@ -1335,7 +1351,7 @@ mod tests {
 
     #[test]
     fn an_active_database_binding_rejects_a_second_operation() {
-        let db = SalsaDatabase::default();
+        let db = Database::default();
         let first = Request::new(CompilerProfile::default());
         let bound = first.bind(&db).unwrap();
         let role_handle = role_handle(&first, &bound);
@@ -1346,42 +1362,69 @@ mod tests {
         let next = Request::new(CompilerProfile::default());
         let called = std::cell::Cell::new(false);
         assert_eq!(
-            run(&db, &next, &role(), || called.set(true)),
+            run(&db, &next, &role(), || {
+                called.set(true);
+                Ok(())
+            }),
             Err(CompilerError::Invalidated)
         );
         assert!(!called.get());
         drop(entered);
     }
 
+    /// An operation started inside another on the same thread, even on another
+    /// database, is refused; the outer one finishes and the thread is free again.
     #[test]
-    fn an_external_attachment_cannot_own_the_operation_token_reset() {
-        let db = SalsaDatabase::default();
-        let first = Request::new(CompilerProfile::default());
+    fn an_operation_inside_another_on_the_same_thread_is_refused() {
+        let outer_db = Database::default();
+        let inner_db = Database::default();
+        let outer = Request::new(CompilerProfile::default());
+        let inner = Request::new(CompilerProfile::default());
         let called = std::cell::Cell::new(false);
-        db.attach(|_| {
-            assert_eq!(
-                run(&db, &first, &role(), || called.set(true)),
-                Err(CompilerError::Invalidated)
-            );
-            assert!(!db.cancellation_token().is_cancelled());
+        let finished = run(&outer_db, &outer, &role(), || {
+            let nested = run(&inner_db, &inner, &role(), || {
+                called.set(true);
+                Ok(())
+            });
+            assert_eq!(nested, Err(CompilerError::Invalidated));
+            poll(&outer_db)
         });
+        assert_eq!(finished, Ok(()));
         assert!(!called.get());
+        assert_eq!(inner.try_publish(), Err(CompilerError::Invalidated));
+        outer.try_publish().unwrap();
+        let next = Request::new(CompilerProfile::default());
+        assert_eq!(run(&inner_db, &next, &role(), || poll(&inner_db)), Ok(()));
+    }
+
+    #[test]
+    fn a_panicking_operation_frees_its_thread_and_its_database() {
+        let db = Database::default();
+        let panicking = Request::new(CompilerProfile::default());
+        let unwound = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            run(&db, &panicking, &role(), || -> Result<(), CompilerError> {
+                panic!("the operation panics")
+            })
+        }));
+        assert!(unwound.is_err());
         let next = Request::new(CompilerProfile::default());
         assert_eq!(run(&db, &next, &role(), || poll(&db)), Ok(()));
     }
 
     #[test]
     fn a_published_request_cannot_start_another_analysis() {
-        let db = SalsaDatabase::default();
+        let db = Database::default();
         let request = Request::new(CompilerProfile::default());
         request.control().try_publish().unwrap();
         let called = std::cell::Cell::new(false);
         assert_eq!(
-            run(&db, &request, &role(), || called.set(true)),
+            run(&db, &request, &role(), || {
+                called.set(true);
+                Ok(())
+            }),
             Err(CompilerError::Invalidated)
         );
         assert!(!called.get());
-        assert!(!db.cancellation_token().is_cancelled());
         let next = Request::new(CompilerProfile::default());
         assert_eq!(run(&db, &next, &role(), || poll(&db)), Ok(()));
     }
@@ -1396,17 +1439,20 @@ mod tests {
         let (entered, ready) = mpsc::channel();
         let (release, resume) = mpsc::channel();
         let worker = std::thread::spawn(move || {
-            let db = SalsaDatabase::default();
+            let db = Database::default();
             run(&db, &shared, &role(), || {
                 entered.send(()).unwrap();
                 resume.recv_timeout(Duration::from_secs(10)).unwrap();
-                poll(&db);
+                poll(&db)
             })
         });
         ready.recv_timeout(Duration::from_secs(10)).unwrap();
-        let db = SalsaDatabase::default();
+        let db = Database::default();
         let called = std::cell::Cell::new(false);
-        let second = run(&db, &request, &role(), || called.set(true));
+        let second = run(&db, &request, &role(), || {
+            called.set(true);
+            Ok(())
+        });
         release.send(()).unwrap();
         let first = worker.join().unwrap();
         assert_eq!(second, Err(CompilerError::Invalidated));
@@ -1416,6 +1462,5 @@ mod tests {
             request.control().try_publish(),
             Err(CompilerError::Invalidated)
         );
-        assert!(!db.cancellation_token().is_cancelled());
     }
 }

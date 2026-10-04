@@ -1,4 +1,4 @@
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use super::{ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage};
 #[cfg(test)]
@@ -18,7 +18,6 @@ struct Operation {
 struct State {
     progress: Progress,
     usage: CompilerUsage,
-    signal: Weak<Signal>,
 }
 
 enum Progress {
@@ -27,25 +26,9 @@ enum Progress {
     Publishing,
 }
 
-struct Signal {
-    state: Mutex<SignalState>,
-    quiet: Condvar,
-}
-
-struct SignalState {
-    callback: Option<Arc<dyn Fn() + Send + Sync>>,
-    firing: bool,
-}
-
 #[derive(Clone)]
 pub struct CancellationHandle {
     operation: Weak<Operation>,
-}
-
-#[must_use]
-pub(crate) struct StopRegistration {
-    operation: Weak<Operation>,
-    signal: Arc<Signal>,
 }
 
 impl CompilerControl {
@@ -61,7 +44,6 @@ impl CompilerControl {
                 state: Mutex::new(State {
                     progress: Progress::Running,
                     usage: CompilerUsage::default(),
-                    signal: Weak::new(),
                 }),
             }),
         }
@@ -148,10 +130,10 @@ impl CompilerControl {
         &self,
         update: impl FnOnce(CompilerUsage) -> Option<CompilerUsage>,
     ) -> Result<(), CompilerError> {
-        let (error, signal) = {
+        let error = {
             let mut state = self.operation.state.lock().unwrap();
             match &state.progress {
-                Progress::Stopped(error) => (Arc::clone(error), None),
+                Progress::Stopped(error) => Arc::clone(error),
                 Progress::Publishing => return Err(CompilerError::Invalidated),
                 Progress::Running => {
                     if let Some(next) =
@@ -162,14 +144,10 @@ impl CompilerControl {
                     }
                     let error = Arc::clone(&self.operation.budget_error);
                     state.progress = Progress::Stopped(Arc::clone(&error));
-                    let signal = state.signal.upgrade();
-                    (error, signal)
+                    error
                 }
             }
         };
-        if let Some(signal) = signal {
-            signal.fire();
-        }
         Err(error.as_ref().clone())
     }
 
@@ -235,48 +213,6 @@ impl CompilerControl {
         *logical_capacity = admitted;
         Ok(())
     }
-
-    /// The callback runs with no compiler lock held; it must not drop its own
-    /// registration, which is the one wait it would be waiting on itself.
-    pub(crate) fn register_signal(
-        &self,
-        callback: impl Fn() + Send + Sync + 'static,
-    ) -> Result<StopRegistration, CompilerError> {
-        let signal = Arc::new(Signal {
-            state: Mutex::new(SignalState {
-                callback: Some(Arc::new(callback)),
-                firing: false,
-            }),
-            quiet: Condvar::new(),
-        });
-        let admitted = {
-            let mut state = self.operation.state.lock().unwrap();
-            match &state.progress {
-                Progress::Stopped(error) => Err(Some(Arc::clone(error))),
-                Progress::Publishing => Err(None),
-                Progress::Running if state.signal.upgrade().is_some() => Err(None),
-                Progress::Running => {
-                    state.signal = Arc::downgrade(&signal);
-                    Ok(())
-                }
-            }
-        };
-        match admitted {
-            Ok(()) => Ok(StopRegistration {
-                operation: Arc::downgrade(&self.operation),
-                signal,
-            }),
-            Err(error) => {
-                drop(signal);
-                Err(error.map_or(CompilerError::Invalidated, |error| error.as_ref().clone()))
-            }
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn operation_lock_is_available(&self) -> bool {
-        self.operation.state.try_lock().is_ok()
-    }
 }
 
 impl super::materialize::Budget for CompilerControl {
@@ -317,11 +253,7 @@ impl Operation {
             return false;
         }
         state.progress = Progress::Stopped(error);
-        let signal = state.signal.upgrade();
         drop(state);
-        if let Some(signal) = signal {
-            signal.fire();
-        }
         true
     }
 }
@@ -331,79 +263,5 @@ impl CancellationHandle {
         self.operation
             .upgrade()
             .is_some_and(|operation| operation.stop(CompilerError::Cancelled))
-    }
-}
-
-impl Signal {
-    fn fire(&self) {
-        let callback = {
-            let mut state = self.state.lock().unwrap();
-            let Some(callback) = state.callback.clone() else {
-                return;
-            };
-            state.firing = true;
-            callback
-        };
-        let _quiet = Quiet(self);
-        callback();
-    }
-}
-
-/// A callback that panics still has to leave the signal quiet, or the
-/// registration waiting on it would wait forever.
-struct Quiet<'a>(&'a Signal);
-
-impl Drop for Quiet<'_> {
-    fn drop(&mut self) {
-        let mut state = self
-            .0
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.firing = false;
-        drop(state);
-        self.0.quiet.notify_all();
-    }
-}
-
-impl Drop for StopRegistration {
-    fn drop(&mut self) {
-        let callback = {
-            let mut state = self
-                .signal
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let callback = state.callback.take();
-            while state.firing {
-                state = self
-                    .signal
-                    .quiet
-                    .wait(state)
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-            }
-            drop(state);
-            callback
-        };
-        if let Some(operation) = self.operation.upgrade() {
-            let mut state = operation.state.lock().unwrap();
-            if state.signal.ptr_eq(&Arc::downgrade(&self.signal)) {
-                state.signal = Weak::new();
-            }
-        }
-        drop(callback);
-    }
-}
-
-#[cfg(test)]
-impl StopRegistration {
-    pub(super) fn signal_lock_probe(&self) -> Arc<dyn Fn() -> bool + Send + Sync> {
-        let signal = Arc::downgrade(&self.signal);
-        Arc::new(move || {
-            let Some(signal) = signal.upgrade() else {
-                return true;
-            };
-            signal.state.try_lock().is_ok()
-        })
     }
 }

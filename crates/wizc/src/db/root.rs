@@ -10,6 +10,8 @@ use super::accounting::{ArenaStore, ModuleHandle, ProgramHandle, RoleHandle, Sou
 use super::arena::{Arena, Handle};
 use super::intern::FINGERPRINT_BYTES;
 
+pub(super) mod scoped;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Owned {
     Source(SourceHandle),
@@ -34,6 +36,7 @@ pub(super) type RootHandle = Handle<RootRecord>;
 #[derive(Default)]
 pub(super) struct RootSet {
     roots: Arena<RootRecord>,
+    members_capacity: u64,
 }
 
 impl RootSet {
@@ -64,7 +67,10 @@ impl RootSet {
             return Ok(false);
         }
         let required = next_len(budget, record.members.len())?;
-        reserve_set(budget, &mut record.members, &mut record.capacity, required)?;
+        let before = record.capacity;
+        let reserved = reserve_set(budget, &mut record.members, &mut record.capacity, required);
+        self.members_capacity += record.capacity - before;
+        reserved?;
         RetirementPermit::new(budget, 1)?
             .create(|| record.members.insert(owned))
             .into_inner();
@@ -72,7 +78,9 @@ impl RootSet {
     }
 
     pub(super) fn release(&mut self, root: RootHandle) -> Option<RootRecord> {
-        self.roots.release(root)
+        let record = self.roots.release(root)?;
+        self.members_capacity -= record.capacity;
+        Some(record)
     }
 
     pub(super) fn live(&self) -> usize {
@@ -83,8 +91,9 @@ impl RootSet {
         self.roots.free_slots()
     }
 
+    /// The root arena's slots and every root's member slots.
     pub(super) fn logical_capacity(&self) -> u64 {
-        self.roots.logical_capacity()
+        self.roots.logical_capacity() + self.members_capacity
     }
 }
 

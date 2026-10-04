@@ -2,9 +2,10 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
 use crate::compiler_control::materialize::{Budget, next_len, reserve_vec, text_eq};
-use crate::compiler_control::{CompilerControl, CompilerError, CompilerUsage};
+use crate::compiler_control::{CompilerError, CompilerUsage};
 use crate::db::accounting::SourceHandle;
 use crate::db::intern::{Buckets, fingerprint};
+use crate::db::root::Owned;
 use crate::db::{Db, SourceFile};
 
 use super::{Request, RequestLease};
@@ -54,34 +55,54 @@ impl Request {
         RequestLease::take(&self.control, &self.sources)
     }
 
+    /// The source registry, leased to admit `text`.
+    fn admitting(&self, text: &str) -> Result<RequestLease<SourceRegistry>, CompilerError> {
+        self.poll()?;
+        self.control
+            .check_source_bytes(bytes(&self.control, text)?)?;
+        self.source_registry()
+    }
+
     pub(in crate::db) fn source_admission(
         &self,
         path: &str,
         text: &str,
     ) -> Result<AdmittedSource, CompilerError> {
-        self.poll()?;
-        self.control
-            .check_source_bytes(bytes(&self.control, text)?)?;
-        let mut sources = self.source_registry()?;
-        sources.admit(&self.control, path, text)
+        self.admitting(text)?.admit(&self.control, path, text)
     }
 
-    /// Admits `file` to this request and interns it under the request's root
-    /// in `db`, returning its canonical file and its source handle.
+    /// Admits the source version `file` names to this request and then makes
+    /// the request's root in `db` one of its owners, returning its canonical
+    /// file.
     pub(in crate::db) fn admit_source_input(
         &self,
         db: &dyn Db,
         file: SourceFile,
-    ) -> Result<(Arc<str>, SourceHandle), CompilerError> {
-        let admitted = self.source_admission(file.path(db), file.text(db))?;
+    ) -> Result<Arc<str>, CompilerError> {
+        let (key, text) = db.arena_store().resolve_source(&self.control, file.0)?;
+        let admitted = self
+            .admitting(&text)?
+            .admit_key(&self.control, &key, &text)?;
         let bound = self.bind(db)?;
-        let source = bound.store().retain_source(
-            &self.control,
-            bound.root(),
-            &admitted.file,
-            &admitted.text,
-        )?;
-        Ok((admitted.file, source))
+        bound
+            .store()
+            .adopt(&self.control, bound.root(), Owned::Source(file.0))?;
+        Ok(admitted.file)
+    }
+
+    /// Admits `path` and `text` to this request and interns their source
+    /// version under the request's root in `db`.
+    pub(in crate::db) fn retain_source_input(
+        &self,
+        db: &dyn Db,
+        path: &str,
+        text: &str,
+    ) -> Result<SourceHandle, CompilerError> {
+        let admitted = self.source_admission(path, text)?;
+        let bound = self.bind(db)?;
+        bound
+            .store()
+            .retain_source(&self.control, bound.root(), &admitted.file, &admitted.text)
     }
 }
 
@@ -118,14 +139,24 @@ impl<S: BuildHasher> SourceRegistry<S> {
 
     fn admit(
         &mut self,
-        budget: &CompilerControl,
+        budget: &dyn Budget,
         path: &str,
         text: &str,
     ) -> Result<AdmittedSource, CompilerError> {
+        let key = crate::project::file_key_with_budget(budget, path)?;
+        self.admit_key(budget, &key, text)
+    }
+
+    /// Admits `text` as a version of the file whose key is `key`.
+    fn admit_key(
+        &mut self,
+        budget: &dyn Budget,
+        key: &str,
+        text: &str,
+    ) -> Result<AdmittedSource, CompilerError> {
         budget.work(1)?;
-        let canonical = crate::project::file_key_with_budget(budget, path)?;
-        let file_fingerprint = fingerprint(budget, &self.hasher, &canonical)?;
-        let existing_file = self.find_file(budget, file_fingerprint, &canonical)?;
+        let file_fingerprint = fingerprint(budget, &self.hasher, key)?;
+        let existing_file = self.find_file(budget, file_fingerprint, key)?;
         let existing_version = match existing_file {
             Some(file) => self.find_version(budget, file, text)?,
             None => None,
@@ -141,7 +172,7 @@ impl<S: BuildHasher> SourceRegistry<S> {
             Some(file) => self.files[file as usize].file.clone(),
             None => {
                 record(budget, 2)?;
-                retain_text(budget, &canonical)?
+                retain_text(budget, key)?
             }
         };
         let version_text = match (existing_file, existing_version) {
@@ -179,7 +210,6 @@ impl<S: BuildHasher> SourceRegistry<S> {
         };
         budget.work(1)?;
         budget.poll()?;
-        drop(canonical);
         match file_plan {
             FilePlan::Existing(file) => {
                 if existing_version.is_none() {

@@ -31,7 +31,7 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 pub use crate::db::ArenaCounts;
 use crate::db::{AnalysisPurpose, AnalysisRole};
-use crate::db::{ModuleFile, Program, QueryCounts, SourceFile};
+use crate::db::{ModuleFile, Program, QueryCounts, SourceFile, Versions};
 use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
 use crate::span::Span;
@@ -49,7 +49,6 @@ mod sarif;
 mod view;
 
 pub use diagnostics::workspace_diagnostics_with_request;
-use edit::InputSlots;
 pub use edit::PreparedSessionEdit;
 pub use fix::MachineFixSource;
 pub use positions::SourcePositions;
@@ -65,24 +64,20 @@ pub struct Session {
     pub checked: Arc<Checked>,
     pub entry: usize,
     db: RootDatabase,
-    program: InputSlots<Program>,
-    module_files: Vec<InputSlots<ModuleFile>>,
+    module_files: Vec<ModuleFile>,
+    versions: Versions,
     revisions: Vec<u64>,
     complete_project: bool,
     role: AnalysisRole,
 }
 
-/// Application-owned session counts exposed to retention measurements.
-///
-/// Salsa-owned inputs, memos, revisions, and database state are excluded,
-/// except through the arena records its memoized phase results own.
+/// Application-owned session counts exposed to retention measurements: the
+/// session's module inputs, its trait tables, and its database's arenas, which
+/// hold its active and spare versions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[doc(hidden)]
 pub struct RetainedCounts {
-    pub source_inputs: usize,
-    pub spare_source_inputs: usize,
-    pub program_inputs: usize,
-    pub spare_program_inputs: usize,
+    pub module_inputs: usize,
     pub trait_tables: usize,
     pub arenas: ArenaCounts,
 }
@@ -452,14 +447,7 @@ impl Session {
     #[doc(hidden)]
     pub fn retained(&self) -> RetainedCounts {
         RetainedCounts {
-            source_inputs: self.module_files.len(),
-            spare_source_inputs: self
-                .module_files
-                .iter()
-                .filter(|slots| slots.has_spare())
-                .count(),
-            program_inputs: 1,
-            spare_program_inputs: usize::from(self.program.has_spare()),
+            module_inputs: self.module_files.len(),
             trait_tables: self.checked.world().trait_table_entries(),
             arenas: self.db.arena_counts(),
         }
@@ -542,23 +530,18 @@ impl Session {
             return self.local_imports_with_request(request, file);
         }
         let db = RootDatabase::default();
-        (|| {
-            let (path, source) =
-                copy_temporary_source_inputs(meter, &self.modules[index].path, source)?;
-            let name = copy_temporary_text(meter, &self.modules[index].name)?;
-            let module_file = db.with_database(|database| {
-                let source_file = SourceFile::new(request, database, path, source)?;
-                ModuleFile::new(request, database, source_file, name)
-            })?;
+        db.with_database(|database| {
+            let published = &self.modules[index];
+            let module_file =
+                ModuleFile::new(request, database, &published.path, source, &published.name)?;
             meter.nodes(1)?;
             let role = AnalysisRole {
                 root: request.copy_shared_text(&self.role.root)?,
                 purpose: AnalysisPurpose::ImportDiscovery,
             };
-            let module =
-                db.with_database(|database| request.analyze_in(database, module_file, &role))?;
+            let module = request.analyze_in(database, module_file, &role)?;
             Ok(Some(project::local_imports(request, module.ast())?))
-        })()
+        })
     }
 
     /// The revision of a source in this coherent session snapshot.

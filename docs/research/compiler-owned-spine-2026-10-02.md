@@ -1,0 +1,484 @@
+# Compiler-owned query spine: phase cells, program cell, session roots
+
+- Date: 2026-10-02
+- Lifecycle: implementation record
+- Status: stages 1 to 4 implemented and tested on `lane/spine` from base `ff3358c`
+
+This record carries [ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md)
+from its first two migration steps, which landed on 2026-09-22 and 2026-09-23 (their
+evidence is the [proposal's row](README.md#current-records) in the research index), to the
+end of its migration order: the lex, parse, lower and analyze cells, the whole-program check
+cell, `Session`'s active and spare roots, scoped roots for one-shot users, Salsa's removal,
+and the retained-state plateau that
+[G-024](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) requires.
+It lands in four stages; each section below states what one stage changed, what tests it,
+and what it leaves for the next. Stages 1 and 2 land as one step, because stage 1's bridge,
+a Salsa check memo that owns a program record, ends only when stage 2 removes it.
+
+## Terms
+
+- A *record* is one entry in a database arena: a text, a *source version* (a canonical file
+  and its exact text), a *module version* (a name, the path spelling it was named by, a
+  source version and whether it is the prelude), a *program version* (its modules in order,
+  its entry and its implicit prelude), an analysis role, or a root. A record has an *owner
+  count*; when the count reaches zero the record is released, its slot goes to the arena's
+  free list, and its generation advances, so an old handle to the slot is stale.
+- A *handle* is a slot and a generation. It is the only identity a record has, and a stale
+  handle refuses with `compiler-invalidated`.
+- An *input* (`SourceFile`, `ModuleFile` or `Program`) is a handle to a source, module or
+  program record, made by admitting the input to a request. Until stage 3, Salsa owned the
+  inputs.
+- A *cell* is a fixed slot in a record that holds one published result: three per source
+  version (lex, parse, lower), one per module version (analyze) and one per program version
+  (the whole-program check). A cell lives and dies with its record.
+- A *root* owns records. Every request owns one root per database it touches, released
+  when the last clone of the request is dropped, or, inside a use, one root private to the
+  use. A live session owns one more, the *active* root, which owns the published program
+  version, and once an edit has been prepared a second, the *spare* root, which owns the
+  version that edit prepared or the one a commit displaced.
+- A *use* is one call of a one-shot user, such as the formatter, merge or a project helper,
+  on a database it is given. The requests that bind to the database during the use get roots
+  and ledgers private to it, and the use's guard releases them when the use ends, however it
+  ends.
+- The *ledger* is a request's account of the phase results it has paid for, per analysis
+  role. A request pays for a result once per role, whether it computed the result or found
+  it published, so its bill does not depend on what the database already held. A ledger
+  lives with the root it belongs to: for the request's life outside any use, and for one use
+  inside one, so a request that runs several uses of a database one after another pays each
+  use's phases.
+
+## Stage 1: the frontend phases publish into cells
+
+**What changed** (`implemented`). The four frontend phases no longer have Salsa memos.
+`phase::phase` answers a phase key from the request's ledger, then from the key's cell,
+and otherwise runs a miss:
+
+1. The key's records are already owned: the operation admitted its inputs under the
+   request's root before it began, and the dependencies are the results of the child
+   phases, held by the miss while it runs. The text the phase reads is resolved from the
+   source record and the store lease is returned before any work.
+2. `PhaseMeter::begin` opens the ledger entry and admits the publication before the work:
+   one logical node for the result's shell, one unit for its retirement, one for the cell's
+   reference to it and one for the record's revalidation.
+3. The phase's work runs with no store lease and no ledger lease held.
+4. `finish` polls the request, then leases the store, revalidates that the record is live
+   and its cell empty, and polls again under that lease.
+5. It writes the result into the cell, an infallible move into a slot the record already
+   has, and returns the lease. The request then admits the result to its ledger exactly as
+   it admits a published result it found.
+
+A failure, cancellation or panic before step 5 leaves the cell empty. A refusal at the
+ledger admission after step 5 fails the request but leaves the complete result published,
+paid for in full by that request; the next request replays its bill and recomputes nothing.
+
+A result no longer owns the records its key names. Before this stage each result carried a
+`PhaseOwner` that held its source and module records, which kept the keys of Salsa's memos
+valid between requests. With the result inside its record, that owner would make the record
+own itself, so it is gone, and so is the store call that took it.
+
+Between requests something has to own the records whose cells a session reuses. In this
+stage that was the whole-program check memo, which Salsa still kept: it held one owner
+reference to the program record it checked, and through it the module and source records
+whose analyses it read. Salsa replaces a check memo when an input it read changes and keeps
+the replaced memo until its next revision, so between operations a session's arenas held
+the active and spare programs and at most one replaced one. Stage 2 moved that ownership to
+the session's roots and removed the memo.
+
+**What it costs.** Every changed bill that a test pins is derived term by term in that
+test; the rows marked unpinned are derived from the code.
+
+| Bill | Before | Stage 1 | Derivation |
+| --- | --- | --- | --- |
+| A phase's publication, admitted at begin | 2 work (retaining the key's source) or 4 (module and source) | 3 work and 64 storage for every phase | the result's shell (one node) and its retirement, the cell's reference, the record's revalidation |
+| Reading a source phase's text | free, from the Salsa input | 2 work | the source record's resolution and its text's |
+| Lexing and parsing an empty source (`PARSE_DAG`) | 19 work, 960 storage | 25 work, 1,088 storage | 15 work of lexer and parser, plus 5 work and 64 storage per phase |
+| Lowering it too (`LOWER_DAG`) | 23 work, 1,088 storage | 32 work, 1,280 storage | 17 work of the three phases, plus 5 work and 64 storage each |
+| Analyzing the empty module `empty` (`ANALYZE_EXCLUSIVE`) | 24 work, 214 storage | 23 work, 278 storage | the materialization's 15 work and 214 storage, the publication's 3 work and 64 storage, and the 5 resolutions of the module's texts |
+| A warm program check beyond admission | as before | one more unit | the operation records which program record it checks |
+| Reading a published cell | none | 2 work | the record's resolution and the retained reference's retirement |
+| A phase miss around its exclusive bill (unpinned) | the Salsa memo's wrapper paid the key's seed lookup (9 work) and the ledger lookup (9, or 18 once the role has an entry) twice, and admitted the completed result a second time (23 work for a lex, 24 for a parse or an analysis, 25 for a lowering) | each once, plus 1 work to find the cell empty | the second admission: the role and phase index lookups (9 each), the node's kind and topology checks (2 to 4), the completed entry (1) and the retained result (1 + 1) |
+| A cold program check around its work (unpinned) | the producer, 5 work and 208 storage, and the result handle, 1 work and 8 storage | 4 more work and a 40-byte memo shell that nothing admitted | the program's seed (1), its lookup in the memo (1), and the memo's program reference and its release (2); stage 2 replaces all of them |
+
+Warm calls that find their result in the request's own ledger cost exactly what they did:
+`KNOWN_PHASE_WORK` stays 29 and does not depend on the source's length (`tested` at 0 and
+4,096 bytes for `lex`, `lower_source`, `analyze_in` and the program check).
+
+**Query counts.** A count now rises when a cell misses. `crates/wizc/tests/incremental.rs`
+and `crates/wizc/tests/queries.rs` pass unchanged, so the cold, no-op, changed, imported and
+speculative deltas they pin hold exactly. Records are keyed by content, so two inputs that
+read the same file and text are one source version with one set of cells: where Salsa ran a
+memo per input, the cells run once. Three unit tests pinned the per-input behaviour and now
+pin the shared one: an input whose prelude origin is removed reads the analysis of the
+ordinary module it now equals (`changing_the_private_origin_revalidates_an_unchanged_canonical_source`),
+a reseeded equal module is a ledger hit rather than a second memo run
+(`every_real_module_input_field_selects_its_own_analysis`), and an input whose text changes
+to one an equal input already published reads that input's cell, in a request of its own
+while the first request still owns the record, so that only the cell can answer it
+(`a_changed_input_reads_the_cell_an_equal_input_published`, which replaced the Salsa memo
+test in stage 2). Two inputs with one file and text likewise read one record's three cells,
+each read in a request of its own (`identical_inputs_share_one_record_and_its_cells`).
+
+**Tests** (`tested`: `cargo test -p wizc --lib -- db:: api:: project::`, 326 passed, the
+whole library's 1,719 unit tests, and `crates/wizc/tests/incremental.rs`, `queries.rs`,
+`resilience.rs` and `retention.rs`).
+
+- Cells: a published cell lives and dies with its record, and a result outlives its record
+  without owning it; reading a cell has an exact bill and refuses one unit short; a cell
+  publishes once, only into a live record whose module names the key's source, and a stale
+  key refuses with `compiler-invalidated`; cancellation or a panic at every boundary of a
+  read leaves the cell published and the store whole (`db::accounting::tests`).
+- The miss: the exact bill publishes, and a request one unit short of it at any unit of work
+  or storage refuses with `compiler-budget-exceeded`; an ordinary failure or a panic inside
+  the work leaves the cell empty and the retry publishes; cancellation or a panic while the
+  store is leased for a resolution, a text read or the publication publishes nothing and
+  returns the store; a refusal after publication leaves the result to the next request,
+  which recomputes nothing (`db::phase::tests`). Since stage 2 each test phase's work starts
+  by checking that its publication was admitted, so a miss that charged it after the work
+  fails these tests.
+- Ownership: a record and its cells go with the last request that owned them, and a later
+  miss recomputes; the check memo kept its program, its modules and their eight cells alive
+  after the request that checked it (`db::salsa_tests`, rewritten in stage 2).
+- The retention gate's bounds followed the new owner, the check memo: at most three programs
+  between operations and at most four cells per retained version
+  (`crates/wizc/tests/retention.rs`). In the fast gate every owner count and the logical
+  capacity stayed constant within each workload: three programs, twelve sources and 48
+  cells while edits to the ten-module project were prepared, two programs under budget
+  refusal, one across whole-session cycles, and 104 sources and 416 cells while the
+  102-module project's files cycled.
+
+**Left for stage 2.** Salsa still owned the source, module and program inputs, their
+revisions, the whole-program check memo and the hidden interner for its
+`(Program, Option<ModuleFile>)` arguments.
+
+## Stage 2: the program cell and the session's roots
+
+**What changed** (`implemented`). The whole-program check has no Salsa memo either. Each
+program record carries one check cell, and a program record is keyed by its module handles,
+its entry and its implicit prelude, so it takes the place of Salsa's hidden interner for
+`(Program, Option<ModuleFile>)`. `spine::checked` answers a program version from its cell
+and otherwise runs a miss:
+
+1. The operation admitted the program's source, module and program records under the
+   request's root before it began, and it analyzes every module before it asks the cell;
+   the check reads those analyses from the request's ledger.
+2. The caller's result handle and the cell's resolution are admitted first, on a hit and a
+   miss alike. A miss then admits the producer's three shells and two handles with their
+   retirement, and one unit for the record's revalidation, before the work.
+3. The checker runs with no store lease held.
+4. `ArenaStore::prepare_check` leases the store, revalidates that the program record is
+   live and its cell empty, and polls under the lease.
+5. The producer's handle moves into the cell, an infallible write into a slot the record
+   already has; the caller keeps the handle it prepaid.
+
+A failure, cancellation or panic before step 5 leaves the cell empty. A hit replays no check
+bill through the ledger, as the Salsa memo's hit did not; each module's analysis still
+replays its own.
+
+`Session` owns its versions through two roots (`spine::Versions`). Opening a session puts
+its checked program under the active root. Preparing an edit checks the candidate and then
+stages it: a fresh root adopts the candidate's program, and only then does the previous
+spare root go, so a refusal, cancellation or panic while staging leaves both versions in
+place. Committing swaps the two roots, which cannot fail. Dropping a root releases what only
+it kept alive, so between operations a session's arenas hold its active version and at most
+one spare, and the two differ in at most one module.
+
+Salsa is out of the query path: no compiler query is a tracked function any more, and
+`operation::run` no longer attaches Salsa, registers its cancellation token or catches its
+unwinding. A thread-local
+flag marks a thread that is inside an operation, which `require_detached` refuses, and a
+per-request claim keeps one operation at a time on a request, which the Salsa registration
+used to do as a side effect. The stage 1 bridge is gone with it: the check memo, its shell,
+the program owner, the operation's program seed and `operation::outcome`. Salsa still owns
+the source, module and program inputs and their setters.
+
+A release now leases the store for one record at a time and drops the results that record
+held only after returning the lease (`release_with`). In stage 1 a release freed every
+record's cells under one lease, and a metered lease that another thread requested meanwhile
+refused with `compiler-invalidated`; freeing a displaced version's parse trees, analyses and
+check now happens with the store available, and the lease covers only the owner counts,
+indexes and free lists it protects.
+
+`ArenaCounts` gains `buckets`, the text and program fingerprint buckets, and
+`logical_capacity` now totals every slot the store has reserved: each arena's records and
+free list, the source, module and role indexes, the bucket maps and their buckets, and every
+root's member set. The buckets and root sets keep running totals, so reading the counts
+stays constant-time.
+
+**What it costs.** Every bill below is derived term by term in the test that pins it
+(`db::spine::tests`, `db::accounting::tests`, `api::edit::tests`). The check's own work,
+from its module sources to the ready result, is unchanged.
+
+| Bill | Before | Stage 2 | Derivation |
+| --- | --- | --- | --- |
+| A check whose cell is published, after admission and the module analyses (`HIT`) | 1 work and 8 storage at the base, the result handle, since the memo read was free; stage 1 added the program's seed, 1 work | 2 work, 8 storage | the result handle's retirement and slot (1 work, 8 storage) and the program record's resolution (1) |
+| What a missing check admits before its work (`MISS_ADMISSION`) | at the base the producer, 5 work and 208 storage, before the work and the result handle, 1 work and 8 storage, after it; stage 1 added 4 work and an unadmitted shell | 8 work, 216 storage, all before the work | a hit's 2 work and 8 storage; the producer's three shells (3 x 64 storage) and two handles (2 x 8) with their five units of retirement; the record's revalidation (1) |
+| Publishing a check | Salsa's memo box, which nothing admitted | nothing | the revalidation was admitted before the work, and `prepare_check` only polls |
+| A session's first version (`Versions::new`) or a staged edit (`Versions::stage`), when the root arena has a free slot | none | 15 work, 32 storage | the root's slot and record retirement (1 + 1); the program's retain and its release (1 + 1); the adoption: one unit, the member lookup (8 + 1), the member's retirement (1) and the member set's first four slots (4 x 8 storage) |
+| A session's structural retirement walk | 52 work, 54 with spare inputs | 55, 58 | the versions' shell (1), the active root (1) and the spare root's option (1, or 2 when it holds one) |
+| Releasing a root | nothing | nothing | releases charge nothing |
+
+Over a whole check this is the base's bill plus 2 work when the check runs (the cell's
+resolution and the revalidation) and plus 1 when the cell answers (its resolution), against
+4 and 1 in stage 1. A session's open pays its first version on top, and so does each edit
+that reaches its staging; a root arena without a free slot also pays its growth.
+
+**Query counts.** The check count now rises when a program cell misses.
+`crates/wizc/tests/incremental.rs` and `crates/wizc/tests/queries.rs` pass unchanged, 5 and 44
+tests, so the deltas they pin hold exactly.
+
+**Tests** (`tested`: the whole library's 1,735 unit tests, and
+`crates/wizc/tests/incremental.rs`, `queries.rs`, `resilience.rs` and `retention.rs`, 5, 44,
+36 and 6 passed).
+
+- The program cell: the check's work starts by checking the request's bill since the cell
+  was asked, so a miss that admitted its cell after the work fails; a hit in a second
+  request, while the first still owns the program, is answered by the cell alone; the hit's
+  bill and the miss's admission are exact, and one unit short refuses, the miss before its
+  work starts; a limit that ends at any unit of the admission, a quarter, half and three
+  quarters into the work or at its last unit leaves the cell empty, the store holds nothing
+  once the request drops, and the retry publishes; cancellation or a panic while the store
+  is leased to find the cell empty, to read it published or to publish into it publishes
+  nothing and releases everything with the request (`db::spine::tests`).
+- The store: a check cell reads for one unit, publishes once and only into a live record,
+  and refuses a stale handle with `compiler-invalidated`; cancellation or a panic at every
+  boundary of a read or a publication leaves the cell as it was (`db::accounting::tests`).
+- The versions: a stage and a first version charge the derived bill and refuse one unit
+  short, keeping both versions; cancellation or a panic at every boundary of a stage keeps
+  both (`db::spine::tests`). Through the public `Session::retained` counts, a session holds
+  one root and one program when opened and two of each after committed, discarded,
+  cancelled, withdrawn and reverted edits; a refusal at an edit's first units or partway
+  through leaves one of each, and one at its last unit leaves the staged candidate as the
+  spare (`api::edit::tests`).
+- Release and destruction: a release returns every lease while the results of the record it
+  freed are still alive, and when it is over none is (`db::accounting::tests`); every
+  `ArenaCounts` dimension moves with a check and its release, and the next check reuses
+  every freed slot; dropping a session leaves no record, cell, bucket or root; dropping a
+  database and then a session's versions destroys the store and every output it retained
+  (`db::spine::tests`, `api::edit::tests`).
+- The retention gate allows the session's two roots and at most two programs, one version of
+  every input and the spare's one other, the four phase cells of each and each program's
+  check cell, and one bucket per live text or program, and records the buckets in its JSON
+  (`crates/wizc/tests/retention.rs`). In the fast gate every owner count and the logical
+  capacity stayed constant within each workload: two roots, two programs, 11 sources and 11
+  modules, 40 texts, 46 cells and 42 buckets in the four workloads over the ten-module
+  project; 103 sources and modules, 414 cells and 410 buckets while the 102-module
+  project's files cycled; one root and one program across whole-session cycles. The
+  budget-failure workload now sets its limit from the exact bill of each edit, read cold and
+  then again once the edit's version is the spare. Such an edit's check is a cell hit, and
+  the binary search the workload used before converged on a cold refusal above that bill, so
+  one warm edit fit under the limit that is meant to refuse every edit.
+
+**Left for later stages.** Salsa still owns the source, module and program inputs and their
+revisions, and `prepare_edit` still builds its candidate through Salsa setters. The
+admission of each input still reads its whole text on every call, about 5 units of work a
+byte, as the proposal's row records. Stage 3 makes the inputs arena records, gives the
+one-shot formatter, merge, REPL and project users scoped roots and removes Salsa; stage 4
+extends the retention plateau rule to owner counts and logical capacity and retains a soak.
+
+## Stage 3: inputs as records, scoped uses, and Salsa's removal
+
+**What changed** (`implemented`). Salsa is gone: from `Cargo.toml`, `crates/wizc/Cargo.toml`,
+`Cargo.lock` and `fuzz/Cargo.lock`, and `db/salsa_tests.rs` with it. The three inputs are
+handles to arena records: a `SourceFile` names a source version, a `ModuleFile` a module
+version and a `Program` a program version. Each constructor admits its input to the request,
+as an operation's admission did in stage 2, and then retains the record under the request's
+root, which owns it until the request drops. `SourceFile::new` keeps its signature, which the
+formatter calls. `ModuleFile::new` takes the path, text and name it used to read from its
+Salsa fields. `ModuleFile::prelude` is the only way to make a module flagged as the prelude,
+and it always gives the canonical one. `Program::new` names the implicit prelude itself when
+none of its files is the prelude. Records are keyed by their content, so requests that
+construct equal inputs hold one record between them, each as one of its owners.
+
+A record never changes, so a changed input is a new record. `prepare_edit` builds its
+candidate from new records instead of Salsa setters: the edited module's version, and a
+program over it and the other active module inputs, which the request's root owns until the
+session's spare root adopts the checked version. The session keeps only its active module
+inputs. The spare's inputs are records the spare root owns and are released with it, so the
+program input slot and the per-module spare input slots are gone. So is the implicit prelude
+cache with its builder lock and waiters: the prelude is a record found by its content, like
+any other.
+
+An operation still admits every input before it runs. Admitting a record resolves it, admits
+its texts to the request's registries as before, and only then binds the request's root and
+adopts the record, so a refusal during admission leaves no root behind. A source record
+holds its file key rather than the path it was spelled with, so its admission goes straight
+to the registry without normalizing a path again; a module record keeps its spelling and is
+admitted by it.
+
+One-shot users run as uses. `RootDatabase::with_database` opens the use, and its guard
+(`root::scoped::Use`) holds the use's bindings: a request that binds to the database during
+the use gets a root and a ledger private to it, and the guard drops them when the use ends,
+by returning, by an error, by cancellation or by a panic, and gives back any use it was
+opened inside. The formatter, merge, the REPL's lexing, the project helpers
+(`analyze_source_with_request`, `reanalyze_source`, `with_prelude_with_request`,
+`check_modules_with_request`) and the standalone check's prelude all take their database
+through a use. A session's requests bind outside any use (`RootDatabase::database`), so the
+session's versions can adopt the program they checked; their roots go when the request
+drops.
+
+The compiler control's stop signals are removed with their tests: at stage 2 their last
+user was the prelude cache's waiter wake-up. The tests that watched a stop through a signal
+to see that no registry or store mutex was held now watch every charge, poll and stop of a
+probe budget instead.
+
+**What it costs.** Each changed bill that a test pins is derived in that test; the rows
+marked unpinned are derived from the code.
+
+| Bill | Stage 2 | Stage 3 | Derivation |
+| --- | --- | --- | --- |
+| Constructing an input | a poll; the Salsa input was free | what stage 2's operation paid when it first used the input: the input's admission and the record's retention under the request's root | pinned exactly, and refused one unit short, by `input_constructors_have_exact_bills_and_leave_nothing_behind_their_requests` |
+| An operation's admission of an input | the Salsa fields read free, the texts admitted and the records retained | the record resolved, its texts admitted (registry hits when the request made the input) and the record adopted, a lookup that changes nothing when the request already owns it | a one-module program's record and list cost 2 work and four slots, and each module's record and four texts 5 work; the implicit prelude is priced as admitting it alone prices it (`zero_cardinality_limits_refuse_before_analysis_and_before_any_root`) |
+| Admitting a source record (unpinned) | the path normalized, then the registry | the registry only | the record holds the file key (`admit_key`) |
+| A session's structural retirement walk | 55, 58 with a spare | 46, 47 | the shell (1), the modules (1 + 3 x 9), the checked tables and the entry (1 + 1), the module inputs and the revisions (1 + 3 each), the project flag (1), the role (3), and the versions (3, or 4 with a spare); the program input slot is gone, and a module input is one handle |
+| An edit's publication reserve, the larger of its commit and its drop (unpinned) | a commit: 8, the displaced spare module and spare program inputs (1 or 2 each), the modules and 3; a drop: 2 + 5 and the candidate's modules | a commit: 8, the replaced module input, the modules, the checked tables and the revision; a drop: 2, the index, module input, checked tables and revision, and the candidate's modules | the candidate holds no program input, and the spare's inputs are records whose release charges nothing; the whole reserve still refuses one unit short (`edit_publication_retirement_refuses_one_under_without_publishing`) |
+| A request that runs several helpers on one database, each a use of its own (unpinned) | one root and ledger carried the request's records and results from one call to the next | each use's root and ledger go when it ends, so a later helper computes and pays again the phases of a module an earlier one computed | a REPL compile's three project helpers analyze the session's module and the prelude twice: every phase count is 4 where it was 2, and the request's work and storage rise 10 and 19 percent, from 251,243 to 277,006 work and from 2,274,638 to 2,703,697 storage, in a reviewer's probe of `b83a1cf` and `c5b3f12`; the standard inventory and rename's validation run several helpers the same way. Stage 4 lets one enclosing use carry them |
+
+Warm calls that find their result in the request's own ledger cost what they did, and the
+work beyond admission of a warm `lex`, `lower_source`, `analyze_in` and program check is still
+independent of the source's length (`tested` at 0 and 4,096 bytes).
+
+**Query counts.** `crates/wizc/tests/incremental.rs` and `crates/wizc/tests/queries.rs` pass
+unchanged, 5 and 44 tests, so the deltas they pin hold exactly. Inputs with equal content
+were one source or module version since stage 1; now they are also one input, so the tests
+that compared two such inputs compare one handle, and the test that changed an input's text
+to one an equal input had published went with the setters.
+
+**Tests** (`tested`: the whole library's 1,717 unit tests, and
+`crates/wizc/tests/incremental.rs`, `queries.rs`, `resilience.rs` and `retention.rs`, 5, 44,
+36 and 6 passed).
+
+- Inputs: each constructor's exact bill succeeds and one unit short refuses, either way
+  leaving nothing once its request drops, and a stopped request touches nothing; equal inputs
+  are one record owned by every request that made them; a program names the implicit prelude
+  only when none of its files is the prelude; only `ModuleFile::prelude` makes a prelude,
+  and an ordinary module with the prelude's name, path and text has its own analysis over the
+  shared lowering (`db::input::tests`). A handle whose record was released refuses with
+  `compiler-invalidated`, and an input made again is a new record whose cells are computed
+  again (`db::phase::tests`).
+- Admission: a cardinality refusal leaves no root and has the derived bill; a target's
+  identity keeps the order, multiplicity and entry of its files and whether the prelude is
+  among them; the module, target and source registries and the store charge and stop with
+  their mutexes unlocked (`db::operation::admission::tests`, `db::operation::source::tests`,
+  `db::root::tests`).
+- Uses: the formatter, merge, analysis, the prelude and the check, each run as a use of a
+  database that ends by success, by a refusal halfway through its work, or by a cancellation
+  or a panic as soon as it holds a source record. The use held a root of its own, the
+  database holds nothing afterwards, and the next use succeeds. A REPL session through
+  `repl::run`, whose database lives as long as an entry, never holds more than one use's root
+  at a time across a declaration, an expression, a rejected entry, an entry over three lines
+  and `:source`, and its last use leaves its store empty; the REPL exposes no cancellation,
+  and a panic in an entry unwinds out of the entry with its database. A use opened inside
+  another binds and releases its own roots, also when it unwinds, and gives the outer use its
+  roots back (`db::root::tests`).
+- Edits: a candidate is the active modules with the edited one replaced, and through 32
+  edits, every third one dropped, the arenas hold two roots, two programs, four modules and
+  four sources; unchanged, unknown, refused and stopped preparations create no record
+  (`api::edit::tests`).
+- What `salsa_tests.rs` characterized and still holds moved to the spine's own tests: a
+  cancelled request checks nothing; checked and lexed results outlive their records, a
+  changed input and the database; edit and revert cycles keep every arena count at its first
+  cycle's value (`db::spine::tests`, `db::frontend::tests`). Its tests of Salsa's own
+  behavior (inputs created outside every bill, a memo's cancellation and retry, LRU eviction)
+  went with Salsa, and so did the prelude cache's builder and waiter tests, the tests of a
+  prelude input whose fields a setter changed, and the stop-signal tests.
+- The retention gate counts the session's module inputs and trait tables, which stay
+  constant, and keeps stage 2's arena bounds; the spare-input and program-input dimensions
+  went with the slots they counted, and its JSON carries `moduleInputs` instead
+  (`crates/wizc/tests/retention.rs`, `benchmarks/editor-retention/README.md`). In the fast
+  gate every owner count and the logical capacity stayed at stage 2's values within each
+  workload, and the live bytes of each workload's samples are about 4 percent below stage 2's
+  run, for example 1,054,424 against 1,099,290 in alternating edits and 735,788 against
+  784,289 in session cycles.
+
+**Left for stage 4.** The retention plateau rule extends to owner counts and logical
+capacity, and a soak record is retained, as G-024 requires. The admission of each input still
+reads its whole text on every call, as the proposal's row records.
+
+## Stage 4: the retained-state plateau
+
+**What changed** (`implemented`). The retention gate's plateau rule now covers the owner
+counts and the arenas' logical capacity as well as live bytes
+(`crates/wizc/tests/retention.rs`, `owner_floors_hold`). For each of the twelve owner
+dimensions a session reports (its module inputs and trait tables, and the arenas' texts,
+sources, modules, programs, roles, roots, cache cells, buckets, free slots and logical
+capacity), the smallest value over the second half of the sampled window may not exceed
+the smallest over the first. The byte rule compares the same floors with an allowance; the
+owner rule has none, since a count is exact and one record more on the floor is growth.
+Comparing floors keeps the rule from reading a count that differs between kinds of
+operation as growth, and sensitive to one that accumulates.
+
+The structural bounds of stage 2 stay beside the new rule: two roots and two programs, the
+active version of every input and the spare's one other, and the cells, names and buckets
+they carry. A leak that stops growing before the first sample leaves both floors equal. The
+review of stages 1 and 2 met one: its control in which a freed program dropped its module
+handles without releasing them leaked module versions that are keyed by content, so each
+workload's leak saturated during the warmup, and only the bounds caught it.
+
+A seventh workload, `buffer-open-close`, drives editor buffers through the session the way
+the language service handles them. A buffer over a file the program already holds is
+committed as an edit when it opens, and closing it reloads the project from disk and
+refreshes the session with that (`prepare_refresh`), which replaces the session's graph.
+A buffer over a file no program holds gets a session of its own, which closing drops. No
+other workload refreshes a session.
+
+A use opened inside another use of the same database now joins it instead of binding roots
+of its own (`root::scoped::Use`): the inner use's requests bind the outer use's roots and
+ledgers, and only the outer use's guard releases them, on every exit as before. A caller
+that runs several helpers on one database can therefore wrap them in one use and keep what
+each computed for the next, which stage 3's per-call uses lost (the last row of stage 3's
+cost table). The REPL compile (`repl.rs`, `Repl::compile_with`) now runs as one use, so
+its checks read the analyses its module sets made instead of computing them again
+(`a_compile_computes_each_phase_once_and_leaves_its_database_empty`). The standard
+inventory (`inventory.rs`) and rename's validation (`api/rename.rs`) need the same wrap,
+one each; those files are outside this record's change, so until they wrap their helpers,
+each still computes its module and prelude phases twice.
+
+**Tests** (`tested`: the retention test's 8 tests, in 284 s, and the root module's 18).
+
+- `an_owner_count_that_rises_inside_its_bound_fails_the_floor_rule`: a session that holds one
+  version over the first half and two over the second stays inside the bounds and fails the
+  floor rule, naming the arena's programs; the same lean state held throughout passes.
+- `a_leak_that_stopped_before_the_first_sample_is_caught_by_a_bound`: three programs held
+  throughout leave every floor flat and fail the bounds.
+- `every_retained_owner_dimension_is_gated`: growth in any of the twelve dimensions at the
+  last sample fails and names the owner.
+- `project_helpers_inside_one_use_compute_each_phase_once`: the three project helpers a
+  REPL compile runs, with one request on one database, compute every phase of the module
+  and the prelude twice as uses of their own (each count 4) and once inside one enclosing
+  use (each count 2), at a smaller bill in work and storage, and the enclosing use leaves
+  nothing. `a_use_inside_another_joins_it_until_the_outer_use_ends`: what an inner use
+  admits stays with the outer use's root, also when the inner use unwinds, until the outer
+  use ends.
+- The fast gate (`retained_editor_state_plateaus`): in every workload each owner count and
+  the logical capacity stayed constant, at stage 3's values in the six earlier workloads,
+  and the live-bytes floors of the two halves were equal. `buffer-open-close` holds what a
+  freshly opened session holds, one root, one program, ten sources and modules, 41 cells,
+  40 buckets and a logical capacity of 484, the values `session-cycles` holds.
+
+**The soak** (`tested`, one release run on one machine). `WIZZY_RETENTION_SOAK=1` ran the
+seven workloads at their full counts, from 25,000 to 100,000 operations each, from the clean
+tree of `82d34b2` in 4,624 s, retained as
+[soak-2026-10-03.json](../../benchmarks/editor-retention/soak-2026-10-03.json) and entered
+in [RESULTS.md](../../benchmarks/editor-retention/RESULTS.md). In every workload the
+live-bytes floors of the two halves are equal to the byte, and every owner count and the
+logical capacity holds one value across the window, so none of them has a positive slope
+against operation count while the project size is fixed. Other contributors' builds and
+tests held the machine's other build slots for most of the run, at a median processor load
+of 50 percent, which the wall times carry and the counts and bytes do not; it decides only
+which class each request of `cancelled-edits` falls in. The joining rule above came after
+this run and changes no path its workloads take: none of them opens a use inside another.
+
+**What remains.** The admission of each input still reads its whole text on every call. A
+request that checks a program admits every module of it by its text, as at the base: the
+request's source registry copies a text it has not seen and compares one it has, at about 5
+units of work a byte, inside the request's declared source limits, and the copy goes with
+the request, so the cost is per operation and never retained. A constant-time repeated
+admission belongs to edit latency, which
+[G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface)'s scale
+gate measures, rather than to the retention G-024 bounds; it stays open there. The
+standard inventory and rename's validation compute their phases twice until they wrap
+their helpers in one use. Whether the program cell records the check's bill and
+replays it on a hit, as phases do, is the owner's decision; under that rule a warm edit of a
+large program would be billed its whole check, so an edit that fits a limit today could
+refuse. G-024's other conditions, a frontend profile control on the CLI, the LSP and MCP, a
+nightly memory-ceiling job and the fuzzed diagnostic matrix, are outside this record.

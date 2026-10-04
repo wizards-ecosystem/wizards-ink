@@ -643,7 +643,19 @@ impl Repl {
         self.compile_with(&self.items, &self.statements, request, db)
     }
 
+    /// Compiles as one use of `db`, so the check reads the analyses
+    /// `repl_modules` made instead of computing them again.
     fn compile_with(
+        &self,
+        items: &[String],
+        statements: &[String],
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<Built, CompileError> {
+        db.with_database(|_| self.compile_in_use(items, statements, request, db))
+    }
+
+    fn compile_in_use(
         &self,
         items: &[String],
         statements: &[String],
@@ -1846,6 +1858,27 @@ mod tests {
             Answer::Panicked(report) => report,
             _ => panic!("expected `{entry}` to panic"),
         }
+    }
+
+    /// A compile is one use of its database: the check reads the analyses
+    /// `repl_modules` made, so every phase of the session's module and the
+    /// prelude runs once, and the use leaves the database empty.
+    #[test]
+    fn a_compile_computes_each_phase_once_and_leaves_its_database_empty() {
+        let repl = Repl::new();
+        let db = RootDatabase::default();
+        let request = CompilerRequest::new(CompilerProfile::default());
+        assert!(repl.compile(&request, &db).is_ok());
+        let counts = db.query_counts();
+        assert_eq!(
+            (counts.lex, counts.parse, counts.lower, counts.analyze),
+            (2, 2, 2, 2)
+        );
+        let held = db.arena_counts();
+        assert_eq!(
+            (held.roots, held.sources, held.modules, held.cache_cells),
+            (0, 0, 0, 0)
+        );
     }
 
     fn run_both(source: String) -> (String, String) {

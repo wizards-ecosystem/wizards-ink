@@ -1,8 +1,8 @@
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::db::accounting::{ArenaStore, ModuleHandle, ProgramHandle, SourceHandle};
-use crate::db::root::RootHandle;
-use crate::db::{Db, ModuleFile, Program};
+use crate::db::root::{Owned, RootHandle};
+use crate::db::{Db, ModuleFile, Program, SourceFile};
 use crate::project::ModuleData;
 
 use super::{Request, RequestLease};
@@ -12,8 +12,13 @@ pub(super) mod target;
 
 pub(in crate::db) use module::AdmittedModule;
 
-/// A module input and its module and source handles in one database.
-pub(in crate::db) type ModuleInput = (ModuleFile, ModuleHandle, SourceHandle);
+/// What admitting a program hands its operation: every module input with its
+/// source, the program's files in order and then its implicit prelude.
+pub(in crate::db) struct ProgramInputs {
+    pub(in crate::db) modules: Vec<(ModuleFile, SourceFile)>,
+    pub(in crate::db) files: usize,
+    pub(in crate::db) entry: usize,
+}
 
 impl Request {
     fn module_registry(&self) -> Result<RequestLease<module::ModuleRegistry>, CompilerError> {
@@ -24,84 +29,119 @@ impl Request {
         RequestLease::take(&self.control, &self.targets)
     }
 
-    /// Admits a program's inputs to this request and to the database's arenas,
-    /// returning the program and every module input with its handles.
+    /// Admits the program version `program` names, its modules and its target
+    /// to this request, and then makes the request's root in `db` one of its
+    /// owners.
     pub(in crate::db) fn admit_program_inputs(
         &self,
         db: &dyn Db,
         program: Program,
-        implicit_prelude: Option<ModuleFile>,
-    ) -> Result<(ProgramHandle, Vec<ModuleInput>), CompilerError> {
+    ) -> Result<ProgramInputs, CompilerError> {
         self.poll()?;
-        let files = program.files(db);
-        let entry = program.entry(db);
-        let admitted_prelude = implicit_prelude
-            .map(|module| self.input_module_admission(db, module))
-            .transpose()?;
+        let control = self.control();
+        let store = db.arena_store();
+        let parts = store.resolve_program(control, program.0)?;
+        let admission = |module: ModuleHandle| self.stored_module_admission(store, module);
+        let admitted_prelude = parts.implicit_prelude.map(admission).transpose()?;
         let admitted = self.admit_target(
-            files
-                .iter()
-                .map(|module| self.input_module_admission(db, *module)),
-            entry,
+            parts.modules.iter().map(|&module| admission(module)),
+            parts.entry,
             admitted_prelude,
         )?;
-        let control = self.control();
-        if admitted.modules.len() != files.len() {
+        if admitted.modules.len() != parts.modules.len() {
             return Err(control.stop_error(CompilerError::Invalidated));
         }
         let bound = self.bind(db)?;
-        let store = bound.store();
-        let root = bound.root();
+        store.adopt(control, bound.root(), Owned::Program(program.0))?;
+        let count = parts
+            .modules
+            .len()
+            .checked_add(usize::from(parts.implicit_prelude.is_some()))
+            .ok_or_else(|| control.overflow_error())?;
         let mut modules = Vec::new();
         let mut capacity = 0;
-        control.reserve_vec(&mut modules, &mut capacity, files.len())?;
-        let mut inputs = Vec::new();
-        let mut inputs_capacity = 0;
-        let input_count = files
-            .len()
-            .checked_add(usize::from(implicit_prelude.is_some()))
-            .ok_or_else(|| control.overflow_error())?;
-        control.reserve_vec(&mut inputs, &mut inputs_capacity, input_count)?;
-        for (file, module) in files.iter().zip(admitted.modules.iter()) {
+        control.reserve_vec(&mut modules, &mut capacity, count)?;
+        for module in parts.modules.iter().copied().chain(parts.implicit_prelude) {
             control.work(1)?;
-            let (handle, source) = retain_admitted_module(store, control, root, module)?;
-            modules.push(handle);
-            inputs.push((*file, handle, source));
+            let source = store.module_source(control, module)?;
+            modules.push((ModuleFile(module), SourceFile(source)));
         }
-        let prelude = match (implicit_prelude, admitted.implicit_prelude.as_ref()) {
-            (Some(file), Some(module)) => {
-                let (handle, source) = retain_admitted_module(store, control, root, module)?;
-                inputs.push((file, handle, source));
-                Some(handle)
-            }
-            (None, None) => None,
-            _ => return Err(control.stop_error(CompilerError::Invalidated)),
-        };
-        let program = store.retain_program(control, root, &modules, admitted.entry, prelude)?;
-        Ok((program, inputs))
+        Ok(ProgramInputs {
+            modules,
+            files: parts.modules.len(),
+            entry: parts.entry,
+        })
     }
 
-    /// Admits `module` to this request and interns it, with its source, under
-    /// the request's root in `db`.
+    /// Admits the module version `module` names to this request and then makes
+    /// the request's root in `db` one of its owners.
     pub(in crate::db) fn admit_module_input(
         &self,
         db: &dyn Db,
         module: ModuleFile,
-    ) -> Result<(AdmittedModule, ModuleHandle, SourceHandle), CompilerError> {
-        let admitted = self.input_module_admission(db, module)?;
+    ) -> Result<(AdmittedModule, SourceFile), CompilerError> {
+        let texts = db.arena_store().resolve_module(self.control(), module.0)?;
+        let admitted =
+            self.module_admission(&texts.path, &texts.text, &texts.name, texts.is_prelude)?;
         let bound = self.bind(db)?;
-        let (handle, source) =
-            retain_admitted_module(bound.store(), self.control(), bound.root(), &admitted)?;
-        Ok((admitted, handle, source))
+        bound
+            .store()
+            .adopt(self.control(), bound.root(), Owned::Module(module.0))?;
+        Ok((admitted, SourceFile(texts.source)))
     }
 
-    pub(in crate::db) fn input_module_admission(
+    /// Admits a module over `path` and `text` named `name` to this request and
+    /// interns it, with its source, under the request's root in `db`.
+    pub(in crate::db) fn retain_module_input(
         &self,
         db: &dyn Db,
-        module: ModuleFile,
+        path: &str,
+        text: &str,
+        name: &str,
+        is_prelude: bool,
+    ) -> Result<ModuleHandle, CompilerError> {
+        let admitted = self.module_admission(path, text, name, is_prelude)?;
+        let bound = self.bind(db)?;
+        retain_admitted_module(bound.store(), self.control(), bound.root(), &admitted)
+            .map(|(module, _)| module)
+    }
+
+    /// Interns the program over `files` with `entry` under the request's root
+    /// in `db`, with the prelude as its implicit prelude when none of the
+    /// files is the prelude.
+    pub(in crate::db) fn retain_program_input(
+        &self,
+        db: &dyn Db,
+        files: &[ModuleFile],
+        entry: usize,
+    ) -> Result<ProgramHandle, CompilerError> {
+        self.poll()?;
+        let control = self.control();
+        let bound = self.bind(db)?;
+        let store = bound.store();
+        let mut modules = Vec::new();
+        let mut capacity = 0;
+        control.reserve_vec(&mut modules, &mut capacity, files.len())?;
+        let mut has_prelude = false;
+        for file in files {
+            control.work(1)?;
+            has_prelude |= store.is_prelude(control, file.0)?;
+            modules.push(file.0);
+        }
+        let implicit_prelude = match has_prelude {
+            true => None,
+            false => Some(ModuleFile::prelude(self, db)?.0),
+        };
+        store.retain_program(control, bound.root(), &modules, entry, implicit_prelude)
+    }
+
+    fn stored_module_admission(
+        &self,
+        store: &ArenaStore,
+        module: ModuleHandle,
     ) -> Result<AdmittedModule, CompilerError> {
-        let view = crate::db::input::module_view(self, db, module)?;
-        self.module_admission(view.path, view.text, view.name, view.is_prelude)
+        let texts = store.resolve_module(self.control(), module)?;
+        self.module_admission(&texts.path, &texts.text, &texts.name, texts.is_prelude)
     }
 
     pub(crate) fn admit_modules(
@@ -131,17 +171,6 @@ impl Request {
     ) -> Result<target::AdmittedProgram, CompilerError> {
         let key = target::prepare(self.control(), modules, entry, implicit_prelude)?;
         self.target_registry()?.admit(self.control(), key)
-    }
-
-    pub(crate) fn admit_module(
-        &self,
-        path: &str,
-        text: &str,
-        name: &str,
-        is_prelude: bool,
-    ) -> Result<(), CompilerError> {
-        self.module_admission(path, text, name, is_prelude)
-            .map(|_| ())
     }
 
     pub(in crate::db) fn module_admission(
