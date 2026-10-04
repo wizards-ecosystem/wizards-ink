@@ -350,6 +350,25 @@ runs.
   fixture from 1,716 to 1,718 work; and
   `table_storage_tracks_every_linear_map_owner_and_settlement` moves from 20 to 21 work.
 
+## The corpus example
+
+`examples/v0.3/interfaces.wzi` shows the surface the way the corpus shows each feature:
+two interfaces, one with an argument and an `inout` requirement; a struct, a built-in type
+and a generic pair conformed, the pair only when its elements conform; calls through a
+bound by dot, from a closure and with an `inout` receiver; and an error converted through
+the prelude's `ConvertsTo`. It runs to its golden output on the tree walker
+(`v03_examples_run_to_golden_output` in `crates/wizc/tests/run.rs`), the corpus
+agreement test runs it on the VM and the native tier, its test block passes, and it is
+in canonical form and effect-honest. `tested`.
+
+Two spellings in it read worse than they should; the example keeps them, as an example
+is a design test. The iterator's total is a `loop` around a `match` whose arm needs braces
+for `sum += n`, where ADR-0133's sketch writes `while let Some(n) = items.next() { sum += n }`;
+`while let` is accepted by
+[ADR-0136](../decisions/0136-six-ergonomic-changes-close-the-syntax-faucet.md) for M1 and
+is not in the language yet. And a conversion is the helper `lift`, because `try` converts
+through `ConvertsTo` only under G-057.
+
 ## What later work delivers
 
 G-046's stages are complete. `try` converting a propagated error through `ConvertsTo`,
