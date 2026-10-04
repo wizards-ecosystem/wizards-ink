@@ -62,10 +62,15 @@ JOBS: dict[str, tuple[Command, ...]] = {
     ),
     "asan": (
         (
+            "env", "RUSTFLAGS=-Zsanitizer=address", "ASAN_OPTIONS=detect_leaks=1",
+            "cargo", "+nightly", "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
+            "-p", "wizc", "--lib", "--locked", "--", "interp::",
+        ),
+        (
             "env", "RUSTFLAGS=-Zsanitizer=address",
             "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0",
             "cargo", "+nightly", "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
-            "-p", "wizc", "--lib", "--locked", "--", "interp::", "native::",
+            "-p", "wizc", "--lib", "--locked", "--", "native::",
         ),
     ),
     "soak": (("cargo", "test", "--release", "--locked", "--", "--ignored", "--nocapture"),),

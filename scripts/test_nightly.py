@@ -182,16 +182,19 @@ class NightlyTests(unittest.TestCase):
 
     def assert_jobs_are_ci(self, jobs):
         """Each job runs exactly the commands of the ci.yml job of its name, in order,
-        with the environment that job sets.
+        each with the environment its job and its step set.
 
         Tool installation is the runner's own setup, and a matrix cell's arguments pick
         one cell of what the nightly command runs whole.
         """
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         for job, commands in jobs.items():
-            self.assertEqual(ci_commands(workflow, job), [render(argv) for argv in commands], job)
-            for argv in commands:
-                self.assertEqual(ci_env(workflow, job), environment(argv), job)
+            steps = ci_commands(workflow, job)
+            self.assertEqual(
+                [command for command, _ in steps], [render(argv) for argv in commands], job
+            )
+            for (_, env), argv in zip(steps, commands):
+                self.assertEqual(env, environment(argv), job)
 
     def assert_scheduled_jobs_run(self, jobs):
         """Every job ci.yml runs only on its schedule or on request is a nightly job."""
@@ -212,19 +215,32 @@ class NightlyTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.assert_scheduled_jobs_run(without_asan)
 
-    def test_the_asan_job_sets_its_sanitizer_and_leak_check_as_ci_does(self):
-        (command,) = nightly.JOBS["asan"]
+    def test_the_asan_job_keeps_the_fake_stack_for_the_interpreter_alone(self):
+        interp, native = nightly.JOBS["asan"]
         self.assertEqual(
-            environment(command),
+            environment(interp),
+            {"RUSTFLAGS": "-Zsanitizer=address", "ASAN_OPTIONS": "detect_leaks=1"},
+        )
+        self.assertEqual(interp[-1], "interp::")
+        self.assertEqual(
+            environment(native),
             {
                 "RUSTFLAGS": "-Zsanitizer=address",
                 "ASAN_OPTIONS": "detect_leaks=1:detect_stack_use_after_return=0",
             },
         )
-        self.assertEqual(command[-2:], ("interp::", "native::"))
-        without_leak_check = tuple(word for word in command if not word.startswith("ASAN_OPTIONS="))
+        self.assertEqual(native[-1], "native::")
+        without_leak_check = tuple(word for word in interp if not word.startswith("ASAN_OPTIONS="))
         with self.assertRaises(AssertionError):
-            self.assert_jobs_are_ci({"asan": (without_leak_check,)})
+            self.assert_jobs_are_ci({"asan": (without_leak_check, native)})
+        fake_stack_off = tuple(
+            next(word for word in native if word.startswith("ASAN_OPTIONS="))
+            if word.startswith("ASAN_OPTIONS=")
+            else word
+            for word in interp
+        )
+        with self.assertRaises(AssertionError):
+            self.assert_jobs_are_ci({"asan": (fake_stack_off, native)})
 
     def test_the_ci_check_fails_when_a_job_drifts(self):
         miri = nightly.JOBS["miri"]
@@ -291,17 +307,27 @@ def environment(argv) -> dict[str, str]:
     return env
 
 
-def ci_commands(workflow: str, job: str) -> list[str]:
-    """The cargo and python commands a ci.yml job runs, first occurrence of each."""
+def ci_commands(workflow: str, job: str) -> list[tuple[str, dict[str, str]]]:
+    """The cargo and python commands a ci.yml job runs, first occurrence of each, with the
+    environment its job and its step set."""
     lines = workflow.splitlines()
     start = lines.index(f"  {job}:") + 1
     stop = next(
         (at for at in range(start, len(lines)) if re.fullmatch(r"  [a-z0-9-]+:", lines[at])),
         len(lines),
     )
-    scripts = []
+    steps: list[tuple[list[str], dict[str, str]]] = []
     at = start
     while at < stop:
+        if lines[at].startswith("      - "):
+            steps.append(([], {}))
+        if steps and lines[at] == "        env:":
+            at += 1
+            while at < stop and indentation(lines[at]) == 10 and lines[at].strip():
+                name, value = lines[at].strip().split(": ", 1)
+                steps[-1][1][name] = value
+                at += 1
+            continue
         match = re.fullmatch(r"(\s*)(?:- )?run: ?(.*)", lines[at])
         at += 1
         if not match:
@@ -312,15 +338,17 @@ def ci_commands(workflow: str, job: str) -> list[str]:
             while at < stop and (not lines[at].strip() or indentation(lines[at]) > indent):
                 body.append(lines[at].strip())
                 at += 1
-            scripts += body if value == "|" else [" ".join(line for line in body if line)]
+            steps[-1][0].extend(body if value == "|" else [" ".join(line for line in body if line)])
         else:
-            scripts.append(value)
-    commands = []
-    for script in scripts:
-        for command in re.findall(r"(?:^|\$\()((?:cargo|python) [^)]*)", script):
-            command = re.sub(r" --[\w-]+ \$\{\{ matrix\.\w+ \}\}", "", command)
-            if not command.startswith(SETUP) and command not in commands:
-                commands.append(command)
+            steps[-1][0].append(value)
+    job_env = ci_env(workflow, job)
+    commands: list[tuple[str, dict[str, str]]] = []
+    for scripts, step_env in steps:
+        for script in scripts:
+            for command in re.findall(r"(?:^|\$\()((?:cargo|python) [^)]*)", script):
+                command = re.sub(r" --[\w-]+ \$\{\{ matrix\.\w+ \}\}", "", command)
+                if not command.startswith(SETUP) and all(seen != command for seen, _ in commands):
+                    commands.append((command, {**job_env, **step_env}))
     return commands
 
 
