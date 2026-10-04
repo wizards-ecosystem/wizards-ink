@@ -361,9 +361,10 @@ fn a_copied_list_reloads_its_tag_after_clone_object() {
     );
 }
 
-/// A loop region's list guard accepts a list another binding shares: one copied
-/// with `let`, a parameter the callee stores as a shared copy, and two parameters
-/// sharing one list, each with its own guard.
+/// Read loops over a list another binding shares agree on both tiers: one
+/// copied with `let`, a parameter the callee stores as a shared copy, and two
+/// parameters sharing one list, each loop with its own guard. Each list is built
+/// natively; `memory.rs` counts that such a loop stays native.
 #[test]
 fn a_read_only_guard_accepts_a_shared_list() {
     agree(
@@ -389,9 +390,10 @@ fn a_read_only_guard_accepts_a_shared_list() {
     );
 }
 
-/// A guard over a list shorter than its loop's index bound fails; the VM runs
-/// that loop region for the rest of the activation, reading or writing with its
-/// own checks.
+/// A read loop and a write loop over a list shorter than their index bound fail
+/// their guards and agree on both tiers, the VM reading or writing with its own
+/// checks; `memory.rs` counts that the VM keeps such a region for the rest of
+/// the activation.
 #[test]
 fn a_failed_guard_stops_re_entry_for_the_activation() {
     agree(

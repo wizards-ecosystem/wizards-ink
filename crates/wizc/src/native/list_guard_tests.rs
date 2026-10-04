@@ -297,6 +297,43 @@ fn guarded_accesses_agree_with_the_vm_across_yields_and_both_loop_entries() {
     assert_eq!(agree(IN_BOUNDS).stdout, "9546189 2858 2859\n");
 }
 
+const COPIED_BEFORE_A_WRITE_LOOP: &str = "\
+fn main() uses io {
+    var xs: List<Int> = []
+    for i in 0..8 {
+        xs.push(i + 1)
+    }
+    let ys = xs
+    for i in 0..20000 {
+        xs[i % 8] = i
+    }
+    print(\"{ys[0]} {xs[0]} {ys[7]} {xs[7]}\")
+}
+";
+
+/// Native code builds `xs` and copies it into `ys`, which makes the list
+/// shared, so the write loop's guard accepts a shared list. The loop's first
+/// write finds the owner's tag shared and copies the list, as the VM's
+/// copy-on-write does, so `ys` keeps every element. One region runs from the
+/// build loop through the copy and the write loop, yielding once per
+/// 4,000-unit quantum, and falls back at `print`.
+#[test]
+fn a_guarded_write_copies_a_list_native_code_shared_like_the_vm() {
+    let (checked, program, native) = native_hot(COPIED_BEFORE_A_WRITE_LOOP);
+    let (vm, transitions) = compare(&program, &checked, &native);
+    assert_eq!(vm.stdout, "1 19992 8 19999\n");
+    assert_eq!(
+        (
+            transitions.region_starts,
+            transitions.vm_fallbacks,
+            transitions.exports,
+            transitions.yields
+        ),
+        (1, 1, 1, 20_000 / 4_000),
+        "{transitions:?}"
+    );
+}
+
 const TRAP_IN_A_REFUSED_REGION: &str = "\
 fn main() uses io {
     var xs: List<Int> = []
