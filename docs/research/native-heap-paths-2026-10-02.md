@@ -12,9 +12,10 @@ Every library test that compiles native code is skipped under Miri with its reas
 `crates/wizc/src/native.rs`, listing the five blocks only compiled code reaches under their
 own heading; and each helper has Rust-driven tests of its success paths and its failure
 returns over a state the test builds. At `bea738b` the gate reads
-`50 of 50 unsafe blocks reached`, the scoped set passes under Miri with the leak check on in 47
-minutes of wall clock, and the library's `interp::` and `native::` tests pass under
-AddressSanitizer with the leak check on.
+`50 of 50 unsafe blocks reached` and the scoped set passes under Miri with the leak check on in
+47 minutes of wall clock; at `c5c49eb` the library's `interp::` and `native::` tests pass under
+AddressSanitizer with the leak check on, the `native::` tests with the sanitizer's fake stack
+off.
 
 - Date: 2026-10-04, filed under the name chosen on 2026-10-02
 - Lifecycle: implementation record
@@ -22,7 +23,8 @@ AddressSanitizer with the leak check on.
   job), `56d6f05` (the helper tests, the sanitizer's fake stack turned off) and `bea738b`
   (the native scope and three more Miri marks), on `lane/runtime-tcb` from `ff3358c`;
   `b1b77b0`, between the first two, fixes the round's B3 after its review and adds one test
-  to the marked set
+  to the marked set; `c5c49eb`, after the review of these runs, splits the `asan` job in two
+  steps so that the interpreter's tests keep the sanitizer's fake stack
 - Evidence classes: `tested` unless a paragraph says otherwise
 
 ## Terms
@@ -205,19 +207,26 @@ register becomes a pointer again (see Limits).
 ## The AddressSanitizer run
 
 The library's `interp::` and `native::` tests pass under AddressSanitizer with the leak check
-on. The retained run,
-[`asan-native.log`](artifacts/native-heap-paths-2026-10-02/asan-native.log), ran at `bea738b`
-from 13:22:09Z to 13:41:03Z, 1,133.5 seconds, with `RUSTFLAGS=-Zsanitizer=address` and
-`ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0`: 259 passed (74 `interp::` and
-185 `native::`), none failed or ignored, exit status 0, and no sanitizer report; the log
-carries no `ERROR: AddressSanitizer` and no LeakSanitizer summary. The `native::` tests include
-every test that compiles and runs native code, so the sanitizer watched the Rust side of those
-runs, the helpers compiled code calls included. The test binary carries `__asan_init` among 336
-`__asan_` symbols and 5 `__lsan_` symbols, and `core`, `alloc`, `std` and `test` were compiled
-from the toolchain's `library/` under the same flags in this lane's earlier run at `05ff219`,
-on the same runner and toolchain, which this run reused (measured).
+on, in two steps of one build: `interp::` with the sanitizer's defaults,
+`ASAN_OPTIONS=detect_leaks=1`, and `native::` with
+`ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0`, for the reason the next section
+gives. The retained run,
+[`asan-native.log`](artifacts/native-heap-paths-2026-10-02/asan-native.log), which holds the
+two steps' logs one after the other, ran at `c5c49eb` from 15:30:02Z to 15:48:24Z on 2026-10-04
+with `RUSTFLAGS=-Zsanitizer=address`: the `interp::` step passed its 74 tests in 10.9 seconds
+and the `native::` step its 185 in 1,091.0 seconds, none failed or ignored, each with exit
+status 0 and no sanitizer report; the log carries no `ERROR: AddressSanitizer` and no
+LeakSanitizer summary. The `native::` tests include every test that compiles and runs native
+code, so the sanitizer watched the Rust side of those runs, the helpers compiled code calls
+included. The test binary carries `__asan_init` among 336 `__asan_` symbols and 5 `__lsan_`
+symbols. It is the binary the run at `bea738b` built, since `crates/` is the same at both
+commits, and `core`, `alloc`, `std` and `test` were compiled from the toolchain's `library/`
+under the same flags in this lane's earlier run at `05ff219`, on the same runner and toolchain
+(measured). That run at `bea738b`, beside the Miri run, ran both sets in one command with the
+fake stack off for both, 259 tests passed in 1,133.5 seconds; the two steps replaced it, and
+its log is kept with the round's task records.
 
-### The sanitizer's fake stack is off
+### The sanitizer's fake stack is off for the native tier
 
 On Linux, AddressSanitizer moves a function's address-taken locals to a fake stack of its own
 by default, to catch a use of a frame after its function returned. The native tier places its
@@ -228,28 +237,34 @@ code makes no direct call at all, and four tests fail: the two stack tests and
 `helpers_called_at_the_stack_floor_fit_in_the_reserve` find no bound for a local's address, and
 `a_tagged_argument_takes_a_guarded_return_inline_only_where_its_release_clears_it` counts 6,000
 call exits where it expects 2, every call having gone through the trampoline. That was the run
-of every `native::` test at `05ff219`: 216 passed, these 4 failed, and no sanitizer report.
-A control on one binary at `56d6f05` ran the four with `detect_stack_use_after_return=1` and
-then `=0`: all four failed at the same lines, then all four passed (measured; both logs are
-kept with the round's task records, and `manifest.json` names them by SHA-256). The job
-therefore sets `detect_stack_use_after_return=0`, at the cost Limits gives.
+of the `interp::` and `native::` tests at `05ff219` with the sanitizer's defaults: all 74
+`interp::` tests and 142 of the 146 `native::` tests passed, these 4 failed, and the log
+carries no sanitizer report. A control on one binary at `56d6f05` ran the four with
+`detect_stack_use_after_return=1` and then `=0`: all four failed at the same lines, then all
+four passed (measured; both logs are kept with the round's task records, and `manifest.json`
+names them by SHA-256). The `native::` step therefore sets `detect_stack_use_after_return=0`,
+at the cost Limits gives, and the `interp::` step keeps the defaults, so the interpreter's
+tests keep the check the job made before the native tier joined it.
 
 ## The jobs run the same commands
 
 The `miri` job in [`ci.yml`](../../.github/workflows/ci.yml) runs the coverage gate, the
-`wizrt` command and the scoped set, and the `asan` job runs
-`cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p wizc --lib --locked -- interp:: native::`
-with `RUSTFLAGS=-Zsanitizer=address` and
-`ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0` set for the whole job. Both are
-scheduled (`if: github.event_name == 'schedule' || inputs.run_soak`), so `scripts/nightly.py`
-runs both, with the same argument vectors and the same environment.
+`wizrt` command and the scoped set. The `asan` job sets `RUSTFLAGS=-Zsanitizer=address` and
+runs `cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p wizc --lib --locked`
+in two steps: `-- interp::` in a step that sets `ASAN_OPTIONS=detect_leaks=1`, and
+`-- native::` in a step that sets
+`ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0`. Both jobs are scheduled
+(`if: github.event_name == 'schedule' || inputs.run_soak`), so `scripts/nightly.py` runs both,
+with the same argument vectors and each command with its step's environment.
 `scripts/test_nightly.py` holds that: every scheduled job of `ci.yml` must be a nightly job,
-and each nightly job's commands and environment must equal the job's steps and `env`; a test
-fails when the `asan` job is dropped from `nightly.py` or its options removed. The steps name
-the nightly toolchain, `cargo +nightly`, because `rust-toolchain.toml` pins the workspace to
-1.97.1, on which neither Miri nor `-Zbuild-std` runs; `nightly.py` already named it, so the
-workflow now reads as the nightly tier runs. The retained runs above are `nightly.py`'s own,
-`--job miri --job asan`, on the WSL2 runner.
+and each nightly command and its environment must equal its step's command and the `env` its
+job and its step set; a test fails when the `asan` job is dropped from `nightly.py`, when its
+leak check is removed, or when the interpreter's step is given the native step's options. The
+steps name the nightly toolchain, `cargo +nightly`, because `rust-toolchain.toml` pins the
+workspace to 1.97.1, on which neither Miri nor `-Zbuild-std` runs; `nightly.py` already named
+it, so the workflow now reads as the nightly tier runs. The retained runs above are
+`nightly.py`'s own, on the WSL2 runner: `--job miri --job asan` at `bea738b`, of which the
+`miri` job is retained, and `--job asan` at `c5c49eb`.
 
 ## G-026's clauses
 
@@ -275,8 +290,9 @@ gives all four with their classes. The row stays open until the owner declares i
   code in the tests that compile it but instruments only the Rust side: a stray access by
   compiled code is caught only where it lands in memory the sanitizer has poisoned, and
   compiled code's own loads and stores carry no checks.
-- The AddressSanitizer job runs without the fake stack, so it does not detect a use of a stack
-  frame after its function returned. Miri does, for the scoped set.
+- The AddressSanitizer job's `native::` step runs without the fake stack, so in the native
+  tier's tests it does not detect a use of a stack frame after its function returned. The
+  `interp::` step keeps that check, and Miri makes it for the scoped set.
 - The gate holds `native.rs` only. `native/continuation.rs`'s window copy runs under Miri
   through `stage_call`'s tests, but that file's other two blocks enter compiled code and it is
   not gated; `native/stack.rs`'s platform queries run under the sanitizer and not under Miri.

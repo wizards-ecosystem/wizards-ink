@@ -338,7 +338,8 @@ The plan below landed on 2026-10-04 with three differences, which
 [the native heap paths record](native-heap-paths-2026-10-02.md) gives with their measurements:
 the scoped set takes the tier's state and helper tests rather than every `native::` test, the
 helper tests sit in a module of their own, and the AddressSanitizer job turns the sanitizer's
-fake stack off rather than excluding tests by name.
+fake stack off for the native tier's tests, in a step of their own, rather than excluding
+tests by name.
 
 `crates/wizc/src/native.rs` at `61e2335` carries 49 `unsafe` sites by line: 28 `unsafe {`
 blocks and 21 `unsafe extern "C" fn` helper declarations, and no `unsafe impl`. They fall

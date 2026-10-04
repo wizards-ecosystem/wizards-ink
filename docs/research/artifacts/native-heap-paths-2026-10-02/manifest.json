@@ -17,17 +17,22 @@
     "python": "Python 3.13.7"
   },
   "source_identity": {
-    "commit": "bea738bf4434420209c995a3f95b0ebda0006613",
-    "tree": "0b6fac8474141eedbb92efb5ec65388859b5190f",
-    "note": "the runs check out this commit in a clean clone of the repository"
-  },
-  "nightly_run": {
-    "argument_vector": "scripts/nightly.py --job miri --job asan",
-    "started": "2026-10-04T12:18:01+00:00",
-    "finished": "2026-10-04T13:41:03+00:00",
-    "status": "pass",
-    "manifest_sha256": "aff2de9e8027ebb8645ba5988fe9b0614d93653c99a27c62e1b518700de307d3",
-    "note": "the nightly tier's own manifest and the job logs not copied here are kept with the round's task records outside the repository"
+    "commits": {
+      "bea738bf4434420209c995a3f95b0ebda0006613": {
+        "tree": "0b6fac8474141eedbb92efb5ec65388859b5190f",
+        "runs": [
+          "unsafe-coverage",
+          "miri-native"
+        ]
+      },
+      "c5c49eb1b39f7daa261e4568c1674506e3e1093d": {
+        "tree": "4cd634aca4e68c35cbadd38eafc119eb1d867e18",
+        "runs": [
+          "asan-native"
+        ]
+      }
+    },
+    "note": "each run checks out its commit in a clean clone of the repository; crates/ is the same at both commits"
   },
   "runs": {
     "unsafe-coverage": {
@@ -61,21 +66,35 @@
     },
     "asan-native": {
       "log": "asan-native.log",
-      "sha256": "7595f4754ac3f0f8ff865be1e374009ab66b87f59df9fb706e7b01499e8074c6",
-      "commit": "bea738bf4434420209c995a3f95b0ebda0006613",
-      "command": "cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p wizc --lib --locked -- interp:: native::, with RUSTFLAGS=-Zsanitizer=address and ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0 as the job sets them",
-      "argument_vector": "env RUSTFLAGS=-Zsanitizer=address ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0 cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p wizc --lib --locked -- interp:: native::",
-      "wall_clock_seconds": 1133.5,
-      "tests_run": "test result: ok. 259 passed; 0 failed; 0 ignored; 0 measured; 1502 filtered out; finished in 1126.49s",
-      "sanitizer_reports": 0,
-      "exit_status": 0,
-      "started": "2026-10-04T13:22:09Z",
-      "finished": "2026-10-04T13:41:03Z",
-      "tests_by_module": {
-        "interp::": 74,
-        "native::": 185
-      },
-      "instrumentation_check": "the test binary (sha256 84cd103ec8b4ac0e0b3f126329966e6ea86e237e142de9374770732a84b24f26) carries __asan_init, 336 __asan_ symbols and 5 __lsan_ symbols; core, alloc, std and test were compiled under the same RUSTFLAGS from the toolchain's library/ in this lane's run of 05ff219 on the same runner and toolchain, and this run reused them"
+      "sha256": "af17523524a8758144d6c571fa9c30117298ea0c05a6e446e4dbfa646991b53f",
+      "commit": "c5c49eb1b39f7daa261e4568c1674506e3e1093d",
+      "command": "cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p wizc --lib --locked twice, -- interp:: with ASAN_OPTIONS=detect_leaks=1 and -- native:: with ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0, under RUSTFLAGS=-Zsanitizer=address, as the job's two steps set them",
+      "layout": "the two steps' logs one after the other, each under a line that starts with '# step' and gives its argument vector",
+      "started": "2026-10-04T15:30:02Z",
+      "finished": "2026-10-04T15:48:24Z",
+      "steps": [
+        {
+          "argument_vector": "env RUSTFLAGS=-Zsanitizer=address ASAN_OPTIONS=detect_leaks=1 cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p wizc --lib --locked -- interp::",
+          "ASAN_OPTIONS": "detect_leaks=1",
+          "wall_clock_seconds": 10.9,
+          "tests_run": "test result: ok. 74 passed; 0 failed; 0 ignored; 0 measured; 1687 filtered out; finished in 10.28s",
+          "sanitizer_reports": 0,
+          "nightly_log": "logs/asan-0.log",
+          "nightly_log_sha256": "abe88286970cc2bb85ad3bb522d7205630af86c1abb8eafe25902abe8cb3f618",
+          "exit_status": 0
+        },
+        {
+          "argument_vector": "env RUSTFLAGS=-Zsanitizer=address ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0 cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p wizc --lib --locked -- native::",
+          "ASAN_OPTIONS": "detect_leaks=1:detect_stack_use_after_return=0",
+          "wall_clock_seconds": 1091.0,
+          "tests_run": "test result: ok. 185 passed; 0 failed; 0 ignored; 0 measured; 1576 filtered out; finished in 1090.36s",
+          "sanitizer_reports": 0,
+          "nightly_log": "logs/asan-1.log",
+          "nightly_log_sha256": "4943fa7b1039f3011c2bca9cace77b03586b214f58af65c88856b4ce5aac5b40",
+          "exit_status": 0
+        }
+      ],
+      "instrumentation_check": "the test binary (sha256 84cd103ec8b4ac0e0b3f126329966e6ea86e237e142de9374770732a84b24f26) carries __asan_init, 336 __asan_ symbols and 5 __lsan_ symbols; it is the binary the run at bea738b built, which both steps reused since crates/ is the same at both commits, and core, alloc, std and test were compiled under the same RUSTFLAGS from the toolchain's library/ in this lane's run of 05ff219 on the same runner and toolchain"
     }
   },
   "fake_stack_control": {
@@ -88,5 +107,33 @@
       "fakestack-0.log": "8657a90ecb829f61aae49a81dedb2e31484e69525cbf9254a434f2e9561f0b23"
     },
     "note": "both logs are kept with the round's task records outside the repository"
+  },
+  "earlier_asan_run": {
+    "commit": "bea738bf4434420209c995a3f95b0ebda0006613",
+    "argument_vector": "env RUSTFLAGS=-Zsanitizer=address ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0 cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu -p wizc --lib --locked -- interp:: native::",
+    "wall_clock_seconds": 1133.5,
+    "tests_run": "test result: ok. 259 passed; 0 failed; 0 ignored; 0 measured; 1502 filtered out; finished in 1126.49s",
+    "sha256": "7595f4754ac3f0f8ff865be1e374009ab66b87f59df9fb706e7b01499e8074c6",
+    "note": "one command over interp:: and native:: with the fake stack off for both, which the two steps replaced; its log is kept with the round's task records outside the repository"
+  },
+  "nightly_runs": {
+    "miri": {
+      "argument_vector": "scripts/nightly.py --job miri --job asan",
+      "commit": "bea738bf4434420209c995a3f95b0ebda0006613",
+      "started": "2026-10-04T12:18:01+00:00",
+      "finished": "2026-10-04T13:41:03+00:00",
+      "status": "pass",
+      "manifest_sha256": "aff2de9e8027ebb8645ba5988fe9b0614d93653c99a27c62e1b518700de307d3",
+      "note": "this run's miri job is the one retained here, and its asan job is the earlier run; its manifest and the job logs not copied here are kept with the round's task records outside the repository"
+    },
+    "asan": {
+      "argument_vector": "scripts/nightly.py --job asan",
+      "commit": "c5c49eb1b39f7daa261e4568c1674506e3e1093d",
+      "started": "2026-10-04T15:30:02+00:00",
+      "finished": "2026-10-04T15:48:24+00:00",
+      "status": "pass",
+      "manifest_sha256": "6ecba536a3863b1fb4f89817567d71425e3199a1165f8699eeda91ca9f9498eb",
+      "note": "its manifest is kept with the round's task records outside the repository"
+    }
   }
 }
