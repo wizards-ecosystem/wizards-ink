@@ -47,6 +47,12 @@ owner declares rows in batches from runs already retained.** Four tiers, owned b
   on the Linux runner. No task runs, waits on, or polls them. A nightly failure blocks the
   next declaration and is fixed by the lane whose change caused it.
 
+> **Scope note, 2026-10-04.** The scheduled jobs include `ci.yml`'s AddressSanitizer job,
+> which the list above omitted. Since 2026-10-04 `scripts/nightly.py` runs it and
+> `scripts/test_nightly.py` holds it, and it covers the native tier's host-drivable paths
+> as well as the interpreter ([record](../research/native-heap-paths-2026-10-02.md)).
+> This note changes nothing this record decides.
+
 A check's result binds a revision, and a check that passed at a revision is not run again
 there. A task is sized to a roadmap row or one of its delivery stages and commits as often
 as it likes under one contract.
