@@ -137,7 +137,7 @@ restrictions; hosted platform qualification remains open.
   [ADR-0143](docs/decisions/0143-the-compiler-owns-its-incremental-state.md)'s migration
   has removed Salsa ([spine record](docs/research/compiler-owned-spine-2026-10-02.md)).
   The local memory result measures its named workloads; the retained-state plateau
-  required by G-024 is established, within the scope of one release run on one machine,
+  required by G-024 is `tested`, within the scope of one release run on one machine,
   by the [editor-retention soak of 2026-10-03](benchmarks/editor-retention/RESULTS.md)
   ([implementation record](docs/research/compiler-budgets-2026-09-06.md)). The
   ceilings were recalibrated on 2026-09-06 so the [scale measurement](benchmarks/scale/RESULTS.md)
