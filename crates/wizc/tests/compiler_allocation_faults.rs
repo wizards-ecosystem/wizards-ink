@@ -9,8 +9,7 @@
 //! every boxed type, and only when that block is asked for through `alloc`.
 //! The success control counts those blocks; a failure is then injected a
 //! quarter, half and three quarters of the way through the count, which is
-//! well past the memo boxes Salsa allocates with the same layout at the start
-//! and inside the checker's own reservations.
+//! well past the start of the check and inside the checker's own reservations.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::{Cell, RefCell};
