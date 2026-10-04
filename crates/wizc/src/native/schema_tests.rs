@@ -165,3 +165,34 @@ fn a_tagged_argument_takes_a_guarded_return_inline_only_where_its_release_clears
         assert_eq!(transitions.call_exits, call_exits, "{transitions:?}");
     }
 }
+
+const INOUT_LOOP: &str = "\
+fn main() uses io {
+    var xs: List<Int> = []
+    for i in 0..64 {
+        xs.push(i)
+    }
+    for _ in 0..20 {
+        for inout x in &xs {
+            x += 1
+        }
+    }
+    print(\"{xs[0]} {xs[63]}\")
+}
+";
+
+/// A release clears inline a register that holds nothing, a scalar or a tree.
+/// Each step of an inout loop over `Int`s releases the `Int` it loaded from the
+/// binder and the `Unit` hole its commit leaves there, both inline; the 20
+/// rounds call the release helper once each, for the list borrow that reads the
+/// loop's length.
+#[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn an_inout_loop_releases_its_elements_inline() {
+    let (checked, program) = super::list_guard_tests::compile(INOUT_LOOP);
+    let native = NativeProgram::compile(&program).expect("the program lowers natively");
+    RELEASE_CALLS.set(0);
+    let (_, transitions) = super::list_guard_tests::compare(&program, &checked, &native);
+    assert_eq!(transitions.region_starts, 1, "{transitions:?}");
+    assert_eq!(RELEASE_CALLS.get(), 20);
+}

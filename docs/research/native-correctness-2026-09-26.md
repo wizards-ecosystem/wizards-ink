@@ -11,12 +11,12 @@ program natively and run every one with a `main` on both tiers through one launc
 corpus alone does not catch the central defect: with it restored, every program outside the
 lane's fixtures still agrees. On 2026-10-03 an eleventh defect, a `match` passed as a call
 argument, is recorded in [its own section](#a-match-passed-as-a-call-argument-2026-10-03). On
-2026-10-04 the kind proof stopped reading a register's history and the tree consumers read a
-field's kind from the schema
+2026-10-04 the kind proof's walk stopped reading past a consumption and the tree consumers
+read a field's kind from the schema
 ([its own section](#tree-consumers-read-field-kinds-from-the-schema-2026-10-04)).
 
-- Date: 2026-09-26, revised 2026-09-27 after reviews 1 and 2, on 2026-10-03 and on
-  2026-10-04
+- Date: 2026-09-26, revised 2026-09-27 after reviews 1 and 2, on 2026-10-03 and twice on
+  2026-10-04, the second time after review 5
 - Lifecycle: implementation record
 - Change: `0425753` (the first repairs and tests), `e1ee597` (a fixture for the generic-payload
   shape), `f74759f` (constant-time FIFO scheduling in the simulation driver), `c78eb54` (one
@@ -496,13 +496,15 @@ Defect 1's repair above had already taken the destination-register queries out o
 repository computed both answers at every query the native tier made while the corpus test,
 the generated programs of `tests/differential.rs`, the memory, direct-call and main-thread
 tests and the library's `native::` tests compiled their programs. The answers differed at 556
-distinct queries, every one from the release lowering, about a register an earlier
-instruction had consumed: 534 an argument window of `Concat`, 14 the root of a `TakePlace` and
-8 a `Cleanup`. There the old answer was the `Int` the register had held and the kill set gave
-none. No query of a tree consumer differed, nor a construction's tags, a closure plan, a fused
-shuffle, a call's argument check, a resume entry or B7's copy check (measured; the probe kept
-the old answers, every test passed under it, and its patch and logs are retained with the
-round-4 task records).
+logged queries, 348 of them distinct by body, instruction and register (the probe dropped a
+repeat only within one test process, and five test binaries ran), every one from the release
+lowering, about a register an earlier instruction had consumed: 337 an argument window of
+`Concat` (534 logged), 7 the root of a `TakePlace` (14) and 4 a `Cleanup` (8). There the old
+answer was the scalar kind the register had held, `Int`, `Float` or `Bool` (276, 31 and 30 of
+the distinct `Concat` queries), and the kill set gave none. No query of a tree consumer
+differed, nor a construction's tags, a closure plan, a fused shuffle, a call's argument check,
+a resume entry or B7's copy check (measured; the probe kept the old answers, every test passed
+under it, and its patch and logs are retained with the round-4 task records).
 
 ### The change
 
@@ -513,9 +515,15 @@ round-4 task records).
   Its callers are `construction_tags`, `register_kinds`, `scalar_closure_plan`, the fused
   struct projection's shuffle check and `direct_scalar_kind_at`.
 - The release lowering, the one place that relied on the old answer, checks the register's
-  tag when no kind is proven, and clears a tree or an uninitialized register inline. A
-  consumed register is uninitialized, so releasing it stays one tag check with no helper call
-  (`argued`).
+  tag when no kind is proven and clears inline every tag whose release only clears the
+  register: nothing, a scalar or a tree. That is one set, `CLEARED_TAGS`, which the call
+  lowering's inline return below reads too. A consumed register holds nothing, the scalar a
+  `Concat` window only read, the `Unit` hole a take leaves (an inout commit's binder) or
+  whatever a `Cleanup` left there, so its release is one tag check, and the release helper is
+  called only for any other tag, such as a list or a borrow of one. As first committed on
+  2026-10-04 (`7a8b0a5`), the lowering cleared only a tree or an uninitialized register
+  inline, so an inout commit's `Unit` hole went through the helper at every step; review 5
+  of that commit counted it (Measurements).
 - Projections: `emit_tree_take_project` and the `TakeProject` lowering tag the projected value
   by the compiler's pointwise fact (`scalar_results`) or, without one, by the schema: no check
   where no schema holds a scalar in that field, and the handle's schema at run time otherwise
@@ -537,8 +545,9 @@ round-4 task records).
 - A guarded constant return (a direct body's constant result under a predicate on its
   parameters) replaced a direct call only when every parameter was a scalar or a tree, because
   taking it inline clears the arguments where a release would drop them. A tagged argument now
-  shows by its tag whether its release is a clear: an `Int`, `Float`, `Bool`, `Unit` or tree
-  takes the return inline, and anything else makes the call through the trampoline as before.
+  shows by its tag whether its release is a clear: an `Int`, `Float`, `Bool`, `Unit`, tree or
+  uninitialized register, the release lowering's set, takes the return inline, and anything
+  else makes the call through the trampoline as before.
   Without it, a parameter the schema reading no longer proves a tree loses its inlined return
   (measured, below).
 
@@ -546,12 +555,15 @@ round-4 task records).
 
 B3 does not subsume B7's check, which stays the base of `regional_kinds`. They close different
 gaps. B7's check decides which register-wide types may stand for a register's kind at every
-point: `scalar_kind_at` and `direct_scalar_kind_at` return that kind before they look at any
-write, and it decides the resume entry's constant tags and whether a call's argument check
-runs. B3 changes the walk over the writes behind it. A wrong register-wide kind would mislead a
-scalar consumer whichever walk ran, and a walk that read past a consumption would mislead one
-whatever the register-wide kinds were. B7's check now proves a copy's kind on the kill set as
-well.
+point where the register holds a value: `scalar_kind_at` and `direct_scalar_kind_at` return
+that kind before they look at any write, and it decides the resume entry's constant tags and
+whether a call's argument check runs. After a consumption such a kind still names the value
+that was there; only the release lowering asks about such a register, and for a scalar kind it
+clears the register, which is right for the scalar, the `Unit` hole or the nothing a
+consumption leaves (`argued`). B3 changes the walk over the writes behind it. A wrong
+register-wide kind would mislead a scalar consumer whichever walk ran, and a walk that read past
+a consumption would mislead one whatever the register-wide kinds were. B7's check now proves a
+copy's kind on the kill set as well.
 
 ### Tests
 
@@ -562,6 +574,7 @@ well.
 | `a_projection_is_a_tree_only_where_no_schema_holds_a_scalar_there` | `crates/wizc/src/native/schema_tests.rs` | `weight`'s parameter is passed tagged and `measure`'s stays a tree |
 | `a_match_arm_reads_the_schemas_of_its_variant` | same | `sum`'s parameter stays a tree, though `Node` holds an `Int` in the field a `Some` payload occupies |
 | `a_kind_proof_stops_at_a_consumed_register` | `crates/wizc/src/native/preparation/tests.rs` | the kind of a register a move consumed is unknown, and the move's destination keeps `Int` |
+| `an_inout_loop_releases_its_elements_inline` | `crates/wizc/src/native/schema_tests.rs` | an inout loop over 64 `Int`s in 20 rounds agrees on both tiers in one native region and calls the release helper 20 times, once a round for the list borrow that reads the loop's length: the `Int` each step loads from the binder and the `Unit` hole its commit leaves are released inline |
 
 `producer_tracing_stops_at_a_consumed_register` (`native/dataflow/tests.rs`, formerly
 `kind_proofs_read_past_a_consumed_register_and_producer_tracing_does_not`) keeps its
@@ -589,6 +602,15 @@ other builds running; retained with the round-4 task records):
   (measured, one run each).
 - `-01` took 44.0 ms natively at `fd9d7d3` and 2.3 ms with the change, against about 20 ms on
   the VM (measured, one run each).
+- Release helper calls, counted by review 5's probe, which adds a counter to the helper in an
+  extracted copy of each tree and runs a program on both tiers: a loop adding one to each of 64
+  `Int`s in 20,000 rounds called the helper 1,320,000 times at `fd9d7d3`, 2,580,000 times at
+  `7a8b0a5` and 20,000 times with one set of cleared tags, once a round for the list borrow
+  that reads the loop's length; the same loop in a function called 20,000 times made
+  1,280,000, 2,560,000 and 0 helper calls; the corpus fixtures
+  `vm/mutating_iteration_agrees-01` and `vm/native_mutating_iteration_stays_on_the_hot_tier-01`
+  made 5, 10 and 0, and 3, 6 and 0. Outputs and transitions are equal at all three (measured,
+  one run each; the probe and its runs are retained with the round-4 task records).
 
 ## Limits
 

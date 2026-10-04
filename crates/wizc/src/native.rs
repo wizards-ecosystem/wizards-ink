@@ -213,6 +213,16 @@ const OWNED_TAGS: [i64; 8] = [
 ];
 /// The owned tags whose storage the arena does not keep.
 const HEAP_OWNED_TAGS: &[i64] = OWNED_TAGS.split_last().expect("owned tags").1;
+/// The tags whose value a release only clears: nothing, a scalar or a tree.
+const CLEARED_TAGS: [i64; 7] = [
+    SLOT_UNINIT,
+    SLOT_INT,
+    SLOT_FLOAT,
+    SLOT_BOOL,
+    SLOT_UNIT,
+    SLOT_TREE_OBJECT,
+    SLOT_TREE_BORROWED,
+];
 
 fn owned_tag(tag: i64) -> bool {
     OWNED_TAGS.contains(&tag)
@@ -3645,7 +3655,15 @@ unsafe extern "C" fn is_variant(
     HELPER_SUCCESS
 }
 
+#[cfg(test)]
+thread_local! {
+    #[cfg_attr(all(windows, target_env = "gnu"), allow(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
+    static RELEASE_CALLS: Cell<u64> = const { Cell::new(0) };
+}
+
 unsafe extern "C" fn release_object(state: *mut NativeState, reg: u32) -> i32 {
+    #[cfg(test)]
+    RELEASE_CALLS.set(RELEASE_CALLS.get() + 1);
     // SAFETY: callers pass either null or an aligned, live NativeState to which
     // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
@@ -7910,13 +7928,8 @@ fn emit_op(
                 next(builder)?;
                 return Ok(());
             }
-            // A register an earlier instruction consumed holds nothing to release.
             let tag = load_tag(builder, regs, reg);
-            let cleared = emit_tag_in(
-                builder,
-                tag,
-                &[SLOT_TREE_OBJECT, SLOT_TREE_BORROWED, SLOT_UNINIT],
-            );
+            let cleared = emit_tag_in(builder, tag, &CLEARED_TAGS);
             let fast = builder.create_block();
             let slow = builder.create_block();
             let joined = builder.create_block();

@@ -461,9 +461,11 @@ fn a_match_passed_as_a_call_argument_keeps_its_arm() {
 /// proven a tree, `weight` takes it with its tag, and the loop stays native:
 /// with the payload taken for a tree, every call fell back to the VM. `-02`
 /// passes both an `Int` and an `Option` payload the same way. In `-03`
-/// `Node` holds an `Int` in field 0, the field of a `Some` payload; the match
-/// arm's variant test narrows the payload to `Some`'s schemas, so the
-/// recursion keeps its tree parameter and stays native.
+/// `Node` holds an `Int` in field 0, the field of a `Some` payload, and the
+/// recursion stays native; it would with every schema counted too, since a
+/// tagged tree argument takes the guarded return inline, so
+/// `a_match_arm_reads_the_schemas_of_its_variant` is the test of the match
+/// arm's narrowing.
 #[test]
 fn a_tree_consumer_reads_field_kinds_from_the_schema() {
     for (fixture, body, expected, transitions) in [

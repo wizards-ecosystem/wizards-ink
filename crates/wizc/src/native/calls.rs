@@ -1,15 +1,5 @@
 use super::*;
 
-/// The tags whose value a release only clears: scalars and trees.
-const CLEARED_TAGS: [i64; 6] = [
-    SLOT_INT,
-    SLOT_FLOAT,
-    SLOT_BOOL,
-    SLOT_UNIT,
-    SLOT_TREE_OBJECT,
-    SLOT_TREE_BORROWED,
-];
-
 /// A guest call to a direct body. It runs as a machine call with its
 /// admission counted inline when the call fits the allowance and the stack
 /// budget, leaves fuel after its entry and has a destination that owns
