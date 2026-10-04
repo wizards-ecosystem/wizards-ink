@@ -1,0 +1,12 @@
+fn main() uses io {
+    var xs: List<Int> = []
+    for i in 0..64 {
+        xs.push(i * 3)
+    }
+    let ys = xs
+    var total = 0
+    for i in 0..200000 {
+        total += xs[i % 64]
+    }
+    print("{total} {ys[5]}")
+}

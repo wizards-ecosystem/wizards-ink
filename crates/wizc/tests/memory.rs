@@ -477,6 +477,85 @@ fn a_recursive_native_call_graph_makes_no_call_exits() {
     assert_eq!(transitions.call_exits, 0, "{transitions:?}");
 }
 
+/// A 200,000-turn loop that only reads a list another binding shares runs in
+/// one native state, yielding once per 4,000-unit quantum: its guard accepts the
+/// shared list. In `-01` one region runs from `main`'s first loop through the
+/// `let` copy into the read loop, and the `print` falls back. In `-02` the
+/// region of `main` falls back where it moves the borrowed argument, and the VM
+/// enters `total_of`'s loop once, which returns natively. A guard that refused
+/// the shared list would leave the loop to the VM, with no native yields.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_read_only_native_loop_over_a_shared_list_stays_native() {
+    for (source, expected, regions, exports) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/a_read_only_native_loop_over_a_shared_list_stays_native-01.wzi"
+            ),
+            "18900000 15\n",
+            1,
+            1,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/a_read_only_native_loop_over_a_shared_list_stays_native-02.wzi"
+            ),
+            "18900000 64\n",
+            2,
+            2,
+        ),
+    ] {
+        let (observed, transitions) = transitions_of(source, "a read-only loop");
+        assert_eq!(observed.failure, None);
+        assert_eq!(observed.stdout, expected);
+        assert_eq!(transitions.region_starts, regions, "{transitions:?}");
+        assert_eq!(transitions.vm_fallbacks, 1, "{transitions:?}");
+        assert_eq!(transitions.exports, exports, "{transitions:?}");
+        assert_eq!(transitions.yields, 200_000 / 4_000, "{transitions:?}");
+    }
+}
+
+/// A list shorter than a loop's index bound fails the loop's guard. The VM then
+/// runs that loop for the rest of the activation instead of re-entering native
+/// code at every turn. In `-01` `main` makes two region starts and two
+/// fallbacks: its first region leaves at `xs.len()`, and the read loop's one
+/// entry fails its guard. In `-02` each of the four activations of `partial`
+/// starts one region, which builds its list natively and fails the read loop's
+/// guard once. Re-entry at every turn makes 250,002 of each for `-01`.
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_failed_guard_does_not_re_enter_every_turn() {
+    for (source, expected, transitions_per_kind) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/a_failed_guard_does_not_re_enter_every_turn-01.wzi"
+            ),
+            "525000\n",
+            2,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/a_failed_guard_does_not_re_enter_every_turn-02.wzi"
+            ),
+            "531250\n",
+            4,
+        ),
+    ] {
+        let (observed, transitions) = transitions_of(source, "a failing guard");
+        assert_eq!(observed.failure, None);
+        assert_eq!(observed.stdout, expected);
+        assert_eq!(
+            transitions.region_starts, transitions_per_kind,
+            "{transitions:?}"
+        );
+        assert_eq!(
+            transitions.vm_fallbacks, transitions_per_kind,
+            "{transitions:?}"
+        );
+        assert_eq!(transitions.exports, transitions_per_kind, "{transitions:?}");
+    }
+}
+
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn a_yielding_native_loop_keeps_one_state() {

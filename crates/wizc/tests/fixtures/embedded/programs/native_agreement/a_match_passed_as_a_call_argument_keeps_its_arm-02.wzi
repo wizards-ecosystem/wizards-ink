@@ -1,0 +1,12 @@
+fn id(n: Int) -> Int {
+    n
+}
+
+fn show(o: Int?) uses io {
+    print("{id(match o { Some(q) => q, _ => 5 })}")
+}
+
+fn main() uses io {
+    show(Some(7))
+    show(None)
+}

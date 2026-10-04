@@ -5,6 +5,10 @@
 - Status: implemented and tested on `lane/native-cost` from base `b18b45c`; the quiet,
   pinned memory gate held at `eabd06d`, and one more run on the final tree is owed
 
+On 2026-10-03: the run owed above was made on the final tree on 2026-09-28 at `bd730d6`,
+and it held every row (the 2026-09-28 entry of [the benchmark
+record](../../benchmarks/memory/RESULTS.md), and What remains below).
+
 This record explains why the native tier's memory-benchmark rows `alloc_churn`,
 `green_fanout` and `cow_unique` ran 2x to 22x slower after `583a4a2` (2026-09-05,
 "Implement declared guest-call budgets and native continuations"), what restores their

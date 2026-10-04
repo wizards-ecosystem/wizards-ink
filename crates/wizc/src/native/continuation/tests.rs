@@ -846,6 +846,25 @@ fn a_cell_register_keeps_its_cell_across_a_native_region() {
     );
 }
 
+/// The VM runs a `match` whose value is a call's argument and native code
+/// starts at the call, so the argument comes from the VM's frame; the callee
+/// then overflows on the selected arm's value and traps as on the VM. Typed by
+/// the match's unreachable last write, the argument reached the callee as 0,
+/// which does not overflow.
+#[test]
+fn a_matched_call_argument_that_overflows_traps_like_the_vm() {
+    let source = "fn twice(n: Int) -> Int {\n    n * 2\n}\n\nfn main() uses io {\n    print(\"{twice(match Some(7) { Some(_) => 4611686018427387904, _ => 5 })}\")\n}\n";
+    let natively = run_through_vm(source, ExecutionProfile::default(), true);
+    let vm = run_through_vm(source, ExecutionProfile::default(), false);
+    assert!(
+        vm.failure
+            .as_deref()
+            .is_some_and(|failure| failure.contains("overflow")),
+        "{vm:?}"
+    );
+    assert_eq!((natively.stdout, natively.failure), (vm.stdout, vm.failure));
+}
+
 /// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then
 /// calls `run` there.
 #[inline(never)]

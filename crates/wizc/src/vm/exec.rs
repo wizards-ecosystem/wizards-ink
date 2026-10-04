@@ -184,6 +184,10 @@ struct Frame {
     native_resident: bool,
     #[cfg(not(target_family = "wasm"))]
     native_suppressed_pc: Option<usize>,
+    /// The loop regions whose list guards failed in this activation, which
+    /// the VM runs from then on.
+    #[cfg(not(target_family = "wasm"))]
+    native_refused: Vec<u32>,
     /// A chunk the scheduler ran before the frame existed, which the frame's
     /// next step takes as its result.
     #[cfg(not(target_family = "wasm"))]
@@ -719,6 +723,8 @@ impl<'a> Vm<'a> {
             #[cfg(not(target_family = "wasm"))]
             native_suppressed_pc: None,
             #[cfg(not(target_family = "wasm"))]
+            native_refused: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
             native_chunk: None,
         });
         let result = self.run_scheduled(Site { module, span });
@@ -836,6 +842,8 @@ impl<'a> Vm<'a> {
             native_resident: false,
             #[cfg(not(target_family = "wasm"))]
             native_suppressed_pc: None,
+            #[cfg(not(target_family = "wasm"))]
+            native_refused: Vec::new(),
             #[cfg(not(target_family = "wasm"))]
             native_chunk: None,
         });
@@ -1738,8 +1746,11 @@ impl<'a> Vm<'a> {
                 return self.step_native(index);
             }
             let suppressed = self.frames[index].native_suppressed_pc.take() == Some(pc);
+            let refused = native
+                .guarded_region(body, pc)
+                .is_some_and(|region| self.frames[index].native_refused.contains(&region));
             let supported = native.supports_region(body, pc);
-            if supported && !suppressed {
+            if supported && !suppressed && !refused {
                 self.resume_plan(index);
                 self.import_native(index);
                 return self.step_native(index);
@@ -2449,6 +2460,16 @@ impl<'a> Vm<'a> {
                 self.frames[index].native = Some(state);
                 let active = self.export_native(index);
                 self.frames[active].native_suppressed_pc = Some(self.frames[active].pc);
+                Ok(None)
+            }
+            NativeChunk::GuardFailed => {
+                self.frames[index].native = Some(state);
+                let active = self.export_native(index);
+                let frame = &mut self.frames[active];
+                frame.native_suppressed_pc = Some(frame.pc);
+                if let Some(region) = native.guarded_region(frame.body, frame.pc) {
+                    frame.native_refused.push(region);
+                }
                 Ok(None)
             }
             NativeChunk::Returned(value) => {

@@ -9,16 +9,17 @@ an `Int` and `pair.left != None` printed `1` where the VM prints `0`. Fixtures p
 shape found, so these shapes cannot return unseen, and two tests compile every corpus
 program natively and run every one with a `main` on both tiers through one launcher. The
 corpus alone does not catch the central defect: with it restored, every program outside the
-lane's fixtures still agrees.
+lane's fixtures still agrees. On 2026-10-03 an eleventh defect, a `match` passed as a call
+argument, is recorded in [its own section](#a-match-passed-as-a-call-argument-2026-10-03).
 
-- Date: 2026-09-26, revised 2026-09-27 after reviews 1 and 2
+- Date: 2026-09-26, revised 2026-09-27 after reviews 1 and 2, and on 2026-10-03
 - Lifecycle: implementation record
 - Change: `0425753` (the first repairs and tests), `e1ee597` (a fixture for the generic-payload
   shape), `f74759f` (constant-time FIFO scheduling in the simulation driver), `c78eb54` (one
   launcher for both tiers), `db969ac` (fused constructions and the corpus module groups),
   whose unit test `6774871`, `2cc0b42` and `8b28a13` revise, and `6a412ff` (modules from the
   whole directory, the launcher's refusal test), on `lane/native-correctness` from
-  `b18b45c`
+  `b18b45c`; the 2026-10-03 change on `lane/runtime-tcb` from `ff3358c`
 - Evidence classes: `tested` unless a paragraph says otherwise
 
 ## Terms
@@ -380,6 +381,96 @@ native) and `every_memory_workload_agrees_natively_and_on_the_vm` pass unchanged
 run test agrees on all seven workloads. Their timing was not measured here; the schema
 check's one site in them is described under defect 3.
 
+## A `match` passed as a call argument (2026-10-03)
+
+On 2026-10-02 the oracles lane's extraction relation found native code printing a different
+value from the VM: with `fn id(n: Int) -> Int { n }`,
+`print("{id(match Some(7) { Some(q) => 3, _ => 0 })}")` printed `3` on the VM and `0`
+natively. This section records the cause, the repair on `lane/runtime-tcb` and its tests.
+Evidence classes are `tested` unless a paragraph says otherwise.
+
+### What fails
+
+In every failing shape the body that holds the `match` also prints, so it is not a complete
+body, and native code enters it only at a native call and at that call's continuation. The
+VM runs the `match` and enters native code at the call. The run then printed `0` for the
+argument whichever arm the `match` took: in `main` and in a function, for an arm that is the
+bound value, twice in one expression, and with the `match` bound to a `let` before the call.
+A body that runs the whole `match` natively agreed, as did the same call with an `if` in
+place of the `match`. The programs are the round-3 reduction programs, those of the STATUS.md
+review, and variants made for this section, retained with the round-3 and round-4 task
+records.
+
+### Why
+
+The bytecode compiler records for each register "the one scalar representation a register
+has for its whole lifetime" (`Body.scalar_types`). It types a copy (a `Move`, a `Dup`, or a
+`Load`, `Borrow`, `TakeLoad`, `Store` or `TakeStore` of a local) by the latest write to the
+copy's source in program order (`copy_scalar_type` in `crates/wizc/src/vm/compile.rs`). A
+`match` lowers every arm's value into one result register and ends with a `Unit` write to
+that register after the last arm's jump, which no path reaches. In `main` of the reduction
+`n-id-match-in-main`, the arms write register 7 (`Int(7, 3)` at pc 7, `Int(7, 0)` at pc 14), `Unit(7)` follows at
+pc 16, and `Move(6, 7)` at pc 17 passes the result to the call at pc 18. Register 7 has no
+register-wide type, since it is written with two kinds, and register 6 is recorded as `Unit`.
+That is measured: a probe outside the repository printed every instruction's result type
+and every register's recorded type (retained with the round-4 task records).
+
+The native tier took that recorded type as a proof. `regional_kinds` gave register 6 the kind
+`Unit` for the whole body, and `scalar_kind_at` returned the recorded type before it looked at
+the writes reaching a point. At the native entry at the call, the resume entry gives each
+register it proves initialized with a known kind that kind's tag as a constant
+(`direct_scalar_kind_at`), so register 6 got the `Unit` tag. The call's argument check found a
+`Unit` where `id` takes an `Int`, the region fell back to the VM, and the export handed the
+VM a `Unit` in place of the `3` the VM had computed, so `id` returned `0`. The failing runs make
+3 region starts, 2 VM fallbacks and 2 exports, against 1 of each where the tiers agree, which
+is this sequence (`argued` from the counts and the code).
+
+Two experiments with a temporary unit test, not committed, establish the cause (its source
+and output are retained with the round-4 task records). Clearing register 6's recorded type in
+the compiled reduction makes native code print `3`, with 1 region start, 1 fallback and 1
+export. Setting the argument register's recorded type to `Unit` in the `if` program, which
+agrees as compiled, makes native code print `0`, with 3 region starts, 2 fallbacks and 2
+exports. A complete body escapes because its own native code writes the argument with an
+`Int` tag, which the call's check reads; the wrong kind does harm where the value comes from
+the VM's frame.
+
+This is the class [ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)
+names: a register-wide scalar fact may guide later code but never proves what an earlier
+producer wrote. The tree consumers that read a field's kind from a register's history, item B3
+of the same lane, are in the same class. Typing a copy by the latest write came with
+`current_scalar_types` in `8dd2223` (2026-08-31), and the native tier relied on the recorded
+type from `cd619af` (2026-08-29); the attribution is from source (`git log -S`), not from
+builds.
+
+### The repair
+
+`register_kinds` in `crates/wizc/src/native/preparation.rs` checks the recorded types the
+native tier relies on. A register that a copy writes keeps its recorded kind only if the
+copy's source holds that kind for its whole lifetime or, failing that, if the writes reaching
+the copy prove that kind there (`scalar_kind_at`). A dropped kind can unprove another copy,
+so the check repeats until nothing changes. `regional_kinds` starts from these kinds, and
+`scalar_kind_at` reads them in place of the compiler's types. In the reduction, register 6
+loses the `Unit` kind, because the writes reaching the copy are `Int`, `Int` and the
+unreachable `Unit`; the resume entry keeps the tag the VM wrote, the argument check passes,
+and `id` receives `3`. A copy whose source proves its kind keeps it, so native code over such
+registers is unchanged (`argued`). The bytecode compiler's types are not changed, and the
+native tier is the only reader of `scalar_types` outside the compiler; the other mentions
+build bodies with no types.
+
+### Tests
+
+| Test | Where | What it shows |
+| --- | --- | --- |
+| `a_match_passed_as_a_call_argument_keeps_its_arm` | `crates/wizc/tests/native_agreement.rs` | four fixtures agree on both tiers: interpolated in `main` (`-01`, prints `7`); in a function with an `Int?` parameter, called with `Some` and `None` (`-02`, `7` and `5`); twice in one expression, as two calls in one string and as two arguments of one call (`-03`, `7 8` and `11`); and bound to a `let`, in `main` and in a function (`-04`, `3`, `7` and `5`). At `2c63db3`, before the repair, native code printed `0` on every line of all four (measured with the probe above) |
+| `a_copy_keeps_its_register_wide_kind_only_where_its_source_proves_it` | `crates/wizc/src/native/preparation/tests.rs` | on a body built by hand like the `match`, the copy's `Unit` type is dropped and the kind at the call is unknown; a straight-line copy of a reused register keeps the kind of the write that reaches it |
+| `a_matched_call_argument_that_overflows_traps_like_the_vm` | `crates/wizc/src/native/continuation/tests.rs` | native code starts at the call and the callee overflows on the selected arm's value, with the VM's trap and site |
+
+With the repair, the four fixtures, the eight reduction programs of the round-3 records (the
+shrunk generated program among them) and the six programs of the STATUS.md review print the
+same output on both tiers, and the reduction in `main` makes 1 region start, 1 VM fallback
+and 1 export (measured with the probe rebuilt with the repair, retained with the round-4 task
+records).
+
 ## Limits
 
 - The tests show agreement on the corpus and the fixtures, not that no other projection,
@@ -387,3 +478,8 @@ check's one site in them is described under defect 3.
   `Option` field or recursive type.
 - The schema check runs wherever some schema holds a scalar at the projected field, not only
   for type-parameter payloads, until WIR-M records that fact.
+- On 2026-10-03: the bytecode compiler still types a copy by the latest write to its source
+  and still ends a `match` with an unreachable `Unit` write. The native tier no longer takes
+  such a type as proven, and any other reader of `scalar_types` would have to check copies the
+  same way. No timing was taken; the check makes a reaching-write query only for a copy whose
+  source does not hold the copy's recorded kind for its whole lifetime (`argued`).

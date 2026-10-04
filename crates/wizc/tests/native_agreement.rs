@@ -339,6 +339,118 @@ fn a_direct_body_runs_every_instruction_a_struct_fusion_would_cover() {
     );
 }
 
+/// `xs.len()` copies `xs` while the borrow that feeds `xs[...]` is live, and
+/// the copy makes the list shared. Every register that can hold the list
+/// reloads its tag after the copy, so the borrow and its owner stay paired when
+/// native code leaves for the VM at `len`.
+#[test]
+fn a_copied_list_reloads_its_tag_after_clone_object() {
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_copied_list_reloads_its_tag_after_clone_object-01.wzi"
+        ),
+        "main",
+        "358\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_copied_list_reloads_its_tag_after_clone_object-02.wzi"
+        ),
+        "main",
+        "1306 1279 1210\n",
+    );
+}
+
+/// Read loops over a list another binding shares agree on both tiers: one
+/// copied with `let`, a parameter the callee stores as a shared copy, and two
+/// parameters sharing one list, each loop with its own guard. Each list is built
+/// natively; `memory.rs` counts that such a loop stays native.
+#[test]
+fn a_read_only_guard_accepts_a_shared_list() {
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_read_only_guard_accepts_a_shared_list-01.wzi"
+        ),
+        "main",
+        "16274104 961\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_read_only_guard_accepts_a_shared_list-02.wzi"
+        ),
+        "weighted",
+        "285000 17\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_read_only_guard_accepts_a_shared_list-03.wzi"
+        ),
+        "pairs",
+        "450000 8\n",
+    );
+}
+
+/// A read loop and a write loop over a list shorter than their index bound fail
+/// their guards and agree on both tiers, the VM reading or writing with its own
+/// checks; `memory.rs` counts that the VM keeps such a region for the rest of
+/// the activation.
+#[test]
+fn a_failed_guard_stops_re_entry_for_the_activation() {
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_failed_guard_stops_re_entry_for_the_activation-01.wzi"
+        ),
+        "main",
+        "350000\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_failed_guard_stops_re_entry_for_the_activation-02.wzi"
+        ),
+        "main",
+        "99980000 100000004\n",
+    );
+}
+
+/// A `match` passed as a call argument keeps its selected arm's value natively:
+/// interpolated in `main` (`-01`), in a function (`-02`), twice in one
+/// expression (`-03`), and bound by a `let` first (`-04`). Each body prints, so
+/// the VM runs the match and native code starts at the call. The compiler
+/// types the copy that passes the result by the match's unreachable last
+/// write, `Unit`, so native code must take the argument's kind from the
+/// writes that reach the call.
+#[test]
+fn a_match_passed_as_a_call_argument_keeps_its_arm() {
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_match_passed_as_a_call_argument_keeps_its_arm-01.wzi"
+        ),
+        "main",
+        "7\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_match_passed_as_a_call_argument_keeps_its_arm-02.wzi"
+        ),
+        "show",
+        "7\n5\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_match_passed_as_a_call_argument_keeps_its_arm-03.wzi"
+        ),
+        "main",
+        "7 8\n11\n",
+    );
+    agree(
+        include_str!(
+            "fixtures/embedded/programs/native_agreement/a_match_passed_as_a_call_argument_keeps_its_arm-04.wzi"
+        ),
+        "main",
+        "3\n7\n5\n",
+    );
+}
+
 /// The launcher runs a native program only beside the program it was compiled
 /// from. Both runs replay a recording of the VM's run, so the replay's report
 /// of recorded events it never saw shows that the refused launch still

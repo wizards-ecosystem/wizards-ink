@@ -1,0 +1,10 @@
+fn main() uses io {
+    var xs: List<Int> = []
+    for i in 0..8 {
+        xs.push(i * 10)
+    }
+    for i in 0..100 {
+        xs[i % 8] = xs[xs.len() - 1 - i % 8] + i
+    }
+    print("{xs[0]} {xs[3]} {xs[7]}")
+}
