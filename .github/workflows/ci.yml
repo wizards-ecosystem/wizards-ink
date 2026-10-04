@@ -333,10 +333,11 @@ jobs:
   # Miri covers the aliasing rules the heap, the detached runtime and the native
   # tier's helpers rely on. Cranelift cannot run under it, and a full `interp::` run
   # outgrows the job, so the job runs a measured set: every `interp::heap::` test,
-  # the two tests that reach the remaining unsafe blocks, and every `native::` test
-  # that runs no compiled code. `scripts/miri_scope.py` owns that list, and native
-  # coverage of the same set proves first that it still reaches every unsafe block
-  # in the gated files except the ones only compiled code reaches.
+  # the two tests that reach the remaining unsafe blocks, and the native tier's
+  # state and helper tests that run no compiled code. `scripts/miri_scope.py` owns
+  # that list, and native coverage of the same set proves first that it still
+  # reaches every unsafe block in the gated files except the ones only compiled
+  # code reaches.
   miri:
     if: github.event_name == 'schedule' || inputs.run_soak
     runs-on: ubuntu-latest

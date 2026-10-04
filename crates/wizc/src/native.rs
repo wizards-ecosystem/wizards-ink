@@ -12911,6 +12911,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot open files under its isolation")]
     fn loops_keep_their_unchecked_list_accesses() {
         use super::list_guard_tests::{
             CONTINUATION, IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT,

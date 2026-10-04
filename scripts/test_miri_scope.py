@@ -142,19 +142,23 @@ def fixture():
 
 
 class FilterTests(unittest.TestCase):
-    def test_the_set_is_the_heap_module_the_two_named_tests_and_the_native_module(self):
+    def test_the_set_is_the_heap_module_the_two_named_tests_and_the_native_state_tests(self):
         arguments = filters()
         self.assertEqual(
-            arguments[:4],
+            arguments[:6],
             [
                 "interp::heap::",
                 "interp::value::tests::list_window_laws_ignore_hidden_storage_and_handle_aliasing",
                 "check::types::unifier_tests::"
                 "controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation",
-                "native::",
+                "native::continuation::",
+                "native::helper_tests::",
+                "native::tests::",
             ],
         )
         self.assertNotIn("interp::", arguments)
+        for analysis in ("native::", "native::dataflow::", "native::preparation::", "native::sign::"):
+            self.assertNotIn(analysis, arguments)
         for name in (
             "a_thousand_loads_in_one_machine_publish_once_and_consult_the_root_once",
             "cancelled_and_panicking_machines_leave_literal_counts_alone",

@@ -1,6 +1,6 @@
 //! The running thread's stack bounds, which the direct-call stack floor stays
-//! above. JIT-only: it serves compiled native code, which Miri cannot run, so
-//! it sits outside the Miri scope's coverage gate with the rest of `native`.
+//! above. It serves compiled native code and asks the platform through calls
+//! Miri cannot make, so it sits outside the Miri scope's coverage gate.
 
 use std::cell::OnceCell;
 
@@ -79,6 +79,7 @@ mod tests {
     /// The query is platform code this repository runs on Windows and Linux;
     /// the macOS arm compiles there but is not exercised here.
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call pthread_getattr_np")]
     fn a_thread_stack_low_bound_lies_below_its_live_frames_at_least_its_size_away() {
         const SIZE: usize = 256 * 1024;
         std::thread::Builder::new()
@@ -106,6 +107,7 @@ mod tests {
     /// A stack pointer outside the thread's own stack, as on a fiber, has no
     /// known bound, so no direct call is made there.
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot call pthread_getattr_np")]
     fn an_address_outside_the_thread_stack_has_no_known_bound() {
         let here = 0_u8;
         let here = std::hint::black_box(&raw const here) as usize;

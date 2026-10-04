@@ -2,9 +2,12 @@
 
 Miri runs a measured set rather than every `interp::` test: every `interp::heap::` test,
 the two tests outside the heap that reach the remaining unsafe blocks the interpreter
-and the compiler's own allocator execute, and every `native::` test. `--filters` prints
-the libtest arguments that select that set, one per line, so the workflow's coverage
-run, its Miri run and a local run all read the same list. Every test the crate marks
+and the compiler's own allocator execute, and the native tier's state and helper tests
+(`native::continuation::`, `native::helper_tests::` and `native::tests::`). The tier's
+analysis tests (dataflow, preparation, sign and the schema analysis) run no unsafe code
+and take hours under Miri, so they stay out. `--filters` prints the libtest arguments
+that select that set, one per line, so the workflow's coverage run, its Miri run and a
+local run all read the same list. Every test the crate marks
 `cfg_attr(miri, ignore)` is skipped by name in that list, so the native coverage run
 measures exactly the tests Miri executes rather than crediting a child process Miri
 never spawns or code Cranelift compiled, which Miri cannot run.
@@ -33,7 +36,9 @@ TESTS = (
     "interp::value::tests::list_window_laws_ignore_hidden_storage_and_handle_aliasing",
     "check::types::unifier_tests::"
     "controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation",
-    "native::",
+    "native::continuation::",
+    "native::helper_tests::",
+    "native::tests::",
 )
 FILES = (
     "crates/wizc/src/interp/heap.rs",
