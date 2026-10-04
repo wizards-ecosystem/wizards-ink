@@ -29,8 +29,8 @@ fn dependency_chains_use_the_default_stack_for_every_preparation_proof() {
         code.push(Op::Return(DEPTH));
         let program = without_scalar_annotations(code, DEPTH + 1);
         let body = &program.bodies[0];
-        let kinds = register_kinds(body);
-        assert!(scalar_kind_at(body, &kinds, before, DEPTH) == Some(ScalarKind::Int));
+        let kinds = register_kinds(body, &program);
+        assert!(scalar_kind_at(body, &program, &kinds, before, DEPTH) == Some(ScalarKind::Int));
 
         let mut code = vec![Op::Borrow(1, Root::Local(0))];
         for reg in 2..=DEPTH {
@@ -49,7 +49,16 @@ fn dependency_chains_use_the_default_stack_for_every_preparation_proof() {
             borrowed_list_origin(body, &program, before, DEPTH),
             Some((0, 0))
         );
-        assert!(scalar_kind_at(body, &register_kinds(body), before, DEPTH).is_none());
+        assert!(
+            scalar_kind_at(
+                body,
+                &program,
+                &register_kinds(body, &program),
+                before,
+                DEPTH
+            )
+            .is_none()
+        );
     })
     .join()
     .expect("native preparation uses the ordinary thread stack");
@@ -71,10 +80,32 @@ fn shared_dependencies_are_revisited_after_each_predecessor() {
         4,
     );
     let body = &program.bodies[0];
-    assert!(scalar_kind_at(body, &register_kinds(body), 7, 2) == Some(ScalarKind::Int));
+    let kinds = register_kinds(body, &program);
+    assert!(scalar_kind_at(body, &program, &kinds, 7, 2) == Some(ScalarKind::Int));
     program.bodies[0].code[6] = Op::Float(2, 4.0);
     let body = &program.bodies[0];
-    assert!(scalar_kind_at(body, &register_kinds(body), 7, 2).is_none());
+    let kinds = register_kinds(body, &program);
+    assert!(scalar_kind_at(body, &program, &kinds, 7, 2).is_none());
+}
+
+/// A register an instruction consumed holds nothing, so the kind it carried
+/// before proves nothing about it; the register it moved to keeps the kind.
+#[test]
+fn a_kind_proof_stops_at_a_consumed_register() {
+    let program = without_scalar_annotations(
+        vec![
+            Op::Int(0, 5),
+            Op::Move(1, 0),
+            Op::Int(2, 1),
+            Op::TakeProject(0, 2, 0),
+            Op::Return(0),
+        ],
+        3,
+    );
+    let body = &program.bodies[0];
+    let kinds = register_kinds(body, &program);
+    assert!(scalar_kind_at(body, &program, &kinds, 3, 1) == Some(ScalarKind::Int));
+    assert!(scalar_kind_at(body, &program, &kinds, 3, 0).is_none());
 }
 
 /// The compiler types a copy by the latest write to its source in program
@@ -114,9 +145,9 @@ fn a_copy_keeps_its_register_wide_kind_only_where_its_source_proves_it() {
         None,
     ];
     let body = &joined.bodies[0];
-    let kinds = register_kinds(body);
+    let kinds = register_kinds(body, &joined);
     assert!(kinds == [Some(ScalarKind::Bool), None, None]);
-    assert!(scalar_kind_at(body, &kinds, 8, 2).is_none());
+    assert!(scalar_kind_at(body, &joined, &kinds, 8, 2).is_none());
 
     let mut straight = program(
         vec![
@@ -137,6 +168,6 @@ fn a_copy_keeps_its_register_wide_kind_only_where_its_source_proves_it() {
         None,
         None,
     ];
-    let kinds = register_kinds(&straight.bodies[0]);
+    let kinds = register_kinds(&straight.bodies[0], &straight);
     assert!(kinds == [None, None, Some(ScalarKind::Int), Some(ScalarKind::Bool)]);
 }

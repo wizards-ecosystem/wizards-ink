@@ -468,7 +468,7 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
 }
 
 #[test]
-fn kind_proofs_read_past_a_consumed_register_and_producer_tracing_does_not() {
+fn producer_tracing_stops_at_a_consumed_register() {
     let program = program(
         vec![
             Op::Int(0, 5),
@@ -480,8 +480,6 @@ fn kind_proofs_read_past_a_consumed_register_and_producer_tracing_does_not() {
         3,
     );
     let body = &program.bodies[0];
-    assert_eq!(reaching_assignments(body, 3, 0), vec![(0, Op::Int(0, 5))]);
-    assert!(!entry_reaches_without_assignment(body, 3, 0));
     assert_eq!(
         reaching_writes(body, &program, 3, 0),
         vec![(1, Op::Move(1, 0))]

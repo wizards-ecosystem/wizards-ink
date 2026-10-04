@@ -1,5 +1,15 @@
 use super::*;
 
+/// The tags whose value a release only clears: scalars and trees.
+const CLEARED_TAGS: [i64; 6] = [
+    SLOT_INT,
+    SLOT_FLOAT,
+    SLOT_BOOL,
+    SLOT_UNIT,
+    SLOT_TREE_OBJECT,
+    SLOT_TREE_BORROWED,
+];
+
 /// A guest call to a direct body. It runs as a machine call with its
 /// admission counted inline when the call fits the allowance and the stack
 /// budget, leaves fuel after its entry and has a destination that owns
@@ -110,12 +120,20 @@ pub(super) fn emit_call(
 
     builder.switch_to_block(machine);
     let remaining = builder.ins().iadd_imm_s(fuel, -1);
-    let inline_summaries = kinds.iter().all(|kind| {
-        matches!(
-            kind,
-            DirectParameterKind::Scalar(_) | DirectParameterKind::Tree
-        )
-    });
+    // A guarded constant return stands for the call only where releasing the
+    // arguments is clearing them; a tagged argument shows that by its tag.
+    let mut cleared = None;
+    for (offset, kind) in kinds.iter().enumerate().take(count as usize) {
+        if *kind != DirectParameterKind::Tagged {
+            continue;
+        }
+        let tag = load_tag(builder, regs, start + offset as Reg);
+        let clears = emit_tag_in(builder, tag, &CLEARED_TAGS);
+        cleared = Some(match cleared {
+            Some(all) => builder.ins().band(all, clears),
+            None => clears,
+        });
+    }
     for summary in &context.guarded_returns[target.0 as usize] {
         let next_summary = builder.create_block();
         for condition in &summary.conditions {
@@ -132,18 +150,22 @@ pub(super) fn emit_call(
             builder.switch_to_block(next_condition);
         }
         let (value, tag) = summary_result(summary.result);
-        if inline_summaries {
-            for reg in start..start + count {
-                clear_reg(builder, regs, reg);
-            }
-            let value = builder.ins().iconst(types::I64, value);
-            let tag = builder.ins().iconst(types::I64, tag);
-            store_tagged(builder, regs, dst, value, tag);
-            regs.set_fuel(builder, remaining);
-            builder.ins().jump(continuation, &[]);
-        } else {
+        if let Some(cleared) = cleared {
+            let inline = builder.create_block();
+            let request = builder.create_block();
+            builder.ins().brif(cleared, inline, &[], request, &[]);
+            builder.switch_to_block(request);
             emit_request(builder, context, call, Some((value, tag)));
+            builder.switch_to_block(inline);
         }
+        for reg in start..start + count {
+            clear_reg(builder, regs, reg);
+        }
+        let value = builder.ins().iconst(types::I64, value);
+        let tag = builder.ins().iconst(types::I64, tag);
+        store_tagged(builder, regs, dst, value, tag);
+        regs.set_fuel(builder, remaining);
+        builder.ins().jump(continuation, &[]);
         builder.switch_to_block(next_summary);
     }
 

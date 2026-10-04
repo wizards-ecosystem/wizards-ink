@@ -23,7 +23,7 @@ pub(super) fn compile(source: &str) -> (crate::check::Checked, Program) {
 }
 
 #[derive(Debug, PartialEq)]
-struct Outcome {
+pub(super) struct Outcome {
     stdout: String,
     trap: Option<(String, FailureCause, ModuleId, Span)>,
 }
@@ -74,7 +74,7 @@ fn native_hot(source: &str) -> (crate::check::Checked, Program, NativeProgram) {
 /// Runs `main` on the VM, then natively with the transition counters reset, and
 /// returns the VM's outcome and the native run's transitions once the two agree
 /// on the output and on any trap's message and site.
-fn compare(
+pub(super) fn compare(
     program: &Program,
     checked: &crate::check::Checked,
     native: &NativeProgram,

@@ -10,16 +10,20 @@ shape found, so these shapes cannot return unseen, and two tests compile every c
 program natively and run every one with a `main` on both tiers through one launcher. The
 corpus alone does not catch the central defect: with it restored, every program outside the
 lane's fixtures still agrees. On 2026-10-03 an eleventh defect, a `match` passed as a call
-argument, is recorded in [its own section](#a-match-passed-as-a-call-argument-2026-10-03).
+argument, is recorded in [its own section](#a-match-passed-as-a-call-argument-2026-10-03). On
+2026-10-04 the kind proof stopped reading a register's history and the tree consumers read a
+field's kind from the schema
+([its own section](#tree-consumers-read-field-kinds-from-the-schema-2026-10-04)).
 
-- Date: 2026-09-26, revised 2026-09-27 after reviews 1 and 2, and on 2026-10-03
+- Date: 2026-09-26, revised 2026-09-27 after reviews 1 and 2, on 2026-10-03 and on
+  2026-10-04
 - Lifecycle: implementation record
 - Change: `0425753` (the first repairs and tests), `e1ee597` (a fixture for the generic-payload
   shape), `f74759f` (constant-time FIFO scheduling in the simulation driver), `c78eb54` (one
   launcher for both tiers), `db969ac` (fused constructions and the corpus module groups),
   whose unit test `6774871`, `2cc0b42` and `8b28a13` revise, and `6a412ff` (modules from the
   whole directory, the launcher's refusal test), on `lane/native-correctness` from
-  `b18b45c`; the 2026-10-03 change on `lane/runtime-tcb` from `ff3358c`
+  `b18b45c`; the 2026-10-03 and 2026-10-04 changes on `lane/runtime-tcb` from `ff3358c`
 - Evidence classes: `tested` unless a paragraph says otherwise
 
 ## Terms
@@ -454,8 +458,9 @@ loses the `Unit` kind, because the writes reaching the copy are `Int`, `Int` and
 unreachable `Unit`; the resume entry keeps the tag the VM wrote, the argument check passes,
 and `id` receives `3`. A copy whose source proves its kind keeps it, so native code over such
 registers is unchanged (`argued`). The bytecode compiler's types are not changed, and the
-native tier is the only reader of `scalar_types` outside the compiler; the other mentions
-build bodies with no types.
+native tier is the only code outside the compiler that relies on `scalar_types`: the
+verifier checks its length, a test and a benchmark print it, and the other mentions build
+bodies with no types.
 
 ### Tests
 
@@ -471,6 +476,120 @@ same output on both tiers, and the reduction in `main` makes 1 region start, 1 V
 and 1 export (measured with the probe rebuilt with the repair, retained with the round-4 task
 records).
 
+## Tree consumers read field kinds from the schema (2026-10-04)
+
+The 2026-09-22 review of the nonnegative analysis left one native item open: the kind proof
+`scalar_kind_at` stayed on reaching assignments, describing the kind a register last carried
+past the instructions that consume it, because tree consumers asked it about such registers
+and mapped an unproven kind to the tree tag; moving it onto the kill set then crashed the
+native tier on a generated program
+([that record](nonnegative-analysis-review-2026-09-19.md#what-this-does-not-settle)). This is
+item B3 of the native tier's open evidence for G-026. On 2026-10-04 `scalar_kind_at` answers
+from the kill set and every tree consumer takes a field's kind from the schema. This section
+records what was measured first, the change and its tests. Evidence classes are `tested`
+unless a paragraph says otherwise.
+
+### What still read past a consumption
+
+Defect 1's repair above had already taken the destination-register queries out of
+`emit_tree_take_project` and `direct_parameter_analysis`. At `fd9d7d3` a probe outside the
+repository computed both answers at every query the native tier made while the corpus test,
+the generated programs of `tests/differential.rs`, the memory, direct-call and main-thread
+tests and the library's `native::` tests compiled their programs. The answers differed at 556
+distinct queries, every one from the release lowering, about a register an earlier
+instruction had consumed: 534 an argument window of `Concat`, 14 the root of a `TakePlace` and
+8 a `Cleanup`. There the old answer was the `Int` the register had held and the kill set gave
+none. No query of a tree consumer differed, nor a construction's tags, a closure plan, a fused
+shuffle, a call's argument check, a resume entry or B7's copy check (measured; the probe kept
+the old answers, every test passed under it, and its patch and logs are retained with the
+round-4 task records).
+
+### The change
+
+- `scalar_kind_at` walks the writes reaching a point (`reaching_writes`,
+  `entry_reaches_without_write`), the kill set producer tracing already uses, and a reaching
+  write that does not assign the register, such as a consuming move, an argument window or a
+  writeback, proves nothing. The assignment-based queries are gone; nothing else used them.
+  Its callers are `construction_tags`, `register_kinds`, `scalar_closure_plan`, the fused
+  struct projection's shuffle check and `direct_scalar_kind_at`.
+- The release lowering, the one place that relied on the old answer, checks the register's
+  tag when no kind is proven, and clears a tree or an uninitialized register inline. A
+  consumed register is uninitialized, so releasing it stays one tag check with no helper call
+  (`argued`).
+- Projections: `emit_tree_take_project` and the `TakeProject` lowering tag the projected value
+  by the compiler's pointwise fact (`scalar_results`) or, without one, by the schema: no check
+  where no schema holds a scalar in that field, and the handle's schema at run time otherwise
+  (defect 3). Unchanged.
+- Constructions: `collect_tree_schemas`, `emit_tree_construct` and `fused_tree_wrappers` take
+  each field's tag from `construction_tags`, now a kill-set proof at the construction. A field
+  without a proof is a tree in the schema, and native code stores into it only after checking
+  the register's tag at run time, unless the field's unique producer is itself a construction
+  (`guaranteed_tree_value`); the construction helper refuses any tag the schema does not name.
+  So the tree tag stands for a value proven or checked to be a tree, never for an unproven kind
+  (`argued` from the code).
+- The direct parameter analysis took a projection the compiler did not prove scalar for a
+  tree, but "no scalar fact" covers both an aggregate field and a type-parameter payload, which
+  may hold an `Int`. `projection_is_tree` now asks the schema table: a projection yields a tree
+  only where no schema the source can have holds a scalar in that field. A match arm's
+  `IsVariant` and `JumpIfFalse` leading straight into the projection narrow the schemas to the
+  tested variant's (`tested_variant`); otherwise every unnested schema with that field counts.
+  A parameter not proven a tree is passed with its tag.
+- A guarded constant return (a direct body's constant result under a predicate on its
+  parameters) replaced a direct call only when every parameter was a scalar or a tree, because
+  taking it inline clears the arguments where a release would drop them. A tagged argument now
+  shows by its tag whether its release is a clear: an `Int`, `Float`, `Bool`, `Unit` or tree
+  takes the return inline, and anything else makes the call through the trampoline as before.
+  Without it, a parameter the schema reading no longer proves a tree loses its inlined return
+  (measured, below).
+
+### B7's copy check and the kill set
+
+B3 does not subsume B7's check, which stays the base of `regional_kinds`. They close different
+gaps. B7's check decides which register-wide types may stand for a register's kind at every
+point: `scalar_kind_at` and `direct_scalar_kind_at` return that kind before they look at any
+write, and it decides the resume entry's constant tags and whether a call's argument check
+runs. B3 changes the walk over the writes behind it. A wrong register-wide kind would mislead a
+scalar consumer whichever walk ran, and a walk that read past a consumption would mislead one
+whatever the register-wide kinds were. B7's check now proves a copy's kind on the kill set as
+well.
+
+### Tests
+
+| Test | Where | What it shows |
+| --- | --- | --- |
+| `a_tree_consumer_reads_field_kinds_from_the_schema` | `crates/wizc/tests/native_agreement.rs` | three fixtures agree on both tiers, with their transitions: `-01`, a box holding an `Int` whose generic payload `measure` passes to the generic `weight`, makes no VM fallback, 1 region start and no export, where `fd9d7d3` made 2,000, 6,001 and 4,000; `-02`, an `Int` and an `Option` payload in one loop, the same; `-03`, a recursive sum over `Node?` whose `Node` holds an `Int` in field 0, 1 VM fallback, 1 region start and 1 export, as at `fd9d7d3` |
+| `a_tagged_argument_takes_a_guarded_return_inline_only_where_its_release_clears_it` | `crates/wizc/src/native/schema_tests.rs` | `weight` takes its argument tagged; 2,000 calls with an `Int` take its constant return inline, with 2 call exits in the run, and 2,000 calls with a list go through the trampoline, with 2,000 |
+| `a_projection_is_a_tree_only_where_no_schema_holds_a_scalar_there` | `crates/wizc/src/native/schema_tests.rs` | `weight`'s parameter is passed tagged and `measure`'s stays a tree |
+| `a_match_arm_reads_the_schemas_of_its_variant` | same | `sum`'s parameter stays a tree, though `Node` holds an `Int` in the field a `Some` payload occupies |
+| `a_kind_proof_stops_at_a_consumed_register` | `crates/wizc/src/native/preparation/tests.rs` | the kind of a register a move consumed is unknown, and the move's destination keeps `Int` |
+
+`producer_tracing_stops_at_a_consumed_register` (`native/dataflow/tests.rs`, formerly
+`kind_proofs_read_past_a_consumed_register_and_producer_tracing_does_not`) keeps its
+producer-tracing assertions and loses the two on the removed queries, whose replacement is the
+kind-proof test above. `reaching_writes_include_loop_backedges_and_entry_paths` (formerly
+`reaching_assignments_...`) asserts the same instructions on the kill set.
+
+### Measurements
+
+With the probe built against `fd9d7d3` and against the change (debug builds, on a machine with
+other builds running; retained with the round-4 task records):
+
+- The seven memory workloads print the same and make the same transitions, in all nine
+  counters, at both (measured).
+- The 500 single-file programs of the corpus with a `main`, run natively: no exit code or output
+  changed, and three programs' transitions did. The fixtures `-01` and `-02` went from 2,000 VM
+  fallbacks, 6,001 region starts and 4,000 exports to none, 1 and none, and
+  `a_direct_predicate_checks_the_tag_before_the_schema_table-01` lost the one call exit it made
+  at `fd9d7d3` (measured).
+- The classification change alone, before the call lowering change, cost inlined returns:
+  `a_direct_predicate_checks_the_tag_before_the_schema_table-01` made 17 call exits for 1, its
+  `count` parameter no longer proven a tree because four structs hold a scalar in the field it
+  projects, and a probe program over a box of `Option`s made 2,002 for 2 and took 3.1 ms for
+  0.19 ms. With the whole change those are 0 and 2, and the probe program takes 0.18 ms
+  (measured, one run each).
+- `-01` took 44.0 ms natively at `fd9d7d3` and 2.3 ms with the change, against about 20 ms on
+  the VM (measured, one run each).
+
 ## Limits
 
 - The tests show agreement on the corpus and the fixtures, not that no other projection,
@@ -483,3 +602,15 @@ records).
   such a type as proven, and any other reader of `scalar_types` would have to check copies the
   same way. No timing was taken; the check makes a reaching-write query only for a copy whose
   source does not hold the copy's recorded kind for its whole lifetime (`argued`).
+- On 2026-10-04: WIR-M does not say whether a projection's type is a type parameter, so the
+  schema table is the direct parameter analysis's only witness, and outside a match arm's
+  variant test it counts every schema with the field. A concrete aggregate field whose index
+  holds a scalar in another type is then not proven a tree, and its argument is passed with its
+  tag. The call lowering still takes such a call's guarded constant return inline when the
+  argument's tag shows a tree, but a tagged argument costs a tag check and a second register in
+  the direct call (`argued`). Recording that fact in WIR-M, the change defect 3 names, would
+  let the analysis read the schema only for type-parameter payloads.
+- On 2026-10-04: a construction in a generic body whose field holds a scalar falls back to the
+  VM at every construction: the field is unproven, so its schema says tree, and the
+  construction refuses the scalar. A probe program that boxes an `Int` with a generic `wrap` in
+  each of 2,000 turns made 6,000 VM fallbacks at `fd9d7d3` and with the change (measured).
