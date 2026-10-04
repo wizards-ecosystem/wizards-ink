@@ -128,6 +128,27 @@ fn entry_zero_refuses_the_body_and_one_admits_it() {
     assert_eq!(out, "body\n");
 }
 
+/// The host passes no conformances, so it never enters a function with an
+/// interface bound.
+#[test]
+#[should_panic(expected = "the host enters no function with an interface bound")]
+fn the_host_enters_no_function_with_an_interface_bound() {
+    let _ = run(
+        "interface Describe {
+    fn describe(value: Self) -> String
+}
+
+fn show<T: Describe>(value: T) -> String {
+    value.describe()
+}
+
+fn main() {}
+",
+        1,
+        "show",
+    );
+}
+
 #[test]
 fn each_selected_test_has_a_fresh_root_budget_and_typed_result() {
     let (modules, checked) = load(ENTRY);

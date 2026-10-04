@@ -527,7 +527,6 @@ impl Context<'_> {
                 let (subject, args) = parts.split_first().expect("an interface obligation's type");
                 let answer = self.world.entails_in(
                     self.budget,
-                    self.module,
                     subject,
                     *interface,
                     args,

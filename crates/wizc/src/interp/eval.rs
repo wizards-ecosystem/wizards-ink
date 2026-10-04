@@ -159,6 +159,10 @@ impl<'a> Interp<'a> {
 
     pub(crate) fn call_named_fn_with(&mut self, id: FnId, args: Vec<Value>) -> Flow<Value> {
         let info = self.world().fn_info(id);
+        assert!(
+            info.witnesses.is_empty(),
+            "the host enters no function with an interface bound: no call chooses its conformances"
+        );
         let (module, body) = (info.module, info.body);
         let callee = CallableIdentity {
             module,

@@ -21,11 +21,12 @@ impl<'a> Walk<'a> {
             if let ExprKind::Name(name) =
                 materialize::copy_expr_kind(checker.budget, &checker.ast.expr(callee).kind)?
             {
-                // A requirement of a bound in scope is a candidate for the
-                // name, nearest when the first argument is the bounded
-                // parameter: the overload path asks once that argument is known.
+                // A requirement of a bound in scope is a candidate for a call
+                // with an argument it could dispatch on, nearest when that
+                // argument is the bounded parameter: the overload path asks
+                // once it is known.
                 if !checker.const_mode
-                    && checker.requirement_named(&name)?
+                    && checker.requirement_called(&name, &args)?
                     && !checker.binds_local(&name)?
                 {
                     walk.overload(expr, name, args, None, span)?;

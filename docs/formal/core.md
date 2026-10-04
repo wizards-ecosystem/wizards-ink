@@ -345,7 +345,8 @@ and compatibility consumers must report the unknown top.
   whose type parameters are `c`'s and whose parameter names after the receiver, parameter
   types, `inout` flags and result type equal `r`'s with `Self := head(params(c))` and the
   interface's parameters `:= args(c)`, and whose inferred authority is a subset of `r`'s
-  ceiling (an absent ceiling is empty);
+  ceiling (an absent ceiling is empty); every parameter `r` types as a function is lent
+  for the call, in `r` and in `f` alike;
 - no other function is attached to `c`.
 
 `[S-ENTAIL]` `Gamma |- tau : i<sigma*>` holds by exactly one of:
@@ -354,8 +355,9 @@ and compatibility consumers must report the unknown top.
 - (conformance) `tau = h(tau_1 .. tau_n)`, `c` is the conformance with head `h` and
   interface `i` whose arguments instantiate to `sigma*` under
   `theta = [params(c) := tau_1 .. tau_n]`, every structural bound of `c` holds of its
-  argument under `[S-TRAITS]`, and `Gamma |- theta(beta) : j<theta(rho*)>` for every
-  interface bound `(beta : j<rho*>)` of `c`.
+  argument under `[S-TRAITS]` judged from `c`'s own module, and
+  `Gamma |- theta(beta) : j<theta(rho*)>` for every interface bound `(beta : j<rho*>)` of
+  `c`. No part of the judgment depends on the module that asks.
 
 Coherence under `[S-CONFORM]` makes the conformance unique. A call to a function with
 interface bounds requires `[S-ENTAIL]` for each instantiated bound, with every type argument

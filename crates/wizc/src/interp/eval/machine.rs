@@ -2249,6 +2249,11 @@ impl Machine<'_, '_> {
         admission: CallAdmission,
     ) -> Action {
         let info = self.interp.world().fn_info(id);
+        assert_eq!(
+            args.len(),
+            info.params.len() + info.witnesses.len(),
+            "a named function is entered with its arguments and one dictionary per interface bound"
+        );
         let (module, body, callee, patterns) = (
             info.module,
             info.body,

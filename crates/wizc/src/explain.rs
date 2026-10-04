@@ -866,8 +866,8 @@ See docs/spec/10-traits.md.",
         "reserved-interface-name",
         "\
 An interface never takes the name of a derived trait (Show, Eq, Ord, Hash, Data, or
-Copy), so a bound such as `T: Ord` always means the trait, never an interface a reader
-would have to look up.
+Copy), declared or imported under it, so a bound such as `T: Ord` always means the
+trait, never an interface a reader would have to look up.
 
 See docs/spec/10-traits.md.",
     ),
@@ -1003,6 +1003,19 @@ call can go through it. The parameters of a struct, an enum, or an interface tak
 derived traits only: nothing calls through them.
 
 See docs/spec/10-traits.md.",
+    ),
+    (
+        "bounded-close",
+        "\
+A resource's `close` runs wherever the resource is cleaned up: at the end of a scope,
+on every exit, and while a panic unwinds. No call is written there to choose the
+conformances an interface bound asks for, so a `close` takes no interface bound,
+neither its own nor one its conformance gives it.
+
+Call the bounded function before the value is closed, or keep what `close` needs in the
+resource itself.
+
+See docs/spec/10-traits.md and docs/spec/12-resources.md.",
     ),
     (
         "bounded-fn-value",

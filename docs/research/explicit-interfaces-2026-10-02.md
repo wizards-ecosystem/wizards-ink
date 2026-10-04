@@ -5,10 +5,12 @@ This is the implementation record for
 explicit interfaces under
 [ADR-0133](../decisions/0133-an-interface-is-conformed-to-explicitly.md): what each
 delivery stage changed, the tests that hold it, the evidence class of each claim, and the
-design choices ADR-0133 leaves open. It decides nothing: each choice it records is a
-reserved spelling awaiting [the owner's sitting](../../GOVERNANCE.md#proposals), ADR-0133
-and [spec chapter 10](../spec/10-traits.md) govern, and [STATUS.md](../../STATUS.md) owns
-what holds today.
+design choices ADR-0133 leaves open. It decides nothing: each choice it records awaits
+[the owner's sitting](../../GOVERNANCE.md#proposals) and, under
+[ADR-0122](../decisions/0122-the-freeze-covers-what-compiles.md), freezes with the first
+program on `main` that compiles with it. ADR-0133 and
+[spec chapter 10](../spec/10-traits.md) govern, and [STATUS.md](../../STATUS.md) owns what
+holds today.
 
 G-046 lands in stages, each reviewed on its own under
 [ADR-0150](../decisions/0150-work-reaches-main-daily-by-reviewed-pull-request.md). Each
@@ -267,7 +269,10 @@ runs.
   dictionary `i` as capture `i`. At the end of each body's check, the checker records for
   each call to a bounded function how its types meet each bound, as entailment evidence
   in preorder (`ModuleTables.dictionaries`), and a backend builds the dictionaries from it
-  without deciding anything. `implemented`, and `tested` by
+  without deciding anything. ADR-0133 says interface-bounded generics add no
+  representation, and no value gains one: a dictionary is a hidden argument of a call, the
+  way of reaching the implementation that `E-REQUIRE` leaves to the backends.
+  `implemented`, and `tested` by
   `a_call_records_how_each_bound_is_met` in `crates/wizc/src/check/interfaces.rs` and by
   `dictionaries_are_settled_within_the_checks_budget` (the measured budget exactly, a unit
   under on work or storage, and a cancelled request).
@@ -278,20 +283,26 @@ runs.
   matching implementation. So an `inout` receiver is written back, the call-depth limit
   counts the call, and a trace names the implementation, exactly as for any call, and
   neither backend needs a new instruction or a function value. The VM's comparison is
-  linear in the number of conformances of the interface the program declares; a table
-  jump would make it constant, and nothing in the crucibles needs one. `implemented`, and
-  `tested` by every crucible below and by
-  `a_call_through_a_bound_meets_the_depth_limit_like_any_call` in
-  `crates/wizc/tests/traits.rs`, where the tree walker, the VM and the native tier print
-  nothing and fail the same way at the first call through a bound that would go one frame
-  too deep.
+  linear: after loading the dictionary and projecting its index, a call runs three
+  instructions (`Int`, `Eq`, `JumpIfFalse`) for each conformance it compares and none for
+  the last, so a call that reaches the k-th of the interface's N conformances, in
+  declaration order, runs 3 min(k, N - 1) dispatch instructions. A table jump would make
+  it constant, and nothing in the crucibles needs one. `implemented`, and `tested` by every
+  crucible below and by two tests in `crates/wizc/tests/traits.rs`:
+  `a_call_through_a_bound_meets_the_depth_limit_like_any_call`, where the tree walker, the
+  VM and the native tier print nothing and fail the same way at the first call through a
+  bound that would go one frame too deep, and
+  `a_panic_through_a_bound_is_traced_through_the_implementation`, where each backend's
+  trace of a panic inside an implementation runs from that implementation's frame through
+  the bounded function's to `main`'s.
 - The native tier runs the VM's code, so a call through a bound reaches it as compares, a
   tuple projection and a static call, which it compiles or, region by region, hands back
-  to the VM as it does for any code. Counted with the tier on, for four crucible programs:
-  the dispatch program started 4 native regions with 3 returns to the VM, the middleware
-  program 6 and 6, and the iterator and conditional-conformance programs started none, so
-  those runs are the VM's. `tested` that the tier agrees with the tree walker and the VM on
-  every crucible; `measured` for the counts, on one Windows run. A result register whose
+  to the VM as it does for any code. Counted with the tier on, in one Windows run of each
+  of the nine programs: the dispatch program started 4 native regions with 3 returns to
+  the VM, the middleware crucible 6 and 6, the error-conversion crucible 3 and 3, and the
+  six other crucibles none, so for those six the tier's agreement is the VM's. That the
+  tier agrees with the tree walker and the VM is `tested` on every crucible; the counts
+  are a measurement of that one run. A result register whose
   scalar kind differs between implementations takes each implementation's result through
   a register of its own kind before the shared one, the fix for a native mismatch the
   first run of `an_interface_bound_dispatches_on_every_backend` caught (`0` for `12`).
@@ -369,6 +380,64 @@ for `sum += n`, where ADR-0133's sketch writes `while let Some(n) = items.next()
 is not in the language yet. And a conversion is the helper `lift`, because `try` converts
 through `ConvertsTo` only under G-057.
 
+## Corrections after review
+
+A review of stages 2 and 3 ran small programs on every backend. It found programs the
+checker accepted and should have refused, and failure boundaries tested only on success.
+The corrections below landed after the corpus example; decisions 18 and 19 are new.
+
+- A requirement lends a parameter for the call only when it types it as a function
+  (decision 12). Before, it lent every parameter, so a closure passed through a bound for
+  an interface parameter (`handler: Handler`) was lent while a generic implementation
+  (`handler: H`) stored it, and the closure went on writing a variable of a frame that had
+  returned. Now that closure is held to the escaping rules, as when the function is called
+  directly, and an implementation is held to its requirement's own lending. `tested` by
+  `a_parameter_is_lent_only_when_the_requirement_types_it_as_a_function`.
+- A resource's `close` takes no interface bound (`bounded-close`, decision 18). Before,
+  cleanup called a bounded `close` with no dictionaries and stopped the host. `tested` by
+  `a_resource_close_takes_no_interface_bound`, for a `close` with a bound of its own and
+  for one whose conformance gives it one.
+- A type that holds `Never` is settled, so a bound it must meet and no conformance meets is
+  `missing-bound`. Before, entailment left it unknown, the call kept no dictionary, and
+  `show(panic)` stopped the host. `tested` by
+  `a_bound_met_by_a_type_that_holds_never_is_missing`. The tree walker also asserts,
+  wherever it enters a named function, that it passes one dictionary per interface bound,
+  and its host entry refuses a function with an interface bound (`tested` by
+  `the_host_enters_no_function_with_an_interface_bound`), so a route the checker misses
+  fails where the function is entered rather than inside it.
+- A conformance declares exactly its type's own parameters, so `conform Int<T> to Describe`
+  is `conformance-target`. Before, it stopped the checker, or stood in one module beside a
+  conformance of the same pair in another. `tested` by
+  `a_conformance_declares_exactly_its_types_own_parameters`.
+- Whether a type conforms no longer depends on the module that asks: a conformance's
+  derived bounds are judged where the conformance is declared (decision 19), and
+  entailment takes no asking module. Before, `Box<Token>`, for an opaque `Token`,
+  conformed in `Token`'s module and not in the next. `tested` by
+  `whether_a_type_conforms_is_one_answer_in_every_module`, which asks from both.
+- Inside a bounded function, a call by a requirement's name reaches the requirement only
+  with an argument the requirement could dispatch on, so `describe()` calls an ordinary
+  `describe` there as anywhere; an imported interface takes no derived trait's name
+  (decision 10); and a repeated requirement name is `duplicate-name`. `tested` by
+  `a_call_with_nothing_to_dispatch_on_resolves_by_name_as_anywhere`,
+  `an_imported_interface_takes_no_derived_trait_name` and
+  `an_interface_requires_each_name_once`.
+- The new failure boundaries are tested on the abnormal exit. The conformance pass joins
+  the late world boundaries, with exact and one-under bills on work, storage and
+  diagnostics and an error, a cancellation and a panic at its final poll, and signature
+  lowering's case there now lowers an interface and a conformance. Entailment has a row a
+  unit under on storage beside work, and an error, a cancellation and a panic at each of
+  its polls. The check of a bounded body, the settlement of its calls' dictionaries among
+  it, has an exact bill, a unit under on work and on storage, and an error, a cancellation
+  and a panic at every admission and poll, after which nothing more is charged
+  (`a_bounded_body_check_stops_cleanly_at_every_admission_and_poll`). That sweep found
+  three places, the conformance lookup, an implementation's signature match and
+  settlement, that charged for retiring their temporaries after a stop; each now returns
+  the stop first, as the rest of the checker does. `tested`.
+- The corpus agreement tests in `crates/wizc/tests/vm.rs` cover `examples/v0.3`, so the
+  example's VM output is held to the tree walker's, which its golden holds. `tested`.
+- The stage 3 section's dispatch cost, native counts and trace evidence are corrected in
+  place.
+
 ## What later work delivers
 
 G-046's stages are complete. `try` converting a propagated error through `ConvertsTo`,
@@ -378,13 +447,13 @@ with the ownership reading it needs (decision 9), is G-057's.
 
 ADR-0133 fixes the mechanism and says every spelling in its sketch is reserved, not
 frozen. Where it is silent, the implementation has to choose. Each choice below awaits
-**the owner's sitting**. Under ADR-0122 a choice can still change until a program compiles
-with it, and it freezes the first time one does. A program compiles with every choice
-whose status says so: those marked from stage 2 freeze when stage 2 reaches `main`, and
-those marked from stage 3 when stage 3 does, so the owner's sitting takes each up before
-its stage merges. A choice no program compiles with yet is a **reserved spelling**, and
-no spec chapter, diagnostic or explanation states one as settled law. From stage 3 no
-choice below is reserved.
+**the owner's sitting**. Under ADR-0122 what freezes is what compiles: the first time a
+program on `main` compiles with a form, the form's spelling and meaning freeze together. A
+refusal does not freeze, because a program rejected today that compiles tomorrow is not a
+break. So each status below names the accepted part that freezes, and when, and the
+refusals that stay open: stage 2 freezes the declaration forms, `interface` and `conform`
+with their parts, and stage 3 the bound spelling and calls through it. The owner's
+sitting takes up each accepted part before its stage merges.
 
 1. **A requirement names its receiver as an ordinary parameter of type `Self`:**
    `fn next(items: inout Self) -> Option<Item>`. `Self` names the conforming type, and
@@ -398,10 +467,10 @@ choice below is reserved.
      a parameter form no ordinary function has; and adding `Self` to the reserved type
      names, which the query layer would then offer in every module, where it means
      nothing.
-   - Status: compiles from stage 2, which refuses a requirement whose first parameter is
-     not of type `Self` (`requirement-receiver`, `tested` by
-     `a_requirement_takes_the_conforming_type_first`). It freezes when stage 2 reaches
-     `main`.
+   - Status: its accepted form, the receiver written `name: Self` or `name: inout Self`
+     with `Self` naming the conforming type only inside an interface, freezes when stage 2
+     reaches `main`. The refusal of any other first parameter (`requirement-receiver`,
+     `tested` by `a_requirement_takes_the_conforming_type_first`) stays open.
 2. **A requirement has no default body and no type parameters of its own.**
    - Reason: ADR-0133 makes requirements signatures that each conformance supplies, so
      what a conforming type does is written in its own conformance. The interface's own
@@ -413,12 +482,11 @@ choice below is reserved.
    - Refused: default bodies, under which a conforming type's behavior could come from
      the interface rather than its conformance; and requirement-level type parameters,
      which would need generic function values Wizzy does not have.
-   - Status: compiles from stage 2. The parser refuses a body (`requirement-body`),
-     `tested` by `a_malformed_interface_or_conformance_is_one_refusal_per_mistake`, and the
-     checker refuses type parameters (`generic-requirement`) and defaults
-     (`requirement-default`), `tested` by
-     `a_requirement_has_no_type_parameters_or_defaults`. It freezes when stage 2 reaches
-     `main`.
+   - Status: only refusals, which stay open after the merge: a body
+     (`requirement-body`, `tested` by
+     `a_malformed_interface_or_conformance_is_one_refusal_per_mistake`), and type
+     parameters (`generic-requirement`) and defaults (`requirement-default`), `tested` by
+     `a_requirement_has_no_type_parameters_or_defaults`.
 3. **An interface holds requirements only: no type or constant members.**
    - Reason: ADR-0133 defines an interface as a named set of function requirements. A
      type or constant member would be a second kind of member with its own resolution
@@ -427,10 +495,8 @@ choice below is reserved.
    - Refused: associated types and constants, in the manner of Rust's `type Item`, which
      would make an iterator's item a projection from the conforming type instead of an
      argument its conformance states.
-   - Status: compiles from stage 2. The parser refuses any member that is not a
-     requirement (`expected-requirement`), `tested` by
-     `a_malformed_interface_or_conformance_is_one_refusal_per_mistake`. It freezes when
-     stage 2 reaches `main`.
+   - Status: a refusal, which stays open after the merge (`expected-requirement`,
+     `tested` by `a_malformed_interface_or_conformance_is_one_refusal_per_mistake`).
 4. **A conformance has no visibility, and the functions in it keep their own.**
    - Reason: ADR-0133 makes the answer to whether a type meets an interface the same in
      every module that can ask, so a conformance cannot be private, and `pub` on it would
@@ -439,20 +505,21 @@ choice below is reserved.
    - Refused: requiring `pub` on a conformance, a marker with no effect; and a private
      conformance, which would make the answer depend on the module asking, the accidental
      conformance ADR-0133 rejects.
-   - Status: compiles from stage 2. The parser refuses `pub conform` (`pub-conformance`),
-     `tested` by `a_malformed_interface_or_conformance_is_one_refusal_per_mistake`. It
-     freezes when stage 2 reaches `main`.
+   - Status: its accepted part, a conformance that holds in every module while its
+     functions keep their own visibility, freezes when stage 2 reaches `main`. The refusal
+     of `pub conform` (`pub-conformance`, `tested` by
+     `a_malformed_interface_or_conformance_is_one_refusal_per_mistake`) stays open.
 5. **A `conform` block holds only the functions that implement its requirements.**
    - Reason: ADR-0133 says a conformance only asserts that its functions meet the
      interface, so a function in the block that meets no requirement would read as part
      of the conformance while asserting nothing. A helper the implementations share is an
      ordinary function at the top level of the module.
    - Refused: helpers inside the block.
-   - Status: compiles from stage 2. The parser refuses a member that is not a function
-     (`expected-implementation`), `tested` by
-     `a_malformed_interface_or_conformance_is_one_refusal_per_mistake`, and the checker
-     refuses a function that implements no requirement (`unknown-requirement`), `tested` by
-     `a_block_supplies_each_requirement_once`. It freezes when stage 2 reaches `main`.
+   - Status: only refusals, which stay open after the merge: a member that is not a
+     function (`expected-implementation`, `tested` by
+     `a_malformed_interface_or_conformance_is_one_refusal_per_mistake`), and a function
+     that implements no requirement (`unknown-requirement`, `tested` by
+     `a_block_supplies_each_requirement_once`).
 6. **The `conform` target declares its own parameters.** The target is a named type
    followed by exactly its own type parameters, in order, each with the bounds the
    conformance needs: `conform Pair<T: Describe> to Describe`. So
@@ -466,12 +533,13 @@ choice below is reserved.
    - Refused: conforming one instantiation, which needs overlap and specialization rules;
      and a separate parameter list on `conform` (`conform<T> Pair<T> to Describe`), a
      second place to declare parameters.
-   - Status: compiles from stage 2. The parser reads the target's angle brackets as
-     parameter declarations, `tested` by
-     `interface_and_conform_declarations_parse_into_their_own_nodes`, and the checker
-     refuses a parameter named like a type (`conformance-target`), `tested` by
-     `a_conformance_names_its_types_own_parameters`. It freezes when stage 2 reaches
-     `main`.
+   - Status: its accepted form, a header naming the type and then exactly its own
+     parameters, the conformance covering the type for every argument (`tested` by
+     `interface_and_conform_declarations_parse_into_their_own_nodes`), freezes when stage 2
+     reaches `main`. The refusals stay open: a parameter named like a type
+     (`conformance-target`, `tested` by `a_conformance_names_its_types_own_parameters`),
+     and a parameter count that is not the type's (`conformance-target`, `tested` by
+     `a_conformance_declares_exactly_its_types_own_parameters`).
 7. **One conformance per head and interface instance.** Interface arguments distinguish
    pairs: `conform ParseFailure to ConvertsTo<AppError>` and
    `conform ParseFailure to ConvertsTo<CliError>` are two pairs. Two conformances whose
@@ -485,9 +553,10 @@ choice below is reserved.
    - Refused: one conformance per interface name whatever its arguments, under which an
      error type could convert to one target only; and overlapping conformances ranked by
      specificity, which makes the answer depend on the ranking.
-   - Status: compiles from stage 2, which enforces it (`duplicate-conformance`, `tested`
-     by `one_conformance_per_pair_per_package_graph`). It freezes when stage 2 reaches
-     `main`.
+   - Status: its accepted part, interface arguments telling pairs apart, freezes when
+     stage 2 reaches `main`. The refusal of a second conformance of one pair
+     (`duplicate-conformance`, `tested` by `one_conformance_per_pair_per_package_graph`)
+     stays open.
 8. **The prelude's error-conversion interface is `ConvertsTo<Target>`, and its one
    requirement is `convert`:** `pub interface ConvertsTo<Target>` with
    `fn convert(error: Self) -> Target` and no `uses` clause, so it is authority-free as
@@ -500,8 +569,8 @@ choice below is reserved.
      name with no direction, such as `Convert<T>`, which leaves the reader to guess
      whether `T` is the source or the target.
    - Status: compiles from stage 3, which adds it to the prelude (`tested` by
-     `an_error_converts_through_the_prelude_interface`). It freezes when stage 3 reaches
-     `main`; `try` uses it under G-057, not G-046.
+     `an_error_converts_through_the_prelude_interface`). The names freeze when stage 3
+     reaches `main`; `try` uses the interface under G-057, not G-046.
 9. **Ownership is ADR-0133's rule read literally.** A conformance is accepted only where
    the program declares the conforming type or the interface. Every module of one program
    counts as one package until G-073 delivers packages, and a standard type conformed to
@@ -516,9 +585,12 @@ choice below is reserved.
    - Refused: widening the rule inside G-046, which would decide G-057's question before
      its crucible is written; and a compiler-owned table of conversions, which ADR-0133
      rejects.
-   - Status: compiles from stage 2, which enforces the literal rule
-     (`foreign-conformance`; see stage 2 for how it is tested). It freezes when stage 2
-     reaches `main`. The wider reading waits on G-057, not on G-046.
+   - Status: its accepted part, a program conforming any of its own types to any
+     interface and any type to its own interfaces, freezes when stage 2 reaches `main`.
+     The refusal of a conformance between a standard type and a standard interface
+     (`foreign-conformance`, `tested` by
+     `a_conformance_lives_with_the_type_or_the_interface`) stays open, and the wider
+     reading waits on G-057, not on G-046.
 10. **An interface never takes a derived trait's name** (`Show`, `Eq`, `Ord`, `Hash`,
     `Data` or `Copy`).
     - Reason: a bound names a derived trait or an interface, so an interface named `Ord`
@@ -528,8 +600,10 @@ choice below is reserved.
     - Refused: an interface that shadows a trait in the bounds of its own module, the
       scope-dependent reading ADR-0133 rejects for conformance; and a separate syntax for
       interface bounds, a second generic syntax beside bounds.
-    - Status: compiles from stage 2 (`reserved-interface-name`, `tested` by
-      `an_interface_takes_no_derived_trait_name`). It freezes when stage 2 reaches `main`.
+    - Status: a refusal, which stays open after the merge, for an interface declared
+      or imported under a trait's name (`reserved-interface-name`, `tested` by
+      `an_interface_takes_no_derived_trait_name` and
+      `an_imported_interface_takes_no_derived_trait_name`).
 11. **Interface bounds go on the type parameters of a function or a conformance only.**
     - Reason: only a call goes through an interface bound. The parameters of a struct, an
       enum or an interface take derived bounds, which say what a value may hold; an
@@ -537,10 +611,8 @@ choice below is reserved.
       code.
     - Refused: interface bounds on a type's own parameters, checked where the type is
       written with nothing to call through them.
-    - Status: compiles from stage 3, when a program first compiles with an interface
-      bound (`interface-bound-place`, `tested` by
-      `an_interface_bound_goes_where_a_call_can_go_through_it`). It freezes when stage 3
-      reaches `main`.
+    - Status: a refusal, which stays open after the merge (`interface-bound-place`,
+      `tested` by `an_interface_bound_goes_where_a_call_can_go_through_it`).
 12. **A function-typed requirement parameter is lent for the call.**
     - Reason: a caller through a bound cannot see which implementation runs, so the
       requirement fixes whether a callback may be kept. Lending it lets the caller pass a
@@ -552,9 +624,13 @@ choice below is reserved.
     - Consequence: an implementation that captures the callback in a closure of its own,
       as an onion middleware captures `next`, is refused (`requirement-mismatch`). The
       HTTP middleware crucible composes with hooks that run before and after the handler.
-    - Status: compiles from stage 2 (`tested` by
-      `an_implementation_has_its_requirements_signature`). It freezes when stage 2 reaches
-      `main`.
+    - Status: only a parameter the requirement types as a function is lent. One of any
+      other type is not, even an interface parameter a bound makes a function type, so a
+      closure passed for it is held to the escaping rules and an implementation may keep
+      it (`tested` by `an_implementation_has_its_requirements_signature` and
+      `a_parameter_is_lent_only_when_the_requirement_types_it_as_a_function`). The lending
+      binds callers from stage 3, when a call through a bound first compiles, and freezes
+      when stage 3 reaches `main`.
 13. **An implementation has exactly its requirement's signature**: the same parameter
     names after the receiver, no defaults, and no type parameters of its own, the
     conformance's parameters leading its own.
@@ -565,9 +641,8 @@ choice below is reserved.
     - Refused: matching by position alone, under which a label could name different
       parameters through a bound and on a concrete type; and defaults that a concrete call
       may omit and a call through a bound may not.
-    - Status: compiles from stage 2 (`requirement-mismatch`, `tested` by
-      `an_implementation_has_its_requirements_signature`). It freezes when stage 2 reaches
-      `main`.
+    - Status: a refusal, which stays open after the merge (`requirement-mismatch`,
+      `tested` by `an_implementation_has_its_requirements_signature`).
 14. **On a bounded parameter, the bound's requirements are the nearest candidates for a
     call by dot and by name**, and two bounds that require one name are ambiguous.
     - Reason: ADR-0133 keeps one dispatch path, UFCS, under which `x.f()` is `f(x)`. A
@@ -575,11 +650,12 @@ choice below is reserved.
       from.
     - Refused: a call qualified by the interface (`Describe.describe(x)`), a second call
       syntax; and choosing between two bounds' requirements by the order they are written.
-    - Status: compiles from stage 3 (`tested` by
+    - Status: its accepted part, a call by dot or by name on a bounded parameter reaching
+      the bound's requirement, freezes when stage 3 reaches `main` (`tested` by
       `a_call_on_a_bounded_parameter_reaches_the_requirement`,
-      `two_bounds_that_require_one_name_are_ambiguous` and
-      `an_interface_bound_dispatches_on_every_backend`). It freezes when stage 3 reaches
-      `main`.
+      `a_call_with_nothing_to_dispatch_on_resolves_by_name_as_anywhere` and
+      `an_interface_bound_dispatches_on_every_backend`). The ambiguity refusal (`tested` by
+      `two_bounds_that_require_one_name_are_ambiguous`) stays open.
 15. **A call through a bound carries its requirement's ceiling as authority, supplied by
     the caller's type argument, and every behavior facet.**
     - Reason: the implementation the call reaches is chosen by the caller's type argument,
@@ -587,9 +663,9 @@ choice below is reserved.
       behavior facets, so the call takes all of them.
     - Refused: tracking each conformance's facets to the call, which a generic body cannot
       see; and a facet clause on requirements, a declaration ADR-0133 does not have.
-    - Status: compiles from stage 3 (`tested` by
-      `a_logger_sink_keeps_its_authority_ceiling`, whose generic `log_all` declares the
-      ceiling it calls through). It freezes when stage 3 reaches `main`.
+    - Status: its accepted part, the call's summary, freezes when stage 3 reaches `main`
+      (`tested` by `a_logger_sink_keeps_its_authority_ceiling`, whose generic `log_all`
+      declares the ceiling it calls through).
 16. **A function with an interface bound is called and never passed as a value**
     (`bounded-fn-value`), by its own name or a module's.
     - Reason: each call passes the conformances its type arguments meet the bound with,
@@ -601,10 +677,9 @@ choice below is reserved.
     - Refused: function values that capture the conformances chosen where they are taken,
       a second kind of function value with a representation of its own; and dropping the
       bound from the value's type, after which no call could reach an implementation.
-    - Status: compiles from stage 3 (`tested` by
+    - Status: a refusal, which stays open after the merge (`tested` by
       `a_function_with_a_bound_is_called_not_passed` and by the refusal of
-      `an_interface_bound_dispatches_on_every_backend`). It freezes when stage 3 reaches
-      `main`.
+      `an_interface_bound_dispatches_on_every_backend`).
 17. **A bound's type argument is settled where the call is written.** A call to a bounded
     function whose bound names a type nothing in the program settles is `cannot-infer`;
     written type arguments settle it.
@@ -614,6 +689,28 @@ choice below is reserved.
     - Refused: choosing a conformance by default when the type is unsettled, such as the
       only conformance of the interface, under which adding a conformance anywhere would
       change what an existing call does.
-    - Status: compiles from stage 3 (`tested` by
-      `a_bound_whose_type_nothing_settles_cannot_be_inferred`). It freezes when stage 3
-      reaches `main`.
+    - Status: a refusal, which stays open after the merge (`tested` by
+      `a_bound_whose_type_nothing_settles_cannot_be_inferred`).
+18. **A resource's `close` takes no interface bound** (`bounded-close`).
+    - Reason: cleanup runs `close` at a scope's end, on every exit and while a panic
+      unwinds ([chapter 12](../spec/12-resources.md)), where no call is written to choose
+      the conformances a bound asks for; and it closes a resource held in a list or a map
+      from the value alone, which carries no type arguments to choose them from.
+    - Refused: cleanup that carries each closed value's conformances, chosen where its
+      owner's type is known, which every cleanup path on every backend would have to thread
+      through a generic owner's own bounds; and letting only an explicit call run a
+      bounded `close`, which would leave every implicit exit, a panic's among them, with
+      no `close` to run.
+    - Status: a refusal, which stays open after the merge (`tested` by
+      `a_resource_close_takes_no_interface_bound`), so a later design may accept a bounded
+      `close` without a break.
+19. **A conformance's derived bounds are judged where the conformance is declared.**
+    - Reason: ADR-0133 makes the answer to whether a type conforms the same in every
+      module that can ask, and an opaque type has its derived traits only in its own
+      module. Judged from the conformance's module, the answer is one, and a conformance
+      declared outside an opaque type's module finds none of the type's structure.
+    - Refused: judging from the asking module, which gave `Box<Token>` two answers; and
+      judging from the opaque type's own module, under which a conformance declared
+      elsewhere would show the type's hidden fields through `Show`.
+    - Status: it decides which programs compile, so it freezes when stage 3 reaches `main`
+      (`tested` by `whether_a_type_conforms_is_one_answer_in_every_module`).

@@ -1541,6 +1541,17 @@ impl World {
                 meter.grow(&mut assignments, &mut assignment_capacity, 1)?;
                 assignments.push(assignment);
                 if let Some(close) = named {
+                    if !self.fn_info(close).witnesses.is_empty() {
+                        meter.staged_diagnostic(
+                            staged,
+                            "bounded-close",
+                            self.fn_info(close).span,
+                            format_args!(
+                                "this `close` for `{}` has an interface bound, and cleanup runs it where no call chooses a conformance: a resource's `close` takes no interface bound",
+                                info.name
+                            ),
+                        )?;
+                    }
                     if info.is_pub && !self.fn_info(close).is_pub {
                         meter.staged_diagnostic_with_fixit(
                             staged,

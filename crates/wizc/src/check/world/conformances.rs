@@ -366,7 +366,7 @@ impl World {
                 }
                 meter.work(1)?;
                 drop(expected);
-                if matches!(given.ty, Ty::Fn(..)) && !given.nonescaping {
+                if wanted.nonescaping && matches!(given.ty, Ty::Fn(..)) && !given.nonescaping {
                     return Ok(Some(Mismatch::Escapes(index)));
                 }
             }
@@ -377,10 +377,10 @@ impl World {
             meter.work(1)?;
             drop(expected);
             Ok(None)
-        })();
+        })()?;
         meter.work(substitution.len())?;
         drop(substitution);
-        found
+        Ok(found)
     }
 }
 
@@ -403,19 +403,17 @@ impl World {
     pub(crate) fn entails_in(
         &self,
         budget: &dyn Budget,
-        from: ModuleId,
         ty: &Ty,
         interface: InterfaceId,
         args: &[Ty],
         scope: BoundScope<'_>,
     ) -> Result<Entailment, CompilerError> {
-        self.entails_with(&Controlled(budget), from, ty, interface, args, scope)
+        self.entails_with(&Controlled(budget), ty, interface, args, scope)
     }
 
     pub(super) fn entails_with<M: Policy>(
         &self,
         meter: &M,
-        from: ModuleId,
         ty: &Ty,
         interface: InterfaceId,
         args: &[Ty],
@@ -435,7 +433,7 @@ impl World {
             meter.work(1)?;
             meter.poll()?;
             let step = match ty {
-                Ty::Var(_) | Ty::Error | Ty::Never => {
+                Ty::Var(_) | Ty::Error => {
                     unknown = true;
                     None
                 }
@@ -460,7 +458,7 @@ impl World {
                     }
                     hit
                 }
-                _ => match self.conformance_for(meter, from, ty, interface, &args, scope)? {
+                _ => match self.conformance_for(meter, ty, interface, &args, scope)? {
                     None => {
                         if unsettled(meter, Some(ty), &args)? {
                             unknown = true;
@@ -506,10 +504,11 @@ impl World {
 
     /// The conformance of `ty`'s head to `interface<args>`, when one exists
     /// and the derived bounds it was declared with hold for `ty`'s arguments.
+    /// Those bounds are judged where the conformance is declared, so an opaque
+    /// type answers the same to every module that asks.
     fn conformance_for<M: Policy>(
         &self,
         meter: &M,
-        from: ModuleId,
         ty: &Ty,
         interface: InterfaceId,
         args: &[Ty],
@@ -535,7 +534,7 @@ impl World {
                 for (arg, traits) in actual.iter().zip(&info.bounds) {
                     for &trait_ in traits {
                         meter.work(1)?;
-                        if !meter.holds_trait(self, from, arg, trait_, scope.traits)? {
+                        if !meter.holds_trait(self, info.module, arg, trait_, scope.traits)? {
                             return Ok(None);
                         }
                     }
@@ -543,10 +542,10 @@ impl World {
                 return Ok(Some(ConformanceId(meter.index(index)?)));
             }
             Ok(None)
-        })();
+        })()?;
         meter.work(1)?;
         drop(actual);
-        found
+        Ok(found)
     }
 
     /// The conformance that comes before `id` for the same type and interface
@@ -709,6 +708,7 @@ fn instantiate_tys<M: Producer>(
 
 /// Whether a type or arguments still hold a part inference has not settled,
 /// or one that already failed: no conformance can be ruled out for them yet.
+/// `Never` is settled: it conforms to nothing.
 fn unsettled<M: Producer>(meter: &M, ty: Option<&Ty>, args: &[Ty]) -> Result<bool, M::Error> {
     meter.nodes(1)?;
     meter.prepay_retirement(1)?;
@@ -723,7 +723,7 @@ fn unsettled<M: Producer>(meter: &M, ty: Option<&Ty>, args: &[Ty]) -> Result<boo
     pending.extend(args);
     while let Some(ty) = pending.pop() {
         meter.work(1)?;
-        if matches!(ty, Ty::Var(_) | Ty::Error | Ty::Never) {
+        if matches!(ty, Ty::Var(_) | Ty::Error) {
             return Ok(true);
         }
         for child in ty.children() {
@@ -1295,6 +1295,7 @@ impl World {
                 }
                 _ => None,
             };
+            let lent = matches!(ty, Ty::Fn(..));
             let value = bootstrap::materialize::record(meter, || {
                 Ok(ParamSig {
                     label,
@@ -1303,7 +1304,7 @@ impl World {
                     ty,
                     default: None,
                     span: pattern.span,
-                    nonescaping: true,
+                    nonescaping: lent,
                 })
             })?;
             meter.grow(&mut params, &mut capacity, 1)?;
@@ -1417,7 +1418,7 @@ impl World {
                         capacity: check_capacity,
                     },
                 )?;
-                let head = Head::of(&ty);
+                let mut head = Head::of(&ty);
                 if head.is_none() && !matches!(ty, Ty::Error) {
                     diagnostics.error(
                         meter,
@@ -1427,6 +1428,20 @@ impl World {
                             "a conformance names a struct, an enum, or a built-in type, followed by its own type parameters"
                         ),
                     )?;
+                }
+                meter.work(1)?;
+                let takes = ty.children().count();
+                if head.is_some() && takes != info.generics as usize {
+                    diagnostics.error(
+                        meter,
+                        "conformance-target",
+                        span,
+                        format_args!(
+                            "`{}` takes {takes} type parameters and this conformance declares {}: a conformance names its type followed by exactly the type's own parameters",
+                            last.text, info.generics
+                        ),
+                    )?;
+                    head = None;
                 }
                 prepare_ty_drop(&ty, meter)?;
                 drop(ty);

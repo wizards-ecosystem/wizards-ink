@@ -435,7 +435,6 @@ impl Checker<'_> {
             let args = materialize::instantiate_tys(self.budget, &witness.args, type_args)?;
             let answer = world.entails_in(
                 self.budget,
-                self.module_id,
                 subject,
                 witness.interface,
                 &args,
@@ -443,9 +442,9 @@ impl Checker<'_> {
                     traits: &self.param_bounds,
                     interfaces: self.witnesses,
                 },
-            );
+            )?;
             retire_tys(self.budget, &args)?;
-            let steps = match answer? {
+            let steps = match answer {
                 Entailment::Holds(steps) => steps,
                 // The call's own obligation reports a missing conformance.
                 Entailment::Missing => return Ok(()),

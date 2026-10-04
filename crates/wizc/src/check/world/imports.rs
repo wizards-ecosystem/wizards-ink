@@ -225,6 +225,19 @@ impl World {
                             Ok(def)
                         })?;
                 }
+                (false, Some(ImportTarget::Interface(_)))
+                    if meter.parse_trait(alias)?.is_some() =>
+                {
+                    meter.diagnostic(
+                        diagnostics,
+                        bank,
+                        "reserved-interface-name",
+                        binding.span,
+                        format_args!(
+                            "`{alias}` is a derived trait, so no interface takes its name, imported or declared: a bound `T: {alias}` always means the trait"
+                        ),
+                    )?;
+                }
                 (false, Some(ImportTarget::Interface(id))) => {
                     info.storage
                         .interfaces

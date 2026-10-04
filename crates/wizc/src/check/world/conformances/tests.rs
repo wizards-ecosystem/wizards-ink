@@ -59,7 +59,7 @@ fn ask(
 ) -> Entailment {
     let control = CompilerControl::new(CompilerProfile::default());
     world
-        .entails_in(&control, USER, ty, interface, args, scope)
+        .entails_in(&control, ty, interface, args, scope)
         .unwrap()
 }
 
@@ -627,7 +627,7 @@ fn entailment_has_an_exact_budget_and_refuses_cleanly_below_it_or_cancelled() {
     let ty = Ty::List(Box::new(Ty::List(Box::new(Ty::Int))));
     let measured = CompilerControl::new(CompilerProfile::default());
     let answer = world
-        .entails_in(&measured, USER, &ty, describe, &[], EMPTY)
+        .entails_in(&measured, &ty, describe, &[], EMPTY)
         .unwrap();
     assert!(matches!(answer, Entailment::Holds(_)));
     let usage = measured.usage();
@@ -635,24 +635,102 @@ fn entailment_has_an_exact_budget_and_refuses_cleanly_below_it_or_cancelled() {
 
     let exact = control(usage.work, usage.storage);
     assert_eq!(
-        world
-            .entails_in(&exact, USER, &ty, describe, &[], EMPTY)
-            .unwrap(),
+        world.entails_in(&exact, &ty, describe, &[], EMPTY).unwrap(),
         answer
     );
     assert_eq!(exact.usage(), usage);
 
-    let short = control(usage.work - 1, usage.storage);
-    assert!(matches!(
-        world.entails_in(&short, USER, &ty, describe, &[], EMPTY),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
+    for short in [
+        control(usage.work - 1, usage.storage),
+        control(usage.work, usage.storage - 1),
+    ] {
+        assert!(matches!(
+            world.entails_in(&short, &ty, describe, &[], EMPTY),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
+    }
 
     let cancelled = CompilerControl::new(CompilerProfile::default());
     cancelled.cancel_handle().cancel();
     assert_eq!(
-        world.entails_in(&cancelled, USER, &ty, describe, &[], EMPTY),
+        world.entails_in(&cancelled, &ty, describe, &[], EMPTY),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(cancelled.usage().work, CompilerUsage::default().work);
+
+    let counting = PollStop::new(None);
+    world
+        .entails_in(&counting, &ty, describe, &[], EMPTY)
+        .unwrap();
+    let polls = counting.polls.get();
+    assert!(polls > 1);
+    for at in 1..=polls {
+        for stop in [Halt::Error, Halt::Cancel, Halt::Panic] {
+            let budget = PollStop::new(Some((at, stop)));
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                world.entails_in(&budget, &ty, describe, &[], EMPTY)
+            }));
+            match (stop, result) {
+                (Halt::Error, Ok(Err(error))) => assert_eq!(error, CompilerError::Invalidated),
+                (Halt::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
+                (Halt::Panic, Err(_)) => {}
+                _ => panic!("an unexpected outcome at poll {at}"),
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Halt {
+    Error,
+    Cancel,
+    Panic,
+}
+
+/// Counts polls, and stops at one of them when armed.
+struct PollStop {
+    control: CompilerControl,
+    target: Option<(usize, Halt)>,
+    polls: std::cell::Cell<usize>,
+}
+
+impl PollStop {
+    fn new(target: Option<(usize, Halt)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            polls: std::cell::Cell::new(0),
+        }
+    }
+}
+
+impl Budget for PollStop {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if let Some((at, halt)) = self.target
+            && at == poll
+        {
+            match halt {
+                Halt::Error => return Err(CompilerError::Invalidated),
+                Halt::Cancel => {
+                    self.control.cancel_handle().cancel();
+                }
+                Halt::Panic => panic!("injected stop in entailment"),
+            }
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
 }

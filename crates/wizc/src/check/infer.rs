@@ -1007,18 +1007,40 @@ impl<'a> Checker<'a> {
         Ok(found)
     }
 
-    /// Whether a bound in scope supplies a requirement named `name`, which a
-    /// call by name may then reach.
-    fn requirement_named(&self, name: &str) -> CheckResult<bool> {
+    /// Whether a call by `name` with these arguments can reach a requirement
+    /// of a bound in scope: a bound requires the name, and the call's first
+    /// argument is unlabelled or labelled as that requirement's receiver.
+    fn requirement_called(&self, name: &str, args: &[ast::Arg]) -> CheckResult<bool> {
+        let Some(first) = args.first() else {
+            return Ok(false);
+        };
         for witness in self.witnesses {
             self.budget.work(1)?;
             for requirement in &self.world.interface_info(witness.interface).requirements {
                 self.budget.work(1)?;
-                if crate::compiler_control::materialize::text_eq(
+                if !crate::compiler_control::materialize::text_eq(
                     self.budget,
                     &requirement.name,
                     name,
                 )? {
+                    continue;
+                }
+                let receives = match &first.label {
+                    None => true,
+                    Some(label) => match requirement
+                        .params
+                        .first()
+                        .and_then(|param| param.label.as_deref())
+                    {
+                        Some(own) => crate::compiler_control::materialize::text_eq(
+                            self.budget,
+                            own,
+                            &label.text,
+                        )?,
+                        None => false,
+                    },
+                };
+                if receives {
                     return Ok(true);
                 }
             }

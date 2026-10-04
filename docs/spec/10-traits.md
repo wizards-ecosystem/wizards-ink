@@ -187,10 +187,12 @@ fn main() uses io {
   ([ADR-0080](../decisions/0080-uses-projects-nominal-captures.md)).
 - A function-typed requirement parameter is lent for the call: a caller may pass a closure
   that captures its `var`s, so no implementation stores it, returns it, or captures it in
-  a closure of its own ([chapter 5](05-functions.md)).
+  a closure of its own ([chapter 5](05-functions.md)). A parameter of any other type is
+  not lent, even one a bound makes a function type: a closure passed for it is held to
+  the escaping rules, and an implementation may keep it.
 - `pub interface` exports the interface, and its requirements may not name a private type
-  (`private-in-public`). An interface's name is never one of the six traits'
-  (`reserved-interface-name`), so `T: Ord` always means the trait.
+  (`private-in-public`). An interface's name is never one of the six traits', declared
+  or imported (`reserved-interface-name`), so `T: Ord` always means the trait.
 - An interface is not a type: `fn show(x: Describe)` is `interface-as-type`. A function
   takes any conforming type through a bounded type parameter, `fn show<T: Describe>(x: T)`.
 
@@ -204,7 +206,15 @@ conform Pair<T: Describe> to Describe { ... }
   order, each with the bounds the conformance needs: `conform Point to Describe`,
   `conform List<T: Show> to Describe`. The conformance covers the type for every argument;
   a parameter named like a type, as in `conform List<Int> to Describe`, is
-  `conformance-target`. The type may be a struct, an enum, or a built-in or prelude type.
+  `conformance-target`, and so is a parameter count that is not the type's, as in
+  `conform Int<T> to Describe`. The type may be a struct, an enum, or a built-in or
+  prelude type.
+- A conformance's derived bounds, as in `conform List<T: Show> to Describe`, are judged
+  where the conformance is declared, so whether a type meets them is one answer in every
+  module. An opaque type has its derived traits only in its own module
+  ([chapter 9](09-modules.md#opaque-public-types)), so when that module is not the
+  conformance's, `List<Token>` for an opaque `Token` conforms in no module, `Token`'s own
+  included.
 - The block holds one function for each requirement, with the requirement's name, and
   nothing else (`expected-implementation`, `missing-requirement`,
   `duplicate-implementation`, `unknown-requirement`). Each is an ordinary function of the
@@ -237,7 +247,9 @@ that.
 A type conforms to an interface in at most one place in a program. A second conformance
 is `duplicate-conformance`, naming the module of the first, wherever the two are declared.
 Interface arguments tell interfaces apart: `conform ParseFailure to ConvertsTo<AppError>`
-and `conform ParseFailure to ConvertsTo<CliError>` are two pairs. Two conformances whose
+and `conform ParseFailure to ConvertsTo<CliError>` are two pairs. Their implementations are
+two functions named `convert` whose first parameter is a `ParseFailure`, overloads of one
+name, so the two conformances are declared in different modules. Two conformances whose
 arguments could be equal, such as `conform Box<T> to ConvertsTo<T>` beside
 `conform Box<T> to ConvertsTo<Int>`, are one pair.
 
@@ -252,9 +264,12 @@ function's or a conformance's type parameters take an interface bound
 On a receiver whose type is a bounded parameter, the bound's requirements are the
 nearest candidates for a call by dot or by name, so `value.describe()` and
 `describe(value)` call the requirement; two bounds of one parameter that both require the
-name are `ambiguous-call`. On a concrete receiver the call is ordinary UFCS and resolves
-to the function the conformance declared. There is no second dispatch path: a requirement
-call runs the implementation that the type argument's conformance supplies.
+name are `ambiguous-call`. A call by name reaches a requirement only with an argument it
+could dispatch on, its first, unlabelled or labelled as the receiver, so inside a bounded
+function `describe()` calls an ordinary `describe` as it does anywhere. On a concrete
+receiver the call is ordinary UFCS and resolves to the function the conformance declared.
+There is no second dispatch path: a requirement call runs the implementation that the type
+argument's conformance supplies.
 
 A call through a bound carries its requirement's ceiling as authority, supplied by the
 caller's type argument, and every behavior facet, because the implementation it reaches is
@@ -309,6 +324,8 @@ function is written, from the type arguments there, so:
 - A function with an interface bound is called and never passed as a value
   (`bounded-fn-value`), because a function type has no place for the conformances a call
   passes. A closure that makes the call is a value: `values.map(fn(v) { describe(v) })`.
+- A resource's `close` takes no interface bound (`bounded-close`), because cleanup runs it
+  where no call chooses a conformance ([chapter 12](12-resources.md)).
 
 ### What interfaces do not have
 

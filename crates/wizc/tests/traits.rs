@@ -485,6 +485,7 @@ fn every_interface_code_is_explained() {
         "foreign-conformance",
         "interface-bound-place",
         "bounded-fn-value",
+        "bounded-close",
     ] {
         let explanation = wizc::explain::explain(code).expect("an explanation");
         assert!(!explanation.contains("unchecked-interface"), "{code}");
@@ -871,29 +872,28 @@ fn an_interface_bound_dispatches_on_every_backend() {
     );
 }
 
-/// A call through a bound is an ordinary call, so the guest-call depth limit
-/// refuses it like any other: the tree walker, the VM and the native tier
-/// print the same output and fail the same way at the first call through a
-/// bound that would go one frame too deep.
-#[test]
-fn a_call_through_a_bound_meets_the_depth_limit_like_any_call() {
-    std::thread::spawn(|| {
-        let source = include_str!(
-            "fixtures/embedded/programs/interfaces/an_interface_bound_dispatches_on_every_backend-01.wzi"
-        );
+/// The exit code, failure and output of `source` on the tree walker, the VM
+/// and the native tier, each run under `profile`.
+fn outcomes_everywhere(
+    source: &'static str,
+    profile: wizc::execution::ExecutionProfile,
+) -> Vec<(&'static str, u8, Option<String>, String)> {
+    std::thread::spawn(move || {
         let loaded = project::with_prelude(group(source, &[])).unwrap();
         let checked = project::check_modules(&loaded, 0).unwrap();
+        for table in checked.module_tables() {
+            assert!(table.diagnostics.is_empty(), "{:?}", table.diagnostics);
+        }
         let units: Vec<_> = loaded.iter().map(|module| module.unit()).collect();
         let launch = wizc::authority::Launch::unflagged(&checked);
-        let profile = wizc::execution::ExecutionOptions { max_call_depth: 2 }
-            .validate()
-            .unwrap();
         let program = wizc::vm::compile(&checked, &units).expect("the program compiles");
         let native = wizc::native::NativeProgram::compile(&program).expect("it lowers natively");
         let mut outcomes = Vec::new();
         for backend in ["tree walker", "VM", "native tier"] {
-            let mut driver =
-                wizc::runtime::SimulationDriver::with_profile(wizc::interp::eval::TEST_SEED, profile);
+            let mut driver = wizc::runtime::SimulationDriver::with_profile(
+                wizc::interp::eval::TEST_SEED,
+                profile,
+            );
             driver.strategy = wizc::runtime::ScheduleStrategy::Fifo;
             let outcome = match backend {
                 "tree walker" => wizc::interp::run_main_with_profile(
@@ -920,19 +920,88 @@ fn a_call_through_a_bound_meets_the_depth_limit_like_any_call() {
             };
             outcomes.push((backend, outcome.code, outcome.failure, driver.stdout));
         }
-        for (backend, code, failure, stdout) in &outcomes {
-            assert_eq!(*code, 1, "{backend}");
-            assert_eq!(stdout, "", "{backend}");
-            let failure = failure.as_deref().expect("a failure");
-            assert!(
-                failure.contains("resource limit reached: guest-call-depth (limit 2, attempted 3)"),
-                "{backend}: {failure}"
-            );
-            assert_eq!(Some(failure), outcomes[0].2.as_deref(), "{backend}");
-        }
+        outcomes
     })
     .join()
-    .expect("no panic");
+    .expect("no panic")
+}
+
+/// A call through a bound is an ordinary call, so the guest-call depth limit
+/// refuses it like any other: the tree walker, the VM and the native tier
+/// print the same output and fail the same way at the first call through a
+/// bound that would go one frame too deep.
+#[test]
+fn a_call_through_a_bound_meets_the_depth_limit_like_any_call() {
+    let profile = wizc::execution::ExecutionOptions { max_call_depth: 2 }
+        .validate()
+        .unwrap();
+    let outcomes = outcomes_everywhere(
+        include_str!(
+            "fixtures/embedded/programs/interfaces/an_interface_bound_dispatches_on_every_backend-01.wzi"
+        ),
+        profile,
+    );
+    for (backend, code, failure, stdout) in &outcomes {
+        assert_eq!(*code, 1, "{backend}");
+        assert_eq!(stdout, "", "{backend}");
+        let failure = failure.as_deref().expect("a failure");
+        assert!(
+            failure.contains("resource limit reached: guest-call-depth (limit 2, attempted 3)"),
+            "{backend}: {failure}"
+        );
+        assert_eq!(Some(failure), outcomes[0].2.as_deref(), "{backend}");
+    }
+}
+
+const PANICS_THROUGH_A_BOUND: &str = "interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Point {
+    x: Int
+}
+
+conform Point to Describe {
+    fn describe(point: Point) -> String {
+        panic(\"no description for {point.x}\")
+    }
+}
+
+fn show<T: Describe>(value: T) -> String {
+    value.describe()
+}
+
+fn main() uses io {
+    print(\"before\")
+    print(show(Point(x: 7)))
+}
+";
+
+/// A panic inside an implementation reached through a bound is traced like
+/// any panic: on every backend the trace runs from the implementation's frame
+/// through the bounded function's to `main`'s.
+#[test]
+fn a_panic_through_a_bound_is_traced_through_the_implementation() {
+    let outcomes = outcomes_everywhere(
+        PANICS_THROUGH_A_BOUND,
+        wizc::execution::ExecutionProfile::default(),
+    );
+    for (backend, code, failure, stdout) in &outcomes {
+        assert_eq!(*code, 1, "{backend}");
+        assert_eq!(stdout, "before\n", "{backend}");
+        let failure = failure.as_deref().expect("a failure");
+        assert!(
+            failure.starts_with("panic: no description for 7\n"),
+            "{backend}: {failure}"
+        );
+        let frames: Vec<&str> = failure
+            .lines()
+            .filter_map(|line| line.strip_prefix("  in "))
+            .map(|frame| frame.split(" at ").next().unwrap_or(frame))
+            .collect();
+        assert_eq!(frames, ["describe", "show", "main"], "{backend}: {failure}");
+        assert_eq!(Some(failure), outcomes[0].2.as_deref(), "{backend}");
+    }
 }
 
 const SHAPES: &str = include_str!("fixtures/embedded/programs/interfaces/shapes-01.wzi");

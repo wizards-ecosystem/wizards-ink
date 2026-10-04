@@ -71,7 +71,8 @@ import geometry.Shape as Shape      // a pub type inside that module
 - A path may end at a `pub` interface the same way, `import shapes.Describe as Describe`,
   and the binding then names the interface in this file's bounds and conformances
   ([chapter 10](10-traits.md#interfaces)). An interface and a type share a module's names,
-  so one binding cannot be both.
+  so one binding cannot be both, and the binding is never a derived trait's name
+  (`reserved-interface-name`), so `T: Ord` means the trait in every file.
 - **Case is grammar in the path too.** A `snake_case` last segment names a module and an
   `UpperCamel` one names a type, and the binding takes that segment's class:
   `import lexer.TokenKind as tok` is a naming error.

@@ -639,6 +639,45 @@ enum LateBoundary {
     Overloads,
     PublicSignatures,
     ResourceCleanups,
+    Conformances,
+}
+
+/// An interface, a struct whose fields repeat a name, and a conformance:
+/// signature lowering reads all three.
+const LATE_SIGNATURES: &str = "interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Record {
+    value: Int
+    value: Int
+}
+
+conform Record to Describe {
+    fn describe(record: Record) -> String {
+        \"record\"
+    }
+}
+";
+
+/// A conformance whose implementation returns the wrong type.
+const LATE_CONFORMANCES: &str = "interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Point {}
+
+conform Point to Describe {
+    fn describe(point: Point) -> Int {
+        0
+    }
+}
+";
+
+fn late_source(source: &str) -> ast::Module {
+    let lowered = crate::lower::lower(source).unwrap();
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    lowered.module.clone()
 }
 
 fn late_name(text: &str, start: u32) -> ast::Name {
@@ -673,36 +712,17 @@ struct LateFixture {
 
 impl LateFixture {
     fn new(kind: LateBoundary) -> Self {
-        let mut module = ast::Module::default();
+        let mut module = match kind {
+            LateBoundary::LowerSignatures => late_source(LATE_SIGNATURES),
+            LateBoundary::Conformances => late_source(LATE_CONFORMANCES),
+            _ => ast::Module::default(),
+        };
         module.exprs.push(ast::Expr {
             kind: ast::ExprKind::Tuple(Vec::new()),
             span: Span::new(0, 1),
         });
         match kind {
-            LateBoundary::LowerSignatures => {
-                module.types.push(ast::TypeRef {
-                    kind: ast::TypeRefKind::Path {
-                        segments: vec![late_name("Int", 2)],
-                        args: Vec::new(),
-                    },
-                    span: Span::new(2, 3),
-                });
-                let mut item = match late_struct("Record", 3, false, false, false) {
-                    ast::Item::Struct(item) => item,
-                    _ => unreachable!(),
-                };
-                item.fields.extend([
-                    ast::Field {
-                        name: late_name("value", 4),
-                        ty: ast::TypeId(0),
-                    },
-                    ast::Field {
-                        name: late_name("value", 5),
-                        ty: ast::TypeId(0),
-                    },
-                ]);
-                module.items.push(ast::Item::Struct(item));
-            }
+            LateBoundary::LowerSignatures | LateBoundary::Conformances => {}
             LateBoundary::OpaqueCopy => {
                 module.items.extend([
                     late_struct("Linear", 2, true, false, false),
@@ -748,6 +768,7 @@ impl LateFixture {
             LateBoundary::OpaqueCopy | LateBoundary::PublicSignatures => "Hidden",
             LateBoundary::Overloads => "Range",
             LateBoundary::ResourceCleanups => "Handle",
+            LateBoundary::Conformances => "Point",
         };
         let primary = if matches!(kind, LateBoundary::Overloads) {
             world.range
@@ -782,6 +803,20 @@ impl LateFixture {
             }
             LateBoundary::ResourceCleanups => {
                 world.structs[primary.0 as usize].close = Some(FnId(u32::MAX));
+            }
+            LateBoundary::Conformances => {
+                let budget = CompilerControl::new(CompilerProfile::default());
+                let mut lowered = Vec::new();
+                world
+                    .lower_signatures(
+                        &budget,
+                        module_id,
+                        &module,
+                        &mut lowered,
+                        &TableStorage::default(),
+                    )
+                    .unwrap();
+                assert!(lowered.is_empty(), "{lowered:?}");
             }
             _ => {}
         }
@@ -832,6 +867,12 @@ impl LateFixture {
                 &mut self.diagnostics,
                 &self.storage,
             ),
+            LateBoundary::Conformances => self.world.check_conformances_in(
+                budget,
+                self.module_id,
+                &mut self.diagnostics,
+                &self.storage,
+            ),
         }
     }
 
@@ -848,6 +889,10 @@ impl LateFixture {
         match self.kind {
             LateBoundary::LowerSignatures => {
                 assert!(self.world.struct_info(self.primary).fields.is_empty());
+                let interface = self.world.interfaces.last().expect("the interface");
+                assert!(interface.requirements[0].params.is_empty());
+                let conformance = self.world.conformances.last().expect("the conformance");
+                assert_eq!((conformance.head, conformance.interface), (None, None));
             }
             LateBoundary::ResourceCleanups => {
                 assert_eq!(
@@ -866,6 +911,7 @@ impl LateFixture {
             LateBoundary::Overloads => "duplicate-name",
             LateBoundary::PublicSignatures => "private-in-public",
             LateBoundary::ResourceCleanups => "resource-without-close",
+            LateBoundary::Conformances => "requirement-mismatch",
         };
         assert_eq!(
             self.diagnostics
@@ -879,6 +925,14 @@ impl LateFixture {
         match self.kind {
             LateBoundary::LowerSignatures => {
                 assert_eq!(self.world.struct_info(self.primary).fields.len(), 1);
+                let interface = self.world.interfaces.last().expect("the interface");
+                assert_eq!(interface.requirements[0].params.len(), 1);
+                let conformance = self.world.conformances.last().expect("the conformance");
+                assert_eq!(
+                    conformance.head,
+                    Some(super::conformances::Head::Struct(self.primary))
+                );
+                assert!(conformance.implementations[0].is_some());
             }
             LateBoundary::ResourceCleanups => {
                 assert_eq!(self.world.struct_info(self.primary).close, None);
@@ -909,6 +963,7 @@ fn late_world_boundaries_have_exact_and_one_under_bills() {
         LateBoundary::Overloads,
         LateBoundary::PublicSignatures,
         LateBoundary::ResourceCleanups,
+        LateBoundary::Conformances,
     ] {
         let measured = late_boundary_usage(kind, CompilerProfile::default()).unwrap();
         assert_eq!(measured.diagnostics, 1, "{kind:?}");
@@ -1025,6 +1080,7 @@ fn late_world_boundaries_publish_only_after_the_final_poll() {
         LateBoundary::Overloads,
         LateBoundary::PublicSignatures,
         LateBoundary::ResourceCleanups,
+        LateBoundary::Conformances,
     ] {
         let counting = StopAtPoll::counting();
         LateFixture::new(kind).run(&counting).unwrap();

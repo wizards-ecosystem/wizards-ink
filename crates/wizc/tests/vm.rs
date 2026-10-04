@@ -1108,7 +1108,7 @@ fn corpus(version: &str) -> Vec<PathBuf> {
 
 #[test]
 fn the_whole_corpus_agrees() {
-    for version in ["v0.1", "v0.2"] {
+    for version in ["v0.1", "v0.2", "v0.3"] {
         for path in corpus(version) {
             let stem = path.file_stem().unwrap().to_string_lossy().to_string();
             let source = std::fs::read_to_string(&path).expect("readable example");
@@ -1197,7 +1197,7 @@ fn triple_quoted_strings_agree() {
 
 #[test]
 fn every_test_block_agrees() {
-    for version in ["v0.1", "v0.2"] {
+    for version in ["v0.1", "v0.2", "v0.3"] {
         for path in corpus(version) {
             let stem = path.file_stem().unwrap().to_string_lossy().to_string();
             let source = std::fs::read_to_string(&path).expect("readable example");
