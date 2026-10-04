@@ -72,7 +72,10 @@ fn close(l: Ledger) uses io {
 A type declared `resource` with no such `close` is `resource-without-close`. A module may
 declare as many resources as it likes: `close` is resolved on its first parameter like
 any other name ([chapter 5](05-functions.md)), so each resource has its own. A `pub`
-resource needs a `pub` close, or nobody outside could end it.
+resource needs a `pub` close, or nobody outside could end it. A resource whose `close` has
+an interface bound, its own or its conformance's, is refused with `bounded-close` until a
+later record admits it: cleanup runs `close` where no call chooses a conformance
+([chapter 10](10-traits.md#calling-through-a-bound)).
 
 `let _ = expression` and a `_` pattern explicitly abandon the owned value at that point;
 they run its structural cleanup immediately rather than silently dropping it.

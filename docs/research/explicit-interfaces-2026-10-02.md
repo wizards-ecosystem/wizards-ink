@@ -395,15 +395,18 @@ The corrections below landed after the corpus example; decisions 18 and 19 are n
 - A resource's `close` takes no interface bound (`bounded-close`, decision 18). Before,
   cleanup called a bounded `close` with no dictionaries and stopped the host. `tested` by
   `a_resource_close_takes_no_interface_bound`, for a `close` with a bound of its own and
-  for one whose conformance gives it one.
+  for one whose conformance gives it one. Chapters 10 and 12 state the rule, chapter 12
+  beside its rule that every resource has one `close`.
 - A type that holds `Never` is settled, so a bound it must meet and no conformance meets is
   `missing-bound`. Before, entailment left it unknown, the call kept no dictionary, and
   `show(panic)` stopped the host. `tested` by
   `a_bound_met_by_a_type_that_holds_never_is_missing`. The tree walker also asserts,
-  wherever it enters a named function, that it passes one dictionary per interface bound,
-  and its host entry refuses a function with an interface bound (`tested` by
-  `the_host_enters_no_function_with_an_interface_bound`), so a route the checker misses
-  fails where the function is entered rather than inside it.
+  wherever it enters a named function, that it passes one dictionary per interface bound;
+  and the host entries of the tree walker and the VM, which the native tier enters through
+  too, refuse a function with an interface bound (`tested` by
+  `the_host_enters_no_function_with_an_interface_bound` and
+  `the_vms_host_entry_refuses_a_function_with_an_interface_bound`), so a route the checker
+  misses fails where the function is entered rather than inside it.
 - A conformance declares exactly its type's own parameters, so `conform Int<T> to Describe`
   is `conformance-target`. Before, it stopped the checker, or stood in one module beside a
   conformance of the same pair in another. `tested` by

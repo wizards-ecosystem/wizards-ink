@@ -978,6 +978,55 @@ fn a_call_through_a_bound_meets_the_depth_limit_like_any_call() {
     }
 }
 
+/// The host passes no conformances, so the VM's host entry, which the native
+/// tier enters through too, refuses a function with an interface bound, as the
+/// tree walker's does (`the_host_enters_no_function_with_an_interface_bound`).
+#[test]
+fn the_vms_host_entry_refuses_a_function_with_an_interface_bound() {
+    std::thread::spawn(|| {
+        let source = include_str!(
+            "fixtures/embedded/programs/interfaces/an_interface_bound_dispatches_on_every_backend-01.wzi"
+        );
+        let loaded = project::with_prelude(group(source, &[])).unwrap();
+        let checked = project::check_modules(&loaded, 0).unwrap();
+        let units: Vec<_> = loaded.iter().map(|module| module.unit()).collect();
+        let twice = checked
+            .world()
+            .fns
+            .iter()
+            .position(|info| info.name == "twice")
+            .expect("`twice` is declared");
+        let twice = wizc::check::types::FnId(twice as u32);
+        assert!(!checked.world().fn_info(twice).witnesses.is_empty());
+        let program = wizc::vm::compile(&checked, &units).expect("the program compiles");
+        let native = wizc::native::NativeProgram::compile(&program).expect("it lowers natively");
+        for tier in ["VM", "native tier"] {
+            let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let mut driver =
+                    wizc::runtime::SimulationDriver::new(wizc::interp::eval::TEST_SEED);
+                let mut machine = match tier {
+                    "VM" => wizc::vm::Vm::new(&program, &checked, &mut driver),
+                    _ => wizc::vm::Vm::new_native(&program, &checked, &mut driver, &native),
+                }
+                .expect("a machine for the checked program");
+                let _ = machine.call_named_fn(twice);
+            }))
+            .expect_err("the host entry refuses `twice`");
+            let message = refused
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| refused.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or_default();
+            assert!(
+                message.starts_with("the host enters no function with an interface bound"),
+                "{tier}: {message}"
+            );
+        }
+    })
+    .join()
+    .expect("no panic outside the host entries");
+}
+
 const SHAPES: &str = include_str!("fixtures/embedded/programs/interfaces/shapes-01.wzi");
 
 /// Whether a type conforms is one answer across the modules of a program:
