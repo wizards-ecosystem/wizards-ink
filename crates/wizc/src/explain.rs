@@ -1406,7 +1406,13 @@ needs either an annotation or a use that pins it down:
 
 An empty map states its types in its constructor: `Map<String, Int>()`.
 
-See docs/spec/03-types.md.",
+A call to a function with an interface bound passes the conformance its type argument
+meets the bound with, so that type must be settled where the call is written. When
+nothing else settles it, write the type arguments:
+
+    first_of<List<Point>, Point>(points)
+
+See docs/spec/03-types.md and docs/spec/10-traits.md.",
     ),
     (
         "unknown-name",

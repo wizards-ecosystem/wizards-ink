@@ -287,7 +287,7 @@ runs.
   too deep.
 - The native tier runs the VM's code, so a call through a bound reaches it as compares, a
   tuple projection and a static call, which it compiles or, region by region, hands back
-  to the VM as it does for any code. On four crucible programs a run with the tier counted:
+  to the VM as it does for any code. Counted with the tier on, for four crucible programs:
   the dispatch program started 4 native regions with 3 returns to the VM, the middleware
   program 6 and 6, and the iterator and conditional-conformance programs started none, so
   those runs are the VM's. `tested` that the tier agrees with the tree walker and the VM on
@@ -339,18 +339,16 @@ runs.
   a closed instance to a direct call of the conformance's function, with
   [index](../formal/core-index.md) rows (G-120). `specified`, with the crucibles as
   conformance evidence.
-- Four exact numbers move, each by the one table this stage adds to a module's tables:
-  an empty map retires for one unit of work and charges one while its retirement is
-  computed, and the table's storage owner charges one. So `MODULE_TABLE_RETIREMENT_WORK`
-  goes from 24 to 25 with `table_retirement_counts_owned_payloads_without_scanning_text`
+- The exact numbers of four tests move, each by the one table this stage adds to a
+  module's tables: an empty map retires for one unit of work and charges one while its
+  retirement is computed, and the table's storage owner charges one. So
+  `MODULE_TABLE_RETIREMENT_WORK` goes from 24 to 25 with
+  `table_retirement_counts_owned_payloads_without_scanning_text`
   (24, 27 and 29 to 25, 28 and 30); `temporary_checked_retirement_matches_every_owned_field`
   and `temporary_checked_retirement_is_exact_and_one_under` move the module-table formula
   from (25, 25, 0) to (26, 26, 0), the field sums from 46 and 49 to 47 and 50, and the
   fixture from 1,716 to 1,718 work; and
   `table_storage_tracks_every_linear_map_owner_and_settlement` moves from 20 to 21 work.
-- The Core index rows for `expr.break`, `expr.continue`, `expr.return`, `expr.call`,
-  `expr.range`, `loop.iter` and `loop.while` cite `crates/wizc/tests/core_oracle.rs` as
-  well, an edit made for the oracles lane at the integrator's request.
 
 ## What later work delivers
 
