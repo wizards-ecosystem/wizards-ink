@@ -467,6 +467,11 @@ tests held the machine's other build slots for most of the run, at a median proc
 of 50 percent, which the wall times carry and the counts and bytes do not; it decides only
 which class each request of `cancelled-edits` falls in. The joining rule above came after
 this run and changes no path its workloads take: none of them opens a use inside another.
+After the run, `buffer-open-close`'s two texts moved out of the test's source into fixture
+files (`crates/wizc/tests/fixtures/embedded/programs/retention/`), which must be in
+canonical `wzi fmt` form. The file outside the project is the same to the byte; each of the
+eight buffers is now the formatter's three-line form of the one-line text the run opened, a
+whitespace change the run did not measure.
 
 **What remains.** The admission of each input still reads its whole text on every call. A
 request that checks a program admits every module of it by its text, as at the base: the
