@@ -259,18 +259,6 @@ fn reaching(body: &Body, before: usize, blocks: &dyn Fn(Op) -> bool) -> Vec<(usi
         .collect()
 }
 
-/// Whether entry reaches `before` with no instruction assigning `reg`. The
-/// kind proofs ask this: they describe the value a register last carried and
-/// read past the instructions that consume it.
-pub(super) fn entry_reaches_without_assignment(body: &Body, before: usize, reg: Reg) -> bool {
-    reaches_without(body, 0, before, &|op| op.assigned_reg() == Some(reg))
-}
-
-/// Every assignment of `reg` with a path to `before` that assigns it no further.
-pub(super) fn reaching_assignments(body: &Body, before: usize, reg: Reg) -> Vec<(usize, Op)> {
-    reaching(body, before, &|op| op.assigned_reg() == Some(reg))
-}
-
 pub(super) fn entry_reaches_without_write(
     body: &Body,
     program: &Program,

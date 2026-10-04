@@ -30,6 +30,7 @@ fn constant_call() -> Program {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_summary_admits_before_entry_fuel_yield_and_retires_after_delivery() {
     let program = constant_call();
     let native = NativeProgram::compile(&program).expect("native program");
@@ -56,6 +57,7 @@ fn native_summary_admits_before_entry_fuel_yield_and_retires_after_delivery() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_summary_refusal_keeps_exact_callee_owner_without_spending_fuel() {
     let program = constant_call();
     let native = NativeProgram::compile(&program).expect("native program");
@@ -91,6 +93,7 @@ fn native_summary_refusal_keeps_exact_callee_owner_without_spending_fuel() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_small_recursive_calls_share_the_public_profile() {
     let mut program = scalar_program(
         vec![
@@ -129,6 +132,7 @@ fn native_small_recursive_calls_share_the_public_profile() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_zero_profile_refuses_root_before_arithmetic() {
     let program = scalar_program(
         vec![Op::Int(0, 1), Op::DivIntImm(1, 0, 0), Op::Return(1)],
@@ -153,6 +157,7 @@ fn native_zero_profile_refuses_root_before_arithmetic() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_traps_export_current_register_ownership() {
     let mut program = scalar_program(
         vec![
@@ -209,6 +214,7 @@ fn native_traps_export_current_register_ownership() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_sequential_calls_retire_before_the_next_admission() {
     let mut program = constant_call();
     let mut caller = scalar_program(
@@ -285,6 +291,7 @@ fn native_export_preserves_cross_window_borrow_origins_before_taking_owners() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_borrowed_return_delivers_an_owner_before_retiring_the_callee() {
     let mut target = scalar_program(vec![Op::Return(0)], 1).bodies.remove(0);
     target.params = 1;
@@ -348,6 +355,7 @@ fn native_borrowed_return_delivers_an_owner_before_retiring_the_callee() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_closure_handoff_resumes_compiled_state_without_replaying_capture_preloads() {
     let program = scalar_program(
         vec![
@@ -462,6 +470,7 @@ fn resumed_chain(native: &NativeProgram, frame: NativeContinuationFrame) -> Nati
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mutation() {
     let program = wrapped_chain(3);
     let native = NativeProgram::compile(&program).expect("native tree chain");
@@ -578,6 +587,7 @@ fn agreed(source: &str, profile: ExecutionProfile) -> Run {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_suspended_continuation_resumes_its_trees_in_their_arena() {
     let run = agreed(&template(20_000, 1, 0), ExecutionProfile::default());
     assert_eq!(run.stdout, "true 1\n");
@@ -585,6 +595,7 @@ fn a_suspended_continuation_resumes_its_trees_in_their_arena() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn every_frame_of_a_suspended_recursion_resumes_in_its_arena() {
     let run = agreed(&template(0, 15, 100), ExecutionProfile::default());
     assert_eq!(run.stdout, "false 101\n");
@@ -593,6 +604,7 @@ fn every_frame_of_a_suspended_recursion_resumes_in_its_arena() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_resource_limit_after_a_resumed_recursion_unwinds_in_its_arena() {
     let run = agreed(&template(0, 15, 100), profile(64));
     assert_eq!(run.stdout, "");
@@ -608,6 +620,7 @@ fn a_resource_limit_after_a_resumed_recursion_unwinds_in_its_arena() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_trap_after_a_suspended_tree_loop_unwinds_in_its_arena() {
     let run = agreed(
         include_str!(
@@ -624,6 +637,7 @@ fn a_trap_after_a_suspended_tree_loop_unwinds_in_its_arena() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_cancelled_task_with_a_suspended_tree_loop_unwinds_in_its_arena() {
     let run = agreed(
         include_str!(
@@ -645,6 +659,7 @@ fn a_cancelled_task_with_a_suspended_tree_loop_unwinds_in_its_arena() {
 /// is refused, its exempt close runs a native spawning loop, and the loop's
 /// first spawn refuses the prepared child's root before anything is published.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_spawn_refused_at_zero_allowance_publishes_nothing() {
     let source = include_str!(
         "../../../tests/fixtures/embedded/programs/native_direct_calls/a_spawn_refused_at_zero_allowance_publishes_nothing-02.wzi"
@@ -736,6 +751,7 @@ fn a_spawn_refused_at_zero_allowance_publishes_nothing() {
 /// is taken or any frame changes; a window inside them stages the call and
 /// admits its one permit.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn stage_call_refuses_a_window_outside_the_direct_call_windows() {
     let program = constant_call();
     let native = NativeProgram::compile(&program).expect("native program");
@@ -798,6 +814,7 @@ fn stage_call_refuses_a_window_outside_the_direct_call_windows() {
 /// exports here (`first`'s returns owning nothing, and `run` and the callback
 /// have no entry), so compiled code resumed `main` after the callback.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_cell_register_keeps_its_cell_across_a_native_region() {
     let source = include_str!(
         "../../../tests/fixtures/embedded/programs/run/ordinary_arguments_snapshot_before_later_inout_and_callback_mutation-02.wzi"
@@ -852,6 +869,7 @@ fn a_cell_register_keeps_its_cell_across_a_native_region() {
 /// the match's unreachable last write, the argument reached the callee as 0,
 /// which does not overflow.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_matched_call_argument_that_overflows_traps_like_the_vm() {
     let source = "fn twice(n: Int) -> Int {\n    n * 2\n}\n\nfn main() uses io {\n    print(\"{twice(match Some(7) { Some(_) => 4611686018427387904, _ => 5 })}\")\n}\n";
     let natively = run_through_vm(source, ExecutionProfile::default(), true);
@@ -888,6 +906,7 @@ fn below(stop: usize, run: &mut dyn FnMut()) {
 /// matches the VM. A reserve without its guard and helper headroom overflows
 /// here instead (the evidence's `c7-headroom` control).
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn helpers_called_at_the_stack_floor_fit_in_the_reserve() {
     let programs: [(&'static str, ExecutionProfile, u64); 2] = [
         (

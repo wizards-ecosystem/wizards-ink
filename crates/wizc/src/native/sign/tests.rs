@@ -1419,6 +1419,7 @@ fn native(program: &Program) -> NativeProgram {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn dominics_overflow_example_traps_at_the_addition() {
     let program = integer_program(
         vec![
@@ -1444,6 +1445,7 @@ fn dominics_overflow_example_traps_at_the_addition() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn an_unguarded_increment_traps_where_the_vm_does() {
     let program = integer_program(
         vec![Op::Int(0, i64::MAX), Op::IncrementInt(0, 2), Op::Return(0)],
@@ -1463,6 +1465,7 @@ fn an_unguarded_increment_traps_where_the_vm_does() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_guarded_increment_keeps_the_unchecked_step_up_to_the_largest_int() {
     let program = integer_program(
         vec![
@@ -1505,6 +1508,7 @@ fn a_guarded_increment_keeps_the_unchecked_step_up_to_the_largest_int() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn the_loop_review_program_returns_its_negative_variant_natively() {
     assert_eq!(
         native(&loop_review()).run_scalar(BodyId(0), &[NativeValue::Bool(false)]),
@@ -1519,6 +1523,7 @@ fn the_loop_review_program_returns_its_negative_variant_natively() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn an_inout_writeback_followed_by_a_remainder_agrees_between_the_vm_and_native() {
     let (checked, program) = compile(
         "fn negate(x: inout Int) {

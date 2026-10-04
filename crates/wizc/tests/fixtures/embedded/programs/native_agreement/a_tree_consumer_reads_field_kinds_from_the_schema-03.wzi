@@ -1,0 +1,28 @@
+struct Node {
+    value: Int
+    left: Node?
+    right: Node?
+}
+
+fn build(depth: Int) -> Node? {
+    if depth == 0 {
+        None
+    } else {
+        Some(Node(value: depth, left: build(depth - 1), right: build(depth - 1)))
+    }
+}
+
+fn sum(node: Node?) -> Int {
+    match node {
+        Some(node) => node.value + sum(node.left) + sum(node.right)
+        None => 0
+    }
+}
+
+fn main() uses io {
+    var total = 0
+    for round in 0..20 {
+        total += sum(build(8))
+    }
+    print("{total}")
+}

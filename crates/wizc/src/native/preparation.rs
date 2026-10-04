@@ -36,7 +36,7 @@ pub(super) fn copied_register(op: Op) -> Option<(Reg, Reg)> {
 /// compiler's register-wide type, dropped where a copy's source is not proven
 /// to hold that kind at the copy, since the latest write in program order
 /// proves nothing where branches join (ADR-0107).
-pub(super) fn register_kinds(body: &Body) -> Vec<Option<ScalarKind>> {
+pub(super) fn register_kinds(body: &Body, program: &Program) -> Vec<Option<ScalarKind>> {
     let mut kinds: Vec<_> = body
         .scalar_types
         .iter()
@@ -52,7 +52,7 @@ pub(super) fn register_kinds(body: &Body) -> Vec<Option<ScalarKind>> {
                 continue;
             };
             if kinds[src as usize] != Some(kind)
-                && scalar_kind_at(body, &kinds, pc, src) != Some(kind)
+                && scalar_kind_at(body, program, &kinds, pc, src) != Some(kind)
             {
                 kinds[dst as usize] = None;
                 dropped = true;
@@ -64,10 +64,13 @@ pub(super) fn register_kinds(body: &Body) -> Vec<Option<ScalarKind>> {
     }
 }
 
-/// The scalar kind `reg` holds before `before`, from its reaching writes or from
-/// `kinds`, register-wide kinds that `register_kinds` checked.
+/// The scalar kind `reg` holds before `before`, from the writes that reach it or
+/// from `kinds`, register-wide kinds that `register_kinds` checked. A reaching
+/// write that does not assign `reg`, such as a consuming move or a writeback,
+/// proves nothing.
 pub(super) fn scalar_kind_at(
     body: &Body,
+    program: &Program,
     kinds: &[Option<ScalarKind>],
     before: usize,
     reg: Reg,
@@ -91,8 +94,8 @@ pub(super) fn scalar_kind_at(
                 if !visiting.insert(query) {
                     return None;
                 }
-                let definitions = reaching_assignments(body, before, reg).into_iter();
-                let found = if entry_reaches_without_assignment(body, before, reg) {
+                let definitions = reaching_writes(body, program, before, reg).into_iter();
+                let found = if entry_reaches_without_write(body, program, before, reg) {
                     if reg >= body.params {
                         return None;
                     }
@@ -112,6 +115,9 @@ pub(super) fn scalar_kind_at(
                     result = frame.found;
                     continue;
                 };
+                if op.assigned_reg() != Some(frame.query.1) {
+                    return None;
+                }
                 pending.push(ScalarStep::Merge(frame));
                 result = if let Some(kind) = body.scalar_results[at] {
                     Some(kind.into())

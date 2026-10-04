@@ -145,6 +145,7 @@ fn stack(failure: &Panic) -> Vec<&str> {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_trap_at_a_pending_call_closes_its_taken_owners_before_its_plan() {
     for (source, callee, taken, returns, trace, normal) in [
         (
@@ -312,6 +313,7 @@ fn a_call_names_a_scope_plan_only_without_writebacks() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_callee_failure_after_dispatch_runs_the_callers_resume_plan() {
     for (source, callee, normal) in [
         (
@@ -458,6 +460,7 @@ fn a_default_body_failure_runs_the_callers_pending_plan() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_failed_writeback_switches_the_caller_to_its_return_plan() {
     // This fixture's place plan is the call's resume plan, so the second run
     // names entry zero as the return plan to observe the switch itself.
@@ -532,6 +535,7 @@ fn a_failed_writeback_switches_the_caller_to_its_return_plan() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn cancellation_at_an_inserted_release_runs_the_realigned_plan() {
     for (source, after_call, normal) in [
         (
@@ -672,6 +676,7 @@ fn reenter<R>(
 
 #[cfg(not(target_family = "wasm"))]
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_native_trap_hands_the_frames_back_with_their_resume_plans() {
     for (source, chain, normal) in [
         (NATIVE_TRAP[0], vec!["divide"], "7\nclosed held\n"),
@@ -768,6 +773,7 @@ fn a_native_trap_hands_the_frames_back_with_their_resume_plans() {
 
 #[cfg(not(target_family = "wasm"))]
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_native_resource_limit_hands_the_frames_back_with_their_resume_plans() {
     let (_, checked, program) = compile(NATIVE_LIMIT[0]);
     let native = crate::native::NativeProgram::compile(&program).expect("native compilation");

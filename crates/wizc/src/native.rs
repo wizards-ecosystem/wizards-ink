@@ -28,14 +28,18 @@ mod calls;
 mod continuation;
 mod dataflow;
 #[cfg(test)]
+mod helper_tests;
+#[cfg(test)]
 mod list_guard_tests;
 mod preparation;
+#[cfg(test)]
+mod schema_tests;
 mod sign;
 mod stack;
 use calls::{NativeCall, emit_call, emit_owns_heap_value, emit_tag_in};
 use dataflow::{
-    entry_reaches_without_assignment, entry_reaches_without_write, forward, kills, op_successors,
-    reaching_assignments, reaching_writes, unique_reaching_assignment,
+    entry_reaches_without_write, forward, kills, op_successors, reaching_writes,
+    unique_reaching_assignment,
 };
 use sign::{RangeGuards, SignFacts};
 
@@ -211,6 +215,16 @@ const OWNED_TAGS: [i64; 8] = [
 ];
 /// The owned tags whose storage the arena does not keep.
 const HEAP_OWNED_TAGS: &[i64] = OWNED_TAGS.split_last().expect("owned tags").1;
+/// The tags whose value a release only clears: nothing, a scalar or a tree.
+const CLEARED_TAGS: [i64; 7] = [
+    SLOT_UNINIT,
+    SLOT_INT,
+    SLOT_FLOAT,
+    SLOT_BOOL,
+    SLOT_UNIT,
+    SLOT_TREE_OBJECT,
+    SLOT_TREE_BORROWED,
+];
 
 fn owned_tag(tag: i64) -> bool {
     OWNED_TAGS.contains(&tag)
@@ -434,9 +448,9 @@ impl NativeIntMapData {
             "native map length stays within its initialized append window"
         );
         if len > start {
-            // SAFETY: the JIT initializes every whole entry in `start..len`
-            // before publishing `len`; the assertion bounds that append window
-            // by this unique Vec's capacity.
+            // SAFETY: JIT-only. The JIT initializes every whole entry in
+            // `start..len` before publishing `len`; the assertion bounds that
+            // append window by this unique Vec's capacity.
             unsafe { self.entries.set_len(len) };
         }
         for at in start..len {
@@ -694,9 +708,9 @@ impl PackedAggregate {
             "packed aggregate length stays within its initialized append window"
         );
         if len > nodes.len() {
-            // SAFETY: the JIT initializes every node below `len` before
-            // publishing it; the assertion bounds that append window by this
-            // unique Vec's capacity.
+            // SAFETY: JIT-only. The JIT initializes every node below `len`
+            // before publishing it; the assertion bounds that append window by
+            // this unique Vec's capacity.
             unsafe { nodes.set_len(len) };
         }
         assert!(root < len, "a packed aggregate root is an initialized node");
@@ -1678,9 +1692,9 @@ impl NativeObject {
                     "native list length stays within its initialized append window"
                 );
                 if len > values.len() {
-                    // SAFETY: the JIT initializes every slot below `len`
-                    // before publishing it; the assertion bounds that append
-                    // window by this unique Vec's capacity.
+                    // SAFETY: JIT-only. The JIT initializes every slot below
+                    // `len` before publishing it; the assertion bounds that
+                    // append window by this unique Vec's capacity.
                     unsafe { values.set_len(len) };
                 }
             }
@@ -2579,11 +2593,10 @@ impl NativeState {
         );
         let len =
             usize::try_from(self.tree_view.field_len).expect("native tree length fits the host");
-        // SAFETY: the two asserts above establish that the view still
-        // describes this allocation and that `field_len` lies inside the
-        // window `refresh_tree_view` published; the JIT writes each field
-        // slot before advancing `field_len`, so every slot below it is
-        // initialized.
+        // SAFETY: JIT-only. The two asserts above establish that the view
+        // still describes this allocation and that `field_len` lies inside the
+        // window `refresh_tree_view` published; the JIT writes each field slot
+        // before advancing `field_len`, so every slot below it is initialized.
         unsafe {
             tree.fields.set_len(len);
         }
@@ -3644,7 +3657,15 @@ unsafe extern "C" fn is_variant(
     HELPER_SUCCESS
 }
 
+#[cfg(test)]
+thread_local! {
+    #[cfg_attr(all(windows, target_env = "gnu"), allow(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
+    static RELEASE_CALLS: Cell<u64> = const { Cell::new(0) };
+}
+
 unsafe extern "C" fn release_object(state: *mut NativeState, reg: u32) -> i32 {
+    #[cfg(test)]
+    RELEASE_CALLS.set(RELEASE_CALLS.get() + 1);
     // SAFETY: callers pass either null or an aligned, live NativeState to which
     // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
@@ -3850,6 +3871,7 @@ fn packed_field_tags(child: bool) -> &'static [u8] {
 /// kind at the construction, otherwise a tree.
 fn construction_tags(
     body: &Body,
+    program: &Program,
     kinds: &[Option<ScalarKind>],
     pc: usize,
     start: Reg,
@@ -3857,7 +3879,8 @@ fn construction_tags(
 ) -> Vec<u8> {
     (start..start + count)
         .map(|reg| {
-            scalar_kind_at(body, kinds, pc, reg).map_or(SLOT_TREE_OBJECT, ScalarKind::tag) as u8
+            scalar_kind_at(body, program, kinds, pc, reg).map_or(SLOT_TREE_OBJECT, ScalarKind::tag)
+                as u8
         })
         .collect()
 }
@@ -4466,7 +4489,11 @@ impl NativeProgram {
         jit.symbol(SPAWN_HELPER, continuation::start_task as *const u8);
         let mut module = JITModule::new(jit);
         let helpers = declare_helpers(&mut module)?;
-        let body_kinds: Vec<_> = program.bodies.iter().map(regional_kinds).collect();
+        let body_kinds: Vec<_> = program
+            .bodies
+            .iter()
+            .map(|body| regional_kinds(body, program))
+            .collect();
         let closure_plans = Rc::new(
             program
                 .bodies
@@ -4503,7 +4530,7 @@ impl NativeProgram {
         let DirectParameterAnalysis {
             kinds: direct_parameter_kinds,
             tree_results,
-        } = direct_parameter_analysis(program, &direct_bodies);
+        } = direct_parameter_analysis(program, &direct_bodies, &tree_schemas);
 
         for (index, body) in program.bodies.iter().enumerate() {
             let kinds = body_kinds[index].clone();
@@ -4728,10 +4755,11 @@ impl NativeProgram {
                             Vec::new()
                         };
                         CompiledBody {
-                            // SAFETY: `compile_body` declared and emitted this
-                            // finalized code with the exact `NativeFn` calling
-                            // convention and signature. The module owns the
-                            // executable allocation for the program's lifetime.
+                            // SAFETY: JIT-only. `compile_body` declared and
+                            // emitted this finalized code with the exact
+                            // `NativeFn` calling convention and signature. The
+                            // module owns the executable allocation for the
+                            // program's lifetime.
                             entry: unsafe {
                                 mem::transmute::<*const u8, NativeFn>(
                                     module.get_finalized_function(
@@ -5124,8 +5152,8 @@ fn result_kind(body: &Body, kinds: &[Option<ScalarKind>]) -> Option<ScalarKind> 
     result
 }
 
-fn regional_kinds(body: &Body) -> Vec<Option<ScalarKind>> {
-    let mut kinds = register_kinds(body);
+fn regional_kinds(body: &Body, program: &Program) -> Vec<Option<ScalarKind>> {
+    let mut kinds = register_kinds(body, program);
     for op in &body.code {
         let dst = match *op {
             Op::VariantRef(dst, _, _)
@@ -5198,7 +5226,7 @@ fn scalar_closure_plan(
         .into_iter()
         .map(|(reg, moved)| {
             (!outer.cells.contains(&reg))
-                .then(|| scalar_kind_at(outer, kinds, pc, reg))
+                .then(|| scalar_kind_at(outer, program, kinds, pc, reg))
                 .flatten()
                 .map(|kind| (reg, moved, kind))
         })
@@ -5355,10 +5383,65 @@ struct DirectParameterAnalysis {
     tree_results: Vec<bool>,
 }
 
-fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> DirectParameterAnalysis {
+/// The instruction before `pc` is its only predecessor.
+fn fallthrough_only(body: &Body, pc: usize) -> bool {
+    body.code
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| op_successors(body, *at).contains(&pc))
+        .map(|(at, _)| at)
+        .eq(std::iter::once(pc - 1))
+}
+
+/// The variant a match arm has proved `src` to be at `pc`: the arm's
+/// `IsVariant` and `JumpIfFalse` lead straight into `pc`.
+fn tested_variant(body: &Body, pc: usize, src: Reg) -> Option<PackedKind> {
+    let test_pc = pc.checked_sub(2)?;
+    let Op::IsVariant(test, tested, id, variant) = body.code[test_pc] else {
+        return None;
+    };
+    let Op::JumpIfFalse(condition, target) = body.code[test_pc + 1] else {
+        return None;
+    };
+    (tested == src
+        && test != src
+        && condition == test
+        && target as usize != pc
+        && fallthrough_only(body, test_pc + 1)
+        && fallthrough_only(body, pc))
+    .then_some(PackedKind::Enum(id, variant))
+}
+
+/// Whether projecting `field` out of `src` at `pc` yields a tree: the compiler
+/// proved no scalar result, and no schema the source can have holds a scalar
+/// in that field. A match arm's variant test narrows the schemas to its
+/// variant's; otherwise every unnested schema with the field counts.
+fn projection_is_tree(
+    body: &Body,
+    schemas: &[TreeSchema],
+    pc: usize,
+    src: Reg,
+    field: u32,
+) -> bool {
+    let tested = tested_variant(body, pc, src);
+    body.scalar_results[pc].is_none()
+        && schemas.iter().all(|schema| {
+            schema.nested != u32::MAX
+                || field >= schema.fields
+                || tested.is_some_and(|kind| schema.kind() != kind)
+                || !schema.scalar_field(field)
+        })
+}
+
+fn direct_parameter_analysis(
+    program: &Program,
+    direct_bodies: &[bool],
+    schemas: &[TreeSchema],
+) -> DirectParameterAnalysis {
     fn states(
         body_id: BodyId,
         program: &Program,
+        schemas: &[TreeSchema],
         parameters: &[Vec<DirectParameterKind>],
         results: &[bool],
     ) -> Vec<Option<Vec<bool>>> {
@@ -5384,13 +5467,13 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                     outgoing[dst as usize] = outgoing[src as usize];
                     outgoing[src as usize] = false;
                 }
-                Op::Project(dst, src, _) => {
+                Op::Project(dst, src, field) => {
                     outgoing[dst as usize] =
-                        outgoing[src as usize] && body.scalar_results[pc].is_none();
+                        outgoing[src as usize] && projection_is_tree(body, schemas, pc, src, field);
                 }
-                Op::TakeProject(dst, src, _) => {
+                Op::TakeProject(dst, src, field) => {
                     outgoing[dst as usize] =
-                        outgoing[src as usize] && body.scalar_results[pc].is_none();
+                        outgoing[src as usize] && projection_is_tree(body, schemas, pc, src, field);
                     outgoing[src as usize] = false;
                 }
                 Op::VariantRef(dst, _, _)
@@ -5430,10 +5513,11 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
         mut before: usize,
         mut reg: Reg,
         program: &Program,
+        schemas: &[TreeSchema],
         parameters: &[Vec<DirectParameterKind>],
         results: &[bool],
-        visiting: &mut Vec<(BodyId, usize, Reg)>,
     ) -> bool {
+        let mut visiting = Vec::new();
         let body = program.body(body_id);
         for _ in 0..body.code.len().max(1) {
             if visiting.contains(&(body_id, before, reg)) {
@@ -5457,8 +5541,14 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                         .get(id.0 as usize)
                         .is_some_and(|body| results[body.0 as usize]);
                 }
-                Op::TakeProject(..) if body.scalar_results[pc].is_some() => return false,
-                Op::Dup(_, src) | Op::Move(_, src) | Op::TakeProject(_, src, _) => {
+                Op::TakeProject(_, src, field) => {
+                    if !projection_is_tree(body, schemas, pc, src, field) {
+                        return false;
+                    }
+                    before = pc;
+                    reg = src;
+                }
+                Op::Dup(_, src) | Op::Move(_, src) => {
                     before = pc;
                     reg = src;
                 }
@@ -5502,7 +5592,7 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
             .bodies
             .iter()
             .enumerate()
-            .map(|(body, _)| states(BodyId(body as u32), program, &parameters, &results))
+            .map(|(body, _)| states(BodyId(body as u32), program, schemas, &parameters, &results))
             .collect::<Vec<_>>();
         let mut changed = false;
         for (body_id, body) in program.bodies.iter().enumerate() {
@@ -5550,9 +5640,9 @@ fn direct_parameter_analysis(program: &Program, direct_bodies: &[bool]) -> Direc
                             pc,
                             start + param as u32,
                             program,
+                            schemas,
                             &parameters,
                             &results,
-                            &mut Vec::new(),
                         );
                         all_tree &= argument_tree;
                     }
@@ -6381,15 +6471,6 @@ fn fused_aggregate_pairs(
         }
     }
 
-    fn fallthrough_only(body: &Body, pc: usize) -> bool {
-        body.code
-            .iter()
-            .enumerate()
-            .filter(|(at, _)| op_successors(body, *at).contains(&pc))
-            .map(|(at, _)| at)
-            .eq(std::iter::once(pc - 1))
-    }
-
     let mut fused = vec![None; body.code.len()];
     let mut skipped = vec![false; body.code.len()];
     for pc in 0..body.code.len().saturating_sub(2) {
@@ -6454,7 +6535,7 @@ fn collect_tree_schemas(
             let Some((_, start, fields, kind)) = aggregate_construction(op) else {
                 continue;
             };
-            let tags = construction_tags(body, kinds, pc, start, fields);
+            let tags = construction_tags(body, program, kinds, pc, start, fields);
             if TreeAggregate::simple_schema(&schemas, &schema_tags, kind, &tags).is_none() {
                 schemas.push(TreeSchema::simple(kind, &tags).expect("field count fits"));
                 schema_tags.push(tags);
@@ -6477,7 +6558,7 @@ fn collect_tree_schemas(
             if moved != inner_dst || outer_start != intermediate {
                 continue;
             }
-            let tags = construction_tags(body, kinds, pc, inner_start, inner_fields);
+            let tags = construction_tags(body, program, kinds, pc, inner_start, inner_fields);
             let inner = TreeAggregate::simple_schema(&schemas, &schema_tags, inner_kind, &tags)
                 .expect("simple tree schema was collected first");
             let schema = TreeSchema::wrapper(outer_kind, inner);
@@ -6490,8 +6571,13 @@ fn collect_tree_schemas(
     (schemas, schema_tags)
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the fuser takes the body's kind proofs, its eligibility and the schema table"
+)]
 fn fused_tree_wrappers(
     body: &Body,
+    program: &Program,
     kinds: &[Option<ScalarKind>],
     native: &[bool],
     entries: &[bool],
@@ -6499,15 +6585,6 @@ fn fused_tree_wrappers(
     schema_tags: &[Vec<u8>],
     covered: &mut [bool],
 ) -> (Vec<Option<FusedTreeWrapper>>, Vec<bool>) {
-    fn fallthrough_only(body: &Body, pc: usize) -> bool {
-        body.code
-            .iter()
-            .enumerate()
-            .filter(|(at, _)| op_successors(body, *at).contains(&pc))
-            .map(|(at, _)| at)
-            .eq(std::iter::once(pc - 1))
-    }
-
     let mut fused = vec![None; body.code.len()];
     let mut skipped = vec![false; body.code.len()];
     for pc in 0..body.code.len().saturating_sub(2) {
@@ -6538,7 +6615,7 @@ fn fused_tree_wrappers(
         {
             continue;
         }
-        let tags = construction_tags(body, kinds, pc, start, count);
+        let tags = construction_tags(body, program, kinds, pc, start, count);
         let inner = TreeAggregate::simple_schema(schemas, schema_tags, inner_kind, &tags)
             .expect("inner tree schema exists");
         let expected = TreeSchema::wrapper(outer_kind, inner);
@@ -6760,23 +6837,15 @@ fn direct_guarded_returns(
 
 fn fused_struct_projects(
     body: &Body,
+    program: &Program,
     kinds: &[Option<ScalarKind>],
     native: &[bool],
     entries: &[bool],
     covered: &mut [bool],
 ) -> (Vec<Option<FusedStruct>>, Vec<bool>) {
-    fn only_fallthrough_predecessor(body: &Body, pc: usize) -> bool {
-        let predecessors: Vec<_> = body
-            .code
-            .iter()
-            .enumerate()
-            .filter_map(|(at, _)| op_successors(body, at).contains(&pc).then_some(at))
-            .collect();
-        predecessors.as_slice() == [pc - 1]
-    }
-
     fn scalar_shuffle(
         body: &Body,
+        program: &Program,
         kinds: &[Option<ScalarKind>],
         pc: usize,
         forbidden: [Reg; 3],
@@ -6792,7 +6861,7 @@ fn fused_struct_projects(
         };
         !forbidden.contains(&dst)
             && !forbidden.contains(&src)
-            && scalar_kind_at(body, kinds, pc, src).is_some()
+            && scalar_kind_at(body, program, kinds, pc, src).is_some()
     }
 
     let mut fused = vec![None; body.code.len()];
@@ -6836,9 +6905,9 @@ fn fused_struct_projects(
             }
             if project_pc + 1 >= body.code.len()
                 || (pc..=project_pc).any(|at| !native[at] || covered[at])
-                || (store_pc..=project_pc)
-                    .any(|at| entries[at] || !only_fallthrough_predecessor(body, at))
-                || (middle == 1 && !scalar_shuffle(body, kinds, pc + 2, [local, taken, project]))
+                || (store_pc..=project_pc).any(|at| entries[at] || !fallthrough_only(body, at))
+                || (middle == 1
+                    && !scalar_shuffle(body, program, kinds, pc + 2, [local, taken, project]))
             {
                 continue;
             }
@@ -7115,7 +7184,7 @@ fn compile_body(
     let (fused_structs, struct_skipped) = if direct {
         (vec![None; body.code.len()], vec![false; body.code.len()])
     } else {
-        fused_struct_projects(body, kinds, native, entries, &mut covered)
+        fused_struct_projects(body, program, kinds, native, entries, &mut covered)
     };
     let (fused_pairs, pair_skipped) = if direct {
         (vec![None; body.code.len()], vec![false; body.code.len()])
@@ -7125,6 +7194,7 @@ fn compile_body(
     let (fused_tree_wrappers, wrapper_skipped) = if direct {
         fused_tree_wrappers(
             body,
+            program,
             kinds,
             native,
             entries,
@@ -7861,17 +7931,11 @@ fn emit_op(
                 return Ok(());
             }
             let tag = load_tag(builder, regs, reg);
-            let tree = builder
-                .ins()
-                .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
-            let tree_borrow = builder
-                .ins()
-                .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_BORROWED);
-            let tree = builder.ins().bor(tree, tree_borrow);
+            let cleared = emit_tag_in(builder, tag, &CLEARED_TAGS);
             let fast = builder.create_block();
             let slow = builder.create_block();
             let joined = builder.create_block();
-            builder.ins().brif(tree, fast, &[], slow, &[]);
+            builder.ins().brif(cleared, fast, &[], slow, &[]);
             builder.switch_to_block(fast);
             clear_reg(builder, regs, reg);
             builder.ins().jump(joined, &[]);
@@ -8605,7 +8669,7 @@ fn direct_scalar_kind_at(
             return None;
         }
         if let Some(kind) = context.kinds[reg as usize]
-            .or_else(|| scalar_kind_at(context.body, context.kinds, before, reg))
+            .or_else(|| scalar_kind_at(context.body, context.program, context.kinds, before, reg))
         {
             return Some(kind);
         }
@@ -8837,7 +8901,14 @@ fn emit_tree_construct(
     count: u32,
     kind: PackedKind,
 ) {
-    let tags = construction_tags(context.body, context.kinds, pc, start, count);
+    let tags = construction_tags(
+        context.body,
+        context.program,
+        context.kinds,
+        pc,
+        start,
+        count,
+    );
     let schema =
         TreeAggregate::simple_schema(context.tree_schemas, context.tree_schema_tags, kind, &tags)
             .expect("native aggregate construction has a tree schema");
@@ -10982,6 +11053,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn fused_packed_wrappers_preserve_an_interior_logical_root() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -11067,6 +11139,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn aggregate_equality_never_compares_native_handles() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -11338,6 +11411,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn atomic_list_push_uses_the_writeback_root_and_preserves_fallback_inputs() {
         let mut program = program(
             vec![
@@ -11508,7 +11582,7 @@ mod tests {
     }
 
     #[test]
-    fn reaching_assignments_include_loop_backedges_and_entry_paths() {
+    fn reaching_writes_include_loop_backedges_and_entry_paths() {
         let loop_program = program(
             vec![
                 Op::Int(0, 0),
@@ -11519,11 +11593,11 @@ mod tests {
             2,
         );
         let loop_body = &loop_program.bodies[0];
-        let assignments = reaching_assignments(loop_body, 1, 0)
+        let writes = reaching_writes(loop_body, &loop_program, 1, 0)
             .into_iter()
             .map(|(pc, _)| pc)
             .collect::<Vec<_>>();
-        assert_eq!(assignments, [0, 2]);
+        assert_eq!(writes, [0, 2]);
         let facts = SignFacts::analyze(loop_body, &loop_program);
         assert!(facts.nonnegative_at(1, 0));
         assert_eq!(facts.upper_bound_at(1, 0), None);
@@ -11548,7 +11622,16 @@ mod tests {
         branch_body.scalar_results[1] = Some(ScalarType::Float);
         branch_body.code[1] = Op::Float(0, 0.0);
         let branch_body = &branch_program.bodies[0];
-        assert!(scalar_kind_at(branch_body, &register_kinds(branch_body), 2, 0).is_none());
+        assert!(
+            scalar_kind_at(
+                branch_body,
+                &branch_program,
+                &register_kinds(branch_body, &branch_program),
+                2,
+                0
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -11720,6 +11803,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_hot_native_loop_carries_only_what_it_uses() {
         let source = include_str!(
             "../tests/fixtures/embedded/programs/memory/a_hot_native_loop_carries_only_what_it_uses-01.wzi"
@@ -11754,6 +11838,7 @@ mod tests {
     /// frame of several KiB: the reserve covers it, and under a smaller frame
     /// bound the body stops being direct instead.
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_direct_frame_over_the_bound_leaves_its_body_indirect() {
         let source = include_str!(
             "../tests/fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-01.wzi"
@@ -11785,6 +11870,7 @@ mod tests {
     /// function's code wherever it allocates memory, which can lie farther than
     /// a near call's 2 GiB reach once a process has compiled many programs.
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn direct_calls_reach_their_callees_at_any_distance() {
         let source = include_str!(
             "../tests/fixtures/embedded/programs/native_direct_calls/depth_refusal_at_the_exact_limit_inside_a_nested_direct_call-01.wzi"
@@ -11833,6 +11919,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn compiles_an_integer_loop() {
         let program = program(
             vec![
@@ -11856,6 +11943,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn direct_calls_reject_an_uninitialized_declared_result() {
         let target = program(vec![Op::Return(0)], 1)
             .bodies
@@ -11884,6 +11972,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn direct_helpers_return_without_replaying_the_parent_call() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -11956,6 +12045,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn direct_tree_parameters_guard_a_vm_imported_representation() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -12070,6 +12160,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_call_result_the_vm_delivered_is_checked_before_tree_construction() {
         let program = wrapped_call_result();
         let native = NativeProgram::compile(&program).expect("compile wrapped call");
@@ -12112,6 +12203,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_call_result_delivered_in_the_same_state_constructs_in_its_arena() {
         let program = wrapped_call_result();
         let native = NativeProgram::compile(&program).expect("compile wrapped call");
@@ -12143,6 +12235,7 @@ mod tests {
     /// `node` projects its struct's tree field into a register whose last
     /// assignment was an `Int`; the projection has no scalar result.
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_projection_is_tagged_by_what_it_produces_not_by_its_destination() {
         let mut program = wrapped_call_result();
         let node = &mut program.bodies[1];
@@ -12161,7 +12254,11 @@ mod tests {
         node.resource_states = vec![0; 6];
         node.unwind = vec![0; 6];
         node.spans = vec![Span::new(0, 0); 6];
-        assert!(scalar_kind_at(node, &register_kinds(node), 4, 2) == Some(ScalarKind::Int));
+        let node = &program.bodies[1];
+        assert!(
+            scalar_kind_at(node, &program, &register_kinds(node, &program), 4, 2)
+                == Some(ScalarKind::Int)
+        );
 
         let native = NativeProgram::compile(&program).expect("compile projection");
         let mut depth = CallDepth::new(ExecutionProfile::default());
@@ -12186,6 +12283,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn tree_proofs_stop_at_native_region_entries() {
         let mut constructed = program(
             vec![
@@ -12217,6 +12315,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn borrowing_a_packed_aggregate_does_not_steal_its_owner() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -12318,6 +12417,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_fused_struct_projection_continues_at_a_jump_target_after_its_shuffle() {
         for shuffle in [true, false] {
             let (program, construct) = fused_projection_before_a_jump_target(shuffle);
@@ -12325,7 +12425,7 @@ mod tests {
             let direct = direct_body_candidates(&program, &vec![false; program.bodies.len()]);
             assert!(!direct[0], "the body is one the VM runs");
             let native = NativeProgram::compile(&program).expect("compile the fused projection");
-            let kinds = regional_kinds(body);
+            let kinds = regional_kinds(body, &program);
             let supported: Vec<_> = body
                 .code
                 .iter()
@@ -12335,7 +12435,7 @@ mod tests {
             let entries = &native.bodies[0].as_ref().expect("compiled body").entries;
             let mut covered = vec![false; body.code.len()];
             let (fused, skipped) =
-                fused_struct_projects(body, &kinds, &supported, entries, &mut covered);
+                fused_struct_projects(body, &program, &kinds, &supported, entries, &mut covered);
             let fused = fused[construct].expect("compilation fuses the construction");
             let after = construct + if shuffle { 5 } else { 4 };
             assert_eq!(fused.shuffle, shuffle.then_some(construct + 2));
@@ -12361,6 +12461,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn yields_and_resumes_an_integer_loop_at_exact_backedge_budgets() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -12409,6 +12510,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn integer_remainder_wrap_case_agrees_with_wizzy() {
         let program = program(
             vec![Op::Int(0, i64::MIN), Op::RemIntImm(1, 0, -1), Op::Return(1)],
@@ -12422,6 +12524,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn power_of_two_immediate_remainders_preserve_signed_semantics() {
         for divisor in [1, -1, 2, -2, 4096, -4096, i64::MIN] {
             for value in [i64::MIN, -4097, -1, 0, 1, 4097, i64::MAX] {
@@ -12445,6 +12548,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn rejects_an_invalid_resume_pc() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -12464,6 +12568,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn reports_the_exact_overflow_site() {
         let program = program(
             vec![Op::Int(0, i64::MAX), Op::AddIntImm(0, 0, 1), Op::Return(0)],
@@ -12481,6 +12586,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn rejects_a_body_with_heap_operations() {
         let mut program = program(vec![Op::Str(0, 0), Op::Return(0)], 1);
         program.strings.push("value".to_string());
@@ -12489,6 +12595,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn rejects_a_generic_operation_inside_a_hot_loop() {
         let mut program = program(
             vec![
@@ -12514,6 +12621,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn rejects_generic_recursive_execution() {
         let mut program = program(
             vec![
@@ -12535,6 +12643,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     #[allow(
         clippy::print_stdout,
         reason = "the compile timings are this test's report under --nocapture"
@@ -12611,7 +12720,7 @@ mod tests {
     fn native_instructions(program: &Program, index: usize) -> Vec<bool> {
         let direct_bodies = direct_body_candidates(program, &vec![false; program.bodies.len()]);
         let body = &program.bodies[index];
-        let kinds = regional_kinds(body);
+        let kinds = regional_kinds(body, program);
         body.code
             .iter()
             .copied()
@@ -12802,6 +12911,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot open files under its isolation")]
     fn loops_keep_their_unchecked_list_accesses() {
         use super::list_guard_tests::{
             CONTINUATION, IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT,
@@ -12864,6 +12974,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn every_native_path_to_an_unchecked_access_runs_its_guard() {
         use super::list_guard_tests::{
             CONTINUATION, IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT,
