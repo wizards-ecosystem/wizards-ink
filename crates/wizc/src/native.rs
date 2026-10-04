@@ -436,9 +436,9 @@ impl NativeIntMapData {
             "native map length stays within its initialized append window"
         );
         if len > start {
-            // SAFETY: the JIT initializes every whole entry in `start..len`
-            // before publishing `len`; the assertion bounds that append window
-            // by this unique Vec's capacity.
+            // SAFETY: JIT-only. The JIT initializes every whole entry in
+            // `start..len` before publishing `len`; the assertion bounds that
+            // append window by this unique Vec's capacity.
             unsafe { self.entries.set_len(len) };
         }
         for at in start..len {
@@ -696,9 +696,9 @@ impl PackedAggregate {
             "packed aggregate length stays within its initialized append window"
         );
         if len > nodes.len() {
-            // SAFETY: the JIT initializes every node below `len` before
-            // publishing it; the assertion bounds that append window by this
-            // unique Vec's capacity.
+            // SAFETY: JIT-only. The JIT initializes every node below `len`
+            // before publishing it; the assertion bounds that append window by
+            // this unique Vec's capacity.
             unsafe { nodes.set_len(len) };
         }
         assert!(root < len, "a packed aggregate root is an initialized node");
@@ -1680,9 +1680,9 @@ impl NativeObject {
                     "native list length stays within its initialized append window"
                 );
                 if len > values.len() {
-                    // SAFETY: the JIT initializes every slot below `len`
-                    // before publishing it; the assertion bounds that append
-                    // window by this unique Vec's capacity.
+                    // SAFETY: JIT-only. The JIT initializes every slot below
+                    // `len` before publishing it; the assertion bounds that
+                    // append window by this unique Vec's capacity.
                     unsafe { values.set_len(len) };
                 }
             }
@@ -2581,11 +2581,10 @@ impl NativeState {
         );
         let len =
             usize::try_from(self.tree_view.field_len).expect("native tree length fits the host");
-        // SAFETY: the two asserts above establish that the view still
-        // describes this allocation and that `field_len` lies inside the
-        // window `refresh_tree_view` published; the JIT writes each field
-        // slot before advancing `field_len`, so every slot below it is
-        // initialized.
+        // SAFETY: JIT-only. The two asserts above establish that the view
+        // still describes this allocation and that `field_len` lies inside the
+        // window `refresh_tree_view` published; the JIT writes each field slot
+        // before advancing `field_len`, so every slot below it is initialized.
         unsafe {
             tree.fields.set_len(len);
         }
@@ -4736,10 +4735,11 @@ impl NativeProgram {
                             Vec::new()
                         };
                         CompiledBody {
-                            // SAFETY: `compile_body` declared and emitted this
-                            // finalized code with the exact `NativeFn` calling
-                            // convention and signature. The module owns the
-                            // executable allocation for the program's lifetime.
+                            // SAFETY: JIT-only. `compile_body` declared and
+                            // emitted this finalized code with the exact
+                            // `NativeFn` calling convention and signature. The
+                            // module owns the executable allocation for the
+                            // program's lifetime.
                             entry: unsafe {
                                 mem::transmute::<*const u8, NativeFn>(
                                     module.get_finalized_function(
@@ -11038,6 +11038,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn fused_packed_wrappers_preserve_an_interior_logical_root() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -11123,6 +11124,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn aggregate_equality_never_compares_native_handles() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -11394,6 +11396,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn atomic_list_push_uses_the_writeback_root_and_preserves_fallback_inputs() {
         let mut program = program(
             vec![
@@ -11785,6 +11788,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_hot_native_loop_carries_only_what_it_uses() {
         let source = include_str!(
             "../tests/fixtures/embedded/programs/memory/a_hot_native_loop_carries_only_what_it_uses-01.wzi"
@@ -11819,6 +11823,7 @@ mod tests {
     /// frame of several KiB: the reserve covers it, and under a smaller frame
     /// bound the body stops being direct instead.
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_direct_frame_over_the_bound_leaves_its_body_indirect() {
         let source = include_str!(
             "../tests/fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-01.wzi"
@@ -11850,6 +11855,7 @@ mod tests {
     /// function's code wherever it allocates memory, which can lie farther than
     /// a near call's 2 GiB reach once a process has compiled many programs.
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn direct_calls_reach_their_callees_at_any_distance() {
         let source = include_str!(
             "../tests/fixtures/embedded/programs/native_direct_calls/depth_refusal_at_the_exact_limit_inside_a_nested_direct_call-01.wzi"
@@ -11898,6 +11904,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn compiles_an_integer_loop() {
         let program = program(
             vec![
@@ -11921,6 +11928,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn direct_calls_reject_an_uninitialized_declared_result() {
         let target = program(vec![Op::Return(0)], 1)
             .bodies
@@ -11949,6 +11957,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn direct_helpers_return_without_replaying_the_parent_call() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -12021,6 +12030,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn direct_tree_parameters_guard_a_vm_imported_representation() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -12135,6 +12145,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_call_result_the_vm_delivered_is_checked_before_tree_construction() {
         let program = wrapped_call_result();
         let native = NativeProgram::compile(&program).expect("compile wrapped call");
@@ -12177,6 +12188,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_call_result_delivered_in_the_same_state_constructs_in_its_arena() {
         let program = wrapped_call_result();
         let native = NativeProgram::compile(&program).expect("compile wrapped call");
@@ -12208,6 +12220,7 @@ mod tests {
     /// `node` projects its struct's tree field into a register whose last
     /// assignment was an `Int`; the projection has no scalar result.
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_projection_is_tagged_by_what_it_produces_not_by_its_destination() {
         let mut program = wrapped_call_result();
         let node = &mut program.bodies[1];
@@ -12255,6 +12268,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn tree_proofs_stop_at_native_region_entries() {
         let mut constructed = program(
             vec![
@@ -12286,6 +12300,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn borrowing_a_packed_aggregate_does_not_steal_its_owner() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -12387,6 +12402,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn a_fused_struct_projection_continues_at_a_jump_target_after_its_shuffle() {
         for shuffle in [true, false] {
             let (program, construct) = fused_projection_before_a_jump_target(shuffle);
@@ -12430,6 +12446,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn yields_and_resumes_an_integer_loop_at_exact_backedge_budgets() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -12478,6 +12495,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn integer_remainder_wrap_case_agrees_with_wizzy() {
         let program = program(
             vec![Op::Int(0, i64::MIN), Op::RemIntImm(1, 0, -1), Op::Return(1)],
@@ -12491,6 +12509,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn power_of_two_immediate_remainders_preserve_signed_semantics() {
         for divisor in [1, -1, 2, -2, 4096, -4096, i64::MIN] {
             for value in [i64::MIN, -4097, -1, 0, 1, 4097, i64::MAX] {
@@ -12514,6 +12533,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn rejects_an_invalid_resume_pc() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
@@ -12533,6 +12553,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn reports_the_exact_overflow_site() {
         let program = program(
             vec![Op::Int(0, i64::MAX), Op::AddIntImm(0, 0, 1), Op::Return(0)],
@@ -12550,6 +12571,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn rejects_a_body_with_heap_operations() {
         let mut program = program(vec![Op::Str(0, 0), Op::Return(0)], 1);
         program.strings.push("value".to_string());
@@ -12558,6 +12580,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn rejects_a_generic_operation_inside_a_hot_loop() {
         let mut program = program(
             vec![
@@ -12583,6 +12606,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn rejects_generic_recursive_execution() {
         let mut program = program(
             vec![
@@ -12604,6 +12628,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     #[allow(
         clippy::print_stdout,
         reason = "the compile timings are this test's report under --nocapture"
@@ -12933,6 +12958,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn every_native_path_to_an_unchecked_access_runs_its_guard() {
         use super::list_guard_tests::{
             CONTINUATION, IN_BOUNDS, NESTED, SEQUENTIAL, SHARED, SHARED_WITH_BRANCH, SHORT,

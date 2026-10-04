@@ -244,46 +244,55 @@ fn main() uses io {
 const OUT_OF_BOUNDS: &str = "index 2 is out of bounds (length 2)";
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_short_list_written_past_its_end_behind_a_second_loop_entry_traps_like_the_vm() {
     assert_eq!(trap(&agree(SHORT_WITH_BRANCH)), OUT_OF_BOUNDS);
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_short_list_written_past_its_end_in_a_single_entry_loop_traps_like_the_vm() {
     assert_eq!(trap(&agree(SHORT)), OUT_OF_BOUNDS);
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_shared_list_written_behind_a_second_loop_entry_is_copied_like_the_vm() {
     assert_eq!(agree(SHARED_WITH_BRANCH).stdout, "1 5 8 0\n");
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_shared_list_written_in_a_single_entry_loop_is_copied_like_the_vm() {
     assert_eq!(agree(SHARED).stdout, "1 5 8\n");
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_summed_index_written_behind_a_second_loop_entry_traps_like_the_vm() {
     assert_eq!(trap(&agree(SUMMED_WITH_BRANCH)), OUT_OF_BOUNDS);
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_summed_index_written_in_a_single_entry_loop_traps_like_the_vm() {
     assert_eq!(trap(&agree(SUMMED)), OUT_OF_BOUNDS);
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn an_inner_loop_entered_from_its_outer_loop_traps_like_the_vm() {
     assert_eq!(trap(&agree(NESTED)), OUT_OF_BOUNDS);
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_loop_entered_from_the_loop_before_it_traps_like_the_vm() {
     assert_eq!(trap(&agree(SEQUENTIAL)), OUT_OF_BOUNDS);
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_list_shared_by_a_call_result_is_copied_after_the_call_like_the_vm() {
     assert_eq!(
         agree(CONTINUATION).stdout,
@@ -293,6 +302,7 @@ fn a_list_shared_by_a_call_result_is_copied_after_the_call_like_the_vm() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn guarded_accesses_agree_with_the_vm_across_yields_and_both_loop_entries() {
     assert_eq!(agree(IN_BOUNDS).stdout, "9546189 2858 2859\n");
 }
@@ -318,6 +328,7 @@ fn main() uses io {
 /// build loop through the copy and the write loop, yielding once per
 /// 4,000-unit quantum, and falls back at `print`.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_guarded_write_copies_a_list_native_code_shared_like_the_vm() {
     let (checked, program, native) = native_hot(COPIED_BEFORE_A_WRITE_LOOP);
     let (vm, transitions) = compare(&program, &checked, &native);
@@ -370,6 +381,7 @@ fn main() uses io {
 /// a loop that reads both lists' lengths, and stops at that loop's back edge
 /// with its fuel spent, which keeps both lists in the state.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_write_through_an_owner_after_a_copy_of_its_borrow_leaves_the_copy_alone() {
     let mut program = super::tests::program(
         vec![
@@ -429,6 +441,7 @@ fn a_write_through_an_owner_after_a_copy_of_its_borrow_leaves_the_copy_alone() {
 /// falls into the read loop, and exports once; the VM runs the read loop for
 /// the rest of the activation and traps at index 5, as it does alone.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_trap_in_a_refused_loop_region_matches_the_vm() {
     let (checked, program, native) = native_hot(TRAP_IN_A_REFUSED_REGION);
     let (vm, transitions) = compare(&program, &checked, &native);
@@ -451,6 +464,7 @@ fn a_trap_in_a_refused_loop_region_matches_the_vm() {
 /// `len` keeps it off the native hot path, so only the build loop's region
 /// starts, and it exports once.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_trap_through_a_borrow_exported_across_a_copy_of_its_owner_matches_the_vm() {
     let (checked, program) = compile(TRAP_THROUGH_AN_EXPORTED_BORROW);
     let native = NativeProgram::compile(&program).expect("the fixture lowers natively");

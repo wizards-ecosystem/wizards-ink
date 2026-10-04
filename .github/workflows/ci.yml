@@ -358,24 +358,27 @@ jobs:
         run: |
           filters_text=$(python scripts/miri_scope.py --filters)
           mapfile -t filters <<< "$filters_text"
-          cargo llvm-cov --lcov --output-path target/miri-scope.lcov -p wizc --lib --locked -- "${filters[@]}"
+          cargo +nightly llvm-cov --lcov --output-path target/miri-scope.lcov -p wizc --lib --locked -- "${filters[@]}"
           python scripts/miri_scope.py --check target/miri-scope.lcov
-      - run: cargo miri setup
+      - run: cargo +nightly miri setup
       - run: >-
-          cargo miri test -p wizrt --locked --
+          cargo +nightly miri test -p wizrt --locked --
           --skip every_single_byte_mutation_is_refused_or_canonical
-      - name: the scoped interpreter set under Miri
+      - name: the scoped interpreter and native set under Miri
         run: |
           filters_text=$(python scripts/miri_scope.py --filters)
           mapfile -t filters <<< "$filters_text"
-          cargo miri test -p wizc --lib --locked -- "${filters[@]}" --test-threads=1
+          cargo +nightly miri test -p wizc --lib --locked -- "${filters[@]}" --test-threads=1
 
-  # AddressSanitizer over the interpreter on Linux, with the standard library
-  # rebuilt under the same instrumentation (G-026). The native tier joins once
-  # its host-drivable paths are separated from the code Cranelift executes.
+  # AddressSanitizer over the interpreter and the native tier on Linux, with the
+  # standard library rebuilt under the same instrumentation and the leak check
+  # on (G-026).
   asan:
     if: github.event_name == 'schedule' || inputs.run_soak
     runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: -Zsanitizer=address
+      ASAN_OPTIONS: detect_leaks=1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # nightly
@@ -387,9 +390,7 @@ jobs:
           key: asan
       - run: >-
           cargo +nightly test -Zbuild-std --target x86_64-unknown-linux-gnu
-          -p wizc --lib --locked interp::
-        env:
-          RUSTFLAGS: -Zsanitizer=address
+          -p wizc --lib --locked -- interp:: native::
 
   # The gates too slow for every push: the generated-program differential, the
   # long soak, and the self-hosting rehearsal on both backends. Time spent here

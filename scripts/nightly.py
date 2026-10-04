@@ -34,7 +34,8 @@ DEFAULT_OUT = Path.home() / "wizzy-nightly"
 DEFAULT_TIMEOUT_HOURS = 4.0
 
 # A command nested inside another stands for the lines it printed to stdout when it ran
-# earlier in the same job.
+# earlier in the same job. A command that sets the environment ci.yml gives its job starts
+# with `env` and those assignments.
 Command = tuple["str | Command", ...]
 
 MIRI_FILTERS = (PY, "scripts/miri_scope.py", "--filters")
@@ -57,6 +58,13 @@ JOBS: dict[str, tuple[Command, ...]] = {
         (
             "cargo", "+nightly", "miri", "test", "-p", "wizc", "--lib", "--locked", "--",
             MIRI_FILTERS, "--test-threads=1",
+        ),
+    ),
+    "asan": (
+        (
+            "env", "RUSTFLAGS=-Zsanitizer=address", "ASAN_OPTIONS=detect_leaks=1",
+            "cargo", "+nightly", "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
+            "-p", "wizc", "--lib", "--locked", "--", "interp::", "native::",
         ),
     ),
     "soak": (("cargo", "test", "--release", "--locked", "--", "--ignored", "--nocapture"),),

@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import miri_scope
 from miri_scope import (
     ITEM,
+    JIT_ONLY,
     MISSING,
     REACHED,
     UNCOUNTED,
@@ -78,6 +79,20 @@ fn ignored_then_panics() {}
 fn runs_everywhere() {}
 """
 
+JIT = """\
+fn publish(&mut self, len: usize) {
+    // SAFETY: JIT-only: compiled code wrote every slot below `len` before
+    // publishing it.
+    unsafe { self.values.set_len(len) };
+}
+
+fn host(&mut self) -> &mut State {
+    // Unlike the JIT-only publication above, a helper test drives this.
+    // SAFETY: callers pass a live, exclusive pointer.
+    unsafe { self.ptr.as_mut() }
+}
+"""
+
 FILES = ("src/heap.rs", "src/unify.rs")
 
 
@@ -127,15 +142,16 @@ def fixture():
 
 
 class FilterTests(unittest.TestCase):
-    def test_the_set_is_the_heap_module_and_the_two_named_tests(self):
+    def test_the_set_is_the_heap_module_the_two_named_tests_and_the_native_module(self):
         arguments = filters()
         self.assertEqual(
-            arguments[:3],
+            arguments[:4],
             [
                 "interp::heap::",
                 "interp::value::tests::list_window_laws_ignore_hidden_storage_and_handle_aliasing",
                 "check::types::unifier_tests::"
                 "controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation",
+                "native::",
             ],
         )
         self.assertNotIn("interp::", arguments)
@@ -182,6 +198,26 @@ class FilterTests(unittest.TestCase):
         heap = (miri_scope.ROOT / miri_scope.FILES[0]).read_text(encoding="utf-8")
         blocks = [site for site in unsafe_sites(heap) if site.kind == "block"]
         self.assertGreater(len(blocks), 20)
+
+    def test_the_native_tier_is_gated_and_its_jit_only_blocks_are_the_five_publications(self):
+        self.assertIn("crates/wizc/src/native.rs", miri_scope.FILES)
+        source = (miri_scope.ROOT / "crates/wizc/src/native.rs").read_text(encoding="utf-8")
+        lines = source.splitlines()
+        jit = [
+            lines[site.first - 1].strip()
+            for site in unsafe_sites(source)
+            if site.kind == "block" and miri_scope.jit_only(lines, site)
+        ]
+        self.assertEqual(
+            jit,
+            [
+                "unsafe { self.entries.set_len(len) };",
+                "unsafe { nodes.set_len(len) };",
+                "unsafe { values.set_len(len) };",
+                "unsafe {",
+                "entry: unsafe {",
+            ],
+        )
 
 
 class SiteTests(unittest.TestCase):
@@ -275,6 +311,39 @@ class CheckTests(unittest.TestCase):
                 f"SF:{fix.unify()}\nDA:4,1\nend_of_record\n"
             )
             self.assertTrue(holds(fix.rows(report)))
+
+    def test_a_jit_only_block_is_listed_under_its_heading_and_not_required(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "src").mkdir()
+            (root / "src" / "jit.rs").write_text(JIT, encoding="utf-8")
+            report = root / "scope.lcov"
+            jit = str(root / "src" / "jit.rs")
+            report.write_text(lcov({jit: {4: 0, 10: 7}}), encoding="utf-8")
+            rows = check(report, root, ("src/jit.rs",))
+            self.assertEqual(
+                [(row.site.first, row.status) for row in rows],
+                [(4, f"{JIT_ONLY}, unreached"), (10, REACHED)],
+            )
+            self.assertTrue(holds(rows))
+            text = render(rows)
+            self.assertIn("1 of 1 unsafe blocks reached", text)
+            self.assertIn("JIT-only blocks, listed and not required: 1", text)
+            self.assertIn("jit-only: src/jit.rs:4-4 (JIT-only, unreached)", text)
+            self.assertNotIn("unreached: src/jit.rs:4", text)
+
+    def test_a_comment_that_only_mentions_jit_only_does_not_exempt_its_block(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "src").mkdir()
+            (root / "src" / "jit.rs").write_text(JIT, encoding="utf-8")
+            report = root / "scope.lcov"
+            jit = str(root / "src" / "jit.rs")
+            report.write_text(lcov({jit: {4: 0, 10: 0}}), encoding="utf-8")
+            rows = check(report, root, ("src/jit.rs",))
+            self.assertEqual([row.status for row in rows], [f"{JIT_ONLY}, unreached", UNREACHED])
+            self.assertFalse(holds(rows))
+            self.assertIn("unreached: src/jit.rs:10-10 (unreached)", render(rows))
 
     def test_a_malformed_report_is_refused(self):
         with fixture() as fix:

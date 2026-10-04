@@ -1,19 +1,21 @@
 """The scheduled Miri job's interpreter scope, and the coverage gate that keeps it honest.
 
-Miri runs a measured set rather than every `interp::` test: every `interp::heap::` test
-plus the two tests outside the heap that reach the remaining unsafe blocks the
-interpreter and the compiler's own allocator execute. `--filters` prints the libtest
-arguments that select that set, one per line, so the workflow's coverage run, its Miri
-run and a local run all read the same list. Every test the crate marks
+Miri runs a measured set rather than every `interp::` test: every `interp::heap::` test,
+the two tests outside the heap that reach the remaining unsafe blocks the interpreter
+and the compiler's own allocator execute, and every `native::` test. `--filters` prints
+the libtest arguments that select that set, one per line, so the workflow's coverage
+run, its Miri run and a local run all read the same list. Every test the crate marks
 `cfg_attr(miri, ignore)` is skipped by name in that list, so the native coverage run
 measures exactly the tests Miri executes rather than crediting a child process Miri
-never spawns.
+never spawns or code Cranelift compiled, which Miri cannot run.
 
 `--check <lcov>` reads a native `cargo llvm-cov --lcov` report of the same set and fails
 when an `unsafe` block in a file under the gate is reached by no test in the set. A
 block counts as reached when any line from its `unsafe` keyword to its closing brace
 has a nonzero count. An `unsafe impl` item has no body to execute, so it is listed but
-never required.
+never required. A block whose SAFETY comment starts with `SAFETY: JIT-only` hands memory
+to or takes it back from code Cranelift compiled, which no test under Miri can run, so
+it too is listed, under its own heading, and never required.
 """
 
 from __future__ import annotations
@@ -31,12 +33,14 @@ TESTS = (
     "interp::value::tests::list_window_laws_ignore_hidden_storage_and_handle_aliasing",
     "check::types::unifier_tests::"
     "controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation",
+    "native::",
 )
 FILES = (
     "crates/wizc/src/interp/heap.rs",
     "crates/wizc/src/interp/value.rs",
     "crates/wizc/src/compiler_control/allocation.rs",
     "crates/wizc/src/check/types/unify.rs",
+    "crates/wizc/src/native.rs",
 )
 
 SOURCES = "crates/wizc/src"
@@ -51,6 +55,8 @@ UNREACHED = "unreached"
 UNCOUNTED = "no counted lines"
 MISSING = "file not in report"
 ITEM = "not executable"
+JIT_ONLY = "JIT-only"
+JIT_MARK = "// SAFETY: JIT-only"
 
 
 class SourceError(Exception):
@@ -206,11 +212,23 @@ class Row:
     status: str
 
 
+def jit_only(lines: list[str], site: Site) -> bool:
+    """Whether the nearest SAFETY comment directly above a block starts with the mark."""
+    at = site.first - 2
+    while at >= 0 and lines[at].lstrip().startswith("//"):
+        comment = lines[at].strip()
+        if comment.startswith("// SAFETY:"):
+            return comment.startswith(JIT_MARK)
+        at -= 1
+    return False
+
+
 def check(lcov: Path, root: Path, files: tuple[str, ...]) -> list[Row]:
     counts = line_counts(lcov.read_text(encoding="utf-8"))
     rows = []
     for relative in files:
         source = (root / relative).read_text(encoding="utf-8")
+        source_lines = source.splitlines()
         lines = counts_for(counts, relative)
         for site in unsafe_sites(source):
             if site.kind == "impl":
@@ -225,12 +243,18 @@ def check(lcov: Path, root: Path, files: tuple[str, ...]) -> list[Row]:
                     status = REACHED
                 else:
                     status = UNREACHED
+            if site.kind == "block" and jit_only(source_lines, site):
+                status = f"{JIT_ONLY}, {status}"
             rows.append(Row(relative, site, status))
     return rows
 
 
+def exempt(row: Row) -> bool:
+    return row.status.startswith(JIT_ONLY)
+
+
 def holds(rows: list[Row]) -> bool:
-    return all(row.status in (REACHED, ITEM) for row in rows)
+    return all(row.status in (REACHED, ITEM) or exempt(row) for row in rows)
 
 
 def render(rows: list[Row]) -> str:
@@ -238,13 +262,18 @@ def render(rows: list[Row]) -> str:
     for row in rows:
         span = f"{row.site.first}-{row.site.last}" if row.site.kind == "block" else str(row.site.first)
         lines.append(f"{row.file}:{span} {row.site.kind} {row.status}")
-    blocks = [row for row in rows if row.site.kind == "block"]
+    blocks = [row for row in rows if row.site.kind == "block" and not exempt(row)]
     reached = sum(row.status == REACHED for row in blocks)
     items = sum(row.site.kind == "impl" for row in rows)
     lines.append(f"{reached} of {len(blocks)} unsafe blocks reached; {items} unsafe impl items listed")
     for row in blocks:
         if row.status != REACHED:
             lines.append(f"unreached: {row.file}:{row.site.first}-{row.site.last} ({row.status})")
+    jit = [row for row in rows if exempt(row)]
+    if jit:
+        lines.append(f"JIT-only blocks, listed and not required: {len(jit)}")
+        for row in jit:
+            lines.append(f"jit-only: {row.file}:{row.site.first}-{row.site.last} ({row.status})")
     return "\n".join(lines)
 
 

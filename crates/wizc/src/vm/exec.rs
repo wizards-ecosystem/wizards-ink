@@ -5149,6 +5149,7 @@ mod tests {
     /// and read back out is the case that would break if the fallback lost it.
     #[cfg(not(target_family = "wasm"))]
     #[test]
+    #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
     fn native_execution_carries_the_root_capability() {
         let source = include_str!(
             "../../tests/fixtures/embedded/programs/capabilities/native_execution_carries_the_root_capability-01.wzi"

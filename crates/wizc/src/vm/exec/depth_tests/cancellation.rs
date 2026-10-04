@@ -326,6 +326,7 @@ fn resource_ownership_crosses_the_call_boundary_before_admission_and_entry_fuel(
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_and_vm_calls_preserve_the_cancellation_admission_boundary() {
     for &native in backends() {
         exercise(SCALAR, "countdown", "countdown", false, native);

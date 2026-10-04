@@ -181,7 +181,8 @@ class NightlyTests(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
     def assert_jobs_are_ci(self, jobs):
-        """Each job runs exactly the commands of the ci.yml job of its name, in order.
+        """Each job runs exactly the commands of the ci.yml job of its name, in order,
+        with the environment that job sets.
 
         Tool installation is the runner's own setup, and a matrix cell's arguments pick
         one cell of what the nightly command runs whole.
@@ -189,9 +190,38 @@ class NightlyTests(unittest.TestCase):
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         for job, commands in jobs.items():
             self.assertEqual(ci_commands(workflow, job), [render(argv) for argv in commands], job)
+            for argv in commands:
+                self.assertEqual(ci_env(workflow, job), environment(argv), job)
+
+    def assert_scheduled_jobs_run(self, jobs):
+        """Every job ci.yml runs only on its schedule or on request is a nightly job."""
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        for job in scheduled_jobs(workflow):
+            self.assertIn(job, jobs)
 
     def test_the_jobs_are_the_scheduled_ci_jobs(self):
         self.assert_jobs_are_ci(nightly.JOBS)
+
+    def test_every_scheduled_ci_job_is_a_nightly_job(self):
+        workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertEqual(
+            scheduled_jobs(workflow), ["compiler-memory", "fuzz", "miri", "asan", "soak"]
+        )
+        self.assert_scheduled_jobs_run(nightly.JOBS)
+        without_asan = {job: commands for job, commands in nightly.JOBS.items() if job != "asan"}
+        with self.assertRaises(AssertionError):
+            self.assert_scheduled_jobs_run(without_asan)
+
+    def test_the_asan_job_sets_its_sanitizer_and_leak_check_as_ci_does(self):
+        (command,) = nightly.JOBS["asan"]
+        self.assertEqual(
+            environment(command),
+            {"RUSTFLAGS": "-Zsanitizer=address", "ASAN_OPTIONS": "detect_leaks=1"},
+        )
+        self.assertEqual(command[-2:], ("interp::", "native::"))
+        without_leak_check = tuple(word for word in command if not word.startswith("ASAN_OPTIONS="))
+        with self.assertRaises(AssertionError):
+            self.assert_jobs_are_ci({"asan": (without_leak_check,)})
 
     def test_the_ci_check_fails_when_a_job_drifts(self):
         miri = nightly.JOBS["miri"]
@@ -215,6 +245,47 @@ class NightlyTests(unittest.TestCase):
 
 
 SETUP = ("cargo install ", "cargo fetch ")
+SCHEDULED = "    if: github.event_name == 'schedule' || inputs.run_soak"
+
+
+def scheduled_jobs(workflow: str) -> list[str]:
+    """The ci.yml jobs that run only on the schedule or on request, in order."""
+    lines = workflow.splitlines()
+    return [
+        lines[at - 1].strip().rstrip(":")
+        for at, line in enumerate(lines)
+        if line == SCHEDULED and re.fullmatch(r"  [a-z0-9-]+:", lines[at - 1])
+    ]
+
+
+def ci_env(workflow: str, job: str) -> dict[str, str]:
+    """The environment a ci.yml job sets for all its steps."""
+    lines = workflow.splitlines()
+    at = lines.index(f"  {job}:") + 1
+    while at < len(lines) and not re.fullmatch(r"  [a-z0-9-]+:", lines[at]):
+        if lines[at] == "    env:":
+            env = {}
+            at += 1
+            while at < len(lines) and indentation(lines[at]) == 6:
+                name, value = lines[at].strip().split(": ", 1)
+                env[name] = value
+                at += 1
+            return env
+        at += 1
+    return {}
+
+
+def environment(argv) -> dict[str, str]:
+    """The assignments a command that starts with `env` makes."""
+    if not argv or argv[0] != "env":
+        return {}
+    env = {}
+    for word in argv[1:]:
+        if not isinstance(word, str) or "=" not in word or word.startswith("-"):
+            break
+        name, value = word.split("=", 1)
+        env[name] = value
+    return env
 
 
 def ci_commands(workflow: str, job: str) -> list[str]:
@@ -238,7 +309,7 @@ def ci_commands(workflow: str, job: str) -> list[str]:
             while at < stop and (not lines[at].strip() or indentation(lines[at]) > indent):
                 body.append(lines[at].strip())
                 at += 1
-            scripts += body if value == "|" else [" ".join(body)]
+            scripts += body if value == "|" else [" ".join(line for line in body if line)]
         else:
             scripts.append(value)
     commands = []
@@ -255,13 +326,14 @@ def indentation(line: str) -> int:
 
 
 def render(argv) -> str:
+    """The command as ci.yml writes it: its environment is the job's, not the line's."""
     words = []
-    for word in argv:
+    for word in argv[1 + len(environment(argv)) :] if environment(argv) else argv:
         if isinstance(word, tuple):
             words.append('"${filters[@]}"')
         elif word == nightly.PY:
             words.append("python")
-        elif word != "+nightly":
+        else:
             words.append(word)
     return " ".join(words)
 

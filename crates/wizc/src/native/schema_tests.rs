@@ -156,6 +156,7 @@ fn main() uses io {
 /// an `Int` it returns inline, and given a list, which a release must drop, it
 /// is called through the trampoline at every turn.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_tagged_argument_takes_a_guarded_return_inline_only_where_its_release_clears_it() {
     for (source, call_exits) in [(TAGGED_INT, 2), (TAGGED_LIST, 2_000)] {
         let (checked, program) = super::list_guard_tests::compile(source);
