@@ -620,19 +620,25 @@ are its success path.
 ### Results
 
 All five relations hold on the tree walker and the VM over 720 rewritten programs each,
-and the rename, reorder, inline and dead-branch relations hold natively over 96 each
-(`tested`, Windows GNU debug build at the change).
+and natively over 96 each, the first 8 rewritten programs of each of the 12 seeds
+(`tested`, Windows GNU debug build). Rename, reorder, inline and dead branch held natively
+from the change; extraction holds natively since 2026-10-04, after the repair below.
 
-The extract relation does not hold natively. At seed 55, case 4, the rewritten program
-printed a different tree natively than on the VM. Reduced by hand to the differential
-prelude and `fn id(n: Int) -> Int { n }`, the statement
-`print("{id(match Some(7) { Some(q) => 3, _ => 0 })}")` prints `3` on the VM and `0`
+The extract relation did not hold natively at first. At seed 55, case 4, the rewritten
+program printed a different tree natively than on the VM. Reduced by hand to the
+differential prelude and `fn id(n: Int) -> Int { n }`, the statement
+`print("{id(match Some(7) { Some(q) => 3, _ => 0 })}")` printed `3` on the VM and `0`
 natively, in `main` or in a function it calls; with the call's result returned instead of
-interpolated, or with an `if` in place of the match, the two agree. The native
+interpolated, or with an `if` in place of the match, the two agreed. The native
 differential's 96 programs never held this shape; moving the statement into a function
-changed what native code it reached. The runtime-tcb lane, which owns the native tier,
-carries the fix; the native extract relation is added here once the fix is on `main`.
-Until then it is not done, and nothing is disabled or skipped in its place.
+changed what native code it reached. The cause was in the native tier, which took a
+register-wide scalar type the bytecode compiler records for a copy as a proof of what the
+copy holds. The runtime-tcb lane's `0a45727` repairs it, and it is on `main` from
+`6ced523`; the
+[native correctness record](native-correctness-2026-09-26.md#a-match-passed-as-a-call-argument-2026-10-03)
+states the cause, the repair and its fixtures. With the repair,
+`extracting_a_run_of_statements_into_a_function_changes_nothing_natively` holds over the
+same 96 programs as the other four native tests, seed 55's among them (`tested`).
 
 While the relations were written, the inline relation caught one unsound fact of the
 generator's own: `Float` arithmetic was recorded as unable to panic, so a `let` whose

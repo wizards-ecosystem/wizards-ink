@@ -47,8 +47,6 @@ fn adding_a_dead_branch_changes_nothing() {
     metamorphic::holds(Relation::DeadBranch);
 }
 
-// Extraction has no native test until native code stops miscompiling a match
-// passed as a call argument; see the oracle record.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn renaming_a_bound_name_changes_nothing_natively() {
@@ -65,6 +63,12 @@ fn reordering_independent_pieces_changes_nothing_natively() {
 #[test]
 fn inlining_a_pure_let_read_once_changes_nothing_natively() {
     metamorphic::holds_natively(Relation::Inline);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn extracting_a_run_of_statements_into_a_function_changes_nothing_natively() {
+    metamorphic::holds_natively(Relation::Extract);
 }
 
 #[cfg(not(target_family = "wasm"))]
