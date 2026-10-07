@@ -838,3 +838,24 @@ owns the candidate revision, corpus counts, normalization boundary, timing and
 sampled-state limits, runtime observations and receipt hashes. These are `tested`
 representation comparisons against step 2. They do not establish the later
 source-move correction or independent ownership validator.
+
+## 2026-10-07: tuple assignment delivery plans
+
+The canonical linearity walk now records each tuple destination's cleanup state
+before delivering its value. A successful delivery restores that destination and
+marks the corresponding right-hand-side field as moved. A later target therefore
+sees the restored prefix and the remaining right-hand-side fields; it never sees
+a destination that has not yet been filled. Successful completion has an explicit
+structural cleanup entry for the right-hand-side container and its moved paths.
+These producer facts and their tree-walker consumption are `implemented` and
+`tested`. The independent WIR-M disposition validator remains a separate G023 stage.
+
+The nested `(first, (values[4], second))` control checks the exact pre-delivery
+owner set and nested moved paths. Its tree-walker pairs cover success, an invalid
+index, a panic in target evaluation, a typed guest-call-depth limit and an early
+return. Each closes the remaining right-hand-side resource and the already
+restored destination once, preserving the cleanup trace. The compiler's new
+source-path owners are exercised at every admission and poll with error,
+cancellation and panic, beside exact and one-under work/storage runs. These
+controls replace neither the full source corpus comparison nor the backend cost
+measurements required by ADR-0145.

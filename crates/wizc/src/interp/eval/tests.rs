@@ -5,6 +5,48 @@ use crate::runtime::RuntimeDriver;
 
 mod driver;
 
+#[test]
+fn tuple_delivery_closes_only_the_restored_prefix_and_remaining_rhs() {
+    for (target, limit, failed) in [
+        ("values[0]", 32, false),
+        ("values[4]", 32, true),
+        ("values[stop()]", 32, true),
+        ("values[stop()]", 2, true),
+        ("values[{ return }]", 32, false),
+    ] {
+        let source = format!(
+            r#"
+resource Marker {{ name: String }}
+fn close(value: Marker) uses io {{
+    match value {{ Marker(name: name) => print(name) }}
+}}
+fn stop() -> Int {{ deeper() }}
+fn deeper() -> Int {{ panic("target stopped") }}
+fn main() uses io {{
+    var first = Marker(name: "old-first")
+    var second = Marker(name: "old-second")
+    var values = [0]
+    close(first)
+    close(second)
+    (first, ({target}, second)) = (Marker(name: "new-first"), (1, Marker(name: "new-second")))
+}}
+"#
+        );
+        let (out, result) = run(&source, limit, "main");
+        assert_eq!(
+            out, "old-first\nold-second\nnew-second\nnew-first\n",
+            "{target}"
+        );
+        assert_eq!(result.is_err(), failed, "{target}");
+        if failed {
+            let panic = failure(result);
+            if limit == 2 {
+                resource_limit(&panic, limit, 3, "deeper");
+            }
+        }
+    }
+}
+
 const ENTRY: &str =
     include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/entry-01.wzi");
 const CHAIN: &str =

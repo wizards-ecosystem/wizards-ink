@@ -6,6 +6,222 @@ use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[test]
+fn tuple_delivery_plans_follow_the_restored_prefix_and_rhs_holes() {
+    let source = r#"
+resource Marker { value: Int }
+fn close(value: Marker) { match value { Marker(value: _) => {} } }
+fn main() {
+    var first = Marker(value: 1)
+    var second = Marker(value: 2)
+    var values = [0]
+    close(first)
+    close(second)
+    (first, (values[4], second)) = (Marker(value: 3), (1, Marker(value: 4)))
+}
+
+"#;
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let ast = modules[0].ast();
+    let tables = &checked.module_tables()[0];
+    let (target, value, span) = ast
+        .exprs
+        .iter()
+        .find_map(|expr| match &expr.kind {
+            ExprKind::Block(block) => block.stmts.iter().find_map(|stmt| match stmt.kind {
+                StmtKind::Assign { target, value, .. } => Some((target, value, stmt.span)),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .unwrap();
+    let ExprKind::Tuple(outer) = &ast.expr(target).kind else {
+        panic!("tuple target")
+    };
+    let ExprKind::Tuple(inner) = &ast.expr(outer[1]).kind else {
+        panic!("nested tuple target")
+    };
+    let local = |expr| match tables.name_res[&expr] {
+        NameRes::Local(slot) => slot,
+        _ => panic!("local destination"),
+    };
+    let first = local(outer[0]);
+    let second = local(inner[1]);
+    let rhs = tables.linear_temps[&value];
+    let before_first = &tables.unwind_drops[&ast.expr(outer[0]).span];
+    assert_eq!(
+        before_first
+            .iter()
+            .map(|drop| drop.slot)
+            .collect::<Vec<_>>(),
+        [rhs]
+    );
+    assert!(before_first[0].moved.is_empty());
+    let before_index = &tables.unwind_drops[&ast.expr(inner[0]).span];
+    assert_eq!(
+        before_index
+            .iter()
+            .map(|drop| drop.slot)
+            .collect::<Vec<_>>(),
+        [rhs, first]
+    );
+    assert_eq!(before_index[0].moved, [vec![0]]);
+    let before_second = &tables.unwind_drops[&ast.expr(inner[1]).span];
+    assert_eq!(
+        before_second
+            .iter()
+            .map(|drop| drop.slot)
+            .collect::<Vec<_>>(),
+        [rhs, first]
+    );
+    assert_eq!(before_second[0].moved, [vec![0], vec![1, 0]]);
+    assert!(!before_second.iter().any(|drop| drop.slot == second));
+    let residue = &tables.drops[&span];
+    assert_eq!(residue.len(), 1);
+    assert_eq!(residue[0].slot, rhs);
+    assert_eq!(residue[0].moved, [vec![0], vec![1, 0], vec![1, 1]]);
+}
+
+fn tuple_delivery_fixture(budget: &dyn Budget) -> Result<()> {
+    let world = World::new();
+    let mut ast = ast::Module::default();
+    let mut tables = ModuleTables::default();
+    let first = push(&mut ast, ExprKind::Name("first".into()));
+    let second = push(&mut ast, ExprKind::Name("second".into()));
+    let value = push(&mut ast, ExprKind::Name("rhs".into()));
+    let values = push(&mut ast, ExprKind::Name("values".into()));
+    let index = push(&mut ast, ExprKind::Int(4));
+    let indexed = push(
+        &mut ast,
+        ExprKind::Index {
+            base: values,
+            index,
+        },
+    );
+    let inner = push(&mut ast, ExprKind::Tuple(vec![indexed, second]));
+    let target = push(&mut ast, ExprKind::Tuple(vec![first, inner]));
+    let span = Span::new(200_000, 200_001);
+    let body = push(
+        &mut ast,
+        ExprKind::Block(ast::Block {
+            stmts: vec![ast::Stmt {
+                kind: StmtKind::Assign {
+                    target,
+                    value,
+                    op: None,
+                },
+                span,
+            }],
+            tail: None,
+        }),
+    );
+    let component = Ty::Param(0);
+    let tuple = Ty::Tuple(vec![
+        component.clone(),
+        Ty::Tuple(vec![Ty::Int, component.clone()]),
+    ]);
+    for (expr, slot) in [(first, 0), (second, 1), (value, 2), (values, 4)] {
+        tables.name_res.insert(expr, NameRes::Local(slot));
+    }
+    tables.linear_exprs.insert(first, component.clone());
+    tables.linear_exprs.insert(second, component.clone());
+    tables.linear_exprs.insert(value, tuple.clone());
+    let mut output = ModuleOutput::new(budget)?;
+    let body_index = output.temps.start_body(budget, body)?;
+    output
+        .temps
+        .insert(budget, body_index, value, 3, tuple.clone())?;
+    {
+        let mut walk = Walk::new(budget, &world, &ast, &tables, &mut output)?;
+        walk.open_block()?;
+        for slot in 0..2 {
+            walk.declare(slot, span, &component)?;
+            let moved = Ownership::moved(budget, span)?;
+            walk.state
+                .get_mut(budget, slot)?
+                .unwrap()
+                .replace_ownership(budget, moved)?;
+        }
+        walk.declare(2, span, &tuple)?;
+        let flow = walk.expr(body)?;
+        walk.leave_block(flow, ast.expr(body).span, Some(body))?;
+        walk.finish()?;
+    }
+    assert_eq!(
+        output.drops.values[&span][0].moved,
+        [vec![0], vec![1, 0], vec![1, 1]]
+    );
+    assert_eq!(
+        output.unwind_drops.values[&ast.expr(indexed).span][0].moved,
+        [vec![0]]
+    );
+    output.diagnostics.finish().finish_in(budget, Ok(()))?;
+    let work = retire::record(
+        budget,
+        [
+            &output.temps as &dyn Retirement,
+            &output.drops,
+            &output.unwind_drops,
+            &output.pre_call_drops,
+            &output.writeback_drops,
+        ],
+    )?;
+    budget.work(work)?;
+    drop((
+        output.temps,
+        output.drops,
+        output.unwind_drops,
+        output.pre_call_drops,
+        output.writeback_drops,
+    ));
+    budget.poll()
+}
+
+#[test]
+fn tuple_delivery_owners_stop_at_every_admission_and_poll() {
+    let measured = CompilerControl::new(CompilerProfile::default());
+    tuple_delivery_fixture(&measured).unwrap();
+    let usage = measured.usage();
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = limited(work, storage, usage.diagnostics);
+        assert_eq!(tuple_delivery_fixture(&budget).is_ok(), success);
+    }
+    let admissions = AdmissionBudget::new(None);
+    tuple_delivery_fixture(&admissions).unwrap();
+    for index in 1..=admissions.seen.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((index, stop)));
+            assert_injected_stop(stop, || tuple_delivery_fixture(&budget));
+        }
+    }
+    let polls = PollBudget::new();
+    tuple_delivery_fixture(&polls).unwrap();
+    for index in 1..=polls.polls.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = PollBudget::new();
+            budget.stop_at(index, stop);
+            assert_injected_stop(stop, || tuple_delivery_fixture(&budget));
+        }
+    }
+}
+
+#[test]
 fn nominal_resource_ancestors_reject_separate_linear_transfers() {
     for statement in [
         "borrow(&parent.child)",

@@ -94,6 +94,12 @@ pub(super) enum Frame<'a> {
     AssignTarget {
         target: ExprId,
         gives_linear: bool,
+        source: Option<(ExprId, Path)>,
+    },
+    AssignDelivered {
+        target: ExprId,
+        value: ExprId,
+        path: Path,
     },
     Loop {
         kind: &'a ast::LoopKind,
@@ -355,12 +361,14 @@ impl<'a> Walk<'a> {
                     span,
                 } => {
                     let tuple = matches!(self.expr_kind(target)?, ExprKind::Tuple(_));
+                    if tuple && work.flow.diverges() {
+                        continue;
+                    }
                     if tuple {
                         self.record_unwind(span)?;
-                        self.record_assign_unwinds(target)?;
-                    }
-                    self.consume_result(value)?;
-                    if !tuple {
+                        self.discard_result(value, span)?;
+                    } else {
+                        self.consume_result(value)?;
                         self.record_unwind(span)?;
                         self.record_assign_unwinds(target)?;
                     }
@@ -369,7 +377,25 @@ impl<'a> Walk<'a> {
                 Frame::AssignTarget {
                     target,
                     gives_linear,
-                } => self.start_assignment(target, gives_linear, &mut work)?,
+                    source,
+                } => match source {
+                    Some((_, path)) if work.flow.diverges() => path.finish(self.budget)?,
+                    source => {
+                        self.start_assignment(target, gives_linear, source, &mut work)?;
+                    }
+                },
+                Frame::AssignDelivered {
+                    target,
+                    value,
+                    path,
+                } => {
+                    if work.flow.diverges() {
+                        path.finish(self.budget)?;
+                    } else {
+                        self.record_unwind(self.expr_span(target)?)?;
+                        self.move_assignment_source(Some((value, path)), self.expr_span(target)?)?;
+                    }
+                }
                 Frame::Loop { kind, span } => self.start_loop(kind, span, &mut work)?,
                 Frame::LoopBody { kind, span } => self.start_loop_body(kind, span, &mut work)?,
                 Frame::LoopFinish(state) => {

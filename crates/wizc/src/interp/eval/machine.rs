@@ -314,12 +314,14 @@ enum Cont {
     TupleAssignValue {
         targets: Vec<ExprId>,
         source: ExprId,
+        span: Span,
     },
     TupleAssignPlace {
         targets: Vec<TupleTarget>,
         value: Option<Value>,
         next: usize,
         source: ExprId,
+        span: Span,
     },
     AssertLhs {
         op: BinOp,
@@ -731,6 +733,7 @@ impl Machine<'_, '_> {
                 mut value,
                 mut next,
                 source,
+                span,
             } => {
                 let transferred =
                     self.swap_tuple_part(source, &mut value, &targets[next].path, Value::unit());
@@ -742,8 +745,7 @@ impl Machine<'_, '_> {
                 }
                 next += 1;
                 if next == targets.len() {
-                    self.forget_expr(source);
-                    Action::Value(Value::unit())
+                    self.start_cleanup(span, AfterCleanup::Value(Value::unit()))
                 } else {
                     let target = targets[next].expr;
                     self.conts.push(Cont::TupleAssignPlace {
@@ -751,6 +753,7 @@ impl Machine<'_, '_> {
                         value,
                         next,
                         source,
+                        span,
                     });
                     Action::EvalPlace(target)
                 }
@@ -1158,7 +1161,11 @@ impl Machine<'_, '_> {
                     }
                 }
             }
-            Cont::TupleAssignValue { targets, source } => {
+            Cont::TupleAssignValue {
+                targets,
+                source,
+                span,
+            } => {
                 let Value::Tuple(values) = value else {
                     unreachable!("tuple assignment value survived checking")
                 };
@@ -1175,8 +1182,7 @@ impl Machine<'_, '_> {
                 };
                 let targets = self.flatten_tuple_targets(&targets);
                 if targets.is_empty() {
-                    self.forget_expr(source);
-                    Action::Value(Value::unit())
+                    self.start_cleanup(span, AfterCleanup::Value(Value::unit()))
                 } else {
                     let first = targets[0].expr;
                     self.conts.push(Cont::TupleAssignPlace {
@@ -1184,6 +1190,7 @@ impl Machine<'_, '_> {
                         value,
                         next: 0,
                         source,
+                        span,
                     });
                     Action::EvalPlace(first)
                 }
@@ -2538,6 +2545,7 @@ impl Machine<'_, '_> {
                     self.conts.push(Cont::TupleAssignValue {
                         targets,
                         source: value,
+                        span: stmt.span,
                     });
                     Action::Eval(value)
                 } else {

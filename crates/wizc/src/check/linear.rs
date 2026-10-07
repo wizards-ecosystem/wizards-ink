@@ -1483,6 +1483,16 @@ impl<'a> Walk<'a> {
         retire::finish(self.budget, pending, Ok(()))
     }
 
+    fn move_assignment_source(&mut self, source: Option<(ExprId, Path)>, span: Span) -> Result<()> {
+        let Some((value, path)) = source else {
+            return Ok(());
+        };
+        match self.linear_temp(value)? {
+            Some(slot) => self.take_path(slot, path, span, false),
+            None => path.finish(self.budget),
+        }
+    }
+
     fn restore_path(&mut self, slot: u32, path: &[u32], span: Span) -> Result<()> {
         let Some(status) = self.state.get(self.budget, slot)? else {
             return Ok(());
