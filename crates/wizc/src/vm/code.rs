@@ -32,7 +32,7 @@ pub enum ScalarType {
 }
 
 /// Where a place is rooted. Every assignable path starts at a binding.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Root {
     Local(u32),
     Capture(u32),
@@ -45,7 +45,7 @@ pub enum Mode {
     Borrow,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Place {
     pub root: Root,
     pub path: u32,
@@ -81,7 +81,7 @@ impl Operand {
 }
 
 /// One step of a place: `p.x`, `xs[i]`, `m[k]`, `xs[a..b]`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Proj {
     Field(u32),
     /// A list index, held in a register because it is evaluated in order.
@@ -95,8 +95,7 @@ pub enum Proj {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Writeback {
     pub param: u32,
-    pub root: Root,
-    pub path: u32,
+    pub source: Operand,
     /// The place, so a trap on the way out points where a trap on the way in
     /// would have.
     pub span: Span,
@@ -124,6 +123,8 @@ pub enum PlanKind {
 /// owners its call has taken, newest first, before its entries.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct CleanupPlan {
+    /// Vacant list positions removed before their remaining owner is closed.
+    pub vacancies: Vec<Place>,
     pub entries: Vec<CleanupDrop>,
     pub kind: PlanKind,
 }
@@ -131,6 +132,7 @@ pub struct CleanupPlan {
 impl CleanupPlan {
     /// `Program.cleanups[0]`.
     pub const EMPTY_SCOPE: Self = Self {
+        vacancies: Vec::new(),
         entries: Vec::new(),
         kind: PlanKind::Scope,
     };
@@ -230,10 +232,7 @@ pub enum Op {
     // ---- projection ----
     /// `dst`, base register, index into the path table. A missing map key
     /// reads as `None`: this is `m[k]` as an expression.
-    ReadPath(Reg, Operand, u32),
-    /// The same walk, but as a *place*: `&m[k]` reads the value itself, and a
-    /// missing key is a trap rather than a `None`.
-    ReadPlace(Reg, Reg, u32),
+    ReadPath(Reg, Operand),
     /// Root, path, value: rewrites the binding through the path.
     WritePath(Place, Operand),
     /// Root, target path, tuple, source path: transfers one tuple-assignment
@@ -243,14 +242,7 @@ pub enum Op {
     /// where it is written and taken from only once the call is ready to run,
     /// so nothing can run in between and read the hole.
     CheckPlace(Root, u32),
-    /// `dst`, root, path: the same walk, but it *moves* the value out and
-    /// leaves a hole the writeback fills. `f(&x)` is ownership threading
-    /// (`x = f(x_owned)`), so what the callee gets is uniquely held and
-    /// mutating it in place is not a copy ([docs/design/memory.md]).
-    TakePlace(Reg, Root, u32),
-    /// A constant index into a tuple, struct, or enum payload. Never traps:
-    /// the checker already proved the shape.
-    Project(Reg, Operand, u32),
+    Decompose(Reg, Operand, u32),
 
     // ---- calls ----
     /// `dst`, callee, first argument register, count, index into the
@@ -292,12 +284,15 @@ pub enum Op {
 impl Op {
     pub(crate) fn operand_domain(self) -> bool {
         match self {
-            Self::Assign(_, source)
-            | Self::Some(_, source)
-            | Self::Project(_, source, _)
-            | Self::ReadPath(_, source, _)
-            | Self::IterElem(_, source, _) => source.local_value(),
-            Self::Load(_, source) => source.empty(),
+            Self::Assign(_, source) | Self::Some(_, source) | Self::IterElem(_, source, _) => {
+                source.local_value()
+            }
+            Self::Decompose(_, source, _) => source.empty() && source.mode == Mode::Move,
+            Self::Load(_, _) => true,
+            Self::ReadPath(_, source) => {
+                matches!(source.place.root, Root::Local(_))
+                    && matches!(source.mode, Mode::Copy | Mode::Move)
+            }
             Self::Store(target, source) => target.path == 0 && source.local_value(),
             Self::WritePath(_, source) => source.local_value(),
             _ => true,
@@ -349,10 +344,8 @@ impl Op {
             | Self::Deque(dst)
             | Self::MapLit(dst, _, _, _)
             | Self::Closure(dst, _, _)
-            | Self::ReadPath(dst, _, _)
-            | Self::ReadPlace(dst, _, _)
-            | Self::TakePlace(dst, _, _)
-            | Self::Project(dst, _, _)
+            | Self::ReadPath(dst, _)
+            | Self::Decompose(dst, _, _)
             | Self::Call(dst, _, _, _, _)
             | Self::CallDefault(dst, _)
             | Self::Concat(dst, _, _)
@@ -402,6 +395,22 @@ pub enum OwnershipClass {
     None,
     Counted,
     Linear,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Decomposition {
+    pub nominal: StructId,
+    pub fields: Vec<OwnershipClass>,
+}
+
+impl Decomposition {
+    pub(crate) fn product(&self) -> OwnershipClass {
+        if self.fields.contains(&OwnershipClass::Linear) {
+            OwnershipClass::Linear
+        } else {
+            OwnershipClass::Counted
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -454,11 +463,7 @@ pub struct Body {
     /// Exact scalar representation written by each instruction, when any.
     pub scalar_results: Vec<Option<ScalarType>>,
     pub result_scalar: Option<ScalarType>,
-    /// Interned masks for registers that may hold a structural resource.
-    /// Native regions leave these registers VM-owned so unwinding can close them.
-    pub resource_masks: Vec<Vec<bool>>,
-    /// Resource-mask index for each instruction.
-    pub resource_states: Vec<u32>,
+    pub result_ownership: Vec<OwnershipClass>,
     /// The abnormal-exit plan each instruction names in `Program.cleanups`.
     pub unwind: Vec<u32>,
     /// Maximum dead heap cells this activation may retain for same-frame reuse.
@@ -474,6 +479,7 @@ pub struct Body {
 pub struct Program {
     pub(crate) bodies: Vec<Body>,
     pub(crate) builtins: Vec<BuiltinDecl>,
+    pub(crate) decompositions: Vec<Decomposition>,
     pub(crate) fns: Vec<BodyId>,
     pub(crate) tests: Vec<BodyId>,
     pub(crate) consts: Vec<BodyId>,
@@ -496,6 +502,7 @@ impl Default for Program {
         Self {
             bodies: Vec::new(),
             builtins: Vec::new(),
+            decompositions: Vec::new(),
             fns: Vec::new(),
             tests: Vec::new(),
             consts: Vec::new(),
@@ -530,10 +537,21 @@ impl Program {
         for body in &mut self.bodies {
             for op in &mut body.code {
                 match op {
-                    Op::ReadPath(_, _, path)
-                    | Op::ReadPlace(_, _, path)
-                    | Op::CheckPlace(_, path)
-                    | Op::TakePlace(_, _, path) => *path += 1,
+                    Op::Load(
+                        _,
+                        Operand {
+                            place: Place { path, .. },
+                            ..
+                        },
+                    ) if *path != 0 => *path += 1,
+                    Op::ReadPath(
+                        _,
+                        Operand {
+                            place: Place { path, .. },
+                            ..
+                        },
+                    )
+                    | Op::CheckPlace(_, path) => *path += 1,
                     Op::WritePath(target, _) => target.path += 1,
                     Op::TupleWrite(_, target, _, source) => {
                         *target += 1;
@@ -544,7 +562,14 @@ impl Program {
             }
         }
         for writeback in self.writebacks.iter_mut().flatten() {
-            writeback.path += 1;
+            writeback.source.place.path += 1;
+        }
+        for vacancy in self
+            .cleanups
+            .iter_mut()
+            .flat_map(|plan| &mut plan.vacancies)
+        {
+            vacancy.path += 1;
         }
     }
 
@@ -582,11 +607,6 @@ impl Program {
         self.specs.len() as u32 - 1
     }
 
-    pub(crate) fn intern_path(&mut self, path: Vec<Proj>) -> u32 {
-        self.paths.push(path);
-        self.paths.len() as u32 - 1
-    }
-
     pub(crate) fn intern_captures(&mut self, captures: Vec<CaptureSrc>) -> u32 {
         self.captures.push(captures);
         self.captures.len() as u32 - 1
@@ -606,16 +626,14 @@ impl Body {
         self.params.len() as u32
     }
 
-    pub(crate) fn holds_resource(&self, pc: usize, reg: Reg) -> bool {
-        let state = *self
-            .resource_states
-            .get(pc)
-            .expect("every instruction has a resource state");
-        self.resource_masks
-            .get(state as usize)
-            .expect("a resource state names an interned mask")
-            .get(reg as usize)
-            .copied()
-            .unwrap_or(false)
+    pub(crate) fn has_linear(&self) -> bool {
+        self.params
+            .iter()
+            .any(|param| param.ownership == OwnershipClass::Linear)
+            || self
+                .captures
+                .iter()
+                .any(|capture| capture.ownership == OwnershipClass::Linear)
+            || self.result_ownership.contains(&OwnershipClass::Linear)
     }
 }

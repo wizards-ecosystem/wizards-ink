@@ -10,6 +10,38 @@ const STALE: &str = "a borrowed slot retains its original live owner";
 const OWNED: &str = "an owning operation has an owned slot";
 const ESCAPE: &str = "a returned borrow outlives its frame";
 
+#[test]
+fn a_resolved_dynamic_place_borrow_keeps_its_original_owner() {
+    let mut candidate = program(vec![body(
+        4,
+        1,
+        vec![
+            Op::Int(1, 0),
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 1,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
+            Op::Assign(3, Operand::local(0, OperandMode::Copy)),
+            Op::IterLen(3, 2),
+            Op::Return(3),
+        ],
+    )]);
+    candidate.paths.push(vec![Proj::Index(1)]);
+    candidate.bodies[0].scalar_results[0] = Some(super::super::code::ScalarType::Int);
+    candidate.bodies[0].result_ownership[0] = super::super::code::OwnershipClass::None;
+    candidate.bodies[0].scalar_results[3] = Some(super::super::code::ScalarType::Int);
+    candidate.bodies[0].result_ownership[3] = super::super::code::OwnershipClass::None;
+    assert_eq!(check(&candidate), Ok(()));
+    candidate.bodies[0].code[2] = Op::Assign(3, Operand::local(0, OperandMode::Move));
+    refuses(&candidate, 0, 3, STALE);
+}
+
 fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
     Body {
         name: "borrow fixture".into(),
@@ -28,9 +60,18 @@ fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
         scalar: vec![false; registers as usize],
         scalar_types: vec![None; registers as usize],
         scalar_results: vec![None; code.len()],
+        result_ownership: code
+            .iter()
+            .map(|op| {
+                if op.assigned_reg().is_some() && !matches!(op, Op::Store(..)) {
+                    crate::vm::code::OwnershipClass::Counted
+                } else {
+                    crate::vm::code::OwnershipClass::None
+                }
+            })
+            .collect(),
         result_scalar: None,
-        resource_masks: vec![Vec::new()],
-        resource_states: vec![0; code.len()],
+
         unwind: vec![0; code.len()],
         reuse_capacity: 0,
         cells: Vec::new(),
@@ -71,6 +112,7 @@ fn drop_slot(slot: Reg) -> CleanupDrop {
 
 fn scope(entries: Vec<CleanupDrop>) -> CleanupPlan {
     CleanupPlan {
+        vacancies: Vec::new(),
         entries,
         kind: PlanKind::Scope,
     }
@@ -110,6 +152,14 @@ fn replacing_an_owner_invalidates_a_borrow_even_after_reinitialization() {
         )]);
         assert_eq!(check(&program), Ok(()));
         program.bodies[0].code[2] = replacement;
+        program.bodies[0].result_ownership[2] =
+            if program.bodies[0].code[2].assigned_reg().is_some()
+                && !matches!(program.bodies[0].code[2], Op::Store(..))
+            {
+                crate::vm::code::OwnershipClass::Counted
+            } else {
+                crate::vm::code::OwnershipClass::None
+            };
         refuses(&program, 0, 3, STALE);
     }
 }
@@ -198,6 +248,13 @@ fn a_join_keeps_borrowed_alternatives_beside_owned_values() {
     )]);
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[5] = Op::Int(1, 8);
+    program.bodies[0].result_ownership[5] = if program.bodies[0].code[5].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[5], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 0, 6, STALE);
 }
 
@@ -248,6 +305,14 @@ fn a_join_keeps_every_possible_borrowed_owner() {
         )]);
         assert_eq!(check(&program), Ok(()));
         program.bodies[0].code[6] = Op::Int(owner, 9);
+        program.bodies[0].result_ownership[6] =
+            if program.bodies[0].code[6].assigned_reg().is_some()
+                && !matches!(program.bodies[0].code[6], Op::Store(..))
+            {
+                crate::vm::code::OwnershipClass::Counted
+            } else {
+                crate::vm::code::OwnershipClass::None
+            };
         refuses(&program, 0, 7, STALE);
     }
 }
@@ -344,6 +409,14 @@ fn borrow_chains_depend_on_intermediate_slots_and_the_final_owner() {
         )]);
         assert_eq!(check(&program), Ok(()));
         program.bodies[0].code[3] = Op::Release(owner);
+        program.bodies[0].result_ownership[3] =
+            if program.bodies[0].code[3].assigned_reg().is_some()
+                && !matches!(program.bodies[0].code[3], Op::Store(..))
+            {
+                crate::vm::code::OwnershipClass::Counted
+            } else {
+                crate::vm::code::OwnershipClass::None
+            };
         refuses(&program, 0, 4, STALE);
     }
 }
@@ -528,6 +601,14 @@ fn materializing_copies_detach_while_raw_transfers_preserve_dependencies() {
         )]);
         assert_eq!(check(&program), Ok(()));
         program.bodies[0].code[2] = transfer;
+        program.bodies[0].result_ownership[2] =
+            if program.bodies[0].code[2].assigned_reg().is_some()
+                && !matches!(program.bodies[0].code[2], Op::Store(..))
+            {
+                crate::vm::code::OwnershipClass::Counted
+            } else {
+                crate::vm::code::OwnershipClass::None
+            };
         refuses(&program, 0, 4, STALE);
     }
 }
@@ -608,6 +689,13 @@ fn local_borrows_cannot_escape_the_retiring_frame() {
     )]);
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[3] = Op::Return(1);
+    program.bodies[0].result_ownership[3] = if program.bodies[0].code[3].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[3], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 0, 3, ESCAPE);
 }
 
@@ -639,6 +727,7 @@ fn cleanup_and_pending_cleanup_require_owned_slots() {
             ],
         )]);
         program.cleanups.push(CleanupPlan {
+            vacancies: Vec::new(),
             entries: vec![drop_slot(1)],
             kind: if pending {
                 PlanKind::PendingCall { resume: 0 }
@@ -698,6 +787,13 @@ fn releasing_a_cell_preserves_its_borrows_but_cleanup_consumes_its_payload() {
     program.cleanups.push(scope(vec![drop_slot(0)]));
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[1] = Op::Cleanup(3, 1);
+    program.bodies[0].result_ownership[1] = if program.bodies[0].code[1].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[1], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 0, 2, STALE);
 }
 
@@ -967,6 +1063,13 @@ fn named_return_summaries_preserve_external_borrows_across_multiple_calls() {
     ]);
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[3] = Op::Int(0, 2);
+    program.bodies[0].result_ownership[3] = if program.bodies[0].code[3].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[3], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 0, 4, STALE);
 }
 
@@ -1028,6 +1131,13 @@ fn recursive_return_summaries_reach_the_caller() {
     ]);
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[4] = Op::Int(0, 2);
+    program.bodies[0].result_ownership[4] = if program.bodies[0].code[4].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[4], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 0, 5, STALE);
 }
 
@@ -1036,6 +1146,13 @@ fn a_named_return_cannot_be_delivered_over_its_borrowed_owner() {
     let mut program = program(vec![returning_caller(1), body(1, 1, vec![Op::Return(0)])]);
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[2] = Op::Call(0, Callee::Fn(FnId(1)), 1, 1, 0);
+    program.bodies[0].result_ownership[2] = if program.bodies[0].code[2].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[2], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     program.bodies[0].code[4] = Op::Assign(
         3,
         Operand {
@@ -1107,6 +1224,13 @@ fn cell_parameters_materialize_admitted_borrows() {
     program.cleanups.push(scope(vec![drop_slot(0)]));
     program.bodies[1].cells = vec![0];
     program.bodies[0].code[3] = Op::Int(0, 2);
+    program.bodies[0].result_ownership[3] = if program.bodies[0].code[3].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[3], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     assert_eq!(check(&program), Ok(()));
 }
 
@@ -1123,6 +1247,13 @@ fn a_callee_cell_snapshots_a_caller_cell_before_callbacks_can_mutate_it() {
     program.bodies[0].cells = vec![0];
     program.bodies[1].cells = vec![0];
     program.bodies[0].code[3] = Op::Int(0, 2);
+    program.bodies[0].result_ownership[3] = if program.bodies[0].code[3].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[3], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     assert_eq!(check(&program), Ok(()));
 }
 
@@ -1351,12 +1482,18 @@ fn normal_writeback_extraction_requires_an_owned_parameter() {
     program.paths = vec![Vec::new()];
     program.writebacks.push(vec![Writeback {
         param: 0,
-        root: Root::Local(0),
-        path: 0,
+        source: crate::vm::code::Operand {
+            place: crate::vm::code::Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: crate::vm::code::Mode::Move,
+        },
         span: Span::new(0, 0),
         return_plan: 0,
     }]);
     program.cleanups.push(CleanupPlan {
+        vacancies: Vec::new(),
         entries: Vec::new(),
         kind: PlanKind::PendingCall { resume: 0 },
     });
@@ -1412,6 +1549,13 @@ fn map_displacement_cleanup_invalidates_callback_mutable_borrows() {
     program.bodies[0].cells = vec![0];
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[5] = Op::MapLit(6, 2, 2, true);
+    program.bodies[0].result_ownership[5] = if program.bodies[0].code[5].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[5], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 0, 6, STALE);
 }
 

@@ -39,10 +39,36 @@ fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) ->
             registers,
             scalar: vec![false; registers as usize],
             scalar_types: vec![None; registers as usize],
-            scalar_results: vec![None; length],
+            scalar_results: code
+                .iter()
+                .map(|op| match op {
+                    Op::Int(..) => Some(crate::vm::code::ScalarType::Int),
+                    Op::Bool(..) => Some(crate::vm::code::ScalarType::Bool),
+                    Op::Unit(..) | Op::Cleanup(..) => Some(crate::vm::code::ScalarType::Unit),
+                    _ => None,
+                })
+                .collect(),
+            result_ownership: code
+                .iter()
+                .map(|op| {
+                    if op.assigned_reg().is_some()
+                        && !matches!(
+                            op,
+                            Op::Store(..)
+                                | Op::Int(..)
+                                | Op::Bool(..)
+                                | Op::Unit(..)
+                                | Op::Cleanup(..)
+                        )
+                    {
+                        crate::vm::code::OwnershipClass::Counted
+                    } else {
+                        crate::vm::code::OwnershipClass::None
+                    }
+                })
+                .collect(),
             result_scalar: None,
-            resource_masks: vec![vec![true; registers as usize]],
-            resource_states: vec![0; length],
+
             unwind: vec![0; length],
             reuse_capacity: length as u32,
             cells: Vec::new(),
@@ -242,7 +268,6 @@ fn transfers(index: usize, data: usize) -> Case {
                         },
                         mode: OperandMode::Copy,
                     },
-                    0,
                 ),
                 Op::Int(7, 50 + data as i64),
                 Op::Int(8, 0),
@@ -271,16 +296,15 @@ fn transfers(index: usize, data: usize) -> Case {
                 ),
                 Op::Int(10, 999),
                 Op::Tuple(11, 9, 2),
-                Op::Project(
+                Op::Load(
                     12,
                     Operand {
                         place: Place {
                             root: Root::Local(11),
-                            path: 0,
+                            path: 2,
                         },
                         mode: OperandMode::Copy,
                     },
-                    0,
                 ),
                 Op::Some(
                     13,
@@ -294,7 +318,11 @@ fn transfers(index: usize, data: usize) -> Case {
                 ),
                 Op::Return(13),
             ],
-            vec![vec![Proj::Index(5)], vec![Proj::Index(8)]],
+            vec![
+                vec![Proj::Index(5)],
+                vec![Proj::Index(8)],
+                vec![Proj::Field(0)],
+            ],
         ),
     }
 }
@@ -339,7 +367,6 @@ fn projection_owner(replaced: bool, index: usize) -> Case {
                 },
                 mode: OperandMode::Copy,
             },
-            0,
         ),
         Op::Return(4),
     ]);
@@ -387,7 +414,6 @@ fn a_snapshot_used_after_owner_replacement_is_never_a_projection_borrow() {
                     },
                     mode: OperandMode::Copy,
                 },
-                0,
             ),
             Op::Store(
                 Place {
@@ -411,7 +437,6 @@ fn a_snapshot_used_after_owner_replacement_is_never_a_projection_borrow() {
                     },
                     mode: OperandMode::Copy,
                 },
-                0,
             ),
             Op::Return(5),
         ],
@@ -545,7 +570,13 @@ fn cleanup(flag: bool, reverse: bool) -> Case {
         ],
         Vec::new(),
     );
+    program.bodies[0].params[0].ownership = crate::vm::code::OwnershipClass::Linear;
+    program.bodies[0].params[1].ownership = crate::vm::code::OwnershipClass::Linear;
+    program.bodies[0].params[2].ownership = crate::vm::code::OwnershipClass::None;
+    program.bodies[0].result_ownership[0] = crate::vm::code::OwnershipClass::Linear;
+    program.bodies[0].result_ownership[1] = crate::vm::code::OwnershipClass::Linear;
     program.cleanups.push(CleanupPlan {
+        vacancies: Vec::new(),
         entries: [5, 4]
             .into_iter()
             .map(|slot| CleanupDrop {
@@ -604,6 +635,7 @@ fn cases() -> Vec<Case> {
 
 fn decode(program: &Program) -> Result<Vec<Instruction>, String> {
     let selector = |path: u32| match program.paths[path as usize].as_slice() {
+        [Proj::Field(field)] => Ok(Selector::Field(*field as usize)),
         [Proj::Index(register)] => Ok(Selector::Index(*register as usize)),
         _ => Err("path outside selected oracle subset".to_string()),
     };
@@ -735,17 +767,41 @@ fn decode(program: &Program) -> Result<Vec<Instruction>, String> {
                         )
                     ),
                 ),
+                Op::Load(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Move,
+                    },
+                ) if path != 0 => Instruction::Project(
+                    dst as usize,
+                    src as usize,
+                    selector(path)?,
+                    matches!(
+                        op,
+                        Op::Load(
+                            _,
+                            Operand {
+                                mode: OperandMode::Move,
+                                ..
+                            }
+                        )
+                    ),
+                ),
                 Op::ReadPath(
                     dst,
                     Operand {
                         place:
                             Place {
                                 root: Root::Local(src),
-                                path: 0,
+                                path,
                             },
                         mode: OperandMode::Copy | OperandMode::Move,
                     },
-                    path,
                 ) => Instruction::Project(
                     dst as usize,
                     src as usize,
@@ -757,35 +813,7 @@ fn decode(program: &Program) -> Result<Vec<Instruction>, String> {
                             Operand {
                                 mode: OperandMode::Move,
                                 ..
-                            },
-                            _
-                        )
-                    ),
-                ),
-                Op::Project(
-                    dst,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy | OperandMode::Move,
-                    },
-                    field,
-                ) => Instruction::Project(
-                    dst as usize,
-                    src as usize,
-                    Selector::Field(field as usize),
-                    matches!(
-                        op,
-                        Op::Project(
-                            _,
-                            Operand {
-                                mode: OperandMode::Move,
-                                ..
-                            },
-                            _
+                            }
                         )
                     ),
                 ),
@@ -925,6 +953,13 @@ fn ownership_pass_preserves_independent_values_and_cleanup() {
                 Op::Load(
                     _,
                     Operand {
+                        place: Place { path, .. },
+                        mode: OperandMode::Move,
+                    },
+                ) if path != 0 => Some("MoveField"),
+                Op::Load(
+                    _,
+                    Operand {
                         mode: OperandMode::Move,
                         ..
                     },
@@ -939,11 +974,10 @@ fn ownership_pass_preserves_independent_values_and_cleanup() {
                 Op::ReadPath(
                     _,
                     Operand {
-                        mode: OperandMode::Move,
+                        mode: OperandMode::Copy,
                         ..
                     },
-                    _,
-                ) => Some("TakeReadPath"),
+                ) => Some("ReadPath"),
                 Op::WritePath(
                     _,
                     Operand {
@@ -951,14 +985,6 @@ fn ownership_pass_preserves_independent_values_and_cleanup() {
                         ..
                     },
                 ) => Some("TakeWritePath"),
-                Op::Project(
-                    _,
-                    Operand {
-                        mode: OperandMode::Move,
-                        ..
-                    },
-                    _,
-                ) => Some("TakeProject"),
                 Op::Some(
                     _,
                     Operand {
@@ -1009,9 +1035,9 @@ fn ownership_pass_preserves_independent_values_and_cleanup() {
             "Move",
             "TakeLoad",
             "TakeStore",
-            "TakeReadPath",
+            "ReadPath",
             "TakeWritePath",
-            "TakeProject",
+            "MoveField",
             "TakeSome"
         ])
     );

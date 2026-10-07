@@ -264,15 +264,25 @@ fn kills_cover_every_written_register_of_every_instruction() {
         vec![
             Writeback {
                 param: 0,
-                root: Root::Local(6),
-                path: 1,
+                source: crate::vm::code::Operand {
+                    place: crate::vm::code::Place {
+                        root: Root::Local(6),
+                        path: 1,
+                    },
+                    mode: crate::vm::code::Mode::Move,
+                },
                 span: Span::new(0, 0),
                 return_plan: 0,
             },
             Writeback {
                 param: 1,
-                root: Root::Capture(0),
-                path: 0,
+                source: crate::vm::code::Operand {
+                    place: crate::vm::code::Place {
+                        root: Root::Capture(0),
+                        path: 0,
+                    },
+                    mode: crate::vm::code::Mode::Move,
+                },
                 span: Span::new(0, 0),
                 return_plan: 0,
             },
@@ -281,6 +291,7 @@ fn kills_cover_every_written_register_of_every_instruction() {
     program.cleanups = vec![
         CleanupPlan::EMPTY_SCOPE,
         CleanupPlan {
+            vacancies: Vec::new(),
             entries: vec![
                 CleanupDrop {
                     slot: 5,
@@ -532,7 +543,6 @@ fn kills_cover_every_written_register_of_every_instruction() {
                     },
                     mode: OperandMode::Copy,
                 },
-                0,
             ),
             vec![1],
         ),
@@ -546,11 +556,22 @@ fn kills_cover_every_written_register_of_every_instruction() {
                     },
                     mode: OperandMode::Move,
                 },
-                0,
             ),
             vec![1, 2],
         ),
-        (Op::ReadPlace(1, 2, 0), vec![1]),
+        (
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            vec![1],
+        ),
         (
             Op::WritePath(
                 Place {
@@ -601,23 +622,8 @@ fn kills_cover_every_written_register_of_every_instruction() {
         ),
         (Op::TupleWrite(Root::Local(2), 0, 1, 0), vec![1, 2]),
         (Op::CheckPlace(Root::Local(2), 0), vec![]),
-        (Op::TakePlace(1, Root::Local(2), 0), vec![1, 2]),
         (
-            Op::Project(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-                0,
-            ),
-            vec![1],
-        ),
-        (
-            Op::Project(
+            Op::Load(
                 1,
                 Operand {
                     place: Place {
@@ -626,7 +632,32 @@ fn kills_cover_every_written_register_of_every_instruction() {
                     },
                     mode: OperandMode::Move,
                 },
-                0,
+            ),
+            vec![1, 2],
+        ),
+        (
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 1,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            vec![1],
+        ),
+        (
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 1,
+                    },
+                    mode: OperandMode::Move,
+                },
             ),
             vec![1, 2],
         ),
@@ -729,8 +760,13 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
         Vec::new(),
         vec![Writeback {
             param: 0,
-            root: Root::Local(0),
-            path: 0,
+            source: crate::vm::code::Operand {
+                place: crate::vm::code::Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: crate::vm::code::Mode::Move,
+            },
             span: Span::new(0, 0),
             return_plan: 0,
         }],
@@ -750,7 +786,16 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
     assert!(entry_reaches_without_write(body, &with_writeback, 0, 0));
 
     for write in [
-        Op::TakePlace(1, Root::Local(0), 0),
+        Op::Load(
+            1,
+            Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        ),
         Op::TupleWrite(Root::Local(0), 0, 1, 0),
         Op::Release(0),
         Op::Assign(
@@ -770,6 +815,7 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
         fixture.cleanups = vec![
             CleanupPlan::EMPTY_SCOPE,
             CleanupPlan {
+                vacancies: Vec::new(),
                 entries: vec![CleanupDrop {
                     slot: 0,
                     moved: Vec::new(),
@@ -789,7 +835,7 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
 
 #[test]
 fn producer_tracing_stops_at_a_consumed_register() {
-    let program = program(
+    let mut program = program(
         vec![
             Op::Int(0, 5),
             Op::Assign(
@@ -803,21 +849,21 @@ fn producer_tracing_stops_at_a_consumed_register() {
                 },
             ),
             Op::Int(2, 1),
-            Op::Project(
+            Op::Load(
                 0,
                 Operand {
                     place: Place {
                         root: Root::Local(2),
-                        path: 0,
+                        path: 1,
                     },
                     mode: OperandMode::Move,
                 },
-                0,
             ),
             Op::Return(0),
         ],
         3,
     );
+    program.paths.push(vec![Proj::Field(0)]);
     let body = &program.bodies[0];
     assert_eq!(
         reaching_writes(body, &program, 3, 0),

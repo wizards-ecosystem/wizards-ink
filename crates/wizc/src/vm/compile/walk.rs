@@ -54,6 +54,51 @@ impl<'a> Compiler<'a> {
         self.after_expr(expr, dst, move |compiler| next(compiler, dst));
     }
 
+    pub(super) fn after_read_expr(
+        &mut self,
+        expr: ExprId,
+        dst: Reg,
+        next: impl FnOnce(&mut Self) + 'a,
+    ) {
+        if self.source_mode(expr) == OperandMode::Move && self.binding_place(expr) {
+            let span = self.ast(self.module()).expr(expr).span;
+            let ty = &self.tables(self.module()).expr_tys[&expr];
+            let class = self.ownership_class(
+                self.module(),
+                ty,
+                &self.frames.last().expect("an expression body").param_bounds,
+            );
+            self.note_ownership(dst, class);
+            self.place_of(
+                expr,
+                Box::new(move |this, (root, path)| {
+                    this.emit(
+                        Op::Load(
+                            dst,
+                            Operand {
+                                place: Place { root, path },
+                                mode: OperandMode::Borrow,
+                            },
+                        ),
+                        span,
+                    );
+                    next(this);
+                }),
+            );
+        } else {
+            self.after_expr(expr, dst, next);
+        }
+    }
+
+    pub(super) fn after_read(&mut self, expr: ExprId, next: impl FnOnce(&mut Self, Reg) + 'a) {
+        if self.source_mode(expr) == OperandMode::Move && self.binding_place(expr) {
+            let dst = self.temp();
+            self.after_read_expr(expr, dst, move |this| next(this, dst));
+        } else {
+            self.after_temp(expr, next);
+        }
+    }
+
     pub(super) fn expr_values(
         &mut self,
         mut expressions: std::vec::IntoIter<ExprId>,

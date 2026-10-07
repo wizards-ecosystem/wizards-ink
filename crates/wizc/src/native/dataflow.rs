@@ -58,12 +58,10 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
         | Op::MapLit(..)
         | Op::Closure(..)
         | Op::ReadPath(..)
-        | Op::ReadPlace(..)
         | Op::WritePath(..)
         | Op::TupleWrite(..)
         | Op::CheckPlace(..)
-        | Op::TakePlace(..)
-        | Op::Project(..)
+        | Op::Decompose(..)
         | Op::Call(..)
         | Op::CallDefault(..)
         | Op::Concat(..)
@@ -89,6 +87,29 @@ fn local(root: Root) -> Option<Reg> {
 
 fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
     match op {
+        Op::Decompose(
+            dst,
+            Operand {
+                place: Place { root, .. },
+                ..
+            },
+            _,
+        ) => {
+            local(root).into_iter().for_each(&mut kill);
+            kill(dst);
+        }
+        Op::Load(
+            dst,
+            Operand {
+                place: Place { root, path },
+                mode,
+            },
+        ) if path != 0 => {
+            if mode == OperandMode::Move {
+                local(root).into_iter().for_each(&mut kill);
+            }
+            kill(dst);
+        }
         Op::Int(dst, _)
         | Op::Float(dst, _)
         | Op::Bool(dst, _)
@@ -150,24 +171,10 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
                 place:
                     Place {
                         root: Root::Local(_),
-                        path: 0,
+                        path: _,
                     },
                 mode: OperandMode::Copy,
             },
-            _,
-        )
-        | Op::ReadPlace(dst, _, _)
-        | Op::Project(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-            _,
         )
         | Op::CallDefault(dst, _)
         | Op::Format(dst, _, _)
@@ -215,23 +222,10 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
                 place:
                     Place {
                         root: Root::Local(src),
-                        path: 0,
+                        path: _,
                     },
                 mode: OperandMode::Move,
             },
-            _,
-        )
-        | Op::Project(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-            _,
         )
         | Op::Some(
             dst,
@@ -267,8 +261,7 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
                 place: Place { root, path: 0 },
                 mode: OperandMode::Move,
             },
-        )
-        | Op::TakePlace(dst, root, _) => {
+        ) => {
             kill(dst);
             local(root).into_iter().for_each(&mut kill);
         }
@@ -358,7 +351,9 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
             kill(dst);
             (start..start + count).for_each(&mut kill);
             for writeback in &program.writebacks[writebacks as usize] {
-                local(writeback.root).into_iter().for_each(&mut kill);
+                local(writeback.source.place.root)
+                    .into_iter()
+                    .for_each(&mut kill);
             }
         }
         Op::Jump(_)
@@ -372,7 +367,6 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
         | Op::Load(..)
         | Op::Store(..)
         | Op::WritePath(..)
-        | Op::Project(..)
         | Op::ReadPath(..)
         | Op::Some(..)
         | Op::IterElem(..) => unreachable!("verified operand domain"),

@@ -191,13 +191,14 @@ fn a_trap_at_a_pending_call_closes_its_taken_owners_before_its_plan() {
             assert_eq!(
                 program.cleanups[writeback.return_plan as usize],
                 CleanupPlan {
+                    vacancies: Vec::new(),
                     entries: place,
                     kind: PlanKind::Scope,
                 }
             );
             assert_eq!(slots(&program, writeback.return_plan), returns);
         }
-        let Root::Local(seconds) = writebacks[1].root else {
+        let Root::Local(seconds) = writebacks[1].source.place.root else {
             panic!("the second inout argument lives in a local list")
         };
         let (output, failure) = exercise(
@@ -472,7 +473,7 @@ fn a_failed_writeback_switches_the_caller_to_its_return_plan() {
         let call = call(&program, &checked, root, "transfer");
         assert_eq!(program.writebacks[call.writebacks as usize].len(), 1);
         let writeback = program.writebacks[call.writebacks as usize][0];
-        let Root::Local(slot) = writeback.root else {
+        let Root::Local(slot) = writeback.source.place.root else {
             panic!("a local list owns this place")
         };
         let PlanKind::PendingCall { resume } = kind(&program, program.body(root).unwind[call.pc])
@@ -903,7 +904,7 @@ fn main() uses io {
             })
             .expect("one list push");
         let entry = program.writebacks[writebacks as usize][0];
-        let Root::Local(slot) = entry.root else {
+        let Root::Local(slot) = entry.source.place.root else {
             panic!("local list")
         };
         let resume = resume_plan(&program.cleanups, program.body(root).unwind[pc]);
@@ -930,11 +931,16 @@ fn main() uses io {
                     module: program.body(root).module,
                     span: program.body(root).spans[pc],
                 };
-                let mut target = vm.take_root(0, entry.root);
+                let mut target = vm.take_root(0, entry.source.place.root);
                 let taken = vm
-                    .take_projected(&mut target, &program.paths[entry.path as usize], base, site)
+                    .take_projected(
+                        &mut target,
+                        &program.paths[entry.source.place.path as usize],
+                        base,
+                        site,
+                    )
                     .expect("argument transfer");
-                vm.write_root(entry.root, target);
+                vm.write_root(entry.source.place.root, target);
                 vm.set_reg(base, start + entry.param, taken);
                 vm.set_reg(
                     base,

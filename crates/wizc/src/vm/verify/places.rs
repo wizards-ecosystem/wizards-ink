@@ -372,19 +372,21 @@ impl Places {
         slots: &Slots,
     ) -> Result<(), ExecutionError> {
         if self.owners.is_empty()
-            && !matches!(
-                op,
-                Op::TakePlace(..)
-                    | Op::TupleWrite(..)
-                    | Op::IterElem(
-                        _,
-                        Operand {
-                            mode: OperandMode::Move,
-                            ..
-                        },
-                        _
-                    )
-            )
+            && !matches!(op, |Op::Load(
+                _,
+                Operand {
+                    mode: OperandMode::Move,
+                    ..
+                },
+            )| Op::TupleWrite(..)
+                | Op::IterElem(
+                    _,
+                    Operand {
+                        mode: OperandMode::Move,
+                        ..
+                    },
+                    _
+                ))
         {
             return Ok(());
         }
@@ -476,35 +478,47 @@ impl Places {
                 self.shallow(Owner::Local(src), site)?;
                 self.overwrite(dst);
             }
-            Op::Project(
+            Op::Release(reg) => self.consume(reg, slots),
+            Op::Decompose(
                 dst,
                 Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Move,
+                    place: Place { root, path: 0 },
+                    mode: OperandMode::Move,
                 },
-                field,
+                _,
             ) => {
-                let holes = self.project(Owner::Local(src), &[Step::Field(field)], site)?;
-                if matches!(
-                    op,
-                    Op::Project(
-                        _,
-                        Operand {
-                            mode: OperandMode::Move,
-                            ..
-                        },
-                        _
-                    )
-                ) {
+                self.read(root.into(), site)?;
+                if let Root::Local(src) = root {
                     self.consume(src, slots);
+                } else {
+                    self.assign(
+                        root.into(),
+                        Holes {
+                            paths: BTreeSet::from([Vec::new()]),
+                            cursor: None,
+                        },
+                    );
                 }
+                self.overwrite(dst);
+            }
+            Op::Load(
+                dst,
+                Operand {
+                    place: Place { root, path },
+                    mode,
+                },
+            ) if path != 0 => {
+                self.operands(program, path, site)?;
+                let path = steps(&program.paths[path as usize]);
+                let holes = if mode == OperandMode::Move {
+                    let holes = self.take(root.into(), path, site)?;
+                    self.root_changed(root);
+                    holes
+                } else {
+                    self.project(root.into(), &path, site)?
+                };
                 self.define(dst, holes);
             }
-            Op::Release(reg) => self.consume(reg, slots),
             Op::Load(
                 dst,
                 Operand {
@@ -733,24 +747,21 @@ impl Places {
                     place:
                         Place {
                             root: Root::Local(src),
-                            path: 0,
+                            path,
                         },
                     mode: OperandMode::Copy,
                 },
-                path,
             )
-            | Op::ReadPlace(dst, src, path)
             | Op::ReadPath(
                 dst,
                 Operand {
                     place:
                         Place {
                             root: Root::Local(src),
-                            path: 0,
+                            path,
                         },
                     mode: OperandMode::Move,
                 },
-                path,
             ) => {
                 self.operands(program, path, site)?;
                 let holes = self.project(
@@ -765,12 +776,16 @@ impl Places {
                         Operand {
                             mode: OperandMode::Move,
                             ..
-                        },
-                        _
+                        }
                     )
                 ) && !(slots.borrowed)(src)
                 {
-                    self.consume(src, slots);
+                    self.take(
+                        Owner::Local(src),
+                        steps(&program.paths[path as usize]),
+                        site,
+                    )?;
+                    self.root_changed(Root::Local(src));
                 }
                 self.define(dst, holes);
             }
@@ -829,19 +844,13 @@ impl Places {
                     self.project(root.into(), &steps(&program.paths[path as usize]), site)?;
                 }
             }
-            Op::TakePlace(dst, root, path) => {
-                self.operands(program, path, site)?;
-                let holes = self.take(root.into(), steps(&program.paths[path as usize]), site)?;
-                self.root_changed(root);
-                self.define(dst, holes);
-            }
             Op::Call(dst, callee, start, count, writebacks) => {
                 let writebacks = &program.writebacks[writebacks as usize];
                 for writeback in writebacks {
-                    self.operands(program, writeback.path, site)?;
+                    self.operands(program, writeback.source.place.path, site)?;
                     let taken = self.project(
-                        writeback.root.into(),
-                        &steps(&program.paths[writeback.path as usize]),
+                        writeback.source.place.root.into(),
+                        &steps(&program.paths[writeback.source.place.path as usize]),
                         site,
                     )?;
                     site.require(taken.is_empty(), HOLE)?;
@@ -858,7 +867,7 @@ impl Places {
                 }
                 self.shared(slots, site)?;
                 for writeback in writebacks {
-                    self.root_changed(writeback.root);
+                    self.root_changed(writeback.source.place.root);
                 }
                 self.overwrite(dst);
             }
@@ -868,7 +877,7 @@ impl Places {
             | Op::Load(..)
             | Op::Store(..)
             | Op::WritePath(..)
-            | Op::Project(..)
+            | Op::Decompose(..)
             | Op::ReadPath(..)
             | Op::Some(..)
             | Op::IterElem(..) => unreachable!("verified operand domain"),

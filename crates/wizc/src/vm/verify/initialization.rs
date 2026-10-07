@@ -262,18 +262,6 @@ impl State {
             | Op::MulIntImm(dst, src, _)
             | Op::DivIntImm(dst, src, _)
             | Op::RemIntImm(dst, src, _)
-            | Op::Project(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy,
-                },
-                _,
-            )
             | Op::Format(dst, src, _)
             | Op::IsVariant(dst, src, _, _)
             | Op::Some(
@@ -306,19 +294,7 @@ impl State {
                 let provenance = self.transfer(src, site)?;
                 self.assign(dst, borrowed, provenance, site)?;
             }
-            Op::Project(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-                _,
-            )
-            | Op::Some(
+            Op::Some(
                 dst,
                 Operand {
                     place:
@@ -333,6 +309,48 @@ impl State {
                 self.write(dst);
             }
             Op::Release(reg) => self.release(reg),
+            Op::Decompose(
+                dst,
+                Operand {
+                    place: Place { root, path: 0 },
+                    mode: OperandMode::Move,
+                },
+                _,
+            ) => {
+                self.root(root, site)?;
+                match root {
+                    Root::Local(src) => {
+                        self.take(src, site)?;
+                    }
+                    Root::Capture(_) => self.invalidate_cells(),
+                }
+                self.write(dst);
+            }
+            Op::Load(
+                dst,
+                Operand {
+                    place: Place { root, path },
+                    mode,
+                },
+            ) if path != 0 => {
+                self.root(root, site)?;
+                self.path(program, path, site)?;
+                if mode == OperandMode::Move {
+                    self.place(program, body, root, path, site)?;
+                }
+                if mode == OperandMode::Borrow {
+                    let Root::Local(src) = root else {
+                        unreachable!("verified field borrow root")
+                    };
+                    let provenance = self.slot(src).borrow(src);
+                    self.write_slot(dst, true);
+                    if provenance.tracked() {
+                        self.provenance.insert(dst, provenance);
+                    }
+                } else {
+                    self.write(dst);
+                }
+            }
             Op::Load(
                 dst,
                 Operand {
@@ -616,24 +634,21 @@ impl State {
                     place:
                         Place {
                             root: Root::Local(src),
-                            path: 0,
+                            path,
                         },
                     mode: OperandMode::Copy,
                 },
-                path,
             )
-            | Op::ReadPlace(dst, src, path)
             | Op::ReadPath(
                 dst,
                 Operand {
                     place:
                         Place {
                             root: Root::Local(src),
-                            path: 0,
+                            path,
                         },
                     mode: OperandMode::Move,
                 },
-                path,
             ) => {
                 self.read(src, site)?;
                 if matches!(
@@ -643,12 +658,15 @@ impl State {
                         Operand {
                             mode: OperandMode::Move,
                             ..
-                        },
-                        _
+                        }
                     )
                 ) && !Self::contains(&self.borrowed, src)
                 {
-                    self.take(src, site)?;
+                    if program.paths[path as usize].is_empty() {
+                        self.take(src, site)?;
+                    } else {
+                        self.place(program, body, Root::Local(src), path, site)?;
+                    }
                 }
                 self.path(program, path, site)?;
                 self.write(dst);
@@ -682,7 +700,11 @@ impl State {
             Op::TupleWrite(root, path, src, _) => {
                 self.read(src, site)?;
                 self.write(src);
-                self.place(program, body, root, path, site)?;
+                if program.paths[path as usize].is_empty() {
+                    self.store(root, body);
+                } else {
+                    self.place(program, body, root, path, site)?;
+                }
             }
             Op::CheckPlace(root, path) => {
                 if !program.paths[path as usize].is_empty() {
@@ -690,13 +712,15 @@ impl State {
                     self.path(program, path, site)?;
                 }
             }
-            Op::TakePlace(dst, root, path) => {
-                self.place(program, body, root, path, site)?;
-                self.write(dst);
-            }
             Op::Call(dst, callee, start, count, writebacks) => {
                 for writeback in &program.writebacks[writebacks as usize] {
-                    self.place(program, body, writeback.root, writeback.path, site)?;
+                    self.place(
+                        program,
+                        body,
+                        writeback.source.place.root,
+                        writeback.source.place.path,
+                        site,
+                    )?;
                     self.write(start + writeback.param);
                 }
                 if matches!(callee, Callee::Value(_) | Callee::Builtin(_)) {
@@ -742,8 +766,14 @@ impl State {
                     }
                 }
                 for writeback in &program.writebacks[writebacks as usize] {
-                    self.place(program, body, writeback.root, writeback.path, site)?;
-                    if let Root::Local(reg) = writeback.root {
+                    self.place(
+                        program,
+                        body,
+                        writeback.source.place.root,
+                        writeback.source.place.path,
+                        site,
+                    )?;
+                    if let Root::Local(reg) = writeback.source.place.root {
                         result.invalidate(reg);
                     }
                 }
@@ -761,7 +791,7 @@ impl State {
             | Op::Load(..)
             | Op::Store(..)
             | Op::WritePath(..)
-            | Op::Project(..)
+            | Op::Decompose(..)
             | Op::ReadPath(..)
             | Op::Some(..)
             | Op::IterElem(..) => unreachable!("verified operand domain"),

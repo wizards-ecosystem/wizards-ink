@@ -60,6 +60,14 @@ fn compile_validated(
     checked: &Checked,
     units: &[ModuleUnit],
 ) -> Result<Program, crate::interp::ExecutionError> {
+    let mut program = lower(checked, units);
+    crate::vm::verify::verify(&program)?;
+    crate::vm::memory::optimize(&mut program);
+    crate::vm::verify::verify(&program)?;
+    Ok(program)
+}
+
+fn lower(checked: &Checked, units: &[ModuleUnit]) -> Program {
     // The checker adds the prelude to what it checks whether or not a caller
     // did, so a caller that then runs the program is one module short of the
     // code it compiled: a silent index off the end, once.
@@ -72,7 +80,7 @@ fn compile_validated(
         checked,
         units,
         program: Program {
-            paths: Vec::new(),
+            paths: vec![Vec::new()],
             builtins: checked
                 .world
                 .builtins
@@ -86,6 +94,7 @@ fn compile_validated(
             ..Program::default()
         },
         plans: HashMap::from([(CleanupPlan::EMPTY_SCOPE, 0)]),
+        paths: HashMap::from([(Vec::new(), 0)]),
         frames: Vec::new(),
         work: Vec::new(),
         pending: Vec::new(),
@@ -132,10 +141,8 @@ fn compile_validated(
         compiler.compile_pending(job);
     }
     compiler.program.finish_places();
-    crate::vm::verify::verify(&compiler.program)?;
-    crate::vm::memory::optimize(&mut compiler.program);
-    crate::vm::verify::verify(&compiler.program)?;
-    Ok(compiler.program)
+    crate::vm::memory::annotate_vacancies(&mut compiler.program, &mut compiler.plans);
+    compiler.program
 }
 
 /// Everything one body needs to be compiled. `info_key` is the checker's key
@@ -219,12 +226,13 @@ struct FrameBuilder {
     current_scalar_types: Vec<Option<ScalarType>>,
     scalar_hints: Vec<Option<Option<ScalarType>>>,
     scalar_results: Vec<Option<ScalarType>>,
-    resources: Vec<bool>,
-    resource_masks: HashMap<Vec<bool>, u32>,
-    resource_states: Vec<u32>,
+    result_ownership: Vec<OwnershipClass>,
+    ownership: Vec<OwnershipClass>,
+
     unwind: Vec<u32>,
     /// The scope plan already interned for each span of this body.
     span_plans: HashMap<Span, u32>,
+    pattern_alternatives: HashMap<PatId, Reg>,
     loops: Vec<LoopCtx>,
     scopes: u32,
 }
@@ -242,6 +250,7 @@ struct Compiler<'a> {
     program: Program,
     /// Every interned plan, so an emit finds its plan without a scan.
     plans: HashMap<CleanupPlan, u32>,
+    paths: HashMap<Vec<Proj>, u32>,
     frames: Vec<FrameBuilder>,
     work: Vec<walk::Step<'a>>,
     pending: Vec<Pending>,
@@ -264,9 +273,9 @@ impl<'a> Compiler<'a> {
             scalar: Vec::new(),
             scalar_types: Vec::new(),
             scalar_results: Vec::new(),
+            result_ownership: Vec::new(),
             result_scalar: None,
-            resource_masks: Vec::new(),
-            resource_states: Vec::new(),
+
             unwind: Vec::new(),
             reuse_capacity: 0,
             cells: Vec::new(),
@@ -300,12 +309,6 @@ impl<'a> Compiler<'a> {
         } else {
             OwnershipClass::Counted
         }
-    }
-
-    fn holds_resource(&self, ty: &Ty) -> bool {
-        self.checked
-            .world
-            .holds_resource_with_bounds(ty, &self.frames.last().expect("a body").param_bounds)
     }
 
     fn emit(&mut self, op: Op, span: Span) -> usize {
@@ -423,7 +426,7 @@ impl<'a> Compiler<'a> {
                 let scalar = self.is_scalar(src);
                 self.note_scalar(dst, scalar);
                 self.copy_scalar_type(dst, src);
-                self.copy_resource(dst, src);
+                self.copy_ownership(dst, src);
             }
             Op::Load(
                 dst,
@@ -439,7 +442,7 @@ impl<'a> Compiler<'a> {
                 let scalar = self.is_scalar(src);
                 self.note_scalar(dst, scalar);
                 self.copy_scalar_type(dst, src);
-                self.copy_resource(dst, src);
+                self.copy_ownership(dst, src);
             }
             Op::Store(
                 Place {
@@ -458,25 +461,6 @@ impl<'a> Compiler<'a> {
                 let scalar = self.is_scalar(src);
                 self.note_scalar(dst, scalar);
                 self.copy_scalar_type(dst, src);
-            }
-            Op::TakePlace(dst, Root::Local(src), _) => {
-                self.note_scalar_type(dst, hinted_scalar);
-                self.copy_resource(dst, src);
-            }
-            Op::Project(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Move,
-                },
-                _,
-            ) => {
-                self.note_scalar_type(dst, hinted_scalar);
-                self.copy_resource(dst, src);
             }
             Op::IncrementInt(reg, _) => {
                 self.note_scalar_type(reg, Some(ScalarType::Int));
@@ -516,24 +500,21 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
-        let mut resources = self.frame().resources.clone();
-        while resources.last() == Some(&false) {
-            resources.pop();
-        }
-        let state = match self.frame().resource_masks.get(&resources) {
-            Some(state) => *state,
-            None => {
-                let state = self.frame().resource_masks.len() as u32;
-                self.frame().resource_masks.insert(resources, state);
-                state
-            }
-        };
+        let ownership =
+            if scalar_result.is_some() || assigned.is_none() || matches!(op, Op::Store(..)) {
+                OwnershipClass::None
+            } else {
+                match assigned.and_then(|reg| self.frame().ownership.get(reg as usize).copied()) {
+                    Some(OwnershipClass::Linear) => OwnershipClass::Linear,
+                    _ => OwnershipClass::Counted,
+                }
+            };
         let frame = self.frame();
         frame.code.push(op);
         frame.spans.push(span);
-        frame.resource_states.push(state);
         frame.unwind.push(plan);
         frame.scalar_results.push(scalar_result);
+        frame.result_ownership.push(ownership);
         frame.code.len() - 1
     }
 
@@ -573,7 +554,9 @@ impl<'a> Compiler<'a> {
         frame
             .current_scalar_types
             .resize(frame.max_reg as usize, None);
-        frame.resources.resize(frame.max_reg as usize, false);
+        frame
+            .ownership
+            .resize(frame.max_reg as usize, OwnershipClass::None);
         reg
     }
 
@@ -590,7 +573,9 @@ impl<'a> Compiler<'a> {
         frame
             .current_scalar_types
             .resize(frame.max_reg as usize, None);
-        frame.resources.resize(frame.max_reg as usize, false);
+        frame
+            .ownership
+            .resize(frame.max_reg as usize, OwnershipClass::None);
         start
     }
 
@@ -663,22 +648,22 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn note_resource(&mut self, reg: Reg, resource: bool) {
+    fn note_ownership(&mut self, reg: Reg, ownership: OwnershipClass) {
         let frame = self.frame();
         frame
-            .resources
-            .resize(frame.max_reg.max(reg + 1) as usize, false);
-        frame.resources[reg as usize] = resource;
+            .ownership
+            .resize(frame.max_reg.max(reg + 1) as usize, OwnershipClass::None);
+        frame.ownership[reg as usize] = ownership;
     }
 
-    fn copy_resource(&mut self, dst: Reg, src: Reg) {
-        let resource = self
+    fn copy_ownership(&mut self, dst: Reg, src: Reg) {
+        let ownership = self
             .frames
             .last()
-            .and_then(|frame| frame.resources.get(src as usize))
+            .and_then(|frame| frame.ownership.get(src as usize))
             .copied()
-            .unwrap_or(false);
-        self.note_resource(dst, resource);
+            .unwrap_or(OwnershipClass::None);
+        self.note_ownership(dst, ownership);
     }
 
     // ---- bodies ----
@@ -873,22 +858,19 @@ impl<'a> Compiler<'a> {
                 .unwrap_or_default(),
             scalar_hints: Vec::new(),
             scalar_results: Vec::new(),
-            resources: info
+            result_ownership: Vec::new(),
+            ownership: info
                 .map(|body| {
                     body.slot_tys
                         .iter()
-                        .map(|ty| {
-                            self.checked
-                                .world
-                                .holds_resource_with_bounds(ty, &param_bounds)
-                        })
+                        .map(|ty| self.ownership_class(module, ty, &param_bounds))
                         .collect()
                 })
                 .unwrap_or_default(),
-            resource_masks: HashMap::new(),
-            resource_states: Vec::new(),
+
             unwind: Vec::new(),
             span_plans: HashMap::new(),
+            pattern_alternatives: HashMap::new(),
             loops: Vec::new(),
             scopes: 0,
             param_bounds,
@@ -928,11 +910,7 @@ impl<'a> Compiler<'a> {
         target.scalar_types.resize(target.registers as usize, None);
         target.scalar_results = frame.scalar_results;
         target.result_scalar = result_scalar;
-        target.resource_masks = vec![Vec::new(); frame.resource_masks.len()];
-        for (resources, state) in frame.resource_masks {
-            target.resource_masks[state as usize] = resources;
-        }
-        target.resource_states = frame.resource_states;
+        target.result_ownership = frame.result_ownership;
         target.unwind = frame.unwind;
         target.reuse_capacity = frame.code.len() as u32;
         target.cells = cells;
@@ -1006,11 +984,20 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    fn source_mode(&self, expr: ExprId) -> OperandMode {
+        if self.tables(self.module()).linear_exprs.contains_key(&expr) {
+            OperandMode::Move
+        } else {
+            OperandMode::Copy
+        }
+    }
+
     fn resolved_name(&mut self, expr: ExprId, dst: Reg, span: Span) {
         let module = self.module();
         let Some(res) = self.tables(module).name_res.get(&expr).copied() else {
             unreachable!("an unresolved name never survives checking")
         };
+        let mode = self.source_mode(expr);
         let op = match res {
             NameRes::Local(slot) => Op::Load(
                 dst,
@@ -1019,7 +1006,7 @@ impl<'a> Compiler<'a> {
                         root: Root::Local(slot),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode,
                 },
             ),
             NameRes::Capture(index) => Op::Load(
@@ -1029,7 +1016,7 @@ impl<'a> Compiler<'a> {
                         root: Root::Capture(index),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode,
                 },
             ),
             NameRes::Const(id) => Op::ConstRef(dst, id),
@@ -1058,12 +1045,24 @@ impl<'a> Compiler<'a> {
                             root: Root::Local(dst),
                             path: 0,
                         },
-                        mode: OperandMode::Copy,
+                        mode: OperandMode::Move,
                     },
                 ),
                 span,
             );
         }
+    }
+
+    fn dispose_residue(&mut self, slot: Reg, moved: Vec<Vec<u32>>, span: Span) {
+        let plan = self.intern_plan(CleanupPlan {
+            vacancies: Vec::new(),
+            entries: vec![CleanupDrop { slot, moved }],
+            kind: PlanKind::Scope,
+        });
+        let mark = self.mark();
+        let result = self.temp();
+        self.emit(Op::Cleanup(result, plan), span);
+        self.release(mark);
     }
 
     /// Arithmetic opcodes are picked by static type: the checker recorded which
@@ -1088,6 +1087,7 @@ impl<'a> Compiler<'a> {
             })
             .collect();
         let cleanup = self.intern_plan(CleanupPlan {
+            vacancies: Vec::new(),
             entries,
             kind: PlanKind::Scope,
         });
@@ -1106,13 +1106,6 @@ impl<'a> Compiler<'a> {
     }
 
     fn emit_inout_commit(&mut self, commit: InoutCommit, span: Span) {
-        let mark = self.mark();
-        let value = self.temp();
-        let empty = self.program.intern_path(Vec::new());
-        self.emit(
-            Op::TakePlace(value, Root::Local(commit.binder), empty),
-            span,
-        );
         self.emit(
             Op::WritePath(
                 Place {
@@ -1121,7 +1114,7 @@ impl<'a> Compiler<'a> {
                 },
                 Operand {
                     place: Place {
-                        root: Root::Local(value),
+                        root: Root::Local(commit.binder),
                         path: 0,
                     },
                     mode: OperandMode::Move,
@@ -1129,7 +1122,6 @@ impl<'a> Compiler<'a> {
             ),
             span,
         );
-        self.release(mark);
     }
 
     fn commit_active_inout(&mut self, span: Span) {
@@ -1150,6 +1142,48 @@ impl<'a> Compiler<'a> {
 mod tests {
     use super::*;
     use crate::project;
+
+    #[test]
+    fn optional_resource_moves_validate_before_and_after_strengthening() {
+        let source = r#"
+resource Token { n: Int }
+fn close(t: Token) uses io { match t { Token(n: n) => print("closed {n}") } }
+fn main() uses io {
+ let first = Some(Token(n: 1)) ?? Token(n: 9)
+ let absent: Option<Token> = None
+ let second = absent ?? Token(n: 2)
+ let present = Some(Token(n: 3))
+ let _ = present?.close()
+ let missing: Option<Token> = None
+ let _ = missing?.close()
+}
+"#;
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.has_errors());
+        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let mut program = lower(&checked, &units);
+        for optimized in [false, true] {
+            if optimized {
+                crate::vm::memory::optimize(&mut program);
+            }
+            let result = crate::vm::verify::verify(&program);
+            let main = program
+                .bodies
+                .iter()
+                .find(|body| body.name == "main")
+                .unwrap();
+            assert!(
+                result.is_ok(),
+                "optimized={optimized}: {result:?}\n{:#?}\n{:#?}",
+                main.code,
+                program.cleanups
+            );
+        }
+    }
 
     fn compile_source(source: &str) -> Program {
         let module = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
@@ -1325,7 +1359,7 @@ mod tests {
             let program = compile_validated(&checked, &units).unwrap();
             let body = program.bodies.iter().find(|body| body.name == "value").unwrap();
             let order: Vec<_> = body.code.iter().filter_map(|op| match op {
-                Op::ReadPath(_, Operand { mode: OperandMode::Copy | OperandMode::Move, .. }, _) => Some("index"),
+                Op::ReadPath(_, Operand { mode: OperandMode::Copy | OperandMode::Move, .. }) => Some("index"),
                 Op::Call(..) => Some("call"),
                 _ => None,
             }).collect();
@@ -1346,17 +1380,16 @@ mod tests {
             for (op, scalar) in body.code.iter().zip(&body.scalar_results) {
                 if matches!(
                     op,
-                    Op::Project(
+                    Op::Load(
                         _,
                         Operand {
                             place: Place {
                                 root: Root::Local(_),
-                                path: 0
+                                path
                             },
                             mode: OperandMode::Copy | OperandMode::Move
-                        },
-                        0
-                    )
+                        }
+                    ) if program.paths[*path as usize] == [Proj::Field(0)]
                 ) {
                     scalar_field |= *scalar == Some(ScalarType::Int);
                     object_wrapper |= scalar.is_none();
@@ -1381,14 +1414,13 @@ mod tests {
                 .filter(|(op, _)| {
                     matches!(
                         op,
-                        Op::Project(
+                        Op::Load(
                             _,
                             Operand {
+                                place: Place { path, .. },
                                 mode: OperandMode::Copy | OperandMode::Move,
-                                ..
-                            },
-                            _
-                        )
+                            }
+                        ) if *path != 0
                     )
                 })
                 .map(|(_, scalar)| *scalar)

@@ -29,9 +29,18 @@ fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
         scalar: vec![false; registers as usize],
         scalar_types: vec![None; registers as usize],
         scalar_results: vec![None; code.len()],
+        result_ownership: code
+            .iter()
+            .map(|op| {
+                if op.assigned_reg().is_some() && !matches!(op, Op::Store(..)) {
+                    crate::vm::code::OwnershipClass::Counted
+                } else {
+                    crate::vm::code::OwnershipClass::None
+                }
+            })
+            .collect(),
         result_scalar: None,
-        resource_masks: vec![Vec::new()],
-        resource_states: vec![0; code.len()],
+
         unwind: vec![0; code.len()],
         reuse_capacity: 0,
         cells: Vec::new(),
@@ -47,7 +56,16 @@ fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) ->
         paths,
         ..Program::default()
     };
+    let loads: Vec<_> = program.bodies[0]
+        .code
+        .iter()
+        .enumerate()
+        .filter_map(|(pc, op)| matches!(op, Op::Load(..)).then_some((pc, *op)))
+        .collect();
     program.finish_places();
+    for (pc, op) in loads {
+        program.bodies[0].code[pc] = op;
+    }
     program
 }
 
@@ -77,17 +95,25 @@ fn a_taken_field_is_readable_only_through_disjoint_fields_until_refilled() {
             4,
             2,
             vec![
-                Op::TakePlace(2, Root::Local(0), 0),
+                Op::Load(
+                    2,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 1,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
                 Op::ReadPath(
                     3,
                     Operand {
                         place: Place {
                             root: Root::Local(0),
-                            path: 0,
+                            path: 1,
                         },
                         mode: OperandMode::Copy,
                     },
-                    1,
                 ),
                 Op::WritePath(
                     Place {
@@ -115,16 +141,22 @@ fn a_taken_field_is_readable_only_through_disjoint_fields_until_refilled() {
         Operand {
             place: Place {
                 root: Root::Local(0),
-                path: 0,
+                path: 1,
             },
             mode: OperandMode::Copy,
         },
-        1,
     );
     refuses(&same_field, 0, 1, HOLE);
 
     let mut unfilled = valid();
     unfilled.bodies[0].code[2] = Op::Unit(3);
+    unfilled.bodies[0].result_ownership[2] = if unfilled.bodies[0].code[2].assigned_reg().is_some()
+        && !matches!(unfilled.bodies[0].code[2], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&unfilled, 0, 3, HOLE);
 
     let mut through_hole = valid();
@@ -150,7 +182,16 @@ fn a_join_refills_a_hole_only_when_every_incoming_path_refilled_it() {
         4,
         3,
         vec![
-            Op::TakePlace(3, Root::Local(0), 0),
+            Op::Load(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 1,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::JumpIfFalse(1, 4),
             Op::WritePath(
                 Place {
@@ -185,6 +226,13 @@ fn a_join_refills_a_hole_only_when_every_incoming_path_refilled_it() {
     );
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[4] = Op::Unit(3);
+    program.bodies[0].result_ownership[4] = if program.bodies[0].code[4].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[4], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 0, 5, HOLE);
 }
 
@@ -194,7 +242,16 @@ fn a_backward_edge_carries_an_unfilled_hole_to_the_next_take() {
         4,
         2,
         vec![
-            Op::TakePlace(2, Root::Local(0), 0),
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 1,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::WritePath(
                 Place {
                     root: Root::Local(0),
@@ -216,6 +273,13 @@ fn a_backward_edge_carries_an_unfilled_hole_to_the_next_take() {
     );
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[1] = Op::Unit(3);
+    program.bodies[0].result_ownership[1] = if program.bodies[0].code[1].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[1], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 0, 0, HOLE);
 }
 
@@ -226,7 +290,16 @@ fn dynamic_indices_refill_only_through_the_same_unchanged_register() {
             5,
             3,
             vec![
-                Op::TakePlace(3, Root::Local(0), 0),
+                Op::Load(
+                    3,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 1,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
                 Op::WritePath(
                     Place {
                         root: Root::Local(0),
@@ -274,11 +347,10 @@ fn dynamic_indices_refill_only_through_the_same_unchanged_register() {
         Operand {
             place: Place {
                 root: Root::Local(0),
-                path: 0,
+                path: 2,
             },
             mode: OperandMode::Copy,
         },
-        2,
     );
     refuses(&possibly_same_element, 0, 1, HOLE);
 }
@@ -317,10 +389,25 @@ fn consuming_iteration_takes_only_elements_past_its_cursor() {
 
     let mut unadvanced = consuming_loop(Op::Release(0));
     unadvanced.bodies[0].code[4] = Op::Jump(2);
+    unadvanced.bodies[0].result_ownership[4] =
+        if unadvanced.bodies[0].code[4].assigned_reg().is_some()
+            && !matches!(unadvanced.bodies[0].code[4], Op::Store(..))
+        {
+            crate::vm::code::OwnershipClass::Counted
+        } else {
+            crate::vm::code::OwnershipClass::None
+        };
     refuses(&unadvanced, 0, 3, CURSOR);
 
     let mut rewound = consuming_loop(Op::Release(0));
     rewound.bodies[0].code[4] = Op::Jump(0);
+    rewound.bodies[0].result_ownership[4] = if rewound.bodies[0].code[4].assigned_reg().is_some()
+        && !matches!(rewound.bodies[0].code[4], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&rewound, 0, 3, CURSOR);
 
     refuses(&consuming_loop(Op::Return(0)), 0, 5, HOLE);
@@ -332,7 +419,16 @@ fn an_inout_writeback_cannot_hand_a_hole_to_its_callee() {
         4,
         1,
         vec![
-            Op::TakePlace(2, Root::Local(0), 0),
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 1,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Call(3, Callee::Fn(FnId(1)), 1, 1, 1),
             Op::WritePath(
                 Place {
@@ -357,19 +453,25 @@ fn an_inout_writeback_cannot_hand_a_hole_to_its_callee() {
     program.fns.push(BodyId(1));
     program.writebacks.push(vec![Writeback {
         param: 0,
-        root: Root::Local(0),
-        path: 2,
+        source: crate::vm::code::Operand {
+            place: crate::vm::code::Place {
+                root: Root::Local(0),
+                path: 2,
+            },
+            mode: crate::vm::code::Mode::Move,
+        },
         span: Span::new(0, 0),
         return_plan: 0,
     }]);
     program.cleanups.push(CleanupPlan {
+        vacancies: Vec::new(),
         entries: Vec::new(),
         kind: PlanKind::PendingCall { resume: 0 },
     });
     program.bodies[1].params[0].mode = crate::vm::code::ParamMode::Inout;
     program.bodies[0].unwind[1] = 1;
     assert_eq!(check(&program), Ok(()));
-    program.writebacks[1][0].path = 1;
+    program.writebacks[1][0].source.place.path = 1;
     refuses(&program, 0, 1, HOLE);
 }
 
@@ -390,6 +492,13 @@ fn a_tuple_assignment_source_leaf_is_taken_once() {
     );
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[2] = Op::TupleWrite(Root::Local(1), 0, 4, 1);
+    program.bodies[0].result_ownership[2] = if program.bodies[0].code[2].assigned_reg().is_some()
+        && !matches!(program.bodies[0].code[2], Op::Store(..))
+    {
+        crate::vm::code::OwnershipClass::Counted
+    } else {
+        crate::vm::code::OwnershipClass::None
+    };
     refuses(&program, 0, 2, HOLE);
 }
 
@@ -418,7 +527,6 @@ fn closure_program(window: Vec<CaptureSrc>, closure: Vec<Op>) -> Program {
                     mode: OperandMode::Copy,
                 },
             )
-            | Op::TakePlace(_, Root::Capture(index), _)
             | Op::WritePath(
                 Place {
                     root: Root::Capture(index),
@@ -461,7 +569,16 @@ fn closure_program(window: Vec<CaptureSrc>, closure: Vec<Op>) -> Program {
 #[test]
 fn a_capture_hole_must_be_refilled_before_other_code_can_run() {
     let valid = vec![
-        Op::TakePlace(1, Root::Capture(0), 0),
+        Op::Load(
+            1,
+            Operand {
+                place: Place {
+                    root: Root::Capture(0),
+                    path: 1,
+                },
+                mode: OperandMode::Move,
+            },
+        ),
         Op::WritePath(
             Place {
                 root: Root::Capture(0),
@@ -581,7 +698,16 @@ fn a_cell_hole_must_be_refilled_before_other_code_can_run() {
         3,
         2,
         vec![
-            Op::TakePlace(2, Root::Local(0), 0),
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 1,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::ScopeExit,
             Op::WritePath(
                 Place {
@@ -611,7 +737,16 @@ fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
         4,
         1,
         vec![
-            Op::TakePlace(2, Root::Local(0), 0),
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 1,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Cleanup(3, 1),
             Op::Unit(3),
             Op::Return(3),
@@ -619,6 +754,7 @@ fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
         vec![field(0)],
     );
     disposed.cleanups.push(CleanupPlan {
+        vacancies: Vec::new(),
         entries: vec![CleanupDrop {
             slot: 0,
             moved: Vec::new(),
@@ -631,7 +767,16 @@ fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
         4,
         2,
         vec![
-            Op::TakePlace(2, Root::Local(0), 0),
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 1,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::WritePath(
                 Place {
                     root: Root::Local(0),
@@ -653,6 +798,7 @@ fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
     );
     closes.bodies[0].cells = vec![0];
     closes.cleanups.push(CleanupPlan {
+        vacancies: Vec::new(),
         entries: vec![CleanupDrop {
             slot: 1,
             moved: Vec::new(),
@@ -691,7 +837,16 @@ fn production_place_holes_are_refilled_before_they_are_read() {
     for source in sources {
         let program = compile_source(source).expect("production place holes are refilled");
         for op in program.bodies.iter().flat_map(|body| &body.code) {
-            takes += usize::from(matches!(op, Op::TakePlace(..)));
+            takes += usize::from(matches!(
+                op,
+                Op::Load(
+                    _,
+                    Operand {
+                        mode: OperandMode::Move,
+                        ..
+                    }
+                )
+            ));
             tuple_writes += usize::from(matches!(op, Op::TupleWrite(..)));
             consuming += usize::from(matches!(
                 op,

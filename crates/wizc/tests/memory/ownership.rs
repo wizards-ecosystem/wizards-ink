@@ -76,7 +76,7 @@ fn unique_stack_operations_keep_linear_heap_traffic() {
 }
 
 #[test]
-fn closures_inherit_copy_and_data_bounds_for_resource_masks() {
+fn closures_inherit_copy_and_data_bounds_for_ownership_classes() {
     linear_traffic(
         include_str!("../fixtures/embedded/templates/memory/copy_closures-01.wzi"),
         |count| format!("{}\n", 2 * count * (count - 1)),
@@ -107,10 +107,9 @@ fn compiled_defaults_use_the_callee_generic_owner() {
     assert_eq!(defaults.len(), 1);
     assert!(
         defaults[0]
-            .resource_masks
+            .result_ownership
             .iter()
-            .flatten()
-            .all(|held| !held)
+            .all(|class| *class != vm::code::OwnershipClass::Linear)
     );
     for tree in [true, false] {
         let (output, _) = counted(source.to_string(), tree);

@@ -27,9 +27,18 @@ fn program(code: Vec<Op>) -> Program {
             scalar: vec![false],
             scalar_types: vec![None],
             scalar_results: vec![None; code.len()],
+            result_ownership: code
+                .iter()
+                .map(|op| {
+                    if op.assigned_reg().is_some() && !matches!(op, Op::Store(..)) {
+                        crate::vm::code::OwnershipClass::Counted
+                    } else {
+                        crate::vm::code::OwnershipClass::None
+                    }
+                })
+                .collect(),
             result_scalar: None,
-            resource_masks: vec![Vec::new()],
-            resource_states: vec![0; code.len()],
+
             unwind: vec![0; code.len()],
             reuse_capacity: 0,
             cells: Vec::new(),
@@ -107,6 +116,7 @@ fn constant_and_test_entries_cannot_assume_unsupplied_parameters() {
 
 fn scope_plan(slot: Reg) -> CleanupPlan {
     CleanupPlan {
+        vacancies: Vec::new(),
         entries: vec![CleanupDrop {
             slot,
             moved: Vec::new(),
@@ -117,6 +127,7 @@ fn scope_plan(slot: Reg) -> CleanupPlan {
 
 fn pending_plan(resume: u32) -> CleanupPlan {
     CleanupPlan {
+        vacancies: Vec::new(),
         entries: Vec::new(),
         kind: PlanKind::PendingCall { resume },
     }
@@ -149,8 +160,13 @@ fn writeback_program() -> Program {
     program.paths.push(Vec::new());
     program.writebacks.push(vec![Writeback {
         param: 0,
-        root: Root::Local(0),
-        path: 0,
+        source: crate::vm::code::Operand {
+            place: crate::vm::code::Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: crate::vm::code::Mode::Move,
+        },
         span: Span::new(0, 0),
         return_plan: 0,
     }]);
@@ -383,19 +399,14 @@ fn refuses_misaligned_body_metadata_without_execution() {
             None,
         ),
         (
-            |body| body.resource_states.clear(),
+            |body| body.result_ownership.clear(),
             "instruction metadata aligns with code",
             None,
         ),
         (
-            |body| body.resource_masks[0].resize(2, false),
-            "resource masks fit the frame",
-            None,
-        ),
-        (
-            |body| body.resource_states[0] = 1,
-            "a resource state names an existing mask",
-            Some(0),
+            |body| body.result_ownership[1] = crate::vm::code::OwnershipClass::Linear,
+            "non-results and scalar results have no ownership",
+            Some(1),
         ),
         (
             |body| body.cells.push(1),
@@ -664,7 +675,7 @@ fn direct_writebacks_equal_the_declared_inout_set() {
 }
 
 #[test]
-fn operand_domains_reject_unrepresentable_legacy_forms() {
+fn operand_domains_accept_actual_places_and_reject_invalid_modes() {
     let copy = Operand::local(0, OperandMode::Copy);
     for valid in [Op::Assign(0, copy), Op::Some(0, copy), Op::Load(0, copy)] {
         assert!(valid.operand_domain());
@@ -677,15 +688,14 @@ fn operand_domains_reject_unrepresentable_legacy_forms() {
         },
         ..copy
     };
+    assert!(Op::Load(0, projected).operand_domain());
     let capture = Operand::new(Root::Capture(0), OperandMode::Copy);
     for invalid in [
         Op::Assign(0, borrowed),
         Op::Some(0, borrowed),
-        Op::Project(0, borrowed, 0),
-        Op::ReadPath(0, borrowed, 0),
+        Op::ReadPath(0, borrowed),
         Op::IterElem(0, borrowed, 0),
         Op::Assign(0, capture),
-        Op::Load(0, projected),
         Op::Store(
             Place {
                 root: Root::Local(0),
@@ -718,10 +728,28 @@ fn operand_domains_reject_unrepresentable_legacy_forms() {
 fn leading_empty_path_preserves_nonzero_empty_and_all_legacy_references() {
     let source = Operand::local(0, OperandMode::Move);
     let mut candidate = program(vec![
-        Op::ReadPath(0, source, 0),
-        Op::ReadPlace(0, 0, 1),
+        Op::ReadPath(0, source),
+        Op::Load(
+            0,
+            Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 1,
+                },
+                mode: OperandMode::Copy,
+            },
+        ),
         Op::CheckPlace(Root::Local(0), 2),
-        Op::TakePlace(0, Root::Local(0), 0),
+        Op::Load(
+            0,
+            Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        ),
         Op::WritePath(
             Place {
                 root: Root::Local(0),
@@ -734,14 +762,19 @@ fn leading_empty_path_preserves_nonzero_empty_and_all_legacy_references() {
     candidate.paths = vec![vec![Proj::Field(2)], vec![], vec![]];
     candidate.writebacks = vec![vec![Writeback {
         param: 0,
-        root: Root::Local(0),
-        path: 2,
+        source: crate::vm::code::Operand {
+            place: crate::vm::code::Place {
+                root: Root::Local(0),
+                path: 2,
+            },
+            mode: crate::vm::code::Mode::Move,
+        },
         span: Span::new(3, 7),
         return_plan: 0,
     }]];
     let metadata = (
         candidate.bodies[0].spans.clone(),
-        candidate.bodies[0].resource_states.clone(),
+        candidate.bodies[0].result_ownership.clone(),
         candidate.bodies[0].unwind.clone(),
     );
     candidate.finish_places();
@@ -752,10 +785,37 @@ fn leading_empty_path_preserves_nonzero_empty_and_all_legacy_references() {
     assert_eq!(
         candidate.bodies[0].code,
         vec![
-            Op::ReadPath(0, source, 1),
-            Op::ReadPlace(0, 0, 2),
+            Op::ReadPath(
+                0,
+                Operand {
+                    place: Place {
+                        path: 1,
+                        ..source.place
+                    },
+                    ..source
+                }
+            ),
+            Op::Load(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 2
+                    },
+                    mode: OperandMode::Copy
+                }
+            ),
             Op::CheckPlace(Root::Local(0), 3),
-            Op::TakePlace(0, Root::Local(0), 1),
+            Op::Load(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0
+                    },
+                    mode: OperandMode::Move
+                }
+            ),
             Op::WritePath(
                 Place {
                     root: Root::Local(0),
@@ -766,12 +826,12 @@ fn leading_empty_path_preserves_nonzero_empty_and_all_legacy_references() {
             Op::TupleWrite(Root::Local(0), 2, 0, 3),
         ]
     );
-    assert_eq!(candidate.writebacks[0][0].path, 3);
+    assert_eq!(candidate.writebacks[0][0].source.place.path, 3);
     assert_eq!(candidate.writebacks[0][0].span, Span::new(3, 7));
     assert_eq!(
         (
             candidate.bodies[0].spans.clone(),
-            candidate.bodies[0].resource_states.clone(),
+            candidate.bodies[0].result_ownership.clone(),
             candidate.bodies[0].unwind.clone()
         ),
         metadata

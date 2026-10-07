@@ -75,8 +75,13 @@ fn integer_program(code: Vec<Op>, registers: u32, params: u32, bools: &[Reg]) ->
 fn writeback(root: Reg, path: u32) -> Vec<Writeback> {
     vec![Writeback {
         param: 0,
-        root: Root::Local(root),
-        path,
+        source: crate::vm::code::Operand {
+            place: crate::vm::code::Place {
+                root: Root::Local(root),
+                path,
+            },
+            mode: crate::vm::code::Mode::Move,
+        },
         span: Span::new(0, 0),
         return_plan: 0,
     }]
@@ -453,14 +458,23 @@ fn call_arguments_are_consumed() {
 }
 
 #[test]
-fn tuple_writes_and_taken_places_kill_their_roots() {
+fn tuple_writes_kill_places_and_whole_moves_preserve_scalar_facts() {
     let mut program = integer_program(
         vec![
             Op::Int(0, 5),
             Op::Int(1, 5),
             Op::TupleWrite(Root::Local(0), 0, 1, 0),
             Op::Int(2, 5),
-            Op::TakePlace(3, Root::Local(2), 0),
+            Op::Load(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Int(4, 5),
             Op::WritePath(
                 Place {
@@ -486,7 +500,7 @@ fn tuple_writes_and_taken_places_kill_their_roots() {
     assert!(!facts.nonnegative_at(3, 0));
     assert!(!facts.nonnegative_at(3, 1));
     assert!(!facts.nonnegative_at(5, 2));
-    assert!(!facts.nonnegative_at(5, 3));
+    assert_eq!(facts.upper_bound_at(5, 3), Some(5));
     assert!(!facts.nonnegative_at(7, 4));
 }
 
@@ -508,6 +522,7 @@ fn cleanup_and_release_kill_their_slots() {
     program.cleanups = vec![
         CleanupPlan::EMPTY_SCOPE,
         CleanupPlan {
+            vacancies: Vec::new(),
             entries: vec![CleanupDrop {
                 slot: 0,
                 moved: Vec::new(),
@@ -1390,7 +1405,7 @@ fn explore(checks: &Checks<'_>, initial: Machine, tally: &mut Tally) {
                 Ok(Some((dst, _, _, writebacks))) => {
                     let mut written = vec![dst];
                     for writeback in &checks.program.writebacks[writebacks as usize] {
-                        if let Root::Local(root) = writeback.root {
+                        if let Root::Local(root) = writeback.source.place.root {
                             written.push(root);
                         }
                     }

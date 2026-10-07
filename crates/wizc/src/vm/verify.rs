@@ -146,28 +146,29 @@ impl BodyVerifier<'_> {
         self.site.require(
             body.code.len() == body.spans.len()
                 && body.code.len() == body.scalar_results.len()
-                && body.code.len() == body.resource_states.len(),
+                && body.code.len() == body.result_ownership.len(),
             "instruction metadata aligns with code",
         )?;
         self.site.require(
             body.code.len() == body.unwind.len(),
             "instruction plans align with code",
         )?;
-        for mask in &body.resource_masks {
-            self.site.require(
-                mask.len() <= body.registers as usize,
-                "resource masks fit the frame",
-            )?;
-        }
-        for (pc, &state) in body.resource_states.iter().enumerate() {
+        for (pc, (&class, scalar)) in body
+            .result_ownership
+            .iter()
+            .zip(&body.scalar_results)
+            .enumerate()
+        {
             Site {
                 pc: Some(pc as u32),
                 ..self.site
             }
-            .get(
-                &body.resource_masks,
-                state,
-                "a resource state names an existing mask",
+            .require(
+                (scalar.is_none()
+                    && body.code[pc].assigned_reg().is_some()
+                    && !matches!(body.code[pc], Op::Store(..)))
+                    || class == super::code::OwnershipClass::None,
+                "non-results and scalar results have no ownership",
             )?;
         }
         for &cell in &body.cells {
@@ -200,6 +201,13 @@ impl BodyVerifier<'_> {
 
     fn plan(&self, index: u32, invariant: &'static str) -> Result<&CleanupPlan, ExecutionError> {
         let plan = self.site.get(&self.program.cleanups, index, invariant)?;
+        for vacancy in &plan.vacancies {
+            self.root(vacancy.root)?;
+            self.site.require(
+                matches!(self.path(vacancy.path)?.last(), Some(Proj::Index(_))),
+                "a vacancy names a selected list element",
+            )?;
+        }
         for drop in &plan.entries {
             self.site.require(
                 drop.slot < self.body.registers,
@@ -345,6 +353,42 @@ impl BodyVerifier<'_> {
                     "a constant index names an existing constant",
                 )?;
             }
+            Op::Decompose(
+                dst,
+                Operand {
+                    place: Place { root, path: 0 },
+                    mode: OperandMode::Move,
+                },
+                declaration,
+            ) => {
+                self.reg(dst)?;
+                self.root(root)?;
+                let declaration = self.site.get(
+                    &self.program.decompositions,
+                    declaration,
+                    "a decomposition names an existing declaration",
+                )?;
+                self.site.require(
+                    self.body.result_ownership[self.site.pc.expect("an instruction") as usize]
+                        == declaration.product(),
+                    "a decomposition result agrees with its field product",
+                )?;
+            }
+            Op::Load(
+                dst,
+                Operand {
+                    place: Place { root, path },
+                    mode,
+                },
+            ) if path != 0 => {
+                self.reg(dst)?;
+                self.root(root)?;
+                self.path(path)?;
+                self.site.require(
+                    mode != OperandMode::Borrow || matches!(root, Root::Local(_)),
+                    "projected borrows name local places",
+                )?;
+            }
             Op::Load(
                 dst,
                 Operand {
@@ -402,18 +446,6 @@ impl BodyVerifier<'_> {
             | Op::MulIntImm(dst, src, _)
             | Op::DivIntImm(dst, src, _)
             | Op::RemIntImm(dst, src, _)
-            | Op::Project(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Move,
-                },
-                _,
-            )
             | Op::IsVariant(dst, src, _, _) => self.regs(&[dst, src])?,
             Op::AddInt(dst, a, b)
             | Op::SubInt(dst, a, b)
@@ -597,13 +629,11 @@ impl BodyVerifier<'_> {
                     place:
                         Place {
                             root: Root::Local(src),
-                            path: 0,
+                            path,
                         },
                     mode: OperandMode::Copy | OperandMode::Move,
                 },
-                path,
-            )
-            | Op::ReadPlace(dst, src, path) => {
+            ) => {
                 self.regs(&[dst, src])?;
                 self.path(path)?;
             }
@@ -634,11 +664,6 @@ impl BodyVerifier<'_> {
                 )?;
             }
             Op::CheckPlace(root, path) => {
-                self.root(root)?;
-                self.path(path)?;
-            }
-            Op::TakePlace(dst, root, path) => {
-                self.reg(dst)?;
                 self.root(root)?;
                 self.path(path)?;
             }
@@ -702,8 +727,12 @@ impl BodyVerifier<'_> {
                         parameters.insert(writeback.param),
                         "a writeback parameter has one destination",
                     )?;
-                    self.root(writeback.root)?;
-                    self.path(writeback.path)?;
+                    self.site.require(
+                        matches!(writeback.source.mode, OperandMode::Copy | OperandMode::Move),
+                        "an inout seating operand transfers a copied or moved value",
+                    )?;
+                    self.root(writeback.source.place.root)?;
+                    self.path(writeback.source.place.path)?;
                     self.scope_plan(
                         writeback.return_plan,
                         "a return plan names an existing plan",
@@ -745,7 +774,7 @@ impl BodyVerifier<'_> {
             | Op::Load(..)
             | Op::Store(..)
             | Op::WritePath(..)
-            | Op::Project(..)
+            | Op::Decompose(..)
             | Op::ReadPath(..)
             | Op::Some(..)
             | Op::IterElem(..) => unreachable!("verified operand domain"),

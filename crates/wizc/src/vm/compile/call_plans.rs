@@ -44,6 +44,7 @@ impl Compiler<'_> {
                     })
                     .collect();
                 self.intern_plan(CleanupPlan {
+                    vacancies: Vec::new(),
                     entries,
                     kind: PlanKind::Scope,
                 })
@@ -57,6 +58,7 @@ impl Compiler<'_> {
     pub(super) fn emit_pending(&mut self, op: Op, span: Span, pending: &[CleanupDrop]) -> usize {
         let resume = self.scope_plan(span);
         let plan = self.intern_plan(CleanupPlan {
+            vacancies: Vec::new(),
             entries: pending.to_vec(),
             kind: PlanKind::PendingCall { resume },
         });

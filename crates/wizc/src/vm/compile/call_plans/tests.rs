@@ -128,7 +128,6 @@ fn inout_arguments_stay_in_their_source_places_until_call() {
         .iter()
         .find(|body| body.name == "main")
         .unwrap();
-    assert!(!body.code.iter().any(|op| matches!(op, Op::TakePlace(..))));
     let (pc, start, writeback) = body
         .code
         .iter()
@@ -144,9 +143,12 @@ fn inout_arguments_stay_in_their_source_places_until_call() {
         .unwrap();
     let writebacks = &program.writebacks[writeback as usize];
     assert_eq!(writebacks.len(), 1);
-    let Root::Local(borrowed) = writebacks[0].root else {
+    let Root::Local(borrowed) = writebacks[0].source.place.root else {
         panic!("local owner")
     };
+    assert!(!body.code[..pc].iter().any(|op| matches!(op,
+        Op::Load(_, Operand { place: Place { root: Root::Local(source), .. }, mode: OperandMode::Move }) if *source == borrowed
+    )));
     assert_eq!(writebacks[0].param, 1);
     let plan = &program.cleanups[body.unwind[pc] as usize];
     assert!(matches!(plan.kind, PlanKind::PendingCall { .. }));

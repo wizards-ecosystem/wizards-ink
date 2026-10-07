@@ -296,11 +296,27 @@ impl Machine {
                 self.put_value(dst, Datum::Some(Box::new(value)))?;
             }
             Instruction::Project(dst, src, selector, take) => {
-                let value = self.project(src, selector)?;
-                if take && !matches!(self.slots[src], Slot::Borrow { .. }) {
-                    let owned = self.take(src)?;
-                    self.retire(owned, false)?;
-                }
+                let value = if take {
+                    if matches!(self.slots[src], Slot::Borrow { .. }) {
+                        let value = self.copy(src)?;
+                        self.put_value(src, value)?;
+                    }
+                    let index = self.selector(selector)?;
+                    let Slot::Owned(owner) = &mut self.slots[src] else {
+                        return Err("moved projection root".into());
+                    };
+                    let items = match (&mut owner.value, selector) {
+                        (Datum::List(items), Selector::Index(_))
+                        | (Datum::Tuple(items), Selector::Field(_)) => items,
+                        _ => return Err("projection shape outside selected subset".into()),
+                    };
+                    let selected = items.get_mut(index).ok_or("projection outside aggregate")?;
+                    let value = std::mem::replace(selected, Datum::Unit);
+                    self.generations[src] += 1;
+                    value
+                } else {
+                    self.project(src, selector)?
+                };
                 self.put_value(dst, value)?;
             }
             Instruction::Write(root, selector, src, take) => {
