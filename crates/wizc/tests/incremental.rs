@@ -444,6 +444,69 @@ fn refused_inference_candidates_preserve_published_results() {
     }
 }
 
+#[test]
+fn changed_signature_revalidation_has_a_reproducible_exact_budget() {
+    use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
+    fn session() -> Session {
+        Session::from_modules(
+            vec![
+                analyze_source(
+                    "main",
+                    "main.wzi",
+                    "import values as values\nfn main() { let _: Int = values.answer() }\n".into(),
+                )
+                .unwrap(),
+                analyze_source(
+                    "values",
+                    "values.wzi",
+                    "pub fn answer() -> Int { 41 }\n".into(),
+                )
+                .unwrap(),
+            ],
+            0,
+        )
+        .unwrap()
+    }
+    let replacement = "pub fn answer() -> Str { \"changed\" }\n";
+    let mut measured = session();
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let candidate = measured
+        .prepare_edit_with_request(&request, "values.wzi", replacement)
+        .unwrap();
+    let usage = request.usage();
+    request.try_publish().unwrap();
+    drop(candidate);
+    for _ in 0..24 {
+        for success in [true, false] {
+            let mut session = session();
+            let request = CompilerRequest::new(
+                CompilerLimits {
+                    work: usage.work - u64::from(!success),
+                    storage: usage.storage,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            let candidate = session.prepare_edit_with_request(&request, "values.wzi", replacement);
+            if success {
+                assert!(candidate.unwrap().is_some());
+                assert_eq!(request.usage(), usage);
+                request.try_publish().unwrap();
+            } else {
+                assert!(matches!(
+                    candidate,
+                    Err(CompilerError::BudgetExceeded { .. })
+                ));
+            }
+            assert_eq!(
+                session.source("values.wzi").unwrap(),
+                Some("pub fn answer() -> Int { 41 }\n")
+            );
+        }
+    }
+}
+
 fn frontend_snapshot(session: &Session) -> (String, String, String, String) {
     let module = &session.modules[session.index_of("main.wzi").unwrap().unwrap()];
     (

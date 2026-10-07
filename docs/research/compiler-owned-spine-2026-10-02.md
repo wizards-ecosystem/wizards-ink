@@ -676,3 +676,13 @@ right operands, abnormal right operands and partial writes have source controls.
 source edit reuses the real inference and linearity owners while rebinding the refusal to
 the current span, with complete fresh-check equality. Exact, one-unit-short and every
 admission and poll controls cover ordinary failure, cancellation and panic at this boundary.
+
+The consumed binding projection now orders observed definitions, expression and pattern
+coordinates, and spans before constructing its compact owner bindings. Previously, draining
+the observation set in hash order changed the work spent deduplicating owner spans and the
+order of outline revalidation, which stops at the first changed dependency. Identical
+imported-signature edits could therefore have different exact request bills. The ordering
+vector, sort, transfer and retirement use the same request budget. A public Session control
+repeats an imported `answer` return-type change from Int to Str in 24 fresh sessions at
+the measured exact work and storage limits, paired with 24 one-work-short refusals;
+candidate preparation preserves the original published source in both cases.
