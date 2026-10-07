@@ -168,7 +168,13 @@ impl Session {
         request.work(1)?;
         let program = Program::new(request, db, &files, self.entry)?;
         request.work(1)?;
-        let (pair, version) = request.checked_program_in(db, program, &self.role)?;
+        let previous = self.versions.published(control)?;
+        let (pair, version) = request.checked_program_reusing_in(
+            db,
+            program,
+            &self.role,
+            previous.inference.as_ref(),
+        )?;
         self.versions.stage(control, db, version)?;
         request.work(1)?;
         let modules = project::copy_modules(request, &pair.modules)?;

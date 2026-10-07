@@ -152,6 +152,7 @@ fn checked_program() -> Arc<CheckedProgram> {
     Arc::new(CheckedProgram {
         modules: vec![module],
         checked: Arc::new(checked),
+        inference: None,
     })
 }
 

@@ -514,6 +514,9 @@ impl Checker<'_> {
         name: &ast::Name,
         span: Span,
     ) -> CheckResult<Ty> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.value(self.budget, module, &name.text)?;
+        }
         self.budget.work(1)?;
         let world = self.world;
         let module_name = &world.module(module).name;

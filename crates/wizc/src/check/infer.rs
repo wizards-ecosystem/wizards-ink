@@ -99,6 +99,31 @@ pub(crate) fn check_fn_body_in(
     tables: ModuleTables,
     table_storage: &mut TableStorage,
 ) -> CheckResult<ModuleTables> {
+    check_fn_body_recording_in(
+        budget,
+        world,
+        module_id,
+        ast,
+        fn_id,
+        const_tys,
+        tables,
+        table_storage,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::check) fn check_fn_body_recording_in(
+    budget: &dyn Budget,
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    fn_id: FnId,
+    const_tys: &[Ty],
+    tables: ModuleTables,
+    table_storage: &mut TableStorage,
+    lookups: Option<&super::definitions::LookupRecorder>,
+) -> CheckResult<ModuleTables> {
     let info = world.fn_info(fn_id);
     let generics = fn_generic_names(budget, ast, info.body, info.span)?;
     let bounds = info.bounds.copy_in(budget)?;
@@ -113,6 +138,7 @@ pub(crate) fn check_fn_body_in(
         generics,
         bounds,
     )?;
+    checker.lookup_dependencies = lookups;
     checker.witnesses = &info.witnesses;
     checker.params = &info.params;
     checker.push_body(info.body, checker.copy_ty(&info.ret)?, false)?;
@@ -187,6 +213,31 @@ pub(crate) fn check_test_body_in(
     tables: ModuleTables,
     table_storage: &mut TableStorage,
 ) -> CheckResult<ModuleTables> {
+    check_test_body_recording_in(
+        budget,
+        world,
+        module_id,
+        ast,
+        test_index,
+        const_tys,
+        tables,
+        table_storage,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::check) fn check_test_body_recording_in(
+    budget: &dyn Budget,
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    test_index: usize,
+    const_tys: &[Ty],
+    tables: ModuleTables,
+    table_storage: &mut TableStorage,
+    lookups: Option<&super::definitions::LookupRecorder>,
+) -> CheckResult<ModuleTables> {
     let body = world.tests[test_index].body;
     let mut checker = Checker::new(
         budget,
@@ -199,6 +250,7 @@ pub(crate) fn check_test_body_in(
         Vec::new(),
         Vec::new(),
     )?;
+    checker.lookup_dependencies = lookups;
     let unit = checker.unit_type()?;
     let result = (|| {
         checker.push_body(body, checker.copy_ty(&unit)?, false)?;
@@ -248,6 +300,36 @@ pub(in crate::check) fn check_const_body_in(
     tables: ModuleTables,
     table_storage: &mut TableStorage,
 ) -> CheckResult<(PrepaidTy, ModuleTables)> {
+    check_const_body_recording_in(
+        budget,
+        world,
+        module_id,
+        ast,
+        const_id,
+        value,
+        const_tys,
+        tables,
+        table_storage,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::check) fn check_const_body_recording_in(
+    budget: &dyn Budget,
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    const_id: ConstId,
+    value: ExprId,
+    const_tys: &[Ty],
+    tables: ModuleTables,
+    table_storage: &mut TableStorage,
+    lookups: Option<&super::definitions::LookupRecorder>,
+) -> CheckResult<(PrepaidTy, ModuleTables)> {
+    if let Some(lookups) = lookups {
+        lookups.constant_signature(budget, const_id)?;
+    }
     let annotation =
         materialize::copy_optional_ty(budget, world.const_info(const_id).annotation.as_ref())?;
     let mut checker = Checker::new(
@@ -261,6 +343,7 @@ pub(in crate::check) fn check_const_body_in(
         Vec::new(),
         Vec::new(),
     )?;
+    checker.lookup_dependencies = lookups;
     checker.push_body(value, checker.unit_type()?, false)?;
     checker.const_mode = true;
     let ty = checker.infer_expr(value, annotation.as_ref())?;
@@ -491,6 +574,7 @@ macro_rules! inference_checker {
     ) => {
         struct Checker<'a> {
             $( $input: &'a $input_ty, )*
+            lookup_dependencies: Option<&'a super::definitions::LookupRecorder>,
             resources: InferenceResources,
             table_storage: &'a TableStorage,
             $( $field: $ty, )*
@@ -622,6 +706,7 @@ impl<'a> Checker<'a> {
         let probes = Probes::default();
         let resources = InferenceResources::new(&u, &tables, &bodies, &probes);
         Ok(Checker {
+            lookup_dependencies: None,
             budget,
             world,
             module_id,
@@ -713,6 +798,7 @@ impl<'a> Checker<'a> {
                 expr_tys: &self.expr_tys,
             },
             probes::Context {
+                lookups: self.lookup_dependencies,
                 budget: self.budget,
                 unifier_storage: &self.resources.unifier,
                 world: self.world,
@@ -818,6 +904,7 @@ impl<'a> Checker<'a> {
 
     fn obligation_context(&self) -> obligations::Context<'_> {
         obligations::Context {
+            lookups: self.lookup_dependencies,
             budget: self.budget,
             world: self.world,
             module: self.module_id,
@@ -874,6 +961,11 @@ impl<'a> Checker<'a> {
             if !found.is_empty() {
                 return Ok(found);
             }
+        }
+        if !matches!(receiver, Ty::Error)
+            && let Some(lookups) = self.lookup_dependencies
+        {
+            lookups.receiver(self.budget, self.module_id, name, receiver_use)?;
         }
         let found = self
             .world

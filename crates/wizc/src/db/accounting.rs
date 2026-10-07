@@ -1126,6 +1126,21 @@ impl ArenaStore {
         Ok(PreparedCell { lease, key })
     }
 
+    pub(super) fn published_root_check(
+        &self,
+        budget: &dyn Budget,
+        root: super::root::RootHandle,
+    ) -> Result<Option<Arc<CheckedProgram>>, CompilerError> {
+        let program = {
+            let arenas = self.lease(budget)?;
+            arenas.roots.program(budget, root)?
+        };
+        match program {
+            Some(program) => self.published_check(budget, program),
+            None => Ok(None),
+        }
+    }
+
     /// The check published for `program`: a transient reference, from which
     /// the caller makes the handle it prepaid.
     pub(super) fn published_check(

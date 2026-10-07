@@ -1,13 +1,32 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
+use std::sync::Arc;
 
 use crate::check::infer::TableStorage;
 use crate::check::transaction::MapStorage;
 use crate::check::transaction::retire::{self, Transferred};
 use crate::check::{ModuleTables, output};
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{Budget, reserve_set, reserve_vec};
+use crate::compiler_control::LOGICAL_SLOT_BYTES;
+use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_set, reserve_vec};
+
+pub(super) struct FrozenBodyResult {
+    tables: ModuleTables,
+}
+
+impl FrozenBodyResult {
+    pub(super) fn rebound(
+        &self,
+        rebinding: &super::rebind::Rebinding<'_>,
+    ) -> Result<BodyResult, CompilerError> {
+        BodyResult::check(rebinding.budget, |mut tables, storage| {
+            rebinding.tables(&self.tables, &mut tables, storage)?;
+            Ok(((), tables))
+        })
+        .map(|(_, result)| result)
+    }
+}
 
 pub(in crate::check) struct BodyResult {
     tables: Transferred<ModuleTables>,
@@ -15,6 +34,28 @@ pub(in crate::check) struct BodyResult {
 }
 
 impl BodyResult {
+    pub(super) fn freeze(
+        self,
+        budget: &dyn Budget,
+    ) -> Result<Arc<FrozenBodyResult>, CompilerError> {
+        budget.nodes(2)?;
+        budget.storage(LOGICAL_SLOT_BYTES)?;
+        let record = RetirementPermit::new(budget, 1)?;
+        let handle = RetirementPermit::new(budget, 2)?;
+        budget.work(1)?;
+        budget.poll()?;
+        let Self { tables, storage } = self;
+        if let Err(error) = storage.retire_in(budget) {
+            return Err(tables.reject_in(budget, error));
+        }
+        let result = record
+            .create(|| FrozenBodyResult {
+                tables: tables.into_inner(),
+            })
+            .into_inner();
+        Ok(handle.create(|| Arc::new(result)).into_inner())
+    }
+
     pub(in crate::check) fn check<R>(
         budget: &dyn Budget,
         check: impl FnOnce(ModuleTables, &mut TableStorage) -> Result<(R, ModuleTables), CompilerError>,
@@ -75,7 +116,7 @@ fn merge_map<K: Copy + Eq + Hash, V>(
     Ok(())
 }
 
-fn merge_vec<T>(
+pub(super) fn merge_vec<T>(
     budget: &dyn Budget,
     source: &mut Vec<T>,
     target: &mut Vec<T>,
@@ -155,4 +196,175 @@ fn assemble(
         vectors(diagnostics, bindings, holes)
     );
     budget.poll()
+}
+
+pub(super) struct StoredBody {
+    pub(super) key: Arc<super::identity::Identity>,
+    source: String,
+    module: usize,
+    result: Arc<FrozenBodyResult>,
+    projection: super::components::Projection,
+    dependencies: Option<super::dependencies::Dependencies>,
+    constant_ty: Option<crate::check::types::Ty>,
+}
+
+impl StoredBody {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare(
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        catalog: &super::outline::Catalog,
+        coordinates: &super::components::Coordinates,
+        identity: &super::rebind::Bindings,
+        module: usize,
+        key: &Arc<super::identity::Identity>,
+        span: crate::span::Span,
+        source: &str,
+        body: BodyResult,
+        events: Vec<super::dependencies::Lookup>,
+        constant_ty: Option<&crate::check::types::Ty>,
+    ) -> Result<(BodyResult, Arc<Self>), CompilerError> {
+        use super::components::BindingCollector;
+        use super::identity::{Identity, owned_text, source_slice};
+        let result = body.freeze(budget)?;
+        let collector = BindingCollector::new(budget)?;
+        let observer = |value| collector.observe(budget, value);
+        let rebinding = super::rebind::Rebinding {
+            budget,
+            bindings: identity,
+            module,
+            observer: Some(&observer),
+        };
+        let assembly = result.rebound(&rebinding)?;
+        let type_owner = RetirementPermit::new(budget, 1)?;
+        let constant_ty = constant_ty.map(|ty| rebinding.ty(ty)).transpose()?;
+        let constant_ty = type_owner.create(|| constant_ty).into_inner();
+        let projection = collector.finish(budget, world, &catalog.keys, coordinates, key, span)?;
+        budget.nodes(1)?;
+        let mut keys = retire::admit(budget, 1, Vec::new)?;
+        let needed = projection
+            .key_count()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, &mut keys, &mut 0, needed)?;
+        for dependency in projection.keys().chain(std::iter::once(key)) {
+            budget.work(1)?;
+            if key.kind == super::identity::Kind::Constant && Arc::ptr_eq(dependency, key) {
+                continue;
+            }
+            budget.nodes(1)?;
+            keys.push(retire::admit(budget, 1, || dependency)?);
+        }
+        let dependency_owner = RetirementPermit::new(budget, 1)?;
+        let dependencies =
+            super::dependencies::Dependencies::capture(budget, world, catalog, events, &keys);
+        let dependencies = match dependencies {
+            Ok(dependencies) => {
+                retire::finish(budget, keys, Ok(()))?;
+                dependencies
+            }
+            Err(error) => return Err(retire::reject_owner(budget, keys, error)),
+        };
+        let dependencies = dependency_owner.create(|| dependencies).into_inner();
+        budget.nodes(2)?;
+        budget.storage(LOGICAL_SLOT_BYTES)?;
+        let record = RetirementPermit::new(budget, 1)?;
+        let handle = RetirementPermit::new(budget, 2)?;
+        let key = Identity::share(budget, key)?;
+        let source = owned_text(budget, source_slice(budget, source, span)?)?;
+        budget.poll()?;
+        let body = record
+            .create(|| Self {
+                key,
+                source,
+                module,
+                result,
+                projection,
+                dependencies,
+                constant_ty,
+            })
+            .into_inner();
+        Ok((assembly, handle.create(|| Arc::new(body)).into_inner()))
+    }
+
+    pub(super) fn reuse(
+        &self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        catalog: &super::outline::Catalog,
+        coordinates: &super::components::Coordinates,
+        source: &str,
+        span: crate::span::Span,
+    ) -> Result<Option<(Option<crate::check::types::PrepaidTy>, BodyResult)>, CompilerError> {
+        use super::identity::source_slice;
+        let Some(dependencies) = &self.dependencies else {
+            return Ok(None);
+        };
+        if !crate::compiler_control::materialize::text_eq(
+            budget,
+            &self.source,
+            source_slice(budget, source, span)?,
+        )? || !dependencies.valid(budget, world, catalog)?
+        {
+            return Ok(None);
+        }
+        let Some(bindings) = self.projection.bindings(budget, catalog, coordinates)? else {
+            return Ok(None);
+        };
+        let rebinding = super::rebind::Rebinding {
+            budget,
+            bindings: &bindings,
+            module: self.module,
+            observer: None,
+        };
+        let assembly = self.result.rebound(&rebinding).and_then(|assembly| {
+            self.constant_ty
+                .as_ref()
+                .map(|ty| rebinding.ty_prepaid(ty))
+                .transpose()
+                .map(|ty| (ty, assembly))
+        });
+        match assembly {
+            Ok(assembly) => {
+                retire::finish(budget, bindings, Ok(()))?;
+                Ok(Some(assembly))
+            }
+            Err(error) => Err(retire::reject_owner(budget, bindings, error)),
+        }
+    }
+
+    pub(super) fn share(budget: &dyn Budget, body: &Arc<Self>) -> Result<Arc<Self>, CompilerError> {
+        budget.storage(LOGICAL_SLOT_BYTES)?;
+        let handle = RetirementPermit::new(budget, 2)?;
+        budget.poll()?;
+        Ok(handle.create(|| Arc::clone(body)).into_inner())
+    }
+}
+
+impl retire::Retirement for Arc<FrozenBodyResult> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        retire::add(budget, 2, retire::record(budget, [&self.tables])?)
+    }
+}
+impl retire::Retirement for StoredBody {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(
+            budget,
+            [
+                &self.key,
+                &self.source,
+                &self.result,
+                &self.projection,
+                &self.dependencies,
+                &self.constant_ty,
+            ],
+        )
+    }
+}
+impl retire::Retirement for Arc<StoredBody> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+    }
 }

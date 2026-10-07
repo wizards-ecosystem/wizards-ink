@@ -444,6 +444,22 @@ impl Session {
         self.db.query_counts()
     }
 
+    pub fn semantic_query_counts(&self) -> crate::db::SemanticQueryCounts {
+        self.db.semantic_query_counts()
+    }
+
+    pub fn inference_results_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<Vec<crate::check::InferenceResult>, CompilerError> {
+        let published = self.versions.published(request.control())?;
+        let inference = published
+            .inference
+            .as_ref()
+            .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+        inference.results(request.control())
+    }
+
     #[doc(hidden)]
     pub fn retained(&self) -> RetainedCounts {
         RetainedCounts {

@@ -40,6 +40,25 @@ pub(super) struct RootSet {
 }
 
 impl RootSet {
+    pub(super) fn program(
+        &self,
+        budget: &dyn Budget,
+        root: RootHandle,
+    ) -> Result<Option<ProgramHandle>, CompilerError> {
+        let record = self.roots.resolve(budget, root)?;
+        let mut program = None;
+        for member in &record.members {
+            budget.work(1)?;
+            if let Owned::Program(handle) = member {
+                if program.is_some() {
+                    return Err(budget.stop_error(CompilerError::Invalidated));
+                }
+                program = Some(*handle);
+            }
+        }
+        budget.poll()?;
+        Ok(program)
+    }
     pub(super) fn create(&mut self, budget: &dyn Budget) -> Result<RootHandle, CompilerError> {
         let reserved = self.roots.reserve(budget)?;
         let record = RetirementPermit::new(budget, 1)?.create(|| RootRecord {

@@ -32,4 +32,4 @@ pub mod vm;
 
 mod db;
 
-pub use db::{QueryCounts, RootDatabase};
+pub use db::{QueryCounts, RootDatabase, SemanticQueryCounts};

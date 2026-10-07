@@ -562,3 +562,64 @@ checker-producer controls. Runtime selection and independent bytecode validation
 to WIR-M's corrective stage; this checkpoint does not change either backend's plan
 selection. Definition-result rebinding and selective inference reuse remain the next
 parts of this delivery stage.
+
+## G-028, stage 2: consumed inference reuse, 2026-10-07
+
+Constant, function and test inference now produces immutable results that a session edit
+can reuse. Definition keys identify their kind, module, name, containing conformance and
+written receiver dispatch. Fingerprints select buckets; metered equality checks every key
+component and refuses ambiguous matches. Resolved outlines record signatures, bounds,
+interface requirements, conformance witnesses, nominal layouts and cleanup declarations.
+Parameter outlines include the syntax-derived nonescaping summary consumed by closure
+inference: a body edit that starts retaining a callback invalidates its callers even
+when its return type stays the same.
+Constant outlines receive their inferred types in dependency order. A constant's own
+annotation dependency is distinct from its inferred output, so an unchanged dependent can
+reuse inference when a preceding constant's value changes without changing its type.
+
+The existing checker records actual namespace, receiver, written-type, effect and interface
+lookups. The recorder remains outside speculative rollback: rejected overloads, missing
+names and diagnostic suggestions remain dependencies. Revalidation compares those lookup
+results and the transitive resolved outlines they consume, including nominal fields and
+conformance candidates. It does not infer dependencies from identifier tokens.
+
+Each retained result owns its inferred tables, resolved constant type where applicable,
+source slice, dependencies and a projection of the bindings its facts use. The projection
+contains dense-to-stable definition bindings and owner-relative AST coordinates and spans,
+including callee-owned default expressions. It retains no previous catalog, AST or world.
+Assembly copies and rebinds every table field through the existing admitted producer.
+The program cell publishes the assembled checked execution snapshot and inference archive
+together after successful checking. A refused edit leaves the active session unchanged.
+Spare replacement prepares the immutable payload's orderly retirement outside the store
+lease; prepaid construction admissions cover destruction after a stop.
+
+This is `implemented` selective inference reuse, with `tested` controls for an
+implementation-only edit, constant value and type changes, missing-name introduction,
+exported layout changes, nonescaping-summary changes, broken edits and revert, and shifted
+declaration and AST IDs. A cancelled nonescaping-summary edit retains the published
+snapshot; the subsequent successful edit agrees with fresh checking and reexecutes only
+the changed callee and its caller.
+The implementation-only control compares complete final tables and diagnostics with fresh
+checking, executes inference once and preserves the other results' actual `Arc` identities.
+The public semantic counters count real checker executions and validated reuses, including
+work later discarded. Result identity snapshots retain the actual immutable owners, so
+client-held snapshots contribute to retention. Sixteen successive independent-body edits
+release displaced results beyond the active and spare versions; two explicit clients keep
+their original result alive until both release it.
+
+The new optional inference archive adds one admitted owner to each checked-program shell:
+its derived fixed retirement bill is six units, from two each for the checked handle,
+program record plus optional archive, and program handle. Its three logical nodes and two
+handle slots are unchanged. Immutable result retirement walks table, projection and
+dependency payloads regardless of sampled reference counts, so concurrent handle release
+cannot bypass payload accounting. Exact and one-unit-short limits and injected ordinary
+failure, cancellation and panic cover that retirement path.
+Spare replacement also admits a temporary result handle and resolves its root, member and
+program before preparing payload retirement: four work units and one logical handle slot
+above the first-version ownership bill, even when that spare has no published check.
+
+Linearity, cleanup, effects and determinism still run over the complete freshly assembled
+program with the existing diagnostic gates. Global summary reuse, recursive-component
+propagation, source-admission and inferred-type cost measurements, speculative rename
+reuse, and the final widened scale qualification remain required G-028 work. The controls
+above do not establish those later acceptance conditions or a latency bound.

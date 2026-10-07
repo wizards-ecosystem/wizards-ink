@@ -7,7 +7,9 @@ use std::sync::Weak;
 
 use crate::ast::{ExprId, PatId};
 use crate::check::traits::{Trait, TraitSet};
-use crate::check::types::{BuiltinId, ConstId, FnId, ModuleId, Ty};
+use crate::check::types::{
+    BuiltinId, ConformanceId, ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId, Ty,
+};
 use crate::compiler_control::materialize::{
     Budget, Prepaid, RetirementPermit, format_text, reserve_vec,
 };
@@ -790,7 +792,24 @@ macro_rules! scalars {
 }
 
 scalars!(
-    bool, u8, u32, usize, i32, Span, ModuleId, ConstId, FnId, BuiltinId, ExprId, PatId, Trait,
+    bool,
+    u8,
+    u32,
+    u64,
+    usize,
+    i32,
+    Span,
+    ModuleId,
+    ConstId,
+    FnId,
+    BuiltinId,
+    StructId,
+    EnumId,
+    InterfaceId,
+    ConformanceId,
+    ExprId,
+    PatId,
+    Trait,
     String
 );
 
