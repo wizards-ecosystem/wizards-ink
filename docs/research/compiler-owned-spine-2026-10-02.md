@@ -523,3 +523,42 @@ nested interface retirement test derives its bill from the authored type's owner
 entailment boundary test now traverses nested interface arguments through conditional
 conformances. These tests qualify this stage's ownership boundaries; they do not establish
 definition reuse or a scale bound.
+
+## G-028, stage 2: canonical writeback facts, 2026-10-07
+
+The checker now records `writeback_drops[(call, ordinal)]` for the caller ownership
+state at a failed writeback. Ordinals include scalar `inout` parameters and follow
+resolved parameter order, as [ADR-0151](../decisions/0151-failed-writeback-cleanup-follows-delivery-ownership.md)
+requires. The existing linearity state supplies the facts: argument temporaries have
+transferred, all owned writeback destinations are absent, and only preceding successful
+refills have restored their destinations. Partial destinations retain other moved paths
+and their lexical acquisition identities. Inout parameters retain the values physically
+owned by the current frame: untouched and restored parameters participate in caller
+cleanup. Only transferred paths and delivery-owned finals and result are excluded. The
+scratch state represents a parameter as live while preserving its original source-level
+borrow restriction when ordinary analysis resumes. A scalar field under a linear root
+still leaves a moved path until refill: `inout` transfers its stored value regardless of `Copy`. Indexed
+destinations retain their collection root; dynamic holes are represented by the value,
+not by inventing a constant field path. The ordinary analysis state is restored after this
+scratch analysis. Expression evaluation order is unchanged.
+
+The field is a fifth staged cleanup-plan map. It participates in complete table assembly,
+logical capacity reservation, collision validation, atomic publication and normal and
+abnormal retirement. The empty table retirement bill grows from 25 to 26 owners. The
+two-module nested-publication fixture adds eight work units: each module admits one map
+owner, prepares one capacity reservation and commits one capacity and one map batch.
+Its storage bill adds two 64-byte logical map owners. Exact and one-unit-short limits
+retain these derived bills rather than weakening their assertions.
+
+The writeback tests cover whole and partial destinations, a previously moved sibling,
+reordered arguments, scalar ordinal counting, borrowed parameters and a transferred
+temporary. A real checked resource call confirms that the temporary is absent from the
+published facts. Whole and partial named forwarding preserve untouched and restored
+frame parameters; a builtin receiver call preserves both parameters as well. Scalar
+resource-field and nested indexed destinations distinguish moved paths from value holes.
+The new field also has a late-module collision control and exhaustive
+admission/poll failure, cancellation and panic controls through publication. These are
+checker-producer controls. Runtime selection and independent bytecode validation belong
+to WIR-M's corrective stage; this checkpoint does not change either backend's plan
+selection. Definition-result rebinding and selective inference reuse remain the next
+parts of this delivery stage.

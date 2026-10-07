@@ -624,6 +624,10 @@ impl PlanKey for ExprId {
     const BYTES: u64 = 4;
 }
 
+impl PlanKey for (ExprId, u32) {
+    const BYTES: u64 = 8;
+}
+
 impl PlanKey for Span {
     const BYTES: u64 = 8;
 }
@@ -814,6 +818,7 @@ pub(super) struct ModuleOutput {
     pub(super) drops: PlanMap<Span>,
     pub(super) unwind_drops: PlanMap<Span>,
     pub(super) pre_call_drops: PlanMap<ExprId>,
+    pub(super) writeback_drops: PlanMap<(ExprId, u32)>,
 }
 
 impl ModuleOutput {
@@ -823,12 +828,14 @@ impl ModuleOutput {
         let drops = PlanMap::new(budget)?;
         let unwind_drops = PlanMap::new(budget)?;
         let pre_call_drops = PlanMap::new(budget)?;
+        let writeback_drops = PlanMap::new(budget)?;
         admit(budget, 1, || Self {
             temps,
             diagnostics,
             drops,
             unwind_drops,
             pre_call_drops,
+            writeback_drops,
         })
     }
 }

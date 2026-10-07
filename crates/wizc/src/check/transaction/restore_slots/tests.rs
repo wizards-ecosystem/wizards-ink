@@ -123,6 +123,7 @@ fn table_storage_tracks_every_linear_map_owner_and_settlement() {
     let mut drops = HashMap::<u32, u32>::new();
     let mut unwind_drops = HashMap::<u32, u32>::new();
     let mut pre_call_drops = HashMap::<u32, u32>::new();
+    let mut writeback_drops = HashMap::<u32, u32>::new();
     let credits = [
         storage
             .linear_temps
@@ -140,16 +141,20 @@ fn table_storage_tracks_every_linear_map_owner_and_settlement() {
             .pre_call_drops
             .prepare_remove(&construction, &mut pre_call_drops)
             .unwrap(),
+        storage
+            .writeback_drops
+            .prepare_remove(&construction, &mut writeback_drops)
+            .unwrap(),
     ];
     assert!(!storage.settled());
     drop(credits);
     assert!(storage.settled());
 
-    let retirement = limited(21, 0);
-    assert_eq!(storage.retirement_work_in(&retirement), Ok(5));
-    assert_eq!(retirement.usage().work, 21);
+    let retirement = limited(1 + 21, 0);
+    assert_eq!(storage.retirement_work_in(&retirement), Ok(1 + 5));
+    assert_eq!(retirement.usage().work, 1 + 21);
 
-    let one_under = limited(20, 0);
+    let one_under = limited(21, 0);
     assert!(matches!(
         storage.retirement_work_in(&one_under),
         Err(CompilerError::BudgetExceeded { .. })

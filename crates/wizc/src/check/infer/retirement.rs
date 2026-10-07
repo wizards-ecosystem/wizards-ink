@@ -149,6 +149,7 @@ impl Retirement for ModuleTables {
             drops,
             unwind_drops,
             pre_call_drops,
+            writeback_drops,
             bindings,
             holes,
             expr_tys,
@@ -177,6 +178,7 @@ impl Retirement for ModuleTables {
                 drops,
                 unwind_drops,
                 pre_call_drops,
+                writeback_drops,
                 bindings,
                 holes,
                 expr_tys,
@@ -237,7 +239,7 @@ mod tests {
     fn table_retirement_counts_owned_payloads_without_scanning_text() {
         let control = CompilerControl::new(CompilerProfile::default());
         let mut tables = ModuleTables::default();
-        assert_eq!(tables.retirement_work_in(&control).unwrap(), 25);
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 26);
         tables.bindings.push(Binding {
             name: "ordinary name".into(),
             ty: Ty::Int,
@@ -247,11 +249,11 @@ mod tests {
             assignable: false,
             is_param: false,
         });
-        assert_eq!(tables.retirement_work_in(&control).unwrap(), 28);
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 29);
         tables.bindings[0].name = "a different ordinary name".into();
-        assert_eq!(tables.retirement_work_in(&control).unwrap(), 28);
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 29);
         tables.bindings[0].ty = Ty::List(Box::new(Ty::Bool));
-        assert_eq!(tables.retirement_work_in(&control).unwrap(), 30);
+        assert_eq!(tables.retirement_work_in(&control).unwrap(), 31);
         assert_eq!(tables.bindings[0].name, "a different ordinary name");
     }
 }

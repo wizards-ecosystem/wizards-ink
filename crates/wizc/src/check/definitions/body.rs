@@ -147,6 +147,7 @@ fn assemble(
             drops,
             unwind_drops,
             pre_call_drops,
+            writeback_drops,
             expr_tys,
             pat_tys
         ),

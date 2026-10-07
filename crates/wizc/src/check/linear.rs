@@ -44,6 +44,7 @@ pub struct Drop {
 pub type Drops = HashMap<Span, Vec<Drop>>;
 
 type CallDrops = HashMap<ExprId, Vec<Drop>>;
+type WritebackDrops = HashMap<(ExprId, u32), Vec<Drop>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Flow {
@@ -245,15 +246,18 @@ struct PreparedModule<'a> {
     drop_capacity: PreparedMapCapacity<'a>,
     unwind_capacity: PreparedMapCapacity<'a>,
     pre_call_capacity: PreparedMapCapacity<'a>,
+    writeback_capacity: PreparedMapCapacity<'a>,
     target_temps: &'a mut HashMap<ExprId, u32>,
     target_drops: &'a mut Drops,
     target_unwind: &'a mut Drops,
     target_pre_call: &'a mut CallDrops,
+    target_writeback: &'a mut WritebackDrops,
     target_bodies: &'a mut HashMap<ExprId, crate::check::BodyInfo>,
     temps: TempPlan,
     drops: PlanMap<Span>,
     unwind: PlanMap<Span>,
     pre_call: PlanMap<ExprId>,
+    writeback: PlanMap<(ExprId, u32)>,
 }
 
 struct PreparedEntries {
@@ -263,8 +267,8 @@ struct PreparedEntries {
 
 const MAP_ENTRY_COMMIT_WORK: u64 = 1;
 const BODY_PATCH_COMMIT_WORK: u64 = 3;
-const MAP_CAPACITY_COMMITS: u64 = 4;
-const MAP_BATCH_COMMITS: u64 = 4;
+const MAP_CAPACITY_COMMITS: u64 = 5;
+const MAP_BATCH_COMMITS: u64 = 5;
 const BODY_BATCH_COMMIT: u64 = 1;
 
 fn prepare_entries<K: Eq + std::hash::Hash, Staged, Target>(
@@ -375,6 +379,7 @@ fn publish(
             drops,
             unwind_drops,
             pre_call_drops,
+            writeback_drops,
         } = output
             .next()
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
@@ -384,6 +389,7 @@ fn publish(
             drops: target_drops,
             unwind_drops: target_unwind,
             pre_call_drops: target_pre_call,
+            writeback_drops: target_writeback,
             bodies: target_bodies,
             ..
         } = table;
@@ -392,6 +398,13 @@ fn publish(
         let drop_entries = prepare_entries(budget, &drops.values, target_drops, 8)?;
         let unwind_entries = prepare_entries(budget, &unwind_drops.values, target_unwind, 8)?;
         let pre_call_entries = prepare_entries(budget, &pre_call_drops.values, target_pre_call, 4)?;
+        let writeback_entries =
+            prepare_entries(budget, &writeback_drops.values, target_writeback, 8)?;
+        let writeback_capacity = storage.writeback_drops.prepare_reserve_insertions(
+            budget,
+            target_writeback,
+            writeback_entries.additional,
+        )?;
         let temp_capacity = storage.linear_temps.prepare_reserve_insertions(
             budget,
             target_temps,
@@ -419,6 +432,7 @@ fn publish(
             &drop_entries,
             &unwind_entries,
             &pre_call_entries,
+            &writeback_entries,
         ] {
             terminal_work = add(budget, terminal_work, entries.terminal_work)?;
         }
@@ -435,15 +449,18 @@ fn publish(
                 drop_capacity,
                 unwind_capacity,
                 pre_call_capacity,
+                writeback_capacity,
                 target_temps,
                 target_drops,
                 target_unwind,
                 target_pre_call,
+                target_writeback,
                 target_bodies,
                 temps,
                 drops,
                 unwind: unwind_drops,
                 pre_call: pre_call_drops,
+                writeback: writeback_drops,
             })
             .into_inner();
         budget.work(terminal_work)?;
@@ -460,6 +477,7 @@ fn publish(
         module.drop_capacity.commit();
         module.unwind_capacity.commit();
         module.pre_call_capacity.commit();
+        module.writeback_capacity.commit();
         module.target_temps.extend(module.temps.values.drain());
         for (key, drops) in module.drops.values.drain() {
             module.target_drops.insert(key, drops.into_values());
@@ -469,6 +487,9 @@ fn publish(
         }
         for (key, drops) in module.pre_call.values.drain() {
             module.target_pre_call.insert(key, drops.into_values());
+        }
+        for (key, drops) in module.writeback.values.drain() {
+            module.target_writeback.insert(key, drops.into_values());
         }
         for mut patch in module.temps.bodies.drain(..) {
             let body = module
@@ -492,6 +513,7 @@ struct Walk<'a> {
     drops: &'a mut PlanMap<Span>,
     unwind_drops: &'a mut PlanMap<Span>,
     pre_call_drops: &'a mut PlanMap<ExprId>,
+    writeback_drops: &'a mut PlanMap<(ExprId, u32)>,
     state: State<'a>,
     block_starts: Vec<usize>,
     block_start_capacity: u64,
@@ -520,6 +542,7 @@ impl<'a> Walk<'a> {
             drops,
             unwind_drops,
             pre_call_drops,
+            writeback_drops,
         } = output;
         Ok(Self {
             budget,
@@ -531,6 +554,7 @@ impl<'a> Walk<'a> {
             drops,
             unwind_drops,
             pre_call_drops,
+            writeback_drops,
             state: State::new(budget)?,
             block_starts: owned_vec(budget)?,
             block_start_capacity: 0,
@@ -1228,6 +1252,125 @@ impl<'a> Walk<'a> {
         let taken = std::mem::replace(&mut self.state, empty);
         let joined = merge(self.budget, entry, taken)?;
         self.set_state(joined)
+    }
+
+    fn writeback_argument(
+        &self,
+        call: ExprId,
+        source: crate::check::ArgSource,
+    ) -> Result<Option<ExprId>> {
+        let (receiver, args) = match self.expr_kind(call)? {
+            ExprKind::Call { args, .. } => (None, args),
+            ExprKind::MethodCall { base, args, .. } => (Some(*base), args),
+            _ => return Err(self.budget.stop_error(CompilerError::Invalidated)),
+        };
+        match source {
+            crate::check::ArgSource::Receiver if self.receiver_borrows(call)? => Ok(receiver),
+            crate::check::ArgSource::Given(index) => {
+                self.budget.lookup(4)?;
+                let arg = args
+                    .get(index as usize)
+                    .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+                Ok(arg.is_ref.then_some(arg.value))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn owned_writeback_place(&self, expr: ExprId) -> Result<Option<(u32, Path)>> {
+        let Some((root, path)) = self.place(expr)? else {
+            return Ok(None);
+        };
+        if let PlaceRoot::Local(slot) = root
+            && self
+                .state
+                .get(self.budget, slot)?
+                .is_some_and(|status| !matches!(status.ownership, Ownership::Borrowed))
+        {
+            return Ok(Some((slot, path)));
+        }
+        path.finish(self.budget)?;
+        Ok(None)
+    }
+
+    fn record_writebacks(&mut self, call: ExprId) -> Result<()> {
+        self.budget.lookup(4)?;
+        let Some(resolution) = self.tables.call_res.get(&call) else {
+            return Ok(());
+        };
+        let mut has_writebacks = false;
+        for source in &resolution.args {
+            self.budget.work(1)?;
+            has_writebacks |= self.writeback_argument(call, *source)?.is_some();
+        }
+        if !has_writebacks {
+            return Ok(());
+        }
+        let original = self.state.copy_in(self.budget)?;
+        let result = (|| {
+            for slot in &self.block_slots {
+                self.budget.work(1)?;
+                if self
+                    .state
+                    .get(self.budget, *slot)?
+                    .is_some_and(|status| matches!(status.ownership, Ownership::Borrowed))
+                {
+                    let live = Ownership::live(self.budget)?;
+                    self.state
+                        .get_mut(self.budget, *slot)?
+                        .expect("frame parameter")
+                        .replace_ownership(self.budget, live)?;
+                }
+            }
+            for source in &resolution.args {
+                self.budget.work(1)?;
+                if let Some(expr) = self.writeback_argument(call, *source)?
+                    && let Some((slot, path)) = self.owned_writeback_place(expr)?
+                {
+                    let span = self.expr_span(expr)?;
+                    if path.is_empty() {
+                        let next = Ownership::moved(self.budget, span)?;
+                        self.state
+                            .get_mut(self.budget, slot)?
+                            .expect("owned writeback")
+                            .replace_ownership(self.budget, next)?;
+                        path.finish(self.budget)?;
+                    } else {
+                        let status = self
+                            .state
+                            .get_mut(self.budget, slot)?
+                            .expect("owned writeback");
+                        let Ownership::Live { moved } = &mut status.ownership else {
+                            return Err(self.budget.stop_error(CompilerError::Invalidated));
+                        };
+                        moved.insert(self.budget, path, span)?;
+                    }
+                }
+            }
+            let mut ordinal = 0u32;
+            for source in &resolution.args {
+                self.budget.work(1)?;
+                let Some(expr) = self.writeback_argument(call, *source)? else {
+                    continue;
+                };
+                let drops = self.live_drops(&[])?;
+                self.writeback_drops
+                    .set(self.budget, (call, ordinal), drops)?;
+                ordinal = ordinal
+                    .checked_add(1)
+                    .ok_or_else(|| self.budget.overflow_error())?;
+                if let Some((slot, path)) = self.owned_writeback_place(expr)? {
+                    let result = self.restore_path(slot, path.as_slice(), self.expr_span(expr)?);
+                    path.finish(self.budget)?;
+                    result?;
+                }
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => self.set_state(original),
+            Err(error) => retire::finish(self.budget, original, Err(error)),
+        }
     }
 
     fn receiver_borrows(&self, expr: ExprId) -> Result<bool> {

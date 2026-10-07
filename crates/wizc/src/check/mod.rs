@@ -191,6 +191,8 @@ pub struct ModuleTables {
     pub unwind_drops: linear::Drops,
     /// Caller ownership after explicit argument evaluation, before transfer.
     pub pre_call_drops: HashMap<ast::ExprId, Vec<linear::Drop>>,
+    /// Caller cleanup at each failed writeback in resolved parameter order.
+    pub writeback_drops: HashMap<(ast::ExprId, u32), Vec<linear::Drop>>,
     /// Every binding the module introduces, with the range it is visible
     /// over: what a query needs to answer "what is in scope here".
     pub bindings: Vec<Binding>,
