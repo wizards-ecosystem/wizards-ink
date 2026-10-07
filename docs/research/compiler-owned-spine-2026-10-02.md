@@ -487,3 +487,39 @@ replays it on a hit, as phases do, is the owner's decision; under that rule a wa
 large program would be billed its whole check, so an edit that fits a limit today could
 refuse. G-024's other conditions, a frontend profile control on the CLI, the LSP and MCP, a
 nightly memory-ceiling job and the fuzzed diagnostic matrix, are outside this record.
+
+## G-028, stage 1: independently owned inference results, 2026-10-07
+
+Function, constant and test inference now starts with its own admitted semantic table and
+capacity owner. The existing semantic `Checker` produces a `BodyResult` whose tables are
+private and whose assembly consumes it. Assembly reserves the destination capacity before
+moving each field, rejects overlapping resolution keys, preserves diagnostic and binding
+order, and retires the emptied source tables and their capacity records. Constants still
+check in dependency order; their inferred types feed subsequent bodies. Every existing
+resolution, type, closure, interface-witness and frame-layout field reaches the assembled
+module tables.
+
+This is `implemented` and `tested` ownership separation, not selective reuse. The program
+cell remains the database boundary. Linearity, cleanup, effects and determinism still run
+over the complete assembled program, with the same diagnostic-soundness gates. The checked
+module order, execution identity, backend-facing type representation and execution API are
+unchanged. Stable definitions, consumed outlines, summary dependencies, recursive-component
+solving, transactional reuse and scale qualification remain G-028 work.
+
+The interface carryover review also found two incomplete retirement paths. A bounded call
+formatted temporary obligation text, copied it into the obligation, then dropped the
+temporary without orderly retirement. Conformance search, signature comparison and mismatch
+reporting released nested owned types after charging only their top-level arity or one
+unit. The call now retires the temporary on success or ordinary failure, preserving prepaid
+destruction after a sticky stop. The conformance paths walk every owned type and container
+before release, including the substituted types retained for mismatch diagnostics.
+
+`independent_inference_results_equal_cumulative_tables` compares every inference table field
+against the former cumulative-checker path using existing fixtures for constants, defaults,
+closures, tests, conditional conformances and diagnostics. The body-result boundary test
+checks exact and one-unit-short work/storage limits and injects failure, cancellation and
+panic at every retirement admission and poll, asserting no accounting after a stop. The
+nested interface retirement test derives its bill from the authored type's owners; the
+entailment boundary test now traverses nested interface arguments through conditional
+conformances. These tests qualify this stage's ownership boundaries; they do not establish
+definition reuse or a scale bound.

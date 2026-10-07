@@ -250,13 +250,14 @@ impl<'a> Walk<'a> {
                         )?;
                         let why =
                             format_text(checker.budget, format_args!("`{}` needs it", info.name))?;
-                        checker.push_interface_obligation(
+                        let result = checker.push_interface_obligation(
                             subject,
                             args,
                             witness.interface,
                             span,
                             &why,
-                        )?;
+                        );
+                        crate::check::transaction::retire::finish(checker.budget, why, result)?;
                     }
                     params = materialize::sequence(checker.budget, &info.params, |p| {
                         checker.budget.nodes(1)?;

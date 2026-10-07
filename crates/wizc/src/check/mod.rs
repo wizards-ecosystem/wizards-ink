@@ -1,4 +1,5 @@
 mod const_graph;
+mod definitions;
 mod determinism;
 pub mod effect_check;
 pub mod effects;
@@ -540,20 +541,24 @@ fn check_all(
         let (module_id, value) = (info.module, info.value);
         let ast = module_of(module_id);
         let table = table_index(module_id);
-        let ty =
-            output::with_module_table(budget, &mut tables.as_mut_slice()[table], |previous| {
-                infer::check_const_body_in(
-                    budget,
-                    &world,
-                    module_id,
-                    ast,
-                    ConstId(i as u32),
-                    value,
-                    const_tys.as_ref(),
-                    previous,
-                    &mut table_storage.as_mut_slice()[table],
-                )
-            })?;
+        let (ty, body) = definitions::BodyResult::check(budget, |previous, storage| {
+            infer::check_const_body_in(
+                budget,
+                &world,
+                module_id,
+                ast,
+                ConstId(i as u32),
+                value,
+                const_tys.as_ref(),
+                previous,
+                storage,
+            )
+        })?;
+        body.assemble(
+            budget,
+            &mut tables.as_mut_slice()[table],
+            &table_storage.as_slice()[table],
+        )?;
         output::replace_const_type(budget, &mut const_tys.as_mut()[i], ty)?;
         // A module-level binding lives forever and may be read repeatedly.
         if world.is_linear_in(budget, module_id, &const_tys.as_ref()[i], &[])? {
@@ -573,7 +578,7 @@ fn check_all(
         let module_id = world.fns[i].module;
         let ast = module_of(module_id);
         let table = table_index(module_id);
-        output::with_module_table(budget, &mut tables.as_mut_slice()[table], |previous| {
+        let (_, body) = definitions::BodyResult::check(budget, |previous, storage| {
             infer::check_fn_body_in(
                 budget,
                 &world,
@@ -582,16 +587,21 @@ fn check_all(
                 FnId(i as u32),
                 const_tys.as_ref(),
                 previous,
-                &mut table_storage.as_mut_slice()[table],
+                storage,
             )
             .map(|checked| ((), checked))
         })?;
+        body.assemble(
+            budget,
+            &mut tables.as_mut_slice()[table],
+            &table_storage.as_slice()[table],
+        )?;
     }
     for i in 0..world.tests.len() {
         let module_id = world.tests[i].module;
         let ast = module_of(module_id);
         let table = table_index(module_id);
-        output::with_module_table(budget, &mut tables.as_mut_slice()[table], |previous| {
+        let (_, body) = definitions::BodyResult::check(budget, |previous, storage| {
             infer::check_test_body_in(
                 budget,
                 &world,
@@ -600,10 +610,15 @@ fn check_all(
                 i,
                 const_tys.as_ref(),
                 previous,
-                &mut table_storage.as_mut_slice()[table],
+                storage,
             )
             .map(|checked| ((), checked))
         })?;
+        body.assemble(
+            budget,
+            &mut tables.as_mut_slice()[table],
+            &table_storage.as_slice()[table],
+        )?;
     }
 
     let id_count = ids.as_slice().len();
