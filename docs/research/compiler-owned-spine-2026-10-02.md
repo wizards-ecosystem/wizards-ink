@@ -716,6 +716,14 @@ that behavior facets invalidate callers and that propagation stops when the comp
 summary stays equal. Each control compares complete tables, diagnostics and summaries
 with fresh checking.
 
+A polymorphic-default control also removes an obsolete recursive edge: a forwarding
+function stops invoking its callback, so its consumer stops reading a default callback
+that calls the consumer itself. Three bodies execute across two component plans, six
+component solves in total, and the final result agrees with fresh checking. Within each
+bottom-reset solve, effect and callable-slot facts grow monotonically; conditional default
+and cleanup edges arise from positive set membership. Final pruning removes historical
+edges after convergence rather than repeatedly rediscovering them from stale summaries.
+
 Component discovery handles a 2,048-function chain iteratively. Exact and one-unit-short
 budgets plus every admission and poll cover ordinary failure, cancellation and panic for
 component construction, queue ownership and normal retirement. The immutable global

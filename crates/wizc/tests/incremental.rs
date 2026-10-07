@@ -323,6 +323,30 @@ fn effect_dependencies_compare_facets_and_stop_when_full_summaries_match() {
 }
 
 #[test]
+fn shrinking_polymorphic_defaults_remove_obsolete_recursive_edges() {
+    let first = "fn leaf(f: fn()) { f() }\nfn supply(f: fn() = callback) { leaf(f) }\nfn callback() { supply() }\nfn independent() -> Int { 7 }\nfn main() {}\n";
+    let second = first.replace("fn leaf(f: fn()) { f() }", "fn leaf(f: fn()) {}");
+    let mut session = open(first);
+    assert!(session.diagnostics().unwrap().is_empty());
+    let before = session.semantic_query_counts();
+    session.edit("main.wzi", second.clone()).unwrap();
+    let fresh = open(&second);
+    assert_summaries_match_fresh(&session, &fresh);
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    let after = session.semantic_query_counts();
+    assert_eq!(after.inference_executions - before.inference_executions, 1);
+    assert_eq!(after.effect_executions - before.effect_executions, 3);
+    assert_eq!(
+        after.effect_component_solves - before.effect_component_solves,
+        6
+    );
+}
+
+#[test]
 fn nominal_resource_property_invalidates_real_linearity_results() {
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let first = "struct Marker { n: Int }\nfn close(value: Marker) { match value { Marker(n: _) => () } }\nfn use_it() { let marker = Marker(n: 1) }\nfn independent() -> Int { 7 }\nfn main() {}\n";
