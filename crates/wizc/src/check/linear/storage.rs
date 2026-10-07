@@ -48,7 +48,7 @@ fn compare_path(budget: &dyn Budget, left: &[u32], right: &[u32]) -> Result<Orde
     Ok(left.len().cmp(&right.len()))
 }
 
-fn paths_overlap(budget: &dyn Budget, left: &[u32], right: &[u32]) -> Result<bool> {
+pub(super) fn paths_overlap(budget: &dyn Budget, left: &[u32], right: &[u32]) -> Result<bool> {
     budget.work(1)?;
     let shared = left.len().min(right.len());
     for index in 0..shared {

@@ -51,6 +51,48 @@ fn assert_summaries_match_fresh(session: &Session, fresh: &Session) {
 }
 
 #[test]
+fn comparison_loan_diagnostics_rebind_and_match_fresh_checking() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let first = "fn identity<T>(x: T) -> T { x }\nfn same<T: Eq>(x: T) -> Bool { x == identity(x) }\nfn unrelated() -> Int { 1 }\nfn main() {}\n";
+    let second = first.replace(
+        "fn unrelated() -> Int { 1 }",
+        "fn before() {}\nfn unrelated() -> Int { 2 }",
+    );
+    let mut session = open(first);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let old = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    session.edit("main.wzi", second.clone()).unwrap();
+    let fresh = open(&second);
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert!(
+        session
+            .diagnostics()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| diagnostic.diagnostic.code == "resource-borrow-conflict")
+    );
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let new = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let old = old
+        .iter()
+        .find(|result| result.module == "main" && result.name == "same")
+        .unwrap();
+    let new = new
+        .iter()
+        .find(|result| result.module == "main" && result.name == "same")
+        .unwrap();
+    assert_eq!(old.identity, new.identity);
+    assert!(old.linearity_identity.is_some());
+    assert_eq!(old.linearity_identity, new.linearity_identity);
+}
+
+#[test]
 fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     fn results(session: &Session) -> Vec<wizc::check::InferenceResult> {

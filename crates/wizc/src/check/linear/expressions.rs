@@ -84,6 +84,7 @@ impl<'a> Walk<'a> {
                     optional: *optional,
                 })?;
                 let usage = if self.receiver_borrows(expr)? {
+                    self.check_comparison_mutation(*base)?;
                     Use::Borrow
                 } else {
                     Use::Value
@@ -133,7 +134,9 @@ impl<'a> Walk<'a> {
                     work.push(|| Frame::Flow(Flow::Normal))?;
                     work.push(|| Frame::Discard(*rhs, span))?;
                     work.push(|| Frame::Discard(*lhs, span))?;
+                    work.push(|| Frame::EndComparisonLoan)?;
                     work.push(|| Frame::Expr(*rhs, Use::Borrow))?;
+                    work.push(|| Frame::ComparisonLoan(*lhs))?;
                     work.push(|| Frame::Expr(*lhs, Use::Borrow))?;
                 } else {
                     work.push(|| Frame::Flow(Flow::Normal))?;
@@ -185,7 +188,16 @@ impl<'a> Walk<'a> {
                 let block_slots = owned_vec(self.budget)?;
                 let loop_floors = owned_vec(self.budget)?;
                 let break_states = owned_vec(self.budget)?;
+                let comparison_loans = owned_vec(self.budget)?;
                 let outer = ClosureState {
+                    comparison_loans: std::mem::replace(
+                        &mut self.comparison_loans,
+                        comparison_loans,
+                    ),
+                    comparison_loan_capacity: std::mem::replace(
+                        &mut self.comparison_loan_capacity,
+                        0,
+                    ),
                     state: std::mem::replace(&mut self.state, state),
                     block_starts: std::mem::replace(&mut self.block_starts, block_starts),
                     block_start_capacity: std::mem::replace(&mut self.block_start_capacity, 0),

@@ -662,3 +662,14 @@ payload independently of reference counts.
 This section records the consumed linearity boundary. Recursive effect-summary components,
 determinism reuse, inferred-type sharing and final scale qualification are still required;
 these controls establish no latency bound.
+
+
+The linearity boundary also enforces the existing comparison-borrow law: a non-Copy
+left-hand place stays borrowed until the right operand finishes. Overlapping moves,
+inout replacement and writes are refused with `resource-borrow-conflict`; disjoint
+fields, Copy-bound generic operands and independently owned temporary operands remain
+legal. Separately analyzed closure bodies have their own loan stack. Nested and branching
+right operands, abnormal right operands and partial writes have source controls. A shifted
+source edit reuses the real inference and linearity owners while rebinding the refusal to
+the current span, with complete fresh-check equality. Exact, one-unit-short and every
+admission and poll controls cover ordinary failure, cancellation and panic at this boundary.

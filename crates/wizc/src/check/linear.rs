@@ -596,6 +596,8 @@ struct Walk<'a> {
     loop_floor_capacity: u64,
     break_states: Vec<loops::BreakGroup<'a>>,
     break_state_capacity: u64,
+    comparison_loans: Vec<ExprId>,
+    comparison_loan_capacity: u64,
     in_guard: bool,
     in_spawn: bool,
 }
@@ -637,6 +639,8 @@ impl<'a> Walk<'a> {
             loop_floor_capacity: 0,
             break_states: owned_vec(budget)?,
             break_state_capacity: 0,
+            comparison_loans: owned_vec(budget)?,
+            comparison_loan_capacity: 0,
             in_guard: false,
             in_spawn: false,
         })
@@ -647,6 +651,8 @@ impl<'a> Walk<'a> {
         assert!(self.block_slots.is_empty(), "settled linear block slots");
         assert!(self.loop_floors.is_empty(), "settled linear loops");
         assert!(self.break_states.is_empty(), "settled linear break states");
+        assert!(self.comparison_loans.is_empty(), "settled comparison loans");
+        retire::finish(self.budget, self.comparison_loans, Ok(()))?;
         self.state.finish(self.budget)?;
         retire::finish(self.budget, self.block_starts, Ok(()))?;
         retire::finish(self.budget, self.block_slots, Ok(()))?;
@@ -818,6 +824,9 @@ impl<'a> Walk<'a> {
 
     fn restore_outer(&mut self, outer: ClosureState<'a>) -> Result<()> {
         let mut outer = outer;
+        std::mem::swap(&mut self.comparison_loans, &mut outer.comparison_loans);
+        retire::finish(self.budget, outer.comparison_loans, Ok(()))?;
+        self.comparison_loan_capacity = outer.comparison_loan_capacity;
         std::mem::swap(&mut self.state, &mut outer.state);
         std::mem::swap(&mut self.block_starts, &mut outer.block_starts);
         std::mem::swap(&mut self.block_slots, &mut outer.block_slots);
@@ -1139,6 +1148,7 @@ impl<'a> Walk<'a> {
         span: Span,
         resource_ancestor: bool,
     ) -> Result<()> {
+        self.check_comparison_path(slot, path.as_slice(), span)?;
         let Some(status) = self.state.get(self.budget, slot)? else {
             return path.finish(self.budget);
         };
@@ -1212,6 +1222,48 @@ impl<'a> Walk<'a> {
                 return Err(self.budget.stop_error(CompilerError::Invalidated));
             };
             moved.insert(self.budget, path, span)
+        }
+    }
+
+    fn check_comparison_path(&mut self, slot: u32, path: &[u32], span: Span) -> Result<()> {
+        for index in 0..self.comparison_loans.len() {
+            self.budget.work(1)?;
+            let loan = self.comparison_loans[index];
+            if self.linear_ty(loan)?.is_none() {
+                continue;
+            }
+            if let Some((root, borrowed)) = self.place(loan)? {
+                let overlaps = matches!(root, PlaceRoot::Local(owner) if owner == slot)
+                    && storage::paths_overlap(self.budget, path, borrowed.as_slice())?;
+                borrowed.finish(self.budget)?;
+                if overlaps {
+                    return self.report(
+                        "resource-borrow-conflict",
+                        span,
+                        "this place is borrowed by the left operand until its comparison finishes",
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_comparison_mutation(&mut self, mut expr: ExprId) -> Result<()> {
+        let span = self.expr_span(expr)?;
+        loop {
+            if let Some((root, path)) = self.place(expr)? {
+                let result = match root {
+                    PlaceRoot::Local(slot) => {
+                        self.check_comparison_path(slot, path.as_slice(), span)
+                    }
+                    PlaceRoot::Capture => Ok(()),
+                };
+                return path.finish(self.budget).and(result);
+            }
+            match self.expr_kind(expr)? {
+                ExprKind::Index { base, .. } | ExprKind::Field { base, .. } => expr = *base,
+                _ => return Ok(()),
+            }
         }
     }
 

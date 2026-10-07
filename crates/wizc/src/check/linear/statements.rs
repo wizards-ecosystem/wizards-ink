@@ -52,6 +52,7 @@ impl<'a> Walk<'a> {
         gives_linear: bool,
         work: &mut Work<'a>,
     ) -> Result<()> {
+        self.check_comparison_mutation(target)?;
         let span = self.expr_span(target)?;
         if let Some((root, path)) = self.place(target)? {
             if let PlaceRoot::Local(slot) = root {
