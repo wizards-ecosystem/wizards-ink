@@ -191,7 +191,11 @@ that the compiler owns
 The per-definition graph above is the destination the spine is built toward, not the
 boundary that runs today: after per-module lexing, parsing, lowering and analysis, one
 tracked query checks the whole analyzed program, so a changed buffer re-checks every
-body. [STATUS.md](../../STATUS.md) states that limit and
+body. Inference produces independently owned body results, then metered assembly
+consumes every semantic table field into the module tables. This ownership separation is
+`implemented` and `tested` in [the spine record](../research/compiler-owned-spine-2026-10-02.md#g-028-stage-1-independently-owned-inference-results-2026-10-07);
+linearity, cleanup and summary analyses still run over the assembled program.
+[STATUS.md](../../STATUS.md) states the invalidation limit and
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) owns
 the finer invalidation, at the tiers
 [benchmarks/scale/README.md](../../benchmarks/scale/README.md#thresholds) publishes.
