@@ -1542,6 +1542,24 @@ impl<'a> Walk<'a> {
         }
     }
 
+    fn receiver_mutates(&self, expr: ExprId) -> Result<bool> {
+        self.budget.lookup(4)?;
+        let Some(resolution) = self.tables.call_res.get(&expr) else {
+            return Ok(false);
+        };
+        for source in &resolution.inout_sources {
+            self.budget.work(1)?;
+            self.budget.lookup(4)?;
+            if matches!(
+                resolution.args.get(source.param as usize),
+                Some(crate::check::ArgSource::Receiver)
+            ) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn receiver_borrows(&self, expr: ExprId) -> Result<bool> {
         self.budget.lookup(4)?;
         let Some(resolution) = self.tables.call_res.get(&expr) else {

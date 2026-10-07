@@ -84,7 +84,9 @@ impl<'a> Walk<'a> {
                     optional: *optional,
                 })?;
                 let usage = if self.receiver_borrows(expr)? {
-                    self.check_comparison_mutation(*base)?;
+                    if self.receiver_mutates(expr)? {
+                        self.check_comparison_mutation(*base)?;
+                    }
                     Use::Borrow
                 } else {
                     Use::Value

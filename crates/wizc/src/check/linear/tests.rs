@@ -6,6 +6,22 @@ use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[test]
+fn callable_field_comparisons_borrow_without_mutating_the_receiver() {
+    let source = "struct Holder<T> { value: T, read: fn() -> T }\nfn make() -> Int { 7 }\nfn same<T: Eq>(holder: Holder<T>) -> Bool { holder.value == holder.read() }\nfn main() { assert same(Holder(value: 7, read: make)) }\n";
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    let errors = checked.module_tables()[0]
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.severity == Severity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
 fn comparison_loan_owners_have_exact_and_abnormal_boundaries() {
     let source = "fn identity<T>(x: T) -> T { x }\nfn same<T: Eq>(x: T) -> Bool { x == identity(x) }\nfn main() {}\n";
     let modules = crate::project::with_prelude(vec![
@@ -85,6 +101,10 @@ fn comparison_borrows_protect_noncopy_places_until_the_rhs_finishes() {
     let declarations = "fn identity<T>(x: T) -> T { x }\nfn replace<T>(x: inout T, value: T) -> T { value }\nstruct Pair<T> { first: T, second: T }\nstruct Mixed<T> { value: T, n: Int }\n";
     for (body, refused) in [
         ("fn same<T: Eq>(x: T) -> Bool { x == identity(x) }", true),
+        (
+            "fn same<T: Eq>(value: T, y: T) -> Bool { var x = value\nx == x.replace(y) }",
+            true,
+        ),
         (
             "fn same<T: Eq + Copy>(x: T) -> Bool { x == identity(x) }",
             false,
