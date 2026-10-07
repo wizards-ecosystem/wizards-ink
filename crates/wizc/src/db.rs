@@ -45,6 +45,8 @@ pub struct QueryCounters {
 pub struct SemanticQueryCounts {
     pub inference_executions: u64,
     pub inference_reuses: u64,
+    pub linearity_executions: u64,
+    pub linearity_reuses: u64,
 }
 
 impl QueryCounters {
@@ -93,6 +95,8 @@ impl RootDatabase {
         SemanticQueryCounts {
             inference_executions: counters.executions.load(Ordering::Relaxed),
             inference_reuses: counters.reuses.load(Ordering::Relaxed),
+            linearity_executions: counters.linearity_executions.load(Ordering::Relaxed),
+            linearity_reuses: counters.linearity_reuses.load(Ordering::Relaxed),
         }
     }
     pub fn query_counts(&self) -> QueryCounts {

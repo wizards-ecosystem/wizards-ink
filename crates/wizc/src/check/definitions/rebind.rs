@@ -162,7 +162,7 @@ impl Rebinding<'_> {
         self.id(values, index)
     }
 
-    fn owned<T>(
+    pub(in crate::check) fn owned<T>(
         &self,
         make: impl FnOnce() -> Result<T, CompilerError>,
     ) -> Result<T, CompilerError> {
@@ -175,11 +175,11 @@ impl Rebinding<'_> {
         self.owned(|| copy_text(self.budget, text))
     }
 
-    fn scalar<T: Copy>(&self, value: T) -> Result<T, CompilerError> {
+    pub(in crate::check) fn scalar<T: Copy>(&self, value: T) -> Result<T, CompilerError> {
         self.owned(|| Ok(value))
     }
 
-    fn vector<T, U>(
+    pub(in crate::check) fn vector<T, U>(
         &self,
         values: &[T],
         mut copy: impl FnMut(&T) -> Result<U, CompilerError>,
@@ -235,7 +235,16 @@ impl Rebinding<'_> {
     }
 
     fn diagnostic(&self, value: &Diagnostic) -> Result<Diagnostic, CompilerError> {
-        self.owned(|| {
+        self.diagnostic_transferred(value)
+            .map(retire::Transferred::into_inner)
+    }
+
+    pub(in crate::check) fn diagnostic_transferred(
+        &self,
+        value: &Diagnostic,
+    ) -> Result<retire::Transferred<Diagnostic>, CompilerError> {
+        self.budget.nodes(1)?;
+        retire::prepare_transfer_with(self.budget, 1)?.try_create(|| {
             Ok(Diagnostic {
                 code: value.code,
                 severity: value.severity,
@@ -303,7 +312,10 @@ impl Rebinding<'_> {
         })
     }
 
-    fn drop_plan(&self, values: &[linear::Drop]) -> Result<Vec<linear::Drop>, CompilerError> {
+    pub(in crate::check) fn drop_plan(
+        &self,
+        values: &[linear::Drop],
+    ) -> Result<Vec<linear::Drop>, CompilerError> {
         self.vector(values, |value| {
             self.owned(|| {
                 Ok(linear::Drop {

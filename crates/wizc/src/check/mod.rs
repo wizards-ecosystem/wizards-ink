@@ -412,7 +412,9 @@ pub(crate) fn check_loaded_program(
 pub(crate) use definitions::{
     InferenceArchive, InferenceCounters, InferenceRequest, with_inference_sources,
 };
-pub use definitions::{InferenceKind, InferenceResult, InferenceResultIdentity};
+pub use definitions::{
+    InferenceKind, InferenceResult, InferenceResultIdentity, LinearityResultIdentity,
+};
 
 pub(crate) fn check_loaded_program_recording(
     budget: &dyn Budget,
@@ -766,19 +768,7 @@ fn check_all(
         )?;
     }
 
-    let archive = pass.map(definitions::InferencePass::finish);
-    if let Some(bindings) = bindings {
-        transaction::retire::finish(budget, bindings, Ok(()))?;
-    }
-    if let Some(coordinates) = coordinates {
-        transaction::retire::finish(budget, coordinates, Ok(()))?;
-    }
-    if let Some(catalog) = catalog {
-        transaction::retire::finish(budget, catalog, Ok(()))?;
-    }
-    if let Some(request) = inference.as_mut() {
-        request.output = archive;
-    }
+    let mut archive = pass.map(definitions::InferencePass::finish);
 
     let id_count = ids.as_slice().len();
     let entry_index = if entry < id_count { entry } else { 0 };
@@ -809,13 +799,40 @@ fn check_all(
     // report effects nobody wrote. The gate is on *errors*: a warning must
     // never silently switch effect checking off.
     if sound(budget, tables.as_slice())? {
-        linear::check(
-            budget,
-            &world,
-            modules,
-            tables.as_mut_slice(),
-            table_storage.as_slice(),
-        )?;
+        match (
+            archive.as_mut(),
+            inference.as_ref(),
+            catalog.as_ref(),
+            coordinates.as_ref(),
+            bindings.as_ref(),
+        ) {
+            (Some(current), Some(request), Some(catalog), Some(coordinates), Some(bindings)) => {
+                let mut pass = definitions::globals::LinearityPass {
+                    world: &world,
+                    catalog,
+                    coordinates,
+                    bindings,
+                    current,
+                    previous: request.previous,
+                    counters: request.counters,
+                };
+                linear::check_reusing(
+                    budget,
+                    &world,
+                    modules,
+                    tables.as_mut_slice(),
+                    table_storage.as_slice(),
+                    Some(&mut pass),
+                )?;
+            }
+            _ => linear::check(
+                budget,
+                &world,
+                modules,
+                tables.as_mut_slice(),
+                table_storage.as_slice(),
+            )?,
+        }
     }
     // Effects are inferred whatever else went wrong. Skipping the analysis on
     // a program that does not check made `wzi effects` and `wzi capabilities`
@@ -847,6 +864,18 @@ fn check_all(
         )?;
     }
 
+    if let Some(bindings) = bindings {
+        transaction::retire::finish(budget, bindings, Ok(()))?;
+    }
+    if let Some(coordinates) = coordinates {
+        transaction::retire::finish(budget, coordinates, Ok(()))?;
+    }
+    if let Some(catalog) = catalog {
+        transaction::retire::finish(budget, catalog, Ok(()))?;
+    }
+    if let Some(request) = inference.as_mut() {
+        request.output = archive;
+    }
     checked_producer.create(output::CheckedParts {
         world,
         module_tables: tables.finish(),

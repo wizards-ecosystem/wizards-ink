@@ -12,6 +12,8 @@ pub(super) enum Use {
 
 pub(super) struct ClosureState<'a> {
     pub(super) state: State<'a>,
+    pub(super) comparison_loans: Vec<ExprId>,
+    pub(super) comparison_loan_capacity: u64,
     pub(super) block_starts: Vec<usize>,
     pub(super) block_start_capacity: u64,
     pub(super) block_slots: Vec<u32>,
@@ -43,6 +45,8 @@ pub(super) enum Frame<'a> {
     AfterExpr(ExprId, bool),
     Flow(Flow),
     Consume(ExprId),
+    ComparisonLoan(ExprId),
+    EndComparisonLoan,
     Discard(ExprId, Span),
     Unwind(Span),
     Drops(Span),
@@ -190,6 +194,16 @@ impl<'a> Walk<'a> {
                 }
                 Frame::Flow(flow) => work.flow = flow,
                 Frame::Consume(expr) => self.consume_result(expr)?,
+                Frame::ComparisonLoan(expr) => push_scalar(
+                    self.budget,
+                    &mut self.comparison_loans,
+                    &mut self.comparison_loan_capacity,
+                    || expr,
+                )?,
+                Frame::EndComparisonLoan => {
+                    pop_scalar(self.budget, &mut self.comparison_loans)?
+                        .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+                }
                 Frame::Discard(expr, span) => self.discard_result(expr, span)?,
                 Frame::Unwind(span) => self.record_unwind(span)?,
                 Frame::Drops(span) => self.record_drops(span, 0)?,
@@ -214,6 +228,9 @@ impl<'a> Walk<'a> {
                     work.push(|| Frame::PreCall(expr))?;
                     for arg in args.iter().rev() {
                         self.budget.work(1)?;
+                        if arg.is_ref {
+                            self.check_comparison_mutation(arg.value)?;
+                        }
                         work.push(|| {
                             Frame::Expr(
                                 arg.value,

@@ -631,3 +631,57 @@ span and nominal type identities while preserving a caller that mixes reordered
 ordinals survive and all final tables and diagnostics equal a fresh check. The request's
 existing reuse entry accepts the previous checked-program snapshot; archive extraction
 stays inside the database query, so isolated editor candidates need no archive internals.
+
+
+## 2026-10-07: consumed per-definition linearity results
+
+Linearity now analyzes each function, its defaults and nested closures, or test block
+through the existing walk. Each immutable result owns temporary allocation, body patches,
+cleanup and unwind plans, failed-writeback plans and diagnostics. Assembly rebinds those
+facts into the current execution snapshot before the existing whole-program publication
+boundary. A failed or cancelled candidate cannot publish a partial set of linearity facts.
+
+Reuse requires the same actual inference result owner and valid consumed binding
+projection. That owner already validates the declaration signature, nonescaping summary,
+actual lookup events and transitive nominal and conformance outlines. Resource status,
+close declarations, structural Copy dependencies, field types and closure capture facts
+therefore invalidate linearity even when expression type names and return types stay the
+same. Linearity reads those resolved facts; it does not depend on a newly solved effect
+summary. Effect and determinism analyses still run freshly and remain separate work.
+
+The implementation-only edit control preserves the other linearity results' actual Arc
+identities and executes linearity once. A same-return-type struct-to-resource edit changes
+cleanup plans, reexecutes the two dependent bodies and retains unrelated owners. Both
+controls compare complete tables, diagnostics and effect summaries with fresh checking.
+Public linearity execution and reuse counters record real work, and identity snapshots
+retain the immutable result owners. Exact and one-unit-short limits plus injected ordinary
+failure, cancellation and panic at every admission and poll cover result construction,
+projection, rebinding and normal retirement. Archive retirement includes the full new
+payload independently of reference counts.
+
+This section records the consumed linearity boundary. Recursive effect-summary components,
+determinism reuse, inferred-type sharing and final scale qualification are still required;
+these controls establish no latency bound.
+
+
+The linearity boundary also enforces the existing comparison-borrow law: a non-Copy
+left-hand place stays borrowed until the right operand finishes. Overlapping moves,
+inout replacement and writes are refused with `resource-borrow-conflict`; disjoint
+fields, Copy-bound generic operands and independently owned temporary operands remain
+legal. Receiver mutation is identified by canonical inout source facts: reading a callable
+field borrows its receiver without requesting an inout replacement. A concrete callable-field
+comparison and an actual inout receiver comparison pair acceptance and refusal.
+Separately analyzed closure bodies have their own loan stack. Nested and branching
+right operands, abnormal right operands and partial writes have source controls. A shifted
+source edit reuses the real inference and linearity owners while rebinding the refusal to
+the current span, with complete fresh-check equality. Exact, one-unit-short and every
+admission and poll controls cover ordinary failure, cancellation and panic at this boundary.
+
+The combined tuple-delivery control is also tested with actual linearity reuse. An edit
+shifts declaration, expression and nominal identities while retaining the unchanged
+function owners. Only the edited function runs inference and linearity again. The reused
+nested assignment retains each destination's pre-delivery cleanup plan and the right-hand
+tuple's moved-field paths, including its final structural residue. Complete tables,
+diagnostics and effect summaries equal a fresh check of the edited source. This tests the
+cached producer facts; the separate WIRM consumer and ownership validator still need their
+own integration evidence.
