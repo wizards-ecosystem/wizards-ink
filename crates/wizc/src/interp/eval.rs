@@ -16,7 +16,8 @@ use crate::execution::{
 use crate::interp::value::{
     Capture, ClosureValue, Heap, MapKey, Value, WzList, WzMap, checked_float, cleanup_plan,
     cleanup_values, compare_values, float_binary, format_value, iter_advance, iter_element,
-    iter_len, range_slice_bounds, render_display, slice_list, take_iter_element, values_equal,
+    iter_len, range_slice_bounds, render_display, slice_list, take_iter_element, take_list_slice,
+    values_equal,
 };
 use crate::interp::{CallAdmission, ModuleUnit, Panic, StackEntry};
 use crate::span::Span;

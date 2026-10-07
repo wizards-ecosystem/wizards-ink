@@ -187,7 +187,18 @@ impl<'a> Walk<'a> {
             match frame {
                 Frame::Expr(expr, usage) => self.start_expr(expr, usage, &mut work)?,
                 Frame::AfterExpr(expr, own) => {
-                    self.record_unwind(self.expr_span(expr)?)?;
+                    let span = self.expr_span(expr)?;
+                    self.record_unwind(span)?;
+                    if let ExprKind::Index { base, .. } = self.expr_kind(expr)? {
+                        let base = *base;
+                        self.budget.lookup(4)?;
+                        if self.linear_ty(expr)?.is_some()
+                            && self.tables.index_kind.get(&expr)
+                                == Some(&crate::check::IndexKind::ListSlice)
+                        {
+                            self.discard_result(base, span)?;
+                        }
+                    }
                     if own {
                         self.own_result(expr, work.flow)?;
                     }

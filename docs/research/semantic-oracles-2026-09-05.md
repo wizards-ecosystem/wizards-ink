@@ -859,3 +859,36 @@ source-path owners are exercised at every admission and poll with error,
 cancellation and panic, beside exact and one-under work/storage runs. These
 controls replace neither the full source corpus comparison nor the backend cost
 measurements required by ADR-0145.
+
+
+## 2026-10-07: consuming list-slice residue
+
+Consuming a slice of a linear list now transfers only the selected elements. The
+canonical producer keeps the whole base temporary in the slice operation's unwind
+plan, then records its residue in the existing cleanup plan before owning the result.
+The tree walker replaces selected elements with empty values in that temporary,
+preserving its acquisition position. Existing expression cleanup closes the unselected
+residue in reverse source order. Copy-list slicing preserves its input.
+
+The source control selecting `[1..2]` from resources numbered 1, 2 and 3 prints
+`closed 3`, `closed 1`, then `closed 2`. Empty and full selections also close every
+resource once. Bounds failure, index panic and a typed guest-call-depth failure retain
+and close the complete base as 3, 2, 1. Observable base and index functions execute
+once in written order. These canonical producer facts and tree-walker traces are
+`implemented` and `tested`; the separate WIRM consumer needs its own integration
+controls.
+
+If residue cleanup fails, its continuation still owns the remaining residue and the
+pending selected result. On the first failure, the existing caller-plan override
+excludes exactly the drops owned by that continuation. The first close failure stays
+primary; remaining residue and selected-result failures are suppressed in cleanup
+order. A paired bounds failure stays primary before all three close failures. An
+outer resource still closes afterward. Successful nested cleanup leaves a later
+caller panic's cleanup plan current.
+
+Exact and one-under work/storage limits plus ordinary failure, cancellation and panic
+at every compiler admission and poll cover the changed producer boundary. A shifted
+source edit retains actual unchanged inference and linearity result owners while
+rebinding the slice's complete-base unwind and residue cleanup facts. Complete tables,
+diagnostics and effect summaries equal fresh checking. These focused controls do not
+replace the final combined backend and cost gates.

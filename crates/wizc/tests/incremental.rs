@@ -51,6 +51,89 @@ fn assert_summaries_match_fresh(session: &Session, fresh: &Session) {
 }
 
 #[test]
+fn reused_consuming_slice_rebinds_complete_base_and_residue_cleanup() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let body = r#"
+resource Token { n: Int }
+fn close(token: Token) uses io { match token { Token(n: n) => print("{n}") } }
+fn main() uses io {
+    let items = [Token(n: 1), Token(n: 2), Token(n: 3)]
+    let selected = items[1..2]
+    let _ = selected
+}
+"#;
+    let first = format!("{body}\nfn independent(token: Token) uses io {{ close(token) }}\n");
+    let second = format!(
+        "struct Padding {{ flag: Bool }}\nfn independent(token: Token) uses io {{ let _ = token }}\n{body}"
+    );
+    let mut session = open(&first);
+    assert!(
+        !session.checked.has_errors(),
+        "{:?}",
+        session.diagnostics().unwrap()
+    );
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let old = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let before = session.semantic_query_counts();
+    session.edit("main.wzi", second.clone()).unwrap();
+    let fresh = open(&second);
+    assert!(
+        !fresh.checked.has_errors(),
+        "{:?}",
+        fresh.diagnostics().unwrap()
+    );
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert_summaries_match_fresh(&session, &fresh);
+    let after = session.semantic_query_counts();
+    assert_eq!(after.inference_executions - before.inference_executions, 1);
+    assert_eq!(after.linearity_executions - before.linearity_executions, 1);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let current = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    for result in current.iter().filter(|result| result.module == "main") {
+        let previous = old
+            .iter()
+            .find(|previous| previous.module == result.module && previous.name == result.name)
+            .unwrap();
+        let retained = result.name != "independent";
+        assert_eq!(result.identity == previous.identity, retained);
+        assert!(result.linearity_identity.is_some());
+        assert_eq!(
+            result.linearity_identity == previous.linearity_identity,
+            retained
+        );
+    }
+    let ast = session.modules[0].ast();
+    let tables = &session.checked.module_tables()[0];
+    let slice = ast
+        .exprs
+        .iter()
+        .find(|expr| matches!(expr.kind, wizc::ast::ExprKind::Index { .. }))
+        .unwrap();
+    let wizc::ast::ExprKind::Index { base, .. } = slice.kind else {
+        unreachable!()
+    };
+    let base_slot = tables.linear_temps[&base];
+    assert!(
+        tables.unwind_drops[&slice.span]
+            .iter()
+            .any(|drop| drop.slot == base_slot && drop.moved.is_empty())
+    );
+    assert_eq!(
+        tables.drops[&slice.span]
+            .iter()
+            .map(|drop| drop.slot)
+            .collect::<Vec<_>>(),
+        [base_slot]
+    );
+}
+
+#[test]
 fn reused_tuple_delivery_plans_rebind_every_owned_prefix_and_rhs_hole() {
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let body = r#"
