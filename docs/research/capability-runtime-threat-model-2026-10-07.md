@@ -26,7 +26,7 @@ Evidence labels follow [the formal evidence vocabulary](../design/formal.md). â€
 
 The trusted embedder must authorize and execute the same checked program. `Launch` stores only a RootGrant (`crates/wizc/src/authority.rs:315`); it is not a program-bound authorization token. Checked/unit validation does not repair a host that deliberately supplies the wrong launch or a driver with broader semantics.
 
-Open mode grants checked need within OS permissions without prompting; audit observes rather than restricts. Scoped flags are rejected today (`crates/wizc/src/authority.rs:255`). [ADR-0129](../decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md) does not make whole-effect launch filtering an external-child sandbox.
+[ADR-0129](../decisions/0129-a-conventional-host-runs-open-and-a-build-runs-sealed.md) specifies that open mode grants checked need within OS permissions without prompting and audit mode observes rather than restricts. Open launch admission exists today; audit mode remains unbuilt. Scoped flags are rejected today (`crates/wizc/src/authority.rs:255`). Whole-effect launch filtering is not an external-child sandbox.
 
 ## Threat dispositions
 
@@ -77,4 +77,4 @@ A rejected launch, rejected Data crossing or contained component trap grants no 
 
 The companion suite uses real compiler, launch, walker and VM paths; it contains no substitute capability runtime, ignored future tests or second ownership model. The catalogue records exactly which controls are executable now and which require future row implementations. G-051/G-092 own the single independent four-state ownership model and exhaustive transfer timing corpus.
 
-This model received a sequential focused architecture pass over entry validation, grant storage, driver effects and cleanup because this stream does not delegate. That pass is not an independent security audit. Author-independent review and source-bound check receipts are required before integration.
+The model received a focused source review of entry validation, grant storage, driver effects and cleanup, followed by author-independent review. The review findings were resolved and the current controls passed source-bound checks before integration. This evidence is not an independent security audit.
