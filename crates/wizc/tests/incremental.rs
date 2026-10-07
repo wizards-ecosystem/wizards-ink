@@ -85,6 +85,78 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
 }
 
 #[test]
+fn reused_inout_calls_rebind_source_modes_and_failed_writeback_facts() {
+    use wizc::check::{InoutMode, InoutSource};
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let body = r#"
+resource Marker { n: Int }
+fn close(value: Marker) { match value { Marker(n: _) => () } }
+fn touch(number: inout Int, marker: inout Marker) { number += 1 }
+fn main() {
+    var number = 1
+    var marker = Marker(n: 2)
+    touch(marker: &marker, number: &number)
+}
+"#;
+    let first = format!("{body}\nfn independent() -> Int {{ 1 }}\n");
+    let second =
+        format!("struct Padding {{ flag: Bool }}\nfn independent() -> Int {{ 2 }}\n{body}");
+    let mut session = open(&first);
+    assert!(session.diagnostics().unwrap().is_empty());
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let old = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let before = session.semantic_query_counts();
+    session.edit("main.wzi", second.clone()).unwrap();
+    let fresh = open(&second);
+    assert!(fresh.diagnostics().unwrap().is_empty());
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert_eq!(
+        session.semantic_query_counts().inference_executions - before.inference_executions,
+        1
+    );
+    let tables = &session.checked.module_tables()[0];
+    let (call, resolution) = tables
+        .call_res
+        .iter()
+        .find(|(_, call)| call.inout_sources.len() == 2)
+        .unwrap();
+    assert_eq!(
+        resolution.inout_sources,
+        [
+            InoutSource {
+                param: 0,
+                mode: InoutMode::Copy
+            },
+            InoutSource {
+                param: 1,
+                mode: InoutMode::Move
+            },
+        ]
+    );
+    for ordinal in [0, 1] {
+        assert!(tables.writeback_drops.contains_key(&(*call, ordinal)));
+    }
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let current = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    for result in current.iter().filter(|result| result.module == "main") {
+        let previous = old
+            .iter()
+            .find(|previous| previous.module == "main" && previous.name == result.name)
+            .unwrap();
+        assert_eq!(
+            result.identity == previous.identity,
+            result.name != "independent"
+        );
+    }
+}
+
+#[test]
 fn nonescaping_body_summary_edit_rechecks_callers_and_matches_fresh_batch() {
     use std::sync::Arc;
     use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};

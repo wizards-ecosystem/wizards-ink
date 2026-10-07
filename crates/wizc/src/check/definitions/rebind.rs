@@ -298,6 +298,7 @@ impl Rebinding<'_> {
                 args: self.vector(&value.args, |arg| {
                     self.scalar(self.argument(value.target, *arg)?)
                 })?,
+                inout_sources: self.vector(&value.inout_sources, |source| self.scalar(*source))?,
             })
         })
     }

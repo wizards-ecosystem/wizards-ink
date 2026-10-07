@@ -623,3 +623,11 @@ program with the existing diagnostic gates. Global summary reuse, recursive-comp
 propagation, source-admission and inferred-type cost measurements, speculative rename
 reuse, and the final widened scale qualification remain required G-028 work. The controls
 above do not establish those later acceptance conditions or a latency bound.
+
+Integration with the canonical inout producer copies each call's ordered source modes
+through the same admitted result rebinding. A control shifts declaration, expression,
+span and nominal type identities while preserving a caller that mixes reordered
+`Copy` and `Move` arguments. Its real inference result is reused, both failed-writeback
+ordinals survive and all final tables and diagnostics equal a fresh check. The request's
+existing reuse entry accepts the previous checked-program snapshot; archive extraction
+stays inside the database query, so isolated editor candidates need no archive internals.

@@ -186,7 +186,7 @@ impl Request {
         db: &dyn Db,
         program: Program,
         role: &AnalysisRole,
-        previous: Option<&crate::check::InferenceArchive>,
+        previous: Option<&CheckedProgram>,
     ) -> Result<(Arc<CheckedProgram>, ProgramVersion), CompilerError> {
         operation::require_detached(self)?;
         let inputs = self.admit_program_inputs(db, program)?;
@@ -198,7 +198,11 @@ impl Request {
                 analyze_attached(db, module)?;
             }
             spine::checked_recording(db, program.0, || {
-                check_work_recording(db, &inputs, previous)
+                check_work_recording(
+                    db,
+                    &inputs,
+                    previous.and_then(|value| value.inference.as_ref()),
+                )
             })
         })?;
         Ok((checked, ProgramVersion(program.0)))
