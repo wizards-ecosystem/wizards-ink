@@ -1743,6 +1743,11 @@ impl<'a> Vm<'a> {
         if let Some(native) = self.native {
             if self.frames[index].native_resident {
                 self.resume_plan(index);
+                self.frames[index]
+                    .native
+                    .as_mut()
+                    .expect("a resident continuation keeps its native state")
+                    .reclaim_tree_arena();
                 return self.step_native(index);
             }
             let suppressed = self.frames[index].native_suppressed_pc.take() == Some(pc);

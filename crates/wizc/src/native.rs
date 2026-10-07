@@ -70,6 +70,10 @@ pub struct NativeTransitions {
     pub tree_copies: u64,
     /// The tree fields those copies appended.
     pub tree_copied_fields: u64,
+    /// Resident tree arenas cleared before resuming compiled code.
+    pub tree_arena_resets: u64,
+    /// Dead tree fields cleared at resident resume points.
+    pub tree_reclaimed_fields: u64,
 }
 
 const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
@@ -82,6 +86,8 @@ const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
     yields: 0,
     tree_copies: 0,
     tree_copied_fields: 0,
+    tree_arena_resets: 0,
+    tree_reclaimed_fields: 0,
 };
 
 thread_local! {
@@ -2574,6 +2580,41 @@ impl NativeState {
         self.tree_view.fields = tree.fields.as_ptr().cast_mut();
         self.tree_view.field_len = tree.fields.len() as u64;
         self.tree_view.field_capacity = tree.fields.capacity() as u64;
+    }
+
+    pub(crate) fn reclaim_tree_arena(&mut self) {
+        self.sync_tree_storage();
+        let fields = self.tree_view.field_len;
+        if fields == 0 || Rc::strong_count(&self.tree_storage) != 1 {
+            return;
+        }
+        let holds_tree = |registers: &[i64]| {
+            registers
+                .chunks_exact(2)
+                .any(|slot| matches!(slot[1], SLOT_TREE_OBJECT | SLOT_TREE_BORROWED))
+        };
+        if holds_tree(&self.registers)
+            || self
+                .call_frames
+                .iter()
+                .chain(&self.staged)
+                .any(|frame| holds_tree(&frame.registers))
+            || self
+                .staged_active
+                .as_ref()
+                .is_some_and(|(_, registers)| holds_tree(registers))
+            || self
+                .summary
+                .is_some_and(|(_, tag)| matches!(tag, SLOT_TREE_OBJECT | SLOT_TREE_BORROWED))
+        {
+            return;
+        }
+        self.tree_storage.borrow_mut().fields.clear();
+        self.refresh_tree_view();
+        count_transition(|count| {
+            count.tree_arena_resets += 1;
+            count.tree_reclaimed_fields += fields;
+        });
     }
 
     fn sync_tree_storage(&mut self) {

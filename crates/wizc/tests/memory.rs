@@ -426,6 +426,11 @@ fn a_yielding_tree_loop_counts_one_region_and_no_arena_copies() {
             transitions.tree_copied_fields, 0,
             "{links}: {transitions:?}"
         );
+        assert_eq!(transitions.tree_arena_resets, 0, "{links}: {transitions:?}");
+        assert_eq!(
+            transitions.tree_reclaimed_fields, 0,
+            "{links}: {transitions:?}"
+        );
         assert!(
             transitions.yields >= links / QUANTUM,
             "{links}: {transitions:?}"
@@ -437,6 +442,19 @@ fn a_yielding_tree_loop_counts_one_region_and_no_arena_copies() {
 /// must agree, and returns the native run with the transitions it made.
 #[cfg(not(target_family = "wasm"))]
 fn transitions_of(source: &str, label: &str) -> (Observed, wizc::native::NativeTransitions) {
+    let (observed, transitions, _) = transitions_and_counters_of(source, label);
+    (observed, transitions)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn transitions_and_counters_of(
+    source: &str,
+    label: &str,
+) -> (
+    Observed,
+    wizc::native::NativeTransitions,
+    wizc::memory::RuntimeCounters,
+) {
     let (session, program, native) = compiled(source);
     let vm = observe(&session, &program, None);
     wizc::native::reset_transitions();
@@ -445,9 +463,65 @@ fn transitions_of(source: &str, label: &str) -> (Observed, wizc::native::NativeT
     assert_eq!(observed, vm, "{label}");
     wizc::memory::reset_runtime_counters();
     let counted = observe(&session, &program, Some(&native));
+    let counters = wizc::memory::runtime_counters();
     wizc::memory::stop_runtime_counters();
     assert_eq!(counted, vm, "{label}");
-    (observed, transitions)
+    (observed, transitions, counters)
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn a_suspended_continuation_reclaims_its_arena_at_a_safe_point() {
+    const ROUNDS: u64 = 16;
+    const LINKS: u64 = 128;
+    let appended_fields = ROUNDS * (2 * (LINKS + 1) + LINKS);
+    for (source, fails) in [
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/a_suspended_continuation_reclaims_its_arena_at_a_safe_point-01.wzi"
+            ),
+            false,
+        ),
+        (
+            include_str!(
+                "fixtures/embedded/programs/memory/a_suspended_continuation_reclaims_its_arena_at_a_safe_point-02.wzi"
+            ),
+            true,
+        ),
+    ] {
+        let (observed, transitions, counters) =
+            transitions_and_counters_of(source, "short-lived trees between scalar stretches");
+        if fails {
+            assert_eq!(observed.stdout, "");
+            let failure = observed.failure.expect("the completed rounds overflow");
+            assert!(
+                failure.starts_with("panic: Int overflow in `+`\n"),
+                "{failure}"
+            );
+        } else {
+            assert_eq!(observed.stdout, "322168\n");
+            assert_eq!(observed.failure, None);
+        }
+        assert_eq!(transitions.region_starts, 1, "{transitions:?}");
+        assert_eq!(transitions.tree_copies, 0, "{transitions:?}");
+        assert!(
+            transitions.tree_arena_resets >= ROUNDS / 2,
+            "{transitions:?}"
+        );
+        assert!(
+            transitions.tree_reclaimed_fields >= appended_fields * 3 / 4,
+            "{transitions:?}"
+        );
+        assert_eq!(counters.live, 0, "{counters:?}");
+        assert_eq!(counters.deferred, 0, "{counters:?}");
+        assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
+        assert!(counters.max_deferred_batch <= 256, "{counters:?}");
+        assert_eq!(counters.allocations, counters.logical_frees, "{counters:?}");
+        assert_eq!(
+            counters.system_allocations, counters.system_frees,
+            "{counters:?}"
+        );
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]

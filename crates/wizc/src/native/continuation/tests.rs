@@ -511,6 +511,273 @@ fn a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mut
     depth.retire(root);
 }
 
+fn reclaimable_tree_state() -> NativeState {
+    let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
+    let mut state = NativeState::new(
+        BodyId(0),
+        3,
+        Rc::new(HashMap::new()),
+        vec![
+            TreeSchema::simple(PackedKind::Struct(StructId(77)), &[SLOT_INT as u8])
+                .expect("one scalar field"),
+        ]
+        .into(),
+        vec![vec![SLOT_INT as u8]].into(),
+        &pool,
+    );
+    {
+        let mut tree = state.tree_storage.borrow_mut();
+        tree.fields.reserve(8);
+        tree.fields.extend([7, 11, 19]);
+    }
+    state.refresh_tree_view();
+    reset_transitions();
+    state
+}
+
+fn tree_frame(tag: i64) -> NativeCallFrame {
+    NativeCallFrame {
+        body: BodyId(1),
+        registers: vec![0, SLOT_INT, 0, tag],
+        call_pc: 7,
+        pc: 8,
+        dst: 0,
+        arg_start: 0,
+        arg_count: 0,
+        ownership: None,
+    }
+}
+
+fn assert_tree_arena_retained(state: &mut NativeState) {
+    state.reclaim_tree_arena();
+    assert_eq!(state.tree_storage.borrow().fields, [7, 11, 19]);
+    assert_eq!(state.tree_view.field_len, 3);
+    assert_eq!(transitions().tree_arena_resets, 0);
+    assert_eq!(transitions().tree_reclaimed_fields, 0);
+}
+
+#[test]
+fn tree_arena_reclamation_keeps_owned_and_borrowed_current_trees() {
+    for tag in [SLOT_TREE_OBJECT, SLOT_TREE_BORROWED] {
+        for slot in [1, 5] {
+            let mut state = reclaimable_tree_state();
+            state.registers[slot] = tag;
+            assert_tree_arena_retained(&mut state);
+            state.registers[slot] = SLOT_UNINIT;
+            state.reclaim_tree_arena();
+            assert_eq!(transitions().tree_arena_resets, 1);
+            assert_eq!(transitions().tree_reclaimed_fields, 3);
+        }
+    }
+}
+
+#[test]
+fn tree_arena_reclamation_keeps_every_outer_call_window() {
+    for tag in [SLOT_TREE_OBJECT, SLOT_TREE_BORROWED] {
+        for frame in 0..2 {
+            for slot in [1, 3] {
+                let mut state = reclaimable_tree_state();
+                state.call_frames.push(tree_frame(SLOT_INT));
+                state.call_frames.push(tree_frame(SLOT_INT));
+                state.call_frames[frame].registers[slot] = tag;
+                assert_tree_arena_retained(&mut state);
+                state.call_frames[frame].registers[slot] = SLOT_UNINIT;
+                state.reclaim_tree_arena();
+                assert_eq!(transitions().tree_arena_resets, 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn tree_arena_reclamation_keeps_every_staged_call_window() {
+    for tag in [SLOT_TREE_OBJECT, SLOT_TREE_BORROWED] {
+        for frame in 0..2 {
+            for slot in [1, 3] {
+                let mut state = reclaimable_tree_state();
+                state.staged.push(tree_frame(SLOT_INT));
+                state.staged.push(tree_frame(SLOT_INT));
+                state.staged[frame].registers[slot] = tag;
+                assert_tree_arena_retained(&mut state);
+                state.staged[frame].registers[slot] = SLOT_UNINIT;
+                state.reclaim_tree_arena();
+                assert_eq!(transitions().tree_arena_resets, 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn tree_arena_reclamation_keeps_the_staged_active_window() {
+    for tag in [SLOT_TREE_OBJECT, SLOT_TREE_BORROWED] {
+        for slot in [1, 3] {
+            let mut state = reclaimable_tree_state();
+            state.staged_active = Some((BodyId(1), vec![0, SLOT_INT, 0, SLOT_INT]));
+            state.staged_active.as_mut().expect("staged active").1[slot] = tag;
+            assert_tree_arena_retained(&mut state);
+            state.staged_active.as_mut().expect("staged active").1[slot] = SLOT_UNINIT;
+            state.reclaim_tree_arena();
+            assert_eq!(transitions().tree_arena_resets, 1);
+        }
+    }
+}
+
+#[test]
+fn tree_arena_reclamation_keeps_owned_and_borrowed_summaries() {
+    for tag in [SLOT_TREE_OBJECT, SLOT_TREE_BORROWED] {
+        let mut state = reclaimable_tree_state();
+        state.summary = Some((0, tag));
+        assert_tree_arena_retained(&mut state);
+        state.summary = None;
+        state.reclaim_tree_arena();
+        assert_eq!(transitions().tree_arena_resets, 1);
+    }
+}
+
+#[test]
+fn tree_arena_reclamation_waits_for_an_exported_handle() {
+    let mut state = reclaimable_tree_state();
+    let exported = TreeAggregate {
+        storage: state.tree_storage.clone(),
+        schemas: state.tree_schemas.clone(),
+        schema_tags: state.tree_schema_tags.clone(),
+        handle: TreeAggregate::encode_handle(0, 0),
+    };
+    assert_tree_arena_retained(&mut state);
+    assert!(matches!(
+        exported.take_field(0),
+        Some(NativeOwned::Scalar(NativeValue::Int(7)))
+    ));
+    assert_eq!(Rc::strong_count(&state.tree_storage), 1);
+    state.reclaim_tree_arena();
+    assert!(state.tree_storage.borrow().fields.is_empty());
+    assert_eq!(transitions().tree_arena_resets, 1);
+    assert_eq!(transitions().tree_reclaimed_fields, 3);
+}
+
+#[test]
+fn tree_arena_reclamation_preserves_capacity_and_refreshes_the_view() {
+    let mut state = reclaimable_tree_state();
+    state.write(0, NativeValue::Int(SLOT_TREE_OBJECT));
+    state.pc = 9;
+    state.summary = Some((SLOT_TREE_BORROWED, SLOT_INT));
+    let mut depth = CallDepth::new(profile(2));
+    state.ownership = Some(CallOwnership::Guest(depth.admit().expect("root admission")));
+    let capacity = state.tree_storage.borrow().fields.capacity();
+    let fields = state.tree_view.fields;
+    let schemas = state.tree_view.schemas;
+    let schema_len = state.tree_view.schema_len;
+    let enabled = state.tree_view.enabled;
+
+    state.reclaim_tree_arena();
+
+    let tree = state.tree_storage.borrow();
+    assert!(tree.fields.is_empty());
+    assert_eq!(tree.fields.capacity(), capacity);
+    assert_eq!(state.tree_view.fields, fields);
+    assert_eq!(state.tree_view.fields, tree.fields.as_ptr().cast_mut());
+    assert_eq!(state.tree_view.field_len, 0);
+    assert_eq!(state.tree_view.field_capacity, capacity as u64);
+    assert_eq!(state.tree_view.schemas, schemas);
+    assert_eq!(state.tree_view.schema_len, schema_len);
+    assert_eq!(state.tree_view.enabled, enabled);
+    assert_eq!(state.read(0), Some(NativeValue::Int(SLOT_TREE_OBJECT)));
+    assert_eq!(state.pc, 9);
+    assert_eq!(state.summary, Some((SLOT_TREE_BORROWED, SLOT_INT)));
+    assert_eq!(depth.active(), 1);
+    state
+        .ownership
+        .take()
+        .expect("unchanged permit")
+        .retire(&mut depth);
+    assert_eq!(depth.active(), 0);
+    assert_eq!(transitions().tree_arena_resets, 1);
+    assert_eq!(transitions().tree_reclaimed_fields, 3);
+}
+
+#[test]
+fn tree_arena_reclamation_skips_empty_storage() {
+    let mut state = reclaimable_tree_state();
+    state.tree_storage.borrow_mut().fields.clear();
+    state.refresh_tree_view();
+    let capacity = state.tree_view.field_capacity;
+    state.registers[5] = SLOT_TREE_OBJECT;
+    state.summary = Some((0, SLOT_TREE_BORROWED));
+
+    state.reclaim_tree_arena();
+
+    assert_eq!(state.tree_view.field_len, 0);
+    assert_eq!(state.tree_view.field_capacity, capacity);
+    assert_eq!(transitions().tree_arena_resets, 0);
+    assert_eq!(transitions().tree_reclaimed_fields, 0);
+}
+
+#[test]
+fn tree_arena_reclamation_synchronizes_appends_before_testing_empty() {
+    let mut state = reclaimable_tree_state();
+    {
+        let mut tree = state.tree_storage.borrow_mut();
+        tree.fields.clear();
+        for (slot, value) in tree.fields.spare_capacity_mut().iter_mut().zip([29, 31]) {
+            slot.write(value);
+        }
+    }
+    state.tree_view.field_len = 2;
+
+    state.reclaim_tree_arena();
+
+    assert!(state.tree_storage.borrow().fields.is_empty());
+    assert_eq!(state.tree_view.field_len, 0);
+    assert_eq!(transitions().tree_arena_resets, 1);
+    assert_eq!(transitions().tree_reclaimed_fields, 2);
+}
+
+#[test]
+fn tree_arena_reclamation_allows_repeated_storage_reuse() {
+    let mut state = reclaimable_tree_state();
+    let capacity = state.tree_view.field_capacity;
+    let fields = state.tree_view.fields;
+    state.reclaim_tree_arena();
+    for value in [41, 43, 47] {
+        let tree = TreeAggregate::append(
+            state.tree_storage.clone(),
+            state.tree_schemas.clone(),
+            state.tree_schema_tags.clone(),
+            0,
+            [TreeField::scalar(NativeValue::Int(value))],
+        )
+        .expect("reused arena");
+        state.refresh_tree_view();
+        assert_eq!(tree.handle, TreeAggregate::encode_handle(0, 0));
+        assert!(matches!(
+            tree.take_field(0),
+            Some(NativeOwned::Scalar(NativeValue::Int(found))) if found == value
+        ));
+        state.reclaim_tree_arena();
+        assert!(state.tree_storage.borrow().fields.is_empty());
+        assert_eq!(state.tree_view.field_len, 0);
+        assert_eq!(state.tree_view.field_capacity, capacity);
+        assert_eq!(state.tree_view.fields, fields);
+    }
+    assert_eq!(transitions().tree_arena_resets, 4);
+    assert_eq!(transitions().tree_reclaimed_fields, 6);
+}
+
+#[test]
+fn tree_arena_reclamation_ignores_retired_register_windows() {
+    let mut state = reclaimable_tree_state();
+    state
+        .register_pool
+        .push(vec![0, SLOT_TREE_OBJECT, 0, SLOT_TREE_BORROWED]);
+
+    state.reclaim_tree_arena();
+
+    assert!(state.tree_storage.borrow().fields.is_empty());
+    assert_eq!(state.register_pool.len(), 1);
+    assert_eq!(transitions().tree_arena_resets, 1);
+    assert_eq!(transitions().tree_reclaimed_fields, 3);
+}
+
 const LINEAR_TEMPLATE: &str = include_str!(
     "../../../tests/fixtures/embedded/templates/memory/a_tree_loop_that_outlives_its_quantum_stays_linear-01.wzi"
 );

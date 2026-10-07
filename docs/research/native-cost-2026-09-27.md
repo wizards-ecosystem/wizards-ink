@@ -314,3 +314,38 @@ ownership note of 2026-09-27 names the resident state as the arena's one holder.
   where both rows stay under 1.5x of Go; closing them against `12e1564` is separate work.
 - Compile memory grows quadratically with a function's locals (review 2, pre-existing): a
   follow-on for the integrator, outside this change.
+
+## Resident arena reclamation, 2026-10-07
+
+Safe-point reclamation is `implemented` under ADR-0107's ownership notes. Before the VM
+resumes a resident native continuation, `NativeState::reclaim_tree_arena` synchronizes
+compiled appends and checks the arena's owners. A nonempty arena is cleared only when
+its storage has one `Rc` holder and neither an owned nor a borrowed tree remains in the
+current registers, any outer or staged call frame, the staged active window, or the
+pending result. An exported aggregate keeps another storage holder and prevents the
+clear. Retired register-pool windows are not live owners. Empty storage skips the scan.
+The clear retains capacity, refreshes the compiled view and records the arena reset and
+reclaimed field counts; it changes no guest heap count, call permit or scheduler fuel.
+
+The host-built continuation tests exercise each live carrier, an exported aggregate,
+empty storage, initialized compiled appends not yet reflected in the vector length,
+capacity and view preservation, repeated reuse, and retired-window exclusion. These
+tests run without compiling native code and remain eligible for the existing Miri scope;
+no nightly job was run for this change.
+
+VM/native agreement is `tested` by
+`a_suspended_continuation_reclaims_its_arena_at_a_safe_point` in
+`crates/wizc/tests/memory.rs`. Both fixtures build short-lived trees in sixteen rounds,
+each followed by a long scalar stretch. The first prints `322168`; the second overflows
+after all rounds and propagates the same panic and cleanup on both backends. Counted
+native execution agrees as well and retires every admitted heap allocation. Each run
+must reset at least eight times and reclaim at least three quarters of the 6,176 fields
+the trees append: per round, 129 two-field nodes and 128 one-field optional wrappers.
+The existing two-million and four-million-link yielding chains require zero arena resets
+while their tree remains live across every yield.
+
+The reset-disabled negative control and the seven workloads' transition packet are
+retained when this delivery stage closes. The earlier timed performance records are
+unchanged; these tests establish reclamation and behavioral agreement, not a new timing
+gate or a G-026 declaration. ADR-0107's dated undelivered-status sentence is reserved for
+the owner's update after acceptance.
