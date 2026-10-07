@@ -344,8 +344,22 @@ the trees append: per round, 129 two-field nodes and 128 one-field optional wrap
 The existing two-million and four-million-link yielding chains require zero arena resets
 while their tree remains live across every yield.
 
-The reset-disabled negative control and the seven workloads' transition packet are
-retained when this delivery stage closes. The earlier timed performance records are
-unchanged; these tests establish reclamation and behavioral agreement, not a new timing
-gate or a G-026 declaration. ADR-0107's dated undelivered-status sentence is reserved for
-the owner's update after acceptance.
+The [untimed transition packet](artifacts/native-continuation-arenas-2026-10-07/README.md)
+compares all seven memory workloads and three fixtures at `b9705bd` and `df6df2c`.
+All VM, native and counted-native observations agree; the nine existing transition
+counters and counted guest counters are unchanged. Each new fixture resets sixteen
+times and clears 6,176 fields. Allocation churn clears 494,109 fields in one reset;
+the live-tree fixture and other six workloads reset zero times. Counted execution
+disables the compact tree representation, so its guest counters establish cleanup
+agreement rather than arena reclamation. The base's two new-counter placeholders are
+explicitly unavailable, not measured zeros.
+
+An isolated archive of `df6df2c` passes the selected integration test before mutation.
+Removing only the resume-point reclamation call rebuilds the library and test executable
+and fails at the reset-count assertion, with zero resets. The packet retains the exact
+mutation, source and executable identities, failure location and raw-log hashes, and
+states the measured candidate's nonverbose build-log limit. Clearing retains buffer
+capacity for reuse; field counts do not measure bytes returned to the operating system.
+The earlier timed performance records are unchanged. This evidence adds no timing gate
+or G-026 declaration. ADR-0107's dated undelivered-status sentence is reserved for the
+owner's update after acceptance.
