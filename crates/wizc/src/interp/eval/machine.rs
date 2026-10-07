@@ -273,6 +273,7 @@ enum Cont {
         span: Span,
     },
     IndexValue {
+        expr: ExprId,
         kind: IndexKind,
         base: Value,
         module: ModuleId,
@@ -840,6 +841,21 @@ impl Machine<'_, '_> {
                                 primary.suppressed.push(failure);
                             }
                             AfterCleanup::Value(_) => {
+                                let frame = self.frames.last_mut().expect("cleanup owner frame");
+                                let caller = frame.entry_drops.get_or_insert_with(|| {
+                                    self.interp
+                                        .tables(state.module)
+                                        .unwind_drops
+                                        .get(&state.span)
+                                        .into_iter()
+                                        .flatten()
+                                        .cloned()
+                                        .map(OwnedDrop::from)
+                                        .collect()
+                                });
+                                caller.retain(|drop| {
+                                    !state.drops.iter().any(|owned| owned.slot == drop.slot)
+                                });
                                 let after = std::mem::replace(
                                     &mut state.after,
                                     AfterCleanup::Signal(Signal::Panic(failure)),
@@ -1060,6 +1076,7 @@ impl Machine<'_, '_> {
             } => {
                 let kind = self.interp.tables(module).index_kind[&expr];
                 self.conts.push(Cont::IndexValue {
+                    expr,
                     kind,
                     base: value,
                     module,
@@ -1068,6 +1085,7 @@ impl Machine<'_, '_> {
                 Action::Eval(index)
             }
             Cont::IndexValue {
+                expr,
                 kind,
                 base,
                 module,
@@ -1099,10 +1117,31 @@ impl Machine<'_, '_> {
                         None => self.interp.none_value(),
                     })
                 }
-                IndexKind::ListSlice => self.value(
-                    slice_list(&base, &value, self.interp.world().range)
-                        .map_err(|message| self.interp.panic_at(module, span, message)),
-                ),
+                IndexKind::ListSlice => {
+                    let result = if self.interp.tables(module).linear_temps.contains_key(&expr) {
+                        let ast::ExprKind::Index { base: source, .. } =
+                            self.interp.ast(module).expr(expr).kind
+                        else {
+                            unreachable!("slice continuation belongs to index expression")
+                        };
+                        let slot = self.interp.tables(module).linear_temps[&source];
+                        drop(base);
+                        let frame = self.frames.last_mut().expect("slice owner frame");
+                        let range = self.interp.world().range;
+                        match &mut frame.slots[slot as usize] {
+                            Slot::Direct(source) => take_list_slice(source, &value, range),
+                            Slot::Cell(cell) => {
+                                take_list_slice(&mut cell.borrow_mut(), &value, range)
+                            }
+                            Slot::Uninit => unreachable!("slice base temporary is initialized"),
+                        }
+                    } else {
+                        slice_list(&base, &value, self.interp.world().range)
+                    };
+                    self.value(
+                        result.map_err(|message| self.interp.panic_at(module, span, message)),
+                    )
+                }
             },
             Cont::RangeStart { end, inclusive } => {
                 let Value::Int(start) = value else {

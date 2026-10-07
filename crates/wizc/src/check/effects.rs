@@ -68,6 +68,10 @@ impl Effects {
         &self.infos[id.0 as usize].children
     }
 
+    pub(in crate::check) fn len(&self) -> usize {
+        self.infos.len()
+    }
+
     pub fn all(&self) -> impl Iterator<Item = EffectId> + '_ {
         (0..self.infos.len()).map(|i| EffectId(i as u32))
     }

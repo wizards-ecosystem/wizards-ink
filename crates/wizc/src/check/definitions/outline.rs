@@ -633,6 +633,20 @@ impl Catalog {
             values.push(retire::admit(budget, 1, || slot)?);
             Ok::<_, CompilerError>(())
         };
+        for (index, key) in keys.effects.iter().enumerate() {
+            let id = crate::check::effects::EffectId(
+                u32::try_from(index).map_err(|_| budget.overflow_error())?,
+            );
+            let mut outline = Outline::new(budget)?;
+            budget.lookup(4)?;
+            outline.scalar(budget, u64::from(world.effects.is_declared(id)))?;
+            let public = world
+                .effects
+                .declaration_owner(id)
+                .is_none_or(|(_, public)| public);
+            outline.scalar(budget, u64::from(public))?;
+            append(key, outline, id.0)?;
+        }
         for (index, key) in keys.structs.iter().enumerate() {
             append(
                 key,

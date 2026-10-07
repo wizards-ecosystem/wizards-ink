@@ -654,6 +654,22 @@ pub(crate) fn slice_list(
     Ok(Value::List(items.slice(start, end)))
 }
 
+pub(crate) fn take_list_slice(
+    value: &mut Value,
+    range: &Value,
+    range_id: StructId,
+) -> Result<Value, String> {
+    let Value::List(items) = value else {
+        unreachable!("list slice base type survived checking")
+    };
+    let (start, end) = range_slice_bounds(range, range_id, items.len())?;
+    let selected = items.as_mut_slice()[start..end]
+        .iter_mut()
+        .map(|value| std::mem::replace(value, Value::unit()))
+        .collect();
+    Ok(Value::List(WzList::new(selected)))
+}
+
 pub(crate) fn slice_string(text: &str, range: &Value, range_id: StructId) -> Result<Value, String> {
     let request = slice_request(range, range_id);
     let Some((start, end)) = request.requested_bounds() else {

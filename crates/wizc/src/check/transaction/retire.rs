@@ -807,6 +807,7 @@ scalars!(
     EnumId,
     InterfaceId,
     ConformanceId,
+    crate::check::effects::EffectId,
     ExprId,
     PatId,
     Trait,

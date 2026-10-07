@@ -47,6 +47,155 @@ fn main() uses io {{
     }
 }
 
+#[test]
+fn consuming_list_slice_closes_residue_and_pending_result_on_every_exit() {
+    for (selection, closing, limit, expected, failed) in [
+        ("1..2", "", 32, "closed 3\nclosed 1\nclosed 2\n", false),
+        ("0..0", "", 32, "closed 3\nclosed 2\nclosed 1\n", false),
+        ("0..3", "", 32, "closed 3\nclosed 2\nclosed 1\n", false),
+        ("1..4", "", 32, "closed 3\nclosed 2\nclosed 1\n", true),
+        ("0..stop()", "", 32, "closed 3\nclosed 2\nclosed 1\n", true),
+        ("0..stop()", "", 2, "closed 3\nclosed 2\nclosed 1\n", true),
+        (
+            "1..4",
+            "panic(\"close {n}\")",
+            32,
+            "closed 3\nclosed 2\nclosed 1\n",
+            true,
+        ),
+        (
+            "1..2",
+            "panic(\"close {n}\")",
+            32,
+            "closed 3\nclosed 1\nclosed 2\n",
+            true,
+        ),
+    ] {
+        let source = format!(
+            r#"
+resource Token {{ n: Int }}
+fn close(token: Token) uses io {{
+    match token {{ Token(n: n) => {{
+        print("closed {{n}}")
+        {closing}
+    }} }}
+}}
+fn stop() -> Int {{ deeper() }}
+fn deeper() -> Int {{ panic("index stopped") }}
+fn main() uses io {{
+    let items = [Token(n: 1), Token(n: 2), Token(n: 3)]
+    let selected = items[{selection}]
+}}
+"#
+        );
+        let (out, result) = run(&source, limit, "main");
+        assert_eq!(out, expected, "{selection}/{closing}/{limit}");
+        assert_eq!(result.is_err(), failed, "{selection}/{closing}/{limit}");
+        if !closing.is_empty() {
+            let failure = failure(result);
+            let expected = if selection == "1..4" {
+                assert_eq!(failure.message, "slice 1..4 is out of bounds (length 3)");
+                vec!["close 3", "close 2", "close 1"]
+            } else {
+                assert_eq!(failure.message, "close 3");
+                vec!["close 1", "close 2"]
+            };
+            assert_eq!(
+                failure
+                    .suppressed
+                    .iter()
+                    .map(|failure| failure.message.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        } else if limit == 2 {
+            resource_limit(&failure(result), 2, 3, "deeper");
+        }
+    }
+    let source = "fn main() {\nlet items = [1, 2, 3]\nlet selected = items[1..2]\nassert selected[0] == 2\nassert items[0] == 1\n}";
+    let (out, result) = run(source, 32, "main");
+    assert!(result.is_ok());
+    assert!(out.is_empty());
+}
+
+#[test]
+fn consuming_slice_cleanup_failure_preserves_outer_owners() {
+    let source = r#"
+resource Token { n: Int }
+fn close(token: Token) uses io {
+    match token { Token(n: n) => {
+        print("closed {n}")
+        if n > 0 { panic("close {n}") }
+    } }
+}
+fn main() uses io {
+    let outer = Token(n: 0)
+    let items = [Token(n: 1), Token(n: 2), Token(n: 3)]
+    let selected = items[1..2]
+}
+"#;
+    let (out, result) = run(source, 32, "main");
+    assert_eq!(out, "closed 3\nclosed 1\nclosed 2\nclosed 0\n");
+    let failure = failure(result);
+    assert_eq!(failure.message, "close 3");
+    assert_eq!(
+        failure
+            .suppressed
+            .iter()
+            .map(|failure| failure.message.as_str())
+            .collect::<Vec<_>>(),
+        ["close 1", "close 2"]
+    );
+}
+
+#[test]
+fn successful_nested_slice_cleanup_leaves_later_caller_unwind_current() {
+    let source = r#"
+resource Token { n: Int }
+fn close(token: Token) uses io { match token { Token(n: n) => print("closed {n}") } }
+fn main() uses io {
+    let outer = Token(n: 0)
+    let selected = {
+        let items = [Token(n: 1), Token(n: 2), Token(n: 3)]
+        items[1..2]
+    }
+    print("after")
+    panic("later")
+}
+"#;
+    let (out, result) = run(source, 32, "main");
+    assert_eq!(out, "closed 3\nclosed 1\nafter\nclosed 2\nclosed 0\n");
+    let failure = failure(result);
+    assert_eq!(failure.message, "later");
+    assert!(failure.suppressed.is_empty());
+}
+
+#[test]
+fn consuming_slice_evaluates_base_then_index_once() {
+    for (end, trace, failed) in [
+        (2, "base\nindex\nclosed 3\nclosed 1\nclosed 2\n", false),
+        (4, "base\nindex\nclosed 3\nclosed 2\nclosed 1\n", true),
+    ] {
+        let source = format!(
+            r#"
+resource Token {{ n: Int }}
+fn close(token: Token) uses io {{ match token {{ Token(n: n) => print("closed {{n}}") }} }}
+fn make() -> List<Token> uses io {{
+    print("base")
+    [Token(n: 1), Token(n: 2), Token(n: 3)]
+}}
+fn end() -> Int uses io {{ print("index")
+    {end}
+}}
+fn main() uses io {{ let selected = make()[1..end()] }}
+"#
+        );
+        let (out, result) = run(&source, 32, "main");
+        assert_eq!(out, trace);
+        assert_eq!(result.is_err(), failed);
+    }
+}
+
 const ENTRY: &str =
     include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/entry-01.wzi");
 const CHAIN: &str =

@@ -43,6 +43,19 @@ pub(super) fn check(
     table_storage: &[TableStorage],
     effects: &EffectAnalysis,
 ) -> Result<(), CompilerError> {
+    check_reusing(budget, world, modules, tables, table_storage, effects, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::check) fn check_reusing(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &mut [ModuleTables],
+    table_storage: &[TableStorage],
+    effects: &EffectAnalysis,
+    pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
+) -> Result<(), CompilerError> {
     let outputs = Outputs::new(budget, tables.len())?;
     let mut workspace = match Workspace::new(budget) {
         Ok(workspace) => workspace,
@@ -51,7 +64,7 @@ pub(super) fn check(
     let mut outputs = outputs;
     let result = (|| {
         ChannelShapes::solve(budget, world, &mut workspace)?;
-        deterministic_reach(budget, world, modules, tables, &mut workspace)?;
+        deterministic_reach(budget, world, modules, tables, &mut workspace, pass)?;
         let mut checker = Checker {
             budget,
             world,
@@ -1169,180 +1182,258 @@ impl fmt::Display for ChannelName<'_> {
     }
 }
 
+pub(in crate::check) struct ReachResult {
+    pub(in crate::check) local: bool,
+    pub(in crate::check) calls: crate::check::effect_check::OrderedSet<FnId>,
+}
+
+impl ReachResult {
+    pub(in crate::check) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        budget.nodes(2)?;
+        let owner = RetirementPermit::new(budget, 2)?;
+        let calls = crate::check::effect_check::OrderedSet::new_in(budget)?;
+        Ok(owner
+            .create(|| Self {
+                local: false,
+                calls,
+            })
+            .into_inner())
+    }
+
+    pub(in crate::check) fn rebound(
+        &self,
+        rebind: &crate::check::definitions::rebind::Rebinding<'_>,
+    ) -> Result<Self, CompilerError> {
+        let mut result = Self::new(rebind.budget)?;
+        result.local = self.local;
+        for callee in self.calls.iter() {
+            rebind.budget.work(1)?;
+            result
+                .calls
+                .insert_in(rebind.budget, rebind.function_id(*callee)?)?;
+        }
+        rebind.budget.poll()?;
+        Ok(result)
+    }
+}
+
+impl Retirement for ReachResult {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.local as &dyn Retirement, &self.calls])
+    }
+}
+
 fn deterministic_reach(
     budget: &dyn Budget,
     world: &World,
     modules: &[(String, &ast::Module)],
     tables: &[ModuleTables],
     workspace: &mut Workspace<'_>,
+    mut pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
 ) -> Result<(), CompilerError> {
     workspace.reach_init(budget, world.fns.len())?;
     for (caller, info) in world.fns.iter().enumerate() {
         budget.work(1)?;
-        workspace.reach_push(budget, info.module, info.body)?;
-        while let Some((module, expr)) = workspace.reach_pop(budget)? {
-            budget.work(1)?;
-            let module_index = (module.0 as usize)
-                .checked_sub(world::STD_MODULES)
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-            let ast = modules
-                .get(module_index)
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
-                .1;
-            let found = tables
-                .get(module_index)
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-            match &ast.expr(expr).kind {
-                ExprKind::Closure { body, .. } => {
-                    workspace.reach_push(budget, module, *body)?;
-                }
-                ExprKind::Block(block) => {
-                    if let Some(tail) = block.tail {
-                        workspace.reach_push(budget, module, tail)?;
-                    }
-                    for stmt in block.stmts.iter().rev() {
-                        budget.work(1)?;
-                        match &stmt.kind {
-                            StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } => {
-                                workspace.reach_push(budget, module, *value)?;
-                            }
-                            StmtKind::Expr(expr) => {
-                                workspace.reach_push(budget, module, *expr)?;
-                            }
-                            StmtKind::Loop(loop_) => match loop_ {
-                                ast::LoopKind::Iter { iterable, body, .. } => {
-                                    workspace.reach_push(budget, module, *body)?;
-                                    workspace.reach_push(budget, module, *iterable)?;
-                                }
-                                ast::LoopKind::While { condition, body } => {
-                                    workspace.reach_push(budget, module, *body)?;
-                                    workspace.reach_push(budget, module, *condition)?;
-                                }
-                                ast::LoopKind::Infinite { body } => {
-                                    workspace.reach_push(budget, module, *body)?;
-                                }
-                            },
-                            StmtKind::Assert { cond, message } => {
-                                if let Some(message) = message {
-                                    workspace.reach_push(budget, module, *message)?;
-                                }
-                                workspace.reach_push(budget, module, *cond)?;
-                            }
-                        }
-                    }
-                }
-                ExprKind::Str(parts) => {
-                    for part in parts.iter().rev() {
-                        budget.work(1)?;
-                        if let ast::StrPart::Hole { expr, .. } = part {
-                            workspace.reach_push(budget, module, *expr)?;
-                        }
-                    }
-                }
-                ExprKind::Field { base, .. }
-                | ExprKind::Unary { operand: base, .. }
-                | ExprKind::Try(base)
-                | ExprKind::Spawn(base) => {
-                    workspace.reach_push(budget, module, *base)?;
-                }
-                ExprKind::Scope {
-                    body,
-                    deterministic,
-                } => {
-                    if *deterministic {
-                        workspace.reach_mark(budget, caller)?;
-                    }
-                    workspace.reach_push(budget, module, *body)?;
-                }
-                ExprKind::Return(value) => {
-                    if let Some(value) = value {
-                        workspace.reach_push(budget, module, *value)?;
-                    }
-                }
-                ExprKind::MethodCall { base, args, .. } => {
-                    budget.lookup(4)?;
-                    if let Some(call) = found.call_res.get(&expr)
-                        && let CallTarget::Fn(id) = call.target
-                    {
-                        workspace.reach_edge(budget, caller, id)?;
-                    }
-                    for arg in args.iter().rev() {
-                        budget.work(1)?;
-                        workspace.reach_push(budget, module, arg.value)?;
-                    }
-                    workspace.reach_push(budget, module, *base)?;
-                }
-                ExprKind::Call { callee, args, .. } => {
-                    budget.lookup(4)?;
-                    if let Some(call) = found.call_res.get(&expr)
-                        && let CallTarget::Fn(id) = call.target
-                    {
-                        workspace.reach_edge(budget, caller, id)?;
-                    }
-                    for arg in args.iter().rev() {
-                        budget.work(1)?;
-                        workspace.reach_push(budget, module, arg.value)?;
-                    }
-                    workspace.reach_push(budget, module, *callee)?;
-                }
-                ExprKind::Index { base, index } => {
-                    workspace.reach_push(budget, module, *index)?;
-                    workspace.reach_push(budget, module, *base)?;
-                }
-                ExprKind::Range { start, end, .. }
-                | ExprKind::Binary {
-                    lhs: start,
-                    rhs: end,
-                    ..
-                } => {
-                    workspace.reach_push(budget, module, *end)?;
-                    workspace.reach_push(budget, module, *start)?;
-                }
-                ExprKind::If {
-                    cond,
-                    then_branch,
-                    else_branch,
-                } => {
-                    if let Some(other) = else_branch {
-                        workspace.reach_push(budget, module, *other)?;
-                    }
-                    workspace.reach_push(budget, module, *then_branch)?;
-                    workspace.reach_push(budget, module, *cond)?;
-                }
-                ExprKind::Match { scrutinee, arms } => {
-                    for arm in arms.iter().rev() {
-                        budget.work(1)?;
-                        workspace.reach_push(budget, module, arm.body)?;
-                        if let Some(guard) = arm.guard {
-                            workspace.reach_push(budget, module, guard)?;
-                        }
-                    }
-                    workspace.reach_push(budget, module, *scrutinee)?;
-                }
-                ExprKind::List(items) | ExprKind::Tuple(items) => {
-                    for item in items.iter().rev() {
-                        budget.work(1)?;
-                        workspace.reach_push(budget, module, *item)?;
-                    }
-                }
-                ExprKind::MapLit(entries) => {
-                    for (key, value) in entries.iter().rev() {
-                        budget.work(1)?;
-                        workspace.reach_push(budget, module, *value)?;
-                        workspace.reach_push(budget, module, *key)?;
-                    }
-                }
-                ExprKind::Missing
-                | ExprKind::Hole
-                | ExprKind::Break
-                | ExprKind::Continue
-                | ExprKind::Int(_)
-                | ExprKind::Float(_)
-                | ExprKind::Bool(_)
-                | ExprKind::Name(_) => {}
-            }
+        let mut collect =
+            || collect_reach(budget, modules, tables, workspace, info.module, info.body);
+        let result = match &mut pass {
+            Some(pass) => pass.body(budget, linear_definition(caller, budget)?, collect)?,
+            None => collect()?,
+        };
+        if result.local {
+            workspace.reach_mark(budget, caller)?;
         }
-        budget.poll()?;
+        for callee in result.calls.iter() {
+            budget.work(1)?;
+            workspace.reach_edge(budget, caller, *callee)?;
+        }
+        retire::finish(budget, result, Ok(()))?;
     }
     workspace.propagate_reach(budget)
+}
+
+fn linear_definition(
+    index: usize,
+    budget: &dyn Budget,
+) -> Result<crate::check::linear::Definition, CompilerError> {
+    Ok(crate::check::linear::Definition::Function(FnId(
+        u32::try_from(index).map_err(|_| budget.overflow_error())?,
+    )))
+}
+
+fn collect_reach(
+    budget: &dyn Budget,
+    modules: &[(String, &ast::Module)],
+    tables: &[ModuleTables],
+    workspace: &mut Workspace<'_>,
+    module: ModuleId,
+    body: ExprId,
+) -> Result<ReachResult, CompilerError> {
+    let mut result = ReachResult::new(budget)?;
+    workspace.reach_push(budget, module, body)?;
+    while let Some((module, expr)) = workspace.reach_pop(budget)? {
+        budget.work(1)?;
+        let module_index = (module.0 as usize)
+            .checked_sub(world::STD_MODULES)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let ast = modules
+            .get(module_index)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
+            .1;
+        let found = tables
+            .get(module_index)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        match &ast.expr(expr).kind {
+            ExprKind::Closure { body, .. } => {
+                workspace.reach_push(budget, module, *body)?;
+            }
+            ExprKind::Block(block) => {
+                if let Some(tail) = block.tail {
+                    workspace.reach_push(budget, module, tail)?;
+                }
+                for stmt in block.stmts.iter().rev() {
+                    budget.work(1)?;
+                    match &stmt.kind {
+                        StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } => {
+                            workspace.reach_push(budget, module, *value)?;
+                        }
+                        StmtKind::Expr(expr) => {
+                            workspace.reach_push(budget, module, *expr)?;
+                        }
+                        StmtKind::Loop(loop_) => match loop_ {
+                            ast::LoopKind::Iter { iterable, body, .. } => {
+                                workspace.reach_push(budget, module, *body)?;
+                                workspace.reach_push(budget, module, *iterable)?;
+                            }
+                            ast::LoopKind::While { condition, body } => {
+                                workspace.reach_push(budget, module, *body)?;
+                                workspace.reach_push(budget, module, *condition)?;
+                            }
+                            ast::LoopKind::Infinite { body } => {
+                                workspace.reach_push(budget, module, *body)?;
+                            }
+                        },
+                        StmtKind::Assert { cond, message } => {
+                            if let Some(message) = message {
+                                workspace.reach_push(budget, module, *message)?;
+                            }
+                            workspace.reach_push(budget, module, *cond)?;
+                        }
+                    }
+                }
+            }
+            ExprKind::Str(parts) => {
+                for part in parts.iter().rev() {
+                    budget.work(1)?;
+                    if let ast::StrPart::Hole { expr, .. } = part {
+                        workspace.reach_push(budget, module, *expr)?;
+                    }
+                }
+            }
+            ExprKind::Field { base, .. }
+            | ExprKind::Unary { operand: base, .. }
+            | ExprKind::Try(base)
+            | ExprKind::Spawn(base) => {
+                workspace.reach_push(budget, module, *base)?;
+            }
+            ExprKind::Scope {
+                body,
+                deterministic,
+            } => {
+                if *deterministic {
+                    budget.work(1)?;
+                    result.local = true;
+                }
+                workspace.reach_push(budget, module, *body)?;
+            }
+            ExprKind::Return(value) => {
+                if let Some(value) = value {
+                    workspace.reach_push(budget, module, *value)?;
+                }
+            }
+            ExprKind::MethodCall { base, args, .. } => {
+                budget.lookup(4)?;
+                if let Some(call) = found.call_res.get(&expr)
+                    && let CallTarget::Fn(id) = call.target
+                {
+                    result.calls.insert_in(budget, id)?;
+                }
+                for arg in args.iter().rev() {
+                    budget.work(1)?;
+                    workspace.reach_push(budget, module, arg.value)?;
+                }
+                workspace.reach_push(budget, module, *base)?;
+            }
+            ExprKind::Call { callee, args, .. } => {
+                budget.lookup(4)?;
+                if let Some(call) = found.call_res.get(&expr)
+                    && let CallTarget::Fn(id) = call.target
+                {
+                    result.calls.insert_in(budget, id)?;
+                }
+                for arg in args.iter().rev() {
+                    budget.work(1)?;
+                    workspace.reach_push(budget, module, arg.value)?;
+                }
+                workspace.reach_push(budget, module, *callee)?;
+            }
+            ExprKind::Index { base, index } => {
+                workspace.reach_push(budget, module, *index)?;
+                workspace.reach_push(budget, module, *base)?;
+            }
+            ExprKind::Range { start, end, .. }
+            | ExprKind::Binary {
+                lhs: start,
+                rhs: end,
+                ..
+            } => {
+                workspace.reach_push(budget, module, *end)?;
+                workspace.reach_push(budget, module, *start)?;
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                if let Some(other) = else_branch {
+                    workspace.reach_push(budget, module, *other)?;
+                }
+                workspace.reach_push(budget, module, *then_branch)?;
+                workspace.reach_push(budget, module, *cond)?;
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                for arm in arms.iter().rev() {
+                    budget.work(1)?;
+                    workspace.reach_push(budget, module, arm.body)?;
+                    if let Some(guard) = arm.guard {
+                        workspace.reach_push(budget, module, guard)?;
+                    }
+                }
+                workspace.reach_push(budget, module, *scrutinee)?;
+            }
+            ExprKind::List(items) | ExprKind::Tuple(items) => {
+                for item in items.iter().rev() {
+                    budget.work(1)?;
+                    workspace.reach_push(budget, module, *item)?;
+                }
+            }
+            ExprKind::MapLit(entries) => {
+                for (key, value) in entries.iter().rev() {
+                    budget.work(1)?;
+                    workspace.reach_push(budget, module, *value)?;
+                    workspace.reach_push(budget, module, *key)?;
+                }
+            }
+            ExprKind::Missing
+            | ExprKind::Hole
+            | ExprKind::Break
+            | ExprKind::Continue
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Name(_) => {}
+        }
+    }
+    budget.poll()?;
+    Ok(result)
 }

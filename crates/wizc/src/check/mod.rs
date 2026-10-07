@@ -409,11 +409,12 @@ pub(crate) fn check_loaded_program(
     check_all(budget, modules, entry, prelude_index, None)
 }
 
+pub use definitions::{
+    EffectResultIdentity, InferenceKind, InferenceResult, InferenceResultIdentity,
+    LinearityResultIdentity, ReachResultIdentity,
+};
 pub(crate) use definitions::{
     InferenceArchive, InferenceCounters, InferenceRequest, with_inference_sources,
-};
-pub use definitions::{
-    InferenceKind, InferenceResult, InferenceResultIdentity, LinearityResultIdentity,
 };
 
 pub(crate) fn check_loaded_program_recording(
@@ -845,23 +846,80 @@ fn check_all(
     // unknown, so anything past it is missing. `authority::unsoundness` says
     // so on any program whose errors are not merely about a clause.
     let report = sound(budget, tables.as_slice())?;
-    let effects = effect_check::check(
-        budget,
-        &world,
-        modules,
-        tables.as_mut_slice(),
-        table_storage.as_slice(),
+    let effects = match (
         report,
-    )?;
-    if report {
-        determinism::check(
+        archive.as_mut(),
+        inference.as_ref(),
+        catalog.as_ref(),
+        coordinates.as_ref(),
+        bindings.as_ref(),
+    ) {
+        (_, Some(current), Some(request), Some(catalog), Some(coordinates), Some(bindings)) => {
+            let mut pass = definitions::globals::EffectPass {
+                counters: request.counters,
+                world: &world,
+                catalog,
+                coordinates,
+                bindings,
+                current,
+                previous: request.previous,
+            };
+            effect_check::check_reusing(
+                budget,
+                &world,
+                modules,
+                tables.as_mut_slice(),
+                table_storage.as_slice(),
+                report,
+                Some(&mut pass),
+            )?
+        }
+        _ => effect_check::check(
             budget,
             &world,
             modules,
             tables.as_mut_slice(),
             table_storage.as_slice(),
-            &effects,
-        )?;
+            report,
+        )?,
+    };
+    if report {
+        match (
+            archive.as_mut(),
+            inference.as_ref(),
+            catalog.as_ref(),
+            coordinates.as_ref(),
+            bindings.as_ref(),
+        ) {
+            (Some(current), Some(request), Some(catalog), Some(coordinates), Some(bindings)) => {
+                let mut pass = definitions::globals::ReachPass {
+                    world: &world,
+                    catalog,
+                    coordinates,
+                    bindings,
+                    current,
+                    previous: request.previous,
+                    counters: request.counters,
+                };
+                determinism::check_reusing(
+                    budget,
+                    &world,
+                    modules,
+                    tables.as_mut_slice(),
+                    table_storage.as_slice(),
+                    &effects,
+                    Some(&mut pass),
+                )?;
+            }
+            _ => determinism::check(
+                budget,
+                &world,
+                modules,
+                tables.as_mut_slice(),
+                table_storage.as_slice(),
+                &effects,
+            )?,
+        }
     }
 
     if let Some(bindings) = bindings {

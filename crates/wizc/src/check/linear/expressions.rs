@@ -117,9 +117,7 @@ impl<'a> Walk<'a> {
                     )?;
                 }
                 work.push(|| Frame::Flow(Flow::Normal))?;
-                if consuming {
-                    work.push(|| Frame::Consume(*base))?;
-                } else {
+                if !consuming {
                     work.push(|| Frame::Discard(*base, span))?;
                 }
                 work.push(|| Frame::Consume(*index))?;

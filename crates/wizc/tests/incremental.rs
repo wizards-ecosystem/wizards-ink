@@ -51,6 +51,89 @@ fn assert_summaries_match_fresh(session: &Session, fresh: &Session) {
 }
 
 #[test]
+fn reused_consuming_slice_rebinds_complete_base_and_residue_cleanup() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let body = r#"
+resource Token { n: Int }
+fn close(token: Token) uses io { match token { Token(n: n) => print("{n}") } }
+fn main() uses io {
+    let items = [Token(n: 1), Token(n: 2), Token(n: 3)]
+    let selected = items[1..2]
+    let _ = selected
+}
+"#;
+    let first = format!("{body}\nfn independent(token: Token) uses io {{ close(token) }}\n");
+    let second = format!(
+        "struct Padding {{ flag: Bool }}\nfn independent(token: Token) uses io {{ let _ = token }}\n{body}"
+    );
+    let mut session = open(&first);
+    assert!(
+        !session.checked.has_errors(),
+        "{:?}",
+        session.diagnostics().unwrap()
+    );
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let old = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let before = session.semantic_query_counts();
+    session.edit("main.wzi", second.clone()).unwrap();
+    let fresh = open(&second);
+    assert!(
+        !fresh.checked.has_errors(),
+        "{:?}",
+        fresh.diagnostics().unwrap()
+    );
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert_summaries_match_fresh(&session, &fresh);
+    let after = session.semantic_query_counts();
+    assert_eq!(after.inference_executions - before.inference_executions, 1);
+    assert_eq!(after.linearity_executions - before.linearity_executions, 1);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let current = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    for result in current.iter().filter(|result| result.module == "main") {
+        let previous = old
+            .iter()
+            .find(|previous| previous.module == result.module && previous.name == result.name)
+            .unwrap();
+        let retained = result.name != "independent";
+        assert_eq!(result.identity == previous.identity, retained);
+        assert!(result.linearity_identity.is_some());
+        assert_eq!(
+            result.linearity_identity == previous.linearity_identity,
+            retained
+        );
+    }
+    let ast = session.modules[0].ast();
+    let tables = &session.checked.module_tables()[0];
+    let slice = ast
+        .exprs
+        .iter()
+        .find(|expr| matches!(expr.kind, wizc::ast::ExprKind::Index { .. }))
+        .unwrap();
+    let wizc::ast::ExprKind::Index { base, .. } = slice.kind else {
+        unreachable!()
+    };
+    let base_slot = tables.linear_temps[&base];
+    assert!(
+        tables.unwind_drops[&slice.span]
+            .iter()
+            .any(|drop| drop.slot == base_slot && drop.moved.is_empty())
+    );
+    assert_eq!(
+        tables.drops[&slice.span]
+            .iter()
+            .map(|drop| drop.slot)
+            .collect::<Vec<_>>(),
+        [base_slot]
+    );
+}
+
+#[test]
 fn reused_tuple_delivery_plans_rebind_every_owned_prefix_and_rhs_hole() {
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let body = r#"
@@ -186,6 +269,27 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
     let after = session.semantic_query_counts();
     assert_eq!(after.inference_executions - before.inference_executions, 1);
     assert_eq!(after.linearity_executions - before.linearity_executions, 1);
+    assert_eq!(after.effect_executions - before.effect_executions, 1);
+    assert_eq!(after.reach_executions - before.reach_executions, 1);
+    assert_eq!(
+        after.reach_reuses - before.reach_reuses,
+        old.iter()
+            .filter(|result| result.reach_identity.is_some())
+            .count() as u64
+            - 1
+    );
+    assert_eq!(
+        after.effect_component_solves - before.effect_component_solves,
+        1
+    );
+    assert!(after.effect_iterations > before.effect_iterations);
+    assert_eq!(
+        after.effect_reuses - before.effect_reuses,
+        old.iter()
+            .filter(|result| result.effect_identity.is_some())
+            .count() as u64
+            - 1
+    );
     assert_eq!(
         after.linearity_reuses - before.linearity_reuses,
         old.iter()
@@ -198,6 +302,19 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
         old.len() as u64 - 1
     );
     for current in results(&session) {
+        if current.module != "main" || current.name != "change" {
+            let previous = old
+                .iter()
+                .find(|previous| previous.identity == current.identity)
+                .unwrap();
+            assert_eq!(previous.reach_identity, current.reach_identity);
+        } else {
+            let previous = old
+                .iter()
+                .find(|previous| previous.module == "main" && previous.name == "change")
+                .unwrap();
+            assert_ne!(previous.reach_identity, current.reach_identity);
+        }
         let reused = old
             .iter()
             .any(|previous| previous.identity == current.identity);
@@ -215,7 +332,190 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
                 reused
             );
         }
+        if current.effect_identity.is_some() {
+            assert_eq!(
+                old.iter()
+                    .any(|previous| previous.effect_identity == current.effect_identity),
+                reused
+            );
+        }
     }
+}
+
+#[test]
+fn recursive_effect_components_shrink_and_stop_at_unchanged_summaries() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    fn results(session: &Session) -> Vec<wizc::check::InferenceResult> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let results = session.inference_results_with_request(&request).unwrap();
+        request.try_publish().unwrap();
+        results
+    }
+    let first = "fn a(n: Int) uses io { if n > 0 { b(n - 1) } }\nfn b(n: Int) uses io { print(\"called\")\n if n > 0 { a(n - 1) } }\nfn caller() uses io { a(2) }\nfn independent() -> Int { 7 }\nfn main() {}\n";
+    let second = first.replace("print(\"called\")\n ", "");
+    let mut session = open(first);
+    let old = results(&session);
+    let before = session.semantic_query_counts();
+    session.edit("main.wzi", second.clone()).unwrap();
+    let fresh = open(&second);
+    assert_summaries_match_fresh(&session, &fresh);
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    let after = session.semantic_query_counts();
+    let current = results(&session);
+    assert_eq!(
+        after.inference_executions - before.inference_executions,
+        1,
+        "changed inference owners: {:?}",
+        current
+            .iter()
+            .filter(|current| !old.iter().any(|old| old.identity == current.identity))
+            .map(|current| (&current.module, &current.name))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(after.effect_executions - before.effect_executions, 3);
+    assert_eq!(
+        after.effect_component_solves - before.effect_component_solves,
+        2
+    );
+    for current in results(&session)
+        .iter()
+        .filter(|result| result.module == "main")
+    {
+        let prior = old
+            .iter()
+            .find(|prior| prior.module == current.module && prior.name == current.name)
+            .unwrap();
+        assert_eq!(
+            prior.effect_identity == current.effect_identity,
+            !["a", "b", "caller"].contains(&current.name.as_str())
+        );
+        if ["a", "b", "caller"].contains(&current.name.as_str()) {
+            let index = session
+                .checked
+                .world()
+                .fns
+                .iter()
+                .position(|info| info.name == current.name)
+                .unwrap();
+            assert!(session.checked.effects().fns[index].ground.is_empty());
+        }
+    }
+    let old = results(&session);
+    let before = session.semantic_query_counts();
+    let third = second.replace("a(n - 1)", "()");
+    session.edit("main.wzi", third.clone()).unwrap();
+    let fresh = open(&third);
+    assert_summaries_match_fresh(&session, &fresh);
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    let after = session.semantic_query_counts();
+    assert_eq!(after.effect_executions - before.effect_executions, 1);
+    assert_eq!(
+        after.effect_component_solves - before.effect_component_solves,
+        1
+    );
+    for current in results(&session)
+        .iter()
+        .filter(|result| result.module == "main")
+    {
+        let prior = old
+            .iter()
+            .find(|prior| prior.module == current.module && prior.name == current.name)
+            .unwrap();
+        assert_eq!(
+            prior.effect_identity == current.effect_identity,
+            current.name != "b"
+        );
+    }
+}
+
+#[test]
+fn effect_dependencies_compare_facets_and_stop_when_full_summaries_match() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let first = "import std.io as io\nfn leaf() uses io { let _ = io.read_line() }\nfn caller() uses io { leaf() }\nfn barrier() uses io { caller()\n let _ = io.read_line() }\nfn outer() uses io { barrier() }\nfn main() {}\n";
+    let second = first.replacen("let _ = io.read_line()", "print(\"leaf\")", 1);
+    let mut session = open(first);
+    let previous = std::sync::Arc::clone(&session.checked);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let old = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let before = session.semantic_query_counts();
+    session.edit("main.wzi", second.clone()).unwrap();
+    let fresh = open(&second);
+    assert_summaries_match_fresh(&session, &fresh);
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    let leaf = session
+        .checked
+        .world()
+        .fns
+        .iter()
+        .position(|info| info.name == "leaf")
+        .unwrap();
+    assert_eq!(
+        previous.effects().fns[leaf].ground,
+        session.checked.effects().fns[leaf].ground
+    );
+    let suspend = wizc::check::effect_check::BehaviorFacet::Suspend;
+    assert!(previous.effects().fns[leaf].facets.contains(&suspend));
+    assert!(
+        !session.checked.effects().fns[leaf]
+            .facets
+            .contains(&suspend)
+    );
+    let after = session.semantic_query_counts();
+    assert_eq!(after.effect_executions - before.effect_executions, 3);
+    assert_eq!(
+        after.effect_component_solves - before.effect_component_solves,
+        3
+    );
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let current = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    for current in current.iter().filter(|result| result.module == "main") {
+        let prior = old
+            .iter()
+            .find(|prior| prior.module == current.module && prior.name == current.name)
+            .unwrap();
+        assert_eq!(
+            prior.effect_identity == current.effect_identity,
+            !["leaf", "caller", "barrier"].contains(&current.name.as_str())
+        );
+    }
+}
+
+#[test]
+fn shrinking_polymorphic_defaults_remove_obsolete_recursive_edges() {
+    let first = "fn leaf(f: fn()) { f() }\nfn supply(f: fn() = callback) { leaf(f) }\nfn callback() { supply() }\nfn independent() -> Int { 7 }\nfn main() {}\n";
+    let second = first.replace("fn leaf(f: fn()) { f() }", "fn leaf(f: fn()) {}");
+    let mut session = open(first);
+    assert!(session.diagnostics().unwrap().is_empty());
+    let before = session.semantic_query_counts();
+    session.edit("main.wzi", second.clone()).unwrap();
+    let fresh = open(&second);
+    assert_summaries_match_fresh(&session, &fresh);
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    let after = session.semantic_query_counts();
+    assert_eq!(after.inference_executions - before.inference_executions, 1);
+    assert_eq!(after.effect_executions - before.effect_executions, 3);
+    assert_eq!(
+        after.effect_component_solves - before.effect_component_solves,
+        6
+    );
 }
 
 #[test]
@@ -330,6 +630,10 @@ fn main() {
             .unwrap();
         assert_eq!(
             result.identity == previous.identity,
+            result.name != "independent"
+        );
+        assert_eq!(
+            result.effect_identity == previous.effect_identity,
             result.name != "independent"
         );
     }
@@ -724,4 +1028,42 @@ fn speculative_queries_finish_without_mutating_the_live_database() {
     assert_eq!(expected.as_deref(), Some("Int"));
     assert_eq!(fits.as_deref(), Some("Int"));
     assert!(unchanged, "speculation changed live query counters");
+}
+
+#[test]
+fn deterministic_scope_reach_shrinks_with_real_body_result_reuse() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let first = "fn a(c: Channel<Int>) { b(c) }\nfn b(c: Channel<Int>) {\nif false { a(c) }\nscope deterministic {}\n}\nfn unrelated() -> Int { 7 }\nfn main() {}\n";
+    let second = first.replace("scope deterministic {}", "scope {}");
+    let mut session = open(first);
+    assert!(session.diagnostics().unwrap().is_empty());
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let old = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let before = session.semantic_query_counts();
+    session.edit("main.wzi", second.clone()).unwrap();
+    let fresh = open(&second);
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert_summaries_match_fresh(&session, &fresh);
+    let after = session.semantic_query_counts();
+    assert_eq!(after.reach_executions - before.reach_executions, 1);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let new = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    for name in ["a", "unrelated", "main"] {
+        let previous = old
+            .iter()
+            .find(|result| result.module == "main" && result.name == name)
+            .unwrap();
+        let current = new
+            .iter()
+            .find(|result| result.module == "main" && result.name == name)
+            .unwrap();
+        assert!(previous.reach_identity.is_some());
+        assert_eq!(previous.reach_identity, current.reach_identity);
+    }
 }

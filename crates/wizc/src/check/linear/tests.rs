@@ -6,6 +6,179 @@ use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[test]
+fn consuming_list_slice_keeps_base_until_operation_and_disposes_residue() {
+    let source = r#"
+resource Token { n: Int }
+fn close(token: Token) { match token { Token(n: _) => {} } }
+fn main() {
+    let items = [Token(n: 1), Token(n: 2), Token(n: 3)]
+    let selected = items[1..2]
+}
+"#;
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let ast = modules[0].ast();
+    let tables = &checked.module_tables()[0];
+    let (expr, base) = ast
+        .exprs
+        .iter()
+        .enumerate()
+        .find_map(|(id, expr)| match expr.kind {
+            ExprKind::Index { base, .. }
+                if tables.index_kind.get(&ExprId(id.try_into().unwrap()))
+                    == Some(&crate::check::IndexKind::ListSlice) =>
+            {
+                Some((ExprId(id.try_into().unwrap()), base))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let base_slot = tables.linear_temps[&base];
+    let result_slot = tables.linear_temps[&expr];
+    let span = ast.expr(expr).span;
+    assert!(
+        tables.unwind_drops[&span]
+            .iter()
+            .any(|drop| drop.slot == base_slot && drop.moved.is_empty())
+    );
+    assert!(
+        !tables.unwind_drops[&span]
+            .iter()
+            .any(|drop| drop.slot == result_slot)
+    );
+    assert_eq!(
+        tables.drops[&span]
+            .iter()
+            .map(|drop| drop.slot)
+            .collect::<Vec<_>>(),
+        [base_slot]
+    );
+    assert!(tables.drops[&span][0].moved.is_empty());
+}
+
+fn consuming_slice_fixture(budget: &dyn Budget) -> Result<()> {
+    let world = World::new();
+    let mut ast = ast::Module::default();
+    let mut tables = ModuleTables::default();
+    let base = push(&mut ast, ExprKind::Name("items".into()));
+    let start = push(&mut ast, ExprKind::Int(1));
+    let end = push(&mut ast, ExprKind::Int(2));
+    let index = push(
+        &mut ast,
+        ExprKind::Range {
+            start,
+            end,
+            inclusive: false,
+        },
+    );
+    let slice = push(&mut ast, ExprKind::Index { base, index });
+    let ty = Ty::List(Box::new(Ty::Param(0)));
+    tables.name_res.insert(base, NameRes::Local(0));
+    tables.linear_exprs.insert(base, ty.clone());
+    tables.linear_exprs.insert(slice, ty.clone());
+    tables
+        .index_kind
+        .insert(slice, crate::check::IndexKind::ListSlice);
+    let mut output = ModuleOutput::new(budget)?;
+    let body_index = output.temps.start_body(budget, slice)?;
+    output
+        .temps
+        .insert(budget, body_index, base, 1, ty.clone())?;
+    output
+        .temps
+        .insert(budget, body_index, slice, 2, ty.clone())?;
+    {
+        let mut walk = Walk::new(budget, &world, &ast, &tables, &mut output)?;
+        walk.open_block()?;
+        walk.declare(0, ast.expr(base).span, &ty)?;
+        let flow = walk.expr(slice)?;
+        walk.leave_block(flow, Span::new(200_000, 200_001), Some(slice))?;
+        walk.finish()?;
+    }
+    let span = ast.expr(slice).span;
+    assert_eq!(
+        output.unwind_drops.values[&span]
+            .iter()
+            .map(|drop| drop.slot)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    assert_eq!(
+        output.drops.values[&span]
+            .iter()
+            .map(|drop| drop.slot)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    output.diagnostics.finish().finish_in(budget, Ok(()))?;
+    let work = retire::record(
+        budget,
+        [
+            &output.temps as &dyn Retirement,
+            &output.drops,
+            &output.unwind_drops,
+            &output.pre_call_drops,
+            &output.writeback_drops,
+        ],
+    )?;
+    budget.work(work)?;
+    drop((
+        output.temps,
+        output.drops,
+        output.unwind_drops,
+        output.pre_call_drops,
+        output.writeback_drops,
+    ));
+    budget.poll()
+}
+
+#[test]
+fn consuming_list_slice_cleanup_owners_observe_every_stop() {
+    let measured = CompilerControl::new(CompilerProfile::default());
+    consuming_slice_fixture(&measured).unwrap();
+    let usage = measured.usage();
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        assert_eq!(
+            consuming_slice_fixture(&limited(work, storage, usage.diagnostics)).is_ok(),
+            success
+        );
+    }
+    let admissions = AdmissionBudget::new(None);
+    consuming_slice_fixture(&admissions).unwrap();
+    for at in 1..=admissions.seen.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((at, stop)));
+            assert_injected_stop(stop, || consuming_slice_fixture(&budget));
+        }
+    }
+    let polls = PollBudget::new();
+    consuming_slice_fixture(&polls).unwrap();
+    for at in 1..=polls.polls.get() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = PollBudget::new();
+            budget.stop_at(at, stop);
+            assert_injected_stop(stop, || consuming_slice_fixture(&budget));
+        }
+    }
+}
+
+#[test]
 fn callable_field_comparisons_borrow_without_mutating_the_receiver() {
     let source = "struct Holder<T> { value: T, read: fn() -> T }\nfn make() -> Int { 7 }\nfn same<T: Eq>(holder: Holder<T>) -> Bool { holder.value == holder.read() }\nfn main() { assert same(Holder(value: 7, read: make)) }\n";
     let modules = crate::project::with_prelude(vec![
