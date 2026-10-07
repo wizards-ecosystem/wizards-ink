@@ -205,6 +205,7 @@ enum AfterCleanup {
 }
 
 struct CallBoundary {
+    expr: Option<ExprId>,
     writebacks: Vec<(usize, Place)>,
     module: ModuleId,
     span: Span,
@@ -1713,7 +1714,7 @@ impl Machine<'_, '_> {
                 return self.enter_named(
                     close,
                     vec![value],
-                    Vec::new(),
+                    (Vec::new(), None),
                     module,
                     span,
                     CallAdmission::Cleanup,
@@ -1727,7 +1728,7 @@ impl Machine<'_, '_> {
                     return self.enter_named(
                         close,
                         vec![value],
-                        Vec::new(),
+                        (Vec::new(), None),
                         module,
                         span,
                         CallAdmission::Cleanup,
@@ -1967,10 +1968,58 @@ impl Machine<'_, '_> {
     fn next_param(&mut self, mut state: ResolvedCall) -> Action {
         loop {
             if state.next_param == state.res.args.len() {
-                for (param, place) in &state.writebacks {
-                    match self.take_place(place) {
+                assert_eq!(
+                    state.res.inout_sources.len(),
+                    state.writebacks.len(),
+                    "checked inout source facts match resolved destinations"
+                );
+                for (source, (param, _)) in state.res.inout_sources.iter().zip(&state.writebacks) {
+                    assert_eq!(
+                        source.param as usize, *param,
+                        "checked inout source facts follow resolved parameter order"
+                    );
+                }
+                for (_, place) in &state.writebacks {
+                    if let Err(signal) = self.interp.with_place(self.frame(), place, |_| ()) {
+                        let module = self.module();
+                        let drops = self
+                            .interp
+                            .tables(module)
+                            .pre_call_drops
+                            .get(&state.expr)
+                            .expect("checked call has a pending caller plan")
+                            .iter()
+                            .cloned()
+                            .map(OwnedDrop::from)
+                            .collect();
+                        self.frames.last_mut().expect("caller frame").entry_drops = Some(drops);
+                        let defaults = state
+                            .params
+                            .iter_mut()
+                            .zip(&state.res.args)
+                            .filter(|(_, source)| matches!(source, ArgSource::Default(_)))
+                            .map(|(value, _)| std::mem::replace(value, Value::unit()))
+                            .collect();
+                        return self.start_owned_values(
+                            defaults,
+                            module,
+                            state.span,
+                            AfterCleanup::Signal(*signal),
+                        );
+                    }
+                }
+                for (source, (param, place)) in
+                    state.res.inout_sources.iter().zip(&state.writebacks)
+                {
+                    let value = match source.mode {
+                        InoutMode::Copy => self.read_place(place),
+                        InoutMode::Move => self.take_place(place),
+                    };
+                    match value {
                         Ok(value) => state.params[*param] = value,
-                        Err(signal) => return Action::Signal(*signal),
+                        Err(_) => {
+                            unreachable!("validated exclusive places cannot change during seating")
+                        }
                     }
                 }
                 if state.optional {
@@ -2043,7 +2092,7 @@ impl Machine<'_, '_> {
                 self.enter_named(
                     id,
                     params,
-                    state.writebacks,
+                    (state.writebacks, Some(state.expr)),
                     module,
                     state.span,
                     CallAdmission::Guest,
@@ -2069,6 +2118,7 @@ impl Machine<'_, '_> {
                                     value,
                                 });
                                 success.owned.sort_by_key(|owned| owned.param);
+                                self.delivery_drops(state.expr, 0);
                                 return self.start_failed_values(
                                     success.owned.into_iter().map(|owned| owned.value).collect(),
                                     Some(success.value),
@@ -2123,7 +2173,7 @@ impl Machine<'_, '_> {
                 self.enter_named(
                     id,
                     params,
-                    state.writebacks,
+                    (state.writebacks, Some(state.expr)),
                     module,
                     state.span,
                     CallAdmission::Guest,
@@ -2204,7 +2254,14 @@ impl Machine<'_, '_> {
             Value::Closure(closure) => self.enter_closure(&closure, args, module, span),
             Value::Fn(value) => {
                 let id = self.interp.world().fn_id(value.module, value.site);
-                self.enter_named(id, args, Vec::new(), module, span, CallAdmission::Guest)
+                self.enter_named(
+                    id,
+                    args,
+                    (Vec::new(), None),
+                    module,
+                    span,
+                    CallAdmission::Guest,
+                )
             }
             Value::Builtin(id) => {
                 let kind = self.interp.world().builtin(id).kind;
@@ -2243,11 +2300,12 @@ impl Machine<'_, '_> {
         &mut self,
         id: FnId,
         args: Vec<Value>,
-        writebacks: Vec<(usize, Place)>,
+        delivery: (Vec<(usize, Place)>, Option<ExprId>),
         caller_module: ModuleId,
         span: Span,
         admission: CallAdmission,
     ) -> Action {
+        let (writebacks, expr) = delivery;
         let info = self.interp.world().fn_info(id);
         assert_eq!(
             args.len(),
@@ -2292,6 +2350,7 @@ impl Machine<'_, '_> {
         }
         self.frames.push(frame);
         self.conts.push(Cont::Call(CallBoundary {
+            expr,
             writebacks,
             module: caller_module,
             span,
@@ -2357,6 +2416,7 @@ impl Machine<'_, '_> {
         }
         self.frames.push(frame);
         self.conts.push(Cont::Call(CallBoundary {
+            expr: None,
             writebacks: Vec::new(),
             module: caller_module,
             span,
@@ -2387,6 +2447,23 @@ impl Machine<'_, '_> {
         self.scoped_expr(body)
     }
 
+    fn delivery_drops(&mut self, call: ExprId, ordinal: u32) {
+        let drops = self
+            .interp
+            .tables(self.module())
+            .writeback_drops
+            .get(&(call, ordinal))
+            .expect("checked failed-delivery ordinal has a caller plan")
+            .iter()
+            .cloned()
+            .map(OwnedDrop::from)
+            .collect();
+        self.frames
+            .last_mut()
+            .expect("delivery caller frame")
+            .entry_drops = Some(drops);
+    }
+
     fn finish_call(&mut self, call: CallBoundary, value: Value) -> Action {
         let finals = {
             let frame = self.frames.last_mut().expect("callee frame");
@@ -2397,11 +2474,15 @@ impl Machine<'_, '_> {
         };
         self.frames.pop().expect("callee frame");
         self.interp.stack.pop().expect("callee stack entry");
-        let mut finals = finals.into_iter();
-        while let Some((place, final_value)) = finals.next() {
+        let mut finals = finals.into_iter().enumerate();
+        while let Some((ordinal, (place, final_value))) = finals.next() {
             if let Err((signal, final_value)) = self.write_place(&place, final_value) {
                 let mut owned = vec![final_value];
-                owned.extend(finals.map(|(_, value)| value));
+                owned.extend(finals.map(|(_, (_, value))| value));
+                self.delivery_drops(
+                    call.expr.expect("named writeback has its checked call"),
+                    ordinal as u32,
+                );
                 return self.next_abandon(Abandon {
                     drops: Vec::new(),
                     next: 0,
@@ -2715,5 +2796,426 @@ impl Machine<'_, '_> {
     fn take_place(&mut self, place: &Place) -> Flow<Value> {
         let frame = self.frames.last_mut().expect("active frame");
         self.interp.place_take(frame, place)
+    }
+}
+
+#[cfg(test)]
+mod delivery_tests {
+    use super::super::tests::{failure, load, named, profile};
+    use super::*;
+    use crate::project::ModuleData;
+
+    #[test]
+    fn failed_delivery_cleans_remaining_finals_result_and_restored_caller_in_order() {
+        let source = r#"
+resource Marker { name: String }
+fn helper() uses io { print("helper") }
+fn close(value: Marker) uses io {
+    match value { Marker(name: name) => {
+        print("closed {name}")
+        if name == "third" { helper() }
+    } }
+}
+fn transfer(first: inout Marker, second: inout Marker, third: inout Marker) -> Marker uses io {
+    Marker(name: "result")
+}
+fn main() uses io {
+    var first = Marker(name: "first")
+    var values = [Marker(name: "second")]
+    var third = Marker(name: "third")
+    let guard = Marker(name: "guard")
+    let result = transfer(&first, &values[0], &third)
+}
+"#;
+        let (modules, checked) = load(source);
+        let module = checked.entry;
+        let main = named(&checked, "main");
+        let transfer = named(&checked, "transfer");
+        let tables = checked.tables(module);
+        let ast = modules[0].ast();
+        let call = *tables
+            .call_res
+            .iter()
+            .find(|(_, res)| res.target == CallTarget::Fn(transfer))
+            .unwrap()
+            .0;
+        let slot = |name: &str| {
+            tables
+                .name_res
+                .iter()
+                .find_map(|(expr, res)| {
+                    let span = ast.expr(*expr).span;
+                    match res {
+                        NameRes::Local(slot)
+                            if &source[span.start as usize..span.end as usize] == name =>
+                        {
+                            Some(*slot)
+                        }
+                        _ => None,
+                    }
+                })
+                .or_else(|| {
+                    tables.pat_res.iter().find_map(|(pat, res)| {
+                        let span = ast.pat(*pat).span;
+                        match res {
+                            PatRes::Binding(slot)
+                                if &source[span.start as usize..span.end as usize] == name =>
+                            {
+                                Some(*slot)
+                            }
+                            _ => None,
+                        }
+                    })
+                })
+                .unwrap()
+        };
+        let marker = checked
+            .world
+            .structs
+            .iter()
+            .position(|info| info.name == "Marker")
+            .unwrap();
+        let value = |name: &str| Value::Struct {
+            id: crate::check::types::StructId(marker as u32),
+            fields: Heap::new(vec![Value::str(name)]),
+        };
+        let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+        for limit in [1, 4] {
+            let mut output = Vec::new();
+            let mut stderr = Vec::new();
+            let result = {
+                let mut driver = crate::runtime::ProductionDriver::new(
+                    Vec::new(),
+                    TEST_SEED,
+                    &mut output,
+                    &mut stderr,
+                );
+                let mut interp =
+                    Interp::with_profile(&checked, &units, &mut driver, profile(limit)).unwrap();
+                let mut root = interp.new_frame(module, checked.world.fn_info(main).body);
+                interp.write_slot(&mut root, slot("first"), Value::unit());
+                interp.write_slot(
+                    &mut root,
+                    slot("values"),
+                    Value::List(WzList::new(Vec::new())),
+                );
+                interp.write_slot(&mut root, slot("third"), Value::unit());
+                interp.write_slot(&mut root, slot("guard"), value("guard"));
+                let mut callee = interp.new_frame(module, checked.world.fn_info(transfer).body);
+                for (param, name) in ["first", "second", "third"].into_iter().enumerate() {
+                    interp.write_slot(&mut callee, param as u32, value(name));
+                }
+                interp.stack.push(StackEntry {
+                    name: "transfer".into(),
+                    module,
+                    span: ast.expr(call).span,
+                });
+                let ownership = interp.depth.enter(CallAdmission::Guest).unwrap();
+                let mut machine = Machine::new(&mut interp, root);
+                machine.frames.push(callee);
+                let writebacks = ["first", "values", "third"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(param, name)| {
+                        (
+                            param,
+                            Place {
+                                root: NameRes::Local(slot(name)),
+                                projs: if param == 1 {
+                                    vec![Proj::ListIdx(0)]
+                                } else {
+                                    Vec::new()
+                                },
+                                span: ast.expr(call).span,
+                            },
+                        )
+                    })
+                    .collect();
+                let action = machine.finish_call(
+                    CallBoundary {
+                        expr: Some(call),
+                        writebacks,
+                        module,
+                        span: ast.expr(call).span,
+                        ownership,
+                    },
+                    value("result"),
+                );
+                let (result, _) = machine.run_action(action);
+                assert_eq!(interp.depth.active(), 0);
+                assert!(interp.stack.is_empty());
+                result
+            };
+            let panic = failure(result);
+            assert!(panic.message.contains("out of bounds"));
+            assert_eq!(panic.suppressed.len(), usize::from(limit == 1));
+            if limit == 1 {
+                assert!(matches!(
+                    panic.suppressed[0].cause,
+                    FailureCause::ResourceLimit(_)
+                ));
+            }
+            assert_eq!(
+                String::from_utf8(output).unwrap(),
+                if limit == 1 {
+                    "closed third\nclosed second\nclosed result\nclosed guard\nclosed first\n"
+                } else {
+                    "closed third\nhelper\nclosed second\nclosed result\nclosed guard\nclosed first\n"
+                }
+            );
+            assert!(stderr.is_empty());
+        }
+    }
+
+    #[test]
+    fn preflight_failure_keeps_move_sources_and_retires_completed_defaults() {
+        let source = r#"
+resource Marker { name: String }
+fn close(value: Marker) uses io {
+    match value { Marker(name: name) => print("closed {name}") }
+}
+fn take(first: inout Marker, number: inout Int, supplied: Marker, made: Marker = Marker(name: "default")) uses io {
+    number += 1
+}
+fn main() uses io {
+    var first = Marker(name: "first")
+    var values = [1]
+    let guard = Marker(name: "guard")
+    take(&first, &values[0], Marker(name: "supplied"))
+}
+"#;
+        let (modules, checked) = load(source);
+        let module = checked.entry;
+        let main = named(&checked, "main");
+        let take = named(&checked, "take");
+        let tables = checked.tables(module);
+        let ast = modules[0].ast();
+        let (call, res) = tables
+            .call_res
+            .iter()
+            .find(|(_, res)| res.target == CallTarget::Fn(take))
+            .unwrap();
+        let call = *call;
+        let ast::ExprKind::Call { args, .. } = ast.expr(call).kind.clone() else {
+            panic!("named fixture call")
+        };
+        let slot = |name: &str| {
+            tables
+                .pat_res
+                .iter()
+                .find_map(|(pat, res)| {
+                    let span = ast.pat(*pat).span;
+                    match res {
+                        PatRes::Binding(slot)
+                            if &source[span.start as usize..span.end as usize] == name =>
+                        {
+                            Some(*slot)
+                        }
+                        _ => None,
+                    }
+                })
+                .unwrap()
+        };
+        let marker = checked
+            .world
+            .structs
+            .iter()
+            .position(|info| info.name == "Marker")
+            .unwrap();
+        let value = |name: &str| Value::Struct {
+            id: crate::check::types::StructId(marker as u32),
+            fields: Heap::new(vec![Value::str(name)]),
+        };
+        let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+        for invalidated in [false, true] {
+            let mut output = Vec::new();
+            let mut stderr = Vec::new();
+            let result = {
+                let mut driver = crate::runtime::ProductionDriver::new(
+                    Vec::new(),
+                    TEST_SEED,
+                    &mut output,
+                    &mut stderr,
+                );
+                let mut interp =
+                    Interp::with_profile(&checked, &units, &mut driver, profile(4)).unwrap();
+                let mut root = interp.new_frame(module, checked.world.fn_info(main).body);
+                interp.write_slot(&mut root, slot("first"), value("first"));
+                interp.write_slot(
+                    &mut root,
+                    slot("values"),
+                    Value::List(WzList::new(if invalidated {
+                        Vec::new()
+                    } else {
+                        vec![Value::Int(1)]
+                    })),
+                );
+                interp.write_slot(&mut root, slot("guard"), value("guard"));
+                let supplied = tables.linear_temps[&args[2].value];
+                interp.write_slot(&mut root, supplied, value("supplied"));
+                let mut state = ResolvedCall::new(
+                    call,
+                    res.clone(),
+                    None,
+                    args.clone(),
+                    false,
+                    ast.expr(call).span,
+                );
+                state.next_param = res.args.len();
+                state.params = vec![
+                    Value::unit(),
+                    Value::unit(),
+                    value("supplied"),
+                    value("default"),
+                ];
+                state.writebacks = vec![
+                    (
+                        0,
+                        Place {
+                            root: NameRes::Local(slot("first")),
+                            projs: Vec::new(),
+                            span: ast.expr(args[0].value).span,
+                        },
+                    ),
+                    (
+                        1,
+                        Place {
+                            root: NameRes::Local(slot("values")),
+                            projs: vec![Proj::ListIdx(0)],
+                            span: ast.expr(args[1].value).span,
+                        },
+                    ),
+                ];
+                let mut machine = Machine::new(&mut interp, root);
+                let action = machine.next_param(state);
+                let (result, _) = machine.run_action(action);
+                assert_eq!(interp.depth.active(), 0);
+                assert!(interp.stack.is_empty());
+                result
+            };
+            if invalidated {
+                let panic = failure(result);
+                assert!(panic.message.contains("out of bounds"));
+                assert_eq!(panic.span, ast.expr(args[1].value).span);
+                assert_eq!(
+                    String::from_utf8(output).unwrap(),
+                    "closed default\nclosed supplied\nclosed guard\nclosed first\n"
+                );
+            } else {
+                assert!(result.is_ok());
+                assert_eq!(
+                    String::from_utf8(output).unwrap(),
+                    "closed default\nclosed supplied\n"
+                );
+            }
+            assert!(stderr.is_empty());
+        }
+    }
+
+    #[test]
+    fn failed_builtin_delivery_uses_its_canonical_caller_plan() {
+        let source = r#"
+resource Marker { name: String }
+fn close(value: Marker) uses io {
+    match value { Marker(name: name) => print("closed {name}") }
+}
+fn main() uses io {
+    var rows = [[Marker(name: "first")]]
+    let guard = Marker(name: "guard")
+    push(&rows[0], Marker(name: "new"))
+}
+"#;
+        let (modules, checked) = load(source);
+        let module = checked.entry;
+        let main = named(&checked, "main");
+        let tables = checked.tables(module);
+        let ast = modules[0].ast();
+        let (call, res) = tables
+            .call_res
+            .iter()
+            .find(|(_, res)| match res.target {
+                CallTarget::Builtin(id) => {
+                    checked.world.builtin(id).kind == crate::check::world::Builtin::ListPush
+                }
+                _ => false,
+            })
+            .unwrap();
+        let call = *call;
+        let ast::ExprKind::Call { args, .. } = ast.expr(call).kind.clone() else {
+            panic!("builtin fixture call")
+        };
+        let receiver = args[0].value;
+        let slot = |name: &str| {
+            tables
+                .pat_res
+                .iter()
+                .find_map(|(pat, res)| {
+                    let span = ast.pat(*pat).span;
+                    match res {
+                        PatRes::Binding(slot)
+                            if &source[span.start as usize..span.end as usize] == name =>
+                        {
+                            Some(*slot)
+                        }
+                        _ => None,
+                    }
+                })
+                .unwrap()
+        };
+        let marker = checked
+            .world
+            .structs
+            .iter()
+            .position(|info| info.name == "Marker")
+            .unwrap();
+        let value = |name: &str| Value::Struct {
+            id: crate::check::types::StructId(marker as u32),
+            fields: Heap::new(vec![Value::str(name)]),
+        };
+        let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+        let mut output = Vec::new();
+        let mut stderr = Vec::new();
+        let result = {
+            let mut driver = crate::runtime::ProductionDriver::new(
+                Vec::new(),
+                TEST_SEED,
+                &mut output,
+                &mut stderr,
+            );
+            let mut interp =
+                Interp::with_profile(&checked, &units, &mut driver, profile(4)).unwrap();
+            let mut root = interp.new_frame(module, checked.world.fn_info(main).body);
+            interp.write_slot(
+                &mut root,
+                slot("rows"),
+                Value::List(WzList::new(Vec::new())),
+            );
+            interp.write_slot(&mut root, slot("guard"), value("guard"));
+            let mut state =
+                ResolvedCall::new(call, res.clone(), None, args, false, ast.expr(call).span);
+            state.params = vec![Value::List(WzList::new(vec![value("first")])), value("new")];
+            state.writebacks = vec![(
+                0,
+                Place {
+                    root: NameRes::Local(slot("rows")),
+                    projs: vec![Proj::ListIdx(0)],
+                    span: ast.expr(receiver).span,
+                },
+            )];
+            let mut machine = Machine::new(&mut interp, root);
+            let action = machine.dispatch_resolved(state);
+            let (result, _) = machine.run_action(action);
+            assert_eq!(interp.depth.active(), 0);
+            assert!(interp.stack.is_empty());
+            result
+        };
+        let panic = failure(result);
+        assert!(panic.message.contains("out of bounds"));
+        assert_eq!(panic.span, ast.expr(receiver).span);
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "closed new\nclosed first\nclosed guard\n"
+        );
+        assert!(stderr.is_empty());
     }
 }

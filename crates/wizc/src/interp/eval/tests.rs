@@ -24,13 +24,13 @@ const NESTED_TERMINATION_CLEANUP: &str = include_str!(
     "../../../tests/fixtures/embedded/programs/guest_depth_tree/nested-termination-cleanup-01.wzi"
 );
 
-fn profile(max_call_depth: u32) -> ExecutionProfile {
+pub(super) fn profile(max_call_depth: u32) -> ExecutionProfile {
     ExecutionOptions { max_call_depth }
         .validate()
         .expect("supported limit")
 }
 
-fn load(source: &str) -> (Vec<ModuleData>, Checked) {
+pub(super) fn load(source: &str) -> (Vec<ModuleData>, Checked) {
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
     ])
@@ -51,7 +51,7 @@ fn load(source: &str) -> (Vec<ModuleData>, Checked) {
     (modules, checked)
 }
 
-fn named(checked: &Checked, name: &str) -> FnId {
+pub(super) fn named(checked: &Checked, name: &str) -> FnId {
     let index = checked
         .world
         .fns
@@ -84,7 +84,7 @@ fn run(source: &str, limit: u32, name: &str) -> (String, Flow<Value>) {
     (String::from_utf8(out).expect("text output"), result)
 }
 
-fn failure(result: Flow<Value>) -> Panic {
+pub(super) fn failure(result: Flow<Value>) -> Panic {
     match result {
         Err(signal) => match *signal {
             Signal::Panic(panic) => panic,
@@ -543,4 +543,84 @@ fn drivers_finish_once_after_success_root_refusal_and_configuration_refusal() {
             }
         }
     }
+}
+
+#[test]
+fn copy_inout_fields_keep_complete_nominal_owners_on_failure_and_refill_on_success() {
+    for (ty, initial, mutation, before, after) in [
+        ("Int", "1", "field += 1", "1", "2"),
+        (
+            "String",
+            "\"before\"",
+            "field = \"after\"",
+            "before",
+            "after",
+        ),
+        ("List<Int>", "[1]", "field.push(2)", "[1]", "[1, 2]"),
+    ] {
+        for fails in [false, true] {
+            let stop = if fails { "let zero = 1 / 0" } else { "" };
+            let source = format!(
+                r#"
+resource Owner {{ field: {ty} }}
+fn close(value: Owner) uses io {{
+    match value {{ Owner(field: field) => print("closed {{field}}") }}
+}}
+fn change(field: inout {ty}) {{
+    {mutation}
+    {stop}
+}}
+fn main() uses io {{
+    var owner = Owner(field: {initial})
+    change(&owner.field)
+}}
+"#
+            );
+            let (output, result) = run(&source, 8, "main");
+            assert_eq!(
+                output,
+                format!("closed {}\n", if fails { before } else { after })
+            );
+            if fails {
+                assert_eq!(failure(result).message, "division by zero");
+            } else {
+                assert!(result.is_ok());
+            }
+        }
+    }
+}
+
+#[test]
+fn resolved_named_ufcs_seating_preserves_disjoint_move_and_copy_siblings() {
+    let source = r#"
+resource Marker { name: String }
+struct Pair { first: Marker, count: Int, second: Marker }
+fn close(value: Marker) uses io {
+    match value { Marker(name: name) => print("closed {name}") }
+}
+fn change(first: inout Marker, count: inout Int, second: inout Marker, extra: Int = 3) uses io {
+    first.name = "changed first"
+    count += extra
+    second.name = "changed second"
+}
+fn forward<T>(value: inout T) {}
+fn index(value: Int) -> Int uses io {
+    print("index {value}")
+    value
+}
+fn main() uses io {
+    var pair = Pair(first: Marker(name: "first"), count: 1, second: Marker(name: "second"))
+    pair.first.change(second: &pair.second, count: &pair.count)
+    forward(&pair.first)
+    var counts = [10, 20]
+    change(second: &pair.second, count: &counts[index(1)], first: &pair.first)
+    print("counts {counts}, original {pair.count}")
+}
+"#;
+    let (output, result) = run(source, 8, "main");
+    assert!(result.is_ok());
+    assert_eq!(
+        output,
+        "index 1\ncounts [10, 23], original 4\nclosed changed second\nclosed changed first\n"
+    );
 }
