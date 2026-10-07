@@ -832,3 +832,19 @@ publication control therefore admits 20 work and 672 storage, replacing 19 work 
 the same storage. Its exact and one-unit-short boundaries still test success and refusal.
 The first member-fit candidate admission likewise includes four root obligations,
 replacing three; every existing error, cancellation and panic boundary remains exercised.
+
+## 2026-10-07: diagnostic line-index consumption
+
+Session diagnostic projection borrows each module's retained source-position index after
+the existing complete snapshot validation. That validation still checks all source text,
+phase identities and module metadata against the admitted snapshot. Standalone program
+views build and normally retire their own temporary indices. Neither path changes
+diagnostic ordering, scalar coordinates or payloads.
+
+Controls compare complete diagnostic values for Unicode and CRLF sources, including
+labels and fix-its, real semantic errors and empty results. A separate accounting control
+validates both views equally and proves that the standalone path's additional work and
+storage equal precisely the construction and normal retirement of its temporary indices.
+Exact and one-unit-short limits, cancellation and mutated snapshots retain their typed
+refusals. This establishes index consumption at diagnostic projection; it does not qualify
+the integrated compiler-scale latency gate.
