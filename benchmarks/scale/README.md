@@ -59,17 +59,31 @@ Each run reports the following operations and their outcomes:
 | `concurrent_clients` | actual client threads sending bounded requests to one published session owner; queue, service, submission/backpressure and end-to-end times remain separate |
 
 `*_checks` and per-operation `query_counts` come from `Session::query_counts`: actual
-lex, parse, lower, analyze and whole-program check executions. A program-cache hit can
+lex, parse, lower, analyze and whole-program check executions in ordinary operations;
+these legacy counters exclude speculative candidate work. A program-cache hit can
 still consume source validation and retirement work, so each edit also records its
 published compiler request's cumulative work/storage usage and revision. At the initial
 harness checkpoint, definition-level inference reuse and global-summary identities were
-unavailable. The current harness consumes actual cumulative inference execution/reuse
-counts, including discarded preparation work, and compares opaque immutable result
-identities around edits. Identity snapshots have their own request usage and elapsed
+unavailable. The current harness consumes actual cumulative inference, linearity, effect,
+reach and contextual determinism execution/reuse counts, including speculative and
+discarded preparation work.
+Effect iterations and component solves remain distinct actual counters. It
+compares opaque immutable result identities around edits, matching each owner at most
+once within its module, name and declaration kind; overloaded declarations cannot reuse
+one match twice. Optional absent owners are counted separately from changed owners.
+Identity snapshots have their own request usage and elapsed
 times, outside the edit latency, and are released before resident-memory observations.
-Global-summary identities and the final integrated G-028 qualification remain pending.
-Both tiers refuse missing inference reuse or retained-identity evidence for the known
-implementation edit. No synthetic body count substitutes for actual result ownership.
+Channel-shape ownership is explicitly unavailable at this checkpoint, pending its
+genuine producer. Both tiers refuse missing phase evidence, so this checkpoint cannot
+establish final G-028 qualification. For each body-analysis phase, the known
+implementation edit must execute real work, reuse unchanged
+results, retain at least one actual owner and replace at least one body owner. Channel
+shapes instead require zero executions and complete owner retention for this numeric
+body edit; the separate exported-type edit must execute shape analysis and replace a
+real shape owner. Effect component solves must be positive and cannot exceed actual
+iterations for the changed function. No synthetic body count
+substitutes for actual result ownership. Snapshot collection and comparison finish before
+later resident-memory observations; their retained Arcs are released there.
 
 Editor projections retain private source-coordinate and expression/pattern interval
 indices. Before reading semantic facts they validate every public module's full source,

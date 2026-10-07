@@ -147,6 +147,12 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         .iter()
         .find(|entry| entry.result.key.name == "use_it")
         .unwrap();
+    let id = checked
+        .world()
+        .fns
+        .iter()
+        .position(|info| info.name == "use_it")
+        .unwrap();
     let result = &entry.linearity.as_ref().unwrap().result;
     let exercise = |budget: &dyn Budget| {
         let rebinding = rebind::Rebinding {
@@ -210,7 +216,99 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             copied,
         )?;
         retire::finish(budget, assembly, Ok(()))?;
-        retire::finish(budget, stored, Ok(()))
+        retire::finish(budget, stored, Ok(()))?;
+        let copied = entry
+            .determinism
+            .as_ref()
+            .unwrap()
+            .result
+            .rebound(&rebinding)?;
+        let mut bodies = retire::admit(budget, 1, Vec::new)?;
+        reserve_vec(budget, &mut bodies, &mut 0, copied.reads.bodies.len())?;
+        for callee in copied.reads.bodies.iter() {
+            budget.nodes(1)?;
+            let owner = RetirementPermit::new(budget, 2)?;
+            let key = &catalog.keys.functions[callee.0 as usize];
+            let position = archive.find_position(budget, key)?.unwrap();
+            let body = body::StoredBody::share(budget, &archive.bodies[position].result)?;
+            bodies.push(owner.create(|| (*callee, body)).into_inner());
+        }
+        let mut effects = retire::admit(budget, 1, Vec::new)?;
+        reserve_vec(budget, &mut effects, &mut 0, copied.reads.effects.len())?;
+        for callee in copied.reads.effects.iter() {
+            budget.nodes(2)?;
+            let owner = RetirementPermit::new(budget, 2)?;
+            let summary = checked.effects().fns[callee.0 as usize].copy_in(budget)?;
+            effects.push(owner.create(|| (*callee, summary)).into_inner());
+        }
+        let (assembly, stored) = globals::StoredDiagnostics::prepare(
+            budget,
+            checked.world(),
+            &catalog,
+            &coordinates,
+            &bindings,
+            STD_MODULES,
+            &entry.result.key,
+            entry.span,
+            copied,
+            bodies,
+            effects,
+        )?;
+        retire::finish(budget, assembly, Ok(()))?;
+        retire::finish(budget, stored, Ok(()))?;
+        let mut current = InferenceArchive::new(budget)?;
+        let mut capacities = [0, 0];
+        current.push(
+            budget,
+            body::StoredBody::share(budget, &entry.result)?,
+            entry.span,
+            &mut capacities,
+        )?;
+        current.bodies[0].linearity = Some(globals::StoredLinear::share(
+            budget,
+            entry.linearity.as_ref().unwrap(),
+        )?);
+        for callee in entry
+            .determinism
+            .as_ref()
+            .unwrap()
+            .result
+            .reads
+            .bodies
+            .iter()
+        {
+            let key = &catalog.keys.functions[callee.0 as usize];
+            if current.find_position(budget, key)?.is_some() {
+                continue;
+            }
+            let position = archive.find_position(budget, key)?.unwrap();
+            let dependency = &archive.bodies[position];
+            current.push(
+                budget,
+                body::StoredBody::share(budget, &dependency.result)?,
+                dependency.span,
+                &mut capacities,
+            )?;
+        }
+        let mut pass = globals::ReachPass {
+            world: checked.world(),
+            catalog: &catalog,
+            coordinates: &coordinates,
+            bindings: &bindings,
+            current: &mut current,
+            previous: Some(&archive),
+            counters: &counters,
+        };
+        let loaded = pass
+            .diagnostics_load(
+                budget,
+                crate::check::linear::Definition::Function(crate::check::types::FnId(id as u32)),
+                checked.effects(),
+                |_| false,
+            )?
+            .unwrap();
+        retire::finish(budget, loaded, Ok(()))?;
+        retire::finish(budget, current, Ok(()))
     };
     let measured = CompilerControl::new(CompilerProfile::default());
     exercise(&measured).unwrap();
@@ -438,6 +536,8 @@ fn repeated_edits_retain_only_active_spare_and_explicit_client_results() {
     let mut displaced = Vec::new();
     let mut displaced_linearity = Vec::new();
     let mut displaced_effects = Vec::new();
+    let mut displaced_reach = Vec::new();
+    let mut displaced_determinism = Vec::new();
     for edit in 1..=16 {
         let before = session.semantic_query_counts();
         session.edit("main.wzi", source(edit)).unwrap();
@@ -472,6 +572,12 @@ fn repeated_edits_retain_only_active_spare_and_explicit_client_results() {
         displaced_effects.push(Arc::downgrade(
             &changed.effect_identity.as_ref().unwrap().result,
         ));
+        displaced_reach.push(Arc::downgrade(
+            &changed.reach_identity.as_ref().unwrap().result,
+        ));
+        displaced_determinism.push(Arc::downgrade(
+            &changed.determinism_identity.as_ref().unwrap().result,
+        ));
         drop(current);
         for old in displaced.iter().take(displaced.len().saturating_sub(2)) {
             assert!(old.upgrade().is_none());
@@ -485,6 +591,18 @@ fn repeated_edits_retain_only_active_spare_and_explicit_client_results() {
         for old in displaced_effects
             .iter()
             .take(displaced_effects.len().saturating_sub(2))
+        {
+            assert!(old.upgrade().is_none());
+        }
+        for old in displaced_reach
+            .iter()
+            .take(displaced_reach.len().saturating_sub(2))
+        {
+            assert!(old.upgrade().is_none());
+        }
+        for old in displaced_determinism
+            .iter()
+            .take(displaced_determinism.len().saturating_sub(2))
         {
             assert!(old.upgrade().is_none());
         }
@@ -857,6 +975,7 @@ fn complete_table_rebinding_preserves_batch_facts_at_identity() {
                 (
                     STD_MODULES + index,
                     rebind::ModuleBinding {
+                        target: STD_MODULES + index,
                         expr_capacity: 0,
                         pat_capacity: 0,
                         span_capacity: 0,
@@ -1206,4 +1325,78 @@ impl Budget for Stops {
         self.admissions.set(index);
         self.stop(true, index)
     }
+}
+
+#[test]
+fn determinism_diagnostic_modules_rebind_after_module_reordering() {
+    let helper = include_str!("../../../tests/fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi").replace("fn helper", "pub fn helper").replace("fn main", "pub fn probe");
+    let build = |reordered: bool| {
+        let main = project::analyze_source(
+            "main",
+            "main.wzi",
+            "import helpers as helpers\nfn main() {}\n".to_owned(),
+        )
+        .unwrap();
+        let helper = project::analyze_source("helpers", "helpers.wzi", helper.clone()).unwrap();
+        project::with_prelude(if reordered {
+            vec![helper, main]
+        } else {
+            vec![main, helper]
+        })
+        .unwrap()
+    };
+    let old_modules = build(false);
+    let new_modules = build(true);
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let counters = InferenceCounters::default();
+    let mut old_archive = None;
+    let old = project::check_modules_recording_inner(
+        &budget,
+        &old_modules,
+        0,
+        None,
+        None,
+        &counters,
+        &mut old_archive,
+    )
+    .unwrap();
+    let _old = old.prepare_publish(&budget, Ok(())).unwrap().publish();
+    let old_archive = old_archive.unwrap();
+    let mut new_archive = None;
+    let reused = project::check_modules_recording_inner(
+        &budget,
+        &new_modules,
+        1,
+        None,
+        Some(&old_archive),
+        &counters,
+        &mut new_archive,
+    )
+    .unwrap();
+    let reused = reused.prepare_publish(&budget, Ok(())).unwrap().publish();
+    let fresh = project::check_modules(&new_modules, 1).unwrap();
+    assert_eq!(reused.module_tables(), fresh.module_tables());
+    assert_eq!(reused.effects().fns, fresh.effects().fns);
+    let new_archive = new_archive.unwrap();
+    let old = old_archive
+        .bodies
+        .iter()
+        .find(|entry| entry.result.key.module == "helpers" && entry.result.key.name == "probe")
+        .unwrap();
+    let new = new_archive
+        .bodies
+        .iter()
+        .find(|entry| entry.result.key.module == "helpers" && entry.result.key.name == "probe")
+        .unwrap();
+    assert!(Arc::ptr_eq(
+        old.determinism.as_ref().unwrap(),
+        new.determinism.as_ref().unwrap()
+    ));
+    assert!(
+        reused.module_tables()[0]
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "deterministic-channel-aliased")
+    );
+    assert!(reused.module_tables()[1].diagnostics.is_empty());
 }

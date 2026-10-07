@@ -41,7 +41,21 @@ function Thresholds($record, [string]$tier) {
     }
     $semantic = $record.implementation_edit.semantic_query_counts
     $identity = $record.implementation_edit.result_identities
-    if ($null -eq $semantic.inference_executions -or $null -eq $semantic.inference_reuses -or $semantic.inference_executions -le 0 -or $semantic.inference_reuses -le 0 -or $identity.status -ne "completed" -or $identity.same_immutable_result -le 0) { $failures += "semantic_reuse_evidence" }
+    foreach ($phase in @("inference", "linearity", "effect", "reach", "determinism", "channel_shape")) {
+        $executions = $semantic.("${phase}_executions")
+        $reuses = $semantic.("${phase}_reuses")
+        $owners = $identity.phases.$phase
+        $complete = $true
+        foreach ($field in @("before", "after", "same_immutable_result", "unmatched_before", "unmatched_after", "absent_before", "absent_after")) {
+            if ($null -eq $owners.$field -or $owners.$field -lt 0) { $complete = $false }
+        }
+        $changed = if ($phase -eq "channel_shape") { $executions -eq 0 -and $owners.unmatched_after -eq 0 -and $owners.unmatched_before -eq 0 } else { $executions -gt 0 -and $owners.unmatched_after -gt 0 }
+        if ($null -eq $executions -or $null -eq $reuses -or -not $changed -or $reuses -le 0 -or $identity.status -ne "completed" -or $owners.status -ne "completed" -or -not $complete -or $owners.before -le 0 -or $owners.after -le 0 -or $owners.same_immutable_result -le 0 -or $owners.before -ne ($owners.same_immutable_result + $owners.unmatched_before) -or $owners.after -ne ($owners.same_immutable_result + $owners.unmatched_after)) { $failures += "semantic_reuse_evidence_$phase" }
+    }
+    $shapeChanged = $record.exported_type.edit
+    $shapeOwners = $shapeChanged.result_identities.phases.channel_shape
+    if ($null -eq $shapeChanged.semantic_query_counts.channel_shape_executions -or $shapeChanged.semantic_query_counts.channel_shape_executions -le 0 -or $shapeChanged.result_identities.status -ne "completed" -or $shapeOwners.status -ne "completed" -or $null -eq $shapeOwners.unmatched_after -or $shapeOwners.unmatched_after -le 0 -or $null -eq $shapeOwners.after -or $null -eq $shapeOwners.same_immutable_result -or $shapeOwners.same_immutable_result -lt 0 -or $shapeOwners.after -ne ($shapeOwners.same_immutable_result + $shapeOwners.unmatched_after)) { $failures += "channel_shape_change_evidence" }
+    if ($null -eq $semantic.effect_iterations -or $null -eq $semantic.effect_component_solves -or $semantic.effect_component_solves -le 0 -or $semantic.effect_iterations -lt $semantic.effect_executions -or $semantic.effect_component_solves -gt $semantic.effect_iterations) { $failures += "effect_work_evidence" }
     if ($record.cancellation.outcome -ne "compiler-cancelled" -or -not $record.cancellation.signalled -or $null -eq $record.cancellation.answer_after_cancel_ns -or [decimal]$record.cancellation.answer_after_cancel_ns -ge 5000000) { $failures += "cancellation" }
     if ($tier -eq "B") {
         if ($record.process.memory_status -ne "sampled" -or $record.process.memory_samples -le 0 -or $record.process.peak_working_set_bytes -le 0) { $failures += "resident_memory" }

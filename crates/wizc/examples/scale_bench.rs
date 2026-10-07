@@ -271,11 +271,30 @@ macro_rules! counts {
 }
 
 fn semantic_counts(value: wizc::SemanticQueryCounts) -> Value {
-    json!({"inference_executions":value.inference_executions,"inference_reuses":value.inference_reuses})
+    json!({"inference_executions":value.inference_executions,"inference_reuses":value.inference_reuses,
+        "linearity_executions":value.linearity_executions,"linearity_reuses":value.linearity_reuses,
+        "effect_executions":value.effect_executions,"effect_reuses":value.effect_reuses,
+        "effect_iterations":value.effect_iterations,"effect_component_solves":value.effect_component_solves,
+        "reach_executions":value.reach_executions,"reach_reuses":value.reach_reuses,
+        "determinism_executions":value.determinism_executions,"determinism_reuses":value.determinism_reuses})
 }
 
 fn semantic_delta(before: wizc::SemanticQueryCounts, after: wizc::SemanticQueryCounts) -> Value {
-    json!({"inference_executions":after.inference_executions-before.inference_executions,"inference_reuses":after.inference_reuses-before.inference_reuses})
+    let before = semantic_counts(before);
+    let after = semantic_counts(after);
+    Value::Object(
+        after
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.clone(),
+                    json!(value.as_u64().unwrap() - before[name].as_u64().unwrap()),
+                )
+            })
+            .collect(),
+    )
 }
 
 fn identities(
@@ -291,27 +310,63 @@ fn identities(
     ))
 }
 
+fn phase_identity_comparison<T: PartialEq>(
+    before: &[wizc::check::InferenceResult],
+    after: &[wizc::check::InferenceResult],
+    select: fn(&wizc::check::InferenceResult) -> Option<&T>,
+) -> Value {
+    let mut groups = std::collections::HashMap::<_, Vec<_>>::new();
+    let mut present_before = 0;
+    for row in before {
+        let Some(identity) = select(row) else {
+            continue;
+        };
+        present_before += 1;
+        groups
+            .entry((&row.module, &row.name, format!("{:?}", row.kind)))
+            .or_default()
+            .push(identity);
+    }
+    let mut retained = 0;
+    let mut present_after = 0;
+    for row in after {
+        let Some(identity) = select(row) else {
+            continue;
+        };
+        present_after += 1;
+        if let Some(previous) = groups.get_mut(&(&row.module, &row.name, format!("{:?}", row.kind)))
+            && let Some(index) = previous.iter().position(|old| *old == identity)
+        {
+            previous.swap_remove(index);
+            retained += 1;
+        }
+    }
+    json!({"status":"completed","before":present_before,"after":present_after,
+        "absent_before":before.len()-present_before,"absent_after":after.len()-present_after,
+        "same_immutable_result":retained,"unmatched_before":present_before-retained,"unmatched_after":present_after-retained})
+}
+
 fn identity_comparison(
     before: Vec<wizc::check::InferenceResult>,
     after: Vec<wizc::check::InferenceResult>,
 ) -> Value {
-    let mut groups = std::collections::HashMap::<_, Vec<_>>::new();
-    for row in &before {
-        groups
-            .entry((&row.module, &row.name, format!("{:?}", row.kind)))
-            .or_default()
-            .push(&row.identity);
-    }
-    let mut retained = 0;
-    for row in &after {
-        if groups
-            .get(&(&row.module, &row.name, format!("{:?}", row.kind)))
-            .is_some_and(|previous| previous.iter().any(|identity| **identity == row.identity))
-        {
-            retained += 1;
-        }
-    }
-    json!({"status":"completed","before":before.len(),"after":after.len(),"same_immutable_result":retained,"unmatched_before":before.len()-retained,"unmatched_after":after.len()-retained,"identity":"opaque Arc-backed inference result equality; grouped by module/name/kind, including overloads","retention":"all explicit identity snapshots and comparison groups released before later resident-memory samples"})
+    let inference = phase_identity_comparison(&before, &after, |row| Some(&row.identity));
+    let mut report = inference.clone();
+    report["phases"] = json!({
+        "inference":inference,
+        "linearity":phase_identity_comparison(&before, &after, |row| row.linearity_identity.as_ref()),
+        "effect":phase_identity_comparison(&before, &after, |row| row.effect_identity.as_ref()),
+        "reach":phase_identity_comparison(&before, &after, |row| row.reach_identity.as_ref()),
+        "determinism":phase_identity_comparison(&before, &after, |row| row.determinism_identity.as_ref()),
+        "channel_shape":{"status":"unavailable","reason":"producer not present at this source revision"}
+    });
+    report["identity"] = json!(
+        "actual opaque Arc-backed result equality; one-to-one within module/name/kind, including overloads; absent optional owners reported separately"
+    );
+    report["retention"] = json!(
+        "all explicit identity snapshots and comparison groups released before later resident-memory samples"
+    );
+    report
 }
 
 fn distribution(values: &[u128]) -> Value {
@@ -796,6 +851,19 @@ mod tests {
                 > 0
         );
         assert_eq!(edit["result_identities"]["unmatched_after"], 1);
+        for phase in ["inference", "linearity", "effect", "reach", "determinism"] {
+            let counts = &edit["semantic_query_counts"];
+            assert_eq!(counts[format!("{phase}_executions")], 1);
+            assert!(counts[format!("{phase}_reuses")].as_u64().unwrap() > 0);
+            let owners = &edit["result_identities"]["phases"][phase];
+            assert_eq!(owners["status"], "completed");
+            assert!(owners["same_immutable_result"].as_u64().unwrap() > 0);
+            assert_eq!(owners["unmatched_after"], 1);
+        }
+        assert_eq!(
+            edit["result_identities"]["phases"]["channel_shape"]["status"],
+            "unavailable"
+        );
 
         let published = session.source("main.wzi").unwrap().unwrap().to_string();
         let revision = session.revision("main.wzi").unwrap();
@@ -852,6 +920,49 @@ mod tests {
             client_result(7, failed),
             vec![json!({"client":7,"repeat":null,"status":"worker-panic"})]
         );
+    }
+
+    #[test]
+    fn phase_owner_matching_is_one_to_one_and_reports_absent_owners() {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let session = Session::from_buffer_with_request(&request, "main.wzi",
+            "let number: Int = 1\nfn pick(x: Int) -> Int { x }\nfn pick(x: String) -> String { x }\nfn main() {\nlet _ = pick(number)\nlet _ = pick(\"a\")\n}\n").unwrap();
+        let (rows, _) = identities(&session).unwrap();
+        let found = diagnostics(&session).unwrap();
+        assert_eq!(found["errors"], 0, "{found}");
+        let duplicate = |row: &wizc::check::InferenceResult| wizc::check::InferenceResult {
+            module: row.module.clone(),
+            name: row.name.clone(),
+            kind: row.kind,
+            declaration: row.declaration,
+            identity: row.identity.clone(),
+            linearity_identity: row.linearity_identity.clone(),
+            effect_identity: row.effect_identity.clone(),
+            reach_identity: row.reach_identity.clone(),
+            determinism_identity: row.determinism_identity.clone(),
+        };
+        let picks: Vec<_> = rows
+            .iter()
+            .filter(|row| row.module == "main" && row.name == "pick")
+            .collect();
+        assert_eq!(picks.len(), 2);
+        let before = vec![duplicate(picks[0]), duplicate(picks[1])];
+        let after = vec![duplicate(picks[0]), duplicate(picks[0])];
+        let report = identity_comparison(before, after);
+        for phase in ["inference", "linearity", "effect", "reach", "determinism"] {
+            assert_eq!(
+                report["phases"][phase]["same_immutable_result"], 1,
+                "{phase}: {report}"
+            );
+            assert_eq!(report["phases"][phase]["unmatched_before"], 1);
+            assert_eq!(report["phases"][phase]["unmatched_after"], 1);
+        }
+        let constant = rows.iter().find(|row| row.name == "number").unwrap();
+        let report = identity_comparison(vec![duplicate(constant)], vec![duplicate(constant)]);
+        assert_eq!(report["phases"]["inference"]["same_immutable_result"], 1);
+        assert_eq!(report["phases"]["reach"]["before"], 0);
+        assert_eq!(report["phases"]["reach"]["absent_before"], 1);
+        assert_eq!(report["phases"]["reach"]["absent_after"], 1);
     }
 
     #[test]

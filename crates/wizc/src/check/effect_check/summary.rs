@@ -223,7 +223,7 @@ impl FnEffects {
         Ok(changed)
     }
 
-    pub(super) fn equal_for<M: Materializer>(
+    pub(in crate::check) fn equal_for<M: Materializer>(
         &self,
         meter: &M,
         other: &Self,

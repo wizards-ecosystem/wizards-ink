@@ -35,6 +35,11 @@ pub(in crate::check) trait Publication: Retirement {
 pub(in crate::check) struct Transferred<T>(T);
 
 impl<T> Transferred<T> {
+    // The owner must already have its abnormal retirement admitted.
+    pub(in crate::check) fn from_owned(value: T) -> Self {
+        Self(value)
+    }
+
     pub(in crate::check) fn as_ref(&self) -> &T {
         &self.0
     }
@@ -238,6 +243,18 @@ impl<T: Retirement> PreparedTransferredVecExtend<'_, T> {
         target.extend(values.into_inner());
         *capacity = next_capacity;
         Ok(())
+    }
+}
+
+impl<T: Retirement> Retirement for TransferredVec<T> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        let mut work = 1;
+        for value in self.as_slice() {
+            budget.work(1)?;
+            work = add(budget, work, value.retirement_work_in(budget)?)?;
+        }
+        Ok(work)
     }
 }
 

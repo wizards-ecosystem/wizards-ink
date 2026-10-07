@@ -310,6 +310,7 @@ impl<'a> Checker<'a, '_> {
                 self.enter_builtin(expr, id, actuals, type_args, work)
             }
             Some(CallTarget::Fn(id)) => {
+                self.read_summary(id)?;
                 let found = &self.effects.fns[id.0 as usize];
                 let crosses = if found.unknown {
                     true
@@ -336,7 +337,7 @@ impl<'a> Checker<'a, '_> {
                 }
                 if work.state.discover_scopes
                     && work.state.call_context.is_none()
-                    && self.workspace.reaches(id)
+                    && self.read_reach(id)?
                 {
                     self.check_channel_aliasing(module, expr, id, actuals)?;
                 }
@@ -495,6 +496,7 @@ impl<'a> Checker<'a, '_> {
         call_site: Site,
         work: &mut Traversal<'a>,
     ) -> Result<(), CompilerError> {
+        self.read_body(id)?;
         let info = self.world.fn_info(id);
         if self
             .workspace

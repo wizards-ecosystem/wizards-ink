@@ -145,7 +145,9 @@ impl Checker<'_> {
             self.budget.work(1)?;
             if text_eq(self.budget, field_name, name)? {
                 let field = self.instantiate_ty(field, args)?;
-                return Ok(matches!(&field, Ty::Fn(..)).then_some((index as u32, field)));
+                return Ok(
+                    matches!(self.shallow(&field)?, Ty::Fn(..)).then_some((index as u32, field))
+                );
             }
         }
         Ok(None)

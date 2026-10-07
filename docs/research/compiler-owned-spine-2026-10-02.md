@@ -848,3 +848,67 @@ storage equal precisely the construction and normal retirement of its temporary 
 Exact and one-unit-short limits, cancellation and mutated snapshots retain their typed
 refusals. This establishes index consumption at diagnostic projection; it does not qualify
 the integrated compiler-scale latency gate.
+
+## 2026-10-07: consumed contextual determinism diagnostics
+
+Functions and test blocks now retain immutable determinism diagnostic results. The same
+canonical scanner produces fresh results and supplies the facts used by reuse. It records
+actual named-body traversal, complete effect-summary reads, and both positive and negative
+deterministic-scope reach reads. Reuse requires the unchanged inference and linearity
+owners, valid consumed bindings, identical owners for every traversed callee body, and
+identical rebound effect and reach summaries. A changed numeric callee whose summaries
+stay equal therefore preserves its caller's real diagnostic owner; a contextual channel or
+callable traversal rechecks when the actual traversed implementation changes.
+
+Diagnostics retain their explicit module and consumed AST and span bindings. Recording
+happens at the canonical output event, so each body result owns precisely the diagnostics
+that its scan emits, including contextual output. Rebinding derives each current module
+from the same consumed span-owner mappings used for its diagnostic coordinates. It refuses
+inconsistent mappings. Prior bodies' output remains outside the result, and all outputs are
+still published through the existing atomic program gate.
+
+A source control swaps two returned channel paths while preserving the complete function
+signature and both parameters' escape properties. Main retains its inference owner but
+replaces its diagnostic owner, removing the alias refusal and matching fresh checking.
+Another control inserts a declaration before an unchanged refusal: only the new body runs
+determinism again, the old bodies retain their real diagnostic owners, and their diagnostics
+rebind to the current coordinates. A two-module control preserves the actual imported
+module output owner through a source shift, and a recorded batch control reverses module
+order while reusing the real diagnostic Arc and publishing its diagnostic under the new
+module ID. Both compare complete tables with fresh checking. The repeated-edit retention
+control now includes reach
+and diagnostic owners alongside inference, linearity and effects.
+
+Construction, dependency validation, rebinding and full payload retirement share the
+request budget. The focused global-owner control covers exact and one-unit-short work
+and storage, and every admission and poll under ordinary failure, cancellation and panic.
+The transferred diagnostic vector has one normal payload-retirement implementation shared
+by effect and determinism results. Retained callee owners point to inference results, never
+back to global result archives; active, spare and explicit client owners bound retention.
+
+Channel-shape decomposition and the final widened scale gate remain required. These
+semantic controls establish no latency bound.
+
+### 2026-10-07: Transitive nominal shape invalidation control
+
+Contextual diagnostic reuse also requires unchanged transitive nominal outlines.
+The inference owner captures its own signature and every consumed binding, then
+follows nominal references through field types, variant payloads and generic
+arguments. Revalidation compares each captured outline before retaining the
+inference owner on which contextual diagnostics depend. The public incremental
+control changes an imported leaf field from `Int` to `Channel<Int>` beneath a
+generic wrapper in another module, with both acyclic and recursive nominal graphs.
+The unchanged consumer receives new inference and diagnostic owners, and its full
+checked tables, effect summaries and diagnostics equal fresh checking. This
+control validates the existing dependency path; reusable channel-shape summaries
+and their recursive solver remain a separate pending delivery.
+
+### 2026-10-07: Shared-type consumer integration
+
+The combined checker controls found two additional consumers of inferred-type sharing.
+Callable-field selection now inspects the unifier's shallow type before recognizing a
+function field, so an interned function type remains callable. The existing generic
+callable-field comparison control preserves its original acceptance. Receiver-viability
+lifecycle controls include the fourth unifier-root obligation for the canonical-term
+head map; the admission counts change only from one three-work obligation to one
+four-work obligation, and every existing abnormal-exit injection remains exercised.
