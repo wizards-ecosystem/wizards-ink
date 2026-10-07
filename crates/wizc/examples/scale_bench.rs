@@ -55,6 +55,14 @@ fn library(index: usize) -> String {
     source
 }
 
+fn exported_type_edit(source: &str) -> String {
+    source.replacen("label: String", "label: Bool", 1).replacen(
+        "label: \"record\"",
+        "label: true",
+        1,
+    )
+}
+
 fn entry(modules: usize) -> String {
     let mut source = String::new();
     for module in 0..modules {
@@ -778,7 +786,7 @@ fn run(options: &Options) -> Value {
     }
     if options.shape != "selfhost" {
         for (class, changed) in [
-            ("exported_type", source.replacen("id: Int", "id: Float", 1)),
+            ("exported_type", exported_type_edit(&source)),
             (
                 "semantic_summary",
                 source.replacen(
@@ -985,6 +993,31 @@ mod tests {
         assert_eq!(
             client_result(7, failed),
             vec![json!({"client":7,"repeat":null,"status":"worker-panic"})]
+        );
+    }
+
+    #[test]
+    fn generated_exported_type_edit_is_well_typed_and_replaces_a_real_shape() {
+        let source = format!("{}\nfn main() {{}}\n", library(0));
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let mut session = Session::from_buffer_with_request(&request, "main.wzi", &source).unwrap();
+        request.try_publish().unwrap();
+        let changed = exported_type_edit(&source);
+        assert_ne!(source, changed);
+        let edit = edit_sample(&mut session, "main.wzi", &changed);
+        assert_eq!(edit["outcome"]["errors"], 0, "{edit}");
+        assert_eq!(edit["semantic_query_counts"]["channel_shape_executions"], 1);
+        let shapes = &edit["result_identities"]["phases"]["channel_shape"];
+        assert_eq!(shapes["unmatched_before"], 1);
+        assert_eq!(shapes["unmatched_after"], 1);
+        assert!(shapes["same_immutable_result"].as_u64().unwrap() > 0);
+        let fresh_request = CompilerRequest::new(CompilerProfile::default());
+        let fresh =
+            Session::from_buffer_with_request(&fresh_request, "main.wzi", &changed).unwrap();
+        fresh_request.try_publish().unwrap();
+        assert_eq!(
+            session.checked.module_tables(),
+            fresh.checked.module_tables()
         );
     }
 
