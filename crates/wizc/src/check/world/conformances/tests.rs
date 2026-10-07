@@ -599,15 +599,44 @@ fn control(work: u64, storage: u64) -> CompilerControl {
 }
 
 #[test]
+fn nested_interface_argument_retirement_visits_every_owned_type_and_container() {
+    let values = vec![Ty::Map(
+        Box::new(Ty::Tuple(vec![Ty::Int, Ty::Bool])),
+        Box::new(Ty::List(Box::new(Ty::Str))),
+    )];
+    // Vector, map and its boxes, tuple and its vector, two leaves, list and its box, leaf.
+    let work = 1 + 3 + 2 + 1 + 1 + 2 + 1;
+    let exact = control(work, 0);
+    prepare_ty_vector_drop(&values, &Controlled(&exact)).unwrap();
+    assert_eq!(exact.usage().work, work);
+    let short = control(work - 1, 0);
+    assert!(matches!(
+        prepare_ty_vector_drop(&values, &Controlled(&short)),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+    let cancelled = CompilerControl::new(CompilerProfile::default());
+    cancelled.cancel_handle().cancel();
+    assert_eq!(
+        prepare_ty_vector_drop(&values, &Controlled(&cancelled)),
+        Err(CompilerError::Cancelled)
+    );
+    assert_eq!(cancelled.usage().work, 0);
+}
+
+#[test]
 fn entailment_has_an_exact_budget_and_refuses_cleanly_below_it_or_cancelled() {
     let mut world = World::new();
-    let describe = interface(&mut world, "Describe", 0);
+    let describe = interface(&mut world, "Describe", 1);
+    let arguments = vec![Ty::Map(
+        Box::new(Ty::Int),
+        Box::new(Ty::List(Box::new(Ty::Str))),
+    )];
     conform(
         &mut world,
         Head::Int,
         0,
         describe,
-        Vec::new(),
+        arguments.clone(),
         Vec::new(),
         Vec::new(),
     );
@@ -616,18 +645,18 @@ fn entailment_has_an_exact_budget_and_refuses_cleanly_below_it_or_cancelled() {
         Head::List,
         1,
         describe,
-        Vec::new(),
+        arguments.clone(),
         vec![BoundWitness {
             param: 0,
             interface: describe,
-            args: Vec::new(),
+            args: arguments.clone(),
         }],
         no_bounds(1),
     );
     let ty = Ty::List(Box::new(Ty::List(Box::new(Ty::Int))));
     let measured = CompilerControl::new(CompilerProfile::default());
     let answer = world
-        .entails_in(&measured, &ty, describe, &[], EMPTY)
+        .entails_in(&measured, &ty, describe, &arguments, EMPTY)
         .unwrap();
     assert!(matches!(answer, Entailment::Holds(_)));
     let usage = measured.usage();
@@ -635,7 +664,9 @@ fn entailment_has_an_exact_budget_and_refuses_cleanly_below_it_or_cancelled() {
 
     let exact = control(usage.work, usage.storage);
     assert_eq!(
-        world.entails_in(&exact, &ty, describe, &[], EMPTY).unwrap(),
+        world
+            .entails_in(&exact, &ty, describe, &arguments, EMPTY)
+            .unwrap(),
         answer
     );
     assert_eq!(exact.usage(), usage);
@@ -645,7 +676,7 @@ fn entailment_has_an_exact_budget_and_refuses_cleanly_below_it_or_cancelled() {
         control(usage.work, usage.storage - 1),
     ] {
         assert!(matches!(
-            world.entails_in(&short, &ty, describe, &[], EMPTY),
+            world.entails_in(&short, &ty, describe, &arguments, EMPTY),
             Err(CompilerError::BudgetExceeded { .. })
         ));
     }
@@ -653,14 +684,14 @@ fn entailment_has_an_exact_budget_and_refuses_cleanly_below_it_or_cancelled() {
     let cancelled = CompilerControl::new(CompilerProfile::default());
     cancelled.cancel_handle().cancel();
     assert_eq!(
-        world.entails_in(&cancelled, &ty, describe, &[], EMPTY),
+        world.entails_in(&cancelled, &ty, describe, &arguments, EMPTY),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(cancelled.usage().work, CompilerUsage::default().work);
 
     let counting = PollStop::new(None);
     world
-        .entails_in(&counting, &ty, describe, &[], EMPTY)
+        .entails_in(&counting, &ty, describe, &arguments, EMPTY)
         .unwrap();
     let polls = counting.polls.get();
     assert!(polls > 1);
@@ -668,7 +699,7 @@ fn entailment_has_an_exact_budget_and_refuses_cleanly_below_it_or_cancelled() {
         for stop in [Halt::Error, Halt::Cancel, Halt::Panic] {
             let budget = PollStop::new(Some((at, stop)));
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                world.entails_in(&budget, &ty, describe, &[], EMPTY)
+                world.entails_in(&budget, &ty, describe, &arguments, EMPTY)
             }));
             match (stop, result) {
                 (Halt::Error, Ok(Err(error))) => assert_eq!(error, CompilerError::Invalidated),

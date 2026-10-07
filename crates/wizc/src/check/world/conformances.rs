@@ -364,7 +364,7 @@ impl World {
                 if !expected.agrees_for(&given.ty, meter)? {
                     return Ok(Some(Mismatch::Type(index, expected)));
                 }
-                meter.work(1)?;
+                prepare_ty_drop(&expected, meter)?;
                 drop(expected);
                 if wanted.nonescaping && matches!(given.ty, Ty::Fn(..)) && !given.nonescaping {
                     return Ok(Some(Mismatch::Escapes(index)));
@@ -374,11 +374,11 @@ impl World {
             if !expected.agrees_for(&implementation.ret, meter)? {
                 return Ok(Some(Mismatch::Result(expected)));
             }
-            meter.work(1)?;
+            prepare_ty_drop(&expected, meter)?;
             drop(expected);
             Ok(None)
         })()?;
-        meter.work(substitution.len())?;
+        prepare_ty_vector_drop(&substitution, meter)?;
         drop(substitution);
         Ok(found)
     }
@@ -485,7 +485,7 @@ impl World {
                     }
                 },
             };
-            meter.work(args.len())?;
+            prepare_ty_vector_drop(&args, meter)?;
             drop(args);
             if let Some(step) = step {
                 meter.grow(&mut evidence, &mut evidence_capacity, 1)?;
@@ -526,7 +526,7 @@ impl World {
                 }
                 let wanted = instantiate_tys(meter, &info.args, &actual)?;
                 let same = equal_tys(meter, &wanted, args)?;
-                meter.work(wanted.len())?;
+                prepare_ty_vector_drop(&wanted, meter)?;
                 drop(wanted);
                 if !same {
                     continue;
@@ -701,7 +701,7 @@ fn instantiate_tys<M: Producer>(
         meter.grow(&mut instantiated, &mut capacity, 1)?;
         instantiated.push(value.instantiate_for(meter, &substitution)?);
     }
-    meter.work(substitution.len())?;
+    prepare_ty_vector_drop(&substitution, meter)?;
     drop(substitution);
     Ok(instantiated)
 }
@@ -1859,7 +1859,8 @@ impl World {
                         label(index)
                     ),
                 )?;
-                meter.work(3)?;
+                meter.work(2)?;
+                prepare_ty_drop(&expected, meter)?;
                 drop((wanted, given, expected));
                 Ok(())
             }
@@ -1874,7 +1875,8 @@ impl World {
                         "`{name}` does not match `{owner}.{name}`: it returns `{given}`, and the requirement, read for this conformance, returns `{wanted}`"
                     ),
                 )?;
-                meter.work(3)?;
+                meter.work(2)?;
+                prepare_ty_drop(&expected, meter)?;
                 drop((wanted, given, expected));
                 Ok(())
             }
