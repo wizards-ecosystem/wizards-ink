@@ -1,4 +1,6 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use crate::ast::{ClosureId, ItemId};
 use crate::check::types::{BuiltinId, ModuleId, StructId};
 use crate::check::world::Builtin;
@@ -514,10 +516,22 @@ fn existing_checked_programs_preserve_structural_contracts() {
         inherited_capture |= program.captures.iter().flatten().any(|capture| {
             matches!(
                 capture,
-                CaptureSrc::CaptureShared(_)
-                    | CaptureSrc::CaptureBoxed(_)
-                    | CaptureSrc::CaptureCopy(_)
-                    | CaptureSrc::CaptureMove(_)
+                CaptureSrc::Shared(Root::Capture(_))
+                    | CaptureSrc::Boxed(Root::Capture(_))
+                    | CaptureSrc::Snapshot(Operand {
+                        place: Place {
+                            root: Root::Capture(_),
+                            path: 0
+                        },
+                        mode: OperandMode::Copy
+                    })
+                    | CaptureSrc::Snapshot(Operand {
+                        place: Place {
+                            root: Root::Capture(_),
+                            path: 0
+                        },
+                        mode: OperandMode::Move
+                    })
             )
         });
         writeback |= program.writebacks.iter().any(|plan| !plan.is_empty());
@@ -596,7 +610,19 @@ fn declarations_reject_capture_arity_storage_and_missing_sites() {
 
 #[test]
 fn inout_return_initialization_is_declared_without_any_caller() {
-    let mut program = program(vec![Op::Move(1, 0), Op::Return(1)]);
+    let mut program = program(vec![
+        Op::Assign(
+            1,
+            Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        ),
+        Op::Return(1),
+    ]);
     let body = &mut program.bodies[0];
     body.registers = 2;
     body.scalar.resize(2, false);
@@ -635,4 +661,156 @@ fn direct_writebacks_equal_the_declared_inout_set() {
             ..
         })
     ));
+}
+
+#[test]
+fn operand_domains_reject_unrepresentable_legacy_forms() {
+    let copy = Operand::local(0, OperandMode::Copy);
+    for valid in [Op::Assign(0, copy), Op::Some(0, copy), Op::Load(0, copy)] {
+        assert!(valid.operand_domain());
+    }
+    let borrowed = Operand::local(0, OperandMode::Borrow);
+    let projected = Operand {
+        place: Place {
+            root: Root::Local(0),
+            path: 1,
+        },
+        ..copy
+    };
+    let capture = Operand::new(Root::Capture(0), OperandMode::Copy);
+    for invalid in [
+        Op::Assign(0, borrowed),
+        Op::Some(0, borrowed),
+        Op::Project(0, borrowed, 0),
+        Op::ReadPath(0, borrowed, 0),
+        Op::IterElem(0, borrowed, 0),
+        Op::Assign(0, capture),
+        Op::Load(0, projected),
+        Op::Store(
+            Place {
+                root: Root::Local(0),
+                path: 1,
+            },
+            copy,
+        ),
+        Op::WritePath(
+            Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            borrowed,
+        ),
+    ] {
+        let mut candidate = program(vec![Op::Unit(0), invalid, Op::Return(0)]);
+        candidate.paths.push(vec![Proj::Field(0)]);
+        assert_eq!(
+            verify_program(&candidate),
+            Err(ExecutionError::InvalidBytecode {
+                body: Some(0),
+                pc: Some(1),
+                invariant: "an instruction uses its declared operand domain",
+            })
+        );
+    }
+}
+
+#[test]
+fn leading_empty_path_preserves_nonzero_empty_and_all_legacy_references() {
+    let source = Operand::local(0, OperandMode::Move);
+    let mut candidate = program(vec![
+        Op::ReadPath(0, source, 0),
+        Op::ReadPlace(0, 0, 1),
+        Op::CheckPlace(Root::Local(0), 2),
+        Op::TakePlace(0, Root::Local(0), 0),
+        Op::WritePath(
+            Place {
+                root: Root::Local(0),
+                path: 2,
+            },
+            source,
+        ),
+        Op::TupleWrite(Root::Local(0), 1, 0, 2),
+    ]);
+    candidate.paths = vec![vec![Proj::Field(2)], vec![], vec![]];
+    candidate.writebacks = vec![vec![Writeback {
+        param: 0,
+        root: Root::Local(0),
+        path: 2,
+        span: Span::new(3, 7),
+        return_plan: 0,
+    }]];
+    let metadata = (
+        candidate.bodies[0].spans.clone(),
+        candidate.bodies[0].resource_states.clone(),
+        candidate.bodies[0].unwind.clone(),
+    );
+    candidate.finish_places();
+    assert_eq!(
+        candidate.paths,
+        vec![vec![], vec![Proj::Field(2)], vec![], vec![]]
+    );
+    assert_eq!(
+        candidate.bodies[0].code,
+        vec![
+            Op::ReadPath(0, source, 1),
+            Op::ReadPlace(0, 0, 2),
+            Op::CheckPlace(Root::Local(0), 3),
+            Op::TakePlace(0, Root::Local(0), 1),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 3
+                },
+                source
+            ),
+            Op::TupleWrite(Root::Local(0), 2, 0, 3),
+        ]
+    );
+    assert_eq!(candidate.writebacks[0][0].path, 3);
+    assert_eq!(candidate.writebacks[0][0].span, Span::new(3, 7));
+    assert_eq!(
+        (
+            candidate.bodies[0].spans.clone(),
+            candidate.bodies[0].resource_states.clone(),
+            candidate.bodies[0].unwind.clone()
+        ),
+        metadata
+    );
+    let once = format!("{candidate:?}");
+    candidate.finish_places();
+    assert_eq!(format!("{candidate:?}"), once);
+}
+
+#[test]
+fn snapshots_refuse_borrow_and_nonempty_source_places() {
+    let source = "fn main() {\n let n = 1\n let f = fn() -> Int { n }\n let x = f()\n}";
+    let original = compile_source(source);
+    assert_eq!(verify(&original), Ok(()));
+    for nonempty in [false, true] {
+        let mut candidate = compile_source(source);
+        let capture = candidate
+            .captures
+            .iter_mut()
+            .flatten()
+            .find_map(|capture| {
+                if let CaptureSrc::Snapshot(operand) = capture {
+                    Some(operand)
+                } else {
+                    None
+                }
+            })
+            .expect("immutable captured value has snapshot storage");
+        if nonempty {
+            capture.place.path = 1;
+        } else {
+            capture.mode = OperandMode::Borrow;
+        }
+        assert!(matches!(
+            verify(&candidate),
+            Err(ExecutionError::InvalidBytecode {
+                invariant: "a snapshot uses an empty place and copy or move mode",
+                ..
+            })
+        ));
+    }
 }

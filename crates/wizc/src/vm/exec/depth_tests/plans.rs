@@ -1,6 +1,8 @@
 //! Every plan transition of ADR-0147 on its abnormal exit, beside the same
 //! program exiting normally.
 
+use crate::vm::code::{Mode as OperandMode, Operand};
+
 use super::cancellation::{call, stage_at};
 use super::*;
 
@@ -570,8 +572,16 @@ fn cancellation_at_an_inserted_release_runs_the_realigned_plan() {
         } else {
             let seat = (2..body.code.len())
                 .find(|&pc| {
-                    matches!(body.code[pc], Op::Move(..))
-                        && matches!(body.code[pc - 1], Op::Release(_))
+                    matches!(
+                        body.code[pc],
+                        Op::Assign(
+                            _,
+                            Operand {
+                                mode: OperandMode::Move,
+                                ..
+                            }
+                        )
+                    ) && matches!(body.code[pc - 1], Op::Release(_))
                         && matches!(body.code[pc - 2], Op::Release(_))
                         && matches!(
                             kind(&program, body.unwind[pc]),

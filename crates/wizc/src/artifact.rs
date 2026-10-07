@@ -1,5 +1,7 @@
 use std::collections::VecDeque;
 
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use crate::check::types::Ty;
 use crate::check::world::Builtin as CompilerBuiltin;
 use crate::check::{Checked, MainAbi};
@@ -341,13 +343,79 @@ fn lower_instruction(
             )?,
         },
         Op::Unit(dst) => I::Unit { dst },
-        Op::Dup(dst, src) => I::Copy { dst, src },
-        Op::Move(dst, src) => I::Move { dst, src },
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => I::Copy { dst, src },
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => I::Move { dst, src },
         Op::Release(register) => I::Release { register },
-        Op::Load(dst, Root::Local(src)) | Op::Borrow(dst, Root::Local(src)) => I::Copy { dst, src },
-        Op::TakeLoad(dst, Root::Local(src)) => I::Move { dst, src },
-        Op::Store(Root::Local(dst), src) => I::Copy { dst, src },
-        Op::TakeStore(Root::Local(dst), src) => I::Move { dst, src },
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Borrow,
+            },
+        ) => I::Copy { dst, src },
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => I::Move { dst, src },
+        Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => I::Copy { dst, src },
+        Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => I::Move { dst, src },
         Op::AddInt(dst, lhs, rhs) => I::AddInt { dst, lhs, rhs },
         Op::SubInt(dst, lhs, rhs) => I::SubInt { dst, lhs, rhs },
         Op::MulInt(dst, lhs, rhs) => I::MulInt { dst, lhs, rhs },
@@ -470,11 +538,31 @@ fn instruction_name(instruction: Op) -> &'static str {
             "function or constructor value"
         }
         Op::ConstRef(..) => "constant reference",
-        Op::Load(_, Root::Capture(_))
-        | Op::Borrow(_, Root::Capture(_))
-        | Op::TakeLoad(_, Root::Capture(_))
-        | Op::Store(Root::Capture(_), _)
-        | Op::TakeStore(Root::Capture(_), _) => "captured binding",
+        Op::Load(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Capture(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+            },
+        )
+        | Op::Store(
+            Place {
+                root: Root::Capture(_),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        ) => "captured binding",
         Op::AddFloat(..)
         | Op::SubFloat(..)
         | Op::MulFloat(..)
@@ -487,35 +575,81 @@ fn instruction_name(instruction: Op) -> &'static str {
             "aggregate construction"
         }
         Op::Closure(..) => "closure construction",
-        Op::ReadPath(..)
-        | Op::TakeReadPath(..)
+        Op::ReadPath(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Move,
+                ..
+            },
+            _,
+        )
         | Op::ReadPlace(..)
-        | Op::WritePath(..)
-        | Op::TakeWritePath(..)
+        | Op::WritePath(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Move,
+                ..
+            },
+        )
         | Op::TupleWrite(..)
         | Op::CheckPlace(..)
         | Op::TakePlace(..)
-        | Op::Project(..)
-        | Op::TakeProject(..) => "aggregate projection",
+        | Op::Project(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Move,
+                ..
+            },
+            _,
+        ) => "aggregate projection",
         Op::Concat(..) | Op::Format(..) => "string formatting",
-        Op::IsVariant(..) | Op::Some(..) | Op::TakeSome(..) | Op::None(..) => "enum operation",
-        Op::IterLen(..) | Op::IterAdvance(..) | Op::IterElem(..) | Op::IterTake(..) => {
-            "aggregate iteration"
-        }
+        Op::IsVariant(..)
+        | Op::Some(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Move,
+                ..
+            },
+        )
+        | Op::None(..) => "enum operation",
+        Op::IterLen(..)
+        | Op::IterAdvance(..)
+        | Op::IterElem(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Move,
+                ..
+            },
+            _,
+        ) => "aggregate iteration",
         Op::Spawn(..) | Op::ScopeEnter | Op::ScopeExit => "structured concurrency",
         Op::Call(..) | Op::CallDefault(..) => "unsupported call",
         Op::Int(..)
         | Op::Bool(..)
         | Op::Str(..)
         | Op::Unit(..)
-        | Op::Dup(..)
-        | Op::Move(..)
+        | Op::Assign(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Move,
+                ..
+            },
+        )
         | Op::Release(..)
-        | Op::Load(..)
-        | Op::Borrow(..)
-        | Op::TakeLoad(..)
-        | Op::Store(..)
-        | Op::TakeStore(..)
+        | Op::Load(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+                ..
+            },
+        )
+        | Op::Store(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Move,
+                ..
+            },
+        )
         | Op::AddInt(..)
         | Op::SubInt(..)
         | Op::MulInt(..)
@@ -539,6 +673,13 @@ fn instruction_name(instruction: Op) -> &'static str {
         | Op::JumpIfTrue(..)
         | Op::Return(..)
         | Op::Panic(..) => "portable instruction",
+        Op::Assign(..)
+        | Op::Store(..)
+        | Op::ReadPath(..)
+        | Op::WritePath(..)
+        | Op::Project(..)
+        | Op::Some(..)
+        | Op::IterElem(..) => "invalid operand domain",
     }
 }
 

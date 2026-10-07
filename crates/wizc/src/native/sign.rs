@@ -1,4 +1,6 @@
 use super::dataflow::{forward, kills};
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use super::*;
 
 #[cfg(test)]
@@ -91,13 +93,78 @@ fn transfer(body: &Body, program: &Program, pc: usize, input: &[u64]) -> Vec<u64
     let op = body.code[pc];
     match op {
         Op::Int(dst, value) => state[dst as usize] = u64::try_from(value).unwrap_or(UNKNOWN),
-        Op::Dup(dst, src)
-        | Op::Load(dst, Root::Local(src))
-        | Op::Borrow(dst, Root::Local(src))
-        | Op::Store(Root::Local(dst), src) => state[dst as usize] = input[src as usize],
-        Op::Move(dst, src)
-        | Op::TakeLoad(dst, Root::Local(src))
-        | Op::TakeStore(Root::Local(dst), src) => {
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        )
+        | Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Borrow,
+            },
+        )
+        | Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => state[dst as usize] = input[src as usize],
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => {
             state[dst as usize] = input[src as usize];
             state[src as usize] = UNKNOWN;
         }

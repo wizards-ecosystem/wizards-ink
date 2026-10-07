@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Root};
 
 impl<'a> Compiler<'a> {
     pub(super) fn expr_inner(&mut self, expr: ExprId, dst: Reg) {
@@ -29,7 +30,10 @@ impl<'a> Compiler<'a> {
                 self.after_temp(base, move |this, base_reg| {
                     let index = this.tables(module).field_res[&expr];
                     if !optional {
-                        this.emit(Op::Project(dst, base_reg, index), span);
+                        this.emit(
+                            Op::Project(dst, Operand::local(base_reg, OperandMode::Copy), index),
+                            span,
+                        );
                         this.abandon(span);
                         this.release(mark);
                         return;
@@ -39,8 +43,14 @@ impl<'a> Compiler<'a> {
                     let is_some = this.temp();
                     this.emit(Op::IsVariant(is_some, base_reg, option, 0), span);
                     let to_none = this.emit(Op::JumpIfFalse(is_some, 0), span);
-                    this.emit(Op::Project(base_reg, base_reg, 0), span);
-                    this.emit(Op::Project(dst, base_reg, index), span);
+                    this.emit(
+                        Op::Project(base_reg, Operand::local(base_reg, OperandMode::Copy), 0),
+                        span,
+                    );
+                    this.emit(
+                        Op::Project(dst, Operand::local(base_reg, OperandMode::Copy), index),
+                        span,
+                    );
                     this.rewrap_optional(expr, dst, span);
                     let to_end = this.emit(Op::Jump(0), span);
                     let none_at = this.here();
@@ -88,7 +98,10 @@ impl<'a> Compiler<'a> {
                     expr,
                     Box::new(move |this, (base, projs)| {
                         let path = this.program.intern_path(projs);
-                        this.emit(Op::ReadPath(dst, base, path), span);
+                        this.emit(
+                            Op::ReadPath(dst, Operand::local(base, OperandMode::Copy), path),
+                            span,
+                        );
                         this.release(mark);
                     }),
                 );
@@ -210,22 +223,25 @@ impl<'a> Compiler<'a> {
                         let boxed = capture_cells.contains(&(index as u32));
                         match (source, escaping, boxed) {
                             (crate::check::CaptureSource::Local(slot), false, _) => {
-                                CaptureSrc::LocalShared(*slot)
+                                CaptureSrc::Shared(Root::Local(*slot))
                             }
                             (crate::check::CaptureSource::Local(slot), true, true) => {
-                                CaptureSrc::LocalBoxed(*slot)
+                                CaptureSrc::Boxed(Root::Local(*slot))
                             }
                             (crate::check::CaptureSource::Local(slot), true, false) => {
-                                CaptureSrc::LocalCopy(*slot)
+                                CaptureSrc::Snapshot(Operand::local(*slot, OperandMode::Copy))
                             }
                             (crate::check::CaptureSource::Capture(outer), false, _) => {
-                                CaptureSrc::CaptureShared(*outer)
+                                CaptureSrc::Shared(Root::Capture(*outer))
                             }
                             (crate::check::CaptureSource::Capture(outer), true, true) => {
-                                CaptureSrc::CaptureBoxed(*outer)
+                                CaptureSrc::Boxed(Root::Capture(*outer))
                             }
                             (crate::check::CaptureSource::Capture(outer), true, false) => {
-                                CaptureSrc::CaptureCopy(*outer)
+                                CaptureSrc::Snapshot(Operand::new(
+                                    Root::Capture(*outer),
+                                    OperandMode::Copy,
+                                ))
                             }
                         }
                     })
@@ -298,7 +314,10 @@ impl<'a> Compiler<'a> {
                     this.emit(Op::Return(value), span);
                     let ok_at = this.here();
                     this.patch(skip, ok_at);
-                    this.emit(Op::Project(dst, value, 0), span);
+                    this.emit(
+                        Op::Project(dst, Operand::local(value, OperandMode::Copy), 0),
+                        span,
+                    );
                     this.release(mark);
                 });
             }

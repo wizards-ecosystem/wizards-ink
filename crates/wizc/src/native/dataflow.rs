@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 #[cfg(test)]
 pub(super) mod tests;
@@ -16,8 +17,7 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
         | Op::Bool(..)
         | Op::Str(..)
         | Op::Unit(..)
-        | Op::Dup(..)
-        | Op::Move(..)
+        | Op::Assign(..)
         | Op::Release(..)
         | Op::FnRef(..)
         | Op::BuiltinRef(..)
@@ -25,10 +25,7 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
         | Op::VariantRef(..)
         | Op::ConstRef(..)
         | Op::Load(..)
-        | Op::Borrow(..)
-        | Op::TakeLoad(..)
         | Op::Store(..)
-        | Op::TakeStore(..)
         | Op::AddInt(..)
         | Op::SubInt(..)
         | Op::MulInt(..)
@@ -61,27 +58,22 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
         | Op::MapLit(..)
         | Op::Closure(..)
         | Op::ReadPath(..)
-        | Op::TakeReadPath(..)
         | Op::ReadPlace(..)
         | Op::WritePath(..)
-        | Op::TakeWritePath(..)
         | Op::TupleWrite(..)
         | Op::CheckPlace(..)
         | Op::TakePlace(..)
         | Op::Project(..)
-        | Op::TakeProject(..)
         | Op::Call(..)
         | Op::CallDefault(..)
         | Op::Concat(..)
         | Op::Format(..)
         | Op::IsVariant(..)
         | Op::Some(..)
-        | Op::TakeSome(..)
         | Op::None(..)
         | Op::IterLen(..)
         | Op::IterAdvance(..)
         | Op::IterElem(..)
-        | Op::IterTake(..)
         | Op::Spawn(..)
         | Op::ScopeEnter
         | Op::ScopeExit => vec![pc + 1],
@@ -102,14 +94,29 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
         | Op::Bool(dst, _)
         | Op::Str(dst, _)
         | Op::Unit(dst)
-        | Op::Dup(dst, _)
+        | Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        )
         | Op::FnRef(dst, _)
         | Op::BuiltinRef(dst, _)
         | Op::StructCtorRef(dst, _)
         | Op::VariantRef(dst, _, _)
         | Op::ConstRef(dst, _)
-        | Op::Load(dst, _)
-        | Op::Borrow(dst, _)
+        | Op::Load(
+            dst,
+            Operand {
+                place: Place { root: _, path: 0 },
+                mode: OperandMode::Copy | OperandMode::Borrow,
+            },
+        )
         | Op::AddInt(dst, _, _)
         | Op::SubInt(dst, _, _)
         | Op::MulInt(dst, _, _)
@@ -137,36 +144,180 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
         | Op::IncrementInt(dst, _)
         | Op::Set(dst)
         | Op::Deque(dst)
-        | Op::ReadPath(dst, _, _)
+        | Op::ReadPath(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+            _,
+        )
         | Op::ReadPlace(dst, _, _)
-        | Op::Project(dst, _, _)
+        | Op::Project(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+            _,
+        )
         | Op::CallDefault(dst, _)
         | Op::Format(dst, _, _)
         | Op::IsVariant(dst, _, _, _)
-        | Op::Some(dst, _)
+        | Op::Some(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        )
         | Op::None(dst)
         | Op::IterLen(dst, _)
         | Op::IterAdvance(dst, _)
-        | Op::IterElem(dst, _, _) => kill(dst),
-        Op::Move(dst, src)
-        | Op::TakeReadPath(dst, src, _)
-        | Op::TakeProject(dst, src, _)
-        | Op::TakeSome(dst, src)
-        | Op::IterTake(dst, src, _)
+        | Op::IterElem(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+            _,
+        ) => kill(dst),
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::ReadPath(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+            _,
+        )
+        | Op::Project(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+            _,
+        )
+        | Op::Some(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::IterElem(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+            _,
+        )
         | Op::Spawn(dst, src) => {
             kill(dst);
             kill(src);
         }
         Op::Release(reg) | Op::Return(reg) | Op::Panic(reg) => kill(reg),
-        Op::TakeLoad(dst, root) | Op::TakePlace(dst, root, _) => {
+        Op::Load(
+            dst,
+            Operand {
+                place: Place { root, path: 0 },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::TakePlace(dst, root, _) => {
             kill(dst);
             local(root).into_iter().for_each(&mut kill);
         }
-        Op::Store(root, _) | Op::WritePath(root, _, _) => {
+        Op::Store(
+            Place { root, path: 0 },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        )
+        | Op::WritePath(
+            Place { root, path: _ },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => {
             local(root).into_iter().for_each(&mut kill);
         }
-        Op::TakeStore(root, src)
-        | Op::TakeWritePath(root, _, src)
+        Op::Store(
+            Place { root, path: 0 },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::WritePath(
+            Place { root, path: _ },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
         | Op::TupleWrite(root, _, src, _) => {
             kill(src);
             local(root).into_iter().for_each(&mut kill);
@@ -190,7 +341,15 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
         Op::Closure(dst, _, captures) => {
             kill(dst);
             for source in &program.captures[captures as usize] {
-                if let CaptureSrc::LocalMove(reg) = *source {
+                if let CaptureSrc::Snapshot(Operand {
+                    place:
+                        Place {
+                            root: Root::Local(reg),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                }) = *source
+                {
                     kill(reg);
                 }
             }
@@ -209,6 +368,14 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
         | Op::CheckPlace(_, _)
         | Op::ScopeEnter
         | Op::ScopeExit => {}
+        Op::Assign(..)
+        | Op::Load(..)
+        | Op::Store(..)
+        | Op::WritePath(..)
+        | Op::Project(..)
+        | Op::ReadPath(..)
+        | Op::Some(..)
+        | Op::IterElem(..) => unreachable!("verified operand domain"),
     }
 }
 

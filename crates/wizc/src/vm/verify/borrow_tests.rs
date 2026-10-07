@@ -1,4 +1,6 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use crate::check::types::{FnId, ModuleId};
 use crate::span::Span;
 
@@ -82,9 +84,27 @@ fn replacing_an_owner_invalidates_a_borrow_even_after_reinitialization() {
             0,
             vec![
                 Op::Int(0, 1),
-                Op::Borrow(1, Root::Local(0)),
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
                 Op::Unit(3),
-                Op::Dup(2, 1),
+                Op::Assign(
+                    2,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(1),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 Op::Return(2),
             ],
         )]);
@@ -103,8 +123,26 @@ fn dead_stale_borrows_can_be_released_or_overwritten() {
                 0,
                 vec![
                     Op::Int(0, 1),
-                    Op::Borrow(1, Root::Local(0)),
-                    Op::Dup(2, 1),
+                    Op::Load(
+                        1,
+                        Operand {
+                            place: Place {
+                                root: Root::Local(0),
+                                path: 0
+                            },
+                            mode: OperandMode::Borrow
+                        }
+                    ),
+                    Op::Assign(
+                        2,
+                        Operand {
+                            place: Place {
+                                root: Root::Local(1),
+                                path: 0
+                            },
+                            mode: OperandMode::Copy
+                        }
+                    ),
                     Op::Int(0, 2),
                     retire,
                     Op::Return(2),
@@ -123,11 +161,38 @@ fn a_join_keeps_borrowed_alternatives_beside_owned_values() {
         vec![
             Op::Int(1, 7),
             Op::JumpIfFalse(0, 4),
-            Op::Borrow(2, Root::Local(1)),
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
             Op::Jump(5),
-            Op::Dup(2, 1),
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Unit(0),
-            Op::Dup(3, 2),
+            Op::Assign(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(3),
         ],
     )]);
@@ -146,11 +211,38 @@ fn a_join_keeps_every_possible_borrowed_owner() {
                 Op::Int(1, 7),
                 Op::Int(2, 8),
                 Op::JumpIfFalse(0, 5),
-                Op::Borrow(3, Root::Local(1)),
+                Op::Load(
+                    3,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(1),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
                 Op::Jump(6),
-                Op::Borrow(3, Root::Local(2)),
+                Op::Load(
+                    3,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(2),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
                 Op::Unit(0),
-                Op::Dup(4, 3),
+                Op::Assign(
+                    4,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(3),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 Op::Return(4),
             ],
         )]);
@@ -170,14 +262,41 @@ fn repeating_the_same_writer_does_not_restore_an_earlier_borrow() {
             Op::Unit(1),
             Op::Bool(0, true),
             Op::JumpIfFalse(2, 6),
-            Op::Dup(1, 0),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Bool(2, false),
-            Op::Dup(3, 1),
+            Op::Assign(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Jump(2),
         ],
     )]);
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].code[4] = Op::Borrow(1, Root::Local(0));
+    program.bodies[0].code[4] = Op::Load(
+        1,
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Borrow,
+        },
+    );
     refuses(&program, 0, 6, STALE);
 }
 
@@ -189,10 +308,37 @@ fn borrow_chains_depend_on_intermediate_slots_and_the_final_owner() {
             0,
             vec![
                 Op::Int(0, 1),
-                Op::Borrow(1, Root::Local(0)),
-                Op::Borrow(2, Root::Local(1)),
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
+                Op::Load(
+                    2,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(1),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
                 Op::Unit(4),
-                Op::Dup(3, 2),
+                Op::Assign(
+                    3,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(2),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 Op::Return(3),
             ],
         )]);
@@ -209,8 +355,26 @@ fn self_borrows_and_transfer_cycles_fail_before_resolution() {
         0,
         vec![
             Op::Int(0, 1),
-            Op::Borrow(0, Root::Local(0)),
-            Op::Dup(1, 0),
+            Op::Load(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(1),
         ],
     )]);
@@ -220,9 +384,36 @@ fn self_borrows_and_transfer_cycles_fail_before_resolution() {
         0,
         vec![
             Op::Int(0, 1),
-            Op::Borrow(1, Root::Local(0)),
-            Op::Move(0, 1),
-            Op::Dup(2, 0),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
+            Op::Assign(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(2),
         ],
     )]);
@@ -232,11 +423,77 @@ fn self_borrows_and_transfer_cycles_fail_before_resolution() {
 #[test]
 fn materializing_copies_detach_while_raw_transfers_preserve_dependencies() {
     for (copy, transfer) in [
-        (Op::Dup(2, 1), Op::Move(2, 1)),
-        (Op::Load(2, Root::Local(1)), Op::TakeLoad(2, Root::Local(1))),
         (
-            Op::Store(Root::Local(2), 1),
-            Op::TakeStore(Root::Local(2), 1),
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+        ),
+        (
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+        ),
+        (
+            Op::Store(
+                Place {
+                    root: Root::Local(2),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::Store(
+                Place {
+                    root: Root::Local(2),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
         ),
     ] {
         let mut program = program(vec![body(
@@ -244,10 +501,28 @@ fn materializing_copies_detach_while_raw_transfers_preserve_dependencies() {
             0,
             vec![
                 Op::Int(0, 1),
-                Op::Borrow(1, Root::Local(0)),
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
                 copy,
                 Op::Int(0, 2),
-                Op::Dup(3, 2),
+                Op::Assign(
+                    3,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(2),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 Op::Return(3),
             ],
         )]);
@@ -264,7 +539,16 @@ fn aggregate_materialization_respects_argument_consumption_order() {
         0,
         vec![
             Op::Int(2, 1),
-            Op::Borrow(1, Root::Local(2)),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
             Op::Tuple(3, 1, 2),
             Op::Return(3),
         ],
@@ -275,7 +559,16 @@ fn aggregate_materialization_respects_argument_consumption_order() {
         0,
         vec![
             Op::Int(1, 1),
-            Op::Borrow(2, Root::Local(1)),
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
             Op::Tuple(3, 1, 2),
             Op::Return(3),
         ],
@@ -290,8 +583,26 @@ fn local_borrows_cannot_escape_the_retiring_frame() {
         0,
         vec![
             Op::Int(0, 1),
-            Op::Borrow(1, Root::Local(0)),
-            Op::Dup(2, 1),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(2),
         ],
     )]);
@@ -308,7 +619,16 @@ fn cleanup_and_pending_cleanup_require_owned_slots() {
             0,
             vec![
                 Op::Int(0, 1),
-                Op::Dup(1, 0),
+                Op::Assign(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 if pending {
                     Op::Unit(3)
                 } else {
@@ -330,7 +650,16 @@ fn cleanup_and_pending_cleanup_require_owned_slots() {
             program.bodies[0].unwind[2] = 1;
         }
         assert_eq!(check(&program), Ok(()));
-        program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
+        program.bodies[0].code[1] = Op::Load(
+            1,
+            Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: OperandMode::Borrow,
+            },
+        );
         refuses(&program, 0, 2, OWNED);
     }
 }
@@ -341,9 +670,27 @@ fn releasing_a_cell_preserves_its_borrows_but_cleanup_consumes_its_payload() {
         4,
         1,
         vec![
-            Op::Borrow(1, Root::Local(0)),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
             Op::Release(0),
-            Op::Dup(2, 1),
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(2),
         ],
     )]);
@@ -356,14 +703,56 @@ fn releasing_a_cell_preserves_its_borrows_but_cleanup_consumes_its_payload() {
 
 #[test]
 fn a_destination_cell_materializes_before_replacing_its_own_payload() {
-    for transfer in [Op::Move(0, 1), Op::TakeStore(Root::Local(0), 1)] {
+    for transfer in [
+        Op::Assign(
+            0,
+            Operand {
+                place: Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        ),
+        Op::Store(
+            Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            Operand {
+                place: Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        ),
+    ] {
         let mut program = program(vec![body(
             3,
             1,
             vec![
-                Op::Borrow(1, Root::Local(0)),
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
                 transfer,
-                Op::Dup(2, 0),
+                Op::Assign(
+                    2,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 Op::Return(2),
             ],
         )]);
@@ -380,18 +769,66 @@ fn a_possible_cell_does_not_hide_a_cycle_on_the_plain_slot_path() {
         vec![
             Op::Int(1, 9),
             Op::JumpIfFalse(0, 4),
-            Op::Store(Root::Local(2), 1),
+            Op::Store(
+                Place {
+                    root: Root::Local(2),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Jump(5),
             Op::Int(2, 9),
-            Op::Borrow(3, Root::Local(2)),
-            Op::Dup(2, 3),
-            Op::Dup(4, 2),
+            Op::Load(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(3),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::Assign(
+                4,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(4),
         ],
     )]);
     program.bodies[0].cells = vec![2];
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].code[6] = Op::Move(2, 3);
+    program.bodies[0].code[6] = Op::Assign(
+        2,
+        Operand {
+            place: Place {
+                root: Root::Local(3),
+                path: 0,
+            },
+            mode: OperandMode::Move,
+        },
+    );
     refuses(&program, 0, 7, STALE);
 }
 
@@ -405,7 +842,16 @@ fn named_calls_keep_argument_owners_alive_until_the_whole_window_is_seated() {
                 0,
                 vec![
                     Op::Int(owner, 1),
-                    Op::Borrow(borrower, Root::Local(owner)),
+                    Op::Load(
+                        borrower,
+                        Operand {
+                            place: Place {
+                                root: Root::Local(owner),
+                                path: 0,
+                            },
+                            mode: OperandMode::Borrow,
+                        },
+                    ),
                     Op::Call(0, Callee::Fn(FnId(1)), 1, 2, 0),
                     Op::Unit(4),
                     Op::Return(4),
@@ -423,10 +869,37 @@ fn named_calls_keep_argument_owners_alive_until_the_whole_window_is_seated() {
             0,
             vec![
                 Op::Int(3, 1),
-                Op::Borrow(1, Root::Local(3)),
-                Op::Borrow(2, Root::Local(3)),
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(3),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
+                Op::Load(
+                    2,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(3),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
                 Op::Call(0, Callee::Fn(FnId(1)), 1, 2, 0),
-                Op::Dup(4, 0),
+                Op::Assign(
+                    4,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 Op::Return(4),
             ],
         ),
@@ -441,10 +914,28 @@ fn returning_caller(target: u32) -> Body {
         0,
         vec![
             Op::Int(0, 1),
-            Op::Borrow(1, Root::Local(0)),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
             Op::Call(2, Callee::Fn(FnId(target)), 1, 1, 0),
             Op::Unit(3),
-            Op::Dup(3, 2),
+            Op::Assign(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(3),
         ],
     )
@@ -459,7 +950,16 @@ fn named_return_summaries_preserve_external_borrows_across_multiple_calls() {
             3,
             1,
             vec![
-                Op::Move(1, 0),
+                Op::Assign(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
                 Op::Call(2, Callee::Fn(FnId(1)), 1, 1, 0),
                 Op::Return(2),
             ],
@@ -478,11 +978,29 @@ fn recursive_return_summaries_reach_the_caller() {
             0,
             vec![
                 Op::Int(0, 1),
-                Op::Borrow(1, Root::Local(0)),
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
                 Op::Bool(2, true),
                 Op::Call(3, Callee::Fn(FnId(1)), 1, 2, 0),
                 Op::Unit(4),
-                Op::Dup(4, 3),
+                Op::Assign(
+                    4,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(3),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 Op::Return(4),
             ],
         ),
@@ -491,7 +1009,16 @@ fn recursive_return_summaries_reach_the_caller() {
             2,
             vec![
                 Op::JumpIfFalse(1, 5),
-                Op::Move(2, 0),
+                Op::Assign(
+                    2,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
                 Op::Bool(3, false),
                 Op::Call(4, Callee::Fn(FnId(1)), 2, 2, 0),
                 Op::Return(4),
@@ -509,7 +1036,16 @@ fn a_named_return_cannot_be_delivered_over_its_borrowed_owner() {
     let mut program = program(vec![returning_caller(1), body(1, 1, vec![Op::Return(0)])]);
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[2] = Op::Call(0, Callee::Fn(FnId(1)), 1, 1, 0);
-    program.bodies[0].code[4] = Op::Dup(3, 0);
+    program.bodies[0].code[4] = Op::Assign(
+        3,
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        },
+    );
     refuses(&program, 0, 4, STALE);
 }
 
@@ -522,16 +1058,43 @@ fn callee_owned_demands_propagate_through_forwarding_functions() {
             3,
             1,
             vec![
-                Op::Move(1, 0),
+                Op::Assign(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
                 Op::Call(2, Callee::Fn(FnId(1)), 1, 1, 0),
                 Op::Return(2),
             ],
         ),
     ]);
     program.cleanups.push(scope(vec![drop_slot(0)]));
-    program.bodies[0].code[1] = Op::Dup(1, 0);
+    program.bodies[0].code[1] = Op::Assign(
+        1,
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        },
+    );
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
+    program.bodies[0].code[1] = Op::Load(
+        1,
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Borrow,
+        },
+    );
     refuses(&program, 0, 2, OWNED);
 }
 
@@ -570,9 +1133,27 @@ fn a_call_invalidates_cell_borrows_retained_by_the_caller() {
             4,
             1,
             vec![
-                Op::Load(1, Root::Local(0)),
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 Op::Call(2, Callee::Fn(FnId(1)), 0, 0, 0),
-                Op::Dup(3, 1),
+                Op::Assign(
+                    3,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(1),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 Op::Return(3),
             ],
         ),
@@ -580,7 +1161,16 @@ fn a_call_invalidates_cell_borrows_retained_by_the_caller() {
     ]);
     program.bodies[0].cells = vec![0];
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].code[0] = Op::Borrow(1, Root::Local(0));
+    program.bodies[0].code[0] = Op::Load(
+        1,
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Borrow,
+        },
+    );
     refuses(&program, 0, 2, STALE);
 }
 
@@ -595,9 +1185,27 @@ fn named_calls_do_not_admit_borrows_of_callback_mutable_cells() {
         1
     ];
     program.bodies[0].cells = vec![0];
-    program.bodies[0].code[1] = Op::Load(1, Root::Local(0));
+    program.bodies[0].code[1] = Op::Load(
+        1,
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        },
+    );
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
+    program.bodies[0].code[1] = Op::Load(
+        1,
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Borrow,
+        },
+    );
     refuses(&program, 0, 2, STALE);
 }
 
@@ -610,18 +1218,55 @@ fn consuming_iteration_requires_an_owner_and_invalidates_existing_borrows() {
             Op::Unit(1),
             Op::List(0, 1, 1),
             Op::Int(2, 0),
-            Op::Dup(3, 0),
-            Op::IterTake(4, 3, 2),
+            Op::Assign(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::IterElem(
+                4,
+                Operand {
+                    place: Place {
+                        root: Root::Local(3),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+                2,
+            ),
             Op::Return(4),
         ],
     )]);
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].code[3] = Op::Borrow(3, Root::Local(0));
+    program.bodies[0].code[3] = Op::Load(
+        3,
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Borrow,
+        },
+    );
     refuses(&program, 0, 4, OWNED);
 
     let mut program = program_with_iteration_and_later_snapshot();
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].code[3] = Op::Borrow(3, Root::Local(0));
+    program.bodies[0].code[3] = Op::Load(
+        3,
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Borrow,
+        },
+    );
     refuses(&program, 0, 5, STALE);
 }
 
@@ -633,9 +1278,37 @@ fn program_with_iteration_and_later_snapshot() -> Program {
             Op::Unit(1),
             Op::List(0, 1, 1),
             Op::Int(2, 0),
-            Op::Dup(3, 0),
-            Op::IterTake(4, 0, 2),
-            Op::Dup(5, 3),
+            Op::Assign(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::IterElem(
+                4,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+                2,
+            ),
+            Op::Assign(
+                5,
+                Operand {
+                    place: Place {
+                        root: Root::Local(3),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(5),
         ],
     )])
@@ -657,7 +1330,21 @@ fn normal_writeback_extraction_requires_an_owned_parameter() {
         body(
             3,
             1,
-            vec![Op::Int(1, 2), Op::Dup(0, 1), Op::Unit(2), Op::Return(2)],
+            vec![
+                Op::Int(1, 2),
+                Op::Assign(
+                    0,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(1),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
+                Op::Unit(2),
+                Op::Return(2),
+            ],
         ),
     ]);
     program.bodies[1].params[0].mode = crate::vm::code::ParamMode::Inout;
@@ -675,7 +1362,16 @@ fn normal_writeback_extraction_requires_an_owned_parameter() {
     });
     program.bodies[0].unwind[2] = 1;
     assert_eq!(check(&program), Ok(()));
-    program.bodies[1].code[1] = Op::Borrow(0, Root::Local(1));
+    program.bodies[1].code[1] = Op::Load(
+        0,
+        Operand {
+            place: Place {
+                root: Root::Local(1),
+                path: 0,
+            },
+            mode: OperandMode::Borrow,
+        },
+    );
     refuses(&program, 1, 3, OWNED);
 }
 
@@ -685,13 +1381,31 @@ fn map_displacement_cleanup_invalidates_callback_mutable_borrows() {
         8,
         1,
         vec![
-            Op::Borrow(1, Root::Local(0)),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
             Op::Int(2, 3),
             Op::Int(3, 5),
             Op::Int(4, 3),
             Op::Int(5, 6),
             Op::MapLit(6, 2, 2, false),
-            Op::Dup(7, 1),
+            Op::Assign(
+                7,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(7),
         ],
     )]);
@@ -708,15 +1422,42 @@ fn scope_completion_invalidates_cell_borrows() {
         1,
         vec![
             Op::ScopeEnter,
-            Op::Load(1, Root::Local(0)),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::ScopeExit,
-            Op::Dup(2, 1),
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(2),
         ],
     )]);
     program.bodies[0].cells = vec![0];
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
+    program.bodies[0].code[1] = Op::Load(
+        1,
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Borrow,
+        },
+    );
     refuses(&program, 0, 3, STALE);
 }
 
@@ -728,7 +1469,16 @@ fn a_possibly_blocking_call_cannot_retry_with_a_borrow_of_a_mutable_cell() {
             1,
             vec![
                 Op::FnRef(2, FnId(1)),
-                Op::Load(1, Root::Local(0)),
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 Op::Call(3, Callee::Value(2), 1, 1, 0),
                 Op::Return(3),
             ],
@@ -737,6 +1487,15 @@ fn a_possibly_blocking_call_cannot_retry_with_a_borrow_of_a_mutable_cell() {
     ]);
     program.bodies[0].cells = vec![0];
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].code[1] = Op::Borrow(1, Root::Local(0));
+    program.bodies[0].code[1] = Op::Load(
+        1,
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Borrow,
+        },
+    );
     refuses(&program, 0, 2, STALE);
 }

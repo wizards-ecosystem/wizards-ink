@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand};
 
 impl<'a> Compiler<'a> {
     pub(super) fn binary(&mut self, op: BinOp, lhs: ExprId, rhs: ExprId, dst: Reg, span: Span) {
@@ -22,7 +23,10 @@ impl<'a> Compiler<'a> {
                     let is_some = this.temp();
                     this.emit(Op::IsVariant(is_some, left, option, 0), span);
                     let to_default = this.emit(Op::JumpIfFalse(is_some, 0), span);
-                    this.emit(Op::Project(dst, left, 0), span);
+                    this.emit(
+                        Op::Project(dst, Operand::local(left, OperandMode::Copy), 0),
+                        span,
+                    );
                     let jump_end = this.emit(Op::Jump(0), span);
                     let default_at = this.here();
                     this.patch(to_default, default_at);

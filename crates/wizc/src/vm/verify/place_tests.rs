@@ -1,4 +1,6 @@
 use super::places::{CURSOR, HOLE, SHARED};
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use super::*;
 use crate::ast::{ClosureId, ItemId};
 use crate::check::types::{FnId, ModuleId};
@@ -39,12 +41,14 @@ fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
 }
 
 fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) -> Program {
-    Program {
+    let mut program = Program {
         bodies: vec![body(registers, params, code)],
         fns: vec![BodyId(0)],
         paths,
         ..Program::default()
-    }
+    };
+    program.finish_places();
+    program
 }
 
 fn check(program: &Program) -> Result<(), ExecutionError> {
@@ -74,8 +78,30 @@ fn a_taken_field_is_readable_only_through_disjoint_fields_until_refilled() {
             2,
             vec![
                 Op::TakePlace(2, Root::Local(0), 0),
-                Op::ReadPath(3, 0, 1),
-                Op::WritePath(Root::Local(0), 0, 1),
+                Op::ReadPath(
+                    3,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                    1,
+                ),
+                Op::WritePath(
+                    Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    Operand {
+                        place: Place {
+                            root: Root::Local(1),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 Op::Return(0),
             ],
             vec![field(0), field(1), vec![Proj::Field(0), Proj::Field(1)]],
@@ -84,7 +110,17 @@ fn a_taken_field_is_readable_only_through_disjoint_fields_until_refilled() {
     assert_eq!(check(&valid()), Ok(()));
 
     let mut same_field = valid();
-    same_field.bodies[0].code[1] = Op::ReadPath(3, 0, 0);
+    same_field.bodies[0].code[1] = Op::ReadPath(
+        3,
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        },
+        1,
+    );
     refuses(&same_field, 0, 1, HOLE);
 
     let mut unfilled = valid();
@@ -92,7 +128,19 @@ fn a_taken_field_is_readable_only_through_disjoint_fields_until_refilled() {
     refuses(&unfilled, 0, 3, HOLE);
 
     let mut through_hole = valid();
-    through_hole.bodies[0].code[2] = Op::WritePath(Root::Local(0), 2, 1);
+    through_hole.bodies[0].code[2] = Op::WritePath(
+        Place {
+            root: Root::Local(0),
+            path: 3,
+        },
+        Operand {
+            place: Place {
+                root: Root::Local(1),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        },
+    );
     refuses(&through_hole, 0, 2, HOLE);
 }
 
@@ -104,9 +152,33 @@ fn a_join_refills_a_hole_only_when_every_incoming_path_refilled_it() {
         vec![
             Op::TakePlace(3, Root::Local(0), 0),
             Op::JumpIfFalse(1, 4),
-            Op::WritePath(Root::Local(0), 0, 2),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Jump(5),
-            Op::WritePath(Root::Local(0), 0, 2),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(0),
         ],
         vec![field(0)],
@@ -123,7 +195,19 @@ fn a_backward_edge_carries_an_unfilled_hole_to_the_next_take() {
         2,
         vec![
             Op::TakePlace(2, Root::Local(0), 0),
-            Op::WritePath(Root::Local(0), 0, 2),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::JumpIfTrue(1, 0),
             Op::Unit(3),
             Op::Return(3),
@@ -143,7 +227,19 @@ fn dynamic_indices_refill_only_through_the_same_unchanged_register() {
             3,
             vec![
                 Op::TakePlace(3, Root::Local(0), 0),
-                Op::WritePath(Root::Local(0), 0, 3),
+                Op::WritePath(
+                    Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    Operand {
+                        place: Place {
+                            root: Root::Local(3),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 Op::Return(0),
             ],
             vec![vec![Proj::Index(1)], vec![Proj::Index(2)]],
@@ -152,7 +248,19 @@ fn dynamic_indices_refill_only_through_the_same_unchanged_register() {
     assert_eq!(check(&valid()), Ok(()));
 
     let mut other_register = valid();
-    other_register.bodies[0].code[1] = Op::WritePath(Root::Local(0), 1, 3);
+    other_register.bodies[0].code[1] = Op::WritePath(
+        Place {
+            root: Root::Local(0),
+            path: 2,
+        },
+        Operand {
+            place: Place {
+                root: Root::Local(3),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        },
+    );
     refuses(&other_register, 0, 2, HOLE);
 
     let mut changed_index = valid();
@@ -161,7 +269,17 @@ fn dynamic_indices_refill_only_through_the_same_unchanged_register() {
     refuses(&changed_index, 0, 3, HOLE);
 
     let mut possibly_same_element = valid();
-    possibly_same_element.bodies[0].code[1] = Op::ReadPath(4, 0, 1);
+    possibly_same_element.bodies[0].code[1] = Op::ReadPath(
+        4,
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        },
+        2,
+    );
     refuses(&possibly_same_element, 0, 1, HOLE);
 }
 
@@ -173,7 +291,17 @@ fn consuming_loop(exit: Op) -> Program {
             Op::Int(1, 0),
             Op::IterLen(2, 0),
             Op::JumpIfIntGe(1, 2, 5),
-            Op::IterTake(3, 0, 1),
+            Op::IterElem(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+                1,
+            ),
             Op::IncrementInt(1, 2),
             exit,
             Op::Unit(4),
@@ -206,7 +334,19 @@ fn an_inout_writeback_cannot_hand_a_hole_to_its_callee() {
         vec![
             Op::TakePlace(2, Root::Local(0), 0),
             Op::Call(3, Callee::Fn(FnId(1)), 1, 1, 1),
-            Op::WritePath(Root::Local(0), 0, 2),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(0),
         ],
         vec![field(0), field(1)],
@@ -218,7 +358,7 @@ fn an_inout_writeback_cannot_hand_a_hole_to_its_callee() {
     program.writebacks.push(vec![Writeback {
         param: 0,
         root: Root::Local(0),
-        path: 1,
+        path: 2,
         span: Span::new(0, 0),
         return_plan: 0,
     }]);
@@ -229,7 +369,7 @@ fn an_inout_writeback_cannot_hand_a_hole_to_its_callee() {
     program.bodies[1].params[0].mode = crate::vm::code::ParamMode::Inout;
     program.bodies[0].unwind[1] = 1;
     assert_eq!(check(&program), Ok(()));
-    program.writebacks[1][0].path = 0;
+    program.writebacks[1][0].path = 1;
     refuses(&program, 0, 1, HOLE);
 }
 
@@ -267,9 +407,32 @@ fn closure_program(window: Vec<CaptureSrc>, closure: Vec<Op>) -> Program {
         .code
         .iter()
         .filter_map(|op| match op {
-            Op::Load(_, Root::Capture(index))
+            Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(index),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            )
             | Op::TakePlace(_, Root::Capture(index), _)
-            | Op::WritePath(Root::Capture(index), _, _) => Some(*index as usize + 1),
+            | Op::WritePath(
+                Place {
+                    root: Root::Capture(index),
+                    path: _,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => Some(*index as usize + 1),
             _ => None,
         })
         .max()
@@ -279,10 +442,10 @@ fn closure_program(window: Vec<CaptureSrc>, closure: Vec<Op>) -> Program {
         .map(|index| crate::vm::code::CaptureDecl {
             storage: match window.get(index) {
                 Some(
-                    CaptureSrc::LocalShared(_)
-                    | CaptureSrc::LocalBoxed(_)
-                    | CaptureSrc::CaptureShared(_)
-                    | CaptureSrc::CaptureBoxed(_),
+                    CaptureSrc::Shared(Root::Local(_))
+                    | CaptureSrc::Boxed(Root::Local(_))
+                    | CaptureSrc::Shared(Root::Capture(_))
+                    | CaptureSrc::Boxed(Root::Capture(_)),
                 ) => crate::vm::code::CaptureStorage::Cell,
                 _ => crate::vm::code::CaptureStorage::Snapshot,
             },
@@ -299,12 +462,30 @@ fn closure_program(window: Vec<CaptureSrc>, closure: Vec<Op>) -> Program {
 fn a_capture_hole_must_be_refilled_before_other_code_can_run() {
     let valid = vec![
         Op::TakePlace(1, Root::Capture(0), 0),
-        Op::WritePath(Root::Capture(0), 0, 1),
+        Op::WritePath(
+            Place {
+                root: Root::Capture(0),
+                path: 0,
+            },
+            Operand {
+                place: Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                mode: OperandMode::Copy,
+            },
+        ),
         Op::ScopeExit,
         Op::Unit(2),
         Op::Return(2),
     ];
-    let window = vec![CaptureSrc::LocalCopy(0)];
+    let window = vec![CaptureSrc::Snapshot(Operand {
+        place: Place {
+            root: Root::Local(0),
+            path: 0,
+        },
+        mode: OperandMode::Copy,
+    })];
     assert_eq!(
         check(&closure_program(window.clone(), valid.clone())),
         Ok(())
@@ -316,14 +497,50 @@ fn a_capture_hole_must_be_refilled_before_other_code_can_run() {
 
 #[test]
 fn a_closure_window_covers_every_capture_its_body_uses() {
-    let code = vec![Op::Load(1, Root::Capture(1)), Op::Return(1)];
-    let covered = vec![CaptureSrc::LocalCopy(0), CaptureSrc::LocalCopy(0)];
+    let code = vec![
+        Op::Load(
+            1,
+            Operand {
+                place: Place {
+                    root: Root::Capture(1),
+                    path: 0,
+                },
+                mode: OperandMode::Copy,
+            },
+        ),
+        Op::Return(1),
+    ];
+    let covered = vec![
+        CaptureSrc::Snapshot(Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        }),
+        CaptureSrc::Snapshot(Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        }),
+    ];
     assert_eq!(
         check(&closure_program(covered.clone(), code.clone())),
         Ok(())
     );
     refuses(
-        &closure_program(vec![CaptureSrc::LocalCopy(0)], code),
+        &closure_program(
+            vec![CaptureSrc::Snapshot(Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: OperandMode::Copy,
+            })],
+            code,
+        ),
         0,
         0,
         WINDOW,
@@ -331,11 +548,30 @@ fn a_closure_window_covers_every_capture_its_body_uses() {
 
     let nested = vec![Op::Closure(1, BodyId(1), 1), Op::Return(1)];
     let mut inherited = closure_program(covered, nested);
-    inherited
-        .captures
-        .push(vec![CaptureSrc::CaptureCopy(1), CaptureSrc::CaptureCopy(0)]);
+    inherited.captures.push(vec![
+        CaptureSrc::Snapshot(Operand {
+            place: Place {
+                root: Root::Capture(1),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        }),
+        CaptureSrc::Snapshot(Operand {
+            place: Place {
+                root: Root::Capture(0),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        }),
+    ]);
     assert_eq!(check(&inherited), Ok(()));
-    inherited.captures[1] = vec![CaptureSrc::CaptureCopy(1)];
+    inherited.captures[1] = vec![CaptureSrc::Snapshot(Operand {
+        place: Place {
+            root: Root::Capture(1),
+            path: 0,
+        },
+        mode: OperandMode::Copy,
+    })];
     refuses(&inherited, 1, 0, WINDOW);
 }
 
@@ -347,7 +583,19 @@ fn a_cell_hole_must_be_refilled_before_other_code_can_run() {
         vec![
             Op::TakePlace(2, Root::Local(0), 0),
             Op::ScopeExit,
-            Op::WritePath(Root::Local(0), 0, 2),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Return(0),
         ],
         vec![field(0)],
@@ -384,7 +632,19 @@ fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
         2,
         vec![
             Op::TakePlace(2, Root::Local(0), 0),
-            Op::WritePath(Root::Local(0), 0, 2),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Cleanup(3, 1),
             Op::Unit(3),
             Op::Return(3),
@@ -433,7 +693,17 @@ fn production_place_holes_are_refilled_before_they_are_read() {
         for op in program.bodies.iter().flat_map(|body| &body.code) {
             takes += usize::from(matches!(op, Op::TakePlace(..)));
             tuple_writes += usize::from(matches!(op, Op::TupleWrite(..)));
-            consuming += usize::from(matches!(op, Op::IterTake(..)));
+            consuming += usize::from(matches!(
+                op,
+                Op::IterElem(
+                    _,
+                    Operand {
+                        mode: OperandMode::Move,
+                        ..
+                    },
+                    _
+                )
+            ));
         }
     }
     assert!(takes > 0 && tuple_writes > 0 && consuming > 0);

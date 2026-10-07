@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use super::borrows::{Provenance, Summary};
 use super::places::{Places, Slots};
 use super::{
@@ -241,7 +243,17 @@ impl State {
                 self.invalidate_cells();
                 self.write(dst);
             }
-            Op::Dup(dst, src)
+            Op::Assign(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            )
             | Op::NegInt(dst, src)
             | Op::NegFloat(dst, src)
             | Op::Not(dst, src)
@@ -250,35 +262,139 @@ impl State {
             | Op::MulIntImm(dst, src, _)
             | Op::DivIntImm(dst, src, _)
             | Op::RemIntImm(dst, src, _)
-            | Op::Project(dst, src, _)
+            | Op::Project(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+                _,
+            )
             | Op::Format(dst, src, _)
             | Op::IsVariant(dst, src, _, _)
-            | Op::Some(dst, src)
+            | Op::Some(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            )
             | Op::IterLen(dst, src) => {
                 self.read(src, site)?;
                 self.write(dst);
             }
-            Op::Move(dst, src) => {
+            Op::Assign(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => {
                 let borrowed = Self::contains(&self.borrowed, src);
                 let provenance = self.transfer(src, site)?;
                 self.assign(dst, borrowed, provenance, site)?;
             }
-            Op::TakeProject(dst, src, _) | Op::TakeSome(dst, src) => {
+            Op::Project(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+                _,
+            )
+            | Op::Some(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => {
                 self.take(src, site)?;
                 self.write(dst);
             }
             Op::Release(reg) => self.release(reg),
-            Op::Load(dst, root) | Op::Borrow(dst, root) | Op::TakeLoad(dst, root) => {
+            Op::Load(
+                dst,
+                Operand {
+                    place: Place { root, path: 0 },
+                    mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+                },
+            ) => {
                 self.root(root, site)?;
                 let borrowed = match (op, root) {
-                    (Op::Borrow(..), Root::Local(_)) => true,
-                    (Op::TakeLoad(..), Root::Local(reg)) => Self::contains(&self.borrowed, reg),
+                    (
+                        Op::Load(
+                            _,
+                            Operand {
+                                mode: OperandMode::Borrow,
+                                ..
+                            },
+                        ),
+                        Root::Local(_),
+                    ) => true,
+                    (
+                        Op::Load(
+                            _,
+                            Operand {
+                                mode: OperandMode::Move,
+                                ..
+                            },
+                        ),
+                        Root::Local(reg),
+                    ) => Self::contains(&self.borrowed, reg),
                     _ => false,
                 };
                 let provenance = match (op, root) {
-                    (Op::Borrow(..), Root::Local(reg)) => self.slot(reg).borrow(reg),
-                    (Op::TakeLoad(..), Root::Local(reg)) => self.transfer(reg, site)?,
-                    (Op::TakeLoad(..), Root::Capture(_)) => {
+                    (
+                        Op::Load(
+                            _,
+                            Operand {
+                                mode: OperandMode::Borrow,
+                                ..
+                            },
+                        ),
+                        Root::Local(reg),
+                    ) => self.slot(reg).borrow(reg),
+                    (
+                        Op::Load(
+                            _,
+                            Operand {
+                                mode: OperandMode::Move,
+                                ..
+                            },
+                        ),
+                        Root::Local(reg),
+                    ) => self.transfer(reg, site)?,
+                    (
+                        Op::Load(
+                            _,
+                            Operand {
+                                mode: OperandMode::Move,
+                                ..
+                            },
+                        ),
+                        Root::Capture(_),
+                    ) => {
                         self.invalidate_cells();
                         Provenance::default()
                     }
@@ -286,11 +402,38 @@ impl State {
                 };
                 self.assign(dst, borrowed, provenance, site)?;
             }
-            Op::Store(root, src) | Op::TakeStore(root, src) => {
+            Op::Store(
+                Place { root, path: 0 },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 self.read(src, site)?;
-                let borrowed =
-                    matches!(op, Op::TakeStore(..)) && Self::contains(&self.borrowed, src);
-                let provenance = if matches!(op, Op::TakeStore(..)) {
+                let borrowed = matches!(
+                    op,
+                    Op::Store(
+                        _,
+                        Operand {
+                            mode: OperandMode::Move,
+                            ..
+                        }
+                    )
+                ) && Self::contains(&self.borrowed, src);
+                let provenance = if matches!(
+                    op,
+                    Op::Store(
+                        _,
+                        Operand {
+                            mode: OperandMode::Move,
+                            ..
+                        }
+                    )
+                ) {
                     self.transfer(src, site)?
                 } else {
                     Provenance::default()
@@ -325,7 +468,18 @@ impl State {
             | Op::Le(dst, a, b)
             | Op::Gt(dst, a, b)
             | Op::Ge(dst, a, b)
-            | Op::IterElem(dst, a, b) => {
+            | Op::IterElem(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(a),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+                b,
+            ) => {
                 self.read(a, site)?;
                 self.read(b, site)?;
                 self.write(dst);
@@ -342,7 +496,18 @@ impl State {
                 self.invalidate_cells();
                 self.write(dst);
             }
-            Op::IterTake(dst, src, at) => {
+            Op::IterElem(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+                at,
+            ) => {
                 self.read(at, site)?;
                 self.read(src, site)?;
                 self.slot(src).owned(summary, site)?;
@@ -401,35 +566,115 @@ impl State {
             Op::Closure(dst, _, captures) => {
                 for &capture in &program.captures[captures as usize] {
                     match capture {
-                        CaptureSrc::LocalShared(reg) => {
+                        CaptureSrc::Shared(Root::Local(reg)) => {
                             self.read(reg, site)?;
                             self.slot(reg).owned(summary, site)?;
                         }
-                        CaptureSrc::LocalBoxed(reg) | CaptureSrc::LocalCopy(reg) => {
-                            self.read(reg, site)?
-                        }
-                        CaptureSrc::LocalMove(reg) => self.take(reg, site)?,
-                        CaptureSrc::CaptureShared(_)
-                        | CaptureSrc::CaptureBoxed(_)
-                        | CaptureSrc::CaptureCopy(_)
-                        | CaptureSrc::CaptureMove(_) => {}
+                        CaptureSrc::Boxed(Root::Local(reg))
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(reg),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy,
+                        }) => self.read(reg, site)?,
+                        CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(reg),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Move,
+                        }) => self.take(reg, site)?,
+                        CaptureSrc::Shared(Root::Capture(_))
+                        | CaptureSrc::Boxed(Root::Capture(_))
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Capture(_),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy,
+                        })
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Capture(_),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Move,
+                        }) => {}
+                        CaptureSrc::Snapshot(_) => unreachable!("verified snapshot operand"),
                     }
                 }
                 self.write(dst);
             }
-            Op::ReadPath(dst, src, path)
+            Op::ReadPath(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+                path,
+            )
             | Op::ReadPlace(dst, src, path)
-            | Op::TakeReadPath(dst, src, path) => {
+            | Op::ReadPath(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+                path,
+            ) => {
                 self.read(src, site)?;
-                if matches!(op, Op::TakeReadPath(..)) && !Self::contains(&self.borrowed, src) {
+                if matches!(
+                    op,
+                    Op::ReadPath(
+                        _,
+                        Operand {
+                            mode: OperandMode::Move,
+                            ..
+                        },
+                        _
+                    )
+                ) && !Self::contains(&self.borrowed, src)
+                {
                     self.take(src, site)?;
                 }
                 self.path(program, path, site)?;
                 self.write(dst);
             }
-            Op::WritePath(root, path, src) | Op::TakeWritePath(root, path, src) => {
+            Op::WritePath(
+                Place { root, path },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 self.read(src, site)?;
-                if matches!(op, Op::TakeWritePath(..)) {
+                if matches!(
+                    op,
+                    Op::WritePath(
+                        _,
+                        Operand {
+                            mode: OperandMode::Move,
+                            ..
+                        }
+                    )
+                ) {
                     self.take(src, site)?;
                 }
                 self.place(program, body, root, path, site)?;
@@ -512,6 +757,14 @@ impl State {
                 }
             }
             Op::ScopeEnter => {}
+            Op::Assign(..)
+            | Op::Load(..)
+            | Op::Store(..)
+            | Op::WritePath(..)
+            | Op::Project(..)
+            | Op::ReadPath(..)
+            | Op::Some(..)
+            | Op::IterElem(..) => unreachable!("verified operand domain"),
         }
         places
     }

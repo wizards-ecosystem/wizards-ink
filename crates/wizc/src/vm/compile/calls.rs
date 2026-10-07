@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 struct CallState {
     expr: ExprId,
@@ -90,7 +91,17 @@ impl<'a> Compiler<'a> {
             match *step {
                 Evidence::Bound(bound) => {
                     let root = self.dictionary_root(bound);
-                    self.emit_pending(Op::Load(dst, root), span, pending);
+                    self.emit_pending(
+                        Op::Load(
+                            dst,
+                            Operand {
+                                place: Place { root, path: 0 },
+                                mode: OperandMode::Copy,
+                            },
+                        ),
+                        span,
+                        pending,
+                    );
                 }
                 Evidence::Conformance(id) => {
                     let size = self.checked.world.conformance_info(id).witnesses.len() as u32;
@@ -176,9 +187,23 @@ impl<'a> Compiler<'a> {
         }
         let dictionary = self.temp();
         let root = self.dictionary_root(bound);
-        self.emit_pending(Op::Load(dictionary, root), span, pending);
+        self.emit_pending(
+            Op::Load(
+                dictionary,
+                Operand {
+                    place: Place { root, path: 0 },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            span,
+            pending,
+        );
         let index = self.temp();
-        self.emit_pending(Op::Project(index, dictionary, 0), span, pending);
+        self.emit_pending(
+            Op::Project(index, Operand::local(dictionary, OperandMode::Copy), 0),
+            span,
+            pending,
+        );
         let hint = self
             .frame()
             .scalar_hints
@@ -198,7 +223,11 @@ impl<'a> Compiler<'a> {
             };
             for nested in 0..size {
                 self.emit_pending(
-                    Op::Project(window + count + nested, dictionary, 1 + nested),
+                    Op::Project(
+                        window + count + nested,
+                        Operand::local(dictionary, OperandMode::Copy),
+                        1 + nested,
+                    ),
                     span,
                     pending,
                 );
@@ -226,7 +255,10 @@ impl<'a> Compiler<'a> {
                 pending,
             );
             if target != dst {
-                self.emit(Op::Move(dst, target), span);
+                self.emit(
+                    Op::Assign(dst, Operand::local(target, OperandMode::Move)),
+                    span,
+                );
             }
             if let Some(next) = next {
                 ends.push(self.emit(Op::Jump(0), span));
@@ -292,10 +324,16 @@ impl<'a> Compiler<'a> {
                     span,
                 );
                 none_jump = Some(this.emit(Op::JumpIfFalse(is_some, 0), span));
-                this.emit(Op::Project(callee, callee, 0), span);
+                this.emit(
+                    Op::Project(callee, Operand::local(callee, OperandMode::Copy), 0),
+                    span,
+                );
             }
             let field = this.tables(module).field_res[&expr];
-            this.emit(Op::Project(callee, callee, field), span);
+            this.emit(
+                Op::Project(callee, Operand::local(callee, OperandMode::Copy), field),
+                span,
+            );
             let count = args.len() as u32;
             let expressions: Vec<_> = args.into_iter().map(|arg| arg.value).collect();
             this.expr_values(
@@ -406,7 +444,10 @@ impl<'a> Compiler<'a> {
                         let is_some = this.temp();
                         this.emit(Op::IsVariant(is_some, reg, option, 0), span);
                         state.none_jump = Some(this.emit(Op::JumpIfFalse(is_some, 0), span));
-                        this.emit(Op::Project(reg, reg, 0), span);
+                        this.emit(
+                            Op::Project(reg, Operand::local(reg, OperandMode::Copy), 0),
+                            span,
+                        );
                     }
                     state.receiver_reg = Some(reg);
                     this.call_arguments(state);

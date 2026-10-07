@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 impl<'a> Compiler<'a> {
     fn inout_for(&mut self, pat: PatId, iterable: ExprId, body: ExprId, span: Span) {
@@ -12,10 +13,28 @@ impl<'a> Compiler<'a> {
                 let collection = this.temp();
                 this.emit(Op::Int(index, 0), span);
                 if this.program.paths[collection_path as usize].is_empty() {
-                    this.emit(Op::Load(collection, root), span);
+                    this.emit(
+                        Op::Load(
+                            collection,
+                            Operand {
+                                place: Place { root, path: 0 },
+                                mode: OperandMode::Copy,
+                            },
+                        ),
+                        span,
+                    );
                 } else {
                     let base = this.temp();
-                    this.emit(Op::Load(base, root), span);
+                    this.emit(
+                        Op::Load(
+                            base,
+                            Operand {
+                                place: Place { root, path: 0 },
+                                mode: OperandMode::Copy,
+                            },
+                        ),
+                        span,
+                    );
                     this.emit(Op::ReadPlace(collection, base, collection_path), span);
                     this.emit(Op::Release(base), span);
                 }
@@ -39,7 +58,16 @@ impl<'a> Compiler<'a> {
                 let exit = this.emit(Op::JumpIfIntGe(index, limit, 0), span);
                 let item = this.temp();
                 this.emit(Op::TakePlace(item, root, element_path), span);
-                this.emit(Op::TakeStore(Root::Local(binder), item), span);
+                this.emit(
+                    Op::Store(
+                        Place {
+                            root: Root::Local(binder),
+                            path: 0,
+                        },
+                        Operand::local(item, OperandMode::Move),
+                    ),
+                    span,
+                );
 
                 let scopes = this.frame().scopes;
                 this.frame().loops.push(LoopCtx {
@@ -140,11 +168,28 @@ impl<'a> Compiler<'a> {
                         }
                     }
                     if is_range {
-                        this.emit(Op::Dup(item, index), span);
+                        this.emit(
+                            Op::Assign(item, Operand::local(index, OperandMode::Copy)),
+                            span,
+                        );
                     } else if linear {
-                        this.emit(Op::IterTake(item, collection, index), span);
+                        this.emit(
+                            Op::IterElem(
+                                item,
+                                Operand::local(collection, OperandMode::Move),
+                                index,
+                            ),
+                            span,
+                        );
                     } else {
-                        this.emit(Op::IterElem(item, collection, index), span);
+                        this.emit(
+                            Op::IterElem(
+                                item,
+                                Operand::local(collection, OperandMode::Copy),
+                                index,
+                            ),
+                            span,
+                        );
                     }
                     this.bind(pat, item, span);
 
@@ -221,8 +266,14 @@ impl<'a> Compiler<'a> {
                         };
                         self.after_temp(start, move |this, start| {
                             this.after_temp(end, move |this, end| {
-                                this.emit(Op::Dup(index, start), span);
-                                this.emit(Op::Dup(limit, end), span);
+                                this.emit(
+                                    Op::Assign(index, Operand::local(start, OperandMode::Copy)),
+                                    span,
+                                );
+                                this.emit(
+                                    Op::Assign(limit, Operand::local(end, OperandMode::Copy)),
+                                    span,
+                                );
                                 prepared(
                                     this,
                                     if inclusive {
@@ -236,9 +287,30 @@ impl<'a> Compiler<'a> {
                     } else {
                         let inclusive = self.temp();
                         self.after_expr(iterable, collection, move |this| {
-                            this.emit(Op::Project(index, collection, 0), span);
-                            this.emit(Op::Project(limit, collection, 1), span);
-                            this.emit(Op::Project(inclusive, collection, 2), span);
+                            this.emit(
+                                Op::Project(
+                                    index,
+                                    Operand::local(collection, OperandMode::Copy),
+                                    0,
+                                ),
+                                span,
+                            );
+                            this.emit(
+                                Op::Project(
+                                    limit,
+                                    Operand::local(collection, OperandMode::Copy),
+                                    1,
+                                ),
+                                span,
+                            );
+                            this.emit(
+                                Op::Project(
+                                    inclusive,
+                                    Operand::local(collection, OperandMode::Copy),
+                                    2,
+                                ),
+                                span,
+                            );
                             prepared(this, LoopLimit::Dynamic(inclusive));
                         });
                     }

@@ -20,6 +20,8 @@ mod statements;
 mod values;
 mod walk;
 
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use std::collections::HashMap;
 
 use crate::ast::{self, BinOp, ExprId, ExprKind, PatId, StrPart, UnOp};
@@ -70,6 +72,7 @@ fn compile_validated(
         checked,
         units,
         program: Program {
+            paths: Vec::new(),
             builtins: checked
                 .world
                 .builtins
@@ -128,6 +131,7 @@ fn compile_validated(
     while let Some(job) = compiler.pending.pop() {
         compiler.compile_pending(job);
     }
+    compiler.program.finish_places();
     crate::vm::verify::verify(&compiler.program)?;
     crate::vm::memory::optimize(&mut compiler.program);
     crate::vm::verify::verify(&compiler.program)?;
@@ -360,8 +364,13 @@ impl<'a> Compiler<'a> {
             | Op::Closure(..)
             | Op::Concat(..)
             | Op::Format(..)
-            | Op::Some(..)
-            | Op::TakeSome(..)
+            | Op::Some(
+                _,
+                Operand {
+                    mode: OperandMode::Copy | OperandMode::Move,
+                    ..
+                },
+            )
             | Op::None(..)
             | Op::Spawn(..)
             | Op::Call(_, Callee::Struct(_) | Callee::Variant(_, _), _, _, _) => None,
@@ -400,21 +409,52 @@ impl<'a> Compiler<'a> {
             Op::IterLen(dst, _) | Op::IterAdvance(dst, _) => {
                 self.note_scalar_type(dst, Some(ScalarType::Int))
             }
-            Op::Dup(dst, src) | Op::Move(dst, src) => {
+            Op::Assign(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 let scalar = self.is_scalar(src);
                 self.note_scalar(dst, scalar);
                 self.copy_scalar_type(dst, src);
                 self.copy_resource(dst, src);
             }
-            Op::Load(dst, Root::Local(src))
-            | Op::Borrow(dst, Root::Local(src))
-            | Op::TakeLoad(dst, Root::Local(src)) => {
+            Op::Load(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+                },
+            ) => {
                 let scalar = self.is_scalar(src);
                 self.note_scalar(dst, scalar);
                 self.copy_scalar_type(dst, src);
                 self.copy_resource(dst, src);
             }
-            Op::Store(Root::Local(dst), src) | Op::TakeStore(Root::Local(dst), src) => {
+            Op::Store(
+                Place {
+                    root: Root::Local(dst),
+                    path: 0,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 let scalar = self.is_scalar(src);
                 self.note_scalar(dst, scalar);
                 self.copy_scalar_type(dst, src);
@@ -423,7 +463,18 @@ impl<'a> Compiler<'a> {
                 self.note_scalar_type(dst, hinted_scalar);
                 self.copy_resource(dst, src);
             }
-            Op::Project(dst, src, _) | Op::TakeProject(dst, src, _) => {
+            Op::Project(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+                _,
+            ) => {
                 self.note_scalar_type(dst, hinted_scalar);
                 self.copy_resource(dst, src);
             }
@@ -443,8 +494,17 @@ impl<'a> Compiler<'a> {
             | Op::Closure(dst, _, _)
             | Op::Concat(dst, _, _)
             | Op::Format(dst, _, _)
-            | Op::Some(dst, _)
-            | Op::TakeSome(dst, _)
+            | Op::Some(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            )
             | Op::None(dst)
             | Op::Spawn(dst, _)
             | Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), _, _, _) => {
@@ -930,7 +990,19 @@ impl<'a> Compiler<'a> {
 
     fn move_into(&mut self, dst: Reg, src: Reg, span: Span) {
         if dst != src {
-            self.emit(Op::Move(dst, src), span);
+            self.emit(
+                Op::Assign(
+                    dst,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
+                span,
+            );
         }
     }
 
@@ -940,8 +1012,26 @@ impl<'a> Compiler<'a> {
             unreachable!("an unresolved name never survives checking")
         };
         let op = match res {
-            NameRes::Local(slot) => Op::Load(dst, Root::Local(slot)),
-            NameRes::Capture(index) => Op::Load(dst, Root::Capture(index)),
+            NameRes::Local(slot) => Op::Load(
+                dst,
+                Operand {
+                    place: Place {
+                        root: Root::Local(slot),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            NameRes::Capture(index) => Op::Load(
+                dst,
+                Operand {
+                    place: Place {
+                        root: Root::Capture(index),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             NameRes::Const(id) => Op::ConstRef(dst, id),
             NameRes::Fn(id) => Op::FnRef(dst, id),
             NameRes::Builtin(id) => Op::BuiltinRef(dst, id),
@@ -960,7 +1050,19 @@ impl<'a> Compiler<'a> {
             .copied()
             .unwrap_or(false);
         if !flatten {
-            self.emit(Op::Some(dst, dst), span);
+            self.emit(
+                Op::Some(
+                    dst,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(dst),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
+                span,
+            );
         }
     }
 
@@ -1011,7 +1113,22 @@ impl<'a> Compiler<'a> {
             Op::TakePlace(value, Root::Local(commit.binder), empty),
             span,
         );
-        self.emit(Op::TakeWritePath(commit.root, commit.path, value), span);
+        self.emit(
+            Op::WritePath(
+                Place {
+                    root: commit.root,
+                    path: commit.path,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(value),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            span,
+        );
         self.release(mark);
     }
 
@@ -1065,7 +1182,16 @@ mod tests {
         assert_eq!(
             main.code
                 .iter()
-                .filter(|op| matches!(op, Op::Borrow(..)))
+                .filter(|op| matches!(
+                    op,
+                    Op::Load(
+                        _,
+                        Operand {
+                            mode: OperandMode::Borrow,
+                            ..
+                        }
+                    )
+                ))
                 .count(),
             2,
         );
@@ -1199,7 +1325,7 @@ mod tests {
             let program = compile_validated(&checked, &units).unwrap();
             let body = program.bodies.iter().find(|body| body.name == "value").unwrap();
             let order: Vec<_> = body.code.iter().filter_map(|op| match op {
-                Op::ReadPath(..) | Op::TakeReadPath(..) => Some("index"),
+                Op::ReadPath(_, Operand { mode: OperandMode::Copy | OperandMode::Move, .. }, _) => Some("index"),
                 Op::Call(..) => Some("call"),
                 _ => None,
             }).collect();
@@ -1218,7 +1344,20 @@ mod tests {
         for body in &program.bodies {
             assert_eq!(body.code.len(), body.scalar_results.len());
             for (op, scalar) in body.code.iter().zip(&body.scalar_results) {
-                if matches!(op, Op::Project(_, _, 0) | Op::TakeProject(_, _, 0)) {
+                if matches!(
+                    op,
+                    Op::Project(
+                        _,
+                        Operand {
+                            place: Place {
+                                root: Root::Local(_),
+                                path: 0
+                            },
+                            mode: OperandMode::Copy | OperandMode::Move
+                        },
+                        0
+                    )
+                ) {
                     scalar_field |= *scalar == Some(ScalarType::Int);
                     object_wrapper |= scalar.is_none();
                 }
@@ -1239,7 +1378,19 @@ mod tests {
             body.code
                 .iter()
                 .zip(&body.scalar_results)
-                .filter(|(op, _)| matches!(op, Op::Project(..) | Op::TakeProject(..)))
+                .filter(|(op, _)| {
+                    matches!(
+                        op,
+                        Op::Project(
+                            _,
+                            Operand {
+                                mode: OperandMode::Copy | OperandMode::Move,
+                                ..
+                            },
+                            _
+                        )
+                    )
+                })
                 .map(|(_, scalar)| *scalar)
                 .collect()
         }
