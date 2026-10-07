@@ -353,6 +353,68 @@ fn stop_and_publication_have_one_winner() {
 }
 
 #[test]
+fn racing_stops_keep_one_error_and_the_publication_gate() {
+    for _ in 0..64 {
+        let limits = CompilerLimits {
+            work: 0,
+            ..CompilerLimits::default()
+        };
+        let operation = control(limits);
+        let barrier = Arc::new(Barrier::new(5));
+        let publishing = operation.clone();
+        let start = Arc::clone(&barrier);
+        let publisher = std::thread::spawn(move || {
+            start.wait();
+            publishing.try_publish()
+        });
+        let cancel = operation.cancel_handle();
+        let start = Arc::clone(&barrier);
+        let canceller = std::thread::spawn(move || {
+            start.wait();
+            cancel.cancel()
+        });
+        let failing = operation.clone();
+        let start = Arc::clone(&barrier);
+        let failure = std::thread::spawn(move || {
+            start.wait();
+            failing.stop(CompilerError::AllocationFailed)
+        });
+        let charging = operation.clone();
+        let start = Arc::clone(&barrier);
+        let charge = std::thread::spawn(move || {
+            start.wait();
+            charging.charge_work(1)
+        });
+        barrier.wait();
+        let publication = publisher.join().unwrap();
+        let cancelled = canceller.join().unwrap();
+        let failed = failure.join().unwrap();
+        let charged = charge.join().unwrap();
+        match publication {
+            Ok(()) => {
+                assert!(!cancelled && !failed);
+                assert_eq!(charged, Err(CompilerError::Invalidated));
+                assert_eq!(operation.stop_reason(), None);
+                assert_eq!(operation.poll(), Ok(()));
+            }
+            Err(error) => {
+                assert_eq!(operation.stop_reason(), Some(error.clone()));
+                assert_eq!(operation.poll(), Err(error.clone()));
+                assert_eq!(charged, Err(error.clone()));
+                assert_eq!(
+                    usize::from(cancelled)
+                        + usize::from(failed)
+                        + usize::from(error == budget(limits)),
+                    1
+                );
+                assert_eq!(operation.try_publish(), Err(error));
+            }
+        }
+        assert_eq!(operation.usage(), CompilerUsage::default());
+    }
+}
+
+#[test]
 fn a_load_stop_keeps_owned_public_errors_independent() {
     let control = control(CompilerLimits::default());
     let expected = CompilerError::Load(crate::project::LoadError {
