@@ -112,17 +112,15 @@ impl Retirement for summary::OrderedSet<crate::check::types::FnId> {
 
 impl Retirement for BodyEffects {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        use crate::check::transaction::retire::add;
-        let mut work = record(
+        record(
             budget,
-            [&self.summary as &dyn Retirement, &self.slots, &self.calls],
-        )?;
-        for diagnostic in self.diagnostics.as_slice() {
-            budget.work(1)?;
-            work = add(budget, work, diagnostic.retirement_work_in(budget)?)?;
-        }
-        budget.work(1)?;
-        add(budget, work, 1)
+            [
+                &self.summary as &dyn Retirement,
+                &self.slots,
+                &self.calls,
+                &self.diagnostics,
+            ],
+        )
     }
 }
 

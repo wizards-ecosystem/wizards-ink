@@ -54,7 +54,7 @@ pub(in crate::check) fn check_reusing(
     tables: &mut [ModuleTables],
     table_storage: &[TableStorage],
     effects: &EffectAnalysis,
-    pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
+    mut pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
 ) -> Result<(), CompilerError> {
     let outputs = Outputs::new(budget, tables.len())?;
     let mut workspace = match Workspace::new(budget) {
@@ -64,7 +64,14 @@ pub(in crate::check) fn check_reusing(
     let mut outputs = outputs;
     let result = (|| {
         ChannelShapes::solve(budget, world, &mut workspace)?;
-        deterministic_reach(budget, world, modules, tables, &mut workspace, pass)?;
+        deterministic_reach(
+            budget,
+            world,
+            modules,
+            tables,
+            &mut workspace,
+            pass.as_deref_mut(),
+        )?;
         let mut checker = Checker {
             budget,
             world,
@@ -73,8 +80,11 @@ pub(in crate::check) fn check_reusing(
             effects,
             workspace: &mut workspace,
             outputs: &mut outputs,
+            reads: None,
+            recorded: None,
+            bindings: pass.as_deref().map(|pass| pass.bindings),
         };
-        checker.scan()
+        checker.scan_reusing(pass)
     })();
     match retire::finish(budget, workspace, result) {
         Ok(()) => outputs.publish(budget, tables, table_storage),
@@ -175,6 +185,23 @@ impl Outputs {
                 .finish_in(budget, Err(budget.stop_error(CompilerError::Invalidated)));
         };
         output.diagnostics.push(budget, diagnostic)
+    }
+
+    fn extend(
+        &mut self,
+        budget: &dyn Budget,
+        result: BodyDiagnostics,
+    ) -> Result<(), CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        let BodyDiagnostics { diagnostics, reads } = result;
+        retire::finish(budget, reads, Ok(()))?;
+        budget.work(1)?;
+        for (module, diagnostic) in diagnostics.finish().into_inner() {
+            budget.work(3)?;
+            self.push(budget, module, retire::Transferred::from_owned(diagnostic))?;
+        }
+        Ok(())
     }
 
     fn reject(self, budget: &dyn Budget, mut error: CompilerError) -> CompilerError {
@@ -341,6 +368,9 @@ struct Checker<'a, 'work> {
     effects: &'a EffectAnalysis,
     workspace: &'work mut Workspace<'a>,
     outputs: &'work mut Outputs,
+    reads: Option<DeterminismReads>,
+    recorded: Option<TransferredVec<(ModuleId, Diagnostic)>>,
+    bindings: Option<&'a crate::check::definitions::rebind::Bindings>,
 }
 
 impl<'a> Checker<'a, '_> {
@@ -352,44 +382,127 @@ impl<'a> Checker<'a, '_> {
         &self.tables[module.0 as usize - world::STD_MODULES]
     }
 
+    #[cfg(test)]
     fn scan(&mut self) -> Result<(), CompilerError> {
+        self.scan_reusing(None)
+    }
+
+    fn scan_reusing(
+        &mut self,
+        mut pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
+    ) -> Result<(), CompilerError> {
         for index in 0..self.world.fns.len() {
             self.budget.work(1)?;
             self.budget.poll()?;
             let id = FnId(u32::try_from(index).map_err(|_| self.budget.overflow_error())?);
-            let info = self.world.fn_info(id);
-            let mut env = None;
-            for param in &info.params {
-                self.budget.work(1)?;
-                let site = Site::new(info.module, self.ast(info.module).pat(param.pattern).span);
-                let value = self.external_value(&param.ty, site)?;
-                env = self.bind_pattern(info.module, param.pattern, value, env, 0)?;
-            }
-            let start = self.workspace.begin_types();
-            for generic in 0..info.generics {
-                self.budget.work(1)?;
-                let permit = RetirementPermit::new(self.budget, 1)?;
-                let ty = permit.create(|| Ty::Param(generic)).into_inner();
-                self.workspace.push_type(self.budget, ty)?;
-            }
-            let args = self.workspace.finish_types(self.budget, start)?;
-            let type_args = self.workspace.type_stack_push(self.budget, None, args)?;
-            let mut state = WalkState::scan(type_args);
-            let owner = Owner::Scope(Site::new(info.module, info.span));
-            self.walk_expr(info.module, info.body, &mut env, owner, &mut state)?;
+            self.scan_definition(crate::check::linear::Definition::Function(id), &mut pass)?;
         }
-        for info in &self.world.tests {
+        for index in 0..self.world.tests.len() {
             self.budget.work(1)?;
             self.budget.poll()?;
-            let type_args = self
-                .workspace
-                .type_stack_push(self.budget, None, Segment::EMPTY)?;
-            let mut env = None;
-            let mut state = WalkState::scan(type_args);
-            let owner = Owner::Scope(Site::new(info.module, info.span));
-            self.walk_expr(info.module, info.body, &mut env, owner, &mut state)?;
+            self.scan_definition(crate::check::linear::Definition::Test(index), &mut pass)?;
         }
         self.budget.poll()
+    }
+
+    fn scan_definition(
+        &mut self,
+        definition: crate::check::linear::Definition,
+        pass: &mut Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
+    ) -> Result<(), CompilerError> {
+        if let Some(pass) = pass.as_deref_mut() {
+            if let Some(result) =
+                pass.diagnostics_load(self.budget, definition, self.effects, |id| {
+                    self.workspace.reaches(id)
+                })?
+            {
+                return self.outputs.extend(self.budget, result);
+            }
+            pass.diagnostics_execute();
+            self.reads = Some(DeterminismReads::new(self.budget)?);
+            self.recorded = Some(TransferredVec::new(self.budget)?);
+        }
+
+        match definition {
+            crate::check::linear::Definition::Function(id) => self.scan_function(id)?,
+            crate::check::linear::Definition::Test(index) => self.scan_test(index)?,
+        }
+        if let Some(pass) = pass.as_deref_mut() {
+            let reads = self
+                .reads
+                .take()
+                .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+            let diagnostics = self
+                .recorded
+                .take()
+                .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+            let result = BodyDiagnostics::new(self.budget, diagnostics, reads)?;
+            let result = pass.diagnostics_store(self.budget, definition, self.effects, result)?;
+            retire::finish(self.budget, result, Ok(()))?;
+        }
+        Ok(())
+    }
+
+    fn scan_function(&mut self, id: FnId) -> Result<(), CompilerError> {
+        let info = self.world.fn_info(id);
+        let mut env = None;
+        for param in &info.params {
+            self.budget.work(1)?;
+            let site = Site::new(info.module, self.ast(info.module).pat(param.pattern).span);
+            let value = self.external_value(&param.ty, site)?;
+            env = self.bind_pattern(info.module, param.pattern, value, env, 0)?;
+        }
+        let start = self.workspace.begin_types();
+        for generic in 0..info.generics {
+            self.budget.work(1)?;
+            let permit = RetirementPermit::new(self.budget, 1)?;
+            let ty = permit.create(|| Ty::Param(generic)).into_inner();
+            self.workspace.push_type(self.budget, ty)?;
+        }
+        let args = self.workspace.finish_types(self.budget, start)?;
+        let type_args = self.workspace.type_stack_push(self.budget, None, args)?;
+        let mut state = WalkState::scan(type_args);
+        let owner = Owner::Scope(Site::new(info.module, info.span));
+        self.walk_expr(info.module, info.body, &mut env, owner, &mut state)?;
+        Ok(())
+    }
+
+    fn scan_test(&mut self, index: usize) -> Result<(), CompilerError> {
+        let info = &self.world.tests[index];
+        let type_args = self
+            .workspace
+            .type_stack_push(self.budget, None, Segment::EMPTY)?;
+        let mut env = None;
+        let mut state = WalkState::scan(type_args);
+        let owner = Owner::Scope(Site::new(info.module, info.span));
+        self.walk_expr(info.module, info.body, &mut env, owner, &mut state)?;
+        Ok(())
+    }
+
+    fn read_body(&mut self, id: FnId) -> Result<(), CompilerError> {
+        if let Some(reads) = &mut self.reads {
+            reads.bodies.insert_in(self.budget, id)?;
+        }
+        Ok(())
+    }
+
+    fn read_summary(&mut self, id: FnId) -> Result<(), CompilerError> {
+        if let Some(reads) = &mut self.reads {
+            reads.effects.insert_in(self.budget, id)?;
+        }
+        Ok(())
+    }
+
+    fn read_reach(&mut self, id: FnId) -> Result<bool, CompilerError> {
+        let value = self.workspace.reaches(id);
+        if let Some(reads) = &mut self.reads {
+            if value {
+                reads.reach_true.insert_in(self.budget, id)?;
+            } else {
+                reads.reach_false.insert_in(self.budget, id)?;
+            }
+        }
+        Ok(value)
     }
 
     fn push_diagnostic(
@@ -397,6 +510,24 @@ impl<'a> Checker<'a, '_> {
         module: ModuleId,
         diagnostic: retire::Transferred<Diagnostic>,
     ) -> Result<(), CompilerError> {
+        if let Some(recorded) = &mut self.recorded {
+            let bindings = self
+                .bindings
+                .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+            let rebind = crate::check::definitions::rebind::Rebinding {
+                budget: self.budget,
+                bindings,
+                module: module.0 as usize,
+                observer: None,
+            };
+            self.budget.nodes(2)?;
+            let record = retire::prepare_transfer_with(self.budget, 2)?;
+            let copied = rebind.diagnostic_transferred(diagnostic.as_ref())?;
+            recorded.push(
+                self.budget,
+                record.create(|| (module, copied.into_inner()))?,
+            )?;
+        }
         self.outputs.push(self.budget, module, diagnostic)
     }
 
@@ -1179,6 +1310,115 @@ impl fmt::Display for ChannelName<'_> {
                 },
             ),
         }
+    }
+}
+
+pub(in crate::check) struct DeterminismReads {
+    pub(in crate::check) bodies: crate::check::effect_check::OrderedSet<FnId>,
+    pub(in crate::check) effects: crate::check::effect_check::OrderedSet<FnId>,
+    pub(in crate::check) reach_true: crate::check::effect_check::OrderedSet<FnId>,
+    pub(in crate::check) reach_false: crate::check::effect_check::OrderedSet<FnId>,
+}
+
+impl DeterminismReads {
+    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        budget.nodes(1)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let bodies = crate::check::effect_check::OrderedSet::new_in(budget)?;
+        let effects = crate::check::effect_check::OrderedSet::new_in(budget)?;
+        let reach_true = crate::check::effect_check::OrderedSet::new_in(budget)?;
+        let reach_false = crate::check::effect_check::OrderedSet::new_in(budget)?;
+        Ok(owner
+            .create(|| Self {
+                bodies,
+                effects,
+                reach_true,
+                reach_false,
+            })
+            .into_inner())
+    }
+
+    fn rebound(
+        &self,
+        rebind: &crate::check::definitions::rebind::Rebinding<'_>,
+    ) -> Result<Self, CompilerError> {
+        let mut copied = Self::new(rebind.budget)?;
+        for (source, target) in [
+            (&self.bodies, &mut copied.bodies),
+            (&self.effects, &mut copied.effects),
+            (&self.reach_true, &mut copied.reach_true),
+            (&self.reach_false, &mut copied.reach_false),
+        ] {
+            for id in source.iter() {
+                rebind.budget.work(1)?;
+                target.insert_in(rebind.budget, rebind.function_id(*id)?)?;
+            }
+        }
+        rebind.budget.poll()?;
+        Ok(copied)
+    }
+}
+
+impl Retirement for DeterminismReads {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(
+            budget,
+            [
+                &self.bodies,
+                &self.effects,
+                &self.reach_true,
+                &self.reach_false,
+            ],
+        )
+    }
+}
+
+pub(in crate::check) struct BodyDiagnostics {
+    pub(in crate::check) diagnostics: TransferredVec<(ModuleId, Diagnostic)>,
+    pub(in crate::check) reads: DeterminismReads,
+}
+
+impl BodyDiagnostics {
+    fn new(
+        budget: &dyn Budget,
+        diagnostics: TransferredVec<(ModuleId, Diagnostic)>,
+        reads: DeterminismReads,
+    ) -> Result<Self, CompilerError> {
+        budget.nodes(1)?;
+        Ok(RetirementPermit::new(budget, 1)?
+            .create(|| Self { diagnostics, reads })
+            .into_inner())
+    }
+    pub(in crate::check) fn rebound(
+        &self,
+        rebind: &crate::check::definitions::rebind::Rebinding<'_>,
+    ) -> Result<Self, CompilerError> {
+        let reads = self.reads.rebound(rebind)?;
+        let mut diagnostics = TransferredVec::new(rebind.budget)?;
+        for (module, diagnostic) in self.diagnostics.as_slice() {
+            rebind.budget.work(1)?;
+            rebind.budget.nodes(2)?;
+            let record = retire::prepare_transfer_with(rebind.budget, 2)?;
+            let local = crate::check::definitions::rebind::Rebinding {
+                budget: rebind.budget,
+                bindings: rebind.bindings,
+                module: module.0 as usize,
+                observer: rebind.observer,
+            };
+            let copied = local.diagnostic_transferred(diagnostic)?;
+            let module = local.module_id(*module)?;
+            diagnostics.push(
+                rebind.budget,
+                record.create(|| (module, copied.into_inner()))?,
+            )?;
+        }
+        Self::new(rebind.budget, diagnostics, reads)
+    }
+}
+
+impl Retirement for BodyDiagnostics {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.diagnostics as &dyn Retirement, &self.reads])
     }
 }
 

@@ -1457,6 +1457,9 @@ fn bind_tuple_pattern(
             effects: &fixture.effects,
             workspace: &mut workspace,
             outputs: &mut outputs,
+            reads: None,
+            recorded: None,
+            bindings: None,
         };
         checker.bind_pattern(module, pat, value, None, 7)
     };
@@ -1657,6 +1660,9 @@ fn full_pass_phase_usage(fixture: &mut Fixture) -> FullPassPhaseUsage {
             effects,
             workspace: &mut workspace,
             outputs: &mut outputs,
+            reads: None,
+            recorded: None,
+            bindings: None,
         };
         checker.scan().unwrap();
     }
@@ -1942,6 +1948,9 @@ fn observe_external_value(
                 effects: &fixture.effects,
                 workspace: &mut workspace,
                 outputs: &mut outputs,
+                reads: None,
+                recorded: None,
+                bindings: None,
             };
             checker.external_value(
                 ty,

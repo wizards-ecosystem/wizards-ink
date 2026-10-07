@@ -121,6 +121,10 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
     assert_eq!(after.effect_executions - before.effect_executions, 1);
     assert_eq!(after.reach_executions - before.reach_executions, 1);
     assert_eq!(
+        after.determinism_executions - before.determinism_executions,
+        1
+    );
+    assert_eq!(
         after.reach_reuses - before.reach_reuses,
         old.iter()
             .filter(|result| result.reach_identity.is_some())
@@ -157,6 +161,7 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
                 .find(|previous| previous.identity == current.identity)
                 .unwrap();
             assert_eq!(previous.reach_identity, current.reach_identity);
+            assert_eq!(previous.determinism_identity, current.determinism_identity);
         } else {
             let previous = old
                 .iter()
@@ -915,4 +920,139 @@ fn deterministic_scope_reach_shrinks_with_real_body_result_reuse() {
         assert!(previous.reach_identity.is_some());
         assert_eq!(previous.reach_identity, current.reach_identity);
     }
+}
+
+#[test]
+fn contextual_channel_results_invalidate_actual_determinism_consumers() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let helper = include_str!("fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi").split("fn main()").next().unwrap();
+    let first = format!(
+        "{helper}\nfn select(a: Channel<Int>, b: Channel<Int>) -> (Channel<Int>, Channel<Int>) {{ (a, b) }}\nfn main() {{\nlet c: Channel<Int> = channel(2)\nlet d: Channel<Int> = channel(2)\nlet (selected, _) = select(c, d)\nhelper(selected, c)\n}}\n"
+    );
+    let second = first.replace("{ (a, b) }", "{ (b, a) }");
+    let mut session = open(&first);
+    assert!(
+        session
+            .diagnostics()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| diagnostic.diagnostic.code == "deterministic-channel-aliased")
+    );
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let old = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    session.edit("main.wzi", second.clone()).unwrap();
+    let fresh = open(&second);
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert!(
+        !session
+            .diagnostics()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| diagnostic.diagnostic.code == "deterministic-channel-aliased")
+    );
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let new = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let before = old
+        .iter()
+        .find(|result| result.module == "main" && result.name == "main")
+        .unwrap();
+    let after = new
+        .iter()
+        .find(|result| result.module == "main" && result.name == "main")
+        .unwrap();
+    assert_eq!(before.identity, after.identity);
+    assert_ne!(before.determinism_identity, after.determinism_identity);
+}
+
+#[test]
+fn determinism_diagnostics_rebind_without_executing_unchanged_bodies() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let first = include_str!(
+        "fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi"
+    );
+    let second = format!("fn before() {{}}\n{first}");
+    let mut session = open(first);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let old = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let counts = session.semantic_query_counts();
+    session.edit("main.wzi", second.clone()).unwrap();
+    assert_eq!(
+        session.semantic_query_counts().determinism_executions - counts.determinism_executions,
+        1
+    );
+    let fresh = open(&second);
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let new = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    for name in ["helper", "main"] {
+        let before = old
+            .iter()
+            .find(|result| result.module == "main" && result.name == name)
+            .unwrap();
+        let after = new
+            .iter()
+            .find(|result| result.module == "main" && result.name == name)
+            .unwrap();
+        assert_eq!(before.determinism_identity, after.determinism_identity);
+    }
+}
+
+#[test]
+fn cross_module_determinism_outputs_keep_their_module_and_rebound_spans() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    fn session(main: &str, helpers: &str) -> Session {
+        Session::from_modules(
+            vec![
+                analyze_source("main", "main.wzi", main.to_owned()).unwrap(),
+                analyze_source("helpers", "helpers.wzi", helpers.to_owned()).unwrap(),
+            ],
+            0,
+        )
+        .unwrap()
+    }
+    let main = "import helpers as helpers\nfn main() {}\n";
+    let first = include_str!("fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi").replace("fn helper", "pub fn helper").replace("fn main", "pub fn probe");
+    let second = format!("pub fn before() {{}}\n{first}");
+    let mut reused = session(main, &first);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let old = reused.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    reused.edit("helpers.wzi", second.clone()).unwrap();
+    let fresh = session(main, &second);
+    assert_eq!(
+        reused.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(reused.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert!(
+        reused
+            .diagnostics()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| diagnostic.diagnostic.code == "deterministic-channel-aliased")
+    );
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let new = reused.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let old = old
+        .iter()
+        .find(|result| result.module == "helpers" && result.name == "probe")
+        .unwrap();
+    let new = new
+        .iter()
+        .find(|result| result.module == "helpers" && result.name == "probe")
+        .unwrap();
+    assert_eq!(old.determinism_identity, new.determinism_identity);
 }

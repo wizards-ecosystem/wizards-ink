@@ -741,13 +741,17 @@ mod projection {
             bindings: &'a mut Bindings,
             capacity: &mut u64,
             module: usize,
+            target: usize,
         ) -> Result<&'a mut ModuleBinding, CompilerError> {
             budget.lookup(8)?;
             if !bindings.modules.contains_key(&module) {
-                let value = ModuleBinding::new(budget)?;
+                let value = ModuleBinding::new(budget, target)?;
                 Self::insert(budget, &mut bindings.modules, capacity, module, value)?;
             }
             budget.lookup(8)?;
+            if bindings.modules[&module].target != target {
+                return Err(budget.stop_error(CompilerError::Invalidated));
+            }
             Ok(bindings
                 .modules
                 .get_mut(&module)
@@ -832,8 +836,13 @@ mod projection {
                 )?;
             }
             for (index, module_coordinates) in coordinates.modules.iter().enumerate() {
-                let module =
-                    Self::module(budget, &mut bindings, &mut capacity[0], STD_MODULES + index)?;
+                let module = Self::module(
+                    budget,
+                    &mut bindings,
+                    &mut capacity[0],
+                    STD_MODULES + index,
+                    STD_MODULES + index,
+                )?;
                 reserve_map(
                     budget,
                     &mut module.exprs,
@@ -986,8 +995,13 @@ mod projection {
                                 return Ok(false);
                             };
                             let value = Self::scalar(budget, id)?;
-                            let module =
-                                Self::module(budget, &mut bindings, &mut capacity[0], *module)?;
+                            let module = Self::module(
+                                budget,
+                                &mut bindings,
+                                &mut capacity[0],
+                                *module,
+                                STD_MODULES + source,
+                            )?;
                             Self::insert(
                                 budget,
                                 &mut module.exprs,
@@ -1013,8 +1027,13 @@ mod projection {
                                 return Ok(false);
                             };
                             let value = Self::scalar(budget, id)?;
-                            let module =
-                                Self::module(budget, &mut bindings, &mut capacity[0], *module)?;
+                            let module = Self::module(
+                                budget,
+                                &mut bindings,
+                                &mut capacity[0],
+                                *module,
+                                STD_MODULES + source,
+                            )?;
                             Self::insert(
                                 budget,
                                 &mut module.pats,
@@ -1035,8 +1054,13 @@ mod projection {
                             };
                             let target =
                                 coordinates.modules[target_module].owners[target_owner].span;
-                            let module =
-                                Self::module(budget, &mut bindings, &mut capacity[0], *module)?;
+                            let module = Self::module(
+                                budget,
+                                &mut bindings,
+                                &mut capacity[0],
+                                *module,
+                                STD_MODULES + target_module,
+                            )?;
                             let mut present = false;
                             for existing in &module.spans {
                                 budget.work(1)?;

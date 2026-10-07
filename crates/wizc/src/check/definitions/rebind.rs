@@ -39,6 +39,7 @@ pub(in crate::check) struct SpanBinding {
 }
 
 pub(in crate::check) struct ModuleBinding {
+    pub(in crate::check) target: usize,
     pub(in crate::check) exprs: HashMap<u32, ExprId>,
     pub(in crate::check) pats: HashMap<u32, PatId>,
     pub(in crate::check) spans: Vec<SpanBinding>,
@@ -93,7 +94,7 @@ impl Bindings {
 }
 
 impl ModuleBinding {
-    pub(in crate::check) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+    pub(in crate::check) fn new(budget: &dyn Budget, target: usize) -> Result<Self, CompilerError> {
         budget.nodes(4)?;
         let owner = RetirementPermit::new(budget, 1)?;
         let exprs = retire::admit(budget, 1, HashMap::new)?;
@@ -101,6 +102,7 @@ impl ModuleBinding {
         let spans = retire::admit(budget, 1, Vec::new)?;
         Ok(owner
             .create(|| Self {
+                target,
                 exprs,
                 pats,
                 spans,
@@ -149,6 +151,20 @@ impl Retirement for Bindings {
 }
 
 impl Rebinding<'_> {
+    pub(in crate::check) fn module_id(
+        &self,
+        source: crate::check::types::ModuleId,
+    ) -> Result<crate::check::types::ModuleId, CompilerError> {
+        self.budget.lookup(8)?;
+        let binding = self
+            .bindings
+            .modules
+            .get(&(source.0 as usize))
+            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+        let target = u32::try_from(binding.target).map_err(|_| self.budget.overflow_error())?;
+        Ok(crate::check::types::ModuleId(target))
+    }
+
     fn observe(&self, value: BindingUse) -> Result<(), CompilerError> {
         match self.observer {
             Some(observer) => observer(value),
