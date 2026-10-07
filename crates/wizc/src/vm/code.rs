@@ -339,6 +339,43 @@ impl Op {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OwnershipClass {
+    None,
+    Counted,
+    Linear,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ParamMode {
+    ByValue,
+    Inout,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ParamDecl {
+    pub mode: ParamMode,
+    pub ownership: OwnershipClass,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CaptureStorage {
+    Cell,
+    Snapshot,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CaptureDecl {
+    pub storage: CaptureStorage,
+    pub ownership: OwnershipClass,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct BuiltinDecl {
+    pub kind: Builtin,
+    pub first_inout: bool,
+}
+
 /// One compiled body: a function, a test, a constant, a default, or a closure.
 #[derive(Debug)]
 pub struct Body {
@@ -348,7 +385,8 @@ pub struct Body {
     /// For a closure body, its source-stable site, which survives a REPL
     /// recompilation even when this program's dense body IDs move.
     pub site: Option<(ModuleId, ClosureId)>,
-    pub params: u32,
+    pub params: Vec<ParamDecl>,
+    pub captures: Vec<CaptureDecl>,
     pub registers: u32,
     /// Registers proven to contain only immediate scalar values.
     pub scalar: Vec<bool>,
@@ -377,7 +415,7 @@ pub struct Body {
 #[derive(Debug)]
 pub struct Program {
     pub(crate) bodies: Vec<Body>,
-    pub(crate) builtins: Vec<Builtin>,
+    pub(crate) builtins: Vec<BuiltinDecl>,
     pub(crate) fns: Vec<BodyId>,
     pub(crate) tests: Vec<BodyId>,
     pub(crate) consts: Vec<BodyId>,
@@ -489,6 +527,10 @@ impl Program {
 }
 
 impl Body {
+    pub(crate) fn param_count(&self) -> u32 {
+        self.params.len() as u32
+    }
+
     pub(crate) fn holds_resource(&self, pc: usize, reg: Reg) -> bool {
         let state = *self
             .resource_states

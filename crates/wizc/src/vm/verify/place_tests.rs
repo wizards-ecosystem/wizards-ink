@@ -15,7 +15,14 @@ fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
         module: ModuleId(0),
         span: Span::new(0, 0),
         site: None,
-        params,
+        params: vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            params as usize
+        ],
+        captures: Vec::new(),
         registers,
         scalar: vec![false; registers as usize],
         scalar_types: vec![None; registers as usize],
@@ -219,6 +226,7 @@ fn an_inout_writeback_cannot_hand_a_hole_to_its_callee() {
         entries: Vec::new(),
         kind: PlanKind::PendingCall { resume: 0 },
     });
+    program.bodies[1].params[0].mode = crate::vm::code::ParamMode::Inout;
     program.bodies[0].unwind[1] = 1;
     assert_eq!(check(&program), Ok(()));
     program.writebacks[1][0].path = 0;
@@ -255,6 +263,32 @@ fn closure_program(window: Vec<CaptureSrc>, closure: Vec<Op>) -> Program {
     let site = ClosureId::new(ItemId::Main, 0);
     let mut body = body(3, 0, closure);
     body.site = Some((ModuleId(0), site));
+    let required = body
+        .code
+        .iter()
+        .filter_map(|op| match op {
+            Op::Load(_, Root::Capture(index))
+            | Op::TakePlace(_, Root::Capture(index), _)
+            | Op::WritePath(Root::Capture(index), _, _) => Some(*index as usize + 1),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+        .max(window.len());
+    body.captures = (0..required)
+        .map(|index| crate::vm::code::CaptureDecl {
+            storage: match window.get(index) {
+                Some(
+                    CaptureSrc::LocalShared(_)
+                    | CaptureSrc::LocalBoxed(_)
+                    | CaptureSrc::CaptureShared(_)
+                    | CaptureSrc::CaptureBoxed(_),
+                ) => crate::vm::code::CaptureStorage::Cell,
+                _ => crate::vm::code::CaptureStorage::Snapshot,
+            },
+            ownership: crate::vm::code::OwnershipClass::Counted,
+        })
+        .collect();
     program.bodies.push(body);
     program.closure_bodies.insert((0, site), BodyId(1));
     program.captures.push(window);

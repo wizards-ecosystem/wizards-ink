@@ -27,14 +27,14 @@ impl State {
             provenance: BTreeMap::new(),
             places: Places::default(),
         };
-        for reg in 0..body.params {
+        for reg in 0..body.param_count() {
             Self::insert(&mut state.initialized, reg);
             if !body.cells.contains(&reg) {
                 state.provenance.insert(reg, Provenance::parameter(reg));
             }
         }
         for &reg in &body.cells {
-            if reg < body.params {
+            if reg < body.param_count() {
                 Self::insert(&mut state.cells, reg);
                 Self::insert(&mut state.may_cells, reg);
             }
@@ -550,23 +550,19 @@ fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
 }
 
 pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
-    let mut returned = vec![Vec::new(); program.bodies.len()];
-    for body in &program.bodies {
-        for &op in &body.code {
-            if let Op::Call(_, Callee::Fn(function), _, _, writebacks) = op {
-                let target = program.fns[function.0 as usize].0 as usize;
-                returned[target].extend(
-                    program.writebacks[writebacks as usize]
-                        .iter()
-                        .map(|writeback| writeback.param),
-                );
-            }
-        }
-    }
-    for returned in &mut returned {
-        returned.sort_unstable();
-        returned.dedup();
-    }
+    let returned: Vec<Vec<Reg>> = program
+        .bodies
+        .iter()
+        .map(|body| {
+            body.params
+                .iter()
+                .enumerate()
+                .filter_map(|(index, param)| {
+                    (param.mode == super::ParamMode::Inout).then_some(index as Reg)
+                })
+                .collect()
+        })
+        .collect();
     let mut summaries = vec![Summary::default(); program.bodies.len()];
     loop {
         let mut changed = false;

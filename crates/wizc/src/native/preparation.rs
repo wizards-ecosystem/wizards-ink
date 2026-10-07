@@ -96,7 +96,7 @@ pub(super) fn scalar_kind_at(
                 }
                 let definitions = reaching_writes(body, program, before, reg).into_iter();
                 let found = if entry_reaches_without_write(body, program, before, reg) {
-                    if reg >= body.params {
+                    if reg >= body.param_count() {
                         return None;
                     }
                     Some(body.scalar_types[reg as usize]?.into())

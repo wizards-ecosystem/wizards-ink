@@ -43,7 +43,13 @@ fn dependency_chains_use_the_default_stack_for_every_preparation_proof() {
         let before = code.len();
         code.push(Op::Return(DEPTH));
         let mut program = without_scalar_annotations(code, DEPTH + 1);
-        program.bodies[0].params = 1;
+        program.bodies[0].params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            1
+        ];
         let body = &program.bodies[0];
         assert_eq!(
             borrowed_list_origin(body, &program, before, DEPTH),

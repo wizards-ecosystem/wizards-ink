@@ -420,7 +420,11 @@ fn lower_callee(
             )?;
             Ok(Callee::Body(mapped_body(body_map, called)?))
         }
-        CompilerCallee::Builtin(builtin) => match program.builtins.get(builtin.0 as usize) {
+        CompilerCallee::Builtin(builtin) => match program
+            .builtins
+            .get(builtin.0 as usize)
+            .map(|builtin| &builtin.kind)
+        {
             Some(CompilerBuiltin::Print) => Ok(Callee::Builtin(Builtin::Print)),
             Some(CompilerBuiltin::IoEprint) => Ok(Callee::Builtin(Builtin::Eprint)),
             Some(CompilerBuiltin::Panic) => Ok(Callee::Builtin(Builtin::Panic)),
@@ -621,7 +625,14 @@ mod tests {
             module: ModuleId(0),
             span: Span::new(0, 0),
             site: None,
-            params: 0,
+            params: vec![
+                crate::vm::code::ParamDecl {
+                    mode: crate::vm::code::ParamMode::ByValue,
+                    ownership: crate::vm::code::OwnershipClass::Counted
+                };
+                0
+            ],
+            captures: Vec::new(),
             registers,
             scalar: vec![true; registers as usize],
             scalar_types: vec![None; registers as usize],

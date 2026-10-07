@@ -93,7 +93,7 @@ fn defaults_and_named_arguments_keep_source_acquisition_order() {
     );
     for (_, _, default) in defaults {
         let body = program.body(default);
-        assert_eq!(body.params, 0);
+        assert_eq!(body.param_count(), 0);
         assert!(body.registers > 0);
     }
     for param in &checked.world.fn_info(target).params[2..] {

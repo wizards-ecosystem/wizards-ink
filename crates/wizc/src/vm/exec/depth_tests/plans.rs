@@ -859,3 +859,105 @@ fn a_native_resource_limit_hands_the_frames_back_with_their_resume_plans() {
     assert!(result.is_ok(), "{result:?}");
     assert_eq!(output, "14\nclosed held\n");
 }
+
+#[test]
+fn builtin_failed_writeback_selects_the_declared_return_plan() {
+    let source = r#"
+resource Marker { name: String }
+fn close(value: Marker) uses io {
+    match value { Marker(name: name) => print("closed {name}") }
+}
+fn main() uses io {
+    let held = Marker(name: "held")
+    var values = [[1]]
+    values[0].push(7)
+    print("after delivery")
+}
+"#;
+    for replaced in [false, true] {
+        let (_, checked, mut program) = compile(source);
+        let root = program.fns[named(&checked, "main").0 as usize];
+        let (pc, writebacks) = program
+            .body(root)
+            .code
+            .iter()
+            .enumerate()
+            .find_map(|(pc, op)| match *op {
+                Op::Call(_, Callee::Builtin(id), _, _, writebacks)
+                    if program.builtins[id.0 as usize].kind
+                        == crate::check::world::Builtin::ListPush =>
+                {
+                    Some((pc, writebacks))
+                }
+                _ => None,
+            })
+            .expect("one list push");
+        let entry = program.writebacks[writebacks as usize][0];
+        let Root::Local(slot) = entry.root else {
+            panic!("local list")
+        };
+        let resume = resume_plan(&program.cleanups, program.body(root).unwind[pc]);
+        assert_ne!(resume, 0);
+        let expected = if replaced {
+            program.writebacks[writebacks as usize][0].return_plan = 0;
+            0
+        } else {
+            entry.return_plan
+        };
+        assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+        let (output, failure) = exercise(
+            &program,
+            &checked,
+            3,
+            false,
+            staged(root, pc),
+            |vm, root_site| {
+                let base = vm.frames[0].base;
+                let Op::Call(dst, callee, start, count, _) = program.body(root).code[pc] else {
+                    unreachable!()
+                };
+                let site = Site {
+                    module: program.body(root).module,
+                    span: program.body(root).spans[pc],
+                };
+                let mut target = vm.take_root(0, entry.root);
+                let taken = vm
+                    .take_projected(&mut target, &program.paths[entry.path as usize], base, site)
+                    .expect("argument transfer");
+                vm.write_root(entry.root, target);
+                vm.set_reg(base, start + entry.param, taken);
+                vm.set_reg(
+                    base,
+                    slot,
+                    Value::List(WzList::from_values(std::iter::empty())),
+                );
+                vm.frames[0].plan = resume;
+                let step = vm.call(
+                    0,
+                    base,
+                    Invocation {
+                        dst,
+                        callee,
+                        start,
+                        count,
+                        writebacks,
+                    },
+                    site,
+                    CallAdmission::Guest,
+                );
+                assert_eq!(vm.frames[0].plan, expected);
+                match step {
+                    Err(failure) => unwind(vm, root_site, failure),
+                    Ok(_) => vm
+                        .run_scheduled(root_site)
+                        .expect_err("invalidated builtin destination"),
+                }
+            },
+        );
+        assert!(failure.message.contains("out of bounds"), "{failure:?}");
+        assert_eq!(output, if replaced { "" } else { "closed held\n" });
+    }
+    let (output, result) = run(source, 3, "main", false);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(output, "after delivery\nclosed held\n");
+}

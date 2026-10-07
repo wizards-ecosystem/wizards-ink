@@ -109,7 +109,13 @@ fn native_small_recursive_calls_share_the_public_profile() {
         ],
         5,
     );
-    program.bodies[0].params = 1;
+    program.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
     program.bodies[0].name = "count".into();
     program.bodies[0].scalar_types[4] = Some(ScalarType::Bool);
     program.bodies[0].scalar_results[1] = Some(ScalarType::Bool);
@@ -169,7 +175,13 @@ fn native_traps_export_current_register_ownership() {
         4,
     );
     let body = &mut program.bodies[0];
-    body.params = 1;
+    body.params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
     body.scalar[..2].fill(false);
     body.scalar_types[..2].fill(None);
     body.scalar_results[0] = None;
@@ -294,7 +306,13 @@ fn native_export_preserves_cross_window_borrow_origins_before_taking_owners() {
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn native_borrowed_return_delivers_an_owner_before_retiring_the_callee() {
     let mut target = scalar_program(vec![Op::Return(0)], 1).bodies.remove(0);
-    target.params = 1;
+    target.params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
     target.name = "identity".into();
     target.scalar.fill(false);
     target.scalar_types.fill(None);
@@ -311,7 +329,13 @@ fn native_borrowed_return_delivers_an_owner_before_retiring_the_callee() {
     )
     .bodies
     .remove(0);
-    caller.params = 1;
+    caller.params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
     caller.scalar.fill(false);
     caller.scalar_types.fill(None);
     caller.scalar_results.fill(None);

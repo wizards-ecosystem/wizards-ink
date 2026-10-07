@@ -1217,7 +1217,7 @@ impl<'a> Vm<'a> {
         let (module, span) = (info.module, info.span);
         assert_eq!(
             args.len(),
-            info.params as usize,
+            info.params.len(),
             "the root frame takes exactly the parameters its body declares"
         );
         let entry = self.push_frame(
@@ -2036,10 +2036,12 @@ impl<'a> Vm<'a> {
                 self.frames[index].pc = target as usize;
             }
             Op::Return(src) => {
-                let writebacks = self.frames[index].writebacks;
-                let is_writeback = self.program.writebacks[writebacks as usize]
-                    .iter()
-                    .any(|writeback| writeback.param == src);
+                let is_writeback = self
+                    .program
+                    .body(body)
+                    .params
+                    .get(src as usize)
+                    .is_some_and(|param| param.mode == super::code::ParamMode::Inout);
                 let value = if is_writeback {
                     self.clone_absolute_slot(base + src as usize)
                 } else {
@@ -2785,7 +2787,7 @@ impl<'a> Vm<'a> {
             if frame.pc != 0 {
                 self.frames[at].entry_params = None;
             } else if offset != 0 {
-                let params = self.program.body(frame.body).params as usize;
+                let params = self.program.body(frame.body).params.len();
                 self.frames[at].entry_params = Some(params);
             }
         }
@@ -3521,6 +3523,7 @@ impl<'a> Vm<'a> {
                     if let Err(failure) =
                         self.write_place(frame, entry.root, entry.path, new_first, base, site)
                     {
+                        self.frames[frame].plan = entry.return_plan;
                         primary = Some(failure.panic);
                         success.owned.push(crate::interp::builtins::OwnedValue {
                             param: entry.param as usize,

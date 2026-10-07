@@ -4787,7 +4787,7 @@ impl NativeProgram {
                         entries,
                     )| {
                         let params = if complete {
-                            kinds[..body.params as usize]
+                            kinds[..body.param_count() as usize]
                                 .iter()
                                 .copied()
                                 .collect::<Option<Vec<_>>>()
@@ -5568,7 +5568,7 @@ fn direct_parameter_analysis(
             let Some((pc, op)) = unique_reaching_assignment(body, program, before, reg) else {
                 return reaching_writes(body, program, before, reg).is_empty()
                     && entry_reaches_without_write(body, program, before, reg)
-                    && (reg < body.params)
+                    && (reg < body.param_count())
                     && parameters[body_id.0 as usize][reg as usize] == DirectParameterKind::Tree;
             };
             match op {
@@ -5618,7 +5618,7 @@ fn direct_parameter_analysis(
         .iter()
         .enumerate()
         .map(|(body_id, body)| {
-            (0..body.params)
+            (0..body.param_count())
                 .map(|reg| match body.scalar_types[reg as usize] {
                     Some(kind) => DirectParameterKind::Scalar(kind.into()),
                     None if direct_bodies[body_id] => DirectParameterKind::Tree,
@@ -5656,7 +5656,7 @@ fn direct_parameter_analysis(
             }
         }
         for (target, body) in program.bodies.iter().enumerate() {
-            for param in 0..body.params as usize {
+            for param in 0..body.param_count() as usize {
                 if parameters[target][param] != DirectParameterKind::Tree {
                     continue;
                 }
@@ -5812,16 +5812,29 @@ fn op_is_native(
         Op::Call(dst, Callee::Builtin(id), start, 2, writebacks) => {
             local(dst)
                 && start.checked_add(1).is_some_and(local)
-                && program.builtins.get(id.0 as usize) == Some(&Builtin::ListPush)
+                && program
+                    .builtins
+                    .get(id.0 as usize)
+                    .map(|builtin| &builtin.kind)
+                    == Some(&Builtin::ListPush)
                 && list_push_writeback(program, writebacks).is_some_and(local)
         }
         Op::Call(dst, Callee::Builtin(id), _, 0, 0) => {
-            local(dst) && program.builtins.get(id.0 as usize) == Some(&Builtin::MapNew)
+            local(dst)
+                && program
+                    .builtins
+                    .get(id.0 as usize)
+                    .map(|builtin| &builtin.kind)
+                    == Some(&Builtin::MapNew)
         }
         Op::Call(dst, Callee::Builtin(id), start, 1, 0) => {
             local(dst)
                 && local(start)
-                && program.builtins.get(id.0 as usize) == Some(&Builtin::TaskJoin)
+                && program
+                    .builtins
+                    .get(id.0 as usize)
+                    .map(|builtin| &builtin.kind)
+                    == Some(&Builtin::TaskJoin)
         }
         Op::IsVariant(dst, src, _, _) => local(dst) && local(src),
         Op::Eq(..) | Op::Ne(..) | Op::Lt(..) | Op::Le(..) | Op::Gt(..) | Op::Ge(..) => true,
@@ -5936,7 +5949,11 @@ fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
             std::iter::once(dst).chain(start..start + count).collect()
         }
         Op::Call(dst, Callee::Builtin(id), start, 2, writebacks)
-            if program.builtins.get(id.0 as usize) == Some(&Builtin::ListPush) =>
+            if program
+                .builtins
+                .get(id.0 as usize)
+                .map(|builtin| &builtin.kind)
+                == Some(&Builtin::ListPush) =>
         {
             std::iter::once(dst)
                 .chain(start.checked_add(1))
@@ -6131,7 +6148,11 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
             Op::TakeWritePath(_, _, src) => state[src as usize] = false,
             Op::TakePlace(_, Root::Local(root), _) => state[root as usize] = false,
             Op::Call(_, Callee::Builtin(id), _, 1, 0)
-                if program.builtins.get(id.0 as usize) == Some(&Builtin::TaskJoin) => {}
+                if program
+                    .builtins
+                    .get(id.0 as usize)
+                    .map(|builtin| &builtin.kind)
+                    == Some(&Builtin::TaskJoin) => {}
             Op::Call(_, _, start, count, writebacks) => {
                 for reg in start..start + count {
                     state[reg as usize] = false;
@@ -6152,7 +6173,7 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
     for (slot, scalar) in entry
         .iter_mut()
         .zip(&body.scalar)
-        .take(body.params as usize)
+        .take(body.param_count() as usize)
     {
         *slot = !*scalar;
     }
@@ -6186,7 +6207,7 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
 /// value: parameters and assignments, less what an instruction consumes.
 fn initialized_registers(body: &Body, program: &Program) -> Vec<Option<Vec<bool>>> {
     let mut entry = vec![false; body.registers as usize];
-    entry[..body.params as usize].fill(true);
+    entry[..body.param_count() as usize].fill(true);
     let transfer = |pc: usize, _: usize, input: &Vec<bool>| {
         let op = body.code[pc];
         let mut output = input.clone();
@@ -6704,7 +6725,7 @@ fn direct_guarded_returns(
     }
 
     let mut registers = vec![DirectAbstract::Unknown; body.registers as usize];
-    for param in 0..body.params {
+    for param in 0..body.param_count() {
         registers[param as usize] = DirectAbstract::Param(param);
     }
     let mut pending = vec![State {
@@ -7173,7 +7194,7 @@ struct CompiledFunction {
 /// the destination and owner of every borrow.
 fn aliasable_registers(body: &Body) -> Vec<bool> {
     let mut aliasable = vec![false; body.registers as usize];
-    aliasable[..body.params as usize].fill(true);
+    aliasable[..body.param_count() as usize].fill(true);
     for op in &body.code {
         if let Op::Borrow(dst, Root::Local(owner)) = *op {
             aliasable[dst as usize] = true;
@@ -8179,7 +8200,7 @@ fn emit_op(
                 .ok_or_else(|| format!("instruction {pc} has an invalid function"))?;
             context.direct_functions[body.0 as usize]
                 .ok_or_else(|| format!("instruction {pc} lost its native target"))?;
-            if program.body(*body).params != count {
+            if program.body(*body).param_count() != count {
                 return Err(format!("instruction {pc} has an invalid argument run"));
             }
             let continuation = targets
@@ -8311,14 +8332,22 @@ fn emit_op(
             next(builder)?;
         }
         Op::Call(dst, Callee::Builtin(id), _, 0, 0)
-            if program.builtins.get(id.0 as usize) == Some(&Builtin::MapNew) =>
+            if program
+                .builtins
+                .get(id.0 as usize)
+                .map(|builtin| &builtin.kind)
+                == Some(&Builtin::MapNew) =>
         {
             let args = [state, builder.ins().iconst(types::I32, dst as i64)];
             emit_helper_call(builder, regs, &[dst], helpers.map_new, &args, exit, pc);
             next(builder)?;
         }
         Op::Call(dst, Callee::Builtin(id), start, 1, 0)
-            if program.builtins.get(id.0 as usize) == Some(&Builtin::TaskJoin) =>
+            if program
+                .builtins
+                .get(id.0 as usize)
+                .map(|builtin| &builtin.kind)
+                == Some(&Builtin::TaskJoin) =>
         {
             let args = [
                 state,
@@ -8644,7 +8673,7 @@ fn emit_op(
         Op::Return(reg) => {
             let value = load_reg(builder, regs, reg);
 
-            regs.spill_return(builder, &context.spill_at[pc], context.body.params);
+            regs.spill_return(builder, &context.spill_at[pc], context.body.param_count());
             regs.spill_fuel(builder, exit);
             store_exit(builder, exit, EXIT_VALUE, value);
             let zero = builder.ins().iconst(types::I32, 0);
@@ -11112,7 +11141,14 @@ mod tests {
                 module: ModuleId(0),
                 span: Span::new(0, 0),
                 site: None,
-                params: 0,
+                params: vec![
+                    crate::vm::code::ParamDecl {
+                        mode: crate::vm::code::ParamMode::ByValue,
+                        ownership: crate::vm::code::OwnershipClass::Counted
+                    };
+                    0
+                ],
+                captures: Vec::new(),
                 registers: 6,
                 scalar: vec![false, false, false, false, true, false],
                 scalar_types: vec![None, None, None, None, Some(ScalarType::Bool), None],
@@ -11198,7 +11234,14 @@ mod tests {
                 module: ModuleId(0),
                 span: Span::new(0, 0),
                 site: None,
-                params: 0,
+                params: vec![
+                    crate::vm::code::ParamDecl {
+                        mode: crate::vm::code::ParamMode::ByValue,
+                        ownership: crate::vm::code::OwnershipClass::Counted
+                    };
+                    0
+                ],
+                captures: Vec::new(),
                 registers: 5,
                 scalar: vec![true, false, true, false, true],
                 scalar_types: vec![
@@ -11433,7 +11476,14 @@ mod tests {
                 module: ModuleId(0),
                 span: Span::new(0, 0),
                 site: None,
-                params: 0,
+                params: vec![
+                    crate::vm::code::ParamDecl {
+                        mode: crate::vm::code::ParamMode::ByValue,
+                        ownership: crate::vm::code::OwnershipClass::Counted
+                    };
+                    0
+                ],
+                captures: Vec::new(),
                 registers,
                 scalar: vec![true; registers as usize],
                 scalar_types: vec![Some(ScalarType::Int); registers as usize],
@@ -11480,7 +11530,10 @@ mod tests {
             Some(ScalarType::Int),
         ];
         body.scalar_results = vec![Some(ScalarType::Unit), None, Some(ScalarType::Int), None];
-        program.builtins.push(Builtin::ListPush);
+        program.builtins.push(crate::vm::code::BuiltinDecl {
+            kind: Builtin::ListPush,
+            first_inout: true,
+        });
         program.paths.push(Vec::new());
         program.writebacks = vec![
             Vec::new(),
@@ -11645,7 +11698,13 @@ mod tests {
 
         let mut branch_program =
             program(vec![Op::JumpIfTrue(1, 2), Op::Int(0, 0), Op::Return(0)], 2);
-        branch_program.bodies[0].params = 2;
+        branch_program.bodies[0].params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            2
+        ];
         let branch_body = &branch_program.bodies[0];
         assert!(entry_reaches_without_write(
             branch_body,
@@ -12022,7 +12081,13 @@ mod tests {
             .pop()
             .expect("target body");
         target.name = "target".to_string();
-        target.params = 1;
+        target.params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            1
+        ];
         target.scalar = vec![false, false];
         target.scalar_types = vec![None, None];
         target.scalar_results = vec![None; target.code.len()];
@@ -12040,7 +12105,13 @@ mod tests {
         .pop()
         .expect("caller body");
         caller.name = "caller".to_string();
-        caller.params = 1;
+        caller.params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            1
+        ];
         caller.scalar = vec![false, false, false];
         caller.scalar_types = vec![None, None, None];
         caller.scalar_results = vec![None; caller.code.len()];
@@ -12095,7 +12166,13 @@ mod tests {
             .pop()
             .expect("target body");
         target.name = "target".to_string();
-        target.params = 1;
+        target.params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            1
+        ];
         target.scalar = vec![false, true];
         target.scalar_types = vec![None, Some(ScalarType::Int)];
         target.scalar_results = vec![None, Some(ScalarType::Int), Some(ScalarType::Int)];

@@ -173,6 +173,31 @@ impl<'a> Compiler<'a> {
                 let info = self.tables(module).closures.get(&expr);
                 let escaping = info.map(|c| c.escaping).unwrap_or(false);
                 let capture_cells = info.map(|c| c.capture_cells.clone()).unwrap_or_default();
+                let declarations = info
+                    .into_iter()
+                    .flat_map(|info| {
+                        info.captures.iter().enumerate().map(|(index, source)| {
+                            let frame = self.frames.last().expect("closure in a frame");
+                            let ownership = match *source {
+                                crate::check::CaptureSource::Local(slot) => {
+                                    frame.slot_ownership[slot as usize]
+                                }
+                                crate::check::CaptureSource::Capture(index) => {
+                                    frame.captures[index as usize].ownership
+                                }
+                            };
+                            CaptureDecl {
+                                storage: if !escaping || capture_cells.contains(&(index as u32)) {
+                                    CaptureStorage::Cell
+                                } else {
+                                    CaptureStorage::Snapshot
+                                },
+                                ownership,
+                            }
+                        })
+                    })
+                    .collect();
+                self.program.bodies[body.0 as usize].captures = declarations;
                 let sources: Vec<CaptureSrc> = info
                     .map(|c| c.captures.clone())
                     .unwrap_or_default()
