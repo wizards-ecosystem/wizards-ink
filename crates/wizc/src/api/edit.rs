@@ -19,6 +19,7 @@ struct Edited {
     modules: Vec<ModuleData>,
     checked: Arc<Checked>,
     revision: u64,
+    indices: super::positions::ProgramIndices,
 }
 
 /// A checked edit that publishes only when committed. Dropping it preserves the
@@ -34,7 +35,9 @@ impl PreparedSessionEdit<'_> {
     pub fn view(&self) -> ProgramView<'_> {
         match &self.change {
             Change::Unchanged => self.session.view(),
-            Change::Edited(edited) => ProgramView::new(&edited.modules, &edited.checked),
+            Change::Edited(edited) => {
+                ProgramView::indexed(&edited.modules, &edited.checked, &edited.indices)
+            }
             Change::Refreshed(next) => next.view(),
         }
     }
@@ -49,12 +52,14 @@ impl PreparedSessionEdit<'_> {
                     modules,
                     checked,
                     revision,
+                    indices,
                 } = *edited;
                 self.session.module_files[index] = module_file;
                 self.session.versions.publish();
                 self.session.modules = modules;
                 self.session.checked = checked;
                 self.session.revisions[index] = revision;
+                self.session.indices = indices;
             }
             Change::Refreshed(next) => *self.session = *next,
         }
@@ -89,6 +94,7 @@ impl Session {
             entry,
             db,
             module_files,
+            indices,
             versions,
             revisions,
             complete_project,
@@ -98,6 +104,7 @@ impl Session {
             checked,
             db,
             module_files,
+            indices,
             versions,
             revisions,
             complete_project,
@@ -131,6 +138,8 @@ impl Session {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("query.edit");
         request.poll()?;
+        self.indices
+            .validate_snapshot(request.control(), &self.modules, &self.checked)?;
         let Some(index) = self.index_of_with_request(request, file)? else {
             return Ok(None);
         };
@@ -187,6 +196,14 @@ impl Session {
             .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
         request.nodes(1)?;
         request.work(1)?;
+        let indices = super::positions::module_indices(
+            request.control(),
+            &modules,
+            &self.indices.values,
+            &checked,
+        )?;
+        self.indices.prepare_retirement(control)?;
+        indices.prepare_retirement(control)?;
         let publication = edited_publication_work(request, self, &modules)?;
         request.work(publication)?;
         Ok(Some(PreparedSessionEdit {
@@ -197,6 +214,7 @@ impl Session {
                 modules,
                 checked,
                 revision,
+                indices,
             })),
         }))
     }
@@ -337,6 +355,7 @@ fn session_retirement_work(
     request: &CompilerRequest,
     session: &Session,
 ) -> Result<u64, CompilerError> {
+    session.indices.prepare_retirement(request.control())?;
     request.work(1)?;
     let mut work = 1;
     work = add_work(
@@ -369,6 +388,7 @@ fn session_without_modules_retirement_work(
     request: &CompilerRequest,
     session: &Session,
 ) -> Result<u64, CompilerError> {
+    session.indices.prepare_retirement(request.control())?;
     request.work(1)?;
     let mut work = 1;
     work = add_work(request, work, scalar_retirement_work(request)?)?;

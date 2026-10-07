@@ -57,7 +57,9 @@ pub(super) fn checked_recording(
     if let Some(published) = store.published_check(control, version)? {
         return Ok(output.create(&published));
     }
-    db.query_counters().check.fetch_add(1, Ordering::Relaxed);
+    if !active.speculative {
+        db.query_counters().check.fetch_add(1, Ordering::Relaxed);
+    }
     let producer = CheckedProgramProducer::prepare(control)?;
     control.charge_work(CHECK_PUBLICATION_WORK)?;
     let (modules, ready, inference) = work()?;

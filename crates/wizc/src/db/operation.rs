@@ -16,7 +16,9 @@ use crate::compiler_control::{
     CompilerAnswer, CompilerControl, CompilerError, CompilerProfile, CompilerUsage,
 };
 
-use super::accounting::{AnalysisRole, ArenaStore, Ledger, ModuleHandle, RoleHandle, SourceHandle};
+use super::accounting::{
+    AnalysisPurpose, AnalysisRole, ArenaStore, Ledger, ModuleHandle, RoleHandle, SourceHandle,
+};
 use super::root::{RootHandle, ScopedRoot};
 use super::{Db, ModuleFile, SourceFile};
 
@@ -442,6 +444,7 @@ pub(super) struct Active {
     pub(super) request: Request,
     pub(super) bound: Bound,
     pub(super) role: RoleHandle,
+    pub(super) speculative: bool,
 }
 
 #[derive(Default)]
@@ -472,6 +475,7 @@ impl OperationContext {
         request: &Request,
         bound: Bound,
         role: RoleHandle,
+        speculative: bool,
     ) -> Result<Entered<'_>, CompilerError> {
         let mut active = self.active.borrow_mut();
         if active.is_some() {
@@ -485,6 +489,7 @@ impl OperationContext {
             request: request.clone(),
             bound,
             role,
+            speculative,
         });
         Ok(Entered { context: self })
     }
@@ -547,9 +552,12 @@ pub(super) fn run<T>(
     let claimed = request.claim()?;
     let control = request.control();
     let bound = request.bind(db)?;
+    let speculative = matches!(role.purpose, AnalysisPurpose::Speculation { .. });
     let role = bound.store().retain_role(control, bound.root(), role)?;
     let operating = Operating::enter();
-    let entered = db.operation_context().enter(request, bound, role)?;
+    let entered = db
+        .operation_context()
+        .enter(request, bound, role, speculative)?;
     control.poll()?;
     let result = work();
     drop(entered);
@@ -694,6 +702,102 @@ mod tests {
         AnalysisRole {
             root: "main.wzi".into(),
             purpose: AnalysisPurpose::Check,
+        }
+    }
+
+    fn speculative_role() -> AnalysisRole {
+        AnalysisRole {
+            root: "main.wzi".into(),
+            purpose: AnalysisPurpose::Speculation {
+                selection: "completion".into(),
+            },
+        }
+    }
+
+    #[test]
+    fn speculative_checks_count_semantic_work_without_live_query_misses() {
+        let db = crate::db::RootDatabase::default();
+        let request = Request::new(CompilerProfile::default());
+        let file = ModuleFile::new(
+            &request,
+            db.database(),
+            "main.wzi",
+            "fn main() { let candidate = 1 }",
+            "main",
+        )
+        .unwrap();
+        let program = crate::db::Program::new(&request, db.database(), &[file], 0).unwrap();
+        let (checked, _) = request
+            .checked_program_in(db.database(), program, &speculative_role())
+            .unwrap();
+        assert!(!checked.checked.has_errors());
+        assert_eq!(db.query_counts(), crate::db::QueryCounts::default());
+        let speculative = db.semantic_query_counts();
+        assert!(speculative.inference_executions > 0);
+        assert!(speculative.linearity_executions > 0);
+        let (warm, _) = request
+            .checked_program_in(db.database(), program, &speculative_role())
+            .unwrap();
+        assert!(Arc::ptr_eq(&checked, &warm));
+        assert_eq!(db.semantic_query_counts(), speculative);
+        request.try_publish().unwrap();
+
+        let live = Request::new(CompilerProfile::default());
+        let file = ModuleFile::new(
+            &live,
+            db.database(),
+            "main.wzi",
+            "fn main() { let published = 2 }",
+            "main",
+        )
+        .unwrap();
+        let program = crate::db::Program::new(&live, db.database(), &[file], 0).unwrap();
+        let (checked, _) = live
+            .checked_program_in(db.database(), program, &role())
+            .unwrap();
+        assert!(!checked.checked.has_errors());
+        let counts = db.query_counts();
+        assert!(counts.lex > 0 && counts.parse > 0 && counts.lower > 0);
+        assert!(counts.analyze > 0 && counts.check > 0);
+        assert!(db.semantic_query_counts().inference_executions > speculative.inference_executions);
+        assert!(db.semantic_query_counts().linearity_executions > speculative.linearity_executions);
+        live.try_publish().unwrap();
+    }
+
+    #[test]
+    fn speculative_operation_classification_is_restored_on_every_exit() {
+        for exit in 0..4 {
+            let db = Database::default();
+            let request = Request::new(CompilerProfile::default());
+            let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+                run(&db, &request, &speculative_role(), || {
+                    assert!(context(&db).speculative);
+                    match exit {
+                        0 => Ok(()),
+                        1 => Err(CompilerError::Invalidated),
+                        2 => {
+                            assert!(request.cancel_handle().cancel());
+                            request.poll()
+                        }
+                        _ => panic!("speculative callback failed"),
+                    }
+                })
+            }));
+            match exit {
+                0 => assert_eq!(result.unwrap(), Ok(())),
+                1 => assert_eq!(result.unwrap(), Err(CompilerError::Invalidated)),
+                2 => assert_eq!(result.unwrap(), Err(CompilerError::Cancelled)),
+                _ => assert!(result.is_err()),
+            }
+            assert!(db.operation_context().active.borrow().is_none());
+            assert!(!request.operating.load(Ordering::Acquire));
+            let next = Request::new(CompilerProfile::default());
+            run(&db, &next, &role(), || {
+                assert!(!context(&db).speculative);
+                Ok(())
+            })
+            .unwrap();
+            next.try_publish().unwrap();
         }
     }
 
@@ -1357,7 +1461,7 @@ mod tests {
         let role_handle = role_handle(&first, &bound);
         let entered = db
             .operation_context()
-            .enter(&first, bound, role_handle)
+            .enter(&first, bound, role_handle, false)
             .unwrap();
         let next = Request::new(CompilerProfile::default());
         let called = std::cell::Cell::new(false);

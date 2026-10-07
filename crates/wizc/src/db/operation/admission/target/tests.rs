@@ -151,13 +151,24 @@ fn late_text_collision_is_metered_and_refusal_or_cancellation_preserves_membersh
     // A one-module fingerprint: the length and entry, the module's visit, its
     // four texts' lengths and bytes and its origin, then the fallback.
     let fingerprint = 2 + (1 + ((1 + 1) + (1 + 1) + (1 + 1) + (1 + 4) + 1)) + 1;
-    let first = new_target(fingerprint, 3 * FOUR_SLOTS);
+    let text_owners = bill(4 * (9 + 1), 4 * (64 + LOGICAL_SLOT_BYTES) + FOUR_SLOTS);
+    let first = new_target(fingerprint, 3 * FOUR_SLOTS)
+        .checked_add(text_owners)
+        .unwrap();
     // The second visits the first, compares entry, length and the module,
     // whose three one-byte texts match and whose source differs at its fourth
     // byte, then pushes into the bucket's free slots.
     let second = CompilerUsage {
-        work: fingerprint + 9 + (1 + 3 + 3 * (1 + 2) + (1 + 2 * 4)) + COPIES_WORK + 9 + 1,
-        storage: COPIES_STORAGE,
+        work: fingerprint
+            + 9
+            + (1 + 3 + 3 * (1 + 2) + (1 + 2 * 4))
+            + COPIES_WORK
+            + 9
+            + 1
+            + 4 * (9 + 1)
+            + 4
+            + 4,
+        storage: COPIES_STORAGE + text_owners.storage,
         program_targets: 1,
         ..CompilerUsage::default()
     };
@@ -177,7 +188,13 @@ fn late_text_collision_is_metered_and_refusal_or_cancellation_preserves_membersh
     assert_eq!(
         plain.usage(),
         first
-            .checked_add(new_target(fingerprint, FOUR_SLOTS))
+            .checked_add(
+                new_target(fingerprint, FOUR_SLOTS)
+                    .checked_add(text_owners)
+                    .unwrap()
+                    .checked_add(bill(4, 0))
+                    .unwrap()
+            )
             .unwrap()
     );
     assert_eq!((plain_targets.len(), plain_targets.buckets()), (2, 2));
@@ -290,4 +307,58 @@ fn forced_hash_collisions_preserve_full_equality_and_have_an_explicit_bill() {
     let (before, after) = five_targets::<BuildHasherDefault<Collision>>(1);
     assert_eq!(before, colliding);
     assert_eq!(after, colliding.checked_add(repeat).unwrap());
+}
+
+#[test]
+fn repeated_target_uses_owned_text_fingerprints_without_scanning_source() {
+    let budget = generous();
+    let mut targets: TargetRegistry = TargetRegistry::default();
+    let first = targets
+        .admit(&budget, one_module_target(&"x".repeat(65_536)))
+        .unwrap();
+    let before = budget.usage();
+    let repeated = targets.admit(&budget, first.clone()).unwrap();
+    let warm = budget.usage().work - before.work;
+    assert!(Arc::ptr_eq(&first.modules, &repeated.modules));
+    assert!(warm < 200, "warm work: {warm}");
+    assert_eq!(targets.texts.len(), 4);
+    assert_eq!(targets.len(), 1);
+    let changed = targets
+        .admit(&budget, one_module_target("different"))
+        .unwrap();
+    assert_eq!(&*changed.modules[0].source.text, "different");
+    assert_eq!(targets.len(), 2);
+}
+
+#[test]
+fn text_fingerprint_owners_unwind_at_every_admission_and_poll_boundary() {
+    use crate::db::operation::source::tests::AliasBoundary;
+    let control = generous();
+    let measured = AliasBoundary {
+        control: &control,
+        calls: Cell::new(0),
+        stop: None,
+    };
+    let mut targets: TargetRegistry = TargetRegistry::default();
+    targets
+        .admit(&measured, one_module_target("source"))
+        .unwrap();
+    for at in 1..=measured.calls.get() {
+        let control = generous();
+        let boundary = AliasBoundary {
+            control: &control,
+            calls: Cell::new(0),
+            stop: Some((at, 2)),
+        };
+        let mut targets: TargetRegistry = TargetRegistry::default();
+        let key = one_module_target("source");
+        let weak = Arc::downgrade(&key.modules[0].source.text);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            targets.admit(&boundary, key)
+        }));
+        assert!(result.is_err());
+        assert_eq!(targets.len(), 0, "at {at}");
+        drop(targets);
+        assert!(weak.upgrade().is_none(), "at {at}");
+    }
 }

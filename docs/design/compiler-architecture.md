@@ -205,8 +205,12 @@ source spans and every semantic table field into the current program. The checke
 program and its retained results publish together through the existing session
 transaction. This is `implemented` and `tested` in
 [the spine record](../research/compiler-owned-spine-2026-10-02.md#g-028-stage-2-consumed-inference-reuse-2026-10-07).
-Linearity, cleanup, effects and determinism still run over the complete assembled
-program; the full per-definition graph above remains the destination.
+Per-definition linearity and cleanup results also reuse their actual immutable owners
+when inference and consumed bindings remain valid. Their temporary layouts, cleanup
+plans and diagnostics are rebound into the current program; this is `implemented`
+and `tested` in the [linearity record](../research/compiler-owned-spine-2026-10-02.md#2026-10-07-consumed-per-definition-linearity-results).
+Effects and determinism still run over the complete assembled program; recursive
+summary components and inferred-type sharing remain required.
 [STATUS.md](../../STATUS.md) states the invalidation limit and
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) owns
 the finer invalidation, at the tiers
@@ -234,11 +238,21 @@ The row requires semantic decomposition with these boundaries:
 
 Invalidation is sound before it is minimal: a reused result must equal what a fresh
 batch check computes. `Session::query_counts` reports the existing frontend/program
-queries; `Session::semantic_query_counts` reports actual inference executions and
+queries; `Session::semantic_query_counts` reports actual inference and linearity executions and
 validated reuses, including work later discarded. `inference_results_with_request`
 returns identities of the real retained results. Those observations and comparisons
 of complete diagnostics and summaries establish the reuse boundary; they do not
 substitute for the row's latency and memory measurements.
+
+Editor queries retain source-coordinate and expression/pattern interval indices.
+Each semantic projection validates the complete public source snapshot, metadata and
+phase identities before using an immutable borrowed view. Completion and rename prepare
+isolated candidates on the session's database, retaining unchanged module inputs without
+altering its published versions. Request-local source admission shares genuine immutable
+owners after validation; full-value collision checks and source limits remain enforced.
+These paths are `implemented` and `tested`; their full-source validation cost remains
+inside the [scale measurements](../../benchmarks/scale/RESULTS.md#2026-10-07-consumed-inference-evidence-and-editor-admission).
+Final integrated latency and memory qualification remains open.
 
 Execution is a fallible transition, not a convention between those queries and a backend.
 Only a diagnostic-free check bound to the exact analyzed module order can compile or run;

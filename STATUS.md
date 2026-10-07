@@ -63,8 +63,14 @@ restrictions; hosted platform qualification remains open.
   and `tested`: an edit with unchanged external outlines reuses unrelated bodies,
   rebinding their facts into the current program
   ([record](docs/research/compiler-owned-spine-2026-10-02.md#g-028-stage-2-consumed-inference-reuse-2026-10-07)).
-  Linearity, cleanup, effects and determinism still run over the assembled program.
-  Global summary reuse, recursive components, type interning, editor-query reuse and
+  Per-definition linearity and cleanup reuse is also `implemented` and `tested`, with
+  complete fresh-check comparisons and actual retained result identities
+  ([record](docs/research/compiler-owned-spine-2026-10-02.md#2026-10-07-consumed-per-definition-linearity-results)).
+  Editor queries retain source and position indices and prepare isolated candidates on
+  the same database after validating the complete public snapshot
+  ([implementation and development measurements](benchmarks/scale/RESULTS.md#2026-10-07-consumed-inference-evidence-and-editor-admission)).
+  Effects and determinism still run over the assembled program.
+  Global summary reuse, recursive components, type interning and
   final scale qualification remain G-028 work in the [program map](ROADMAP.md#program-map).
 - **Compiler-question catalogue.** The service and MCP share one catalogue; LSP maps the
   editor operations it supports. One answer differs in precision: catalogued `members`

@@ -62,9 +62,23 @@ Each run reports the following operations and their outcomes:
 lex, parse, lower, analyze and whole-program check executions. A program-cache hit can
 still consume source validation and retirement work, so each edit also records its
 published compiler request's cumulative work/storage usage and revision. At the initial
-harness checkpoint, definition-level inference reuse and global-summary identities are
-explicitly unavailable; the checker stage must deliver their genuine public API before
-final G-028 qualification. No synthetic body count substitutes for them.
+harness checkpoint, definition-level inference reuse and global-summary identities were
+unavailable. The current harness consumes actual cumulative inference execution/reuse
+counts, including discarded preparation work, and compares opaque immutable result
+identities around edits. Identity snapshots have their own request usage and elapsed
+times, outside the edit latency, and are released before resident-memory observations.
+Global-summary identities and the final integrated G-028 qualification remain pending.
+Both tiers refuse missing inference reuse or retained-identity evidence for the known
+implementation edit. No synthetic body count substitutes for actual result ownership.
+
+Editor projections retain private source-coordinate and expression/pattern interval
+indices. Before reading semantic facts they validate every public module's full source,
+metadata and phase identities once for that immutable borrowed projection. Stale public
+snapshots return `compiler-invalidated`. This source consistency scan remains part of
+the measured cost. Repeated internal immutable input admissions share retained canonical
+handles only within their exact request; collision fallback still compares full values.
+Completion and rename prepare isolated semantic candidates on the published session's
+database, preserving unchanged module handles and its published active/spare state.
 
 Every measured operation now uses an explicit published-default `CompilerRequest` and
 its publication gate. The historical convenience methods used internal unbounded
@@ -120,5 +134,6 @@ validate the measurement path; their timings do not establish a regression or a 
 pass. The coordinator retains separate pre-change and final integrated release
 artifacts and schedules qualification on a quiet host. Raw samples from one machine do
 not establish a general latency distribution. The harness checkpoint does not deliver
-the checker's selective reuse, its identities, rollback correctness or final scale
-acceptance; those need the integrated checker and its independent semantic controls.
+final scale acceptance. Inference reuse and opaque identities now come from the
+integrated checker API; the compiler's independent semantic and rollback controls are
+separate evidence from this latency harness.

@@ -581,12 +581,31 @@ mod projection {
             budget.work(1)?;
             budget.poll()?;
             let mut observed = self.uses.into_inner();
+            budget.nodes(1)?;
+            let mut ordered = retire::admit(budget, 1, Vec::new)?;
+            reserve_vec(budget, &mut ordered, &mut 0, observed.len())?;
+            for value in observed.drain() {
+                budget.work(1)?;
+                ordered.push(value);
+            }
+            retire::finish(budget, observed, Ok(()))?;
+            budget.sort(
+                u64::try_from(ordered.len()).map_err(|_| budget.overflow_error())?,
+                24,
+            )?;
+            budget.poll()?;
+            ordered.sort_unstable_by_key(|value| match value {
+                BindingUse::Definition(kind, id) => (0, *kind as usize, *id, 0),
+                BindingUse::Expr(module, id) => (1, *module, id.0, 0),
+                BindingUse::Pat(module, id) => (2, *module, id.0, 0),
+                BindingUse::Span(module, span) => (3, *module, span.start, span.end),
+            });
             budget.nodes(2)?;
             let owner = RetirementPermit::new(budget, 1)?;
             let mut uses = retire::admit(budget, 1, Vec::new)?;
-            reserve_vec(budget, &mut uses, &mut 0, observed.len())?;
+            reserve_vec(budget, &mut uses, &mut 0, ordered.len())?;
             let outcome = (|| {
-                for value in observed.drain() {
+                for value in ordered.drain(..) {
                     budget.work(1)?;
                     budget.nodes(1)?;
                     let record = RetirementPermit::new(budget, 1)?;
@@ -680,7 +699,7 @@ mod projection {
                 }
                 Ok(())
             })();
-            retire::finish(budget, observed, outcome)?;
+            retire::finish(budget, ordered, outcome)?;
             Ok(owner.create(|| Projection { uses }).into_inner())
         }
     }

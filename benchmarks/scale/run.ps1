@@ -39,6 +39,9 @@ function Thresholds($record, [string]$tier) {
         if ($name -in @("warm_noop_edit_ns", "function_edit_ns")) { $operation = $operation.outcome }
         if ($null -eq $record.$name -or $operation.status -ne "completed" -or ($null -ne $operation.errors -and $operation.errors -ne 0) -or [decimal]$record.$name -ge $limits[$name]) { $failures += $name }
     }
+    $semantic = $record.implementation_edit.semantic_query_counts
+    $identity = $record.implementation_edit.result_identities
+    if ($null -eq $semantic.inference_executions -or $null -eq $semantic.inference_reuses -or $semantic.inference_executions -le 0 -or $semantic.inference_reuses -le 0 -or $identity.status -ne "completed" -or $identity.same_immutable_result -le 0) { $failures += "semantic_reuse_evidence" }
     if ($record.cancellation.outcome -ne "compiler-cancelled" -or -not $record.cancellation.signalled -or $null -eq $record.cancellation.answer_after_cancel_ns -or [decimal]$record.cancellation.answer_after_cancel_ns -ge 5000000) { $failures += "cancellation" }
     if ($tier -eq "B") {
         if ($record.process.memory_status -ne "sampled" -or $record.process.memory_samples -le 0 -or $record.process.peak_working_set_bytes -le 0) { $failures += "resident_memory" }

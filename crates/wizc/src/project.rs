@@ -9,13 +9,15 @@ mod materialize;
 mod provenance;
 mod read;
 
+#[cfg(test)]
+pub(crate) use analysis::reanalyze_source;
 pub use analysis::{
     analyze_source, analyze_source_with_request, check_modules, check_modules_with_request,
     with_prelude, with_prelude_with_request,
 };
 pub(crate) use analysis::{
-    check_modules_in, check_path_role_with_request, check_role_with_request, input as module_input,
-    prelude as prelude_with_request, reanalyze_source,
+    check_path_role_with_request, check_role_with_request, input as module_input,
+    prelude as prelude_with_request,
 };
 pub use discovery::{
     FormatSource, FormatSourceFile, discover_format_sources_with_request,

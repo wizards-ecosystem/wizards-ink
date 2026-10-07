@@ -1,7 +1,10 @@
+use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::Arc;
 
-use crate::compiler_control::materialize::{Budget, hash_text, next_len, reserve_vec, text_eq};
+use crate::compiler_control::materialize::{
+    Budget, hash_text, next_len, reserve_map, reserve_vec, text_eq,
+};
 use crate::compiler_control::{CompilerError, CompilerUsage, LOGICAL_SLOT_BYTES};
 use crate::db::intern::Buckets;
 
@@ -21,6 +24,8 @@ pub(in crate::db::operation) struct TargetRegistry<S = RandomState> {
     values_capacity: u64,
     buckets: Buckets<u32>,
     hasher: S,
+    texts: HashMap<usize, (Arc<str>, u64)>,
+    texts_capacity: u64,
 }
 
 impl<S: Default> Default for TargetRegistry<S> {
@@ -30,6 +35,8 @@ impl<S: Default> Default for TargetRegistry<S> {
             values_capacity: 0,
             buckets: Buckets::default(),
             hasher: S::default(),
+            texts: HashMap::new(),
+            texts_capacity: 0,
         }
     }
 }
@@ -72,55 +79,81 @@ pub(super) fn prepare(
     })
 }
 
-fn hash_module(
-    budget: &dyn Budget,
-    state: &mut impl Hasher,
-    module: &AdmittedModule,
-) -> Result<(), CompilerError> {
-    for text in [
-        &module.name,
-        &module.original_path,
-        &module.source.file,
-        &module.source.text,
-    ] {
-        hash_text(budget, state, text)?;
-    }
-    budget.work(1)?;
-    state.write_u8(u8::from(module.is_prelude));
-    Ok(())
-}
-
-fn fingerprint_program(
-    budget: &dyn Budget,
-    hasher: &impl BuildHasher,
-    key: &AdmittedProgram,
-) -> Result<u64, CompilerError> {
-    let mut state = hasher.build_hasher();
-    budget.work(2)?;
-    state.write_u64(u64::try_from(key.modules.len()).map_err(|_| budget.overflow_error())?);
-    state.write_u64(u64::try_from(key.entry).map_err(|_| budget.overflow_error())?);
-    for module in key.modules.iter() {
-        budget.work(1)?;
-        hash_module(budget, &mut state, module)?;
-    }
-    budget.work(1)?;
-    match &key.implicit_prelude {
-        Some(module) => {
-            state.write_u8(1);
-            hash_module(budget, &mut state, module)?;
-        }
-        None => state.write_u8(0),
-    }
-    Ok(state.finish())
-}
-
 impl<S: BuildHasher> TargetRegistry<S> {
+    fn text_fingerprint(
+        &mut self,
+        budget: &dyn Budget,
+        text: &Arc<str>,
+    ) -> Result<u64, CompilerError> {
+        let identity = Arc::as_ptr(text) as *const () as usize;
+        budget.lookup(8)?;
+        if let Some((retained, fingerprint)) = self.texts.get(&identity) {
+            budget.work(1)?;
+            if !Arc::ptr_eq(retained, text) {
+                return Err(budget.stop_error(CompilerError::Invalidated));
+            }
+            return Ok(*fingerprint);
+        }
+        let mut state = self.hasher.build_hasher();
+        hash_text(budget, &mut state, text)?;
+        let fingerprint = state.finish();
+        let required = next_len(budget, self.texts.len())?;
+        reserve_map(budget, &mut self.texts, &mut self.texts_capacity, required)?;
+        record(budget, 1)?;
+        budget.poll()?;
+        self.texts.insert(identity, (text.clone(), fingerprint));
+        Ok(fingerprint)
+    }
+
+    fn hash_module(
+        &mut self,
+        budget: &dyn Budget,
+        state: &mut impl Hasher,
+        module: &AdmittedModule,
+    ) -> Result<(), CompilerError> {
+        for text in [
+            &module.name,
+            &module.original_path,
+            &module.source.file,
+            &module.source.text,
+        ] {
+            state.write_u64(self.text_fingerprint(budget, text)?);
+        }
+        budget.work(1)?;
+        state.write_u8(u8::from(module.is_prelude));
+        Ok(())
+    }
+
+    fn fingerprint_program(
+        &mut self,
+        budget: &dyn Budget,
+        key: &AdmittedProgram,
+    ) -> Result<u64, CompilerError> {
+        let mut state = self.hasher.build_hasher();
+        budget.work(2)?;
+        state.write_u64(u64::try_from(key.modules.len()).map_err(|_| budget.overflow_error())?);
+        state.write_u64(u64::try_from(key.entry).map_err(|_| budget.overflow_error())?);
+        for module in key.modules.iter() {
+            budget.work(1)?;
+            self.hash_module(budget, &mut state, module)?;
+        }
+        budget.work(1)?;
+        match &key.implicit_prelude {
+            Some(module) => {
+                state.write_u8(1);
+                self.hash_module(budget, &mut state, module)?;
+            }
+            None => state.write_u8(0),
+        }
+        Ok(state.finish())
+    }
+
     pub(super) fn admit(
         &mut self,
         budget: &dyn Budget,
         key: AdmittedProgram,
     ) -> Result<AdmittedProgram, CompilerError> {
-        let fingerprint = fingerprint_program(budget, &self.hasher, &key)?;
+        let fingerprint = self.fingerprint_program(budget, &key)?;
         for &index in self.buckets.candidates(budget, fingerprint)? {
             budget.work(1)?;
             let existing = &self.values[index as usize];
@@ -255,7 +288,8 @@ fn module_eq(
         (&left.source.file, &right.source.file),
         (&left.source.text, &right.source.text),
     ] {
-        if !text_eq(budget, left, right)? {
+        budget.work(1)?;
+        if !Arc::ptr_eq(left, right) && !text_eq(budget, left, right)? {
             return Ok(false);
         }
     }

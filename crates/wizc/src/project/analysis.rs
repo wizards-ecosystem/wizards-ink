@@ -46,6 +46,7 @@ pub fn analyze_source_with_request(
     db.with_database(|db| analyze(request, db, &role, name, path, source, false))
 }
 
+#[cfg(test)]
 pub(crate) fn reanalyze_source(
     request: &CompilerRequest,
     db: &RootDatabase,
