@@ -34,6 +34,10 @@ pub(crate) struct InferenceCounters {
     pub(crate) reach_reuses: AtomicU64,
     pub(crate) determinism_executions: AtomicU64,
     pub(crate) determinism_reuses: AtomicU64,
+    pub(crate) shape_executions: AtomicU64,
+    pub(crate) shape_reuses: AtomicU64,
+    pub(crate) shape_iterations: AtomicU64,
+    pub(crate) shape_component_solves: AtomicU64,
 }
 
 pub(crate) struct InferenceRequest<'a> {
@@ -45,6 +49,7 @@ pub(crate) struct InferenceRequest<'a> {
 
 pub(crate) struct InferenceArchive {
     bodies: Vec<BodyEntry>,
+    shapes: Vec<Arc<globals::StoredShape>>,
     buckets: HashMap<u64, (Vec<usize>, u64)>,
 }
 
@@ -78,6 +83,66 @@ pub enum InferenceKind {
     Function,
     Constant,
     Test,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShapeKind {
+    Struct,
+    Enum,
+}
+pub struct ShapeResultIdentity {
+    result: Arc<globals::StoredShape>,
+}
+impl Clone for ShapeResultIdentity {
+    fn clone(&self) -> Self {
+        Self {
+            result: Arc::clone(&self.result),
+        }
+    }
+}
+impl PartialEq for ShapeResultIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.result, &other.result)
+    }
+}
+impl Eq for ShapeResultIdentity {}
+impl std::fmt::Debug for ShapeResultIdentity {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ShapeResultIdentity")
+            .finish_non_exhaustive()
+    }
+}
+impl Retirement for ShapeResultIdentity {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.result])
+    }
+}
+impl Retirement for ShapeKind {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        Ok(1)
+    }
+}
+#[derive(Debug)]
+pub struct ShapeResult {
+    pub module: String,
+    pub name: String,
+    pub kind: ShapeKind,
+    pub identity: ShapeResultIdentity,
+}
+impl Retirement for ShapeResult {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(
+            budget,
+            [
+                &self.module as &dyn Retirement,
+                &self.name,
+                &self.kind,
+                &self.identity,
+            ],
+        )
+    }
 }
 
 pub struct InferenceResultIdentity {
@@ -271,6 +336,48 @@ impl Retirement for InferenceResult {
 }
 
 impl InferenceArchive {
+    pub(crate) fn shape_results(
+        &self,
+        budget: &dyn Budget,
+    ) -> Result<Vec<ShapeResult>, CompilerError> {
+        let mut results = retire::admit(budget, 1, Vec::new)?;
+        reserve_vec(budget, &mut results, &mut 0, self.shapes.len())?;
+        for stored in &self.shapes {
+            budget.work(1)?;
+            budget.nodes(3)?;
+            let record = RetirementPermit::new(budget, 1)?;
+            let wrapper = RetirementPermit::new(budget, 1)?;
+            let key = &stored.version.key;
+            let kind = match key.kind {
+                identity::Kind::Struct => ShapeKind::Struct,
+                identity::Kind::Enum => ShapeKind::Enum,
+                _ => return Err(budget.stop_error(CompilerError::Invalidated)),
+            };
+            let kind = retire::admit(budget, 1, || kind)?;
+            let module = identity::owned_text(budget, &key.module)?;
+            let name = identity::owned_text(budget, &key.name)?;
+            budget.nodes(1)?;
+            budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+            let result = RetirementPermit::new(budget, 2)?
+                .create(|| Arc::clone(stored))
+                .into_inner();
+            let identity = wrapper
+                .create(|| ShapeResultIdentity { result })
+                .into_inner();
+            results.push(
+                record
+                    .create(|| ShapeResult {
+                        module,
+                        name,
+                        kind,
+                        identity,
+                    })
+                    .into_inner(),
+            );
+        }
+        budget.poll()?;
+        Ok(results)
+    }
     pub(crate) fn results(
         &self,
         budget: &dyn Budget,
@@ -369,11 +476,18 @@ impl InferenceArchive {
         budget.poll()
     }
     fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        budget.nodes(3)?;
+        budget.nodes(4)?;
         let record = RetirementPermit::new(budget, 1)?;
         let bodies = retire::admit(budget, 1, Vec::new)?;
+        let shapes = retire::admit(budget, 1, Vec::new)?;
         let buckets = retire::admit(budget, 1, HashMap::new)?;
-        Ok(record.create(|| Self { bodies, buckets }).into_inner())
+        Ok(record
+            .create(|| Self {
+                bodies,
+                shapes,
+                buckets,
+            })
+            .into_inner())
     }
 
     fn find(
@@ -473,7 +587,10 @@ impl InferenceArchive {
 
 impl Retirement for InferenceArchive {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.bodies as &dyn Retirement, &self.buckets])
+        retire::record(
+            budget,
+            [&self.bodies as &dyn Retirement, &self.buckets, &self.shapes],
+        )
     }
 }
 
@@ -612,6 +729,55 @@ pub(super) mod globals {
     use super::*;
     use crate::check::{linear, world::World};
     use crate::compiler_control::LOGICAL_SLOT_BYTES;
+
+    pub(in crate::check) struct ShapeFormula {
+        pub(in crate::check) always: bool,
+        pub(in crate::check) params: Vec<u32>,
+    }
+    impl ShapeFormula {
+        pub(in crate::check) fn share(
+            budget: &dyn Budget,
+            value: &Arc<Self>,
+        ) -> Result<Arc<Self>, CompilerError> {
+            budget.nodes(1)?;
+            budget.storage(LOGICAL_SLOT_BYTES)?;
+            Ok(RetirementPermit::new(budget, 2)?
+                .create(|| Arc::clone(value))
+                .into_inner())
+        }
+    }
+    impl Retirement for ShapeFormula {
+        fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            retire::record(budget, [&self.always as &dyn Retirement, &self.params])
+        }
+    }
+    impl Retirement for Arc<ShapeFormula> {
+        fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+        }
+    }
+    pub(in crate::check) struct StoredShape {
+        pub(super) version: Arc<outline::Version>,
+        pub(in crate::check) formula: Arc<ShapeFormula>,
+        dependencies: Vec<(Arc<identity::Identity>, Arc<ShapeFormula>)>,
+    }
+    impl Retirement for StoredShape {
+        fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            retire::record(
+                budget,
+                [
+                    &self.version as &dyn Retirement,
+                    &self.formula,
+                    &self.dependencies,
+                ],
+            )
+        }
+    }
+    impl Retirement for Arc<StoredShape> {
+        fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+        }
+    }
 
     pub(super) struct StoredLinear {
         pub(super) result: Arc<linear::AnalysisResult>,
@@ -1160,6 +1326,183 @@ pub(super) mod globals {
     }
 
     impl ReachPass<'_> {
+        fn shape_key(&self, shape: usize) -> &Arc<identity::Identity> {
+            if shape < self.world.structs.len() {
+                &self.catalog.keys.structs[shape]
+            } else {
+                &self.catalog.keys.enums[shape - self.world.structs.len()]
+            }
+        }
+        pub(in crate::check) fn shape_previous(
+            &self,
+            budget: &dyn Budget,
+            shape: usize,
+        ) -> Result<Option<Arc<StoredShape>>, CompilerError> {
+            let Some(previous) = self.previous else {
+                return Ok(None);
+            };
+            let key = self.shape_key(shape);
+            let mut low = 0;
+            let mut high = previous.shapes.len();
+            while low < high {
+                budget.work(1)?;
+                let middle = low + (high - low) / 2;
+                if previous.shapes[middle].version.key.fingerprint < key.fingerprint {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            let mut matched = None;
+            while let Some(stored) = previous.shapes.get(low) {
+                budget.work(1)?;
+                if stored.version.key.fingerprint != key.fingerprint {
+                    break;
+                }
+                if stored.version.key.same(budget, key)? {
+                    if matched.is_some() {
+                        return Ok(None);
+                    }
+                    matched = Some(stored);
+                }
+                low += 1;
+            }
+            matched
+                .map(|stored| {
+                    budget.nodes(1)?;
+                    budget.storage(LOGICAL_SLOT_BYTES)?;
+                    Ok(RetirementPermit::new(budget, 2)?
+                        .create(|| Arc::clone(stored))
+                        .into_inner())
+                })
+                .transpose()
+        }
+        pub(in crate::check) fn shape_valid(
+            &self,
+            budget: &dyn Budget,
+            shape: usize,
+            stored: &StoredShape,
+            equal: impl Fn(usize, &ShapeFormula) -> Result<bool, CompilerError>,
+        ) -> Result<bool, CompilerError> {
+            let Some(current) = self.catalog.find(budget, self.shape_key(shape))? else {
+                return Ok(false);
+            };
+            if !stored.version.outline.same(budget, &current.outline)? {
+                return Ok(false);
+            }
+            for (key, formula) in &stored.dependencies {
+                budget.work(1)?;
+                let Some(current) = self.catalog.find(budget, key)? else {
+                    return Ok(false);
+                };
+                let target = match key.kind {
+                    identity::Kind::Struct => current.index as usize,
+                    identity::Kind::Enum => self
+                        .world
+                        .structs
+                        .len()
+                        .checked_add(current.index as usize)
+                        .ok_or_else(|| budget.overflow_error())?,
+                    _ => return Err(budget.stop_error(CompilerError::Invalidated)),
+                };
+                if !equal(target, formula)? {
+                    return Ok(false);
+                }
+            }
+            budget.poll()?;
+            Ok(true)
+        }
+        pub(in crate::check) fn shape_formula(
+            &self,
+            budget: &dyn Budget,
+            always: bool,
+            params: Vec<u32>,
+        ) -> Result<Arc<ShapeFormula>, CompilerError> {
+            budget.nodes(2)?;
+            budget.storage(LOGICAL_SLOT_BYTES)?;
+            let record = RetirementPermit::new(budget, 2)?;
+            let handle = RetirementPermit::new(budget, 2)?;
+            Ok(handle
+                .create(|| {
+                    Arc::new(
+                        record
+                            .create(|| ShapeFormula { always, params })
+                            .into_inner(),
+                    )
+                })
+                .into_inner())
+        }
+        pub(in crate::check) fn shape_store(
+            &mut self,
+            budget: &dyn Budget,
+            shape: usize,
+            formula: Arc<ShapeFormula>,
+            dependencies: &[(usize, Arc<ShapeFormula>)],
+        ) -> Result<Arc<StoredShape>, CompilerError> {
+            let version = self
+                .catalog
+                .find(budget, self.shape_key(shape))?
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            let version = outline::Version::share(budget, version)?;
+            let mut copied = retire::admit(budget, 1, Vec::new)?;
+            reserve_vec(budget, &mut copied, &mut 0, dependencies.len())?;
+            for (id, formula) in dependencies {
+                budget.nodes(1)?;
+                let pair = RetirementPermit::new(budget, 1)?;
+                let key = identity::Identity::share(budget, self.shape_key(*id))?;
+                let formula = ShapeFormula::share(budget, formula)?;
+                copied.push(pair.create(|| (key, formula)).into_inner());
+            }
+            budget.nodes(2)?;
+            budget.storage(LOGICAL_SLOT_BYTES)?;
+            let record = RetirementPermit::new(budget, 1)?;
+            let handle = RetirementPermit::new(budget, 2)?;
+            Ok(handle
+                .create(|| {
+                    Arc::new(
+                        record
+                            .create(|| StoredShape {
+                                version,
+                                formula,
+                                dependencies: copied,
+                            })
+                            .into_inner(),
+                    )
+                })
+                .into_inner())
+        }
+        pub(in crate::check) fn shapes_publish(
+            &mut self,
+            budget: &dyn Budget,
+            mut shapes: Vec<Arc<StoredShape>>,
+        ) -> Result<(), CompilerError> {
+            if !self.current.shapes.is_empty() {
+                return Err(budget.stop_error(CompilerError::Invalidated));
+            }
+            budget.sort(shapes.len() as u64, 8)?;
+            budget.poll()?;
+            shapes.sort_unstable_by_key(|stored| stored.version.key.fingerprint);
+            let old = std::mem::replace(&mut self.current.shapes, shapes);
+            retire::finish(budget, old, Ok(()))
+        }
+        pub(in crate::check) fn shape_execute(&self) {
+            self.counters
+                .shape_executions
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        pub(in crate::check) fn shape_reuse(&self) {
+            self.counters.shape_reuses.fetch_add(1, Ordering::Relaxed);
+        }
+        pub(in crate::check) fn shape_iteration(&self) {
+            self.counters
+                .shape_iterations
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        pub(in crate::check) fn shape_component(&self) {
+            self.counters
+                .shape_component_solves
+                .fetch_add(1, Ordering::Relaxed);
+        }
         fn diagnostic_key(&self, definition: linear::Definition) -> &Arc<identity::Identity> {
             match definition {
                 linear::Definition::Function(id) => &self.catalog.keys.functions[id.0 as usize],

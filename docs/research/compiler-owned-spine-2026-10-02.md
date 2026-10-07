@@ -819,3 +819,43 @@ The unchanged consumer receives new inference and diagnostic owners, and its ful
 checked tables, effect summaries and diagnostics equal fresh checking. This
 control validates the existing dependency path; reusable channel-shape summaries
 and their recursive solver remain a separate pending delivery.
+
+### 2026-10-07: Immutable nominal channel formulas and recursive propagation
+
+Channel-shape analysis now retains one actual immutable result per struct or enum.
+Each result owns its declared outline and complete channel formula: an unconditional
+channel flag and the ordered generic parameter positions that may contribute a
+channel. Dependencies retain stable nominal identities and the exact formulas read.
+They retain no prior archive or recursive result graph. Revalidation uses full identity
+comparisons after fingerprint lookup and compares complete dependency formulas.
+
+The current nominal graph uses the same iterative recursive-component decomposition
+as function effects. Changed components start from empty formulas, including every
+member of a cycle; propagation wakes only dependents in that component. A client
+retains its actual result when its declaration and consumed formulas are unchanged,
+even when a dependency was recomputed. Removing a channel seed or recursive edge can
+therefore remove obsolete facts. Fresh checking uses the same solver and type walker.
+
+The controlled archive query returns separate `ShapeResult` rows for nominal
+declarations, with actual `ShapeResultIdentity` ownership. The four `shape_*` semantic
+counters distinguish evaluated nominal definitions, reused owners, fixed-point
+evaluations and dirty components. These results are separate from function inference
+rows. The Session query consumer belongs to the reserved API integration; standalone
+strict Clippy must retain its unused-method failure until that consumer lands.
+
+Controls cover unchanged body edits, unchanged dependency formulas, recursive growth
+and shrinkage, removed edges, generic parameter-bit removal, and shifted struct and
+enum IDs. Checked tables and effect summaries equal fresh checking. Archive/query
+construction and normal payload retirement retain exact and one-under limits plus
+every admission and poll error, cancellation and panic control. Sixteen nominal edits
+retain only the active and spare archive owners and explicitly retained query results;
+displaced result owners expire after those owners release them.
+
+The fixed fresh-pass fixture now builds and retires the nominal dependency graph,
+component stacks and ownership vectors before emitting the same formulas. Only its
+channel-shape phase changes: 534 work / 7,480 storage becomes 966 / 14,784, a delta of
+432 / 7,304. Its other six phase bills remain identical; the exact total becomes
+68,424 / 691,764 with one diagnostic. This is the standalone source bill before the
+separately reviewed consuming-slice correction, whose additional 184 / 1,736 must
+remain in the integrated total. No request ceiling or refusal assertion is relaxed.
+Final scale qualification remains pending.

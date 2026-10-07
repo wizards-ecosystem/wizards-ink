@@ -55,6 +55,10 @@ pub struct SemanticQueryCounts {
     pub reach_reuses: u64,
     pub determinism_executions: u64,
     pub determinism_reuses: u64,
+    pub shape_executions: u64,
+    pub shape_reuses: u64,
+    pub shape_iterations: u64,
+    pub shape_component_solves: u64,
 }
 
 impl QueryCounters {
@@ -113,6 +117,10 @@ impl RootDatabase {
             reach_reuses: counters.reach_reuses.load(Ordering::Relaxed),
             determinism_executions: counters.determinism_executions.load(Ordering::Relaxed),
             determinism_reuses: counters.determinism_reuses.load(Ordering::Relaxed),
+            shape_executions: counters.shape_executions.load(Ordering::Relaxed),
+            shape_reuses: counters.shape_reuses.load(Ordering::Relaxed),
+            shape_iterations: counters.shape_iterations.load(Ordering::Relaxed),
+            shape_component_solves: counters.shape_component_solves.load(Ordering::Relaxed),
         }
     }
     pub fn query_counts(&self) -> QueryCounts {
