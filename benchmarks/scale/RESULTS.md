@@ -54,7 +54,59 @@ What the table says:
   row names: finer checker invalidation is now funded work.
 - Hover and formatting one module stay fast at every size.
 
-## Not measured
+## Not measured in the September record
 
 Peak resident memory, concurrent clients, latency percentiles under load, and any
 project shape other than the regular generated one.
+
+## 2026-10-07 harness checkpoint
+
+The expanded harness retains regular, irregular, typed-hole and real self-hosting
+workloads, per-edit query counts and compiler usage, repeated distinct-source edit
+samples, process working-set peaks and concurrent clients of one published session.
+The shared session has one owner and serializes compiler service; client queue and
+response times are measured separately. This checkpoint does not establish selective
+body reuse or final G-028 acceptance. Its fixed compiler base is `2ed75b2`; genuine
+definition-level counters and identity snapshots await the integrated checker API.
+
+The initial release smoke ran all four shapes with two repeated edits and two clients.
+The regular, irregular and hole shapes held one library; the rehearsal was the actual
+2,376-line, ten-source-file project. A later irregular smoke exercised three libraries
+plus the entry: 3,807 lines, 57,897 source bytes, three clients and six successful
+responses. Its process working-set peak was 45,838,336 bytes. These are measurement-path
+controls under current host contention, not latency qualification. Their earlier
+harness source hashes remain distinct from the subsequent baseline.
+
+The regular 100K pre-checker baseline reached every operation with actual answers at
+100,885 lines. Cold open took 6,789 ms, no-op edit 43.460 ms, one-token edit 2,086 ms,
+hover 0.308 ms, completion 11,358 ms, rename 13,330 ms and cancellation response
+0.068 ms. Its process working-set peak was 950,050,816 bytes. It misses Tier A cold,
+no-op, body edit, completion and rename; this is an explicitly contended baseline,
+not the final quiet-host result. The new harness also uses published-default requests
+for all operations where the old convenience wrappers sometimes used internal
+unbounded requests, so these observations do not isolate a regression since September.
+
+The [dated pre-checker baseline](gate-2026-10-07.json) retains all three regular sizes,
+their source and binary hashes, raw edit samples and successful concurrent responses.
+This baseline checks cardinality and counts per client; the subsequent harness also
+records repeat ordinals and rejects a duplicated response replacing a missing pair.
+At 1,002,500 lines, cold open took 69,998 ms, no-op edit 821 ms, one-token edit
+30,701 ms, hover 2.418 ms, completion 117,127 ms and rename 36,128 ms. Cancellation
+responded in 0.121 ms. The whole process took 382 seconds and peaked at
+6,248,869,888 bytes of working set. Tier B misses cold, no-op, body edit, completion
+and rename. Both sizes satisfy the measured cancellation bound; neither meets its
+full latency tier. Two repetitions establish measurement-path controls, not reliable
+tail-latency estimates.
+
+The corrected pair-validation harness also completed release smoke runs for the
+irregular and typed-hole shapes at a 3,000-line target and the self-hosting project,
+each with two edits and two clients. Whole-process times were 2.330, 2.119 and
+1.351 seconds; working-set peaks were 54,968,320, 54,226,944 and 43,941,888 bytes.
+These controls exercise the final measurement code without repeating the large run.
+
+Both zero-budget and pre-cancelled candidates preserved the published source and
+revision. The changed-effect class now adds an actual `print` operation and an `io`
+declaration; downstream missing-effect diagnostics remain beside the cost. Exported
+type changes also retain their diagnostic outcomes. Failed or missing answers never
+enter successful latency distributions. The retained record and final integrated
+qualification remain separate evidence stages.
