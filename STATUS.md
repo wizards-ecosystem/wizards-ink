@@ -59,8 +59,13 @@ restrictions; hosted platform qualification remains open.
   arenas under roots, the phase and whole-program check results live in those records'
   cells, a session's versions sit under its own roots, and Salsa is no longer a
   dependency.
-  Finer-grained checker invalidation is funded work under G-028 in the
-  [program map](ROADMAP.md#program-map): a one-token edit re-checks the whole program.
+  Dependency-validated constant, function and test inference reuse is `implemented`
+  and `tested`: an edit with unchanged external outlines reuses unrelated bodies,
+  rebinding their facts into the current program
+  ([record](docs/research/compiler-owned-spine-2026-10-02.md#g-028-stage-2-consumed-inference-reuse-2026-10-07)).
+  Linearity, cleanup, effects and determinism still run over the assembled program.
+  Global summary reuse, recursive components, type interning, editor-query reuse and
+  final scale qualification remain G-028 work in the [program map](ROADMAP.md#program-map).
 - **Compiler-question catalogue.** The service and MCP share one catalogue; LSP maps the
   editor operations it supports. One answer differs in precision: catalogued `members`
   returns a list, so a position that is no member access and one whose receiver admits
@@ -142,8 +147,9 @@ restrictions; hosted platform qualification remains open.
   by the [editor-retention soak of 2026-10-03](benchmarks/editor-retention/RESULTS.md)
   ([implementation record](docs/research/compiler-budgets-2026-09-06.md)). The
   ceilings were recalibrated on 2026-09-06 so the [scale measurement](benchmarks/scale/RESULTS.md)
-  admits its 1M-line target; that measurement also shows an edit, a completion or a
-  rename re-checking the whole program, which funds finer checker invalidation.
+  admits its 1M-line target. The retained pre-reuse measurements show an edit,
+  completion or rename re-checking the whole program; the new inference reuse above
+  has not yet received final scale qualification.
 
 - **Guest-call budget.** G-027 implements validated
   default/explicit profiles, per-task admission, typed host failures, CLI controls,
