@@ -30,6 +30,8 @@ pub(crate) struct InferenceCounters {
     pub(crate) effect_reuses: AtomicU64,
     pub(crate) effect_iterations: AtomicU64,
     pub(crate) effect_component_solves: AtomicU64,
+    pub(crate) reach_executions: AtomicU64,
+    pub(crate) reach_reuses: AtomicU64,
 }
 
 pub(crate) struct InferenceRequest<'a> {
@@ -49,6 +51,7 @@ struct BodyEntry {
     span: crate::span::Span,
     linearity: Option<Arc<globals::StoredLinear>>,
     effects: Option<Arc<globals::StoredEffects>>,
+    reach: Option<Arc<globals::StoredReach>>,
 }
 
 impl Retirement for BodyEntry {
@@ -60,6 +63,7 @@ impl Retirement for BodyEntry {
                 &self.span,
                 &self.linearity,
                 &self.effects,
+                &self.reach,
             ],
         )
     }
@@ -105,6 +109,36 @@ impl std::fmt::Debug for EffectResultIdentity {
     }
 }
 impl Retirement for EffectResultIdentity {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.result])
+    }
+}
+
+pub struct ReachResultIdentity {
+    result: Arc<globals::StoredReach>,
+}
+
+impl Clone for ReachResultIdentity {
+    fn clone(&self) -> Self {
+        Self {
+            result: Arc::clone(&self.result),
+        }
+    }
+}
+impl PartialEq for ReachResultIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.result, &other.result)
+    }
+}
+impl Eq for ReachResultIdentity {}
+impl std::fmt::Debug for ReachResultIdentity {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ReachResultIdentity")
+            .finish_non_exhaustive()
+    }
+}
+impl Retirement for ReachResultIdentity {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         retire::record(budget, [&self.result])
     }
@@ -166,6 +200,7 @@ pub struct InferenceResult {
     pub identity: InferenceResultIdentity,
     pub linearity_identity: Option<LinearityResultIdentity>,
     pub effect_identity: Option<EffectResultIdentity>,
+    pub reach_identity: Option<ReachResultIdentity>,
 }
 
 impl Retirement for InferenceResultIdentity {
@@ -193,6 +228,7 @@ impl Retirement for InferenceResult {
                 &self.identity,
                 &self.linearity_identity,
                 &self.effect_identity,
+                &self.reach_identity,
             ],
         )
     }
@@ -207,8 +243,8 @@ impl InferenceArchive {
         reserve_vec(budget, &mut results, &mut 0, self.bodies.len())?;
         for entry in &self.bodies {
             budget.work(1)?;
-            budget.nodes(4)?;
-            let record = RetirementPermit::new(budget, 5)?;
+            budget.nodes(5)?;
+            let record = RetirementPermit::new(budget, 6)?;
             let identity_owner = RetirementPermit::new(budget, 1)?;
             let key = &entry.result.key;
             let kind = match key.kind {
@@ -249,6 +285,15 @@ impl InferenceArchive {
                 }
                 None => None,
             };
+            let reach_identity = match &entry.reach {
+                Some(result) => {
+                    budget.nodes(1)?;
+                    let owner = RetirementPermit::new(budget, 1)?;
+                    let result = globals::StoredReach::share(budget, result)?;
+                    Some(owner.create(|| ReachResultIdentity { result }).into_inner())
+                }
+                None => None,
+            };
             budget.poll()?;
             results.push(
                 record
@@ -260,6 +305,7 @@ impl InferenceArchive {
                         identity,
                         linearity_identity,
                         effect_identity,
+                        reach_identity,
                     })
                     .into_inner(),
             );
@@ -330,7 +376,7 @@ impl InferenceArchive {
         reserve_vec(budget, &mut self.bodies, &mut capacities[0], needed)?;
         let slot = self.bodies.len();
         budget.nodes(1)?;
-        let record = RetirementPermit::new(budget, 4)?;
+        let record = RetirementPermit::new(budget, 5)?;
         self.bodies.push(
             record
                 .create(|| BodyEntry {
@@ -338,6 +384,7 @@ impl InferenceArchive {
                     span,
                     linearity: None,
                     effects: None,
+                    reach: None,
                 })
                 .into_inner(),
         );
@@ -556,6 +603,69 @@ pub(super) mod globals {
             let handle = RetirementPermit::new(budget, 2)?;
             let stored = record
                 .create(|| StoredLinear {
+                    result,
+                    projection,
+                    module,
+                })
+                .into_inner();
+            budget.poll()?;
+            let stored = handle.create(|| Arc::new(stored)).into_inner();
+            Ok((assembly, stored))
+        }
+
+        pub(super) fn share(
+            budget: &dyn Budget,
+            value: &Arc<Self>,
+        ) -> Result<Arc<Self>, CompilerError> {
+            budget.nodes(1)?;
+            budget.storage(LOGICAL_SLOT_BYTES)?;
+            Ok(RetirementPermit::new(budget, 2)?
+                .create(|| Arc::clone(value))
+                .into_inner())
+        }
+    }
+
+    pub(super) struct StoredReach {
+        pub(super) result: Arc<crate::check::determinism::ReachResult>,
+        projection: components::Projection,
+        module: usize,
+    }
+
+    impl StoredReach {
+        #[allow(clippy::too_many_arguments)]
+        pub(super) fn prepare(
+            budget: &dyn Budget,
+            world: &World,
+            catalog: &outline::Catalog,
+            coordinates: &components::Coordinates,
+            bindings: &rebind::Bindings,
+            module: usize,
+            key: &Arc<identity::Identity>,
+            span: crate::span::Span,
+            result: crate::check::determinism::ReachResult,
+        ) -> Result<(crate::check::determinism::ReachResult, Arc<Self>), CompilerError> {
+            let collector = components::BindingCollector::new(budget)?;
+            let observer = |value| collector.observe(budget, value);
+            let rebinding = rebind::Rebinding {
+                budget,
+                bindings,
+                module,
+                observer: Some(&observer),
+            };
+            let assembly = result.rebound(&rebinding)?;
+            let projection =
+                collector.finish(budget, world, &catalog.keys, coordinates, key, span)?;
+            budget.nodes(1)?;
+            budget.storage(LOGICAL_SLOT_BYTES)?;
+            let result = RetirementPermit::new(budget, 2)?
+                .create(|| Arc::new(result))
+                .into_inner();
+            budget.nodes(2)?;
+            budget.storage(LOGICAL_SLOT_BYTES)?;
+            let record = RetirementPermit::new(budget, 1)?;
+            let handle = RetirementPermit::new(budget, 2)?;
+            let stored = record
+                .create(|| StoredReach {
                     result,
                     projection,
                     module,
@@ -869,6 +979,103 @@ pub(super) mod globals {
         }
     }
 
+    impl Retirement for Arc<crate::check::determinism::ReachResult> {
+        fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+        }
+    }
+
+    impl Retirement for StoredReach {
+        fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            retire::record(budget, [&self.result as &dyn Retirement, &self.projection])
+        }
+    }
+
+    impl Retirement for Arc<StoredReach> {
+        fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+        }
+    }
+
+    pub(in crate::check) struct ReachPass<'a> {
+        pub(in crate::check) world: &'a World,
+        pub(in crate::check) catalog: &'a outline::Catalog,
+        pub(in crate::check) coordinates: &'a components::Coordinates,
+        pub(in crate::check) bindings: &'a rebind::Bindings,
+        pub(in crate::check) current: &'a mut InferenceArchive,
+        pub(in crate::check) previous: Option<&'a InferenceArchive>,
+        pub(in crate::check) counters: &'a InferenceCounters,
+    }
+
+    impl ReachPass<'_> {
+        pub(in crate::check) fn body(
+            &mut self,
+            budget: &dyn Budget,
+            definition: linear::Definition,
+            check: impl FnOnce() -> Result<crate::check::determinism::ReachResult, CompilerError>,
+        ) -> Result<crate::check::determinism::ReachResult, CompilerError> {
+            let (key, module) = match definition {
+                linear::Definition::Function(id) => (
+                    &self.catalog.keys.functions[id.0 as usize],
+                    self.world.fns[id.0 as usize].module,
+                ),
+                linear::Definition::Test(index) => (
+                    &self.catalog.keys.tests[index],
+                    self.world.tests[index].module,
+                ),
+            };
+            let position = self
+                .current
+                .find_position(budget, key)?
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            let entry = &self.current.bodies[position];
+            if let Some(previous) = self.previous
+                && let Some(index) = previous.find_position(budget, key)?
+                && Arc::ptr_eq(&entry.result, &previous.bodies[index].result)
+                && let Some(stored) = &previous.bodies[index].reach
+                && let Some(bindings) =
+                    stored
+                        .projection
+                        .bindings(budget, self.catalog, self.coordinates)?
+            {
+                let rebinding = rebind::Rebinding {
+                    budget,
+                    bindings: &bindings,
+                    module: stored.module,
+                    observer: None,
+                };
+                let copied = stored.result.rebound(&rebinding);
+                let assembly = match copied {
+                    Ok(assembly) => {
+                        retire::finish(budget, bindings, Ok(()))?;
+                        assembly
+                    }
+                    Err(error) => return Err(retire::reject_owner(budget, bindings, error)),
+                };
+                let shared = StoredReach::share(budget, stored)?;
+                self.current.bodies[position].reach = Some(shared);
+                self.counters.reach_reuses.fetch_add(1, Ordering::Relaxed);
+                return Ok(assembly);
+            }
+            self.counters
+                .reach_executions
+                .fetch_add(1, Ordering::Relaxed);
+            let result = check()?;
+            let (assembly, stored) = StoredReach::prepare(
+                budget,
+                self.world,
+                self.catalog,
+                self.coordinates,
+                self.bindings,
+                module.0 as usize,
+                key,
+                entry.span,
+                result,
+            )?;
+            self.current.bodies[position].reach = Some(stored);
+            Ok(assembly)
+        }
+    }
     pub(in crate::check) struct LinearityPass<'a> {
         pub(in crate::check) world: &'a World,
         pub(in crate::check) catalog: &'a outline::Catalog,

@@ -735,3 +735,32 @@ them. Payload retirement remains metered independently of Arc reference counts.
 This section records effect-result consumption and recursive summary solving.
 Determinism-result reuse, actual inferred-type sharing and final scale qualification
 remain required; these controls establish no latency bound.
+
+
+## 2026-10-07: consumed deterministic-scope reach facts
+
+Each function now owns an immutable deterministic-scope reach result: whether its body
+contains a deterministic scope, and the resolved functions it calls. The existing reach
+fixed point consumes those results after stable-definition rebinding. Unchanged inference
+owners reuse the actual result Arc; a changed body collects its facts through the same
+canonical traversal used by fresh checking. The compact projection retains only consumed
+function identities. Public reach execution and reuse counts and result identities expose
+this boundary directly.
+
+A recursive pair loses its last deterministic scope while retaining the unchanged member's
+real reach-result owner. The recomputed reach fixed point shrinks to the fresh result.
+An independent implementation edit executes reach collection once and retains every other
+function's result. Both controls compare complete tables, diagnostics and effect summaries
+with fresh checking. The global-owner boundary control also exercises reach construction,
+projection, rebinding and full payload retirement at exact and one-unit-short work and
+storage limits, and ordinary failure, cancellation and panic at every admission and poll.
+
+The fixed fresh-pass bill changes only in reach collection: per-body result and ordered
+callee-set construction, insertion and retirement add 110 work and 1,632 storage to the
+aliased-channel control. Its reach phase is now 709 work and 8,864 storage; the other six
+phase bills remain unchanged. The composed total is 67,992 work, 684,460 storage and one
+diagnostic. The fixed exact and one-unit-short controls use those ownership-derived bills.
+
+This is the consumed reach boundary. Contextual determinism scanning and channel-shape
+analysis still execute afresh; their retained results and dependencies remain required.
+This evidence does not qualify the final G028 scale gate.

@@ -1639,7 +1639,15 @@ fn full_pass_phase_usage(fixture: &mut Fixture) -> FullPassPhaseUsage {
     let mut outputs = Outputs::new(&outputs_control, tables.len()).unwrap();
     let mut workspace = Workspace::new(&workspace_control).unwrap();
     ChannelShapes::solve(&shapes_control, world, &mut workspace).unwrap();
-    deterministic_reach(&reach_control, world, &modules, tables, &mut workspace).unwrap();
+    deterministic_reach(
+        &reach_control,
+        world,
+        &modules,
+        tables,
+        &mut workspace,
+        None,
+    )
+    .unwrap();
     {
         let mut checker = Checker {
             budget: &scan_control,
@@ -1685,13 +1693,13 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
         outputs_construction: determinism_usage(15, 224, 0),
         workspace_construction: determinism_usage(70, 2_240, 0),
         channel_shapes: determinism_usage(534, 7_480, 0),
-        deterministic_reach: determinism_usage(599, 7_232, 0),
+        deterministic_reach: determinism_usage(709, 8_864, 0),
         checker_scan: determinism_usage(55_932, 657_748, 1),
         workspace_retirement: determinism_usage(10_713, 7_872, 0),
         output_publication: determinism_usage(19, 32, 0),
     };
     assert_eq!(usage, expected);
-    assert_eq!(expected.total(), determinism_usage(67_882, 682_828, 1));
+    assert_eq!(expected.total(), determinism_usage(67_992, 684_460, 1));
     assert_eq!(
         fixture.diagnostics()[0].code,
         "deterministic-channel-aliased"
@@ -1700,8 +1708,8 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
 
 #[test]
 fn full_pass_has_fixed_exact_and_one_under_resource_boundaries() {
-    const WORK: u64 = 67_882;
-    const STORAGE: u64 = 682_828;
+    const WORK: u64 = 67_992;
+    const STORAGE: u64 = 684_460;
     const DIAGNOSTICS: u64 = 1;
 
     let measured = CompilerControl::new(CompilerProfile::default());

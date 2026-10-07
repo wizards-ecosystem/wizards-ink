@@ -196,6 +196,20 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             dependencies,
         )?;
         retire::finish(budget, assembly, Ok(()))?;
+        retire::finish(budget, stored, Ok(()))?;
+        let copied = entry.reach.as_ref().unwrap().result.rebound(&rebinding)?;
+        let (assembly, stored) = globals::StoredReach::prepare(
+            budget,
+            checked.world(),
+            &catalog,
+            &coordinates,
+            &bindings,
+            STD_MODULES,
+            &entry.result.key,
+            entry.span,
+            copied,
+        )?;
+        retire::finish(budget, assembly, Ok(()))?;
         retire::finish(budget, stored, Ok(()))
     };
     let measured = CompilerControl::new(CompilerProfile::default());

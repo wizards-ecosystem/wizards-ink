@@ -119,6 +119,14 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
     assert_eq!(after.inference_executions - before.inference_executions, 1);
     assert_eq!(after.linearity_executions - before.linearity_executions, 1);
     assert_eq!(after.effect_executions - before.effect_executions, 1);
+    assert_eq!(after.reach_executions - before.reach_executions, 1);
+    assert_eq!(
+        after.reach_reuses - before.reach_reuses,
+        old.iter()
+            .filter(|result| result.reach_identity.is_some())
+            .count() as u64
+            - 1
+    );
     assert_eq!(
         after.effect_component_solves - before.effect_component_solves,
         1
@@ -143,6 +151,19 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
         old.len() as u64 - 1
     );
     for current in results(&session) {
+        if current.module != "main" || current.name != "change" {
+            let previous = old
+                .iter()
+                .find(|previous| previous.identity == current.identity)
+                .unwrap();
+            assert_eq!(previous.reach_identity, current.reach_identity);
+        } else {
+            let previous = old
+                .iter()
+                .find(|previous| previous.module == "main" && previous.name == "change")
+                .unwrap();
+            assert_ne!(previous.reach_identity, current.reach_identity);
+        }
         let reused = old
             .iter()
             .any(|previous| previous.identity == current.identity);
@@ -856,4 +877,42 @@ fn speculative_queries_finish_without_mutating_the_live_database() {
     assert_eq!(expected.as_deref(), Some("Int"));
     assert_eq!(fits.as_deref(), Some("Int"));
     assert!(unchanged, "speculation changed live query counters");
+}
+
+#[test]
+fn deterministic_scope_reach_shrinks_with_real_body_result_reuse() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let first = "fn a(c: Channel<Int>) { b(c) }\nfn b(c: Channel<Int>) {\nif false { a(c) }\nscope deterministic {}\n}\nfn unrelated() -> Int { 7 }\nfn main() {}\n";
+    let second = first.replace("scope deterministic {}", "scope {}");
+    let mut session = open(first);
+    assert!(session.diagnostics().unwrap().is_empty());
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let old = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let before = session.semantic_query_counts();
+    session.edit("main.wzi", second.clone()).unwrap();
+    let fresh = open(&second);
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert_summaries_match_fresh(&session, &fresh);
+    let after = session.semantic_query_counts();
+    assert_eq!(after.reach_executions - before.reach_executions, 1);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let new = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    for name in ["a", "unrelated", "main"] {
+        let previous = old
+            .iter()
+            .find(|result| result.module == "main" && result.name == name)
+            .unwrap();
+        let current = new
+            .iter()
+            .find(|result| result.module == "main" && result.name == name)
+            .unwrap();
+        assert!(previous.reach_identity.is_some());
+        assert_eq!(previous.reach_identity, current.reach_identity);
+    }
 }

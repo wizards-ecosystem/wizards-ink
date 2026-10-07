@@ -51,6 +51,8 @@ pub struct SemanticQueryCounts {
     pub effect_reuses: u64,
     pub effect_iterations: u64,
     pub effect_component_solves: u64,
+    pub reach_executions: u64,
+    pub reach_reuses: u64,
 }
 
 impl QueryCounters {
@@ -105,6 +107,8 @@ impl RootDatabase {
             effect_reuses: counters.effect_reuses.load(Ordering::Relaxed),
             effect_iterations: counters.effect_iterations.load(Ordering::Relaxed),
             effect_component_solves: counters.effect_component_solves.load(Ordering::Relaxed),
+            reach_executions: counters.reach_executions.load(Ordering::Relaxed),
+            reach_reuses: counters.reach_reuses.load(Ordering::Relaxed),
         }
     }
     pub fn query_counts(&self) -> QueryCounts {

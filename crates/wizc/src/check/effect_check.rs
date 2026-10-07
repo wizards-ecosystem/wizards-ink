@@ -25,6 +25,7 @@ mod walker;
 pub use slots::SlotEffects;
 pub(crate) use solver::check;
 pub(in crate::check) use solver::check_reusing;
+pub(in crate::check) use summary::OrderedSet;
 pub use summary::{BehaviorFacet, CaptureOrigin, CaptureProvenance, FnEffects};
 
 use crate::ast;
