@@ -65,3 +65,24 @@ impl BeforeImage for ScopeBindings {
         })
     }
 }
+
+impl BeforeImage for super::PendingInout {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        use crate::check::transaction::retire::Retirement;
+        use crate::compiler_control::materialize::RetirementPermit;
+        let work = self.retirement_work_in(budget)?;
+        let copied = RetirementPermit::new(budget, work)?.try_create(
+            || -> Result<Self, CompilerError> {
+                record(budget)?;
+                Ok(Self {
+                    call: self.call,
+                    param: self.param,
+                    ty: self.ty.copy_in(budget)?,
+                    bounds: self.bounds.copy_in(budget)?,
+                })
+            },
+        )?;
+        budget.poll()?;
+        Ok(copied.into_inner())
+    }
+}

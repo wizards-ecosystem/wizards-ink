@@ -1323,9 +1323,23 @@ impl<'a> Walk<'a> {
             return Ok(());
         };
         let mut has_writebacks = false;
-        for source in &resolution.args {
+        let mut count = 0usize;
+        for (param, source) in resolution.args.iter().enumerate() {
             self.budget.work(1)?;
-            has_writebacks |= self.writeback_argument(call, *source)?.is_some();
+            if self.writeback_argument(call, *source)?.is_some() {
+                let fact = resolution
+                    .inout_sources
+                    .get(count)
+                    .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+                if fact.param as usize != param {
+                    return Err(self.budget.stop_error(CompilerError::Invalidated));
+                }
+                count += 1;
+                has_writebacks = true;
+            }
+        }
+        if count != resolution.inout_sources.len() {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
         }
         if !has_writebacks {
             return Ok(());
@@ -1346,9 +1360,13 @@ impl<'a> Walk<'a> {
                         .replace_ownership(self.budget, live)?;
                 }
             }
-            for source in &resolution.args {
+            for fact in &resolution.inout_sources {
                 self.budget.work(1)?;
-                if let Some(expr) = self.writeback_argument(call, *source)?
+                if fact.mode == crate::check::InoutMode::Copy {
+                    continue;
+                }
+                if let Some(expr) =
+                    self.writeback_argument(call, resolution.args[fact.param as usize])?
                     && let Some((slot, path)) = self.owned_writeback_place(expr)?
                 {
                     let span = self.expr_span(expr)?;
@@ -1383,7 +1401,10 @@ impl<'a> Walk<'a> {
                 ordinal = ordinal
                     .checked_add(1)
                     .ok_or_else(|| self.budget.overflow_error())?;
-                if let Some((slot, path)) = self.owned_writeback_place(expr)? {
+                if resolution.inout_sources[(ordinal - 1) as usize].mode
+                    == crate::check::InoutMode::Move
+                    && let Some((slot, path)) = self.owned_writeback_place(expr)?
+                {
                     let result = self.restore_path(slot, path.as_slice(), self.expr_span(expr)?);
                     path.finish(self.budget)?;
                     result?;

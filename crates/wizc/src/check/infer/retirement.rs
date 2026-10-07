@@ -3,7 +3,7 @@ use super::{BodyCtx, CaptureInfo, CaptureKey, CheckResult, LocalInfo};
 use crate::check::transaction::retire::{Publication, Retirement, add, record};
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, Hole, IndexKind,
-    ModuleTables, NameRes, PatRes, StorageRoot, Ty, linear, world::Evidence,
+    InoutSource, ModuleTables, NameRes, PatRes, StorageRoot, Ty, linear, world::Evidence,
 };
 use crate::compiler_control::materialize::Budget;
 
@@ -22,6 +22,7 @@ fixed!(
     StorageRoot,
     CallTarget,
     ArgSource,
+    InoutSource,
     IndexKind,
     CaptureSource,
     Evidence
@@ -95,7 +96,7 @@ impl Retirement for Binding {
 
 impl Retirement for CallRes {
     fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
-        record(budget, [&self.args])
+        record(budget, [&self.args as &dyn Retirement, &self.inout_sources])
     }
 }
 
@@ -225,6 +226,16 @@ impl Publication for Binding {
 }
 
 impl Publication for Hole {
+    const ADMISSION_WORK: u64 = 1;
+}
+
+impl Retirement for super::PendingInout {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        record(budget, [&self.ty as &dyn Retirement, &self.bounds])
+    }
+}
+
+impl Publication for super::PendingInout {
     const ADMISSION_WORK: u64 = 1;
 }
 

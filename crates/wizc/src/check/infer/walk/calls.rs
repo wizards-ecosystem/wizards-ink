@@ -506,9 +506,28 @@ impl<'a> Walk<'a> {
                     CallReceiver::Known(expr, _) | CallReceiver::Contextual(expr) => *expr,
                 });
             checker.check_exclusivity(&args, held_receiver, span)?;
+            for (index, (param, source)) in params.iter().zip(&sources).enumerate() {
+                checker.budget.work(1)?;
+                if !param.inout {
+                    continue;
+                }
+                let place = match source {
+                    ArgSource::Given(index) => args
+                        .get(*index as usize)
+                        .filter(|arg| arg.is_ref)
+                        .map(|arg| arg.value),
+                    ArgSource::Receiver => held_receiver,
+                    ArgSource::Default(_) => None,
+                };
+                if let Some(place) = place {
+                    let ty = checker.place_type_only(place)?;
+                    checker.push_inout_type(expr, index as u32, ty)?;
+                }
+            }
             checker.insert_call_res(
                 expr,
                 CallRes {
+                    inout_sources: checker.empty_inout_sources()?,
                     target,
                     args: sources,
                 },

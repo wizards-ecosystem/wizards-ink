@@ -346,9 +346,16 @@ Ok(())
         let args = call.copy_in(checker.budget)?.args;
         self.next(move |checker, walk| {
             checker.check_exclusivity(&call.args, None, call.span)?;
+            if checker.world.builtin(id).first_inout
+                && let Some(arg) = call.args.first().filter(|arg| arg.is_ref)
+            {
+                let ty = checker.place_type_only(arg.value)?;
+                checker.push_inout_type(call.expr, 0, ty)?;
+            }
             checker.insert_call_res(
                 call.expr,
                 CallRes {
+                    inout_sources: checker.empty_inout_sources()?,
                     target: CallTarget::Builtin(id),
                     args: sources,
                 },
