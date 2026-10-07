@@ -206,7 +206,22 @@ impl<'a> ProgramView<'a> {
                 .ok_or_else(|| meter.overflow_error())?;
             admit_collection_growth(meter, capacity, required)?;
             request.reserve_vec(&mut all, &mut capacity, required)?;
-            let lines = Index::new(meter, &module.source)?;
+            let owned_lines = match self.indices {
+                Some(_) => None,
+                None => Some(Index::new(meter, &module.source)?),
+            };
+            meter.work(1)?;
+            let lines = match self.indices {
+                Some(indices) => {
+                    &indices
+                        .get(index)
+                        .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
+                        .positions
+                }
+                None => owned_lines
+                    .as_ref()
+                    .expect("a standalone projection owns its index"),
+            };
             let found_has_shell = !found.is_empty();
             retire_collection(
                 meter,
@@ -214,7 +229,7 @@ impl<'a> ProgramView<'a> {
                 found_has_shell,
                 |meter, diagnostic| {
                     let slot = RetirementPermit::new(meter, 1)?;
-                    let diagnostic = project_diagnostic(meter, &lines, &module.path, diagnostic)?;
+                    let diagnostic = project_diagnostic(meter, lines, &module.path, diagnostic)?;
                     all.push(slot.create(|| diagnostic).into_inner());
                     meter.poll()
                 },
@@ -222,11 +237,13 @@ impl<'a> ProgramView<'a> {
             for diagnostic in semantic {
                 let slot = RetirementPermit::new(meter, 1)?;
                 let diagnostic = diagnostics::copy(meter, diagnostic)?;
-                let diagnostic = project_diagnostic(meter, &lines, &module.path, diagnostic)?;
+                let diagnostic = project_diagnostic(meter, lines, &module.path, diagnostic)?;
                 all.push(slot.create(|| diagnostic).into_inner());
                 meter.poll()?;
             }
-            lines.retire(meter)?;
+            if let Some(lines) = owned_lines {
+                lines.retire(meter)?;
+            }
             let count = u64::try_from(all.len() - from).map_err(|_| meter.overflow_error())?;
             meter.work(count.checked_mul(2).ok_or_else(|| meter.overflow_error())?)?;
             meter.sort(
