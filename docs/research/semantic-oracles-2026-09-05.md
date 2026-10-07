@@ -892,3 +892,37 @@ source edit retains actual unchanged inference and linearity result owners while
 rebinding the slice's complete-base unwind and residue cleanup facts. Complete tables,
 diagnostics and effect summaries equal fresh checking. These focused controls do not
 replace the final combined backend and cost gates.
+
+
+## 2026-10-07: exact mutating-loop vacancies in the tree walker
+
+The tree walker removes the exact transferred element position before abnormal
+cleanup can expose the remaining collection to a nominal resource's `close`.
+The captured collection place and current turn index identify that vacancy;
+legitimate `()` values are never searched for or removed by value. This follows
+[ADR-0106](../decisions/0106-mutating-iteration-is-an-exclusive-element-projection.md):
+abnormal exits do not write the binder back, and the collection owns every
+remaining element.
+
+Place writes, takes and vacancy removal use the same mutable traversal. Slice
+windows carry borrowed offsets through that traversal, without constructing an
+owning temporary list. The shared list removal operation preserves unique sliced
+backing storage and detaches a genuinely shared snapshot. Iteration reads its
+initial length through the existing borrowed place projection, so startup does
+not create an artificial COW alias.
+
+Real-source controls close `Row(xs: [1, 2])` with `[2]` after a first-turn panic
+or guest-call-depth refusal. Fallthrough and `continue` retain `[11, 12]`, while
+`break`, explicit return and a propagating `try` retain `[11, 2]`. A list of real
+Unit elements retains both unvisited Units after a first-turn panic. A nested
+collection index prints once. Taken resource cleanup precedes the reverse-order
+unvisited elements, and close failures remain suppressed beneath the original
+loop panic.
+
+Private controls separately exercise direct, cell and captured-cell roots and
+composed slice windows, preserving the unique backing allocation. These are
+internal consumer evidence. The isolated source-level slice-collection control
+currently reaches `CompilerError::Invalidated` in both standalone and recorded
+checking before execution; combined source acceptance requires correction of
+that compiler admission boundary. These walker controls do not establish a VM,
+native or compiler-scale gate.
