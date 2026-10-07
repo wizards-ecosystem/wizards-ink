@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 #[cfg(test)]
 mod tests;
@@ -21,13 +22,42 @@ enum ScalarStep {
 /// destination by the latest write to the source in program order.
 pub(super) fn copied_register(op: Op) -> Option<(Reg, Reg)> {
     match op {
-        Op::Dup(dst, src)
-        | Op::Move(dst, src)
-        | Op::Load(dst, Root::Local(src))
-        | Op::Borrow(dst, Root::Local(src))
-        | Op::TakeLoad(dst, Root::Local(src))
-        | Op::Store(Root::Local(dst), src)
-        | Op::TakeStore(Root::Local(dst), src) => Some((dst, src)),
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        )
+        | Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+            },
+        )
+        | Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        ) => Some((dst, src)),
         _ => None,
     }
 }
@@ -84,7 +114,7 @@ pub(super) fn scalar_kind_at(
         match step {
             ScalarStep::Enter(query @ (before, reg)) => {
                 let shape_changes = body.code.iter().copied().any(|op| {
-                    matches!(op, Op::VariantRef(dst, _, _) | Op::TakeProject(dst, _, _)
+                    matches!(op, Op::VariantRef(dst, _, _) | Op::Project(dst, Operand { place: Place { root: Root::Local(_), path: 0 }, mode: OperandMode::Move }, _)
                         | Op::Call(dst, _, _, _, _) if dst == reg)
                 });
                 if !shape_changes && let Some(kind) = kinds[reg as usize] {
@@ -189,8 +219,28 @@ pub(super) fn borrowed_list_origin(
         }
         let (at, op) = unique_reaching_assignment(body, program, before, reg)?;
         match op {
-            Op::Borrow(_, Root::Local(owner)) => return Some((at, owner)),
-            Op::Dup(_, src) | Op::Move(_, src) => {
+            Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(owner),
+                            path: 0,
+                        },
+                    mode: OperandMode::Borrow,
+                },
+            ) => return Some((at, owner)),
+            Op::Assign(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 before = at;
                 reg = src;
             }

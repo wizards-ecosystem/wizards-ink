@@ -815,3 +815,19 @@ restoration; unused declarations are checked too. These controls establish the
 declaration boundary only. They
 do not establish the move-path validator, source-move corpus agreement, or portable
 byte roundtrip required by the later G023 checkpoints.
+
+
+## 2026-10-07: operand representation controls
+
+G023 step 3 starts at `2ed75b275cb8e7344e740628ac27cea442326488`. Its structural
+controls pair representable operands with rejected borrowed assignment, construction,
+projection, path read, iteration and path-write sources; capture roots in local-only
+families; nonempty load bases; and projected root-store targets. Refusals retain the
+instruction position. A separate finalization control starts with a nonempty path
+zero and duplicate later empty entries, checks every legacy projection reference and
+writeback shifts once, and checks aligned metadata and all original pool entries
+survive. Snapshot controls reject borrow mode and nonempty source paths beside a
+valid checked closure. The memory oracle keeps its independent reference execution;
+only its input instructions and path-pool finalization change at this checkpoint.
+These controls establish representation domains, not the independent move-path
+cleanup validator required by step 5.

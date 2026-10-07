@@ -6,6 +6,8 @@
 //! memory that the compiler cannot back is worse than no claim
 //! ([docs/design/memory.md]).
 
+use crate::vm::code::{Mode as OperandMode, Operand, Place, Root};
+
 use serde::Serialize;
 
 use crate::api::{Location, Session};
@@ -128,8 +130,17 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
                     }
                 }
                 Op::TakePlace(_, _, path) => add("threaded", *path, *span, None)?,
-                Op::WritePath(_, path, _)
-                | Op::TakeWritePath(_, path, _)
+                Op::WritePath(
+                    Place { root: _, path },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(_),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Move,
+                    },
+                )
                 | Op::TupleWrite(_, path, _, _) => add("written", *path, *span, None)?,
                 _ => {}
             }

@@ -1,4 +1,6 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use crate::check::types::FnId;
 use crate::execution::{ExecutionOptions, FailureCause};
 use crate::native::tests::program as scalar_program;
@@ -167,7 +169,16 @@ fn native_zero_profile_refuses_root_before_arithmetic() {
 fn native_traps_export_current_register_ownership() {
     let mut program = scalar_program(
         vec![
-            Op::Move(1, 0),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Int(2, 7),
             Op::DivIntImm(3, 2, 0),
             Op::Return(3),
@@ -320,7 +331,16 @@ fn native_borrowed_return_delivers_an_owner_before_retiring_the_callee() {
     target.result_scalar = None;
     let mut caller = scalar_program(
         vec![
-            Op::Borrow(1, Root::Local(0)),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
             Op::Call(2, Callee::Fn(FnId(0)), 1, 1, 0),
             Op::Str(3, 0),
             Op::Return(3),
@@ -383,7 +403,16 @@ fn native_borrowed_return_delivers_an_owner_before_retiring_the_callee() {
 fn native_closure_handoff_resumes_compiled_state_without_replaying_capture_preloads() {
     let program = scalar_program(
         vec![
-            Op::Load(0, Root::Capture(0)),
+            Op::Load(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Capture(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Int(1, 0),
             Op::Int(2, 3),
             Op::JumpIfIntGe(1, 2, 6),
@@ -439,7 +468,16 @@ fn wrapped_chain(count: i64) -> Program {
             Op::Int(1, 0),
             Op::Int(2, count),
             Op::JumpIfIntGe(1, 2, 7),
-            Op::Move(3, 0),
+            Op::Assign(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Call(0, Callee::Struct(StructId(77)), 3, 1, 0),
             Op::IncrementInt(1, 3),
             Op::Return(0),

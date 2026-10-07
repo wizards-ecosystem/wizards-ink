@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand};
 
 #[cfg(test)]
 mod tests;
@@ -75,9 +76,9 @@ impl Compiler<'_> {
         }
         let owned = pending.iter().any(|drop| drop.slot == src);
         let op = if owned || move_value {
-            Op::Move(dst, src)
+            Op::Assign(dst, Operand::local(src, OperandMode::Move))
         } else {
-            Op::Dup(dst, src)
+            Op::Assign(dst, Operand::local(src, OperandMode::Copy))
         };
         self.emit_pending(op, span, pending);
         for drop in pending {

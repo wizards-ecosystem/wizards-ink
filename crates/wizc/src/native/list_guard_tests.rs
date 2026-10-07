@@ -1,4 +1,6 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use crate::check::types::ModuleId;
 use crate::execution::FailureCause;
 use crate::span::Span;
@@ -385,12 +387,42 @@ fn main() uses io {
 fn a_write_through_an_owner_after_a_copy_of_its_borrow_leaves_the_copy_alone() {
     let mut program = super::tests::program(
         vec![
-            Op::Borrow(1, Root::Local(0)),
-            Op::Load(2, Root::Local(1)),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Release(1),
             Op::Int(3, 0),
             Op::Int(4, 99),
-            Op::TakeWritePath(Root::Local(0), 0, 4),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 1,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(4),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::IterLen(5, 0),
             Op::IterLen(5, 2),
             Op::Jump(6),

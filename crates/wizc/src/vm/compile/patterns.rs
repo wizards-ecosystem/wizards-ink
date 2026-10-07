@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -30,7 +31,16 @@ impl<'a> Compiler<'a> {
                         let mark = self.mark();
                         let unit = self.temp();
                         self.emit(Op::Unit(unit), span);
-                        self.emit(Op::Store(Root::Local(*slot), unit), span);
+                        self.emit(
+                            Op::Store(
+                                Place {
+                                    root: Root::Local(*slot),
+                                    path: 0,
+                                },
+                                Operand::local(unit, OperandMode::Copy),
+                            ),
+                            span,
+                        );
                         self.release(mark);
                     }
                 }
@@ -70,7 +80,10 @@ impl<'a> Compiler<'a> {
                     let part = self.temp();
                     let scalar = self.tables(module).pat_tys.get(&pat).and_then(scalar_type);
                     self.set_scalar_hint(part, scalar);
-                    self.emit(Op::Project(part, value, index), span);
+                    self.emit(
+                        Op::Project(part, Operand::local(value, OperandMode::Copy), index),
+                        span,
+                    );
                     pending.push(Step::Visit(pat, part));
                     continue;
                 }
@@ -126,7 +139,16 @@ impl<'a> Compiler<'a> {
                 ast::PatKind::Path { args, .. } => {
                     match self.tables(module).pat_res.get(&pat) {
                         Some(PatRes::Binding(slot)) => {
-                            self.emit(Op::Store(Root::Local(*slot), value), span);
+                            self.emit(
+                                Op::Store(
+                                    Place {
+                                        root: Root::Local(*slot),
+                                        path: 0,
+                                    },
+                                    Operand::local(value, OperandMode::Copy),
+                                ),
+                                span,
+                            );
                         }
                         Some(PatRes::Variant { enm, variant }) if matches!(mode, Mode::Test) => {
                             pending.push(Step::Release(self.mark()));
@@ -215,7 +237,16 @@ impl<'a> Compiler<'a> {
 
     fn store_pattern_binding(&mut self, pat: PatId, value: Reg, span: Span) {
         if let Some(PatRes::Binding(slot)) = self.tables(self.module()).pat_res.get(&pat) {
-            self.emit(Op::Store(Root::Local(*slot), value), span);
+            self.emit(
+                Op::Store(
+                    Place {
+                        root: Root::Local(*slot),
+                        path: 0,
+                    },
+                    Operand::local(value, OperandMode::Copy),
+                ),
+                span,
+            );
         }
     }
 }

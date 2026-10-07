@@ -537,3 +537,41 @@ inside its resource when an `inout` call fails, and subtract only actual ownersh
 transfers from failed-writeback plans. Step 3's representation comparison remains
 bound to its earlier source revision; it cannot absorb this semantic change into its
 equivalence claim.
+
+## 2026-10-07: explicit operands, migration step 3
+
+The representation checkpoint starts at completed step 2,
+`2ed75b275cb8e7344e740628ac27cea442326488`. A place contains a local or capture
+root and a path-pool index. An operand adds `Copy`, `Move`, or `Borrow`. Assignment,
+load, store, path write, projection, path read, optional construction, and iteration
+each use one instruction family; snapshot captures use the same operand.
+Assignment remains distinct from load because only load follows a cell. Projection
+and path read retain their explicit field/path arguments and existing whole-base
+consumption behavior. Source partial moves and residue disposition belong to step 4.
+
+Lowering reserves path zero as empty after emission. When the original first entry
+is not empty, it inserts one leading empty entry and shifts every existing path
+reference, including writebacks. Original entries, duplicate empties, unused entries,
+and their order remain intact. The source-bound inverse removes only this proved
+insertion. Structural verification rejects nonempty operand bases and modes or roots
+outside each instruction's existing domain before initialization and place analysis.
+The optimizer expresses its existing eligible strengthening through operand modes;
+cleanup plans, resource masks, and writeback order retain step-2 semantics.
+
+The external inverse has independently reviewed synthetic refusal controls for
+unsupported modes, roots, nonempty bases, and pool domains. Changes to unused pool
+entries or aligned metadata remain differences after normalization. Forward translation
+of 714 retained successful primary corpus dumps followed by inversion reproduced
+each original exactly, including three with a nonzero first empty entry. This tests
+the serializer, not the candidate compiler; candidate corpus equality requires its
+separate source-bound compilation and comparison.
+
+
+The writing/commit evidence is composite: the verifier, memory and native filter
+completed 299 passing tests and identified one hand-built native fixture whose
+old dynamic path index zero needed translation to one. After that fixture-only
+correction, it and the new snapshot refusal control passed together. The remaining
+artifact and VM filter passed 39 tests. Documentation checks passed 50 tests across
+claims, Core law, law, links, program, records and thesis. This does not replace the
+candidate corpus comparison, measurements, independent review or full step-3 merge
+checkpoint. Those results bind their separately retained candidate revision.

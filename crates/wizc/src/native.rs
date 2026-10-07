@@ -1,4 +1,6 @@
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 use std::cell::{Cell, RefCell};
+
 use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::rc::{Rc, Weak};
@@ -5198,7 +5200,18 @@ fn regional_kinds(body: &Body, program: &Program) -> Vec<Option<ScalarKind>> {
     for op in &body.code {
         let dst = match *op {
             Op::VariantRef(dst, _, _)
-            | Op::TakeProject(dst, _, _)
+            | Op::Project(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+                _,
+            )
             | Op::Call(dst, Callee::Fn(_) | Callee::Struct(_) | Callee::Variant(_, _), _, _, _) => {
                 dst
             }
@@ -5214,14 +5227,35 @@ fn native_capture_kinds(body: &Body) -> Option<Vec<ScalarKind>> {
         .code
         .iter()
         .filter_map(|op| match *op {
-            Op::Load(_, Root::Capture(index)) => Some(index as usize + 1),
+            Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(index),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => Some(index as usize + 1),
             _ => None,
         })
         .max()
         .unwrap_or(0);
     let mut captures = vec![None; count];
     for op in &body.code {
-        let Op::Load(dst, Root::Capture(index)) = *op else {
+        let Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Capture(index),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) = *op
+        else {
             continue;
         };
         let kind = body.scalar_types[dst as usize]?.into();
@@ -5238,8 +5272,28 @@ fn native_capture_preloads(body: &Body) -> Option<Vec<(Reg, usize)>> {
     let mut prefix = true;
     for op in &body.code {
         match *op {
-            Op::Load(dst, Root::Capture(index)) if prefix => loads.push((dst, index as usize)),
-            Op::Load(_, Root::Capture(_)) => return None,
+            Op::Load(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(index),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) if prefix => loads.push((dst, index as usize)),
+            Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => return None,
             _ => prefix = false,
         }
     }
@@ -5258,8 +5312,22 @@ fn scalar_closure_plan(
     let captures = sources
         .iter()
         .map(|source| match *source {
-            CaptureSrc::LocalCopy(reg) => Some((reg, false)),
-            CaptureSrc::LocalMove(reg) => Some((reg, true)),
+            CaptureSrc::Snapshot(Operand {
+                place:
+                    Place {
+                        root: Root::Local(reg),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            }) => Some((reg, false)),
+            CaptureSrc::Snapshot(Operand {
+                place:
+                    Place {
+                        root: Root::Local(reg),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            }) => Some((reg, true)),
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
@@ -5292,8 +5360,13 @@ fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
             | Op::Float(..)
             | Op::Bool(..)
             | Op::Unit(..)
-            | Op::Dup(..)
-            | Op::Move(..)
+            | Op::Assign(
+                _,
+                Operand {
+                    mode: OperandMode::Copy | OperandMode::Move,
+                    ..
+                },
+            )
             | Op::Release(..)
             | Op::AddInt(..)
             | Op::SubInt(..)
@@ -5323,9 +5396,43 @@ fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
             | Op::Le(..)
             | Op::Gt(..)
             | Op::Ge(..) => true,
-            Op::Load(_, Root::Local(src)) | Op::TakeLoad(_, Root::Local(src)) => local(src),
-            Op::Store(Root::Local(dst), _) | Op::TakeStore(Root::Local(dst), _) => local(dst),
-            Op::TakeProject(dst, src, _) => local(dst) && local(src),
+            Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => local(src),
+            Op::Store(
+                Place {
+                    root: Root::Local(dst),
+                    path: 0,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => local(dst),
+            Op::Project(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+                _,
+            ) => local(dst) && local(src),
             Op::VariantRef(dst, _, _) => local(dst),
             Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), start, count, 0) => {
                 local(dst)
@@ -5494,25 +5601,115 @@ fn direct_parameter_analysis(
         let transfer = |pc: usize, _: usize, input: &Vec<bool>| {
             let mut outgoing = input.clone();
             match body.code[pc] {
-                Op::Dup(dst, src) | Op::Load(dst, Root::Local(src)) => {
+                Op::Assign(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                )
+                | Op::Load(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) => {
                     outgoing[dst as usize] = outgoing[src as usize];
                 }
-                Op::Move(dst, src) | Op::TakeLoad(dst, Root::Local(src)) => {
+                Op::Assign(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                )
+                | Op::Load(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                ) => {
                     outgoing[dst as usize] = outgoing[src as usize];
                     outgoing[src as usize] = false;
                 }
-                Op::Store(Root::Local(dst), src) => {
+                Op::Store(
+                    Place {
+                        root: Root::Local(dst),
+                        path: 0,
+                    },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) => {
                     outgoing[dst as usize] = outgoing[src as usize];
                 }
-                Op::TakeStore(Root::Local(dst), src) => {
+                Op::Store(
+                    Place {
+                        root: Root::Local(dst),
+                        path: 0,
+                    },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                ) => {
                     outgoing[dst as usize] = outgoing[src as usize];
                     outgoing[src as usize] = false;
                 }
-                Op::Project(dst, src, field) => {
+                Op::Project(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                    field,
+                ) => {
                     outgoing[dst as usize] =
                         outgoing[src as usize] && projection_is_tree(body, schemas, pc, src, field);
                 }
-                Op::TakeProject(dst, src, field) => {
+                Op::Project(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                    field,
+                ) => {
                     outgoing[dst as usize] =
                         outgoing[src as usize] && projection_is_tree(body, schemas, pc, src, field);
                     outgoing[src as usize] = false;
@@ -5582,26 +5779,69 @@ fn direct_parameter_analysis(
                         .get(id.0 as usize)
                         .is_some_and(|body| results[body.0 as usize]);
                 }
-                Op::TakeProject(_, src, field) => {
+                Op::Project(
+                    _,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                    field,
+                ) => {
                     if !projection_is_tree(body, schemas, pc, src, field) {
                         return false;
                     }
                     before = pc;
                     reg = src;
                 }
-                Op::Dup(_, src) | Op::Move(_, src) => {
+                Op::Assign(
+                    _,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Move,
+                    },
+                ) => {
                     before = pc;
                     reg = src;
                 }
-                Op::Load(_, Root::Local(local)) | Op::TakeLoad(_, Root::Local(local)) => {
+                Op::Load(
+                    _,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(local),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Move,
+                    },
+                ) => {
                     let Some((store_pc, store)) =
                         unique_reaching_assignment(body, program, pc, local)
                     else {
                         return false;
                     };
                     let source = match store {
-                        Op::Store(Root::Local(_), source)
-                        | Op::TakeStore(Root::Local(_), source) => source,
+                        Op::Store(
+                            Place {
+                                root: Root::Local(_),
+                                path: 0,
+                            },
+                            Operand {
+                                place:
+                                    Place {
+                                        root: Root::Local(source),
+                                        path: 0,
+                                    },
+                                mode: OperandMode::Copy | OperandMode::Move,
+                            },
+                        ) => source,
                         _ => return false,
                     };
                     before = store_pc;
@@ -5724,8 +5964,13 @@ fn op_is_native(
         | Op::Float(..)
         | Op::Bool(..)
         | Op::Unit(..)
-        | Op::Dup(..)
-        | Op::Move(..)
+        | Op::Assign(
+            _,
+            Operand {
+                mode: OperandMode::Copy | OperandMode::Move,
+                ..
+            },
+        )
         | Op::Release(..)
         | Op::AddInt(..)
         | Op::SubInt(..)
@@ -5749,13 +5994,42 @@ fn op_is_native(
         | Op::JumpIfTrue(..)
         | Op::JumpIfIntGe(..)
         | Op::IncrementInt(..) => true,
-        Op::Load(_, Root::Local(src))
-        | Op::Borrow(_, Root::Local(src))
-        | Op::TakeLoad(_, Root::Local(src)) => local(src),
-        Op::Store(Root::Local(dst), _) | Op::TakeStore(Root::Local(dst), _) => local(dst),
-        Op::Load(dst, Root::Capture(_)) => {
-            kinds[dst as usize].is_some() && native_capture_preloads(body).is_some()
-        }
+        Op::Load(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+            },
+        ) => local(src),
+        Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        ) => local(dst),
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Capture(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => kinds[dst as usize].is_some() && native_capture_preloads(body).is_some(),
         Op::CheckPlace(Root::Local(root), path) => {
             local(root)
                 && (path_is_empty(program, path) || list_index(program, path).is_some_and(local))
@@ -5765,27 +6039,73 @@ fn op_is_native(
                 && local(root)
                 && (path_is_empty(program, path) || list_index(program, path).is_some_and(local))
         }
-        Op::TakeReadPath(dst, src, path) => {
+        Op::ReadPath(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+            path,
+        ) => {
             local(dst)
                 && local(src)
                 && (list_index(program, path).is_some_and(local)
                     || (map_key(program, path).is_some_and(local)
                         && map_read_option(body, pc, dst).is_some()))
         }
-        Op::TakeWritePath(Root::Local(root), path, value) => {
+        Op::WritePath(
+            Place {
+                root: Root::Local(root),
+                path,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(value),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => {
             local(root)
                 && local(value)
                 && (list_index(program, path).is_some_and(local)
                     || map_key(program, path).is_some_and(local))
         }
-        Op::TakeProject(dst, src, _) => local(dst) && local(src),
+        Op::Project(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+            _,
+        ) => local(dst) && local(src),
         Op::List(dst, _, 0) => local(dst),
         Op::Closure(dst, closure, captures) => {
             local(dst) && scalar_closure_plan(body, kinds, pc, closure, captures, program).is_some()
         }
         Op::Spawn(dst, src) => local(dst) && local(src),
         Op::IterLen(dst, src) => local(dst) && local(src),
-        Op::IterElem(dst, src, at) => local(dst) && local(src) && local(at),
+        Op::IterElem(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+            at,
+        ) => local(dst) && local(src) && local(at),
         Op::VariantRef(dst, _, _) => local(dst),
         Op::Call(dst, Callee::Struct(_), start, count, 0) => {
             local(dst)
@@ -5891,8 +6211,17 @@ fn list_push_writeback(program: &Program, writebacks: u32) -> Option<Reg> {
 fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
     match op {
         Op::Int(dst, _) | Op::Float(dst, _) | Op::Bool(dst, _) | Op::Unit(dst) => vec![dst],
-        Op::Dup(dst, src)
-        | Op::Move(dst, src)
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        )
         | Op::AddIntImm(dst, src, _)
         | Op::SubIntImm(dst, src, _)
         | Op::MulIntImm(dst, src, _)
@@ -5902,11 +6231,42 @@ fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         | Op::NegFloat(dst, src)
         | Op::Not(dst, src) => vec![dst, src],
         Op::Release(reg) => vec![reg],
-        Op::Load(dst, Root::Local(src))
-        | Op::Borrow(dst, Root::Local(src))
-        | Op::TakeLoad(dst, Root::Local(src)) => vec![dst, src],
-        Op::Load(dst, Root::Capture(_)) => vec![dst],
-        Op::Store(Root::Local(dst), src) | Op::TakeStore(Root::Local(dst), src) => vec![dst, src],
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+            },
+        ) => vec![dst, src],
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Capture(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => vec![dst],
+        Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        ) => vec![dst, src],
         Op::CheckPlace(Root::Local(root), path) => std::iter::once(root)
             .chain(path_regs(program, path).into_iter().flatten())
             .collect(),
@@ -5914,11 +6274,35 @@ fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
             .chain(std::iter::once(root))
             .chain(path_regs(program, path).into_iter().flatten())
             .collect(),
-        Op::TakeReadPath(dst, src, path) => std::iter::once(dst)
+        Op::ReadPath(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+            path,
+        ) => std::iter::once(dst)
             .chain(std::iter::once(src))
             .chain(path_regs(program, path).into_iter().flatten())
             .collect(),
-        Op::TakeWritePath(Root::Local(root), path, value) => std::iter::once(root)
+        Op::WritePath(
+            Place {
+                root: Root::Local(root),
+                path,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(value),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => std::iter::once(root)
             .chain(std::iter::once(value))
             .chain(path_regs(program, path).into_iter().flatten())
             .collect(),
@@ -5931,16 +6315,53 @@ fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
                     .into_iter()
                     .flatten()
                     .filter_map(|source| match source {
-                        CaptureSrc::LocalCopy(reg) | CaptureSrc::LocalMove(reg) => Some(*reg),
+                        CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(reg),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy,
+                        })
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(reg),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Move,
+                        }) => Some(*reg),
                         _ => None,
                     }),
             )
             .collect(),
         Op::Spawn(dst, src) => vec![dst, src],
         Op::IterLen(dst, src) => vec![dst, src],
-        Op::IterElem(dst, src, at) => vec![dst, src, at],
+        Op::IterElem(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+            at,
+        ) => vec![dst, src, at],
         Op::VariantRef(dst, _, _) => vec![dst],
-        Op::TakeProject(dst, src, _) => vec![dst, src],
+        Op::Project(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+            _,
+        ) => vec![dst, src],
         Op::IsVariant(dst, src, _, _) => vec![dst, src],
         Op::Call(dst, Callee::Struct(_), start, count, 0) => {
             std::iter::once(dst).chain(start..start + count).collect()
@@ -6106,20 +6527,93 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
             | Op::Ge(dst, _, _)
             | Op::IncrementInt(dst, _)
             | Op::IterLen(dst, _) => state[dst as usize] = false,
-            Op::Dup(dst, src) | Op::Load(dst, Root::Local(src)) => {
+            Op::Assign(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            )
+            | Op::Load(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => {
                 state[dst as usize] = input[src as usize];
             }
-            Op::Move(dst, src) => {
+            Op::Assign(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => {
                 state[dst as usize] = input[src as usize];
                 state[src as usize] = false;
             }
-            Op::Borrow(dst, _) => state[dst as usize] = false,
-            Op::TakeLoad(dst, Root::Local(src)) => {
+            Op::Load(
+                dst,
+                Operand {
+                    place: Place { root: _, path: 0 },
+                    mode: OperandMode::Borrow,
+                },
+            ) => state[dst as usize] = false,
+            Op::Load(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => {
                 state[dst as usize] = input[src as usize];
                 state[src as usize] = false;
             }
-            Op::Store(Root::Local(dst), src) => state[dst as usize] = input[src as usize],
-            Op::TakeStore(Root::Local(dst), src) => {
+            Op::Store(
+                Place {
+                    root: Root::Local(dst),
+                    path: 0,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => state[dst as usize] = input[src as usize],
+            Op::Store(
+                Place {
+                    root: Root::Local(dst),
+                    path: 0,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => {
                 state[dst as usize] = input[src as usize];
                 state[src as usize] = false;
             }
@@ -6136,16 +6630,68 @@ fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
             }
             Op::Closure(_, _, captures) => {
                 for source in &program.captures[captures as usize] {
-                    if let CaptureSrc::LocalMove(reg) = *source {
+                    if let CaptureSrc::Snapshot(Operand {
+                        place:
+                            Place {
+                                root: Root::Local(reg),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    }) = *source
+                    {
                         state[reg as usize] = false;
                     }
                 }
             }
             Op::Spawn(_, src) => state[src as usize] = false,
-            Op::TakeReadPath(_, src, _) | Op::TakeProject(_, src, _) | Op::TakeSome(_, src) => {
+            Op::ReadPath(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+                _,
+            )
+            | Op::Project(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+                _,
+            )
+            | Op::Some(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => {
                 state[src as usize] = false;
             }
-            Op::TakeWritePath(_, _, src) => state[src as usize] = false,
+            Op::WritePath(
+                Place { root: _, path: _ },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => state[src as usize] = false,
             Op::TakePlace(_, Root::Local(root), _) => state[root as usize] = false,
             Op::Call(_, Callee::Builtin(id), _, 1, 0)
                 if program
@@ -6284,11 +6830,31 @@ fn guaranteed_tree_value(
         match op {
             Op::VariantRef(..)
             | Op::Call(_, Callee::Struct(_) | Callee::Variant(_, _), _, _, 0) => return true,
-            Op::Dup(_, src) | Op::Move(_, src) => {
+            Op::Assign(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 before = pc;
                 reg = src;
             }
-            Op::Load(_, Root::Local(local)) | Op::TakeLoad(_, Root::Local(local)) => {
+            Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(local),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 let Some((store_pc, store)) = unique_reaching_assignment(body, program, pc, local)
                 else {
                     return false;
@@ -6297,9 +6863,20 @@ fn guaranteed_tree_value(
                     return false;
                 }
                 let source = match store {
-                    Op::Store(Root::Local(_), source) | Op::TakeStore(Root::Local(_), source) => {
-                        source
-                    }
+                    Op::Store(
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                        Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(source),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy | OperandMode::Move,
+                        },
+                    ) => source,
                     _ => return false,
                 };
                 before = store_pc;
@@ -6388,9 +6965,32 @@ fn loop_regions(body: &Body) -> Vec<usize> {
 /// keep the guard; any other instruction naming the owner ends it.
 fn invalidates_list_root(op: Op, owner: Reg, program: &Program) -> bool {
     match op {
-        Op::Borrow(dst, Root::Local(src)) if src == owner => dst == owner,
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Borrow,
+            },
+        ) if src == owner => dst == owner,
         Op::CheckPlace(..) => false,
-        Op::TakeWritePath(Root::Local(root), path, value) if root == owner => {
+        Op::WritePath(
+            Place {
+                root: Root::Local(root),
+                path,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(value),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) if root == owner => {
             value == owner || list_index(program, path).is_none_or(|index| index == owner)
         }
         _ => kills(op, program).contains(&owner) || native_regs(op, program).contains(&owner),
@@ -6420,13 +7020,37 @@ fn native_list_guards(
             continue;
         }
         let (owner, path, borrow) = match op {
-            Op::TakeReadPath(_, src, path) => {
+            Op::ReadPath(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+                path,
+            ) => {
                 let Some((at, owner)) = borrowed_list_origin(body, program, pc, src) else {
                     continue;
                 };
                 (owner, path, Some(at))
             }
-            Op::TakeWritePath(Root::Local(owner), path, _) => (owner, path, None),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(owner),
+                    path,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => (owner, path, None),
             _ => continue,
         };
         let region = regions[pc];
@@ -6539,7 +7163,18 @@ fn fused_aggregate_pairs(
         let Some((first_dst, source, first)) = unary(body.code[pc]) else {
             continue;
         };
-        let Op::Move(intermediate, moved) = body.code[pc + 1] else {
+        let Op::Assign(
+            intermediate,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(moved),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) = body.code[pc + 1]
+        else {
             continue;
         };
         let Some((final_dst, second_source, second)) = unary(body.code[pc + 2]) else {
@@ -6611,7 +7246,18 @@ fn collect_tree_schemas(
             else {
                 continue;
             };
-            let Op::Move(intermediate, moved) = ops[1] else {
+            let Op::Assign(
+                intermediate,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(moved),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) = ops[1]
+            else {
                 continue;
             };
             let Some((_, outer_start, 1, outer_kind)) = aggregate_construction(ops[2]) else {
@@ -6654,7 +7300,18 @@ fn fused_tree_wrappers(
         else {
             continue;
         };
-        let Op::Move(intermediate, moved) = body.code[pc + 1] else {
+        let Op::Assign(
+            intermediate,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(moved),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) = body.code[pc + 1]
+        else {
             continue;
         };
         let Some((final_dst, outer_start, 1, outer_kind)) =
@@ -6765,24 +7422,90 @@ fn direct_guarded_returns(
                     .expect("zero-field enum has a tree schema");
                     state.registers[dst as usize] = DirectAbstract::EmptyTree(schema);
                 }
-                Op::Dup(dst, src) => {
+                Op::Assign(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) => {
                     state.registers[dst as usize] = state.registers[src as usize];
                 }
-                Op::Load(dst, Root::Local(src)) => {
+                Op::Load(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) => {
                     state.registers[dst as usize] = state.locals[src as usize];
                 }
-                Op::Move(dst, src) => {
+                Op::Assign(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                ) => {
                     state.registers[dst as usize] = state.registers[src as usize];
                     state.registers[src as usize] = DirectAbstract::Unknown;
                 }
-                Op::Store(Root::Local(dst), src) => {
+                Op::Store(
+                    Place {
+                        root: Root::Local(dst),
+                        path: 0,
+                    },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) => {
                     state.locals[dst as usize] = state.registers[src as usize];
                 }
-                Op::TakeStore(Root::Local(dst), src) => {
+                Op::Store(
+                    Place {
+                        root: Root::Local(dst),
+                        path: 0,
+                    },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                ) => {
                     state.locals[dst as usize] = state.registers[src as usize];
                     state.registers[src as usize] = DirectAbstract::Unknown;
                 }
-                Op::TakeLoad(dst, Root::Local(src)) => {
+                Op::Load(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    },
+                ) => {
                     state.registers[dst as usize] = state.locals[src as usize];
                     state.locals[src as usize] = DirectAbstract::Unknown;
                 }
@@ -6913,12 +7636,42 @@ fn fused_struct_projects(
         forbidden: [Reg; 3],
     ) -> bool {
         let (dst, src) = match body.code[pc] {
-            Op::Dup(dst, src)
-            | Op::Move(dst, src)
-            | Op::Load(dst, Root::Local(src))
-            | Op::TakeLoad(dst, Root::Local(src))
-            | Op::Store(Root::Local(dst), src)
-            | Op::TakeStore(Root::Local(dst), src) => (dst, src),
+            Op::Assign(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            )
+            | Op::Load(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            )
+            | Op::Store(
+                Place {
+                    root: Root::Local(dst),
+                    path: 0,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => (dst, src),
             _ => return false,
         };
         !forbidden.contains(&dst)
@@ -6938,7 +7691,20 @@ fn fused_struct_projects(
         let Some(store_pc) = pc.checked_add(1) else {
             continue;
         };
-        let Some(Op::TakeStore(Root::Local(local), stored)) = body.code.get(store_pc).copied()
+        let Some(Op::Store(
+            Place {
+                root: Root::Local(local),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(stored),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )) = body.code.get(store_pc).copied()
         else {
             continue;
         };
@@ -6949,11 +7715,32 @@ fn fused_struct_projects(
         for middle in 0..=1 {
             let take_pc = pc + 2 + middle;
             let project_pc = take_pc + 1;
-            let Some(Op::TakeLoad(taken, Root::Local(loaded))) = body.code.get(take_pc).copied()
+            let Some(Op::Load(
+                taken,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(loaded),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            )) = body.code.get(take_pc).copied()
             else {
                 continue;
             };
-            let Some(Op::TakeProject(project, source, field)) = body.code.get(project_pc).copied()
+            let Some(Op::Project(
+                project,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(source),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+                field,
+            )) = body.code.get(project_pc).copied()
             else {
                 continue;
             };
@@ -7196,7 +7983,18 @@ fn aliasable_registers(body: &Body) -> Vec<bool> {
     let mut aliasable = vec![false; body.registers as usize];
     aliasable[..body.param_count() as usize].fill(true);
     for op in &body.code {
-        if let Op::Borrow(dst, Root::Local(owner)) = *op {
+        if let Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(owner),
+                        path: 0,
+                    },
+                mode: OperandMode::Borrow,
+            },
+        ) = *op
+        {
             aliasable[dst as usize] = true;
             aliasable[owner as usize] = true;
         }
@@ -7978,11 +8776,31 @@ fn emit_op(
             );
             next(builder)?;
         }
-        Op::Dup(dst, src) => {
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => {
             copy_reg(builder, context, pc, dst, src, false);
             next(builder)?;
         }
-        Op::Move(dst, src) => {
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => {
             copy_reg(builder, context, pc, dst, src, true);
             next(builder)?;
         }
@@ -8008,14 +8826,44 @@ fn emit_op(
             builder.switch_to_block(joined);
             next(builder)?;
         }
-        Op::Load(dst, Root::Local(src)) => {
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => {
             copy_reg(builder, context, pc, dst, src, false);
             next(builder)?;
         }
-        Op::Load(_, Root::Capture(_)) => {
+        Op::Load(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Capture(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => {
             next(builder)?;
         }
-        Op::Borrow(dst, Root::Local(src)) => {
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Borrow,
+            },
+        ) => {
             if kinds[src as usize].is_some() {
                 copy_reg(builder, context, pc, dst, src, false);
             } else if context.guarded_borrows[pc] {
@@ -8036,15 +8884,51 @@ fn emit_op(
             }
             next(builder)?;
         }
-        Op::TakeLoad(dst, Root::Local(src)) => {
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => {
             copy_reg(builder, context, pc, dst, src, true);
             next(builder)?;
         }
-        Op::Store(Root::Local(dst), src) => {
+        Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => {
             copy_reg(builder, context, pc, dst, src, false);
             next(builder)?;
         }
-        Op::TakeStore(Root::Local(dst), src) => {
+        Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => {
             copy_reg(builder, context, pc, dst, src, true);
             next(builder)?;
         }
@@ -8069,7 +8953,18 @@ fn emit_op(
             emit_int_list_take(builder, context, pc, dst, root, index);
             next(builder)?;
         }
-        Op::TakeReadPath(dst, src, path) => {
+        Op::ReadPath(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+            path,
+        ) => {
             if let Some(index) = list_index(program, path) {
                 emit_int_list_read(builder, context, pc, dst, src, index);
             } else {
@@ -8096,7 +8991,20 @@ fn emit_op(
             }
             next(builder)?;
         }
-        Op::TakeWritePath(Root::Local(root), path, value) => {
+        Op::WritePath(
+            Place {
+                root: Root::Local(root),
+                path,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(value),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => {
             if let Some(index) = list_index(program, path) {
                 emit_int_list_write(builder, context, pc, root, index, value);
             } else {
@@ -8175,7 +9083,18 @@ fn emit_op(
             );
             next(builder)?;
         }
-        Op::IterElem(dst, src, at) => {
+        Op::IterElem(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+            at,
+        ) => {
             let args = [
                 state,
                 builder.ins().iconst(types::I32, dst as i64),
@@ -8365,7 +9284,18 @@ fn emit_op(
             );
             next(builder)?;
         }
-        Op::TakeProject(dst, src, field) => {
+        Op::Project(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+            field,
+        ) => {
             let source_tag = load_tag(builder, regs, src);
             let tree = builder
                 .ins()
@@ -8756,17 +9686,48 @@ fn direct_scalar_kind_at(
                     .result_scalar
                     .map(ScalarKind::from);
             }
-            Op::Dup(_, src) | Op::Move(_, src) => {
+            Op::Assign(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 before = pc;
                 reg = src;
             }
-            Op::Load(_, Root::Local(local)) | Op::TakeLoad(_, Root::Local(local)) => {
+            Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(local),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 let (store, op) =
                     unique_reaching_assignment(context.body, context.program, pc, local)?;
                 let source = match op {
-                    Op::Store(Root::Local(_), source) | Op::TakeStore(Root::Local(_), source) => {
-                        source
-                    }
+                    Op::Store(
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                        Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(source),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy | OperandMode::Move,
+                        },
+                    ) => source,
                     _ => return None,
                 };
                 before = store;
@@ -10437,12 +11398,78 @@ fn exit_if(
 /// The register copy a fused struct projection absorbed, lowered as `emit_op` lowers it.
 fn emit_scalar_shuffle(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>, pc: usize) {
     let (dst, src, take) = match context.body.code[pc] {
-        Op::Dup(dst, src) | Op::Load(dst, Root::Local(src)) | Op::Store(Root::Local(dst), src) => {
-            (dst, src, false)
-        }
-        Op::Move(dst, src)
-        | Op::TakeLoad(dst, Root::Local(src))
-        | Op::TakeStore(Root::Local(dst), src) => (dst, src, true),
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        )
+        | Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        )
+        | Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => (dst, src, false),
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => (dst, src, true),
         op => unreachable!("fused struct projections absorb only register copies, not {op:?}"),
     };
     copy_reg(builder, context, pc, dst, src, take);
@@ -11129,7 +12156,16 @@ mod tests {
         let root = depth.admit().expect("root admission");
         let code = vec![
             Op::Call(1, Callee::Struct(StructId(12)), 0, 1, 0),
-            Op::Move(2, 1),
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Call(3, Callee::Struct(StructId(13)), 2, 1, 0),
             Op::JumpIfTrue(4, 5),
             Op::Jump(0),
@@ -11755,9 +12791,27 @@ mod tests {
     fn borrowed_list_origins_merge_control_flow_predecessors() {
         let program = program(
             vec![
-                Op::Borrow(2, Root::Local(0)),
+                Op::Load(
+                    2,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
                 Op::JumpIfTrue(3, 4),
-                Op::Borrow(2, Root::Local(1)),
+                Op::Load(
+                    2,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(1),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
                 Op::Jump(4),
                 Op::Return(2),
             ],
@@ -12076,10 +13130,25 @@ mod tests {
     fn direct_helpers_return_without_replaying_the_parent_call() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
-        let mut target = program(vec![Op::Dup(1, 0), Op::Return(1)], 2)
-            .bodies
-            .pop()
-            .expect("target body");
+        let mut target = program(
+            vec![
+                Op::Assign(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
+                Op::Return(1),
+            ],
+            2,
+        )
+        .bodies
+        .pop()
+        .expect("target body");
         target.name = "target".to_string();
         target.params = vec![
             crate::vm::code::ParamDecl {
@@ -12183,7 +13252,16 @@ mod tests {
                 Op::Int(0, 42),
                 Op::Call(1, Callee::Struct(StructId(77)), 0, 1, 0),
                 Op::Str(2, 0),
-                Op::Move(3, 1),
+                Op::Assign(
+                    3,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(1),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
                 Op::Call(4, Callee::Fn(FnId(0)), 3, 1, 0),
                 Op::Return(4),
             ],
@@ -12256,7 +13334,16 @@ mod tests {
         let mut node = program(
             vec![
                 Op::Call(0, Callee::Fn(FnId(0)), 1, 0, 0),
-                Op::Move(1, 0),
+                Op::Assign(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
                 Op::Call(2, Callee::Struct(StructId(77)), 1, 1, 0),
                 Op::Return(2),
             ],
@@ -12359,10 +13446,29 @@ mod tests {
         let node = &mut program.bodies[1];
         node.code = vec![
             Op::Call(0, Callee::Fn(FnId(0)), 1, 0, 0),
-            Op::Move(1, 0),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::Call(3, Callee::Struct(StructId(77)), 1, 1, 0),
             Op::Int(2, 7),
-            Op::TakeProject(2, 3, 0),
+            Op::Project(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(3),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+                0,
+            ),
             Op::Return(2),
         ];
         node.registers = 4;
@@ -12406,7 +13512,16 @@ mod tests {
         let mut constructed = program(
             vec![
                 Op::VariantRef(0, EnumId(0), 1),
-                Op::Move(1, 0),
+                Op::Assign(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
                 Op::Call(2, Callee::Struct(StructId(77)), 1, 1, 0),
                 Op::Return(2),
             ],
@@ -12438,7 +13553,20 @@ mod tests {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().expect("root admission");
         let mut program = program(
-            vec![Op::Borrow(1, Root::Local(0)), Op::Release(1), Op::Jump(0)],
+            vec![
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                ),
+                Op::Release(1),
+                Op::Jump(0),
+            ],
             2,
         );
         let body = &mut program.bodies[0];
@@ -12495,12 +13623,55 @@ mod tests {
         let construct = code.len();
         code.extend([
             Op::Call(1, Callee::Struct(StructId(77)), 0, 1, 0),
-            Op::TakeStore(Root::Local(2), 1),
+            Op::Store(
+                Place {
+                    root: Root::Local(2),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
         ]);
         if shuffle {
-            code.push(Op::Move(5, 6));
+            code.push(Op::Assign(
+                5,
+                Operand {
+                    place: Place {
+                        root: Root::Local(6),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ));
         }
-        code.extend([Op::TakeLoad(3, Root::Local(2)), Op::TakeProject(4, 3, 0)]);
+        code.extend([
+            Op::Load(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Project(
+                4,
+                Operand {
+                    place: Place {
+                        root: Root::Local(3),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+                0,
+            ),
+        ]);
         let after = code.len();
         code.extend([
             Op::AddInt(7, 4, 5),
@@ -12526,7 +13697,22 @@ mod tests {
             .iter()
             .map(|op| match op {
                 Op::Bool(..) => Some(ScalarType::Bool),
-                Op::Call(..) | Op::TakeStore(..) | Op::TakeLoad(..) | Op::List(..) => None,
+                Op::Call(..)
+                | Op::Store(
+                    _,
+                    Operand {
+                        mode: OperandMode::Move,
+                        ..
+                    },
+                )
+                | Op::Load(
+                    _,
+                    Operand {
+                        mode: OperandMode::Move,
+                        ..
+                    },
+                )
+                | Op::List(..) => None,
                 _ => Some(ScalarType::Int),
             })
             .collect();
@@ -12872,9 +14058,32 @@ mod tests {
             .enumerate()
             .filter(|(pc, op)| {
                 let path = match **op {
-                    Op::TakeReadPath(_, _, path) | Op::TakeWritePath(Root::Local(_), path, _) => {
-                        path
-                    }
+                    Op::ReadPath(
+                        _,
+                        Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(_),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Move,
+                        },
+                        path,
+                    )
+                    | Op::WritePath(
+                        Place {
+                            root: Root::Local(_),
+                            path,
+                        },
+                        Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(_),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Move,
+                        },
+                    ) => path,
                     _ => return false,
                 };
                 native[*pc]
@@ -12911,7 +14120,29 @@ mod tests {
             .enumerate()
             .filter_map(|(pc, owner)| owner.map(|owner| (pc, owner)))
         {
-            let (Op::TakeReadPath(_, _, path) | Op::TakeWritePath(_, path, _)) = body.code[access]
+            let (Op::ReadPath(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+                path,
+            )
+            | Op::WritePath(
+                Place { root: _, path },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            )) = body.code[access]
             else {
                 return Some(access);
             };
@@ -12990,35 +14221,195 @@ mod tests {
     fn only_borrows_place_checks_and_element_stores_keep_a_list_guard() {
         let mut program = program(Vec::new(), 4);
         program.paths = vec![Vec::new(), vec![Proj::Index(1)], vec![Proj::Index(0)]];
-        program.captures = vec![vec![CaptureSrc::LocalCopy(0)]];
+        program.captures = vec![vec![CaptureSrc::Snapshot(Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        })]];
         program.writebacks = vec![Vec::new()];
         let kept = [
-            Op::Borrow(1, Root::Local(0)),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
             Op::CheckPlace(Root::Local(0), 1),
-            Op::TakeWritePath(Root::Local(0), 1, 2),
-            Op::Borrow(1, Root::Local(2)),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 1,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
             Op::AddInt(1, 2, 3),
-            Op::TakeReadPath(1, 2, 1),
+            Op::ReadPath(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+                1,
+            ),
         ];
         for op in kept {
             assert!(!invalidates_list_root(op, 0, &program), "{op:?}");
         }
         let ended = [
-            Op::Dup(1, 0),
-            Op::Load(1, Root::Local(0)),
-            Op::Store(Root::Local(1), 0),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::Store(
+                Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Closure(1, BodyId(0), 0),
-            Op::Move(1, 0),
-            Op::Move(0, 1),
-            Op::Borrow(0, Root::Local(0)),
-            Op::TakeLoad(1, Root::Local(0)),
-            Op::TakeStore(Root::Local(0), 1),
+            Op::Assign(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Assign(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Load(
+                0,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Borrow,
+                },
+            ),
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Store(
+                Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::List(0, 1, 0),
             Op::Release(0),
             Op::TakePlace(1, Root::Local(0), 1),
-            Op::TakeWritePath(Root::Local(0), 0, 2),
-            Op::TakeWritePath(Root::Local(0), 2, 1),
-            Op::TakeWritePath(Root::Local(0), 1, 0),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(2),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 2,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::WritePath(
+                Place {
+                    root: Root::Local(0),
+                    path: 1,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
             Op::IterLen(1, 0),
             Op::Call(1, Callee::Struct(StructId(0)), 0, 1, 0),
             Op::Call(0, Callee::Fn(FnId(0)), 1, 0, 0),

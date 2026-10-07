@@ -5,6 +5,8 @@
 //! context switch nothing but returning to the loop, which is how green threads
 //! will work without any assembly ([docs/design/concurrency.md]).
 
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::rc::Rc;
@@ -1785,11 +1787,31 @@ impl<'a> Vm<'a> {
                 self.set_reg(base, dst, text);
             }
             Op::Unit(dst) => self.set_slot(base, dst, Slot::Unit),
-            Op::Dup(dst, src) => {
+            Op::Assign(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => {
                 let slot = self.clone_absolute_slot(base + src as usize);
                 self.set_slot(base, dst, slot);
             }
-            Op::Move(dst, src) => {
+            Op::Assign(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => {
                 let value = self.move_reg(base, src);
                 self.set_slot(base, dst, value);
             }
@@ -1853,18 +1875,46 @@ impl<'a> Vm<'a> {
                     )?;
                 }
             }
-            Op::Load(dst, root) => {
+            Op::Load(
+                dst,
+                Operand {
+                    place: Place { root, path: 0 },
+                    mode: OperandMode::Copy,
+                },
+            ) => {
                 let slot = self.read_root_slot(index, root);
                 self.set_slot(base, dst, slot);
             }
-            Op::Borrow(dst, Root::Local(slot)) => {
+            Op::Load(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(slot),
+                            path: 0,
+                        },
+                    mode: OperandMode::Borrow,
+                },
+            ) => {
                 self.set_slot(base, dst, Slot::Borrowed(base + slot as usize));
             }
-            Op::Borrow(dst, root) => {
+            Op::Load(
+                dst,
+                Operand {
+                    place: Place { root, path: 0 },
+                    mode: OperandMode::Borrow,
+                },
+            ) => {
                 let value = self.read_root(index, root);
                 self.set_reg(base, dst, value);
             }
-            Op::TakeLoad(dst, root) => {
+            Op::Load(
+                dst,
+                Operand {
+                    place: Place { root, path: 0 },
+                    mode: OperandMode::Move,
+                },
+            ) => {
                 let preserves = match root {
                     Root::Local(slot) => self.frames[index]
                         .persistent_slots
@@ -1878,11 +1928,31 @@ impl<'a> Vm<'a> {
                 };
                 self.set_slot(base, dst, slot);
             }
-            Op::Store(root, src) => {
+            Op::Store(
+                Place { root, path: 0 },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => {
                 let slot = self.clone_absolute_slot(base + src as usize);
                 self.write_root_slot(root, slot);
             }
-            Op::TakeStore(root, src) => {
+            Op::Store(
+                Place { root, path: 0 },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => {
                 let slot = self.move_reg(base, src);
                 self.write_root_slot(root, slot);
             }
@@ -2119,11 +2189,33 @@ impl<'a> Vm<'a> {
                 self.set_reg(base, dst, value);
             }
 
-            Op::ReadPath(dst, src, path) => {
+            Op::ReadPath(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+                path,
+            ) => {
                 let value = self.project_slot(src, path, base, Site { module, span }, false)?;
                 self.set_reg(base, dst, value);
             }
-            Op::TakeReadPath(dst, src, path) => {
+            Op::ReadPath(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+                path,
+            ) => {
                 let value = if matches!(self.regs[base + src as usize], Slot::Borrowed(_)) {
                     self.project_slot(src, path, base, Site { module, span }, false)?
                 } else {
@@ -2149,7 +2241,17 @@ impl<'a> Vm<'a> {
                 self.write_root(root, target);
                 self.set_reg(base, dst, taken?);
             }
-            Op::WritePath(root, path, src) => {
+            Op::WritePath(
+                Place { root, path },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => {
                 let new = self.read_reg(base, src);
                 if let Err(failure) =
                     self.write_place(index, root, path, new, base, Site { module, span })
@@ -2157,7 +2259,17 @@ impl<'a> Vm<'a> {
                     return Err(failure.panic);
                 }
             }
-            Op::TakeWritePath(root, path, src) => {
+            Op::WritePath(
+                Place { root, path },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => {
                 let new = self.take_reg(base, src);
                 if let Err(failure) =
                     self.write_place(index, root, path, new, base, Site { module, span })
@@ -2176,7 +2288,18 @@ impl<'a> Vm<'a> {
                     return Err(failure.panic);
                 }
             }
-            Op::Project(dst, src, field) => {
+            Op::Project(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+                field,
+            ) => {
                 let value = match self.read_reg(base, src) {
                     Value::Struct { fields, .. } => fields[field as usize].clone(),
                     Value::Tuple(items) => items[field as usize].clone(),
@@ -2186,7 +2309,18 @@ impl<'a> Vm<'a> {
                 };
                 self.set_reg(base, dst, value);
             }
-            Op::TakeProject(dst, src, field) => {
+            Op::Project(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+                field,
+            ) => {
                 let value = self.move_reg(base, src);
                 #[cfg(not(target_family = "wasm"))]
                 let value = match value {
@@ -2329,7 +2463,17 @@ impl<'a> Vm<'a> {
                 );
                 self.set_bool(base, dst, hit);
             }
-            Op::Some(dst, src) => {
+            Op::Some(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => {
                 let inner = self.read_reg(base, src);
                 let value = Value::Enum {
                     id: self.checked.world.option,
@@ -2338,7 +2482,17 @@ impl<'a> Vm<'a> {
                 };
                 self.set_reg(base, dst, value);
             }
-            Op::TakeSome(dst, src) => {
+            Op::Some(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            ) => {
                 let inner = self.take_reg(base, src);
                 let value = Value::Enum {
                     id: self.checked.world.option,
@@ -2367,12 +2521,34 @@ impl<'a> Vm<'a> {
                 let next = iter_advance(&self.read_reg(base, src), at);
                 self.set_reg(base, dst, Value::Int(next as i64));
             }
-            Op::IterElem(dst, src, at) => {
+            Op::IterElem(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+                at,
+            ) => {
                 let at = self.read_int(base, at);
                 let value = iter_element(&self.read_reg(base, src), at as usize);
                 self.set_reg(base, dst, value);
             }
-            Op::IterTake(dst, src, at) => {
+            Op::IterElem(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+                at,
+            ) => {
                 let at = self.read_int(base, at);
                 #[cfg(not(target_family = "wasm"))]
                 if matches!(self.regs[base + src as usize], Slot::Native(_)) {
@@ -2400,6 +2576,14 @@ impl<'a> Vm<'a> {
                 };
                 return Err(self.raise_boxed(module, span, text.to_string()));
             }
+            Op::Assign(..)
+            | Op::Load(..)
+            | Op::Store(..)
+            | Op::WritePath(..)
+            | Op::Project(..)
+            | Op::ReadPath(..)
+            | Op::Some(..)
+            | Op::IterElem(..) => unreachable!("verified operand domain"),
         }
         Ok(None)
     }
@@ -3063,35 +3247,60 @@ impl<'a> Vm<'a> {
         let captured = sources
             .iter()
             .map(|source| match source {
-                CaptureSrc::LocalShared(slot) => match &self.regs[base + *slot as usize] {
+                CaptureSrc::Shared(Root::Local(slot)) => match &self.regs[base + *slot as usize] {
                     Slot::Cell(cell) => Capture::Cell(cell.clone()),
                     _ => unreachable!("shared capture slots live in cells"),
                 },
-                CaptureSrc::LocalBoxed(slot) => {
+                CaptureSrc::Boxed(Root::Local(slot)) => {
                     Capture::Cell(Heap::new(RefCell::new(self.read_reg(base, *slot))))
                 }
-                CaptureSrc::LocalCopy(slot) => Capture::Snapshot(self.read_reg(base, *slot)),
-                CaptureSrc::LocalMove(slot) => Capture::Snapshot(self.take_reg(base, *slot)),
-                CaptureSrc::CaptureShared(index) => {
+                CaptureSrc::Snapshot(Operand {
+                    place:
+                        Place {
+                            root: Root::Local(slot),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                }) => Capture::Snapshot(self.read_reg(base, *slot)),
+                CaptureSrc::Snapshot(Operand {
+                    place:
+                        Place {
+                            root: Root::Local(slot),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                }) => Capture::Snapshot(self.take_reg(base, *slot)),
+                CaptureSrc::Shared(Root::Capture(index)) => {
                     match &self.frames[frame].captures[*index as usize] {
                         Capture::Cell(cell) => Capture::Cell(cell.clone()),
                         Capture::Snapshot(_) => unreachable!("shared sources live in cells"),
                     }
                 }
-                CaptureSrc::CaptureBoxed(index) => Capture::Cell(Heap::new(RefCell::new(
+                CaptureSrc::Boxed(Root::Capture(index)) => Capture::Cell(Heap::new(RefCell::new(
                     self.frames[frame].captures[*index as usize].read(),
                 ))),
-                CaptureSrc::CaptureCopy(index) => {
-                    Capture::Snapshot(self.frames[frame].captures[*index as usize].read())
-                }
-                CaptureSrc::CaptureMove(index) => {
-                    match &mut self.frames[frame].captures[*index as usize] {
-                        Capture::Cell(cell) => Capture::Snapshot(cell.borrow().clone()),
-                        Capture::Snapshot(value) => {
-                            Capture::Snapshot(std::mem::replace(value, Value::unit()))
-                        }
+                CaptureSrc::Snapshot(Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(index),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                }) => Capture::Snapshot(self.frames[frame].captures[*index as usize].read()),
+                CaptureSrc::Snapshot(Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(index),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                }) => match &mut self.frames[frame].captures[*index as usize] {
+                    Capture::Cell(cell) => Capture::Snapshot(cell.borrow().clone()),
+                    Capture::Snapshot(value) => {
+                        Capture::Snapshot(std::mem::replace(value, Value::unit()))
                     }
-                }
+                },
+                CaptureSrc::Snapshot(_) => unreachable!("verified snapshot operand"),
             })
             .collect();
         Value::Closure(Heap::new(ClosureValue {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 impl<'a> Compiler<'a> {
     pub(super) fn stmt(&mut self, stmt: ast::Stmt) {
@@ -97,18 +98,48 @@ impl<'a> Compiler<'a> {
                 let direct = this.program.paths[path as usize].is_empty();
                 let finish = move |this: &mut Self, new| {
                     if direct {
-                        this.emit(Op::Store(root, new), span);
+                        this.emit(
+                            Op::Store(
+                                Place { root, path: 0 },
+                                Operand::local(new, OperandMode::Copy),
+                            ),
+                            span,
+                        );
                     } else {
-                        this.emit(Op::WritePath(root, path, new), span);
+                        this.emit(
+                            Op::WritePath(
+                                Place { root, path },
+                                Operand::local(new, OperandMode::Copy),
+                            ),
+                            span,
+                        );
                     }
                 };
                 if let Some(op) = op {
                     let current = this.temp();
                     if direct {
-                        this.emit(Op::Load(current, root), span);
+                        this.emit(
+                            Op::Load(
+                                current,
+                                Operand {
+                                    place: Place { root, path: 0 },
+                                    mode: OperandMode::Copy,
+                                },
+                            ),
+                            span,
+                        );
                     } else {
                         let base = this.temp();
-                        this.emit(Op::Load(base, root), span);
+                        this.emit(
+                            Op::Load(
+                                base,
+                                Operand {
+                                    place: Place { root, path: 0 },
+                                    mode: OperandMode::Copy,
+                                },
+                            ),
+                            span,
+                        );
                         this.emit(Op::ReadPlace(current, base, path), span);
                     }
                     this.after_temp(value, move |this, rhs| {

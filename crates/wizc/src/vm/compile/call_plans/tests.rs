@@ -1,4 +1,5 @@
 use super::*;
+use crate::vm::code::Root;
 
 #[test]
 fn defaults_and_named_arguments_keep_source_acquisition_order() {

@@ -1,9 +1,11 @@
 //! WIR-M ownership insertion.
 //!
-//! Bytecode is first emitted with explicit duplicates. This pass solves
+//! Bytecode is first emitted with explicit copy operands. This pass solves
 //! register liveness over the finished control-flow graph and turns the last
 //! use of an owned value into a transfer. The runtime therefore sees the
 //! precise dup/drop boundary instead of guessing from an `Rc` count.
+
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 use super::code::{
     Body, Callee, CaptureSrc, CleanupPlan, Op, PlanKind, Program, Proj, Reg, Root, Writeback,
@@ -69,7 +71,17 @@ pub(crate) fn optimize(program: &mut Program) {
             .code
             .iter()
             .filter_map(|op| match op {
-                Op::Borrow(_, Root::Local(slot)) => Some(*slot),
+                Op::Load(
+                    _,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(slot),
+                                path: 0,
+                            },
+                        mode: OperandMode::Borrow,
+                    },
+                ) => Some(*slot),
                 _ => None,
             })
             .collect();
@@ -78,35 +90,163 @@ pub(crate) fn optimize(program: &mut Program) {
         for (pc, op) in body.code.iter_mut().enumerate() {
             let live = &live_out[pc];
             *op = match *op {
-                Op::Dup(dst, src) if !live[src as usize] => Op::Move(dst, src),
-                Op::Load(dst, Root::Local(slot)) | Op::Borrow(dst, Root::Local(slot))
-                    if !live[slot as usize]
-                        && slot >= params
-                        && !cells.contains(&slot)
-                        && !cleanup_slots.contains(&slot)
-                        && !unwound.contains(&slot)
-                        && !borrowed_roots.contains(&slot) =>
+                Op::Assign(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) if !live[src as usize] => Op::Assign(
+                    dst,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
+                Op::Load(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(slot),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) if !live[slot as usize]
+                    && slot >= params
+                    && !cells.contains(&slot)
+                    && !cleanup_slots.contains(&slot)
+                    && !unwound.contains(&slot)
+                    && !borrowed_roots.contains(&slot) =>
                 {
-                    Op::TakeLoad(dst, Root::Local(slot))
+                    Op::Load(
+                        dst,
+                        Operand {
+                            place: Place {
+                                root: Root::Local(slot),
+                                path: 0,
+                            },
+                            mode: OperandMode::Move,
+                        },
+                    )
                 }
-                Op::Store(root, src) if !live[src as usize] && root_local(root) != Some(src) => {
-                    Op::TakeStore(root, src)
-                }
-                Op::ReadPath(dst, src, path) if !live[src as usize] => {
-                    Op::TakeReadPath(dst, src, path)
-                }
-                Op::WritePath(root, path, src) if !live[src as usize] => {
-                    Op::TakeWritePath(root, path, src)
-                }
-                Op::Project(dst, src, field) if !live[src as usize] => {
-                    Op::TakeProject(dst, src, field)
-                }
-                Op::Some(dst, src) if !live[src as usize] => Op::TakeSome(dst, src),
+                Op::Store(
+                    Place { root, path: 0 },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) if !live[src as usize] && root_local(root) != Some(src) => Op::Store(
+                    Place { root, path: 0 },
+                    Operand {
+                        place: Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
+                Op::ReadPath(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                    path,
+                ) if !live[src as usize] => Op::ReadPath(
+                    dst,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                    path,
+                ),
+                Op::WritePath(
+                    Place { root, path },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) if !live[src as usize] => Op::WritePath(
+                    Place { root, path },
+                    Operand {
+                        place: Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
+                Op::Project(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                    field,
+                ) if !live[src as usize] => Op::Project(
+                    dst,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                    field,
+                ),
+                Op::Some(
+                    dst,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(src),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    },
+                ) if !live[src as usize] => Op::Some(
+                    dst,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                        mode: OperandMode::Move,
+                    },
+                ),
                 other => other,
             };
         }
 
-        // The rewrites preserve liveness: TakeLoad's added definition is also a use.
+        // The rewrites preserve liveness: a moving load's added definition is also a use.
         borrow_projection_bases(body, paths, captures, cleanups, writebacks, &live_out);
         insert_releases(body, paths, captures, cleanups, writebacks, &unwound);
     }
@@ -155,7 +295,18 @@ fn borrow_call_arguments(
 ) {
     let entries = branch_entries(&body.code);
     for load in 0..body.code.len() {
-        let Op::Load(mut value, Root::Local(owner)) = body.code[load] else {
+        let Op::Load(
+            mut value,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(owner),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) = body.code[load]
+        else {
             continue;
         };
         if value == owner || body.cells.contains(&owner) || body.holds_resource(load, owner) {
@@ -169,7 +320,16 @@ fn borrow_call_arguments(
                 || (flow.uses.contains(&owner)
                     && !matches!(
                         op,
-                        Op::Load(_, Root::Local(_)) | Op::Borrow(_, Root::Local(_))
+                        Op::Load(
+                            _,
+                            Operand {
+                                place: Place {
+                                    root: Root::Local(_),
+                                    path: 0
+                                },
+                                mode: OperandMode::Copy | OperandMode::Borrow
+                            }
+                        )
                     ))
             {
                 break;
@@ -182,10 +342,23 @@ fn borrow_call_arguments(
                         .iter()
                         .any(|writeback| start + writeback.param == value)
                 {
-                    let Op::Load(dst, root) = body.code[load] else {
+                    let Op::Load(
+                        dst,
+                        Operand {
+                            place: Place { root, path: 0 },
+                            mode: OperandMode::Copy,
+                        },
+                    ) = body.code[load]
+                    else {
                         unreachable!()
                     };
-                    body.code[load] = Op::Borrow(dst, root);
+                    body.code[load] = Op::Load(
+                        dst,
+                        Operand {
+                            place: Place { root, path: 0 },
+                            mode: OperandMode::Borrow,
+                        },
+                    );
                 }
                 break;
             }
@@ -210,10 +383,19 @@ fn borrow_call_arguments(
             }
             if flow.uses.contains(&value) {
                 match op {
-                    Op::Dup(dst, src) | Op::Move(dst, src)
-                        if src == value
-                            && !live_out[pc][value as usize]
-                            && !body.cells.contains(&dst) =>
+                    Op::Assign(
+                        dst,
+                        Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(src),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy | OperandMode::Move,
+                        },
+                    ) if src == value
+                        && !live_out[pc][value as usize]
+                        && !body.cells.contains(&dst) =>
                     {
                         value = dst;
                     }
@@ -256,7 +438,18 @@ fn borrow_projection_bases(
         .collect();
     let entries = branch_entries(&body.code);
     for load in 0..body.code.len() {
-        let Op::Load(value, Root::Local(owner)) = body.code[load] else {
+        let Op::Load(
+            value,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(owner),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) = body.code[load]
+        else {
             continue;
         };
         if value == owner || body.cells.contains(&owner) {
@@ -275,7 +468,7 @@ fn borrow_projection_bases(
                 || flow.defs.contains(&owner)
                 || flow.defs.contains(&value)
                 || consumes(body.code[consumer], owner, captures)
-                || matches!(body.code[consumer], Op::IterTake(_, src, _) if src == owner)
+                || matches!(body.code[consumer], Op::IterElem(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move }, _) if src == owner)
                 || matches!(body.code[consumer], Op::Cleanup(_, plan)
                     if cleanups[plan as usize].entries.iter().any(|drop| drop.slot == owner))
             {
@@ -287,13 +480,21 @@ fn borrow_projection_bases(
             if !live_out[consumer][value as usize]
                 && matches!(
                     body.code[consumer],
-                    Op::ReadPath(_, src, _)
-                        | Op::TakeReadPath(_, src, _)
+                    Op::ReadPath(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Copy | OperandMode::Move }, _)
                         | Op::ReadPlace(_, src, _)
                         if src == value
                 )
             {
-                body.code[load] = Op::Borrow(value, Root::Local(owner));
+                body.code[load] = Op::Load(
+                    value,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(owner),
+                            path: 0,
+                        },
+                        mode: OperandMode::Borrow,
+                    },
+                );
             }
             break;
         }
@@ -330,7 +531,18 @@ fn insert_releases(
         }
     }
     for op in &body.code {
-        if let Op::Borrow(_, Root::Local(reg)) = *op {
+        if let Op::Load(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(reg),
+                        path: 0,
+                    },
+                mode: OperandMode::Borrow,
+            },
+        ) = *op
+        {
             pinned[reg as usize] = true;
         }
     }
@@ -509,18 +721,18 @@ fn edge_releases(
 
 fn consumes(op: Op, reg: Reg, captures: &[Vec<CaptureSrc>]) -> bool {
     match op {
-        Op::Move(_, src)
-        | Op::TakeStore(_, src)
-        | Op::TakeReadPath(_, src, _)
-        | Op::TakeWritePath(_, _, src)
-        | Op::TakeProject(_, src, _)
-        | Op::TakeSome(_, src) => src == reg,
-        Op::TakeLoad(_, Root::Local(src)) => src == reg,
+        Op::Assign(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move })
+        | Op::Store(Place { root: _, path: 0 }, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move })
+        | Op::ReadPath(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move }, _)
+        | Op::WritePath(Place { root: _, path: _ }, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move })
+        | Op::Project(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move }, _)
+        | Op::Some(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move }) => src == reg,
+        Op::Load(_, Operand { place: Place { root: Root::Local(src), path: 0 }, mode: OperandMode::Move }) => src == reg,
         Op::List(_, start, count) | Op::Tuple(_, start, count) => in_range(reg, start, count),
         Op::MapLit(_, start, count, _) => in_range(reg, start, count * 2),
         Op::Closure(_, _, capture) => captures[capture as usize]
             .iter()
-            .any(|source| matches!(source, CaptureSrc::LocalMove(source) if *source == reg)),
+            .any(|source| matches!(source, CaptureSrc::Snapshot(Operand { place: Place { root: Root::Local(source), path: 0 }, mode: OperandMode::Move }) if *source == reg)),
         Op::Call(_, _, start, count, _) => in_range(reg, start, count),
         _ => false,
     }
@@ -528,7 +740,17 @@ fn consumes(op: Op, reg: Reg, captures: &[Vec<CaptureSrc>]) -> bool {
 
 fn clears(op: Op, reg: Reg) -> bool {
     match op {
-        Op::TakeLoad(dst, Root::Local(src)) => src == reg && dst != reg,
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => src == reg && dst != reg,
         Op::Release(cleared) => cleared == reg,
         _ => false,
     }
@@ -657,14 +879,32 @@ fn flow(
 
         Op::Release(reg) => def_reg(reg),
 
-        Op::Dup(dst, src)
-        | Op::Move(dst, src)
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        )
         | Op::NegInt(dst, src)
         | Op::NegFloat(dst, src)
         | Op::Not(dst, src)
         | Op::Format(dst, src, _)
-        | Op::Some(dst, src)
-        | Op::TakeSome(dst, src)
+        | Op::Some(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        )
         | Op::IterLen(dst, src) => {
             use_reg(src);
             def_reg(dst);
@@ -678,16 +918,40 @@ fn flow(
             def_reg(dst);
         }
 
-        Op::Load(dst, root) | Op::Borrow(dst, root) | Op::TakeLoad(dst, root) => {
+        Op::Load(
+            dst,
+            Operand {
+                place: Place { root, path: 0 },
+                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+            },
+        ) => {
             use_root(&mut flow.uses, root);
-            if matches!(op, Op::TakeLoad(_, _))
-                && let Some(reg) = root_local(root)
+            if matches!(
+                op,
+                Op::Load(
+                    _,
+                    Operand {
+                        place: Place { root: _, path: 0 },
+                        mode: OperandMode::Move
+                    }
+                )
+            ) && let Some(reg) = root_local(root)
             {
                 def_reg(reg);
             }
             def_reg(dst);
         }
-        Op::Store(root, src) | Op::TakeStore(root, src) => {
+        Op::Store(
+            Place { root, path: 0 },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        ) => {
             use_reg(src);
             def_root(&mut flow.defs, root);
         }
@@ -759,27 +1023,76 @@ fn flow(
         Op::Closure(dst, _, capture) => {
             for source in &captures[capture as usize] {
                 match source {
-                    CaptureSrc::LocalShared(reg)
-                    | CaptureSrc::LocalBoxed(reg)
-                    | CaptureSrc::LocalCopy(reg)
-                    | CaptureSrc::LocalMove(reg) => use_reg(*reg),
-                    CaptureSrc::CaptureShared(_)
-                    | CaptureSrc::CaptureBoxed(_)
-                    | CaptureSrc::CaptureCopy(_)
-                    | CaptureSrc::CaptureMove(_) => {}
+                    CaptureSrc::Shared(Root::Local(reg))
+                    | CaptureSrc::Boxed(Root::Local(reg))
+                    | CaptureSrc::Snapshot(Operand {
+                        place:
+                            Place {
+                                root: Root::Local(reg),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    })
+                    | CaptureSrc::Snapshot(Operand {
+                        place:
+                            Place {
+                                root: Root::Local(reg),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    }) => use_reg(*reg),
+                    CaptureSrc::Shared(Root::Capture(_))
+                    | CaptureSrc::Boxed(Root::Capture(_))
+                    | CaptureSrc::Snapshot(Operand {
+                        place:
+                            Place {
+                                root: Root::Capture(_),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy,
+                    })
+                    | CaptureSrc::Snapshot(Operand {
+                        place:
+                            Place {
+                                root: Root::Capture(_),
+                                path: 0,
+                            },
+                        mode: OperandMode::Move,
+                    }) => {}
+                    CaptureSrc::Snapshot(_) => unreachable!("verified snapshot operand"),
                 }
             }
             def_reg(dst);
         }
 
-        Op::ReadPath(dst, src, path)
-        | Op::TakeReadPath(dst, src, path)
+        Op::ReadPath(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+            path,
+        )
         | Op::ReadPlace(dst, src, path) => {
             use_reg(src);
             use_path(&mut flow.uses, &paths[path as usize]);
             def_reg(dst);
         }
-        Op::WritePath(root, path, src) | Op::TakeWritePath(root, path, src) => {
+        Op::WritePath(
+            Place { root, path },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        ) => {
             if let Some(reg) = root_local(root) {
                 use_reg(reg);
             }
@@ -826,7 +1139,18 @@ fn flow(
             }
             def_reg(dst);
         }
-        Op::Project(dst, src, _field) | Op::TakeProject(dst, src, _field) => {
+        Op::Project(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+            _field,
+        ) => {
             use_reg(src);
             def_reg(dst);
         }
@@ -860,7 +1184,18 @@ fn flow(
             use_reg(src);
             def_reg(dst);
         }
-        Op::IterElem(dst, src, at) | Op::IterTake(dst, src, at) => {
+        Op::IterElem(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+            at,
+        ) => {
             use_reg(src);
             use_reg(at);
             def_reg(dst);
@@ -869,6 +1204,14 @@ fn flow(
             use_reg(src);
             def_reg(dst);
         }
+        Op::Assign(..)
+        | Op::Load(..)
+        | Op::Store(..)
+        | Op::WritePath(..)
+        | Op::Project(..)
+        | Op::ReadPath(..)
+        | Op::Some(..)
+        | Op::IterElem(..) => unreachable!("verified operand domain"),
     }
     flow
 }
@@ -954,14 +1297,57 @@ mod tests {
         let mut program = Program {
             bodies: vec![body(
                 3,
-                vec![Op::Load(1, Root::Local(0)), Op::Dup(2, 1), Op::Return(2)],
+                vec![
+                    Op::Load(
+                        1,
+                        Operand {
+                            place: Place {
+                                root: Root::Local(0),
+                                path: 0,
+                            },
+                            mode: OperandMode::Copy,
+                        },
+                    ),
+                    Op::Assign(
+                        2,
+                        Operand {
+                            place: Place {
+                                root: Root::Local(1),
+                                path: 0,
+                            },
+                            mode: OperandMode::Copy,
+                        },
+                    ),
+                    Op::Return(2),
+                ],
             )],
             ..Program::default()
         };
         optimize(&mut program);
 
-        assert!(matches!(program.bodies[0].code[0], Op::TakeLoad(1, _)));
-        assert!(matches!(program.bodies[0].code[1], Op::Move(2, 1)));
+        assert!(matches!(
+            program.bodies[0].code[0],
+            Op::Load(
+                1,
+                Operand {
+                    place: Place { root: _, path: 0 },
+                    mode: OperandMode::Move
+                }
+            )
+        ));
+        assert!(matches!(
+            program.bodies[0].code[1],
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0
+                    },
+                    mode: OperandMode::Move
+                }
+            )
+        ));
     }
 
     #[test]
@@ -993,9 +1379,28 @@ mod tests {
             bodies: vec![body(
                 4,
                 vec![
-                    Op::Load(1, Root::Local(0)),
+                    Op::Load(
+                        1,
+                        Operand {
+                            place: Place {
+                                root: Root::Local(0),
+                                path: 0,
+                            },
+                            mode: OperandMode::Copy,
+                        },
+                    ),
                     Op::Int(2, 0),
-                    Op::ReadPath(3, 1, 0),
+                    Op::ReadPath(
+                        3,
+                        Operand {
+                            place: Place {
+                                root: Root::Local(1),
+                                path: 0,
+                            },
+                            mode: OperandMode::Copy,
+                        },
+                        0,
+                    ),
                     Op::Return(3),
                 ],
             )],
@@ -1014,7 +1419,16 @@ mod tests {
 
         assert!(matches!(
             program.bodies[0].code[0],
-            Op::Borrow(1, Root::Local(0))
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0
+                    },
+                    mode: OperandMode::Borrow
+                }
+            )
         ));
     }
 
@@ -1022,15 +1436,44 @@ mod tests {
     fn projection_borrowing_refuses_consumed_and_mutated_owners() {
         for change in [
             Op::Call(4, Callee::Fn(crate::check::types::FnId(0)), 0, 1, 0),
-            Op::IterTake(4, 0, 2),
+            Op::IterElem(
+                4,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+                2,
+            ),
         ] {
             let mut caller = body(
                 5,
                 vec![
-                    Op::Load(1, Root::Local(0)),
+                    Op::Load(
+                        1,
+                        Operand {
+                            place: Place {
+                                root: Root::Local(0),
+                                path: 0,
+                            },
+                            mode: OperandMode::Copy,
+                        },
+                    ),
                     Op::Int(2, 0),
                     change,
-                    Op::ReadPath(3, 1, 0),
+                    Op::ReadPath(
+                        3,
+                        Operand {
+                            place: Place {
+                                root: Root::Local(1),
+                                path: 0,
+                            },
+                            mode: OperandMode::Copy,
+                        },
+                        0,
+                    ),
                     Op::Return(3),
                 ],
             );
@@ -1047,15 +1490,42 @@ mod tests {
                 ..Program::default()
             };
             optimize(&mut program);
-            assert!(matches!(program.bodies[0].code[0], Op::Load(..)));
+            assert!(matches!(
+                program.bodies[0].code[0],
+                Op::Load(
+                    _,
+                    Operand {
+                        mode: OperandMode::Copy,
+                        ..
+                    }
+                )
+            ));
         }
     }
 
     fn argument_program(between: Vec<Op>) -> Program {
-        let mut code = vec![Op::Load(1, Root::Local(0))];
+        let mut code = vec![Op::Load(
+            1,
+            Operand {
+                place: Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                mode: OperandMode::Copy,
+            },
+        )];
         code.extend(between);
         code.extend([
-            Op::Dup(2, 1),
+            Op::Assign(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(1),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
             Op::Call(3, Callee::Fn(crate::check::types::FnId(0)), 2, 1, 0),
             Op::Return(3),
         ]);
@@ -1077,8 +1547,29 @@ mod tests {
     fn a_call_argument_borrows_its_stable_owner_through_seating() {
         let mut program = argument_program(vec![Op::Int(4, 7)]);
         optimize(&mut program);
-        assert_eq!(program.bodies[0].code[0], Op::Borrow(1, Root::Local(0)));
-        assert!(program.bodies[0].code.contains(&Op::Move(2, 1)));
+        assert_eq!(
+            program.bodies[0].code[0],
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0
+                    },
+                    mode: OperandMode::Borrow
+                }
+            )
+        );
+        assert!(program.bodies[0].code.contains(&Op::Assign(
+            2,
+            Operand {
+                place: Place {
+                    root: Root::Local(1),
+                    path: 0
+                },
+                mode: OperandMode::Move
+            }
+        )));
         assert!(!program.bodies[0].code.contains(&Op::Release(0)));
     }
 
@@ -1086,10 +1577,40 @@ mod tests {
     fn call_argument_borrowing_refuses_owner_changes_and_unknown_intervals() {
         for between in [
             vec![Op::Int(0, 2)],
-            vec![Op::Store(Root::Local(0), 4)],
+            vec![Op::Store(
+                Place {
+                    root: Root::Local(0),
+                    path: 0,
+                },
+                Operand {
+                    place: Place {
+                        root: Root::Local(4),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            )],
             vec![Op::Release(0)],
-            vec![Op::Dup(4, 0)],
-            vec![Op::TakeLoad(4, Root::Local(0))],
+            vec![Op::Assign(
+                4,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            )],
+            vec![Op::Load(
+                4,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            )],
             vec![Op::Call(
                 4,
                 Callee::Fn(crate::check::types::FnId(0)),
@@ -1102,7 +1623,16 @@ mod tests {
         ] {
             let mut program = argument_program(between);
             optimize(&mut program);
-            assert!(!matches!(program.bodies[0].code[0], Op::Borrow(..)));
+            assert!(!matches!(
+                program.bodies[0].code[0],
+                Op::Load(
+                    _,
+                    Operand {
+                        mode: OperandMode::Borrow,
+                        ..
+                    }
+                )
+            ));
         }
     }
 
@@ -1111,25 +1641,97 @@ mod tests {
         let mut cell = argument_program(Vec::new());
         cell.bodies[0].cells.push(0);
         optimize(&mut cell);
-        assert!(matches!(cell.bodies[0].code[0], Op::Load(..)));
+        assert!(matches!(
+            cell.bodies[0].code[0],
+            Op::Load(
+                _,
+                Operand {
+                    mode: OperandMode::Copy,
+                    ..
+                }
+            )
+        ));
 
         let mut resource = argument_program(Vec::new());
         resource.bodies[0].resource_masks[0] = vec![true];
         optimize(&mut resource);
-        assert!(matches!(resource.bodies[0].code[0], Op::Load(..)));
+        assert!(matches!(
+            resource.bodies[0].code[0],
+            Op::Load(
+                _,
+                Operand {
+                    mode: OperandMode::Copy,
+                    ..
+                }
+            )
+        ));
     }
 
     #[test]
     fn call_argument_borrowing_checks_the_complete_call_boundary() {
         let call = Callee::Fn(crate::check::types::FnId(0));
         for code in [
-            vec![Op::Load(1, Root::Local(0)), Op::Call(3, call, 0, 2, 0)],
-            vec![Op::Load(1, Root::Local(0)), Op::Call(0, call, 1, 1, 0)],
-            vec![Op::Load(1, Root::Local(0)), Op::Call(3, call, 1, 1, 1)],
             vec![
-                Op::Load(1, Root::Local(0)),
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
+                Op::Call(3, call, 0, 2, 0),
+            ],
+            vec![
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
+                Op::Call(0, call, 1, 1, 0),
+            ],
+            vec![
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
+                Op::Call(3, call, 1, 1, 1),
+            ],
+            vec![
+                Op::Load(
+                    1,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(0),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
                 Op::Call(3, call, 1, 1, 0),
-                Op::Dup(4, 1),
+                Op::Assign(
+                    4,
+                    Operand {
+                        place: Place {
+                            root: Root::Local(1),
+                            path: 0,
+                        },
+                        mode: OperandMode::Copy,
+                    },
+                ),
             ],
         ] {
             let mut program = argument_program(Vec::new());
@@ -1150,7 +1752,16 @@ mod tests {
                 return_plan: 0,
             }]);
             optimize(&mut program);
-            assert!(!matches!(program.bodies[0].code[0], Op::Borrow(..)));
+            assert!(!matches!(
+                program.bodies[0].code[0],
+                Op::Load(
+                    _,
+                    Operand {
+                        mode: OperandMode::Borrow,
+                        ..
+                    }
+                )
+            ));
         }
     }
 
@@ -1163,7 +1774,16 @@ mod tests {
         program.bodies[0].scalar_results.push(None);
         program.bodies[0].unwind.push(0);
         optimize(&mut program);
-        assert!(matches!(program.bodies[0].code[0], Op::Load(..)));
+        assert!(matches!(
+            program.bodies[0].code[0],
+            Op::Load(
+                _,
+                Operand {
+                    mode: OperandMode::Copy,
+                    ..
+                }
+            )
+        ));
     }
 
     #[test]

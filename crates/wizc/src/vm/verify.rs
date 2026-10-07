@@ -9,6 +9,8 @@ mod borrow_tests;
 #[cfg(test)]
 mod place_tests;
 
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
 use crate::interp::ExecutionError;
 
 use super::code::{
@@ -59,6 +61,10 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     site.require(
         program.cleanups.first() == Some(&CleanupPlan::EMPTY_SCOPE),
         "plan entry zero is the empty scope plan",
+    )?;
+    site.require(
+        program.paths.first().is_some_and(Vec::is_empty),
+        "path entry zero is empty",
     )?;
     for builtin in &program.builtins {
         site.require(
@@ -290,6 +296,10 @@ impl BodyVerifier<'_> {
     }
 
     fn op(&self, op: Op) -> Result<(), ExecutionError> {
+        self.site.require(
+            op.operand_domain(),
+            "an instruction uses its declared operand domain",
+        )?;
         match op {
             Op::Int(dst, _)
             | Op::Float(dst, _)
@@ -335,21 +345,55 @@ impl BodyVerifier<'_> {
                     "a constant index names an existing constant",
                 )?;
             }
-            Op::Load(dst, root) | Op::Borrow(dst, root) | Op::TakeLoad(dst, root) => {
+            Op::Load(
+                dst,
+                Operand {
+                    place: Place { root, path: 0 },
+                    mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+                },
+            ) => {
                 self.reg(dst)?;
                 self.root(root)?;
             }
-            Op::Store(root, src) | Op::TakeStore(root, src) => {
+            Op::Store(
+                Place { root, path: 0 },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 self.root(root)?;
                 self.reg(src)?;
             }
-            Op::Dup(dst, src)
-            | Op::Move(dst, src)
+            Op::Assign(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            )
             | Op::NegInt(dst, src)
             | Op::NegFloat(dst, src)
             | Op::Not(dst, src)
-            | Op::Some(dst, src)
-            | Op::TakeSome(dst, src)
+            | Op::Some(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            )
             | Op::IterLen(dst, src)
             | Op::IterAdvance(dst, src)
             | Op::Spawn(dst, src)
@@ -358,8 +402,18 @@ impl BodyVerifier<'_> {
             | Op::MulIntImm(dst, src, _)
             | Op::DivIntImm(dst, src, _)
             | Op::RemIntImm(dst, src, _)
-            | Op::Project(dst, src, _)
-            | Op::TakeProject(dst, src, _)
+            | Op::Project(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+                _,
+            )
             | Op::IsVariant(dst, src, _, _) => self.regs(&[dst, src])?,
             Op::AddInt(dst, a, b)
             | Op::SubInt(dst, a, b)
@@ -377,8 +431,18 @@ impl BodyVerifier<'_> {
             | Op::Le(dst, a, b)
             | Op::Gt(dst, a, b)
             | Op::Ge(dst, a, b)
-            | Op::IterElem(dst, a, b)
-            | Op::IterTake(dst, a, b) => self.regs(&[dst, a, b])?,
+            | Op::IterElem(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(a),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+                b,
+            ) => self.regs(&[dst, a, b])?,
             Op::Jump(target) => self.target(target)?,
             Op::JumpIfFalse(reg, target)
             | Op::JumpIfTrue(reg, target)
@@ -433,39 +497,127 @@ impl BodyVerifier<'_> {
                     "a closure capture list agrees with its body's declared arity",
                 )?;
                 for (&capture, declaration) in captures.iter().zip(&body.captures) {
+                    self.site.require(
+                        match capture {
+                            CaptureSrc::Snapshot(source) => {
+                                source.empty()
+                                    && matches!(source.mode, OperandMode::Copy | OperandMode::Move)
+                            }
+                            CaptureSrc::Shared(_) | CaptureSrc::Boxed(_) => true,
+                        },
+                        "a snapshot uses an empty place and copy or move mode",
+                    )?;
                     let storage = match capture {
-                        CaptureSrc::LocalShared(_)
-                        | CaptureSrc::LocalBoxed(_)
-                        | CaptureSrc::CaptureShared(_)
-                        | CaptureSrc::CaptureBoxed(_) => CaptureStorage::Cell,
-                        CaptureSrc::LocalCopy(_)
-                        | CaptureSrc::LocalMove(_)
-                        | CaptureSrc::CaptureCopy(_)
-                        | CaptureSrc::CaptureMove(_) => CaptureStorage::Snapshot,
+                        CaptureSrc::Shared(Root::Local(_))
+                        | CaptureSrc::Boxed(Root::Local(_))
+                        | CaptureSrc::Shared(Root::Capture(_))
+                        | CaptureSrc::Boxed(Root::Capture(_)) => CaptureStorage::Cell,
+                        CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(_),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy,
+                        })
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(_),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Move,
+                        })
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Capture(_),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy,
+                        })
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Capture(_),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Move,
+                        }) => CaptureStorage::Snapshot,
+                        CaptureSrc::Snapshot(_) => unreachable!("validated snapshot operand"),
                     };
                     self.site.require(
                         storage == declaration.storage,
                         "a closure capture source agrees with its declared storage",
                     )?;
                     match capture {
-                        CaptureSrc::LocalShared(reg)
-                        | CaptureSrc::LocalBoxed(reg)
-                        | CaptureSrc::LocalCopy(reg)
-                        | CaptureSrc::LocalMove(reg) => self.reg(reg)?,
-                        CaptureSrc::CaptureShared(index)
-                        | CaptureSrc::CaptureBoxed(index)
-                        | CaptureSrc::CaptureCopy(index)
-                        | CaptureSrc::CaptureMove(index) => self.capture(index)?,
+                        CaptureSrc::Shared(Root::Local(reg))
+                        | CaptureSrc::Boxed(Root::Local(reg))
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(reg),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy,
+                        })
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Local(reg),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Move,
+                        }) => self.reg(reg)?,
+                        CaptureSrc::Shared(Root::Capture(index))
+                        | CaptureSrc::Boxed(Root::Capture(index))
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Capture(index),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Copy,
+                        })
+                        | CaptureSrc::Snapshot(Operand {
+                            place:
+                                Place {
+                                    root: Root::Capture(index),
+                                    path: 0,
+                                },
+                            mode: OperandMode::Move,
+                        }) => self.capture(index)?,
+                        CaptureSrc::Snapshot(_) => unreachable!("validated snapshot operand"),
                     }
                 }
             }
-            Op::ReadPath(dst, src, path)
-            | Op::TakeReadPath(dst, src, path)
+            Op::ReadPath(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+                path,
+            )
             | Op::ReadPlace(dst, src, path) => {
                 self.regs(&[dst, src])?;
                 self.path(path)?;
             }
-            Op::WritePath(root, path, src) | Op::TakeWritePath(root, path, src) => {
+            Op::WritePath(
+                Place { root, path },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
                 self.root(root)?;
                 self.reg(src)?;
                 self.path(path)?;
@@ -589,6 +741,14 @@ impl BodyVerifier<'_> {
                 )?;
             }
             Op::ScopeEnter | Op::ScopeExit => {}
+            Op::Assign(..)
+            | Op::Load(..)
+            | Op::Store(..)
+            | Op::WritePath(..)
+            | Op::Project(..)
+            | Op::ReadPath(..)
+            | Op::Some(..)
+            | Op::IterElem(..) => unreachable!("verified operand domain"),
         }
         Ok(())
     }
