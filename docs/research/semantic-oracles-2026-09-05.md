@@ -892,3 +892,45 @@ source edit retains actual unchanged inference and linearity result owners while
 rebinding the slice's complete-base unwind and residue cleanup facts. Complete tables,
 diagnostics and effect summaries equal fresh checking. These focused controls do not
 replace the final combined backend and cost gates.
+
+
+## 2026-10-07: exact mutating-loop vacancies in the tree walker
+
+The tree walker removes the exact transferred element position before abnormal
+cleanup can expose the remaining collection to a nominal resource's `close`.
+The captured collection place and current turn index identify that vacancy;
+legitimate `()` values are never searched for or removed by value. This follows
+[ADR-0106](../decisions/0106-mutating-iteration-is-an-exclusive-element-projection.md):
+abnormal exits do not write the binder back, and the collection owns every
+remaining element.
+
+Place writes, takes and vacancy removal use the same mutable traversal. Slice
+windows carry borrowed offsets through that traversal, without constructing an
+owning temporary list. The shared list removal operation preserves unique sliced
+backing storage and detaches a genuinely shared snapshot. Iteration reads its
+initial length through the existing borrowed place projection, so startup does
+not create an artificial COW alias.
+
+Real-source controls close `Row(xs: [1, 2])` with `[2]` after a first-turn panic
+or guest-call-depth refusal. Fallthrough and `continue` retain `[11, 12]`, while
+`break`, explicit return and a propagating `try` retain `[11, 2]`. A list of real
+Unit elements retains both unvisited Units after a first-turn panic. A nested
+collection index prints once. Taken resource cleanup precedes the reverse-order
+unvisited elements, and close failures remain suppressed beneath the original
+loop panic.
+
+Private controls separately exercise direct, cell and captured-cell roots and
+composed slice windows, preserving the unique backing allocation. Combined source
+controls also exercise slice collections and composed windows: removing the first
+taken element of `[9, 1, 2, 8][0..4][1..3]` leaves `[9, 2, 8]` in the resource.
+These walker controls do not establish a VM, native or compiler-scale gate.
+
+The combined source control exposed a determinism-checker refusal before execution:
+assignment-place resolution did not accept a list slice. That resolver now maps a
+slice update to an imprecise element path at the same collection depth. Whole-slice
+replacement projects its elements once; nested windows widen the existing element
+selector. Existing conservative replacement retains unselected channel owners.
+Source controls accept composed mutating slices and still reject two task owners
+using a channel introduced through a slice. Exact and one-under work/storage limits,
+plus ordinary failure, cancellation and panic at every admission and poll, preserve
+the previous environment until the complete replacement is published.

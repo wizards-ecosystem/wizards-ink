@@ -144,6 +144,14 @@ impl NativeIntList {
 }
 
 impl WzList {
+    pub(crate) fn remove(&mut self, index: usize) -> Value {
+        assert!(index < self.len);
+        self.detach_visible_if_shared();
+        let value = self.storage.make_mut().remove(self.start + index);
+        self.len -= 1;
+        value
+    }
+
     pub(crate) fn new(values: Vec<Value>) -> Self {
         let len = values.len();
         Self {
@@ -2719,5 +2727,47 @@ mod tests {
         // And an exponent rather than three hundred digits.
         assert_eq!(render_float(1e300), "1e300");
         assert_eq!(render_float(5e-324), "5e-324");
+    }
+}
+
+#[cfg(test)]
+mod vacancy_tests {
+    use super::*;
+
+    #[test]
+    fn removing_an_exact_vacancy_preserves_real_units_and_slice_storage() {
+        let whole = WzList::new(vec![
+            Value::Int(9),
+            Value::Unit,
+            Value::Unit,
+            Value::Int(2),
+            Value::Int(8),
+        ]);
+        let mut selected = whole.slice(1, 4);
+        assert!(matches!(selected.remove(1), Value::Unit));
+        assert!(matches!(selected.as_slice(), [Value::Unit, Value::Int(2)]));
+        assert!(matches!(
+            whole.as_slice(),
+            [
+                Value::Int(9),
+                Value::Unit,
+                Value::Unit,
+                Value::Int(2),
+                Value::Int(8)
+            ]
+        ));
+
+        let mut unique = whole;
+        unique.start = 1;
+        unique.len = 3;
+        let allocation = unique.storage.as_ptr();
+        assert!(matches!(unique.remove(1), Value::Unit));
+        assert_eq!(allocation, unique.storage.as_ptr());
+        assert_eq!(unique.start, 1);
+        assert!(matches!(
+            unique.storage.as_slice(),
+            [Value::Int(9), Value::Unit, Value::Int(2), Value::Int(8)]
+        ));
+        assert!(matches!(unique.as_slice(), [Value::Unit, Value::Int(2)]));
     }
 }

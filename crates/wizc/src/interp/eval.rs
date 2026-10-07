@@ -82,6 +82,11 @@ enum Proj {
     Slice(Value),
 }
 
+enum PlaceEdit {
+    Swap(Option<Value>),
+    Vacancy(usize),
+}
+
 enum PlaceValue<'a> {
     Value(&'a Value),
     Window(&'a WzList, usize, usize),
@@ -871,14 +876,17 @@ impl<'a> Interp<'a> {
         new: Value,
     ) -> Result<(), (Box<Signal>, Value)> {
         let module = frame.module;
-        let mut new = Some(new);
+        let mut edit = PlaceEdit::Swap(Some(new));
         match self.at_root(frame, place.root, |me, root| {
-            me.swap_projected(root, &place.projs, &mut new, module, place.span)
+            me.swap_projected(root, &place.projs, &mut edit, module, place.span)
         }) {
             Ok(_) => Ok(()),
             Err(signal) => Err((
                 signal,
-                new.expect("a failed place write has not consumed its value"),
+                match edit {
+                    PlaceEdit::Swap(Some(value)) => value,
+                    _ => unreachable!("a failed place write retains its value"),
+                },
             )),
         }
     }
@@ -886,11 +894,20 @@ impl<'a> Interp<'a> {
     /// Transfers a checked Move place, leaving a hole until successful writeback.
     fn place_take(&mut self, frame: &mut Frame, place: &Place) -> Flow<Value> {
         let module = frame.module;
-        let mut new = None;
+        let mut edit = PlaceEdit::Swap(None);
         let taken = self.at_root(frame, place.root, |me, root| {
-            me.swap_projected(root, &place.projs, &mut new, module, place.span)
+            me.swap_projected(root, &place.projs, &mut edit, module, place.span)
         })?;
         Ok(taken.expect("a take moves a value out or panics"))
+    }
+
+    fn remove_vacancy(&mut self, frame: &mut Frame, place: &Place, index: usize) -> Flow<()> {
+        let module = frame.module;
+        let mut edit = PlaceEdit::Vacancy(index);
+        self.at_root(frame, place.root, |me, root| {
+            me.swap_projected(root, &place.projs, &mut edit, module, place.span)
+        })?;
+        Ok(())
     }
 
     /// Runs `act` on the value a place is rooted in, where it lives.
@@ -949,27 +966,38 @@ impl<'a> Interp<'a> {
         &self,
         target: &mut Value,
         projs: &[Proj],
-        new: &mut Option<Value>,
+        edit: &mut PlaceEdit,
         module: ModuleId,
         span: Span,
     ) -> Flow<Option<Value>> {
         let Some((first, rest)) = projs.split_first() else {
-            return Ok(Some(std::mem::replace(
-                target,
-                new.take().unwrap_or_else(Value::unit),
-            )));
+            return match edit {
+                PlaceEdit::Swap(new) => Ok(Some(std::mem::replace(
+                    target,
+                    new.take().unwrap_or_else(Value::unit),
+                ))),
+                PlaceEdit::Vacancy(index) => {
+                    let Value::List(items) = target else {
+                        unreachable!()
+                    };
+                    let _ = items.remove(*index);
+                    Ok(None)
+                }
+            };
         };
         match (first, target) {
-            (Proj::Field(idx), Value::Struct { fields, .. }) => {
-                let fields = fields.make_mut();
-                self.swap_projected(&mut fields[*idx as usize], rest, new, module, span)
-            }
+            (Proj::Field(idx), Value::Struct { fields, .. }) => self.swap_projected(
+                &mut fields.make_mut()[*idx as usize],
+                rest,
+                edit,
+                module,
+                span,
+            ),
             (Proj::ListIdx(i), Value::List(items)) => {
                 let len = items.len();
                 match usize::try_from(*i).ok().filter(|&i| i < len) {
                     Some(at) => {
-                        let items = items.as_mut_slice();
-                        self.swap_projected(&mut items[at], rest, new, module, span)
+                        self.swap_projected(&mut items.as_mut_slice()[at], rest, edit, module, span)
                     }
                     None => Err(self.panic_at(
                         module,
@@ -981,60 +1009,79 @@ impl<'a> Interp<'a> {
             (Proj::Key(key), Value::Map(map)) => {
                 let map = map.make_mut();
                 if !map.contains(key) {
-                    // Writing to a key a map does not have is how it gains
-                    // one; moving out of one is the missing key a read
-                    // reports.
-                    return match new.take() {
-                        Some(value) if rest.is_empty() => {
-                            let _ = map.insert(key.clone(), value);
-                            Ok(None)
-                        }
-                        value => {
-                            *new = value;
-                            Err(self.panic_at(module, span, "no value for this key"))
-                        }
-                    };
+                    if rest.is_empty()
+                        && let PlaceEdit::Swap(new) = edit
+                        && let Some(value) = new.take()
+                    {
+                        let _ = map.insert(key.clone(), value);
+                        return Ok(None);
+                    }
+                    return Err(self.panic_at(module, span, "no value for this key"));
                 }
                 let slot = map.get_mut(key).expect("just checked");
-                if rest.is_empty() {
-                    let previous = std::mem::replace(slot, new.take().unwrap_or_else(Value::unit));
-                    return Ok(Some(previous));
-                }
-                // Out and back rather than through, so the entry keeps its
-                // place in the map and nothing else owns it meanwhile.
-                let mut inner = std::mem::replace(slot, Value::unit());
-                let swapped = self.swap_projected(&mut inner, rest, new, module, span);
-                if let Some(slot) = map.get_mut(key) {
-                    *slot = inner;
-                }
-                swapped
+                self.swap_projected(slot, rest, edit, module, span)
             }
-            // A slice is a value window; writeback replaces the selected range.
             (Proj::Slice(range), Value::List(items)) => {
-                let len = items.len();
-                let (a, b) = self.slice_bounds(range, len, module, span)?;
-                if rest.is_empty() {
-                    return match new.take() {
-                        Some(Value::List(seg)) => {
-                            items.replace_range(a..b, seg);
-                            Ok(None)
-                        }
-                        Some(value) => {
-                            *new = Some(value);
-                            unreachable!("slice assignment type survived checking")
-                        }
-                        None => Ok(Some(Value::List(items.slice(a, b)))),
-                    };
-                }
-                let mut inner = Value::List(items.slice(a, b));
-                let swapped = self.swap_projected(&mut inner, rest, new, module, span)?;
-                let Value::List(seg) = inner else {
-                    unreachable!()
-                };
-                items.replace_range(a..b, seg);
-                Ok(swapped)
+                let (start, end) = self.slice_bounds(range, items.len(), module, span)?;
+                self.edit_window(items, (start, end), rest, edit, module, span)
             }
             _ => unreachable!("place projection survived checking"),
+        }
+    }
+
+    fn edit_window(
+        &self,
+        items: &mut WzList,
+        window: (usize, usize),
+        projs: &[Proj],
+        edit: &mut PlaceEdit,
+        module: ModuleId,
+        span: Span,
+    ) -> Flow<Option<Value>> {
+        let (start, end) = window;
+        let Some((first, rest)) = projs.split_first() else {
+            return match edit {
+                PlaceEdit::Vacancy(index) => {
+                    assert!(*index < end - start);
+                    let _ = items.remove(start + *index);
+                    Ok(None)
+                }
+                PlaceEdit::Swap(new) => match new.take() {
+                    Some(Value::List(segment)) => {
+                        items.replace_range(start..end, segment);
+                        Ok(None)
+                    }
+                    Some(value) => {
+                        *new = Some(value);
+                        unreachable!("slice assignment type survived checking")
+                    }
+                    None => Ok(Some(Value::List(items.slice(start, end)))),
+                },
+            };
+        };
+        match first {
+            Proj::ListIdx(index) => {
+                let len = end - start;
+                let Some(index) = usize::try_from(*index).ok().filter(|&index| index < len) else {
+                    return Err(self.panic_at(
+                        module,
+                        span,
+                        format!("index {index} is out of bounds (length {len})"),
+                    ));
+                };
+                self.swap_projected(
+                    &mut items.as_mut_slice()[start + index],
+                    rest,
+                    edit,
+                    module,
+                    span,
+                )
+            }
+            Proj::Slice(range) => {
+                let (a, b) = self.slice_bounds(range, end - start, module, span)?;
+                self.edit_window(items, (start + a, start + b), rest, edit, module, span)
+            }
+            _ => unreachable!("slice projection survived checking"),
         }
     }
 }

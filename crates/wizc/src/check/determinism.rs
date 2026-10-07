@@ -1010,10 +1010,10 @@ impl<'a> Checker<'a, '_> {
         &mut self,
         module: ModuleId,
         expr: ExprId,
-        value: ValueId,
+        mut value: ValueId,
         env: &mut EnvId,
     ) -> Result<bool, CompilerError> {
-        let Some((root, path)) = self.place(module, expr)? else {
+        let Some((root, path)) = self.assignment_place(module, expr, &mut value)? else {
             return Ok(false);
         };
         let base = match root {

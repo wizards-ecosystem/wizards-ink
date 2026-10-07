@@ -802,7 +802,21 @@ impl Machine<'_, '_> {
                             Err(failure) => self.start_failed_write(failure),
                         });
                     }
-                    Signal::Panic(_) => {}
+                    Signal::Panic(_) => {
+                        if let LoopState::InoutItems { place, next, .. } = &state {
+                            let frame = self.frames.last_mut().expect("active frame");
+                            if let Err(failure) = self.interp.remove_vacancy(frame, place, next - 1)
+                            {
+                                let Signal::Panic(primary) = &mut signal else {
+                                    unreachable!()
+                                };
+                                let Signal::Panic(failure) = *failure else {
+                                    unreachable!()
+                                };
+                                primary.suppressed.push(failure);
+                            }
+                        }
+                    }
                     Signal::Return(_) => {
                         if let Err(failure) = self.commit_inout(&state) {
                             return Ok(self.start_failed_write(failure));
@@ -1874,12 +1888,15 @@ impl Machine<'_, '_> {
     }
 
     fn start_inout_iter(&mut self, place: Place, pat: PatId, body: ExprId) -> Action {
-        let value = match self.read_place(&place) {
-            Ok(value) => value,
+        let len = match self
+            .interp
+            .with_place(self.frame(), &place, |value| match value {
+                PlaceValue::Value(Value::List(items)) => items.len(),
+                PlaceValue::Window(_, start, end) => end - start,
+                _ => unreachable!("mutating iteration over a non-List survived checking"),
+            }) {
+            Ok(len) => len,
             Err(signal) => return Action::Signal(*signal),
-        };
-        let Value::List(items) = value else {
-            unreachable!("mutating iteration over a non-List survived checking")
         };
         let module = self.module();
         let Some(PatRes::Binding(binder)) = self.interp.tables(module).pat_res.get(&pat) else {
@@ -1891,7 +1908,7 @@ impl Machine<'_, '_> {
             place,
             binder: *binder,
             next: 0,
-            len: items.len(),
+            len,
         })
     }
 
