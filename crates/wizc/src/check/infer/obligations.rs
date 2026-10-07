@@ -303,6 +303,7 @@ impl Obligations {
 }
 
 pub(super) struct Context<'a> {
+    pub(super) lookups: Option<&'a crate::check::definitions::LookupRecorder>,
     pub(super) budget: &'a dyn Budget,
     pub(super) world: &'a World,
     pub(super) module: ModuleId,
@@ -525,6 +526,9 @@ impl Context<'_> {
                     unreachable!("an interface obligation is a tuple of its type and arguments")
                 };
                 let (subject, args) = parts.split_first().expect("an interface obligation's type");
+                if let Some(lookups) = self.lookups {
+                    lookups.interface(self.budget, *interface)?;
+                }
                 let answer = self.world.entails_in(
                     self.budget,
                     subject,

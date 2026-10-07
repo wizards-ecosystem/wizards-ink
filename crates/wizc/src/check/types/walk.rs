@@ -35,6 +35,9 @@ impl TyPermit {
 }
 
 impl PrepaidTy {
+    pub(in crate::check) fn as_ref(&self) -> &Ty {
+        &self.0
+    }
     fn new<M: Producer>(materializer: &M, make: impl FnOnce() -> Ty) -> Result<Self, M::Error> {
         Ok(Self::reserve(materializer)?.write(make()))
     }
@@ -207,7 +210,43 @@ pub(super) fn rebuild_with<'a, M: Producer>(
 pub(super) fn rebuild_prepaid<'a, M: Producer>(
     ty: &'a Ty,
     materializer: &M,
+    rewrite: impl FnMut(&'a Ty) -> Result<Rewrite<'a>, M::Error>,
+) -> Result<PrepaidTy, M::Error> {
+    rebuild_nominals(ty, materializer, rewrite, Ok, Ok)
+}
+
+pub(super) fn copy_rebinding(
+    ty: &Ty,
+    budget: &dyn Budget,
+    structs: impl FnMut(super::StructId) -> Result<super::StructId, CompilerError>,
+    enums: impl FnMut(super::EnumId) -> Result<super::EnumId, CompilerError>,
+) -> Result<Ty, CompilerError> {
+    copy_rebinding_prepaid(ty, budget, structs, enums).map(PrepaidTy::transfer)
+}
+
+pub(super) fn copy_rebinding_prepaid(
+    ty: &Ty,
+    budget: &dyn Budget,
+    structs: impl FnMut(super::StructId) -> Result<super::StructId, CompilerError>,
+    enums: impl FnMut(super::EnumId) -> Result<super::EnumId, CompilerError>,
+) -> Result<PrepaidTy, CompilerError> {
+    let value = rebuild_nominals(
+        ty,
+        &Controlled(budget),
+        |ty| Ok(Rewrite::Descend(ty)),
+        structs,
+        enums,
+    )?;
+    budget.poll()?;
+    Ok(value)
+}
+
+fn rebuild_nominals<'a, M: Producer>(
+    ty: &'a Ty,
+    materializer: &M,
     mut rewrite: impl FnMut(&'a Ty) -> Result<Rewrite<'a>, M::Error>,
+    mut structs: impl FnMut(super::StructId) -> Result<super::StructId, M::Error>,
+    mut enums: impl FnMut(super::EnumId) -> Result<super::EnumId, M::Error>,
 ) -> Result<PrepaidTy, M::Error> {
     materializer.work(1)?;
     let ty = match rewrite(ty)? {
@@ -283,12 +322,13 @@ pub(super) fn rebuild_prepaid<'a, M: Producer>(
                                 )
                             }
                             Ty::Struct(id, _) => Ty::Struct(
-                                *id,
+                                structs(*id)?,
                                 split_completed(materializer, &mut completed, start)?,
                             ),
-                            Ty::Enum(id, _) => {
-                                Ty::Enum(*id, split_completed(materializer, &mut completed, start)?)
-                            }
+                            Ty::Enum(id, _) => Ty::Enum(
+                                enums(*id)?,
+                                split_completed(materializer, &mut completed, start)?,
+                            ),
                             Ty::Int
                             | Ty::Float
                             | Ty::Bool

@@ -28,6 +28,727 @@ const SOURCES: &[&str] = &[
 ];
 
 #[test]
+fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries() {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", "fn main() {}\n".into()).unwrap(),
+    ])
+    .unwrap();
+    let initial = CompilerControl::new(CompilerProfile::default());
+    let counters = InferenceCounters::default();
+    let mut archive = None;
+    let checked = project::check_modules_recording_inner(
+        &initial,
+        &modules,
+        0,
+        None,
+        None,
+        &counters,
+        &mut archive,
+    )
+    .unwrap();
+    drop(checked.prepare_publish(&initial, Ok(())).unwrap().publish());
+    let archive = archive.unwrap();
+    drop(modules);
+    let measured = CompilerControl::new(CompilerProfile::default());
+    archive.prepare_retirement(&measured).unwrap();
+    let usage = measured.usage();
+    assert!(usage.work > 2 * archive.bodies.len() as u64);
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let outcome = archive.prepare_retirement(&budget);
+        if success {
+            assert_eq!(outcome, Ok(()));
+            assert_eq!(budget.usage(), usage);
+        } else {
+            assert!(matches!(outcome, Err(CompilerError::BudgetExceeded { .. })));
+        }
+    }
+    let trace = Stops::new(None);
+    archive.prepare_retirement(&trace).unwrap();
+    for (admission, count) in [(true, trace.admissions.get()), (false, trace.polls.get())] {
+        for index in [1, count] {
+            for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+                let budget = Stops::new(Some((admission, index, kind)));
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    archive.prepare_retirement(&budget)
+                }));
+                match (kind, result) {
+                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (Stop::Panic, Err(_)) => {}
+                    _ => panic!("unexpected retirement outcome"),
+                }
+                assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+            }
+        }
+    }
+    archive
+        .prepare_retirement(&CompilerControl::new(CompilerProfile::default()))
+        .unwrap();
+}
+
+#[test]
+fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
+    use crate::check::types::ModuleId;
+    use body::StoredBody;
+    use components::{Coordinates, Projection};
+    use identity::SourceModule;
+    use outline::Catalog;
+    let build = |source: &str| {
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        (modules, checked)
+    };
+    fn sources(modules: &[project::ModuleData]) -> Vec<SourceModule<'_>> {
+        modules
+            .iter()
+            .map(|module| SourceModule {
+                ast: module.ast(),
+                text: &module.source,
+            })
+            .collect()
+    }
+    let (left_modules, left) = build(
+        "struct Item { n: Int }\nfn helper(x: Int = 7) -> Int { x }\nfn keep(x: Item) -> Int { helper() + x.n }\nfn main() {}\n",
+    );
+    let (right_modules, right) = build(
+        "fn extra(x: Int) -> Int { x * 3 }\nstruct Padding { flag: Bool }\nstruct Item { n: Int }\nfn helper(x: Int = 7) -> Int { x + 1 }\nfn keep(x: Item) -> Int { helper() + x.n }\nfn main() {}\n",
+    );
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let left_sources = sources(&left_modules);
+    let right_sources = sources(&right_modules);
+    let left_catalog =
+        Catalog::create(&budget, left.world(), &left_sources, &left.const_tys).unwrap();
+    let right_catalog =
+        Catalog::create(&budget, right.world(), &right_sources, &right.const_tys).unwrap();
+    let left_coordinates =
+        Coordinates::create(&budget, left.world(), &left_catalog.keys, &left_sources).unwrap();
+    let right_coordinates =
+        Coordinates::create(&budget, right.world(), &right_catalog.keys, &right_sources).unwrap();
+    let identity = Projection::identity_bindings(&budget, left.world(), &left_coordinates).unwrap();
+    let left_index = left
+        .world()
+        .fns
+        .iter()
+        .position(|info| info.name == "keep")
+        .unwrap();
+    let right_index = right
+        .world()
+        .fns
+        .iter()
+        .position(|info| info.name == "keep")
+        .unwrap();
+    let events = LookupRecorder::new(&budget).unwrap();
+    let (_, body) = BodyResult::check(&budget, |tables, storage| {
+        infer::check_fn_body_recording_in(
+            &budget,
+            left.world(),
+            ModuleId(STD_MODULES as u32),
+            left_modules[0].ast(),
+            FnId(left_index as u32),
+            &left.const_tys,
+            tables,
+            storage,
+            Some(&events),
+        )
+        .map(|tables| ((), tables))
+    })
+    .unwrap();
+    let (assembly, stored) = StoredBody::prepare(
+        &budget,
+        left.world(),
+        &left_catalog,
+        &left_coordinates,
+        &identity,
+        STD_MODULES,
+        &left_catalog.keys.functions[left_index],
+        left.world().fns[left_index].span,
+        &left_modules[0].source,
+        body,
+        events.finish(&budget).unwrap(),
+        None,
+    )
+    .unwrap();
+    let mut left_tables = ModuleTables::default();
+    assembly
+        .assemble(&budget, &mut left_tables, &infer::TableStorage::default())
+        .unwrap();
+    let mut storage = infer::TableStorage::default();
+    assert_eq!(
+        left_tables,
+        infer::check_fn_body_in(
+            &budget,
+            left.world(),
+            ModuleId(STD_MODULES as u32),
+            left_modules[0].ast(),
+            FnId(left_index as u32),
+            &left.const_tys,
+            ModuleTables::default(),
+            &mut storage
+        )
+        .unwrap()
+    );
+    let (_, reused) = stored
+        .reuse(
+            &budget,
+            right.world(),
+            &right_catalog,
+            &right_coordinates,
+            &right_modules[0].source,
+            right.world().fns[right_index].span,
+        )
+        .unwrap()
+        .expect("unchanged body and semantic dependencies");
+    let shared = StoredBody::share(&budget, &stored).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&stored, &shared));
+    let mut actual = ModuleTables::default();
+    reused
+        .assemble(&budget, &mut actual, &infer::TableStorage::default())
+        .unwrap();
+    let mut storage = infer::TableStorage::default();
+    let expected = infer::check_fn_body_in(
+        &budget,
+        right.world(),
+        ModuleId(STD_MODULES as u32),
+        right_modules[0].ast(),
+        FnId(right_index as u32),
+        &right.const_tys,
+        ModuleTables::default(),
+        &mut storage,
+    )
+    .unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn repeated_edits_retain_only_active_spare_and_explicit_client_results() {
+    use crate::api::Session;
+    use crate::compiler_control::CompilerRequest;
+    use std::sync::Arc;
+    let source = |value| {
+        format!("fn change() -> Int {{ {value} }}\nfn keep() -> Int {{ 7 }}\nfn main() {{}}\n")
+    };
+    let mut session = Session::from_modules(
+        vec![project::analyze_source("main", "main.wzi", source(0)).unwrap()],
+        0,
+    )
+    .unwrap();
+    let results = |session: &Session| {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let results = session.inference_results_with_request(&request).unwrap();
+        request.try_publish().unwrap();
+        results
+    };
+    let first_client = results(&session);
+    let second_client = results(&session);
+    assert!(
+        first_client
+            .iter()
+            .zip(&second_client)
+            .all(|(left, right)| left.identity == right.identity)
+    );
+    let keep = first_client
+        .iter()
+        .find(|result| result.module == "main" && result.name == "keep")
+        .unwrap()
+        .identity
+        .clone();
+    let original = Arc::downgrade(
+        &first_client
+            .iter()
+            .find(|result| result.module == "main" && result.name == "change")
+            .unwrap()
+            .identity
+            .result,
+    );
+    let mut displaced = Vec::new();
+    for edit in 1..=16 {
+        let before = session.semantic_query_counts();
+        session.edit("main.wzi", source(edit)).unwrap();
+        assert_eq!(
+            session.semantic_query_counts().inference_executions - before.inference_executions,
+            1
+        );
+        let current = results(&session);
+        assert_eq!(
+            current
+                .iter()
+                .find(|result| result.module == "main" && result.name == "keep")
+                .unwrap()
+                .identity,
+            keep
+        );
+        displaced.push(Arc::downgrade(
+            &current
+                .iter()
+                .find(|result| result.module == "main" && result.name == "change")
+                .unwrap()
+                .identity
+                .result,
+        ));
+        drop(current);
+        for old in displaced.iter().take(displaced.len().saturating_sub(2)) {
+            assert!(old.upgrade().is_none());
+        }
+        assert!(original.upgrade().is_some());
+    }
+    drop(first_client);
+    assert!(original.upgrade().is_some());
+    drop(second_client);
+    assert!(original.upgrade().is_none());
+}
+
+#[test]
+fn failed_overload_probes_keep_actual_negative_lookup_events() {
+    use crate::check::types::ModuleId;
+    use dependencies::Lookup;
+    let source = "fn choose(x: Int) -> Int { x }\nfn choose(x: Str) -> Str { x }\nfn main() { choose(absent_value) }\n";
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    let world = checked.world();
+    let index = world
+        .fns
+        .iter()
+        .position(|info| info.name == "main" && info.module == ModuleId(STD_MODULES as u32))
+        .unwrap();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let lookups = LookupRecorder::new(&budget).unwrap();
+    let mut storage = infer::TableStorage::default();
+    let recorded = infer::check_fn_body_recording_in(
+        &budget,
+        world,
+        ModuleId(STD_MODULES as u32),
+        modules[0].ast(),
+        FnId(index as u32),
+        &checked.const_tys,
+        ModuleTables::default(),
+        &mut storage,
+        Some(&lookups),
+    )
+    .unwrap();
+    let mut storage = infer::TableStorage::default();
+    let fresh = infer::check_fn_body_in(
+        &budget,
+        world,
+        ModuleId(STD_MODULES as u32),
+        modules[0].ast(),
+        FnId(index as u32),
+        &checked.const_tys,
+        ModuleTables::default(),
+        &mut storage,
+    )
+    .unwrap();
+    assert_eq!(recorded, fresh);
+    let events = lookups.finish(&budget).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Lookup::Value { name, .. } if name == "choose"))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Lookup::Value { name, .. } if name == "absent_value"))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Lookup::Suggestions { .. }))
+    );
+}
+
+#[test]
+fn resolved_outline_catalog_covers_existing_definition_kinds() {
+    use identity::SourceModule;
+    use outline::Catalog;
+    let budget = CompilerControl::new(CompilerProfile::default());
+    for source in SOURCES {
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", (*source).to_owned()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let sources = modules
+            .iter()
+            .map(|module| SourceModule {
+                ast: module.ast(),
+                text: &module.source,
+            })
+            .collect::<Vec<_>>();
+        let catalog =
+            Catalog::create(&budget, checked.world(), &sources, &checked.const_tys).unwrap();
+        let coordinates =
+            components::Coordinates::create(&budget, checked.world(), &catalog.keys, &sources)
+                .unwrap();
+        for module in &coordinates.modules {
+            for (index, node) in module.expressions.iter().enumerate() {
+                assert_eq!(
+                    module
+                        .expression(&budget, node.owner, node.span, node.ordinal)
+                        .unwrap(),
+                    Some(crate::ast::ExprId(index as u32))
+                );
+            }
+            for (index, node) in module.patterns.iter().enumerate() {
+                assert_eq!(
+                    module
+                        .pattern(&budget, node.owner, node.span, node.ordinal)
+                        .unwrap(),
+                    Some(crate::ast::PatId(index as u32))
+                );
+            }
+        }
+
+        for keys in [
+            &catalog.keys.functions,
+            &catalog.keys.constants,
+            &catalog.keys.structs,
+            &catalog.keys.enums,
+            &catalog.keys.interfaces,
+            &catalog.keys.conformances,
+        ] {
+            for (index, key) in keys.iter().enumerate() {
+                let found = catalog
+                    .find(&budget, key)
+                    .unwrap()
+                    .expect("unique fixture declaration");
+                assert_eq!(found.index as usize, index);
+                assert!(found.outline.same(&budget, &found.outline).unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn resolved_outlines_ignore_implementation_edits_and_follow_reordered_declarations() {
+    use identity::{DefinitionKeys, SourceModule};
+    use outline::Outline;
+    let build = |source: &str| {
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        assert!(!checked.module_tables().iter().any(|table| {
+            table
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.severity == crate::diagnostics::Severity::Error)
+        }));
+        (modules, checked)
+    };
+    let (left_modules, left) = build(
+        "struct Unused { n: Int }\nstruct Item { n: Int }\nfn value(x: Item) -> Int { x.n }\nfn main() {}\n",
+    );
+    let (right_modules, right) = build(
+        "struct Item { n: Int }\nstruct Unused { n: Int }\nfn value(x: Item) -> Int { x.n + 1 }\nfn main() {}\n",
+    );
+    let budget = CompilerControl::new(CompilerProfile::default());
+    fn sources(modules: &[project::ModuleData]) -> Vec<SourceModule<'_>> {
+        modules
+            .iter()
+            .map(|module| SourceModule {
+                ast: module.ast(),
+                text: &module.source,
+            })
+            .collect::<Vec<_>>()
+    }
+    let left_sources = sources(&left_modules);
+    let right_sources = sources(&right_modules);
+    let left_keys = DefinitionKeys::create(&budget, left.world(), &left_sources).unwrap();
+    let right_keys = DefinitionKeys::create(&budget, right.world(), &right_sources).unwrap();
+    let left_fn = left
+        .world()
+        .fns
+        .iter()
+        .position(|info| info.name == "value")
+        .unwrap();
+    let right_fn = right
+        .world()
+        .fns
+        .iter()
+        .position(|info| info.name == "value")
+        .unwrap();
+    assert!(
+        left_keys.functions[left_fn]
+            .same(&budget, &right_keys.functions[right_fn])
+            .unwrap()
+    );
+    let left_outline =
+        Outline::function(&budget, left.world(), &left_keys, &left_sources, left_fn).unwrap();
+    let right_outline = Outline::function(
+        &budget,
+        right.world(),
+        &right_keys,
+        &right_sources,
+        right_fn,
+    )
+    .unwrap();
+    assert!(left_outline.same(&budget, &right_outline).unwrap());
+    let left_struct = left
+        .world()
+        .structs
+        .iter()
+        .position(|info| info.name == "Item")
+        .unwrap();
+    let right_struct = right
+        .world()
+        .structs
+        .iter()
+        .position(|info| info.name == "Item")
+        .unwrap();
+    assert!(
+        Outline::structure(&budget, left.world(), &left_keys, left_struct)
+            .unwrap()
+            .same(
+                &budget,
+                &Outline::structure(&budget, right.world(), &right_keys, right_struct).unwrap()
+            )
+            .unwrap()
+    );
+}
+
+#[test]
+fn semantic_outlines_compare_nominal_identity_instead_of_dense_ids() {
+    use crate::check::types::{StructId, Ty};
+    use identity::{Identity, Kind};
+    use outline::Outline;
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let left_key = Identity::create(&budget, Kind::Struct, "model", "Record", "", "").unwrap();
+    let other_key = Identity::create(&budget, Kind::Struct, "model", "Other", "", "").unwrap();
+    let right_key = Identity::create(&budget, Kind::Struct, "model", "Record", "", "").unwrap();
+    let mut left = Outline::new(&budget).unwrap();
+    left.ty(
+        &budget,
+        &Ty::List(Box::new(Ty::Struct(StructId(0), vec![Ty::Int]))),
+        &[left_key],
+        &[],
+    )
+    .unwrap();
+    let mut right = Outline::new(&budget).unwrap();
+    right
+        .ty(
+            &budget,
+            &Ty::List(Box::new(Ty::Struct(StructId(1), vec![Ty::Int]))),
+            &[other_key, right_key],
+            &[],
+        )
+        .unwrap();
+    assert!(left.same(&budget, &right).unwrap());
+    right.text(&budget, "added default").unwrap();
+    assert!(!left.same(&budget, &right).unwrap());
+}
+
+#[test]
+fn semantic_outline_growth_stops_before_every_unadmitted_owner() {
+    use crate::check::transaction::retire;
+    use crate::check::types::{StructId, Ty};
+    use identity::{Identity, Kind};
+    use outline::Outline;
+    let control = CompilerControl::new(CompilerProfile::default());
+    let keys = [Identity::create(&control, Kind::Struct, "model", "Record", "", "").unwrap()];
+    let ty = Ty::Tuple(vec![
+        Ty::Struct(StructId(0), vec![Ty::Int]),
+        Ty::List(Box::new(Ty::Str)),
+    ]);
+    let exercise = |budget: &dyn Budget| {
+        let mut outline = Outline::new(budget)?;
+        let outcome = (|| {
+            outline.ty(budget, &ty, &keys, &[])?;
+            outline.text(budget, "parameter default")?;
+            outline.scalar(budget, 3)?;
+            Ok(())
+        })();
+        retire::finish(budget, outline, outcome)
+    };
+    let trace = Stops::new(None);
+    exercise(&trace).unwrap();
+    for (admission, index) in (1..=trace.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+    {
+        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = Stops::new(Some((admission, index, kind)));
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
+            match (kind, result) {
+                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (Stop::Panic, Err(_)) => {}
+                _ => panic!("unexpected outline outcome at admission={admission}, index={index}"),
+            }
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+        }
+    }
+}
+
+#[test]
+fn stable_definition_identity_checks_bucket_collisions_and_owner_disambiguation() {
+    use identity::{Identity, Kind};
+    let budget = CompilerControl::new(CompilerProfile::default());
+    for kind in [
+        Kind::Function,
+        Kind::Constant,
+        Kind::Test,
+        Kind::Struct,
+        Kind::Enum,
+        Kind::Interface,
+        Kind::Conformance,
+    ] {
+        let original = Identity::create(&budget, kind, "module", "name", "owner", "Int").unwrap();
+        let same = Identity::create(&budget, kind, "module", "name", "owner", "Int").unwrap();
+        assert!(original.same(&budget, &same).unwrap());
+        let shared = Identity::share(&budget, &original).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&original, &shared));
+        for (owner, dispatch) in [("other", "Int"), ("owner", "Str")] {
+            let mut other =
+                Identity::create(&budget, kind, "module", "name", owner, dispatch).unwrap();
+            std::sync::Arc::get_mut(&mut other).unwrap().fingerprint = original.fingerprint;
+            assert!(!original.same(&budget, &other).unwrap());
+        }
+    }
+}
+
+#[test]
+fn stable_identity_admits_each_owner_before_every_abnormal_exit() {
+    use identity::{Identity, Kind};
+    let trace = Stops::new(None);
+    let original = Identity::create(&trace, Kind::Function, "main", "f", "", "Int").unwrap();
+    assert!(original.same(&trace, &original).unwrap());
+    let boundaries = (1..=trace.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)));
+    for (admission, index) in boundaries {
+        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = Stops::new(Some((admission, index, kind)));
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let candidate = Identity::create(&budget, Kind::Function, "main", "f", "", "Int")?;
+                candidate.same(&budget, &candidate)
+            }));
+            match (kind, result) {
+                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (Stop::Panic, Err(_)) => {}
+                _ => panic!("identity boundary admission={admission}, index={index}"),
+            }
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+        }
+    }
+}
+
+#[test]
+fn complete_table_rebinding_preserves_batch_facts_at_identity() {
+    use crate::ast::{ExprId, PatId};
+    use crate::check::types::{ConformanceId, ConstId, EnumId, InterfaceId, StructId};
+    use crate::span::Span;
+    for source in SOURCES {
+        let modules = project::with_prelude(vec![
+            project::analyze_source("main", "main.wzi", (*source).to_string()).unwrap(),
+        ])
+        .unwrap();
+        let checked = project::check_modules(&modules, 0).unwrap();
+        let world = checked.world();
+        let module_bindings = modules
+            .iter()
+            .enumerate()
+            .map(|(index, module)| {
+                let span = Span::new(0, module.source.len() as u32);
+                (
+                    STD_MODULES + index,
+                    rebind::ModuleBinding {
+                        expr_capacity: 0,
+                        pat_capacity: 0,
+                        span_capacity: 0,
+                        exprs: (0..module.ast().exprs.len())
+                            .map(|id| (id as u32, ExprId(id as u32)))
+                            .collect(),
+                        pats: (0..module.ast().pats.len())
+                            .map(|id| (id as u32, PatId(id as u32)))
+                            .collect(),
+                        spans: vec![rebind::SpanBinding {
+                            source: span,
+                            target: span,
+                        }],
+                    },
+                )
+            })
+            .collect();
+        let bindings = rebind::Bindings {
+            modules: module_bindings,
+            functions: world
+                .fns
+                .iter()
+                .enumerate()
+                .map(|(index, info)| {
+                    (
+                        index as u32,
+                        rebind::FunctionBinding {
+                            id: FnId(index as u32),
+                            source_module: info.module.0 as usize,
+                        },
+                    )
+                })
+                .collect(),
+            constants: (0..world.consts.len())
+                .map(|id| (id as u32, ConstId(id as u32)))
+                .collect(),
+            structs: (0..world.structs.len())
+                .map(|id| (id as u32, StructId(id as u32)))
+                .collect(),
+            enums: (0..world.enums.len())
+                .map(|id| (id as u32, EnumId(id as u32)))
+                .collect(),
+            interfaces: (0..world.interfaces.len())
+                .map(|id| (id as u32, InterfaceId(id as u32)))
+                .collect(),
+            conformances: (0..world.conformances.len())
+                .map(|id| (id as u32, ConformanceId(id as u32)))
+                .collect(),
+        };
+        let budget = CompilerControl::new(CompilerProfile::default());
+        for (index, expected) in checked.module_tables().iter().enumerate() {
+            let remap = rebind::Rebinding {
+                observer: None,
+                budget: &budget,
+                bindings: &bindings,
+                module: STD_MODULES + index,
+            };
+            let (_, body) = BodyResult::check(&budget, |mut tables, storage| {
+                remap.tables(expected, &mut tables, storage)?;
+                Ok(((), tables))
+            })
+            .unwrap();
+            let frozen = body.freeze(&budget).unwrap();
+            fn immutable_snapshot<T: Send + Sync>(_: &T) {}
+            immutable_snapshot(&frozen);
+            let body = frozen.rebound(&remap).unwrap();
+            let mut actual = ModuleTables::default();
+            body.assemble(&budget, &mut actual, &infer::TableStorage::default())
+                .unwrap();
+            assert_eq!(&actual, expected);
+        }
+    }
+}
+
+#[test]
 fn independent_inference_results_equal_cumulative_tables() {
     for source in SOURCES {
         let modules = project::with_prelude(vec![

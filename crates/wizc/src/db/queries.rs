@@ -16,6 +16,7 @@ use super::{AnalysisPurpose, AnalysisRole, Db, ModuleFile, Program, SourceFile, 
 pub(crate) struct CheckedProgram {
     pub(crate) modules: Vec<ModuleData>,
     pub(crate) checked: Arc<Checked>,
+    pub(crate) inference: Option<crate::check::InferenceArchive>,
 }
 
 fn role(root: Arc<str>) -> AnalysisRole {
@@ -177,6 +178,16 @@ impl Request {
         program: Program,
         role: &AnalysisRole,
     ) -> Result<(Arc<CheckedProgram>, ProgramVersion), CompilerError> {
+        self.checked_program_reusing_in(db, program, role, None)
+    }
+
+    pub(crate) fn checked_program_reusing_in(
+        &self,
+        db: &dyn Db,
+        program: Program,
+        role: &AnalysisRole,
+        previous: Option<&crate::check::InferenceArchive>,
+    ) -> Result<(Arc<CheckedProgram>, ProgramVersion), CompilerError> {
         operation::require_detached(self)?;
         let inputs = self.admit_program_inputs(db, program)?;
         let checked = operation::run(db, self, role, || {
@@ -186,7 +197,9 @@ impl Request {
             for &(module, _) in &inputs.modules {
                 analyze_attached(db, module)?;
             }
-            spine::checked(db, program.0, || check_work(db, &inputs))
+            spine::checked_recording(db, program.0, || {
+                check_work_recording(db, &inputs, previous)
+            })
         })?;
         Ok((checked, ProgramVersion(program.0)))
     }
@@ -233,10 +246,30 @@ fn analyze_attached(db: &dyn Db, module: ModuleFile) -> Result<Arc<ModuleData>, 
 
 /// The whole-program check of the admitted `inputs` over their modules'
 /// analyses, ready for the program cell to publish.
+#[cfg(test)]
 pub(super) fn check_work(
     db: &dyn Db,
     inputs: &ProgramInputs,
 ) -> Result<(Vec<ModuleData>, ReadyChecked), CompilerError> {
+    let (modules, ready, inference) = check_work_recording(db, inputs, None)?;
+    if let Some(inference) = inference {
+        inference.prepare_retirement(operation::context(db).request.control())?;
+    }
+    Ok((modules, ready))
+}
+
+fn check_work_recording(
+    db: &dyn Db,
+    inputs: &ProgramInputs,
+    previous: Option<&crate::check::InferenceArchive>,
+) -> Result<
+    (
+        Vec<ModuleData>,
+        ReadyChecked,
+        Option<crate::check::InferenceArchive>,
+    ),
+    CompilerError,
+> {
     let request = operation::context(db).request;
     let control = request.control();
     let has_prelude = inputs.modules.len() > inputs.files;
@@ -246,10 +279,19 @@ pub(super) fn check_work(
         sources.push(control, || analyzed)?;
     }
     let modules = super::check_output::copy_modules(&request, &sources)?;
-    let checked = project::check_modules_inner(control, &modules, inputs.entry, sources.fallback());
+    let mut inference = None;
+    let checked = project::check_modules_recording_inner(
+        control,
+        &modules,
+        inputs.entry,
+        sources.fallback(),
+        previous,
+        &db.query_counters().inference,
+        &mut inference,
+    );
     let checked = sources.finish_checked(control, checked)?;
     let ready = checked.prepare_publish(control, control.poll())?;
-    Ok((modules, ready))
+    Ok((modules, ready, inference))
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::hash::{BuildHasher, Hash};
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[cfg(test)]
@@ -15,6 +15,20 @@ pub(crate) const AGGREGATE_RETIREMENT_WORK: u64 = 1;
 pub(crate) const COLLECTION_ELEMENT_RETIREMENT_WORK: u64 = 1;
 pub(crate) const COLLECTION_SHELL_RETIREMENT_WORK: u64 = 1;
 pub(crate) const TEXT_RETIREMENT_WORK: u64 = 1;
+
+pub(crate) fn hash_text(
+    budget: &dyn Budget,
+    state: &mut impl Hasher,
+    text: &str,
+) -> Result<(), CompilerError> {
+    budget.work(1)?;
+    state.write_u64(u64_len(budget, text.len())?);
+    for chunk in text.as_bytes().chunks(64) {
+        budget.work(u64_len(budget, chunk.len())?)?;
+        state.write(chunk);
+    }
+    Ok(())
+}
 
 pub(crate) trait Budget {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError>;

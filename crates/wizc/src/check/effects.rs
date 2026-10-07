@@ -52,6 +52,10 @@ pub enum DeclareError {
 }
 
 impl Effects {
+    pub(in crate::check) fn declaration_owner(&self, id: EffectId) -> Option<(ModuleId, bool)> {
+        self.infos[id.0 as usize].owner
+    }
+
     pub fn path(&self, id: EffectId) -> &str {
         &self.infos[id.0 as usize].path
     }

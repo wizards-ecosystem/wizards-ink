@@ -216,10 +216,10 @@ const STAGE: CompilerUsage = bill(1 + 1 + 1 + 1 + 1 + (8 + 1) + 1, 4 * LOGICAL_S
 const HIT: CompilerUsage = bill(1 + 1, LOGICAL_SLOT_BYTES);
 
 /// What a miss admits before its work: a hit's bill, the producer's three
-/// shells and two handles with their five units of retirement, and the
+/// shells and two handles with their six units of retirement, and the
 /// record's revalidation at publication.
 const MISS_ADMISSION: CompilerUsage = bill(
-    HIT.work + 5 + CHECK_PUBLICATION_WORK,
+    HIT.work + 6 + CHECK_PUBLICATION_WORK,
     HIT.storage + 3 * LOGICAL_NODE_BYTES + 2 * LOGICAL_SLOT_BYTES,
 );
 
@@ -307,7 +307,13 @@ fn a_stage_and_a_first_version_charge_the_derived_bill() {
         let (mut versions, _maker, candidate) = staged(&db);
         versions.stage(&measured, &db, candidate).unwrap();
     }
-    assert_eq!(measured.usage(), STAGE);
+    // Replacing a spare admits a result handle and resolves its root, member
+    // and program before preparing any published inference retirement.
+    let replacement = bill(
+        STAGE.work + 1 + 1 + 1 + 1,
+        STAGE.storage + LOGICAL_SLOT_BYTES,
+    );
+    assert_eq!(measured.usage(), replacement);
     // A first version's root takes the second slot of the same arena.
     let db = Database::default();
     let maker = root(&db);

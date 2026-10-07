@@ -38,6 +38,13 @@ pub struct QueryCounters {
     lower: AtomicU64,
     analyze: AtomicU64,
     check: AtomicU64,
+    inference: crate::check::InferenceCounters,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SemanticQueryCounts {
+    pub inference_executions: u64,
+    pub inference_reuses: u64,
 }
 
 impl QueryCounters {
@@ -81,6 +88,13 @@ pub struct RootDatabase {
 }
 
 impl RootDatabase {
+    pub fn semantic_query_counts(&self) -> SemanticQueryCounts {
+        let counters = &self.database.counters.inference;
+        SemanticQueryCounts {
+            inference_executions: counters.executions.load(Ordering::Relaxed),
+            inference_reuses: counters.reuses.load(Ordering::Relaxed),
+        }
+    }
     pub fn query_counts(&self) -> QueryCounts {
         self.database.counters.snapshot()
     }

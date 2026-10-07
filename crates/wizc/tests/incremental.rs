@@ -42,6 +42,223 @@ fn open(source: &str) -> Session {
     .unwrap()
 }
 
+#[test]
+fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    fn results(session: &Session) -> Vec<wizc::check::InferenceResult> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let results = session.inference_results_with_request(&request).unwrap();
+        request.try_publish().unwrap();
+        results
+    }
+    let first = "fn change(x: Int) -> Int { x }\nfn keep() -> Int { change(1) }\nfn main() {}\n";
+    let second =
+        "fn change(x: Int) -> Int { x + 1 }\nfn keep() -> Int { change(1) }\nfn main() {}\n";
+    let mut session = open(first);
+    let old = results(&session);
+    let before = session.semantic_query_counts();
+    session.edit("main.wzi", second.to_owned()).unwrap();
+    let fresh = open(second);
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    let after = session.semantic_query_counts();
+    assert_eq!(after.inference_executions - before.inference_executions, 1);
+    assert_eq!(
+        after.inference_reuses - before.inference_reuses,
+        old.len() as u64 - 1
+    );
+    for current in results(&session) {
+        let reused = old
+            .iter()
+            .any(|previous| previous.identity == current.identity);
+        assert_eq!(
+            reused,
+            !(current.module == "main" && current.name == "change"),
+            "{}::{}",
+            current.module,
+            current.name
+        );
+    }
+}
+
+#[test]
+fn nonescaping_body_summary_edit_rechecks_callers_and_matches_fresh_batch() {
+    use std::sync::Arc;
+    use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+    let first = "fn apply(f: fn()) { f() }\nfn use_it() {\nvar n = 0\napply(fn() { n = 1 })\n}\nfn independent() -> Int { 7 }\nfn main() {}\n";
+    let second = "fn apply(f: fn()) {\nlet kept = f\nkept()\n}\nfn use_it() {\nvar n = 0\napply(fn() { n = 1 })\n}\nfn independent() -> Int { 7 }\nfn main() {}\n";
+    let mut session = open(first);
+    assert!(
+        session
+            .checked
+            .world()
+            .fns
+            .iter()
+            .find(|info| info.name == "apply")
+            .unwrap()
+            .params[0]
+            .nonescaping
+    );
+    assert!(
+        session.diagnostics().unwrap().is_empty(),
+        "{:?}",
+        session.diagnostics().unwrap()
+    );
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let old = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let published = Arc::clone(&session.checked);
+    let before = session.semantic_query_counts();
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let prepared = session
+        .prepare_edit_with_request(&request, "main.wzi", second)
+        .unwrap()
+        .unwrap();
+    assert!(request.cancel_handle().cancel());
+    assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
+    drop(prepared);
+    assert!(Arc::ptr_eq(&published, &session.checked));
+    assert_eq!(session.modules[0].source, first);
+    session.edit("main.wzi", second.to_owned()).unwrap();
+    let fresh = open(second);
+    assert!(
+        !fresh
+            .checked
+            .world()
+            .fns
+            .iter()
+            .find(|info| info.name == "apply")
+            .unwrap()
+            .params[0]
+            .nonescaping
+    );
+    assert!(!fresh.diagnostics().unwrap().is_empty());
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert_eq!(
+        session.semantic_query_counts().inference_executions - before.inference_executions,
+        2
+    );
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let current = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    for result in current.iter().filter(|result| result.module == "main") {
+        let prior = old
+            .iter()
+            .find(|prior| prior.module == "main" && prior.name == result.name)
+            .unwrap();
+        assert_eq!(
+            prior.identity == result.identity,
+            result.name != "apply" && result.name != "use_it"
+        );
+    }
+}
+
+#[test]
+fn constant_results_reuse_resolved_types_and_invalidate_consumers_on_type_change() {
+    let first = "let base = 1\nlet dependent = base\nfn keep() -> Int { dependent }\nfn independent() -> Int { 7 }\nfn main() {}\n";
+    let second = "let base = 2\nlet dependent = base\nfn keep() -> Int { dependent }\nfn independent() -> Int { 7 }\nfn main() {}\n";
+    let third = "let base = true\nlet dependent = base\nfn keep() -> Int { dependent }\nfn independent() -> Int { 7 }\nfn main() {}\n";
+    let mut session = open(first);
+    let before = session.semantic_query_counts();
+    session.edit("main.wzi", second.to_owned()).unwrap();
+    assert_eq!(
+        session.semantic_query_counts().inference_executions - before.inference_executions,
+        1
+    );
+    assert_eq!(
+        session.checked.module_tables(),
+        open(second).checked.module_tables()
+    );
+    let before = session.semantic_query_counts();
+    session.edit("main.wzi", third.to_owned()).unwrap();
+    assert_eq!(
+        session.semantic_query_counts().inference_executions - before.inference_executions,
+        3
+    );
+    assert_eq!(
+        session.checked.module_tables(),
+        open(third).checked.module_tables()
+    );
+}
+
+#[test]
+fn missing_lookup_and_exported_layout_edits_match_fresh_batch() {
+    for (first, second) in [
+        (
+            "fn use_it() -> Int { missing() }\nfn independent() -> Int { 7 }\nfn main() {}\n",
+            "fn missing() -> Int { 1 }\nfn use_it() -> Int { missing() }\nfn independent() -> Int { 7 }\nfn main() {}\n",
+        ),
+        (
+            "pub struct Item { n: Int }\nfn use_it(x: Item) -> Int { x.n }\nfn independent() -> Int { 7 }\nfn main() {}\n",
+            "pub struct Item { n: Bool }\nfn use_it(x: Item) -> Int { x.n }\nfn independent() -> Int { 7 }\nfn main() {}\n",
+        ),
+    ] {
+        let mut session = open(first);
+        let before = session.semantic_query_counts();
+        session.edit("main.wzi", second.to_owned()).unwrap();
+        let fresh = open(second);
+        assert_eq!(
+            session.checked.module_tables(),
+            fresh.checked.module_tables()
+        );
+        assert!(session.semantic_query_counts().inference_reuses > before.inference_reuses);
+    }
+}
+
+#[test]
+fn refused_inference_candidates_preserve_published_results() {
+    use std::sync::Arc;
+    use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
+    let first = "fn change() -> Int { 1 }\nfn keep() -> Int { change() }\nfn main() {}\n";
+    let second = "fn change() -> Int { 2 }\nfn keep() -> Int { change() }\nfn main() {}\n";
+    let mut measured = open(first);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let prepared = measured
+        .prepare_edit_with_request(&request, "main.wzi", second)
+        .unwrap()
+        .unwrap();
+    let usage = request.usage();
+    request.try_publish().unwrap();
+    drop(prepared);
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let mut session = open(first);
+        let published = Arc::clone(&session.checked);
+        let request = CompilerRequest::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let outcome = session.prepare_edit_with_request(&request, "main.wzi", second);
+        if success {
+            let prepared = outcome.unwrap().unwrap();
+            assert_eq!(request.usage(), usage);
+            assert!(request.cancel_handle().cancel());
+            assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
+            drop(prepared);
+        } else {
+            assert!(matches!(outcome, Err(CompilerError::BudgetExceeded { .. })));
+        }
+        assert!(Arc::ptr_eq(&session.checked, &published));
+        assert_eq!(session.source("main.wzi").unwrap(), Some(first));
+        assert_eq!(session.revision("main.wzi").unwrap(), Some(0));
+    }
+}
+
 fn frontend_snapshot(session: &Session) -> (String, String, String, String) {
     let module = &session.modules[session.index_of("main.wzi").unwrap().unwrap()];
     (

@@ -92,6 +92,24 @@ impl Ty {
         walk::copy(self, &Controlled(budget))
     }
 
+    pub(in crate::check) fn copy_rebinding_in(
+        &self,
+        budget: &dyn Budget,
+        structs: impl FnMut(StructId) -> Result<StructId, CompilerError>,
+        enums: impl FnMut(EnumId) -> Result<EnumId, CompilerError>,
+    ) -> Result<Ty, CompilerError> {
+        walk::copy_rebinding(self, budget, structs, enums)
+    }
+
+    pub(in crate::check) fn copy_rebinding_prepaid_in(
+        &self,
+        budget: &dyn Budget,
+        structs: impl FnMut(StructId) -> Result<StructId, CompilerError>,
+        enums: impl FnMut(EnumId) -> Result<EnumId, CompilerError>,
+    ) -> Result<PrepaidTy, CompilerError> {
+        walk::copy_rebinding_prepaid(self, budget, structs, enums)
+    }
+
     pub(in crate::check) fn copy_prepaid_in(
         &self,
         budget: &dyn Budget,

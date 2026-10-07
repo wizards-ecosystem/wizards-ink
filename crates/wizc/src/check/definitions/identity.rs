@@ -1,0 +1,334 @@
+use std::hash::{DefaultHasher, Hasher};
+use std::sync::Arc;
+
+use crate::check::transaction::retire::{self, Retirement};
+use crate::compiler_control::materialize::{
+    Budget, RetirementPermit, copy_text, hash_text, reserve_vec, text_eq,
+};
+use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(in crate::check) enum Kind {
+    Module,
+    Function,
+    Constant,
+    Test,
+    Struct,
+    Enum,
+    Interface,
+    Conformance,
+}
+
+pub(in crate::check) struct Identity {
+    pub(in crate::check) fingerprint: u64,
+    pub(in crate::check) kind: Kind,
+    pub(in crate::check) module: String,
+    pub(in crate::check) name: String,
+    owner: String,
+    dispatch: String,
+}
+
+impl Identity {
+    pub(in crate::check) fn create(
+        budget: &dyn Budget,
+        kind: Kind,
+        module: &str,
+        name: &str,
+        owner: &str,
+        dispatch: &str,
+    ) -> Result<Arc<Self>, CompilerError> {
+        let mut state = DefaultHasher::new();
+        budget.work(1)?;
+        state.write_u8(kind as u8);
+        for text in [module, name, owner, dispatch] {
+            hash_text(budget, &mut state, text)?;
+        }
+        budget.work(1)?;
+        let fingerprint = state.finish();
+        budget.nodes(2)?;
+        budget.storage(LOGICAL_SLOT_BYTES)?;
+        let record = RetirementPermit::new(budget, 1)?;
+        let handle = RetirementPermit::new(budget, 2)?;
+        let module = owned_text(budget, module)?;
+        let name = owned_text(budget, name)?;
+        let owner = owned_text(budget, owner)?;
+        let dispatch = owned_text(budget, dispatch)?;
+        budget.poll()?;
+        let identity = record
+            .create(|| Self {
+                fingerprint,
+                kind,
+                module,
+                name,
+                owner,
+                dispatch,
+            })
+            .into_inner();
+        Ok(handle.create(|| Arc::new(identity)).into_inner())
+    }
+
+    pub(in crate::check) fn same(
+        &self,
+        budget: &dyn Budget,
+        other: &Self,
+    ) -> Result<bool, CompilerError> {
+        budget.work(1)?;
+        if self.kind != other.kind || self.fingerprint != other.fingerprint {
+            return Ok(false);
+        }
+        for (left, right) in [
+            (&self.module, &other.module),
+            (&self.name, &other.name),
+            (&self.owner, &other.owner),
+            (&self.dispatch, &other.dispatch),
+        ] {
+            if !text_eq(budget, left, right)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    pub(in crate::check) fn share(
+        budget: &dyn Budget,
+        identity: &Arc<Self>,
+    ) -> Result<Arc<Self>, CompilerError> {
+        budget.storage(LOGICAL_SLOT_BYTES)?;
+        let owner = RetirementPermit::new(budget, 2)?;
+        budget.poll()?;
+        Ok(owner.create(|| Arc::clone(identity)).into_inner())
+    }
+}
+
+pub(in crate::check) fn owned_text(
+    budget: &dyn Budget,
+    value: &str,
+) -> Result<String, CompilerError> {
+    budget.nodes(1)?;
+    let owner = RetirementPermit::new(budget, 1)?;
+    let value = copy_text(budget, value)?;
+    Ok(owner.create(|| value).into_inner())
+}
+
+impl Retirement for Identity {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(
+            budget,
+            [&self.module, &self.name, &self.owner, &self.dispatch],
+        )
+    }
+}
+
+impl Retirement for Arc<Identity> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+    }
+}
+
+pub(crate) struct SourceModule<'a> {
+    pub(crate) ast: &'a crate::ast::Module,
+    pub(crate) text: &'a str,
+}
+
+impl Retirement for SourceModule<'_> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.ast, &self.text])
+    }
+}
+
+pub(in crate::check) struct DefinitionKeys {
+    pub(in crate::check) modules: Vec<Arc<Identity>>,
+    pub(in crate::check) functions: Vec<Arc<Identity>>,
+    pub(in crate::check) constants: Vec<Arc<Identity>>,
+    pub(in crate::check) tests: Vec<Arc<Identity>>,
+    pub(in crate::check) structs: Vec<Arc<Identity>>,
+    pub(in crate::check) enums: Vec<Arc<Identity>>,
+    pub(in crate::check) interfaces: Vec<Arc<Identity>>,
+    pub(in crate::check) conformances: Vec<Arc<Identity>>,
+}
+
+pub(in crate::check) fn source_slice<'a>(
+    budget: &dyn Budget,
+    text: &'a str,
+    span: crate::span::Span,
+) -> Result<&'a str, CompilerError> {
+    budget.work(1)?;
+    text.get(span.start as usize..span.end as usize)
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
+}
+
+impl DefinitionKeys {
+    pub(in crate::check) fn create(
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        sources: &[SourceModule<'_>],
+    ) -> Result<Self, CompilerError> {
+        use crate::ast::{Item, ItemId};
+        use crate::check::world::STD_MODULES;
+        let source = |module: crate::check::types::ModuleId| {
+            budget.lookup(1)?;
+            let index = (module.0 as usize)
+                .checked_sub(STD_MODULES)
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            sources
+                .get(index)
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
+        };
+        let module_name = |module: crate::check::types::ModuleId| {
+            budget.lookup(1)?;
+            world
+                .modules
+                .get(module.0 as usize)
+                .map(|module| module.name.as_str())
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
+        };
+        let make = |count, name: &mut dyn FnMut(usize) -> Result<Arc<Identity>, CompilerError>| {
+            budget.nodes(1)?;
+            let mut values = retire::admit(budget, 1, Vec::new)?;
+            let mut capacity = 0;
+            reserve_vec(budget, &mut values, &mut capacity, count)?;
+            for index in 0..count {
+                budget.work(1)?;
+                values.push(name(index)?);
+            }
+            Ok::<_, CompilerError>(values)
+        };
+        budget.nodes(1)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let modules = make(world.modules.len(), &mut |index| {
+            Identity::create(budget, Kind::Module, &world.modules[index].name, "", "", "")
+        })?;
+        let structs = make(world.structs.len(), &mut |index| {
+            let info = &world.structs[index];
+            Identity::create(
+                budget,
+                Kind::Struct,
+                module_name(info.module)?,
+                &info.name,
+                "",
+                "",
+            )
+        })?;
+        let enums = make(world.enums.len(), &mut |index| {
+            let info = &world.enums[index];
+            Identity::create(
+                budget,
+                Kind::Enum,
+                module_name(info.module)?,
+                &info.name,
+                "",
+                "",
+            )
+        })?;
+        let interfaces = make(world.interfaces.len(), &mut |index| {
+            let info = &world.interfaces[index];
+            Identity::create(
+                budget,
+                Kind::Interface,
+                module_name(info.module)?,
+                &info.name,
+                "",
+                "",
+            )
+        })?;
+        let conformances = make(world.conformances.len(), &mut |index| {
+            let info = &world.conformances[index];
+            let owner = source_slice(budget, source(info.module)?.text, info.span)?;
+            Identity::create(
+                budget,
+                Kind::Conformance,
+                module_name(info.module)?,
+                "",
+                owner,
+                "",
+            )
+        })?;
+        let functions = make(world.fns.len(), &mut |index| {
+            let info = &world.fns[index];
+            let source = source(info.module)?;
+            let definition = match info.site {
+                ItemId::Main => None,
+                ItemId::Item(index) => {
+                    budget.lookup(1)?;
+                    match source.ast.items.get(index as usize) {
+                        Some(Item::Fn(definition)) => Some(definition),
+                        _ => None,
+                    }
+                }
+            };
+            let dispatch = match definition.and_then(|definition| definition.params.first()) {
+                Some(param) => source_slice(budget, source.text, source.ast.ty(param.ty).span)?,
+                None => "",
+            };
+            let owner = match info.conformance {
+                Some(id) => {
+                    budget.lookup(1)?;
+                    source_slice(budget, source.text, world.conformances[id.0 as usize].span)?
+                }
+                None => "",
+            };
+            Identity::create(
+                budget,
+                Kind::Function,
+                module_name(info.module)?,
+                &info.name,
+                owner,
+                dispatch,
+            )
+        })?;
+        let constants = make(world.consts.len(), &mut |index| {
+            let info = &world.consts[index];
+            Identity::create(
+                budget,
+                Kind::Constant,
+                module_name(info.module)?,
+                &info.name,
+                "",
+                "",
+            )
+        })?;
+        let tests = make(world.tests.len(), &mut |index| {
+            let info = &world.tests[index];
+            Identity::create(
+                budget,
+                Kind::Test,
+                module_name(info.module)?,
+                &info.name,
+                "",
+                "",
+            )
+        })?;
+        budget.poll()?;
+        Ok(owner
+            .create(|| Self {
+                modules,
+                functions,
+                constants,
+                tests,
+                structs,
+                enums,
+                interfaces,
+                conformances,
+            })
+            .into_inner())
+    }
+}
+
+impl Retirement for DefinitionKeys {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(
+            budget,
+            [
+                &self.modules,
+                &self.functions,
+                &self.constants,
+                &self.tests,
+                &self.structs,
+                &self.enums,
+                &self.interfaces,
+                &self.conformances,
+            ],
+        )
+    }
+}

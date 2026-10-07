@@ -1,9 +1,9 @@
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::Arc;
 
-use crate::compiler_control::materialize::{Budget, next_len, reserve_vec, text_eq};
+use crate::compiler_control::materialize::{Budget, hash_text, next_len, reserve_vec, text_eq};
 use crate::compiler_control::{CompilerError, CompilerUsage, LOGICAL_SLOT_BYTES};
-use crate::db::intern::{Buckets, hash_text};
+use crate::db::intern::Buckets;
 
 use super::super::source::{AdmittedSource, record};
 use super::module::AdmittedModule;

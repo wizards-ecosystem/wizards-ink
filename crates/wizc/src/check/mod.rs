@@ -383,7 +383,7 @@ pub(crate) fn check_program_with_prelude(
     }
     let prelude_index = all.as_slice().len();
     all.push(budget, crate::project::PRELUDE, prelude)?;
-    let result = check_all(budget, all.as_slice(), entry, prelude_index);
+    let result = check_all(budget, all.as_slice(), entry, prelude_index, None);
     all.finish_checked(budget, result)
 }
 
@@ -393,7 +393,22 @@ pub(crate) fn check_loaded_program(
     entry: usize,
     prelude_index: usize,
 ) -> Result<PreparedChecked, CompilerError> {
-    check_all(budget, modules, entry, prelude_index)
+    check_all(budget, modules, entry, prelude_index, None)
+}
+
+pub(crate) use definitions::{
+    InferenceArchive, InferenceCounters, InferenceRequest, with_inference_sources,
+};
+pub use definitions::{InferenceKind, InferenceResult, InferenceResultIdentity};
+
+pub(crate) fn check_loaded_program_recording(
+    budget: &dyn Budget,
+    modules: &[(String, &ast::Module)],
+    entry: usize,
+    prelude_index: usize,
+    inference: &mut InferenceRequest<'_>,
+) -> Result<PreparedChecked, CompilerError> {
+    check_all(budget, modules, entry, prelude_index, Some(inference))
 }
 
 fn check_all(
@@ -401,6 +416,7 @@ fn check_all(
     modules: &[(String, &ast::Module)],
     entry: usize,
     prelude_index: usize,
+    mut inference: Option<&mut InferenceRequest<'_>>,
 ) -> Result<PreparedChecked, CompilerError> {
     budget.work(1)?;
     if prelude_index >= modules.len() {
@@ -536,32 +552,96 @@ fn check_all(
         tables.as_mut_slice(),
         table_storage.as_slice(),
     )?;
+    let counters = inference.as_ref().map(|request| request.counters);
     let mut const_tys = output::const_types(budget, world.consts.len())?;
+    let mut catalog = inference
+        .as_ref()
+        .map(|request| {
+            definitions::outline::Catalog::create(
+                budget,
+                &world,
+                request.sources,
+                const_tys.as_ref(),
+            )
+        })
+        .transpose()?;
+    let coordinates = match (&catalog, &inference) {
+        (Some(catalog), Some(request)) => Some(definitions::components::Coordinates::create(
+            budget,
+            &world,
+            &catalog.keys,
+            request.sources,
+        )?),
+        _ => None,
+    };
+    let bindings = coordinates
+        .as_ref()
+        .map(|coordinates| {
+            definitions::components::Projection::identity_bindings(budget, &world, coordinates)
+        })
+        .transpose()?;
+    let mut pass = match (&catalog, &coordinates, &bindings, &inference) {
+        (Some(_), Some(coordinates), Some(bindings), Some(request)) => Some(
+            definitions::InferencePass::new(budget, &world, coordinates, bindings, request)?,
+        ),
+        _ => None,
+    };
     for id in &const_graph.order {
         let i = id.0 as usize;
         let info = &world.consts[i];
         let (module_id, value) = (info.module, info.value);
         let ast = module_of(module_id);
         let table = table_index(module_id);
-        let (ty, body) = definitions::BodyResult::check(budget, |previous, storage| {
-            infer::check_const_body_in(
-                budget,
-                &world,
-                module_id,
-                ast,
-                ConstId(i as u32),
-                value,
-                const_tys.as_ref(),
-                previous,
-                storage,
-            )
-        })?;
+        let check = |recorder: Option<&definitions::LookupRecorder>| {
+            definitions::BodyResult::check(budget, |previous, storage| {
+                if recorder.is_some()
+                    && let Some(counters) = counters
+                {
+                    counters
+                        .executions
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                infer::check_const_body_recording_in(
+                    budget,
+                    &world,
+                    module_id,
+                    ast,
+                    ConstId(i as u32),
+                    value,
+                    const_tys.as_ref(),
+                    previous,
+                    storage,
+                    recorder,
+                )
+            })
+        };
+        let (ty, body) = match &mut pass {
+            Some(pass) => {
+                let catalog = catalog.as_ref().expect("inference catalog");
+                let (ty, body) = pass.typed_body(
+                    budget,
+                    catalog,
+                    &catalog.keys.constants[i],
+                    module_id.0 as usize,
+                    info.span,
+                    |recorder| check(Some(recorder)).map(|(ty, body)| (Some(ty), body)),
+                )?;
+                (
+                    ty.ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?,
+                    body,
+                )
+            }
+            None => check(None)?,
+        };
         body.assemble(
             budget,
             &mut tables.as_mut_slice()[table],
             &table_storage.as_slice()[table],
         )?;
         output::replace_const_type(budget, &mut const_tys.as_mut()[i], ty)?;
+        if let Some(catalog) = &mut catalog {
+            catalog.update_constant(budget, &world, i, &const_tys.as_ref()[i])?;
+        }
         // A module-level binding lives forever and may be read repeatedly.
         if world.is_linear_in(budget, module_id, &const_tys.as_ref()[i], &[])? {
             budget.work(1)?;
@@ -580,19 +660,44 @@ fn check_all(
         let module_id = world.fns[i].module;
         let ast = module_of(module_id);
         let table = table_index(module_id);
-        let (_, body) = definitions::BodyResult::check(budget, |previous, storage| {
-            infer::check_fn_body_in(
-                budget,
-                &world,
-                module_id,
-                ast,
-                FnId(i as u32),
-                const_tys.as_ref(),
-                previous,
-                storage,
-            )
-            .map(|checked| ((), checked))
-        })?;
+        let check = |recorder: Option<&definitions::LookupRecorder>| {
+            definitions::BodyResult::check(budget, |previous, storage| {
+                if recorder.is_some()
+                    && let Some(counters) = counters
+                {
+                    counters
+                        .executions
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                infer::check_fn_body_recording_in(
+                    budget,
+                    &world,
+                    module_id,
+                    ast,
+                    FnId(i as u32),
+                    const_tys.as_ref(),
+                    previous,
+                    storage,
+                    recorder,
+                )
+                .map(|checked| ((), checked))
+            })
+            .map(|(_, body)| body)
+        };
+        let body = match &mut pass {
+            Some(pass) => {
+                let catalog = catalog.as_ref().expect("inference catalog");
+                pass.body(
+                    budget,
+                    catalog,
+                    &catalog.keys.functions[i],
+                    module_id.0 as usize,
+                    world.fns[i].span,
+                    |recorder| check(Some(recorder)),
+                )?
+            }
+            None => check(None)?,
+        };
         body.assemble(
             budget,
             &mut tables.as_mut_slice()[table],
@@ -603,24 +708,63 @@ fn check_all(
         let module_id = world.tests[i].module;
         let ast = module_of(module_id);
         let table = table_index(module_id);
-        let (_, body) = definitions::BodyResult::check(budget, |previous, storage| {
-            infer::check_test_body_in(
-                budget,
-                &world,
-                module_id,
-                ast,
-                i,
-                const_tys.as_ref(),
-                previous,
-                storage,
-            )
-            .map(|checked| ((), checked))
-        })?;
+        let check = |recorder: Option<&definitions::LookupRecorder>| {
+            definitions::BodyResult::check(budget, |previous, storage| {
+                if recorder.is_some()
+                    && let Some(counters) = counters
+                {
+                    counters
+                        .executions
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                infer::check_test_body_recording_in(
+                    budget,
+                    &world,
+                    module_id,
+                    ast,
+                    i,
+                    const_tys.as_ref(),
+                    previous,
+                    storage,
+                    recorder,
+                )
+                .map(|checked| ((), checked))
+            })
+            .map(|(_, body)| body)
+        };
+        let body = match &mut pass {
+            Some(pass) => {
+                let catalog = catalog.as_ref().expect("inference catalog");
+                pass.body(
+                    budget,
+                    catalog,
+                    &catalog.keys.tests[i],
+                    module_id.0 as usize,
+                    world.tests[i].span,
+                    |recorder| check(Some(recorder)),
+                )?
+            }
+            None => check(None)?,
+        };
         body.assemble(
             budget,
             &mut tables.as_mut_slice()[table],
             &table_storage.as_slice()[table],
         )?;
+    }
+
+    let archive = pass.map(definitions::InferencePass::finish);
+    if let Some(bindings) = bindings {
+        transaction::retire::finish(budget, bindings, Ok(()))?;
+    }
+    if let Some(coordinates) = coordinates {
+        transaction::retire::finish(budget, coordinates, Ok(()))?;
+    }
+    if let Some(catalog) = catalog {
+        transaction::retire::finish(budget, catalog, Ok(()))?;
+    }
+    if let Some(request) = inference.as_mut() {
+        request.output = archive;
     }
 
     let id_count = ids.as_slice().len();

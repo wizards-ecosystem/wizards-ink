@@ -343,6 +343,7 @@ pub(super) struct Inputs<'a> {
 }
 
 pub(super) struct Context<'a> {
+    pub(super) lookups: Option<&'a crate::check::definitions::LookupRecorder>,
     pub(super) budget: &'a dyn Budget,
     pub(super) unifier_storage: &'a UnifierStorage,
     pub(super) world: &'a World,
@@ -356,6 +357,7 @@ pub(super) struct Context<'a> {
 impl Context<'_> {
     fn obligations(&self) -> obligations::Context<'_> {
         obligations::Context {
+            lookups: self.lookups,
             budget: self.budget,
             world: self.world,
             module: self.module,
