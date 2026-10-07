@@ -63,7 +63,7 @@ pub(in crate::check) fn check_reusing(
     };
     let mut outputs = outputs;
     let result = (|| {
-        ChannelShapes::solve(budget, world, &mut workspace)?;
+        ChannelShapes::solve(budget, world, &mut workspace, pass.as_deref_mut())?;
         deterministic_reach(
             budget,
             world,

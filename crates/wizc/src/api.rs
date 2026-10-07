@@ -467,6 +467,18 @@ impl Session {
         inference.results(request.control())
     }
 
+    pub fn shape_results_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<Vec<crate::check::ShapeResult>, CompilerError> {
+        let published = self.versions.published(request.control())?;
+        let inference = published
+            .inference
+            .as_ref()
+            .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+        inference.shape_results(request.control())
+    }
+
     #[doc(hidden)]
     pub fn retained(&self) -> RetainedCounts {
         RetainedCounts {

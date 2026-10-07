@@ -24,7 +24,7 @@ mod walker;
 
 pub use slots::SlotEffects;
 pub(crate) use solver::check;
-pub(in crate::check) use solver::check_reusing;
+pub(in crate::check) use solver::{check_reusing, components as recursive_components};
 pub(in crate::check) use summary::OrderedSet;
 pub use summary::{BehaviorFacet, CaptureOrigin, CaptureProvenance, FnEffects};
 
@@ -105,6 +105,12 @@ impl Retirement for SlotEffects {
 }
 
 impl Retirement for summary::OrderedSet<crate::check::types::FnId> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        summary::OrderedSet::retirement_work_in(self, budget)
+    }
+}
+
+impl Retirement for summary::OrderedSet<u32> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         summary::OrderedSet::retirement_work_in(self, budget)
     }

@@ -65,17 +65,17 @@ still consume source validation and retirement work, so each edit also records i
 published compiler request's cumulative work/storage usage and revision. At the initial
 harness checkpoint, definition-level inference reuse and global-summary identities were
 unavailable. The current harness consumes actual cumulative inference, linearity, effect,
-reach and contextual determinism execution/reuse counts, including speculative and
-discarded preparation work.
-Effect iterations and component solves remain distinct actual counters. It
+reach, contextual determinism and nominal channel-shape execution/reuse counts,
+including speculative and discarded preparation work. Effect and channel-shape
+iterations and component solves remain distinct actual counters. It
 compares opaque immutable result identities around edits, matching each owner at most
 once within its module, name and declaration kind; overloaded declarations cannot reuse
 one match twice. Optional absent owners are counted separately from changed owners.
 Identity snapshots have their own request usage and elapsed
 times, outside the edit latency, and are released before resident-memory observations.
-Channel-shape ownership is explicitly unavailable at this checkpoint, pending its
-genuine producer. Both tiers refuse missing phase evidence, so this checkpoint cannot
-establish final G-028 qualification. For each body-analysis phase, the known
+Channel-shape snapshots query actual struct and enum result owners separately from
+body results, with their own controlled requests. Both tiers refuse missing phase
+evidence. For each body-analysis phase, the known
 implementation edit must execute real work, reuse unchanged
 results, retain at least one actual owner and replace at least one body owner. Channel
 shapes instead require zero executions and complete owner retention for this numeric

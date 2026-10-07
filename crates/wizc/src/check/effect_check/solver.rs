@@ -120,7 +120,7 @@ pub(in crate::check) fn check_reusing(
         retire::finish(budget, slots, Ok(()))?;
     }
     let (mut analysis, mut bodies) = loop {
-        let components = components(budget, &graph)?;
+        let components = components(budget, &graph, |id| id.0 as usize)?;
         let mut analysis = new_analysis(budget, count, world.tests.len())?;
         for (index, candidate) in candidates.iter().enumerate() {
             if let Some(candidate) = candidate {
@@ -607,10 +607,10 @@ fn pop_index(budget: &dyn Budget, values: &mut Vec<usize>) -> Result<Option<usiz
     Ok(values.pop())
 }
 
-struct Components {
-    members: Vec<Vec<usize>>,
-    owners: Vec<usize>,
-    callers: Vec<Vec<usize>>,
+pub(in crate::check) struct Components {
+    pub(in crate::check) members: Vec<Vec<usize>>,
+    pub(in crate::check) owners: Vec<usize>,
+    pub(in crate::check) callers: Vec<Vec<usize>>,
 }
 
 impl Retirement for Components {
@@ -622,9 +622,10 @@ impl Retirement for Components {
     }
 }
 
-fn components(
+pub(in crate::check) fn components<T: Copy>(
     budget: &dyn Budget,
-    graph: &[OrderedSet<FnId>],
+    graph: &[OrderedSet<T>],
+    index: impl Fn(T) -> usize,
 ) -> Result<Components, CompilerError> {
     use crate::check::transaction::retire::{self, admit};
     let count = graph.len();
@@ -645,7 +646,7 @@ fn components(
     for (caller, edges) in graph.iter().enumerate() {
         for callee in edges.iter() {
             budget.work(1)?;
-            let callee = callee.0 as usize;
+            let callee = index(*callee);
             if callee >= count {
                 return Err(budget.stop_error(CompilerError::Invalidated));
             }
@@ -674,7 +675,7 @@ fn components(
             if let Some(callee) = graph[node].as_slice().get(positions[node]) {
                 budget.work(2)?;
                 positions[node] += 1;
-                let next = callee.0 as usize;
+                let next = index(*callee);
                 if !visited[next] {
                     visited[next] = true;
                     push_index(budget, &mut stack, &mut stack_capacity, next)?;

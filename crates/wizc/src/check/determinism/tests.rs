@@ -1864,7 +1864,7 @@ fn full_pass_phase_usage(fixture: &mut Fixture) -> FullPassPhaseUsage {
 
     let mut outputs = Outputs::new(&outputs_control, tables.len()).unwrap();
     let mut workspace = Workspace::new(&workspace_control).unwrap();
-    ChannelShapes::solve(&shapes_control, world, &mut workspace).unwrap();
+    ChannelShapes::solve(&shapes_control, world, &mut workspace, None).unwrap();
     deterministic_reach(
         &reach_control,
         world,
@@ -1946,14 +1946,14 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
     let expected = FullPassPhaseUsage {
         outputs_construction: determinism_usage(15, 224, 0),
         workspace_construction: determinism_usage(70, 2_240, 0),
-        channel_shapes: determinism_usage(534, 7_480, 0),
+        channel_shapes: determinism_usage(966, 14_784, 0),
         deterministic_reach: determinism_usage(709, 8_864, 0),
         checker_scan: determinism_usage(56_099, 659_100, 1),
         workspace_retirement: determinism_usage(10_730, 8_256, 0),
         output_publication: determinism_usage(19, 32, 0),
     };
     assert_eq!(usage, expected);
-    assert_eq!(expected.total(), determinism_usage(68_176, 686_196, 1));
+    assert_eq!(expected.total(), determinism_usage(68_608, 693_500, 1));
     assert_eq!(
         fixture.diagnostics()[0].code,
         "deterministic-channel-aliased"
@@ -1962,8 +1962,8 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
 
 #[test]
 fn full_pass_has_fixed_exact_and_one_under_resource_boundaries() {
-    const WORK: u64 = 68_176;
-    const STORAGE: u64 = 686_196;
+    const WORK: u64 = 68_608;
+    const STORAGE: u64 = 693_500;
     const DIAGNOSTICS: u64 = 1;
 
     let measured = CompilerControl::new(CompilerProfile::default());
@@ -2184,7 +2184,7 @@ fn observe_external_value(
     };
     let mut outputs = outputs;
     let result = (|| {
-        ChannelShapes::solve(budget, &fixture.world, &mut workspace)?;
+        ChannelShapes::solve(budget, &fixture.world, &mut workspace, None)?;
         ready();
         let before = control.usage();
         let value = {

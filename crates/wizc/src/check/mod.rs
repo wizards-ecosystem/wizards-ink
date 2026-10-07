@@ -411,7 +411,8 @@ pub(crate) fn check_loaded_program(
 
 pub use definitions::{
     DeterminismResultIdentity, EffectResultIdentity, InferenceKind, InferenceResult,
-    InferenceResultIdentity, LinearityResultIdentity, ReachResultIdentity,
+    InferenceResultIdentity, LinearityResultIdentity, ReachResultIdentity, ShapeKind, ShapeResult,
+    ShapeResultIdentity,
 };
 pub(crate) use definitions::{
     InferenceArchive, InferenceCounters, InferenceRequest, with_inference_sources,

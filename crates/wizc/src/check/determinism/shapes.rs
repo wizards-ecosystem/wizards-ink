@@ -27,8 +27,9 @@ impl ChannelShapes {
         budget: &dyn Budget,
         world: &World,
         workspace: &mut Workspace<'_>,
+        pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
     ) -> Result<(), CompilerError> {
-        solver::solve(budget, world, workspace)
+        solver::solve(budget, world, workspace, pass)
     }
 
     pub(super) fn may_hold(

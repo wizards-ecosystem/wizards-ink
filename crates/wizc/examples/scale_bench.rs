@@ -276,7 +276,9 @@ fn semantic_counts(value: wizc::SemanticQueryCounts) -> Value {
         "effect_executions":value.effect_executions,"effect_reuses":value.effect_reuses,
         "effect_iterations":value.effect_iterations,"effect_component_solves":value.effect_component_solves,
         "reach_executions":value.reach_executions,"reach_reuses":value.reach_reuses,
-        "determinism_executions":value.determinism_executions,"determinism_reuses":value.determinism_reuses})
+        "determinism_executions":value.determinism_executions,"determinism_reuses":value.determinism_reuses,
+        "channel_shape_executions":value.shape_executions,"channel_shape_reuses":value.shape_reuses,
+        "channel_shape_iterations":value.shape_iterations,"channel_shape_component_solves":value.shape_component_solves})
 }
 
 fn semantic_delta(before: wizc::SemanticQueryCounts, after: wizc::SemanticQueryCounts) -> Value {
@@ -315,6 +317,45 @@ fn phase_identity_comparison<T: PartialEq>(
     after: &[wizc::check::InferenceResult],
     select: fn(&wizc::check::InferenceResult) -> Option<&T>,
 ) -> Value {
+    owner_identity_comparison(
+        before,
+        after,
+        |row| (&row.module, &row.name, format!("{:?}", row.kind)),
+        select,
+    )
+}
+
+fn shape_identities(
+    session: &Session,
+) -> Result<(Vec<wizc::check::ShapeResult>, Value), CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let (rows, elapsed) = timed(|| session.shape_results_with_request(&request));
+    let rows = rows?;
+    request.try_publish()?;
+    Ok((
+        rows,
+        json!({"elapsed_ns":elapsed,"compiler_usage":usage(&request)}),
+    ))
+}
+
+fn shape_identity_comparison(
+    before: Vec<wizc::check::ShapeResult>,
+    after: Vec<wizc::check::ShapeResult>,
+) -> Value {
+    owner_identity_comparison(
+        &before,
+        &after,
+        |row| (&row.module, &row.name, format!("{:?}", row.kind)),
+        |row| Some(&row.identity),
+    )
+}
+
+fn owner_identity_comparison<R, T: PartialEq>(
+    before: &[R],
+    after: &[R],
+    key: fn(&R) -> (&str, &str, String),
+    select: fn(&R) -> Option<&T>,
+) -> Value {
     let mut groups = std::collections::HashMap::<_, Vec<_>>::new();
     let mut present_before = 0;
     for row in before {
@@ -322,10 +363,7 @@ fn phase_identity_comparison<T: PartialEq>(
             continue;
         };
         present_before += 1;
-        groups
-            .entry((&row.module, &row.name, format!("{:?}", row.kind)))
-            .or_default()
-            .push(identity);
+        groups.entry(key(row)).or_default().push(identity);
     }
     let mut retained = 0;
     let mut present_after = 0;
@@ -334,7 +372,7 @@ fn phase_identity_comparison<T: PartialEq>(
             continue;
         };
         present_after += 1;
-        if let Some(previous) = groups.get_mut(&(&row.module, &row.name, format!("{:?}", row.kind)))
+        if let Some(previous) = groups.get_mut(&key(row))
             && let Some(index) = previous.iter().position(|old| *old == identity)
         {
             previous.swap_remove(index);
@@ -357,8 +395,7 @@ fn identity_comparison(
         "linearity":phase_identity_comparison(&before, &after, |row| row.linearity_identity.as_ref()),
         "effect":phase_identity_comparison(&before, &after, |row| row.effect_identity.as_ref()),
         "reach":phase_identity_comparison(&before, &after, |row| row.reach_identity.as_ref()),
-        "determinism":phase_identity_comparison(&before, &after, |row| row.determinism_identity.as_ref()),
-        "channel_shape":{"status":"unavailable","reason":"producer not present at this source revision"}
+        "determinism":phase_identity_comparison(&before, &after, |row| row.determinism_identity.as_ref())
     });
     report["identity"] = json!(
         "actual opaque Arc-backed result equality; one-to-one within module/name/kind, including overloads; absent optional owners reported separately"
@@ -392,6 +429,7 @@ fn edit_sample(session: &mut Session, file: &str, source: &str) -> Value {
     let before = session.query_counts();
     let semantic_before = session.semantic_query_counts();
     let before_identity = identities(session);
+    let before_shapes = shape_identities(session);
     let revision = session.revision(file).ok().flatten();
     let request = CompilerRequest::new(CompilerProfile::default());
     let (outcome, ns) = timed(|| {
@@ -405,17 +443,34 @@ fn edit_sample(session: &mut Session, file: &str, source: &str) -> Value {
         }
         diagnostics(session)
     });
-    let identity = match (before_identity, identities(session)) {
-        (Ok((before, before_measurement)), Ok((after, after_measurement))) => {
+    let identity = match (
+        before_identity,
+        identities(session),
+        before_shapes,
+        shape_identities(session),
+    ) {
+        (
+            Ok((before, before_measurement)),
+            Ok((after, after_measurement)),
+            Ok((before_shapes, before_shape_measurement)),
+            Ok((after_shapes, after_shape_measurement)),
+        ) => {
             let mut compared = identity_comparison(before, after);
+            compared["phases"]["channel_shape"] =
+                shape_identity_comparison(before_shapes, after_shapes);
             compared["before_measurement"] = before_measurement;
             compared["after_measurement"] = after_measurement;
+            compared["before_shape_measurement"] = before_shape_measurement;
+            compared["after_shape_measurement"] = after_shape_measurement;
             compared["timing_scope"] = json!(
                 "snapshot collection and comparison excluded from elapsed_ns; snapshots released here"
             );
             compared
         }
-        (Err(error), _) | (_, Err(error)) => failure(&error),
+        (Err(error), _, _, _)
+        | (_, Err(error), _, _)
+        | (_, _, Err(error), _)
+        | (_, _, _, Err(error)) => failure(&error),
     };
     json!({"elapsed_ns":ns,"outcome":outcome.unwrap_or_else(|error|failure(&error)),"query_counts":counts!(before,session.query_counts()),"semantic_query_counts":semantic_delta(semantic_before,session.semantic_query_counts()),"result_identities":identity,"revision_before":revision,"revision_after":session.revision(file).ok().flatten(),"compiler_usage":usage(&request),"compiler_usage_scope":"candidate preparation and publication; outcome.compiler_usage records the subsequent separate diagnostics request"})
 }
@@ -862,8 +917,19 @@ mod tests {
         }
         assert_eq!(
             edit["result_identities"]["phases"]["channel_shape"]["status"],
-            "unavailable"
+            "completed"
         );
+        assert_eq!(edit["semantic_query_counts"]["channel_shape_executions"], 0);
+        assert!(
+            edit["semantic_query_counts"]["channel_shape_reuses"]
+                .as_u64()
+                .unwrap()
+                > 0
+        );
+        let shapes = &edit["result_identities"]["phases"]["channel_shape"];
+        assert!(shapes["same_immutable_result"].as_u64().unwrap() > 0);
+        assert_eq!(shapes["before"], shapes["same_immutable_result"]);
+        assert_eq!(shapes["after"], shapes["same_immutable_result"]);
 
         let published = session.source("main.wzi").unwrap().unwrap().to_string();
         let revision = session.revision("main.wzi").unwrap();
@@ -920,6 +986,94 @@ mod tests {
             client_result(7, failed),
             vec![json!({"client":7,"repeat":null,"status":"worker-panic"})]
         );
+    }
+
+    #[test]
+    fn nominal_shape_queries_preserve_published_owners_and_measure_real_edits() {
+        let source = "struct Item { value: Int }\nenum Choice { Empty, Full(Item) }\nfn answer() -> Int { 1 }\nfn main() {}\n";
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let mut session = Session::from_buffer_with_request(&request, "main.wzi", source).unwrap();
+        request.try_publish().unwrap();
+        let (original, _) = shape_identities(&session).unwrap();
+        assert_eq!(
+            original.iter().filter(|row| row.module == "main").count(),
+            2
+        );
+        assert!(
+            original
+                .iter()
+                .any(|row| row.name == "Item" && row.kind == wizc::check::ShapeKind::Struct)
+        );
+        assert!(
+            original
+                .iter()
+                .any(|row| row.name == "Choice" && row.kind == wizc::check::ShapeKind::Enum)
+        );
+
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let rows = session.shape_results_with_request(&measured).unwrap();
+        measured.try_publish().unwrap();
+        let measured_usage = measured.usage();
+        drop(rows);
+        for (work, storage, succeeds) in [
+            (measured_usage.work, measured_usage.storage, true),
+            (measured_usage.work - 1, measured_usage.storage, false),
+            (measured_usage.work, measured_usage.storage - 1, false),
+        ] {
+            let mut limits = CompilerProfile::default().limits();
+            limits.work = work;
+            limits.storage = storage;
+            let request = CompilerRequest::new(limits.validate().unwrap());
+            let result = session.shape_results_with_request(&request);
+            if succeeds {
+                let rows = result.unwrap();
+                request.try_publish().unwrap();
+                assert_eq!(request.usage(), measured_usage);
+                assert_eq!(rows.len(), original.len());
+            } else {
+                assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+                assert!(request.try_publish().is_err());
+            }
+        }
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        cancelled.cancel_handle().cancel();
+        assert!(matches!(
+            session.shape_results_with_request(&cancelled),
+            Err(CompilerError::Cancelled)
+        ));
+        let withdrawn = CompilerRequest::new(CompilerProfile::default());
+        let rows = session.shape_results_with_request(&withdrawn).unwrap();
+        withdrawn.cancel_handle().cancel();
+        assert!(matches!(
+            withdrawn.try_publish(),
+            Err(CompilerError::Cancelled)
+        ));
+        drop(rows);
+        let (unchanged, _) = shape_identities(&session).unwrap();
+        let compared = shape_identity_comparison(original, unchanged);
+        assert_eq!(compared["before"], compared["same_immutable_result"]);
+        assert_eq!(compared["after"], compared["same_immutable_result"]);
+
+        let changed = source.replace("value: Int", "value: Channel<Int>");
+        let edit = edit_sample(&mut session, "main.wzi", &changed);
+        assert_eq!(edit["outcome"]["errors"], 0);
+        let counts = &edit["semantic_query_counts"];
+        assert_eq!(counts["channel_shape_executions"], 2);
+        assert_eq!(counts["channel_shape_component_solves"], 2);
+        assert!(counts["channel_shape_iterations"].as_u64().unwrap() >= 2);
+        let owners = &edit["result_identities"]["phases"]["channel_shape"];
+        assert_eq!(owners["unmatched_before"], 2);
+        assert_eq!(owners["unmatched_after"], 2);
+        assert!(owners["same_immutable_result"].as_u64().unwrap() > 0);
+        let fresh_request = CompilerRequest::new(CompilerProfile::default());
+        let fresh =
+            Session::from_buffer_with_request(&fresh_request, "main.wzi", &changed).unwrap();
+        fresh_request.try_publish().unwrap();
+        assert_eq!(
+            session.checked.module_tables(),
+            fresh.checked.module_tables()
+        );
+        assert_eq!(session.checked.effects().fns, fresh.checked.effects().fns);
     }
 
     #[test]

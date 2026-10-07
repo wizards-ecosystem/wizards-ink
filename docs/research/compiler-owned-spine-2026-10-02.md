@@ -912,3 +912,49 @@ callable-field comparison control preserves its original acceptance. Receiver-vi
 lifecycle controls include the fourth unifier-root obligation for the canonical-term
 head map; the admission counts change only from one three-work obligation to one
 four-work obligation, and every existing abnormal-exit injection remains exercised.
+
+### 2026-10-07: Immutable nominal channel formulas and recursive propagation
+
+Channel-shape analysis now retains one actual immutable result per struct or enum.
+Each result owns its declared outline and complete channel formula: an unconditional
+channel flag and the ordered generic parameter positions that may contribute a
+channel. Dependencies retain stable nominal identities and the exact formulas read.
+They retain no prior archive or recursive result graph. Revalidation uses full identity
+comparisons after fingerprint lookup and compares complete dependency formulas.
+
+The current nominal graph uses the same iterative recursive-component decomposition
+as function effects. Changed components start from empty formulas, including every
+member of a cycle; propagation wakes only dependents in that component. A client
+retains its actual result when its declaration and consumed formulas are unchanged,
+even when a dependency was recomputed. Removing a channel seed or recursive edge can
+therefore remove obsolete facts. Fresh checking uses the same solver and type walker.
+
+The controlled archive query returns separate `ShapeResult` rows for nominal
+declarations, with actual `ShapeResultIdentity` ownership. The four `shape_*` semantic
+counters distinguish evaluated nominal definitions, reused owners, fixed-point
+evaluations and dirty components. These results are separate from function inference
+rows. `Session::shape_results_with_request` reads the published archive through the
+existing controlled lookup. The scale harness compares these actual nominal owners
+separately from body owners and records each snapshot request outside edit latency.
+Public-query controls retain every owner through budget refusal and cancellation,
+including cancellation after acquisition but before publication. Adding a channel to
+a struct replaces that struct and its enum consumer; their results equal fresh
+checking, and unrelated nominal owners remain shared.
+
+Controls cover unchanged body edits, unchanged dependency formulas, recursive growth
+and shrinkage, removed edges, generic parameter-bit removal, and shifted struct and
+enum IDs. Checked tables and effect summaries equal fresh checking. Archive/query
+construction and normal payload retirement retain exact and one-under limits plus
+every admission and poll error, cancellation and panic control. Sixteen nominal edits
+retain only the active and spare archive owners and explicitly retained query results;
+displaced result owners expire after those owners release them.
+
+The fixed fresh-pass fixture now builds and retires the nominal dependency graph,
+component stacks and ownership vectors before emitting the same formulas. Only its
+channel-shape phase changes: 534 work / 7,480 storage becomes 966 / 14,784, a delta of
+432 / 7,304. Its other six phase bills remain identical; the exact total becomes
+68,424 / 691,764 with one diagnostic. This is the standalone source bill before the
+separately reviewed consuming-slice correction, whose additional 184 / 1,736 must
+remain in the integrated total of 68,608 / 693,500. No request ceiling or refusal
+assertion is relaxed.
+Final scale qualification remains pending.
