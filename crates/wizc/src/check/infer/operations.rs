@@ -1,4 +1,5 @@
 use super::*;
+use crate::check::transaction::retire;
 use crate::compiler_control::materialize::{append_text, text_eq};
 
 impl Checker<'_> {
@@ -379,66 +380,148 @@ impl Checker<'_> {
         Ok(None)
     }
 
-    pub(super) fn place_type_only(&mut self, mut expr: ExprId) -> CheckResult<Ty> {
-        let mut pending = Vec::new();
+    pub(super) fn place_type_only(&mut self, expr: ExprId) -> CheckResult<Ty> {
+        self.place_type_and_resource_ancestor(expr)
+            .map(|(ty, _)| ty)
+    }
+
+    fn place_type_and_resource_ancestor(&mut self, mut expr: ExprId) -> CheckResult<(Ty, bool)> {
+        self.budget.nodes(1)?;
+        let mut pending = retire::admit(self.budget, 1, Vec::new)?;
         let mut capacity = 0;
-        let mut ty = loop {
-            self.budget.work(1)?;
-            match &self.ast.expr(expr).kind {
-                ExprKind::Name(name) => {
-                    break match self.resolve_name(name)? {
-                        Resolved::Value(_, ty) => ty,
-                        _ => materialize::error_type(self.budget)?,
-                    };
-                }
-                ExprKind::Field {
-                    base,
-                    optional: false,
-                    ..
-                }
-                | ExprKind::Index { base, .. } => {
-                    let required = pending
-                        .len()
-                        .checked_add(1)
-                        .ok_or_else(|| self.budget.overflow_error())?;
-                    reserve_vec(self.budget, &mut pending, &mut capacity, required)?;
-                    self.budget.nodes(1)?;
-                    pending.push(expr);
-                    expr = *base;
-                }
-                _ => break materialize::error_type(self.budget)?,
-            }
-        };
-        while !pending.is_empty() {
-            self.budget.work(1)?;
-            let expr = pending.pop().expect("a pending inference step");
-            ty = match &self.ast.expr(expr).kind {
-                ExprKind::Field { name, .. } => match self.shallow(&ty)? {
-                    Ty::Struct(id, ref args) => match self.place_field_index(id, &name.text)? {
-                        Some(index) => {
-                            self.instantiate_ty(&self.world.struct_info(id).fields[index].1, args)?
-                        }
-                        None => materialize::error_type(self.budget)?,
-                    },
-                    _ => materialize::error_type(self.budget)?,
-                },
-                ExprKind::Index { .. } => {
-                    let base = self.shallow(&ty)?;
-                    self.budget.lookup(4)?;
-                    match crate::check::index_projection_in(
-                        self.budget,
-                        &base,
-                        self.tables.index_kind.get(&expr).copied(),
-                    )? {
-                        Some((ty, _)) => ty,
-                        None => materialize::error_type(self.budget)?,
+        let result = (|| {
+            let mut ty = loop {
+                self.budget.work(1)?;
+                match &self.ast.expr(expr).kind {
+                    ExprKind::Name(name) => {
+                        break match self.resolve_name(name)? {
+                            Resolved::Value(_, ty) => ty,
+                            _ => materialize::error_type(self.budget)?,
+                        };
                     }
+                    ExprKind::Field {
+                        base,
+                        optional: false,
+                        ..
+                    }
+                    | ExprKind::Index { base, .. } => {
+                        let required = pending
+                            .len()
+                            .checked_add(1)
+                            .ok_or_else(|| self.budget.overflow_error())?;
+                        reserve_vec(self.budget, &mut pending, &mut capacity, required)?;
+                        self.budget.nodes(1)?;
+                        pending.push(retire::admit_fixed(self.budget, || expr)?);
+                        expr = *base;
+                    }
+                    _ => break materialize::error_type(self.budget)?,
                 }
-                _ => unreachable!("place projection"),
             };
+            let mut resource_ancestor = false;
+            while !pending.is_empty() {
+                self.budget.work(2)?;
+                let expr = pending.pop().expect("a pending inference step");
+                let base = match self.shallow(&ty) {
+                    Ok(base) => base,
+                    Err(error) => return Err(retire::reject_owner(self.budget, ty, error)),
+                };
+                let projected = (|| {
+                    self.budget.lookup(4)?;
+                    resource_ancestor |= self.world.is_resource(&base);
+                    match &self.ast.expr(expr).kind {
+                        ExprKind::Field { name, .. } => match &base {
+                            Ty::Struct(id, args) => {
+                                match self.place_field_index(*id, &name.text)? {
+                                    Some(index) => self.instantiate_ty(
+                                        &self.world.struct_info(*id).fields[index].1,
+                                        args,
+                                    ),
+                                    None => materialize::error_type(self.budget),
+                                }
+                            }
+                            _ => materialize::error_type(self.budget),
+                        },
+                        ExprKind::Index { .. } => {
+                            self.budget.lookup(4)?;
+                            match crate::check::index_projection_in(
+                                self.budget,
+                                &base,
+                                self.tables.index_kind.get(&expr).copied(),
+                            )? {
+                                Some((ty, _)) => Ok(ty),
+                                None => materialize::error_type(self.budget),
+                            }
+                        }
+                        _ => unreachable!("place projection"),
+                    }
+                })();
+                let next = match projected {
+                    Ok(next) => next,
+                    Err(error) => {
+                        let error = retire::reject_owner(self.budget, base, error);
+                        return Err(retire::reject_owner(self.budget, ty, error));
+                    }
+                };
+                retire::finish(self.budget, base, Ok(()))?;
+                retire::finish(self.budget, ty, Ok(()))?;
+                ty = next;
+            }
+            self.budget.poll()?;
+            Ok((ty, resource_ancestor))
+        })();
+        match result {
+            Ok(value) => {
+                retire::finish(self.budget, pending, Ok(()))?;
+                Ok(value)
+            }
+            Err(error) => Err(retire::reject_owner(self.budget, pending, error)),
         }
-        self.budget.poll()?;
-        Ok(ty)
+    }
+
+    fn check_inout_resource_ancestor(&mut self, expr: ExprId) -> CheckResult<()> {
+        self.budget.work(1)?;
+        if !matches!(
+            self.ast.expr(expr).kind,
+            ExprKind::Field { .. } | ExprKind::Index { .. }
+        ) {
+            return Ok(());
+        }
+        let (ty, ancestor) = self.place_type_and_resource_ancestor(expr)?;
+        let result = (|| {
+            if !ancestor {
+                return Ok(false);
+            }
+            let resolved = self.resolve(&ty)?;
+            let linear =
+                self.world
+                    .is_linear_in(self.budget, self.module_id, &resolved, &self.param_bounds);
+            retire::finish(self.budget, resolved, linear)
+        })();
+        if retire::finish(self.budget, ty, result)? {
+            self.error(
+                "resource-field",
+                self.ast.expr(expr).span,
+                "a declared resource is one linear leaf; its fields cannot be moved out separately",
+            )?;
+        }
+        Ok(())
+    }
+
+    fn check_inout_resource_ancestors(
+        &mut self,
+        args: &[ast::Arg],
+        receiver: Option<ExprId>,
+    ) -> CheckResult<()> {
+        if let Some(receiver) = receiver {
+            self.check_inout_resource_ancestor(receiver)?;
+        }
+        for arg in args {
+            self.budget.work(1)?;
+            if arg.is_ref {
+                self.check_inout_resource_ancestor(arg.value)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn check_exclusivity(
@@ -447,6 +530,7 @@ impl Checker<'_> {
         receiver: Option<ExprId>,
         span: Span,
     ) -> CheckResult<()> {
+        self.check_inout_resource_ancestors(args, receiver)?;
         let diagnostics =
             Exclusivity::new(self.budget, self.ast, &self.tables).call(args, receiver, span)?;
         self.extend_diagnostics(diagnostics)

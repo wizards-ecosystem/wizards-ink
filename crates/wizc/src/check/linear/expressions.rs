@@ -14,7 +14,7 @@ impl<'a> Walk<'a> {
             && let Some((slot, path)) = self.linear_place(expr)?
         {
             if matches!(usage, Use::Value) {
-                self.take_path(slot, path, span)?;
+                self.take_path(slot, path, span, self.has_resource_ancestor(expr)?)?;
             } else {
                 self.read_path(slot, path.as_slice(), span)?;
                 path.finish(self.budget)?;

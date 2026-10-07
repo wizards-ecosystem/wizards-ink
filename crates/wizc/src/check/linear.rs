@@ -787,7 +787,7 @@ impl<'a> Walk<'a> {
                 .map(|status| &status.ownership),
             Some(Ownership::Live { .. })
         ) {
-            self.take_path(slot, Path::new(self.budget)?, self.expr_span(expr)?)?;
+            self.take_path(slot, Path::new(self.budget)?, self.expr_span(expr)?, false)?;
         }
         Ok(())
     }
@@ -1043,12 +1043,36 @@ impl<'a> Walk<'a> {
         budgeted_truncate(self.budget, &mut self.block_starts, last, 1)
     }
 
-    fn take_path(&mut self, slot: u32, path: Path, span: Span) -> Result<()> {
+    fn has_resource_ancestor(&self, mut expr: ExprId) -> Result<bool> {
+        loop {
+            let base = match self.expr_kind(expr)? {
+                ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => *base,
+                _ => return Ok(false),
+            };
+            self.budget.lookup(4)?;
+            if let Some(ty) = self.tables.expr_tys.get(&base) {
+                self.budget.lookup(4)?;
+                if self.world.is_resource(ty) {
+                    return Ok(true);
+                }
+            }
+            expr = base;
+        }
+    }
+
+    fn take_path(
+        &mut self,
+        slot: u32,
+        path: Path,
+        span: Span,
+        resource_ancestor: bool,
+    ) -> Result<()> {
         let Some(status) = self.state.get(self.budget, slot)? else {
             return path.finish(self.budget);
         };
         self.budget.work(1)?;
-        let resource_field = !path.is_empty() && self.world.is_resource(status.ty);
+        let resource_field =
+            resource_ancestor || (!path.is_empty() && self.world.is_resource(status.ty));
         let borrowed = matches!(status.ownership, Ownership::Borrowed);
         if resource_field {
             self.report_fixit(

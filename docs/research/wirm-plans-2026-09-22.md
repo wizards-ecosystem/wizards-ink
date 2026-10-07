@@ -511,3 +511,29 @@ claims (1), Core law (4), law (17), links (2), program (8), records (10), and th
 The integration owner runs the merge checkpoint and retains the source-bound corpus
 bytecode, portable bytes, memory counters and cost baseline before step 3. These unit
 and documentation results do not substitute for that checkpoint.
+
+## 2026-10-07: nominal resource ancestors
+
+The checker now rejects a separate linear transfer through any enclosing declared
+resource, including an `inout` argument or receiver. This enforces the existing
+[resource leaf rule](../spec/12-resources.md): an ordinary wrapper around a resource
+does not make that resource's linear fields independently transferable. The selected
+whole resource remains legal, as do partial moves through ordinary aggregates, `Copy`
+field access, and consuming patterns.
+
+Inference extends its existing iterative place-type traversal to record strict
+resource ancestors. It substitutes generic field types and uses the function's bounds
+to classify the selected value. The linearity pass reads its already resolved types
+for by-value transfers. Neither path evaluates the place again or creates another
+linear expression owner. The traversal admits its owned path storage and retirement
+before construction; controls interrupt every charge and poll with a work limit,
+cancellation, or panic and verify complete inference rollback, including diagnostics.
+Source controls cover explicit, named and method calls, a consuming collection builtin,
+generic `Copy` bounds, nested ordinary wrappers and indexed resource ancestors.
+
+This checker correction does not change runtime seating or writeback cleanup. The
+later source-move and delivery stages must still preserve the original `Copy` field
+inside its resource when an `inout` call fails, and subtract only actual ownership
+transfers from failed-writeback plans. Step 3's representation comparison remains
+bound to its earlier source revision; it cannot absorb this semantic change into its
+equivalence claim.
