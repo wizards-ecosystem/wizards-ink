@@ -121,7 +121,6 @@ pub(in crate::check::world) fn signature<M: Producer>(
     params: Vec<Ty>,
     ret: Ty,
     kind: Builtin,
-    first_inout: bool,
 ) -> Result<BuiltinSig, M::Error> {
     record(meter, || {
         Ok(BuiltinSig {
@@ -130,7 +129,7 @@ pub(in crate::check::world) fn signature<M: Producer>(
             params,
             ret,
             kind,
-            first_inout,
+            first_inout: crate::check::world::builtin_first_inout(kind),
         })
     })
 }

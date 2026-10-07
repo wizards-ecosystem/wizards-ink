@@ -7,27 +7,27 @@ pub(super) fn append<M: BootstrapProducer>(
 ) -> Result<(), M::Error> {
     use Builtin as B;
 
-    append_sequence![meter, output, capacity; signature(meter, "List", 1, sequence![meter; ], unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?, B::ListNew, false)?,
-signature(meter, "Map", 2, sequence![meter; ], map(meter, leaf(meter, || Ty::Param(0))?, leaf(meter, || Ty::Param(1))?)?, B::MapNew, false)?,
-signature(meter, "Set", 1, sequence![meter; ], unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?, B::SetNew, false)?,
-signature(meter, "Deque", 1, sequence![meter; ], unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Deque)?, B::DequeNew, false)?,
-signature(meter, "print", 0, sequence![meter; leaf(meter, || Ty::Str)?], tuple(meter, sequence![meter; ])?, B::Print, false)?,
-signature(meter, "panic", 0, sequence![meter; leaf(meter, || Ty::Str)?], leaf(meter, || Ty::Never)?, B::Panic, false)?,
-signature(meter, "sqrt", 0, sequence![meter; leaf(meter, || Ty::Float)?], leaf(meter, || Ty::Float)?, B::Sqrt, false)?,
-signature(meter, "abs", 0, sequence![meter; leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::AbsInt, false)?,
-signature(meter, "abs", 0, sequence![meter; leaf(meter, || Ty::Float)?], leaf(meter, || Ty::Float)?, B::AbsFloat, false)?,
-signature(meter, "min", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::MinInt, false)?,
-signature(meter, "min", 0, sequence![meter; leaf(meter, || Ty::Float)?, leaf(meter, || Ty::Float)?], leaf(meter, || Ty::Float)?, B::MinFloat, false)?,
-signature(meter, "max", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::MaxInt, false)?,
-signature(meter, "max", 0, sequence![meter; leaf(meter, || Ty::Float)?, leaf(meter, || Ty::Float)?], leaf(meter, || Ty::Float)?, B::MaxFloat, false)?,
-signature(meter, "Float", 0, sequence![meter; leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Float)?, B::FloatOf, false)?,
-signature(meter, "Int", 0, sequence![meter; leaf(meter, || Ty::Float)?], leaf(meter, || Ty::Int)?, B::IntOf, false)?,
-signature(meter, "bit_and", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::BitAnd, false)?,
-signature(meter, "bit_or", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::BitOr, false)?,
-signature(meter, "bit_xor", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::BitXor, false)?,
-signature(meter, "bit_not", 0, sequence![meter; leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::BitNot, false)?,
-signature(meter, "shl", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::Shl, false)?,
-signature(meter, "shr", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::Shr, false)?];
+    append_sequence![meter, output, capacity; signature(meter, "List", 1, sequence![meter; ], unary(meter, leaf(meter, || Ty::Param(0))?, Ty::List)?, B::ListNew)?,
+signature(meter, "Map", 2, sequence![meter; ], map(meter, leaf(meter, || Ty::Param(0))?, leaf(meter, || Ty::Param(1))?)?, B::MapNew)?,
+signature(meter, "Set", 1, sequence![meter; ], unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Set)?, B::SetNew)?,
+signature(meter, "Deque", 1, sequence![meter; ], unary(meter, leaf(meter, || Ty::Param(0))?, Ty::Deque)?, B::DequeNew)?,
+signature(meter, "print", 0, sequence![meter; leaf(meter, || Ty::Str)?], tuple(meter, sequence![meter; ])?, B::Print)?,
+signature(meter, "panic", 0, sequence![meter; leaf(meter, || Ty::Str)?], leaf(meter, || Ty::Never)?, B::Panic)?,
+signature(meter, "sqrt", 0, sequence![meter; leaf(meter, || Ty::Float)?], leaf(meter, || Ty::Float)?, B::Sqrt)?,
+signature(meter, "abs", 0, sequence![meter; leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::AbsInt)?,
+signature(meter, "abs", 0, sequence![meter; leaf(meter, || Ty::Float)?], leaf(meter, || Ty::Float)?, B::AbsFloat)?,
+signature(meter, "min", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::MinInt)?,
+signature(meter, "min", 0, sequence![meter; leaf(meter, || Ty::Float)?, leaf(meter, || Ty::Float)?], leaf(meter, || Ty::Float)?, B::MinFloat)?,
+signature(meter, "max", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::MaxInt)?,
+signature(meter, "max", 0, sequence![meter; leaf(meter, || Ty::Float)?, leaf(meter, || Ty::Float)?], leaf(meter, || Ty::Float)?, B::MaxFloat)?,
+signature(meter, "Float", 0, sequence![meter; leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Float)?, B::FloatOf)?,
+signature(meter, "Int", 0, sequence![meter; leaf(meter, || Ty::Float)?], leaf(meter, || Ty::Int)?, B::IntOf)?,
+signature(meter, "bit_and", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::BitAnd)?,
+signature(meter, "bit_or", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::BitOr)?,
+signature(meter, "bit_xor", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::BitXor)?,
+signature(meter, "bit_not", 0, sequence![meter; leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::BitNot)?,
+signature(meter, "shl", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::Shl)?,
+signature(meter, "shr", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::Shr)?];
     Ok(())
 }
 

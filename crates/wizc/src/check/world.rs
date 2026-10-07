@@ -935,6 +935,128 @@ pub enum Builtin {
     ChanClose,
 }
 
+pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
+    use Builtin::*;
+    match kind {
+        ListPush | ListPop | ListSwap | ListSort | MapRemove | SetAdd | SetRemove
+        | DequePushFront | DequePushBack | DequePopFront | DequePopBack | HeapPush | HeapPop => {
+            true
+        }
+        ListNew
+        | MapNew
+        | SetNew
+        | DequeNew
+        | Print
+        | Panic
+        | Sqrt
+        | AbsInt
+        | AbsFloat
+        | MinInt
+        | MinFloat
+        | MaxInt
+        | MaxFloat
+        | FloatOf
+        | IntOf
+        | BitAnd
+        | BitOr
+        | BitXor
+        | BitNot
+        | Shl
+        | Shr
+        | CheckedAddInt
+        | CheckedAddFloat
+        | CheckedSubInt
+        | CheckedSubFloat
+        | CheckedMulInt
+        | CheckedMulFloat
+        | CheckedDivInt
+        | CheckedDivFloat
+        | CheckedRemInt
+        | CheckedRemFloat
+        | CheckedNegInt
+        | CheckedAbsInt
+        | CheckedShl
+        | CheckedShr
+        | CheckedSqrt
+        | CheckedIntOf
+        | ListLen
+        | ListContains
+        | ListGet
+        | ListJoin
+        | ListConcat
+        | ListIndexOf
+        | ListInsertionPoint
+        | ListSorted
+        | ListMin
+        | ListMax
+        | MapLen
+        | MapContainsKey
+        | MapKeys
+        | MapValues
+        | MapFirst
+        | SetLen
+        | SetContains
+        | SetUnion
+        | SetIntersect
+        | SetDifference
+        | DequeFront
+        | DequeBack
+        | DequeLen
+        | HeapNew
+        | HeapPeek
+        | HeapLen
+        | StrLen
+        | StrByteCount
+        | StrSlice
+        | StrByteSlice
+        | StrChars
+        | StrCodePoint
+        | IntCharacter
+        | StrRepeat
+        | StrIsAsciiDigit
+        | StrIsAsciiAlpha
+        | StrIsAsciiAlphanumeric
+        | StrIsAsciiSpace
+        | StrLines
+        | StrSplit
+        | StrTrim
+        | StrContains
+        | StrStartsWith
+        | StrEndsWith
+        | StrReplace
+        | StrToUpper
+        | StrToLower
+        | StrParseInt
+        | StrParseFloat
+        | OptUnwrap
+        | OptUnwrapOr
+        | OptIsSome
+        | OptIsNone
+        | ResUnwrap
+        | ResUnwrapOr
+        | ResIsOk
+        | ResIsErr
+        | FsReadText
+        | FsWriteText
+        | FsExists
+        | FsListDir
+        | EnvArgs
+        | EnvVar
+        | IoReadLine
+        | IoEprint
+        | TimeNowMs
+        | TimeSleepMs
+        | RandomInt
+        | RandomFloat
+        | Exit
+        | TaskJoin
+        | ChanNew
+        | ChanSend
+        | ChanReceive
+        | ChanClose => false,
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct BuiltinBehavior {
     pub state: bool,
