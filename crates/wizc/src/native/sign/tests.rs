@@ -45,7 +45,13 @@ fn scalar_results(code: &[Op]) -> Vec<Option<ScalarType>> {
 fn integer_program(code: Vec<Op>, registers: u32, params: u32, bools: &[Reg]) -> Program {
     let mut program = program(code, registers);
     let body = &mut program.bodies[0];
-    body.params = params;
+    body.params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::None
+        };
+        params as usize
+    ];
     for &reg in bools {
         body.scalar_types[reg as usize] = Some(ScalarType::Bool);
     }
@@ -118,7 +124,13 @@ fn a_negative_literal_on_the_other_branch_is_refused() {
 #[test]
 fn an_uninitialized_incoming_parameter_is_refused() {
     let mut program = loop_review();
-    program.bodies[0].params = 3;
+    program.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        3
+    ];
     program.bodies[0].code[1] = Op::Int(3, 0);
     let facts = facts(&program);
     assert!(!facts.nonnegative_at(9, 1));

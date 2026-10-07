@@ -11,7 +11,14 @@ fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
         module: ModuleId(0),
         span: Span::new(0, 0),
         site: None,
-        params,
+        params: vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            params as usize
+        ],
+        captures: Vec::new(),
         registers,
         scalar: vec![false; registers as usize],
         scalar_types: vec![None; registers as usize],
@@ -233,6 +240,7 @@ fn inout_program(code: Vec<Op>) -> Program {
         kind: PlanKind::PendingCall { resume: 0 },
     });
     program.bodies.push(body(2, 2, vec![Op::Return(0)]));
+    program.bodies[1].params[0].mode = crate::vm::code::ParamMode::Inout;
     program.fns.push(BodyId(1));
     program.paths.push(Vec::new());
     program.writebacks.push(vec![Writeback {
@@ -274,6 +282,7 @@ fn direct_call_writeback_parameters_remain_initialized_at_body_exit() {
             code.push(Op::Return(2));
         }
         program.bodies[1] = body(3, 2, code);
+        program.bodies[1].params[0].mode = crate::vm::code::ParamMode::Inout;
         assert_eq!(check(&program), Ok(()));
         program.bodies[1].code[0] = Op::Move(2, 0);
         assert!(matches!(
@@ -294,6 +303,7 @@ fn a_writeback_parameter_cannot_name_multiple_destinations() {
         Op::Call(3, Callee::Fn(FnId(1)), 1, 2, 1),
         Op::Return(3),
     ]);
+    program.bodies[1].params[1].mode = crate::vm::code::ParamMode::Inout;
     program.writebacks[1].push(Writeback {
         param: 1,
         root: Root::Local(3),
@@ -356,7 +366,13 @@ fn cleanup_consumes_plain_owners_and_retains_created_cells() {
 fn empty_cleanup_preserves_the_scratch_initialization_state() {
     let mut initialized = program(1, 1, vec![Op::Cleanup(0, 0), Op::Return(0)]);
     assert_eq!(check(&initialized), Ok(()));
-    initialized.bodies[0].params = 0;
+    initialized.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        0
+    ];
     refuses(&initialized, 1);
 }
 
@@ -364,7 +380,13 @@ fn empty_cleanup_preserves_the_scratch_initialization_state() {
 fn advancing_an_iterator_reads_its_cursor_before_writing_it() {
     let mut program = program(2, 2, vec![Op::IterAdvance(1, 0), Op::Return(1)]);
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].params = 1;
+    program.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
     refuses(&program, 0);
 }
 
@@ -390,7 +412,13 @@ fn projected_reads_require_every_dynamic_path_operand() {
         let mut program = program(3, 2, vec![Op::ReadPath(2, 0, 0), Op::Return(2)]);
         program.paths.push(vec![projection]);
         assert_eq!(check(&program), Ok(()));
-        program.bodies[0].params = 1;
+        program.bodies[0].params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            1
+        ];
         refuses(&program, 0);
     }
 }
@@ -401,9 +429,21 @@ fn empty_place_checks_do_not_read_the_root_but_place_writes_do() {
     program.paths.push(Vec::new());
     assert_eq!(check(&program), Ok(()));
     program.bodies[0].code[0] = Op::WritePath(Root::Local(0), 0, 1);
-    program.bodies[0].params = 2;
+    program.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        2
+    ];
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].params = 0;
+    program.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        0
+    ];
     refuses(&program, 0);
 }
 
@@ -420,7 +460,13 @@ fn taking_a_place_retains_the_initialized_whole_slot() {
     );
     program.paths.push(vec![Proj::Field(0)]);
     assert_eq!(check(&program), Ok(()));
-    program.bodies[0].params = 0;
+    program.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        0
+    ];
     refuses(&program, 0);
 }
 
@@ -462,6 +508,19 @@ fn closure_program(captures: Vec<CaptureSrc>, result: Reg) -> Program {
     let site = ClosureId::new(ItemId::Main, 0);
     let mut closure = body(1, 0, vec![Op::Unit(0), Op::Return(0)]);
     closure.site = Some((ModuleId(0), site));
+    closure.captures = captures
+        .iter()
+        .map(|source| crate::vm::code::CaptureDecl {
+            storage: match source {
+                CaptureSrc::LocalShared(_)
+                | CaptureSrc::LocalBoxed(_)
+                | CaptureSrc::CaptureShared(_)
+                | CaptureSrc::CaptureBoxed(_) => crate::vm::code::CaptureStorage::Cell,
+                _ => crate::vm::code::CaptureStorage::Snapshot,
+            },
+            ownership: crate::vm::code::OwnershipClass::Counted,
+        })
+        .collect();
     program.bodies.push(closure);
     program.closure_bodies.insert((0, site), BodyId(1));
     program.captures.push(captures);
@@ -473,7 +532,13 @@ fn closure_capture_sources_are_read_and_moves_are_consumed_in_order() {
     for capture in [CaptureSrc::LocalCopy(0), CaptureSrc::LocalBoxed(0)] {
         let mut program = closure_program(vec![capture], 0);
         assert_eq!(check(&program), Ok(()));
-        program.bodies[0].params = 0;
+        program.bodies[0].params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            0
+        ];
         refuses(&program, 0);
     }
     assert_eq!(

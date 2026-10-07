@@ -67,10 +67,18 @@ fn standard_inventory_with_hook(
 ) -> Result<Vec<InventoryEntry>, CompilerError> {
     request.poll()?;
     let db = crate::RootDatabase::default();
+    db.with_database(|_| standard_inventory_in_use(request, &db, after_entry))
+}
+
+fn standard_inventory_in_use(
+    request: &CompilerRequest,
+    db: &crate::RootDatabase,
+    after_entry: &mut dyn FnMut(usize) -> Result<(), CompilerError>,
+) -> Result<Vec<InventoryEntry>, CompilerError> {
     crate::project::admit_module_data_owner(request)?;
     let module = crate::project::analyze_source_with_request(
         request,
-        &db,
+        db,
         "inventory",
         "inventory.wzi",
         String::new(),
@@ -79,8 +87,8 @@ fn standard_inventory_with_hook(
     let mut initial = Vec::new();
     let mut initial_capacity = 0;
     request.push_vec(&mut initial, &mut initial_capacity, module)?;
-    let modules = crate::project::with_prelude_with_request(request, &db, initial)?;
-    let checked_result = crate::project::check_modules_with_request(request, &db, &modules, 0);
+    let modules = crate::project::with_prelude_with_request(request, db, initial)?;
+    let checked_result = crate::project::check_modules_with_request(request, db, &modules, 0);
     let checked = finish_temporary_modules(request, modules, checked_result)?;
     let checked = checked.prepare_temporary(request.control())?;
     let entries = collect_inventory(request, checked.checked(), after_entry);
@@ -1078,5 +1086,42 @@ mod tests {
         assert!(result.is_err());
         request.poll().unwrap();
         request.try_publish().unwrap();
+    }
+    #[test]
+    fn inventory_uses_each_phase_once_and_releases_the_database_on_every_exit() {
+        for exit in 0..4 {
+            let db = crate::RootDatabase::default();
+            let request = CompilerRequest::new(CompilerProfile::default());
+            let cancellation = request.cancel_handle();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                db.with_database(|_| {
+                    standard_inventory_in_use(&request, &db, &mut |_| match exit {
+                        1 => Err(recoverable_error()),
+                        2 => {
+                            cancellation.cancel();
+                            request.poll()
+                        }
+                        3 => panic!("inventory callback"),
+                        _ => Ok(()),
+                    })
+                })
+            }));
+            match exit {
+                0 => assert!(result.unwrap().is_ok()),
+                1 => assert_eq!(result.unwrap(), Err(recoverable_error())),
+                2 => assert_eq!(result.unwrap(), Err(CompilerError::Cancelled)),
+                _ => assert!(result.is_err()),
+            }
+            let counts = db.query_counts();
+            assert_eq!(
+                (counts.lex, counts.parse, counts.lower, counts.analyze),
+                (2, 2, 2, 2)
+            );
+            let held = db.arena_counts();
+            assert_eq!(
+                (held.roots, held.sources, held.modules, held.cache_cells),
+                (0, 0, 0, 0)
+            );
+        }
     }
 }

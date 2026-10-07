@@ -74,13 +74,14 @@ pub(crate) fn optimize(program: &mut Program) {
             })
             .collect();
 
+        let params = body.param_count();
         for (pc, op) in body.code.iter_mut().enumerate() {
             let live = &live_out[pc];
             *op = match *op {
                 Op::Dup(dst, src) if !live[src as usize] => Op::Move(dst, src),
                 Op::Load(dst, Root::Local(slot)) | Op::Borrow(dst, Root::Local(slot))
                     if !live[slot as usize]
-                        && slot >= body.params
+                        && slot >= params
                         && !cells.contains(&slot)
                         && !cleanup_slots.contains(&slot)
                         && !unwound.contains(&slot)
@@ -317,7 +318,7 @@ fn insert_releases(
         .collect();
     let (live_in, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
     let mut pinned = vec![false; body.registers as usize];
-    for reg in 0..body.params {
+    for reg in 0..body.param_count() {
         pinned[reg as usize] = true;
     }
     for &reg in &body.cells {
@@ -925,7 +926,14 @@ mod tests {
             module: ModuleId(0),
             span: Span::new(0, 0),
             site: None,
-            params: 0,
+            params: vec![
+                crate::vm::code::ParamDecl {
+                    mode: crate::vm::code::ParamMode::ByValue,
+                    ownership: crate::vm::code::OwnershipClass::Counted
+                };
+                0
+            ],
+            captures: Vec::new(),
             registers,
             scalar: vec![false; registers as usize],
             scalar_types: vec![None; registers as usize],
@@ -994,7 +1002,13 @@ mod tests {
             paths: vec![vec![Proj::Index(2)]],
             ..Program::default()
         };
-        program.bodies[0].params = 1;
+        program.bodies[0].params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            1
+        ];
 
         optimize(&mut program);
 
@@ -1020,7 +1034,13 @@ mod tests {
                     Op::Return(3),
                 ],
             );
-            caller.params = 1;
+            caller.params = vec![
+                crate::vm::code::ParamDecl {
+                    mode: crate::vm::code::ParamMode::ByValue,
+                    ownership: crate::vm::code::OwnershipClass::Counted
+                };
+                1
+            ];
             let mut program = Program {
                 bodies: vec![caller],
                 paths: vec![vec![Proj::Index(2)]],
@@ -1040,7 +1060,13 @@ mod tests {
             Op::Return(3),
         ]);
         let mut caller = body(5, code);
-        caller.params = 1;
+        caller.params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            1
+        ];
         Program {
             bodies: vec![caller],
             ..Program::default()
@@ -1108,7 +1134,13 @@ mod tests {
         ] {
             let mut program = argument_program(Vec::new());
             program.bodies[0] = body(5, code);
-            program.bodies[0].params = 1;
+            program.bodies[0].params = vec![
+                crate::vm::code::ParamDecl {
+                    mode: crate::vm::code::ParamMode::ByValue,
+                    ownership: crate::vm::code::OwnershipClass::Counted
+                };
+                1
+            ];
             program.paths.push(Vec::new());
             program.writebacks.push(vec![super::super::code::Writeback {
                 param: 0,

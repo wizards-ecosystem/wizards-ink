@@ -465,3 +465,48 @@ The dumps themselves, about 70 MB for each of five runs, were not copied.
 - The handback's assignments to nested native frames are not observable with today's native
   tier.
 - The tree walker keeps its span-keyed lookup, per ADR-0147.
+
+
+## 2026-10-07: ownership declarations, migration step 2
+
+The step-2 candidate is based on `fb0b88ce786eef913ebc4f3632a9373f9614c7bc`.
+Bodies now declare each parameter's passing mode and ownership class, and each
+capture's storage and ownership class. Lowering obtains classes from the immutable
+checked types and bounds; hidden dictionary parameters and captures participate in
+the same declarations. Every existing opcode and cleanup-plan entry remains in its
+previous representation. This checkpoint does not correct the return-plan contents
+or writeback ordering reserved for the later delivery-state checkpoint.
+
+Structural verification uses declared capture arity and storage, checks the exact
+callee inout writeback set, requires entry zero for indirect/constructor writebacks,
+and checks inout initialization at return without requiring a caller. REPL candidates
+compare retained declarations before publication. Successful item-only submissions
+publish the compatible registry; rejected, cancelled, limited, or panicking candidates
+preserve it. Snapshot construction admits storage and abnormal retirement before
+allocation, and prepares normal retirement of both old and candidate registries
+before runtime publication. Inventory preparation encloses its module and prelude
+phases in one database use, with release controls for success, error, cancellation,
+and panic.
+
+Builtin failed writeback now selects its declared return plan before delivery cleanup.
+The new control invokes real `ListPush` after the host invalidates its already-transferred
+indexed destination. The ordinary declared plan closes the caller's held resource;
+substituting empty scope entry zero omits that close, proving plan selection by an
+observable trace. Normal delivery prints `after delivery` and closes the held resource.
+This control preserves the existing plan-content law rather than implementing the
+later delivery-state correction.
+
+Review found that the candidate's builtin mode field also needs validation against a
+single checker-owned canonical mode fact. The prerequisite is owned by the spine
+stream and the coupling check by the integration owner. Step 2 is not accepted until
+that integration check and its wrong-mode mutation control pass. Steps 3?5 remain
+required: unified operands, source moves and pointwise ownership, then independent
+move-path disposition and cleanup validation.
+
+The candidate's full library run passed 1,848 tests. After the final declaration-retirement
+accounting and missing-site controls changed, the focused REPL/verifier filter passed
+179 tests. Formatting and all-target Clippy passed. The documentation checks passed:
+claims (1), Core law (4), law (17), links (2), program (8), records (10), and thesis (8).
+The integration owner runs the merge checkpoint and retains the source-bound corpus
+bytecode, portable bytes, memory counters and cost baseline before step 3. These unit
+and documentation results do not substitute for that checkpoint.

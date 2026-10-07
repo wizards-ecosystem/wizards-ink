@@ -38,6 +38,7 @@ pub struct Repl {
     /// Statements inside `fn main()`, likewise.
     statements: Vec<String>,
     state: MainState,
+    closure_declarations: Vec<RetainedClosureDecl>,
     /// How many values the session has shown, so each gets its own name.
     values: u32,
     /// The canonical clause `main` has earned. Each candidate is first checked
@@ -50,6 +51,80 @@ pub struct Repl {
     allowance: Allowance,
     profile: ExecutionProfile,
     last_failure: Option<Panic>,
+}
+
+#[derive(Debug)]
+struct RetainedClosureDecl {
+    site: (crate::check::types::ModuleId, crate::ast::ClosureId),
+    params: Vec<crate::vm::code::ParamDecl>,
+    captures: Vec<crate::vm::code::CaptureDecl>,
+}
+
+fn prepare_closure_declarations(
+    request: &CompilerRequest,
+    previous: &[RetainedClosureDecl],
+    program: &crate::vm::Program,
+) -> Result<Vec<RetainedClosureDecl>, CompileError> {
+    use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_vec};
+    let meter = request.control();
+    for declaration in previous {
+        meter.lookup(12)?;
+        meter.work((declaration.params.len() + declaration.captures.len()) as u64)?;
+        let compatible = program
+            .closure_bodies
+            .get(&(declaration.site.0.0, declaration.site.1))
+            .is_some_and(|id| {
+                let body = program.body(*id);
+                body.params == declaration.params && body.captures == declaration.captures
+            });
+        if !compatible {
+            let text =
+                prepare_vm_compile_rejection(request, &"a retained closure's declaration changed")?;
+            return Err(Rejection::bare(text).into());
+        }
+    }
+    meter.nodes(1)?;
+    let mut declarations = RetirementPermit::new(meter, 1)?.create(Vec::new);
+    reserve_vec(
+        meter,
+        declarations.as_mut(),
+        &mut 0,
+        program.closure_bodies.len(),
+    )?;
+    for body in program.bodies() {
+        meter.work(1)?;
+        let Some(site) = body.site else { continue };
+        meter.nodes(3)?;
+        let owner = RetirementPermit::new(
+            meter,
+            3 + body.params.len() as u64 + body.captures.len() as u64,
+        )?;
+        let mut params = RetirementPermit::new(meter, 1)?.create(Vec::new);
+        reserve_vec(meter, params.as_mut(), &mut 0, body.params.len())?;
+        for &param in &body.params {
+            meter.work(1)?;
+            params.as_mut().push(param);
+        }
+        let mut captures = RetirementPermit::new(meter, 1)?.create(Vec::new);
+        reserve_vec(meter, captures.as_mut(), &mut 0, body.captures.len())?;
+        for &capture in &body.captures {
+            meter.work(1)?;
+            captures.as_mut().push(capture);
+        }
+        let declaration = owner.create(|| RetainedClosureDecl {
+            site,
+            params: params.into_inner(),
+            captures: captures.into_inner(),
+        });
+        meter.poll()?;
+        declarations.as_mut().push(declaration.into_inner());
+    }
+    meter.work(2)?;
+    for declaration in previous.iter().chain(declarations.as_ref().iter()) {
+        meter.work(3 + declaration.params.len() as u64 + declaration.captures.len() as u64)?;
+    }
+    meter.poll()?;
+    Ok(declarations.into_inner())
 }
 
 /// Why an entry was refused: the code the session decides on, and the prose a
@@ -183,6 +258,7 @@ impl Repl {
             items: Vec::new(),
             statements: Vec::new(),
             state: MainState::default(),
+            closure_declarations: Vec::new(),
             values: 0,
             clause: String::new(),
             seed: crate::interp::eval::fresh_seed(),
@@ -320,10 +396,25 @@ impl Repl {
                 };
             }
         };
+        let declarations =
+            match prepare_closure_declarations(request, &self.closure_declarations, &built.program)
+            {
+                Ok(declarations) => declarations,
+                Err(error) => {
+                    self.items.truncate(kept);
+                    return match error {
+                        CompileError::Rejected(report) => {
+                            Ok(EntryAnswer::Prepared(Answer::Rejected(report)))
+                        }
+                        CompileError::Compiler(error) => Err(error),
+                    };
+                }
+            };
         if let Err(error) = request.try_publish() {
             self.items.truncate(kept);
             return Err(error);
         }
+        self.closure_declarations = declarations;
         self.commit_rename(built.renamed);
         self.clause = built.clause;
         Ok(EntryAnswer::Published(Answer::Quiet))
@@ -473,6 +564,19 @@ impl Repl {
             clause,
             renamed,
         } = built;
+        let declarations =
+            match prepare_closure_declarations(request, &self.closure_declarations, &program) {
+                Ok(declarations) => declarations,
+                Err(error) => {
+                    self.statements.truncate(before);
+                    return match error {
+                        CompileError::Rejected(report) => {
+                            Ok(EntryAnswer::Prepared(Answer::Rejected(report)))
+                        }
+                        CompileError::Compiler(error) => Err(error),
+                    };
+                }
+            };
         let units: Vec<ModuleUnit> = modules.iter().map(|m| m.unit()).collect();
 
         // Where this entry begins: the first instruction compiled from source
@@ -500,6 +604,7 @@ impl Repl {
         self.commit_rename(renamed);
         // An entry that compiles to nothing (a comment) has nothing to run.
         let Some(from) = from else {
+            self.closure_declarations = declarations;
             self.clause = clause;
             return Ok(EntryAnswer::Published(Answer::Quiet));
         };
@@ -535,6 +640,7 @@ impl Repl {
         let printed = String::from_utf8_lossy(&out).into_owned();
         Ok(EntryAnswer::Published(match outcome {
             Ok(state) => {
+                self.closure_declarations = declarations;
                 self.state = state;
                 self.clause = clause;
                 if printed.is_empty() {
@@ -2019,6 +2125,142 @@ mod tests {
         printed(&mut repl, "let ch: Channel<Int> = channel(2)");
         printed(&mut repl, "ch.send(7)");
         assert_eq!(printed(&mut repl, "ch.receive()"), "Some(7)\n");
+    }
+
+    #[test]
+    fn incompatible_retained_declarations_reject_items_before_publication() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let n = 41");
+        printed(&mut repl, "let f = fn() -> Int { n + 1 }");
+        let before = repl.source().unwrap();
+        let declaration = repl
+            .closure_declarations
+            .iter_mut()
+            .find(|declaration| !declaration.captures.is_empty())
+            .unwrap();
+        declaration.captures.push(declaration.captures[0]);
+        let report = rejected(&mut repl, "fn dummy() -> Int { 0 }");
+        assert!(
+            report.contains("retained closure's declaration changed"),
+            "{report}"
+        );
+        assert_eq!(repl.source().unwrap(), before);
+        assert_eq!(
+            repl.closure_declarations
+                .iter()
+                .map(|declaration| declaration.captures.len())
+                .max(),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn closure_declaration_preparation_has_exact_and_abnormal_boundaries() {
+        let empty = CompilerRequest::new(CompilerProfile::default());
+        assert!(
+            prepare_closure_declarations(&empty, &[], &crate::vm::Program::default())
+                .ok()
+                .expect("empty registry")
+                .is_empty()
+        );
+        assert_eq!(empty.usage().work, 3);
+        let mut repl = Repl::new();
+        printed(&mut repl, "let n = 41");
+        printed(&mut repl, "let f = fn() -> Int { n + 1 }");
+        let built = repl
+            .compile(
+                &CompilerRequest::new(CompilerProfile::default()),
+                &RootDatabase::default(),
+            )
+            .ok()
+            .expect("prepared declaration fixture");
+        let measured = CompilerRequest::new(CompilerProfile::default());
+        let declarations =
+            prepare_closure_declarations(&measured, &repl.closure_declarations, &built.program)
+                .ok()
+                .expect("prepared declaration fixture");
+        assert_eq!(declarations.len(), repl.closure_declarations.len());
+        let usage = measured.usage();
+        let exact = CompilerRequest::new(exact_profile(usage));
+        prepare_closure_declarations(&exact, &repl.closure_declarations, &built.program)
+            .ok()
+            .expect("prepared declaration fixture");
+        assert_eq!(exact.usage(), usage);
+        exact.try_publish().expect("prepared declaration fixture");
+        for limits in [
+            CompilerUsage {
+                work: usage.work - 1,
+                ..usage
+            },
+            CompilerUsage {
+                storage: usage.storage - 1,
+                ..usage
+            },
+        ] {
+            let stopped = CompilerRequest::new(exact_profile(limits));
+            let error =
+                prepare_closure_declarations(&stopped, &repl.closure_declarations, &built.program)
+                    .unwrap_err();
+            assert!(matches!(
+                error,
+                CompileError::Compiler(CompilerError::BudgetExceeded { .. })
+            ));
+        }
+        let cancelled = CompilerRequest::new(CompilerProfile::default());
+        cancelled.cancel_handle().cancel();
+        assert!(matches!(
+            prepare_closure_declarations(&cancelled, &repl.closure_declarations, &built.program),
+            Err(CompileError::Compiler(CompilerError::Cancelled))
+        ));
+        assert_eq!(printed(&mut repl, "f()"), "42\n");
+    }
+
+    #[test]
+    fn an_item_publishes_its_closure_declarations() {
+        let mut repl = Repl::new();
+        printed(
+            &mut repl,
+            "fn make() -> fn(Int) -> Int { fn(value: Int) -> Int { value + 1 } }",
+        );
+        assert_eq!(repl.closure_declarations.len(), 1);
+        printed(&mut repl, "let saved = make()");
+        assert_eq!(printed(&mut repl, "saved(41)"), "42\n");
+    }
+
+    #[test]
+    fn failed_evaluation_preserves_the_retained_declaration_baseline() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "let n = 41");
+        printed(&mut repl, "let f = fn() -> Int { n + 1 }");
+        let before: Vec<_> = repl
+            .closure_declarations
+            .iter()
+            .map(|declaration| {
+                (
+                    declaration.site,
+                    declaration.params.clone(),
+                    declaration.captures.clone(),
+                )
+            })
+            .collect();
+        panicked(
+            &mut repl,
+            "let doomed = {\nlet candidate = fn() -> Int { n }\nlet value = candidate()\nvalue / 0\n}",
+        );
+        let after: Vec<_> = repl
+            .closure_declarations
+            .iter()
+            .map(|declaration| {
+                (
+                    declaration.site,
+                    declaration.params.clone(),
+                    declaration.captures.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(after, before);
+        printed(&mut repl, "fn dummy() -> Int { 0 }");
+        assert_eq!(printed(&mut repl, "f()"), "42\n");
     }
 
     #[test]

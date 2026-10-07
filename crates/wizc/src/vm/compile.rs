@@ -74,7 +74,10 @@ fn compile_validated(
                 .world
                 .builtins
                 .iter()
-                .map(|builtin| builtin.kind)
+                .map(|builtin| BuiltinDecl {
+                    kind: builtin.kind,
+                    first_inout: builtin.first_inout,
+                })
                 .collect(),
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
             ..Program::default()
@@ -138,7 +141,7 @@ struct BodyPlan {
     body: ExprId,
     info_key: ExprId,
     bounds_key: ExprId,
-    params: u32,
+    params: Vec<ParamDecl>,
     dictionaries: Option<u32>,
     result_scalar: Option<ScalarType>,
     span: Span,
@@ -196,6 +199,8 @@ enum LoopLimit {
 struct FrameBuilder {
     module: ModuleId,
     param_bounds: Vec<TraitSet>,
+    captures: Vec<CaptureDecl>,
+    slot_ownership: Vec<OwnershipClass>,
     /// A function's first dictionary register, after its parameters. A
     /// closure has none: it carries its function's dictionaries as its first
     /// captures.
@@ -249,7 +254,8 @@ impl<'a> Compiler<'a> {
             module,
             span,
             site: None,
-            params: 0,
+            params: Vec::new(),
+            captures: Vec::new(),
             registers: 0,
             scalar: Vec::new(),
             scalar_types: Vec::new(),
@@ -280,6 +286,16 @@ impl<'a> Compiler<'a> {
 
     fn module(&self) -> ModuleId {
         self.frames.last().expect("a body").module
+    }
+
+    fn ownership_class(&self, module: ModuleId, ty: &Ty, bounds: &[TraitSet]) -> OwnershipClass {
+        if is_scalar_ty(ty) {
+            OwnershipClass::None
+        } else if self.checked.world.is_linear(module, ty, bounds) {
+            OwnershipClass::Linear
+        } else {
+            OwnershipClass::Counted
+        }
     }
 
     fn holds_resource(&self, ty: &Ty) -> bool {
@@ -621,7 +637,22 @@ impl<'a> Compiler<'a> {
                         body,
                         info_key: body,
                         bounds_key: body,
-                        params: params + info.witnesses.len() as u32,
+                        params: info
+                            .params
+                            .iter()
+                            .map(|param| ParamDecl {
+                                mode: if param.inout {
+                                    ParamMode::Inout
+                                } else {
+                                    ParamMode::ByValue
+                                },
+                                ownership: self.ownership_class(module, &param.ty, &info.bounds),
+                            })
+                            .chain(info.witnesses.iter().map(|_| ParamDecl {
+                                mode: ParamMode::ByValue,
+                                ownership: OwnershipClass::Counted,
+                            }))
+                            .collect(),
                         dictionaries: Some(params),
                         result_scalar,
                         span,
@@ -650,7 +681,25 @@ impl<'a> Compiler<'a> {
                         body,
                         info_key: body,
                         bounds_key,
-                        params,
+                        params: self
+                            .tables(module)
+                            .bodies
+                            .get(&body)
+                            .into_iter()
+                            .flat_map(|info| {
+                                info.slot_tys
+                                    .iter()
+                                    .take(params as usize)
+                                    .map(|ty| ParamDecl {
+                                        mode: ParamMode::ByValue,
+                                        ownership: self.ownership_class(
+                                            module,
+                                            ty,
+                                            &info.param_bounds,
+                                        ),
+                                    })
+                            })
+                            .collect(),
                         dictionaries: None,
                         result_scalar,
                         span,
@@ -679,7 +728,19 @@ impl<'a> Compiler<'a> {
                         body,
                         info_key: expr,
                         bounds_key: expr,
-                        params,
+                        params: self.tables(module).bodies[&expr]
+                            .slot_tys
+                            .iter()
+                            .take(params as usize)
+                            .map(|ty| ParamDecl {
+                                mode: ParamMode::ByValue,
+                                ownership: self.ownership_class(
+                                    module,
+                                    ty,
+                                    &self.tables(module).bodies[&expr].param_bounds,
+                                ),
+                            })
+                            .collect(),
                         dictionaries: None,
                         result_scalar,
                         span,
@@ -717,7 +778,17 @@ impl<'a> Compiler<'a> {
             .unwrap_or_default();
         cells.sort_unstable();
 
+        let slot_ownership = info
+            .map(|info| {
+                info.slot_tys
+                    .iter()
+                    .map(|ty| self.ownership_class(module, ty, &param_bounds))
+                    .collect()
+            })
+            .unwrap_or_default();
         self.frames.push(FrameBuilder {
+            captures: self.program.bodies[id.0 as usize].captures.clone(),
+            slot_ownership,
             module,
             code: Vec::new(),
             spans: Vec::new(),

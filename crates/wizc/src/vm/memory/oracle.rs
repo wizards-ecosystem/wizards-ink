@@ -26,7 +26,14 @@ fn program(registers: u32, params: u32, code: Vec<Op>, paths: Vec<Vec<Proj>>) ->
             module: ModuleId(0),
             span: Span::new(0, length as u32),
             site: None,
-            params,
+            params: vec![
+                crate::vm::code::ParamDecl {
+                    mode: crate::vm::code::ParamMode::ByValue,
+                    ownership: crate::vm::code::OwnershipClass::Counted
+                };
+                params as usize
+            ],
+            captures: Vec::new(),
             registers,
             scalar: vec![false; registers as usize],
             scalar_types: vec![None; registers as usize],

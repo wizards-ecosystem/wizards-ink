@@ -12,7 +12,8 @@ mod place_tests;
 use crate::interp::ExecutionError;
 
 use super::code::{
-    Body, BodyId, Callee, CaptureSrc, CleanupPlan, Op, PlanKind, Program, Proj, Reg, Root,
+    Body, BodyId, Callee, CaptureSrc, CaptureStorage, CleanupPlan, Op, ParamMode, PlanKind,
+    Program, Proj, Reg, Root,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -73,7 +74,7 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
             pc: None,
         }
         .require(
-            program.bodies[body.0 as usize].params == 0,
+            program.bodies[body.0 as usize].params.is_empty(),
             "a constant or test body takes no arguments",
         )?;
     }
@@ -88,7 +89,6 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
             "a closure map agrees with its body's site",
         )?;
     }
-    let mut captures = Vec::with_capacity(program.bodies.len());
     for (index, body) in program.bodies.iter().enumerate() {
         let mut verifier = BodyVerifier {
             program,
@@ -97,29 +97,12 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
                 body: Some(index as u32),
                 pc: None,
             },
-            captures: std::cell::Cell::new(0),
         };
         verifier.metadata()?;
         for (pc, &op) in body.code.iter().enumerate() {
             verifier.site.pc = Some(pc as u32);
             verifier.instruction_plan(body.unwind[pc], op)?;
             verifier.op(op)?;
-        }
-        captures.push(verifier.captures.get());
-    }
-    for (index, body) in program.bodies.iter().enumerate() {
-        for (pc, &op) in body.code.iter().enumerate() {
-            if let Op::Closure(_, target, window) = op {
-                Site {
-                    body: Some(index as u32),
-                    pc: Some(pc as u32),
-                }
-                .require(
-                    program.captures[window as usize].len() as u64
-                        >= u64::from(captures[target.0 as usize]),
-                    "a closure capture window covers every capture its body uses",
-                )?;
-            }
         }
     }
     initialization::verify(program)?;
@@ -130,14 +113,13 @@ struct BodyVerifier<'a> {
     program: &'a Program,
     body: &'a Body,
     site: Site,
-    captures: std::cell::Cell<u32>,
 }
 
 impl BodyVerifier<'_> {
     fn metadata(&self) -> Result<(), ExecutionError> {
         let body = self.body;
         self.site.require(
-            body.params <= body.registers,
+            body.param_count() <= body.registers,
             "parameters fit the register frame",
         )?;
         self.site.require(
@@ -260,16 +242,15 @@ impl BodyVerifier<'_> {
     fn root(&self, root: Root) -> Result<(), ExecutionError> {
         match root {
             Root::Local(reg) => self.reg(reg),
-            Root::Capture(index) => {
-                self.capture(index);
-                Ok(())
-            }
+            Root::Capture(index) => self.capture(index),
         }
     }
 
-    fn capture(&self, index: u32) {
-        self.captures
-            .set(self.captures.get().max(index.saturating_add(1)));
+    fn capture(&self, index: u32) -> Result<(), ExecutionError> {
+        self.site.require(
+            (index as usize) < self.body.captures.len(),
+            "a capture root lies within its declared arity",
+        )
     }
 
     fn path(&self, index: u32) -> Result<&[Proj], ExecutionError> {
@@ -437,7 +418,29 @@ impl BodyVerifier<'_> {
                     index,
                     "a capture index names an existing capture list",
                 )?;
-                for &capture in captures {
+                self.site.require(
+                    captures.len() >= body.captures.len(),
+                    "a closure capture window covers every capture its body uses",
+                )?;
+                self.site.require(
+                    captures.len() == body.captures.len(),
+                    "a closure capture list agrees with its body's declared arity",
+                )?;
+                for (&capture, declaration) in captures.iter().zip(&body.captures) {
+                    let storage = match capture {
+                        CaptureSrc::LocalShared(_)
+                        | CaptureSrc::LocalBoxed(_)
+                        | CaptureSrc::CaptureShared(_)
+                        | CaptureSrc::CaptureBoxed(_) => CaptureStorage::Cell,
+                        CaptureSrc::LocalCopy(_)
+                        | CaptureSrc::LocalMove(_)
+                        | CaptureSrc::CaptureCopy(_)
+                        | CaptureSrc::CaptureMove(_) => CaptureStorage::Snapshot,
+                    };
+                    self.site.require(
+                        storage == declaration.storage,
+                        "a closure capture source agrees with its declared storage",
+                    )?;
                     match capture {
                         CaptureSrc::LocalShared(reg)
                         | CaptureSrc::LocalBoxed(reg)
@@ -446,7 +449,7 @@ impl BodyVerifier<'_> {
                         CaptureSrc::CaptureShared(index)
                         | CaptureSrc::CaptureBoxed(index)
                         | CaptureSrc::CaptureCopy(index)
-                        | CaptureSrc::CaptureMove(index) => self.capture(index),
+                        | CaptureSrc::CaptureMove(index) => self.capture(index)?,
                     }
                 }
             }
@@ -492,7 +495,7 @@ impl BodyVerifier<'_> {
                             "a call names an existing function",
                         )?;
                         self.site.require(
-                            self.body(body)?.params == count,
+                            self.body(body)?.param_count() == count,
                             "a named call supplies every parameter",
                         )?;
                     }
@@ -511,6 +514,26 @@ impl BodyVerifier<'_> {
                     index,
                     "a writeback index names an existing plan",
                 )?;
+                let expected: Vec<u32> = match callee {
+                    Callee::Fn(id) => self
+                        .program
+                        .body(self.program.fns[id.0 as usize])
+                        .params
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, param)| {
+                            (param.mode == ParamMode::Inout).then_some(index as u32)
+                        })
+                        .collect(),
+                    Callee::Builtin(id) => {
+                        if self.program.builtins[id.0 as usize].first_inout {
+                            vec![0]
+                        } else {
+                            Vec::new()
+                        }
+                    }
+                    Callee::Value(_) | Callee::Struct(_) | Callee::Variant(_, _) => Vec::new(),
+                };
                 let mut parameters = std::collections::HashSet::new();
                 for writeback in writebacks {
                     self.site.require(
@@ -529,11 +552,25 @@ impl BodyVerifier<'_> {
                         "a return plan is a scope plan",
                     )?;
                 }
+                self.site.require(
+                    parameters.len() == expected.len()
+                        && expected.iter().all(|param| parameters.contains(param)),
+                    "a call's writeback set equals its callee's inout declarations",
+                )?;
+                if matches!(
+                    callee,
+                    Callee::Value(_) | Callee::Struct(_) | Callee::Variant(_, _)
+                ) {
+                    self.site.require(
+                        index == 0,
+                        "an indirect or constructor call uses the empty writeback entry",
+                    )?;
+                }
             }
             Op::CallDefault(dst, body) => {
                 self.reg(dst)?;
                 self.site.require(
-                    self.body(body)?.params == 0,
+                    self.body(body)?.params.is_empty(),
                     "a default body has no parameters",
                 )?;
             }

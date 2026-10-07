@@ -14,7 +14,14 @@ fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
         module: ModuleId(0),
         span: Span::new(0, 0),
         site: None,
-        params,
+        params: vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            params as usize
+        ],
+        captures: Vec::new(),
         registers,
         scalar: vec![false; registers as usize],
         scalar_types: vec![None; registers as usize],
@@ -543,7 +550,13 @@ fn cell_parameters_materialize_admitted_borrows() {
 #[test]
 fn a_callee_cell_snapshots_a_caller_cell_before_callbacks_can_mutate_it() {
     let mut program = program(vec![returning_caller(1), body(1, 1, vec![Op::Return(0)])]);
-    program.bodies[0].params = 1;
+    program.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
     program.bodies[0].cells = vec![0];
     program.bodies[1].cells = vec![0];
     program.bodies[0].code[3] = Op::Int(0, 2);
@@ -574,7 +587,13 @@ fn a_call_invalidates_cell_borrows_retained_by_the_caller() {
 #[test]
 fn named_calls_do_not_admit_borrows_of_callback_mutable_cells() {
     let mut program = program(vec![returning_caller(1), body(1, 1, vec![Op::Return(0)])]);
-    program.bodies[0].params = 1;
+    program.bodies[0].params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
     program.bodies[0].cells = vec![0];
     program.bodies[0].code[1] = Op::Load(1, Root::Local(0));
     assert_eq!(check(&program), Ok(()));
@@ -641,6 +660,7 @@ fn normal_writeback_extraction_requires_an_owned_parameter() {
             vec![Op::Int(1, 2), Op::Dup(0, 1), Op::Unit(2), Op::Return(2)],
         ),
     ]);
+    program.bodies[1].params[0].mode = crate::vm::code::ParamMode::Inout;
     program.paths = vec![Vec::new()];
     program.writebacks.push(vec![Writeback {
         param: 0,

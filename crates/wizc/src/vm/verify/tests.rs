@@ -13,7 +13,14 @@ fn program(code: Vec<Op>) -> Program {
             module: ModuleId(0),
             span: Span::new(0, 0),
             site: None,
-            params: 0,
+            params: vec![
+                crate::vm::code::ParamDecl {
+                    mode: crate::vm::code::ParamMode::ByValue,
+                    ownership: crate::vm::code::OwnershipClass::Counted
+                };
+                0
+            ],
+            captures: Vec::new(),
             registers: 1,
             scalar: vec![false],
             scalar_types: vec![None],
@@ -77,7 +84,13 @@ fn constant_and_test_entries_cannot_assume_unsupplied_parameters() {
             program.tests.push(BodyId(0));
         }
         assert_eq!(verify_program(&program), Ok(()));
-        program.bodies[0].params = 1;
+        program.bodies[0].params = vec![
+            crate::vm::code::ParamDecl {
+                mode: crate::vm::code::ParamMode::ByValue,
+                ownership: crate::vm::code::OwnershipClass::Counted
+            };
+            1
+        ];
         program.bodies[0].code[0] = Op::Return(0);
         assert_eq!(
             verify_program(&program),
@@ -115,13 +128,22 @@ fn writeback_program() -> Program {
         Op::Return(1),
     ]);
     let body = &mut program.bodies[0];
-    body.params = 1;
+    body.params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
     body.registers = 2;
     body.scalar = vec![false; 2];
     body.scalar_types = vec![None; 2];
     body.unwind[0] = 1;
     program.cleanups.push(pending_plan(0));
-    program.builtins.push(Builtin::ListPush);
+    program.builtins.push(crate::vm::code::BuiltinDecl {
+        kind: Builtin::ListPush,
+        first_inout: true,
+    });
     program.paths.push(Vec::new());
     program.writebacks.push(vec![Writeback {
         param: 0,
@@ -304,7 +326,15 @@ fn refuses_misaligned_body_metadata_without_execution() {
     type Change = fn(&mut Body);
     let cases: &[(Change, &str, Option<u32>)] = &[
         (
-            |body| body.params = 2,
+            |body| {
+                body.params.resize(
+                    2,
+                    crate::vm::code::ParamDecl {
+                        mode: crate::vm::code::ParamMode::ByValue,
+                        ownership: crate::vm::code::OwnershipClass::Counted,
+                    },
+                )
+            },
             "parameters fit the register frame",
             None,
         ),
@@ -499,4 +529,88 @@ fn invariant_error_reports_internal_context() {
         error.to_string(),
         "internal bytecode invariant failed in body 3 at instruction 7: instruction metadata aligns with code"
     );
+}
+
+#[test]
+fn declarations_reject_capture_arity_storage_and_missing_sites() {
+    let source = "fn main() {\n let n = 1\n let f = fn() -> Int { n }\n let x = f()\n}";
+    let mut missing_site = compile_source(source);
+    missing_site.closure_bodies.clear();
+    assert!(matches!(
+        verify(&missing_site),
+        Err(ExecutionError::InvalidBytecode {
+            invariant: "a closure body is registered at its site",
+            ..
+        })
+    ));
+    for storage in [false, true] {
+        let mut program = compile_source(source);
+        let closure = program
+            .bodies
+            .iter_mut()
+            .find(|body| body.site.is_some())
+            .unwrap();
+        assert_eq!(closure.captures.len(), 1);
+        if storage {
+            closure.captures[0].storage = crate::vm::code::CaptureStorage::Cell;
+        } else {
+            closure.captures.clear();
+        }
+        let error = verify(&program).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ExecutionError::InvalidBytecode {
+                    invariant: "a closure capture list agrees with its body's declared arity"
+                        | "a closure capture source agrees with its declared storage"
+                        | "a capture root lies within its declared arity",
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn inout_return_initialization_is_declared_without_any_caller() {
+    let mut program = program(vec![Op::Move(1, 0), Op::Return(1)]);
+    let body = &mut program.bodies[0];
+    body.registers = 2;
+    body.scalar.resize(2, false);
+    body.scalar_types.resize(2, None);
+    body.params.push(crate::vm::code::ParamDecl {
+        mode: crate::vm::code::ParamMode::Inout,
+        ownership: crate::vm::code::OwnershipClass::Counted,
+    });
+    assert_eq!(
+        verify(&program),
+        Err(ExecutionError::InvalidBytecode {
+            body: Some(0),
+            pc: Some(1),
+            invariant: "a register read is definitely initialized"
+        })
+    );
+    program.bodies[0].params[0].mode = crate::vm::code::ParamMode::ByValue;
+    assert_eq!(verify(&program), Ok(()));
+}
+
+#[test]
+fn direct_writebacks_equal_the_declared_inout_set() {
+    let source = "fn bump(x: inout Int) { x += 1 }\nfn main() {\n var x = 1\n bump(&x)\n}";
+    let mut program = compile_source(source);
+    let body = program
+        .bodies
+        .iter_mut()
+        .find(|body| body.name == "bump")
+        .unwrap();
+    assert_eq!(body.params[0].mode, crate::vm::code::ParamMode::Inout);
+    body.params[0].mode = crate::vm::code::ParamMode::ByValue;
+    assert!(matches!(
+        verify(&program),
+        Err(ExecutionError::InvalidBytecode {
+            invariant: "a call's writeback set equals its callee's inout declarations",
+            ..
+        })
+    ));
 }

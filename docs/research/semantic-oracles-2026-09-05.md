@@ -798,3 +798,17 @@ tests about half a second. The logs, the executables' sha256, the other slots' h
 around each run and the harness are retained with the round's task records in the private
 records mirror, in `2026-10-03-round-4/evidence-oracles/stage-4/`, each listed with its
 sha256 in `evidence-oracles/MANIFEST.sha256`.
+
+
+## 2026-10-07: declaration boundary controls
+
+The G023 step-2 candidate starts from `fb0b88ce786eef913ebc4f3632a9373f9614c7bc`.
+Its declaration controls mutate capture arity/storage and the direct-callee inout set,
+and check a body with no callers still rejects an uninitialized inout return. REPL
+controls cover item publication, incompatible retained capture arity, the last successful
+registry surviving a runtime panic, and exact/one-under work and storage preparation
+with cancellation. The builtin delivery control distinguishes the declared return plan
+from an empty scope by the held resource's close trace; the successful execution is
+checked alongside it. These controls establish the declaration boundary only. They
+do not establish the move-path validator, source-move corpus agreement, or portable
+byte roundtrip required by the later G023 checkpoints.
