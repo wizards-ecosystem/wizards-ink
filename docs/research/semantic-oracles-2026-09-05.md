@@ -831,3 +831,10 @@ valid checked closure. The memory oracle keeps its independent reference executi
 only its input instructions and path-pool finalization change at this checkpoint.
 These controls establish representation domains, not the independent move-path
 cleanup validator required by step 5.
+
+The source-bound step-3 candidate subsequently passed the complete corpus and
+paired runtime comparisons. The [WIR-M measurement record](wirm-plans-2026-09-22.md#2026-10-07-step-3-corpus-and-paired-measurements)
+owns the candidate revision, corpus counts, normalization boundary, timing and
+sampled-state limits, runtime observations and receipt hashes. These are `tested`
+representation comparisons against step 2. They do not establish the later
+source-move correction or independent ownership validator.
