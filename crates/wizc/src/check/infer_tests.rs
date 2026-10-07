@@ -671,10 +671,10 @@ fn body_publication_has_exact_resources_and_one_under_refusals() {
     let mut ast = ast::Module::default();
     let body = append_expr(&mut ast, ExprKind::Missing);
     for (work, storage, succeeds) in [
-        (19, 672, true),
-        (20, 673, true),
-        (18, 672, false),
-        (19, 671, false),
+        (20, 672, true),
+        (21, 673, true),
+        (19, 672, false),
+        (20, 671, false),
     ] {
         let budget = CompilerControl::new(
             CompilerLimits {
@@ -697,7 +697,7 @@ fn body_publication_has_exact_resources_and_one_under_refusals() {
             assert_eq!(
                 budget.usage(),
                 CompilerUsage {
-                    work: 19,
+                    work: 20,
                     storage: 672,
                     ..CompilerUsage::default()
                 }
@@ -835,7 +835,7 @@ fn member_fit_candidates_finish_match_and_mismatch_on_every_abnormal_exit() {
                 run_member_fit(&world, &ast, &storage, &trace, None, fit, compatible,),
                 Ok(compatible)
             );
-            assert_eq!(trace.admitted.borrow().first(), Some(&3));
+            assert_eq!(trace.admitted.borrow().first(), Some(&4));
             let targets = member_targets(trace.admissions.get(), trace.polls.get());
 
             for target in targets {

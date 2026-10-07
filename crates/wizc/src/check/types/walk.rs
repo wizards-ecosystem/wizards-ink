@@ -38,7 +38,10 @@ impl PrepaidTy {
     pub(in crate::check) fn as_ref(&self) -> &Ty {
         &self.0
     }
-    fn new<M: Producer>(materializer: &M, make: impl FnOnce() -> Ty) -> Result<Self, M::Error> {
+    pub(super) fn new<M: Producer>(
+        materializer: &M,
+        make: impl FnOnce() -> Ty,
+    ) -> Result<Self, M::Error> {
         Ok(Self::reserve(materializer)?.write(make()))
     }
 
@@ -212,7 +215,7 @@ pub(super) fn rebuild_prepaid<'a, M: Producer>(
     materializer: &M,
     rewrite: impl FnMut(&'a Ty) -> Result<Rewrite<'a>, M::Error>,
 ) -> Result<PrepaidTy, M::Error> {
-    rebuild_nominals(ty, materializer, rewrite, Ok, Ok)
+    rebuild_nominals(ty, materializer, rewrite, Ok, Ok, Ok)
 }
 
 pub(super) fn copy_rebinding(
@@ -236,17 +239,19 @@ pub(super) fn copy_rebinding_prepaid(
         |ty| Ok(Rewrite::Descend(ty)),
         structs,
         enums,
+        Ok,
     )?;
     budget.poll()?;
     Ok(value)
 }
 
-fn rebuild_nominals<'a, M: Producer>(
+pub(super) fn rebuild_nominals<'a, M: Producer>(
     ty: &'a Ty,
     materializer: &M,
     mut rewrite: impl FnMut(&'a Ty) -> Result<Rewrite<'a>, M::Error>,
     mut structs: impl FnMut(super::StructId) -> Result<super::StructId, M::Error>,
     mut enums: impl FnMut(super::EnumId) -> Result<super::EnumId, M::Error>,
+    mut finish: impl FnMut(PrepaidTy) -> Result<PrepaidTy, M::Error>,
 ) -> Result<PrepaidTy, M::Error> {
     materializer.work(1)?;
     let ty = match rewrite(ty)? {
@@ -255,7 +260,7 @@ fn rebuild_nominals<'a, M: Producer>(
     };
     materializer.nodes(1)?;
     if let Some(value) = prepaid_leaf(ty, materializer)? {
-        return Ok(value);
+        return finish(value);
     }
     let mut pending = PrepaidWorkspace::new_for(materializer)?;
     let mut completed = PrepaidWorkspace::new_for(materializer)?;
@@ -275,7 +280,7 @@ fn rebuild_nominals<'a, M: Producer>(
                     };
                     materializer.nodes(1)?;
                     if let Some(value) = prepaid_leaf(ty, materializer)? {
-                        completed.push_prepaid_ty(materializer, value)?;
+                        completed.push_prepaid_ty(materializer, finish(value)?)?;
                     } else {
                         schedule_build(materializer, &mut pending, ty, completed.len())?;
                     }
@@ -338,7 +343,7 @@ fn rebuild_nominals<'a, M: Producer>(
                             | Ty::Param(_)
                             | Ty::Var(_) => unreachable!("leaf types finish on entry"),
                         };
-                    completed.push_prepaid_ty(materializer, retirement.write(value))?;
+                    completed.push_prepaid_ty(materializer, finish(retirement.write(value))?)?;
                 }
             }
         }

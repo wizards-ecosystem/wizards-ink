@@ -796,3 +796,39 @@ Isolating those two added drops reproduces the entire integration delta: scannin
 fixed phase-bill control now asserts those real checked slice facts before comparing the
 bill. With retained reach results, the combined total is 68,176 work, 686,196 storage and
 one diagnostic; exact and one-unit-short controls retain their original refusal contract.
+
+## 2026-10-07: shared inferred terms
+
+Body inference retains composite types as canonical immutable terms in the unifier.
+Each term stores one shallow type whose children are scalar types, generic parameters or
+references to other slots. Slots explicitly distinguish immutable terms from mutable
+unification variables; binding, marking and transaction trails only modify variable slots.
+A fingerprint selects a collision chain, and exact shallow equality determines reuse.
+Repeated tuples and containers therefore retain their common children without cloning
+their expanded trees. Written signature substitution preserves these references, and
+unification traverses the shared terms. Final tables, diagnostic types and existing world
+queries receive materialized public `Ty` values at their established boundaries.
+
+The 512-node limit still counts expanded occurrences, including repeated references to
+the same term. Sharing does not increase the accepted type size or change once-per-body
+recovery. Canonical terms belong to the existing unifier transaction: rollback removes
+new terms and restores collision heads, while committed terms remain available until
+the body finishes. Slot, bucket, traversal, publication, rollback and normal retirement
+work is admitted through the existing compiler budget. Abnormal release uses prepaid
+ownership, including failures before publication.
+
+Controls inspect actual term slots and repeated child identities, compare complete final
+tables with fresh checking, force fingerprint collisions, and repeat 256 temporary
+insertions and rollbacks without retaining additional terms or growing admitted
+capacities. Expanded-size, substitution, occurs-check, marking and probe controls preserve
+the distinction between shared terms and free variables. Exact and one-unit-short budgets
+and every admission and poll exercise ordinary refusal, cancellation and panic while
+checking that rollback restores the original owners. These controls establish the internal
+sharing mechanism; integrated compiler-scale latency and memory qualification remain
+separate requirements.
+
+The new canonical-term head map adds one root retirement obligation. The empty-body
+publication control therefore admits 20 work and 672 storage, replacing 19 work with
+the same storage. Its exact and one-unit-short boundaries still test success and refusal.
+The first member-fit candidate admission likewise includes four root obligations,
+replacing three; every existing error, cancellation and panic boundary remains exercised.

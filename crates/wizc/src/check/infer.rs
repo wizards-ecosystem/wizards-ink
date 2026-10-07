@@ -141,13 +141,17 @@ pub(in crate::check) fn check_fn_body_recording_in(
     checker.lookup_dependencies = lookups;
     checker.witnesses = &info.witnesses;
     checker.params = &info.params;
-    checker.push_body(info.body, checker.copy_ty(&info.ret)?, false)?;
+    let ret = checker.copy_ty(&info.ret)?;
+    let ret = checker.share_type(ret)?;
+    checker.push_body(info.body, ret, false)?;
     let mut roots = Vec::new();
     reserve_vec(budget, &mut roots, &mut 0, info.params.len())?;
     for param in &info.params {
         budget.work(1)?;
         budget.nodes(1)?;
-        roots.push(checker.reserve_param(param.inout, checker.copy_ty(&param.ty)?)?);
+        let ty = checker.copy_ty(&param.ty)?;
+        let ty = checker.share_type(ty)?;
+        roots.push(checker.reserve_param(param.inout, ty)?);
     }
     // A caller passes one dictionary per interface bound after the arguments,
     // so they land in the slots right after the parameters.
@@ -344,7 +348,8 @@ pub(in crate::check) fn check_const_body_recording_in(
         Vec::new(),
     )?;
     checker.lookup_dependencies = lookups;
-    checker.push_body(value, checker.unit_type()?, false)?;
+    let unit = checker.unit_type()?;
+    checker.push_body(value, unit, false)?;
     checker.const_mode = true;
     let ty = checker.infer_expr(value, annotation.as_ref())?;
     checker.const_mode = false;

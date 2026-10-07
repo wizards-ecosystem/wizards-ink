@@ -771,6 +771,8 @@ impl Checker<'_> {
             }
             retire_ty(self.budget, &unresolved)?;
         }
+        let retirement = self.u.retirement_work_in(self.budget)?;
+        self.budget.work(retirement)?;
         self.budget.poll()?;
         Ok(self.tables.into_inner())
     }
