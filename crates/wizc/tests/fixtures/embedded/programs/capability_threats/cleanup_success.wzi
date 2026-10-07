@@ -1,0 +1,13 @@
+resource Permit {
+    name: String
+}
+
+fn close(permit: Permit) uses io {
+    match permit {
+        Permit(name: name) => print("closed {name}")
+    }
+}
+
+fn main() uses io {
+    let permit = Permit(name: "permit")
+}

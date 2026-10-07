@@ -1,0 +1,5 @@
+fn main(caps: Caps) {
+    let values: Channel<Int> = channel(1)
+    values.send(42)
+    assert values.receive() == Some(42)
+}
