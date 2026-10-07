@@ -1056,3 +1056,71 @@ fn cross_module_determinism_outputs_keep_their_module_and_rebound_spans() {
         .unwrap();
     assert_eq!(old.determinism_identity, new.determinism_identity);
 }
+
+#[test]
+fn transitive_nominal_channel_shape_edits_invalidate_contextual_diagnostics() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    fn session(shapes: &str) -> Session {
+        Session::from_modules(
+            vec![
+                analyze_source(
+                    "main",
+                    "main.wzi",
+                    "import bridge as bridge\nfn probe(value: bridge.Wrap<Int>) {}\nfn main() {}\n"
+                        .to_owned(),
+                )
+                .unwrap(),
+                analyze_source(
+                    "bridge",
+                    "bridge.wzi",
+                    "import shapes as shapes\npub struct Wrap<T> { root: shapes.Root<T> }\n"
+                        .to_owned(),
+                )
+                .unwrap(),
+                analyze_source("shapes", "shapes.wzi", shapes.to_owned()).unwrap(),
+            ],
+            0,
+        )
+        .unwrap()
+    }
+    for recursive in [false, true] {
+        let tail = if recursive {
+            ", next: List<Root<T>>"
+        } else {
+            ""
+        };
+        let first = format!(
+            "pub struct Leaf<T> {{ value: T, payload: Int }}\npub struct Root<T> {{ leaf: Leaf<T>{tail} }}\n"
+        );
+        let second = first.replace("payload: Int", "payload: Channel<Int>");
+        let mut reused = session(&first);
+        assert!(reused.diagnostics().unwrap().is_empty());
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let old = reused.inference_results_with_request(&request).unwrap();
+        request.try_publish().unwrap();
+        reused.edit("shapes.wzi", second.clone()).unwrap();
+        let fresh = session(&second);
+        assert!(fresh.diagnostics().unwrap().is_empty());
+        assert_eq!(
+            reused.checked.module_tables(),
+            fresh.checked.module_tables()
+        );
+        assert_eq!(reused.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+        assert_summaries_match_fresh(&reused, &fresh);
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let new = reused.inference_results_with_request(&request).unwrap();
+        request.try_publish().unwrap();
+        let before = old
+            .iter()
+            .find(|result| result.module == "main" && result.name == "probe")
+            .unwrap();
+        let after = new
+            .iter()
+            .find(|result| result.module == "main" && result.name == "probe")
+            .unwrap();
+        assert_ne!(before.identity, after.identity);
+        assert!(before.determinism_identity.is_some());
+        assert!(after.determinism_identity.is_some());
+        assert_ne!(before.determinism_identity, after.determinism_identity);
+    }
+}

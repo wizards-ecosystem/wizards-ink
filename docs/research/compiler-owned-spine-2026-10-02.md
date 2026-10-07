@@ -805,3 +805,17 @@ back to global result archives; active, spare and explicit client owners bound r
 
 Channel-shape decomposition and the final widened scale gate remain required. These
 semantic controls establish no latency bound.
+
+### 2026-10-07: Transitive nominal shape invalidation control
+
+Contextual diagnostic reuse also requires unchanged transitive nominal outlines.
+The inference owner captures its own signature and every consumed binding, then
+follows nominal references through field types, variant payloads and generic
+arguments. Revalidation compares each captured outline before retaining the
+inference owner on which contextual diagnostics depend. The public incremental
+control changes an imported leaf field from `Int` to `Channel<Int>` beneath a
+generic wrapper in another module, with both acyclic and recursive nominal graphs.
+The unchanged consumer receives new inference and diagnostic owners, and its full
+checked tables, effect summaries and diagnostics equal fresh checking. This
+control validates the existing dependency path; reusable channel-shape summaries
+and their recursive solver remain a separate pending delivery.
