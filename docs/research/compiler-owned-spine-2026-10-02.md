@@ -631,3 +631,34 @@ span and nominal type identities while preserving a caller that mixes reordered
 ordinals survive and all final tables and diagnostics equal a fresh check. The request's
 existing reuse entry accepts the previous checked-program snapshot; archive extraction
 stays inside the database query, so isolated editor candidates need no archive internals.
+
+
+## 2026-10-07: consumed per-definition linearity results
+
+Linearity now analyzes each function, its defaults and nested closures, or test block
+through the existing walk. Each immutable result owns temporary allocation, body patches,
+cleanup and unwind plans, failed-writeback plans and diagnostics. Assembly rebinds those
+facts into the current execution snapshot before the existing whole-program publication
+boundary. A failed or cancelled candidate cannot publish a partial set of linearity facts.
+
+Reuse requires the same actual inference result owner and valid consumed binding
+projection. That owner already validates the declaration signature, nonescaping summary,
+actual lookup events and transitive nominal and conformance outlines. Resource status,
+close declarations, structural Copy dependencies, field types and closure capture facts
+therefore invalidate linearity even when expression type names and return types stay the
+same. Linearity reads those resolved facts; it does not depend on a newly solved effect
+summary. Effect and determinism analyses still run freshly and remain separate work.
+
+The implementation-only edit control preserves the other linearity results' actual Arc
+identities and executes linearity once. A same-return-type struct-to-resource edit changes
+cleanup plans, reexecutes the two dependent bodies and retains unrelated owners. Both
+controls compare complete tables, diagnostics and effect summaries with fresh checking.
+Public linearity execution and reuse counters record real work, and identity snapshots
+retain the immutable result owners. Exact and one-unit-short limits plus injected ordinary
+failure, cancellation and panic at every admission and poll cover result construction,
+projection, rebinding and normal retirement. Archive retirement includes the full new
+payload independently of reference counts.
+
+This section records the consumed linearity boundary. Recursive effect-summary components,
+determinism reuse, inferred-type sharing and final scale qualification are still required;
+these controls establish no latency bound.

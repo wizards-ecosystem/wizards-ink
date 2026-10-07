@@ -24,6 +24,8 @@ use std::sync::{
 pub(crate) struct InferenceCounters {
     pub(crate) executions: AtomicU64,
     pub(crate) reuses: AtomicU64,
+    pub(crate) linearity_executions: AtomicU64,
+    pub(crate) linearity_reuses: AtomicU64,
 }
 
 pub(crate) struct InferenceRequest<'a> {
@@ -41,11 +43,15 @@ pub(crate) struct InferenceArchive {
 struct BodyEntry {
     result: Arc<body::StoredBody>,
     span: crate::span::Span,
+    linearity: Option<Arc<globals::StoredLinear>>,
 }
 
 impl Retirement for BodyEntry {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.result, &self.span])
+        retire::record(
+            budget,
+            [&self.result as &dyn Retirement, &self.span, &self.linearity],
+        )
     }
 }
 
@@ -58,6 +64,36 @@ pub enum InferenceKind {
 
 pub struct InferenceResultIdentity {
     result: Arc<body::StoredBody>,
+}
+
+pub struct LinearityResultIdentity {
+    result: Arc<globals::StoredLinear>,
+}
+
+impl Clone for LinearityResultIdentity {
+    fn clone(&self) -> Self {
+        Self {
+            result: Arc::clone(&self.result),
+        }
+    }
+}
+impl PartialEq for LinearityResultIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.result, &other.result)
+    }
+}
+impl Eq for LinearityResultIdentity {}
+impl std::fmt::Debug for LinearityResultIdentity {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LinearityResultIdentity")
+            .finish_non_exhaustive()
+    }
+}
+impl Retirement for LinearityResultIdentity {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.result])
+    }
 }
 
 impl Clone for InferenceResultIdentity {
@@ -88,6 +124,7 @@ pub struct InferenceResult {
     pub kind: InferenceKind,
     pub declaration: crate::span::Span,
     pub identity: InferenceResultIdentity,
+    pub linearity_identity: Option<LinearityResultIdentity>,
 }
 
 impl Retirement for InferenceResultIdentity {
@@ -113,6 +150,7 @@ impl Retirement for InferenceResult {
                 &self.kind,
                 &self.declaration,
                 &self.identity,
+                &self.linearity_identity,
             ],
         )
     }
@@ -127,8 +165,8 @@ impl InferenceArchive {
         reserve_vec(budget, &mut results, &mut 0, self.bodies.len())?;
         for entry in &self.bodies {
             budget.work(1)?;
-            budget.nodes(2)?;
-            let record = RetirementPermit::new(budget, 3)?;
+            budget.nodes(3)?;
+            let record = RetirementPermit::new(budget, 4)?;
             let identity_owner = RetirementPermit::new(budget, 1)?;
             let key = &entry.result.key;
             let kind = match key.kind {
@@ -143,6 +181,19 @@ impl InferenceArchive {
             let identity = identity_owner
                 .create(|| InferenceResultIdentity { result })
                 .into_inner();
+            let linearity_identity = match &entry.linearity {
+                Some(result) => {
+                    budget.nodes(1)?;
+                    let owner = RetirementPermit::new(budget, 1)?;
+                    let result = globals::StoredLinear::share(budget, result)?;
+                    Some(
+                        owner
+                            .create(|| LinearityResultIdentity { result })
+                            .into_inner(),
+                    )
+                }
+                None => None,
+            };
             budget.poll()?;
             results.push(
                 record
@@ -152,6 +203,7 @@ impl InferenceArchive {
                         kind,
                         declaration: entry.span,
                         identity,
+                        linearity_identity,
                     })
                     .into_inner(),
             );
@@ -177,6 +229,16 @@ impl InferenceArchive {
         budget: &dyn Budget,
         key: &Arc<identity::Identity>,
     ) -> Result<Option<&Arc<body::StoredBody>>, CompilerError> {
+        Ok(self
+            .find_position(budget, key)?
+            .map(|index| &self.bodies[index].result))
+    }
+
+    fn find_position(
+        &self,
+        budget: &dyn Budget,
+        key: &Arc<identity::Identity>,
+    ) -> Result<Option<usize>, CompilerError> {
         budget.lookup(8)?;
         let Some((indices, _)) = self.buckets.get(&key.fingerprint) else {
             return Ok(None);
@@ -189,7 +251,7 @@ impl InferenceArchive {
                 if found.is_some() {
                     return Ok(None);
                 }
-                found = Some(body);
+                found = Some(*index);
             }
         }
         budget.poll()?;
@@ -212,10 +274,14 @@ impl InferenceArchive {
         reserve_vec(budget, &mut self.bodies, &mut capacities[0], needed)?;
         let slot = self.bodies.len();
         budget.nodes(1)?;
-        let record = RetirementPermit::new(budget, 2)?;
+        let record = RetirementPermit::new(budget, 3)?;
         self.bodies.push(
             record
-                .create(|| BodyEntry { result: body, span })
+                .create(|| BodyEntry {
+                    result: body,
+                    span,
+                    linearity: None,
+                })
                 .into_inner(),
         );
         budget.lookup(8)?;
@@ -384,5 +450,174 @@ pub(crate) fn with_inference_sources<R>(
             Ok(value)
         }
         Err(error) => Err(retire::reject_owner(budget, sources, error)),
+    }
+}
+
+pub(super) mod globals {
+    use super::*;
+    use crate::check::{linear, world::World};
+    use crate::compiler_control::LOGICAL_SLOT_BYTES;
+
+    pub(super) struct StoredLinear {
+        pub(super) result: Arc<linear::AnalysisResult>,
+        projection: components::Projection,
+        module: usize,
+    }
+
+    impl StoredLinear {
+        #[allow(clippy::too_many_arguments)]
+        pub(super) fn prepare(
+            budget: &dyn Budget,
+            world: &World,
+            catalog: &outline::Catalog,
+            coordinates: &components::Coordinates,
+            bindings: &rebind::Bindings,
+            module: usize,
+            key: &Arc<identity::Identity>,
+            span: crate::span::Span,
+            result: linear::AnalysisResult,
+        ) -> Result<(linear::AnalysisResult, Arc<Self>), CompilerError> {
+            let collector = components::BindingCollector::new(budget)?;
+            let observer = |value| collector.observe(budget, value);
+            let rebinding = rebind::Rebinding {
+                budget,
+                bindings,
+                module,
+                observer: Some(&observer),
+            };
+            let assembly = result.rebound(&rebinding)?;
+            let projection =
+                collector.finish(budget, world, &catalog.keys, coordinates, key, span)?;
+            budget.nodes(1)?;
+            budget.storage(LOGICAL_SLOT_BYTES)?;
+            let result = RetirementPermit::new(budget, 2)?
+                .create(|| Arc::new(result))
+                .into_inner();
+            budget.nodes(2)?;
+            budget.storage(LOGICAL_SLOT_BYTES)?;
+            let record = RetirementPermit::new(budget, 1)?;
+            let handle = RetirementPermit::new(budget, 2)?;
+            let stored = record
+                .create(|| StoredLinear {
+                    result,
+                    projection,
+                    module,
+                })
+                .into_inner();
+            budget.poll()?;
+            let stored = handle.create(|| Arc::new(stored)).into_inner();
+            Ok((assembly, stored))
+        }
+
+        pub(super) fn share(
+            budget: &dyn Budget,
+            value: &Arc<Self>,
+        ) -> Result<Arc<Self>, CompilerError> {
+            budget.nodes(1)?;
+            budget.storage(LOGICAL_SLOT_BYTES)?;
+            Ok(RetirementPermit::new(budget, 2)?
+                .create(|| Arc::clone(value))
+                .into_inner())
+        }
+    }
+
+    impl Retirement for Arc<linear::AnalysisResult> {
+        fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+        }
+    }
+
+    impl Retirement for StoredLinear {
+        fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            retire::record(budget, [&self.result as &dyn Retirement, &self.projection])
+        }
+    }
+
+    impl Retirement for Arc<StoredLinear> {
+        fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+        }
+    }
+
+    pub(in crate::check) struct LinearityPass<'a> {
+        pub(in crate::check) world: &'a World,
+        pub(in crate::check) catalog: &'a outline::Catalog,
+        pub(in crate::check) coordinates: &'a components::Coordinates,
+        pub(in crate::check) bindings: &'a rebind::Bindings,
+        pub(in crate::check) current: &'a mut InferenceArchive,
+        pub(in crate::check) previous: Option<&'a InferenceArchive>,
+        pub(in crate::check) counters: &'a InferenceCounters,
+    }
+
+    impl LinearityPass<'_> {
+        pub(in crate::check) fn body(
+            &mut self,
+            budget: &dyn Budget,
+            definition: linear::Definition,
+            check: impl FnOnce() -> Result<linear::AnalysisResult, CompilerError>,
+        ) -> Result<linear::AnalysisResult, CompilerError> {
+            let (key, module) = match definition {
+                linear::Definition::Function(id) => (
+                    &self.catalog.keys.functions[id.0 as usize],
+                    self.world.fns[id.0 as usize].module,
+                ),
+                linear::Definition::Test(index) => (
+                    &self.catalog.keys.tests[index],
+                    self.world.tests[index].module,
+                ),
+            };
+            let position = self
+                .current
+                .find_position(budget, key)?
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            let entry = &self.current.bodies[position];
+            if let Some(previous) = self.previous
+                && let Some(index) = previous.find_position(budget, key)?
+                && Arc::ptr_eq(&entry.result, &previous.bodies[index].result)
+                && let Some(stored) = &previous.bodies[index].linearity
+                && let Some(bindings) =
+                    stored
+                        .projection
+                        .bindings(budget, self.catalog, self.coordinates)?
+            {
+                let rebinding = rebind::Rebinding {
+                    budget,
+                    bindings: &bindings,
+                    module: stored.module,
+                    observer: None,
+                };
+                let copied = stored.result.rebound(&rebinding);
+                let assembly = match copied {
+                    Ok(assembly) => {
+                        retire::finish(budget, bindings, Ok(()))?;
+                        assembly
+                    }
+                    Err(error) => return Err(retire::reject_owner(budget, bindings, error)),
+                };
+                let shared = StoredLinear::share(budget, stored)?;
+                self.current.bodies[position].linearity = Some(shared);
+                self.counters
+                    .linearity_reuses
+                    .fetch_add(1, Ordering::Relaxed);
+                return Ok(assembly);
+            }
+            self.counters
+                .linearity_executions
+                .fetch_add(1, Ordering::Relaxed);
+            let result = check()?;
+            let (assembly, stored) = StoredLinear::prepare(
+                budget,
+                self.world,
+                self.catalog,
+                self.coordinates,
+                self.bindings,
+                module.0 as usize,
+                key,
+                entry.span,
+                result,
+            )?;
+            self.current.bodies[position].linearity = Some(stored);
+            Ok(assembly)
+        }
     }
 }

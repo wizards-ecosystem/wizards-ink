@@ -48,6 +48,13 @@ fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries
     .unwrap();
     drop(checked.prepare_publish(&initial, Ok(())).unwrap().publish());
     let archive = archive.unwrap();
+    assert!(
+        archive
+            .bodies
+            .iter()
+            .filter(|entry| entry.result.key.kind == identity::Kind::Function)
+            .all(|entry| entry.linearity.is_some())
+    );
     drop(modules);
     let measured = CompilerControl::new(CompilerProfile::default());
     archive.prepare_retirement(&measured).unwrap();
@@ -97,6 +104,116 @@ fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries
     archive
         .prepare_retirement(&CompilerControl::new(CompilerProfile::default()))
         .unwrap();
+}
+
+#[test]
+fn immutable_linearity_rebinding_has_exact_and_abnormal_owner_boundaries() {
+    use components::{Coordinates, Projection};
+    use identity::SourceModule;
+    use outline::Catalog;
+    let text = "resource Marker { n: Int }\nfn close(value: Marker) { match value { Marker(n: _) => () } }\nfn touch(value: inout Marker) {}\nfn use_it(n: Int = 1) -> Int {\nvar marker = Marker(n: n)\nlet read = fn() -> Int { n }\ntouch(&marker)\nread()\n}\nfn main() {}\n";
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", text.to_owned()).unwrap(),
+    ])
+    .unwrap();
+    let initial = CompilerControl::new(CompilerProfile::default());
+    let counters = InferenceCounters::default();
+    let mut archive = None;
+    let checked = project::check_modules_recording_inner(
+        &initial,
+        &modules,
+        0,
+        None,
+        None,
+        &counters,
+        &mut archive,
+    )
+    .unwrap();
+    let checked = checked.prepare_publish(&initial, Ok(())).unwrap().publish();
+    let archive = archive.unwrap();
+    let sources = modules
+        .iter()
+        .map(|module| SourceModule {
+            ast: module.ast(),
+            text: &module.source,
+        })
+        .collect::<Vec<_>>();
+    let catalog = Catalog::create(&initial, checked.world(), &sources, &checked.const_tys).unwrap();
+    let coordinates =
+        Coordinates::create(&initial, checked.world(), &catalog.keys, &sources).unwrap();
+    let bindings = Projection::identity_bindings(&initial, checked.world(), &coordinates).unwrap();
+    let entry = archive
+        .bodies
+        .iter()
+        .find(|entry| entry.result.key.name == "use_it")
+        .unwrap();
+    let result = &entry.linearity.as_ref().unwrap().result;
+    let exercise = |budget: &dyn Budget| {
+        let rebinding = rebind::Rebinding {
+            budget,
+            bindings: &bindings,
+            module: STD_MODULES,
+            observer: None,
+        };
+        let copied = result.rebound(&rebinding)?;
+        let (assembly, stored) = globals::StoredLinear::prepare(
+            budget,
+            checked.world(),
+            &catalog,
+            &coordinates,
+            &bindings,
+            STD_MODULES,
+            &entry.result.key,
+            entry.span,
+            copied,
+        )?;
+        retire::finish(budget, assembly, Ok(()))?;
+        retire::finish(budget, stored, Ok(()))
+    };
+    let measured = CompilerControl::new(CompilerProfile::default());
+    exercise(&measured).unwrap();
+    let usage = measured.usage();
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let outcome = exercise(&budget);
+        if success {
+            assert_eq!(outcome, Ok(()));
+            assert_eq!(budget.usage(), usage);
+        } else {
+            assert!(matches!(outcome, Err(CompilerError::BudgetExceeded { .. })));
+        }
+    }
+    let trace = Stops::new(None);
+    exercise(&trace).unwrap();
+    for (admission, index) in (1..=trace.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)))
+    {
+        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = Stops::new(Some((admission, index, kind)));
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
+            match (kind, result) {
+                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (Stop::Panic, Err(_)) => {}
+                _ => panic!("unexpected linearity rebinding outcome"),
+            }
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+        }
+    }
 }
 
 #[test]

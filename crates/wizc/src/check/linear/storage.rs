@@ -633,6 +633,34 @@ impl PlanKey for Span {
 }
 
 impl<K: PlanKey> PlanMap<K> {
+    fn rebound(
+        &self,
+        rebinding: &crate::check::definitions::rebind::Rebinding<'_>,
+        key: impl Fn(K) -> Result<K>,
+    ) -> Result<Self> {
+        let mut output = Self::new(rebinding.budget)?;
+        for (old, drops) in &self.values {
+            rebinding.budget.work(1)?;
+            let key = key(*old)?;
+            let values = rebinding.drop_plan(drops)?;
+            let capacity = crate::compiler_control::logical_capacity_growth(0, values.len() as u64)
+                .ok_or_else(|| rebinding.budget.overflow_error())?;
+            output.set(rebinding.budget, key, DropList { values, capacity })?;
+        }
+        rebinding.budget.poll()?;
+        Ok(output)
+    }
+
+    fn merge(&mut self, budget: &dyn Budget, mut other: Self) -> Result<()> {
+        append_map(
+            budget,
+            &mut self.values,
+            &mut self.capacity,
+            &mut other.values,
+        )?;
+        retire::finish(budget, other, Ok(()))
+    }
+
     pub(super) fn new(budget: &dyn Budget) -> Result<Self> {
         budget.nodes(1)?;
         Ok(Self {
@@ -749,6 +777,63 @@ pub(super) struct TempPlan {
 }
 
 impl TempPlan {
+    fn rebound(
+        &self,
+        rebinding: &crate::check::definitions::rebind::Rebinding<'_>,
+    ) -> Result<Self> {
+        let budget = rebinding.budget;
+        let mut output = Self::new(budget)?;
+        reserve_map(
+            budget,
+            &mut output.values,
+            &mut output.capacity,
+            self.values.len(),
+        )?;
+        for (expr, slot) in &self.values {
+            budget.work(1)?;
+            let expr = rebinding.expr(*expr)?;
+            let entry = RetirementPermit::new(budget, 3)?;
+            budget.nodes(1)?;
+            let pair = entry.create(|| (expr, *slot)).into_inner();
+            budget.lookup(4)?;
+            if output.values.contains_key(&expr) {
+                return Err(budget.stop_error(CompilerError::Invalidated));
+            }
+            budget.poll()?;
+            output.values.insert(pair.0, pair.1);
+        }
+        for patch in &self.bodies {
+            budget.work(1)?;
+            let key = rebinding.expr(patch.key)?;
+            let index = output.start_body(budget, key)?;
+            for ty in &patch.slots {
+                budget.work(1)?;
+                output.bodies[index].push(budget, rebinding.ty(ty)?)?;
+            }
+        }
+        budget.poll()?;
+        Ok(output)
+    }
+
+    fn append(&mut self, budget: &dyn Budget, mut other: Self) -> Result<()> {
+        append_map(
+            budget,
+            &mut self.values,
+            &mut self.capacity,
+            &mut other.values,
+        )?;
+        let required = self
+            .bodies
+            .len()
+            .checked_add(other.bodies.len())
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, &mut self.bodies, &mut self.body_capacity, required)?;
+        budget.work(other.bodies.len() as u64)?;
+        budget.poll()?;
+        self.bodies.append(&mut other.bodies);
+        retire::finish(budget, other, Ok(()))
+    }
+
     pub(super) fn new(budget: &dyn Budget) -> Result<Self> {
         budget.nodes(2)?;
         let values = admit(budget, 1, HashMap::new)?;
@@ -812,7 +897,7 @@ impl Retirement for TempPlan {
     }
 }
 
-pub(super) struct ModuleOutput {
+pub(in crate::check) struct ModuleOutput {
     pub(super) temps: TempPlan,
     pub(super) diagnostics: TransferredVec<Diagnostic>,
     pub(super) drops: PlanMap<Span>,
@@ -822,6 +907,61 @@ pub(super) struct ModuleOutput {
 }
 
 impl ModuleOutput {
+    pub(in crate::check) fn rebound(
+        &self,
+        rebinding: &crate::check::definitions::rebind::Rebinding<'_>,
+    ) -> Result<Self> {
+        let budget = rebinding.budget;
+        budget.nodes(1)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let temps = self.temps.rebound(rebinding)?;
+        let mut diagnostics = TransferredVec::new(budget)?;
+        for diagnostic in self.diagnostics.as_slice() {
+            budget.work(1)?;
+            diagnostics.try_push_with(budget, || rebinding.diagnostic_transferred(diagnostic))?;
+        }
+        let drops = self.drops.rebound(rebinding, |span| rebinding.span(span))?;
+        let unwind_drops = self
+            .unwind_drops
+            .rebound(rebinding, |span| rebinding.span(span))?;
+        let pre_call_drops = self
+            .pre_call_drops
+            .rebound(rebinding, |expr| rebinding.expr(expr))?;
+        let writeback_drops = self.writeback_drops.rebound(rebinding, |(expr, ordinal)| {
+            Ok((rebinding.expr(expr)?, ordinal))
+        })?;
+        budget.poll()?;
+        Ok(owner
+            .create(|| Self {
+                temps,
+                diagnostics,
+                drops,
+                unwind_drops,
+                pre_call_drops,
+                writeback_drops,
+            })
+            .into_inner())
+    }
+
+    pub(super) fn append(&mut self, budget: &dyn Budget, other: Self) -> Result<()> {
+        budget.work(1)?;
+        budget.poll()?;
+        let Self {
+            temps,
+            diagnostics,
+            drops,
+            unwind_drops,
+            pre_call_drops,
+            writeback_drops,
+        } = other;
+        self.temps.append(budget, temps)?;
+        self.diagnostics.extend(budget, diagnostics.finish())?;
+        self.drops.merge(budget, drops)?;
+        self.unwind_drops.merge(budget, unwind_drops)?;
+        self.pre_call_drops.merge(budget, pre_call_drops)?;
+        self.writeback_drops.merge(budget, writeback_drops)
+    }
+
     pub(super) fn new(budget: &dyn Budget) -> Result<Self> {
         let temps = TempPlan::new(budget)?;
         let diagnostics = TransferredVec::new(budget)?;
@@ -838,6 +978,51 @@ impl ModuleOutput {
             writeback_drops,
         })
     }
+}
+
+impl Retirement for ModuleOutput {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        let mut work = retire::record(
+            budget,
+            [
+                &self.temps as &dyn Retirement,
+                &self.drops,
+                &self.unwind_drops,
+                &self.pre_call_drops,
+                &self.writeback_drops,
+            ],
+        )?;
+        budget.work(1)?;
+        work = add(budget, work, 1)?;
+        for diagnostic in self.diagnostics.as_slice() {
+            work = add(budget, work, diagnostic.retirement_work_in(budget)?)?;
+        }
+        Ok(work)
+    }
+}
+
+fn append_map<K: PlanKey, V>(
+    budget: &dyn Budget,
+    target: &mut HashMap<K, V>,
+    capacity: &mut u64,
+    source: &mut HashMap<K, V>,
+) -> Result<()> {
+    for key in source.keys() {
+        budget.work(1)?;
+        budget.lookup(K::BYTES)?;
+        if target.contains_key(key) {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+    }
+    let required = target
+        .len()
+        .checked_add(source.len())
+        .ok_or_else(|| budget.overflow_error())?;
+    reserve_map(budget, target, capacity, required)?;
+    budget.work(source.len() as u64)?;
+    budget.poll()?;
+    target.extend(source.drain());
+    Ok(())
 }
 
 pub(super) fn empty_drop_list(budget: &dyn Budget) -> Result<DropList> {

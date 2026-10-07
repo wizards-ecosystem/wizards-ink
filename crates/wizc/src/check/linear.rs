@@ -27,6 +27,7 @@ mod storage;
 mod tests;
 
 use driver::ClosureState;
+pub(in crate::check) use storage::ModuleOutput as AnalysisResult;
 use storage::{
     ModuleOutput, Ownership, Path, PlanMap, Result, State, Status, TempPlan, empty_drop_list,
     empty_path_list, push_drop, reverse,
@@ -161,15 +162,21 @@ pub(in crate::check) fn check(
     tables: &mut [ModuleTables],
     table_storage: &[TableStorage],
 ) -> Result<()> {
+    check_reusing(budget, world, modules, tables, table_storage, None)
+}
+
+pub(in crate::check) fn check_reusing(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &mut [ModuleTables],
+    table_storage: &[TableStorage],
+    mut pass: Option<&mut crate::check::definitions::globals::LinearityPass<'_>>,
+) -> Result<()> {
     budget.work(1)?;
     if tables.len() != modules.len() || tables.len() != table_storage.len() {
         return Err(budget.stop_error(CompilerError::Invalidated));
     }
-    let analysis = AnalysisContext {
-        world,
-        modules,
-        tables,
-    };
     let mut output = owned_vec(budget)?;
     let mut output_capacity = 0;
     reserve_vec(budget, &mut output, &mut output_capacity, tables.len())?;
@@ -179,32 +186,103 @@ pub(in crate::check) fn check(
         output.push(ModuleOutput::new(budget)?);
     }
 
-    collect::allocate_temps(budget, world, modules, tables, &mut output)?;
     for index in 0..world.fns.len() {
         budget.work(1)?;
         let info = &world.fns[index];
+        let module = table_index(budget, info.module, tables.len())?;
+        let id = FnId(u32::try_from(index).map_err(|_| budget.overflow_error())?);
+        let definition = Definition::Function(id);
+        let check = || analyze_definition(budget, world, modules, tables, definition);
+        let result = match &mut pass {
+            Some(pass) => pass.body(budget, definition, check)?,
+            None => check()?,
+        };
+        output[module].append(budget, result)?;
+    }
+    for (index, info) in world.tests.iter().enumerate() {
+        budget.work(1)?;
+        let module = table_index(budget, info.module, tables.len())?;
+        let definition = Definition::Test(index);
+        let check = || analyze_definition(budget, world, modules, tables, definition);
+        let result = match &mut pass {
+            Some(pass) => pass.body(budget, definition, check)?,
+            None => check()?,
+        };
+        output[module].append(budget, result)?;
+    }
+    publish(budget, tables, table_storage, output)
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::check) enum Definition {
+    Function(FnId),
+    Test(usize),
+}
+
+pub(in crate::check) fn analyze_definition(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &[ModuleTables],
+    definition: Definition,
+) -> Result<AnalysisResult> {
+    let context = AnalysisContext {
+        world,
+        modules,
+        tables,
+    };
+    budget.nodes(1)?;
+    let mut output = ModuleOutput::new(budget)?;
+    if let Definition::Function(id) = definition {
+        budget.lookup(4)?;
+        let info = world
+            .fns
+            .get(id.0 as usize)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let index = table_index(budget, info.module, tables.len())?;
+        let ast = module_ast(budget, modules, info.module)?;
+        collect::allocate_temps(
+            budget,
+            ast,
+            &tables[index],
+            info.module,
+            std::iter::once(info.body).chain(info.params.iter().filter_map(|param| param.default)),
+            &mut output,
+        )?;
         analyze_body(
             budget,
-            &analysis,
+            &context,
             &mut output,
             info.module,
-            Some(FnId(
-                u32::try_from(index).map_err(|_| budget.overflow_error())?,
-            )),
+            Some(id),
             info.body,
         )?;
         for param in &info.params {
             budget.work(1)?;
             if let Some(default) = param.default {
-                analyze_body(budget, &analysis, &mut output, info.module, None, default)?;
+                analyze_body(budget, &context, &mut output, info.module, None, default)?;
             }
         }
+    } else if let Definition::Test(index) = definition {
+        budget.lookup(4)?;
+        let info = world
+            .tests
+            .get(index)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let index = table_index(budget, info.module, tables.len())?;
+        let ast = module_ast(budget, modules, info.module)?;
+        collect::allocate_temps(
+            budget,
+            ast,
+            &tables[index],
+            info.module,
+            std::iter::once(info.body),
+            &mut output,
+        )?;
+        analyze_body(budget, &context, &mut output, info.module, None, info.body)?;
     }
-    for info in &world.tests {
-        budget.work(1)?;
-        analyze_body(budget, &analysis, &mut output, info.module, None, info.body)?;
-    }
-    publish(budget, tables, table_storage, output)
+    budget.poll()?;
+    Ok(output)
 }
 
 struct AnalysisContext<'a> {
@@ -216,20 +294,14 @@ struct AnalysisContext<'a> {
 fn analyze_body(
     budget: &dyn Budget,
     context: &AnalysisContext<'_>,
-    output: &mut [ModuleOutput],
+    output: &mut ModuleOutput,
     module: ModuleId,
     function: Option<FnId>,
     body: ExprId,
 ) -> Result<()> {
     let index = table_index(budget, module, context.tables.len())?;
     let ast = module_ast(budget, context.modules, module)?;
-    let mut walk = Walk::new(
-        budget,
-        context.world,
-        ast,
-        &context.tables[index],
-        &mut output[index],
-    )?;
+    let mut walk = Walk::new(budget, context.world, ast, &context.tables[index], output)?;
     if let Some(function) = function {
         walk.enter_fn(function)?;
     } else {

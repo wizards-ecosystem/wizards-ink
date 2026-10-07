@@ -42,6 +42,14 @@ fn open(source: &str) -> Session {
     .unwrap()
 }
 
+fn assert_summaries_match_fresh(session: &Session, fresh: &Session) {
+    assert_eq!(session.checked.effects().fns, fresh.checked.effects().fns);
+    assert_eq!(
+        session.checked.effects().tests,
+        fresh.checked.effects().tests
+    );
+}
+
 #[test]
 fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
@@ -59,6 +67,7 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.to_owned()).unwrap();
     let fresh = open(second);
+    assert_summaries_match_fresh(&session, &fresh);
     assert_eq!(
         session.checked.module_tables(),
         fresh.checked.module_tables()
@@ -66,6 +75,14 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
     assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
     let after = session.semantic_query_counts();
     assert_eq!(after.inference_executions - before.inference_executions, 1);
+    assert_eq!(after.linearity_executions - before.linearity_executions, 1);
+    assert_eq!(
+        after.linearity_reuses - before.linearity_reuses,
+        old.iter()
+            .filter(|result| result.linearity_identity.is_some())
+            .count() as u64
+            - 1
+    );
     assert_eq!(
         after.inference_reuses - before.inference_reuses,
         old.len() as u64 - 1
@@ -80,6 +97,57 @@ fn implementation_edit_reuses_real_inference_results_and_matches_fresh_batch() {
             "{}::{}",
             current.module,
             current.name
+        );
+        if current.linearity_identity.is_some() {
+            assert_eq!(
+                old.iter()
+                    .any(|previous| previous.linearity_identity == current.linearity_identity),
+                reused
+            );
+        }
+    }
+}
+
+#[test]
+fn nominal_resource_property_invalidates_real_linearity_results() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let first = "struct Marker { n: Int }\nfn close(value: Marker) { match value { Marker(n: _) => () } }\nfn use_it() { let marker = Marker(n: 1) }\nfn independent() -> Int { 7 }\nfn main() {}\n";
+    let second = first.replacen("struct Marker", "resource Marker", 1);
+    let mut session = open(first);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let old = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let before = session.semantic_query_counts();
+    session.edit("main.wzi", second.clone()).unwrap();
+    let fresh = open(&second);
+    assert_summaries_match_fresh(&session, &fresh);
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert!(
+        session.checked.module_tables()[0]
+            .drops
+            .values()
+            .flatten()
+            .any(|drop| matches!(drop.ty, wizc::check::types::Ty::Struct(_, _)))
+    );
+    assert_eq!(
+        session.semantic_query_counts().linearity_executions - before.linearity_executions,
+        2
+    );
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let current = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    for result in current.iter().filter(|result| result.module == "main") {
+        let prior = old
+            .iter()
+            .find(|prior| prior.module == "main" && prior.name == result.name)
+            .unwrap();
+        assert_eq!(
+            prior.linearity_identity == result.linearity_identity,
+            result.name != "close" && result.name != "use_it"
         );
     }
 }
@@ -109,6 +177,7 @@ fn main() {
     let before = session.semantic_query_counts();
     session.edit("main.wzi", second.clone()).unwrap();
     let fresh = open(&second);
+    assert_summaries_match_fresh(&session, &fresh);
     assert!(fresh.diagnostics().unwrap().is_empty());
     assert_eq!(
         session.checked.module_tables(),
@@ -196,6 +265,7 @@ fn nonescaping_body_summary_edit_rechecks_callers_and_matches_fresh_batch() {
     assert_eq!(session.modules[0].source, first);
     session.edit("main.wzi", second.to_owned()).unwrap();
     let fresh = open(second);
+    assert_summaries_match_fresh(&session, &fresh);
     assert!(
         !fresh
             .checked
@@ -276,6 +346,7 @@ fn missing_lookup_and_exported_layout_edits_match_fresh_batch() {
         let before = session.semantic_query_counts();
         session.edit("main.wzi", second.to_owned()).unwrap();
         let fresh = open(second);
+        assert_summaries_match_fresh(&session, &fresh);
         assert_eq!(
             session.checked.module_tables(),
             fresh.checked.module_tables()
