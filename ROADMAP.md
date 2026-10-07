@@ -270,15 +270,27 @@ ordinary-Wizzy `std.crypto` digests
 before `net` does, because the first network service will need a session token and must
 not reach for the replayable name ([prelude inventory](docs/spec/prelude-inventory.md)).
 
-**Named downstream consumers:** Courier and Conclave supply requirements and future
-test opportunities for the existing G-110 backend and package/interop crucibles. Their
-[Foundation acceptance mapping](docs/research/consumer-foundation-handoff-2026-09-05.md)
-groups shared requirements under existing rows, indexes every WC and WZ identifier, and
-preserves the trusted-core and ordinary-library split. Ink owns bounded standalone language fixtures; the owner
-will write the applications. No external corpus-green result, project delivery or
-notification is an Ink prerequisite or assignment. M1 and the G-072 entry still
-precede host implementation; consumer qualification, baseline and public gates stay
-separate.
+**Named downstream test surfaces:** Courier, Conclave, and Charter are future application
+tests for the existing G-110 backend and package/interop crucibles once their required
+Wizzy capabilities are built. Their specifications can supply bounded standalone language
+fixtures while the applications remain gated. M1 and the G-072 entry still precede host
+implementation; the [M2 delivery stages](#m2-delivery-stages) order the shared foundations.
+
+| Project and requirement owner | When the application becomes a useful test surface | What it exercises |
+| --- | --- | --- |
+| [Courier acceptance](https://github.com/wizards-ecosystem/wizards-courier/blob/main/docs/acceptance.md) | Once its WC gate capabilities coexist in one pinned revision: scoped processes and filesystem operations (M2-S2), secrets and HMAC (M2-S3), TCP (M2-S4), and the host/data semantics of G-081. Its first transport is TCP; HTTP and SQLite are not prerequisites. | Exact argv, cwd, and replacement environment; owned children and cancellation; live pipes and JSON/NDJSON framing; authenticated private IPC; durable append, flush, locks, and atomic replacement; deadlines, restart reconciliation, process identity, and path containment. Queue leases and job policy remain Courier code. |
+| [Conclave acceptance](https://github.com/wizards-ecosystem/wizards-conclave/blob/main/docs/acceptance.md) | Once its WZ gate capabilities coexist in one pinned revision: process ownership and TCP, ordinary-Wizzy HTTP and JSON/NDJSON (G-070/G-081), byte hashing (G-134), and a standalone package that runs on clean Windows without Rust (G-073). | Bounded HTTP requests and responses, split UTF-8 and malformed NDJSON, CLI/HTTP parity, process cancellation and descendants, durable event recovery, and file containment. As G-090 lands, request failure injection also exercises supervision. Review policy, vendor workflows, and replay rules remain Conclave code. |
+| [Charter build plan](https://github.com/wizards-ecosystem/wizards-charter/blob/main/docs/plan.md) | After the full M2 authority, package, and interop exit gate plus outbound HTTP, as Charter's own gate requires. Its record codec comes before providers and the Assess, Form, and Conform workflows. | Deterministic versioned JSON and retained provenance; concurrent provider deadlines, bounded retries, rate limits, and malformed or application-error HTTP responses; narrowed provider authority and secrets that redact and cannot serialize. Locked dependencies and attributable authority diffs exercise G-073/G-074; evidence, verdicts, and repository standards remain Charter code. |
+
+The [Foundation acceptance mapping](docs/research/consumer-foundation-handoff-2026-09-05.md)
+indexes every Courier WC and Conclave WZ identifier under existing rows and preserves the
+trusted-core and ordinary-library split. Charter's linked plan owns its requirements;
+the dated mapping is not a Charter acceptance record. These projects add no fifth
+crucible and no application-specific builtins. Ink owns bounded standalone language
+fixtures; the owner will write the applications. No external corpus-green result,
+project delivery, or notification is an Ink prerequisite or assignment. Consumer
+qualification, baseline, and public gates stay separate; naming a test surface opens
+none of them.
 
 **Supervision (G-090) lands here.** The owner decided on 2026-09-06 that the first public
 preview advertises a long-running network service, which resolves the condition
