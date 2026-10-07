@@ -444,6 +444,10 @@ fn scalar_type(budget: &dyn Budget, make: impl FnOnce() -> Ty) -> CheckResult<Ty
     Ok(type_owner(budget)?.create(make).into_inner())
 }
 
+pub(super) fn param_type(budget: &dyn Budget, index: u32) -> CheckResult<Ty> {
+    scalar_type(budget, || Ty::Param(index))
+}
+
 fn empty_type_arguments(budget: &dyn Budget) -> CheckResult<Prepaid<Vec<Ty>>> {
     budget.nodes(1)?;
     Ok(RetirementPermit::new(budget, 1)?.create(Vec::new))
@@ -510,6 +514,21 @@ pub(super) fn function_type(budget: &dyn Budget, params: Vec<Ty>, ret: Ty) -> Ch
     let owner = type_owner(budget)?;
     let ret = boxed(budget, ret)?;
     Ok(owner.create(|| Ty::Fn(params, ret)).into_inner())
+}
+
+/// What a dictionary slot holds: a tuple of its conformance's index, then
+/// that conformance's own dictionaries. Only its first element is typed,
+/// because only the backends read past it.
+pub(super) fn dictionary_type(budget: &dyn Budget) -> CheckResult<Ty> {
+    let owner = type_owner(budget)?;
+    let index = int_type(budget)?;
+    budget.nodes(1)?;
+    let mut parts = RetirementPermit::new(budget, 1)?.create(Vec::new);
+    reserve_vec(budget, parts.as_mut(), &mut 0, 1)?;
+    budget.work(1)?;
+    parts.as_mut().push(index);
+    budget.poll()?;
+    Ok(owner.create(|| Ty::Tuple(parts.into_inner())).into_inner())
 }
 
 pub(super) fn tuple_type(budget: &dyn Budget, values: Vec<Ty>) -> CheckResult<Ty> {

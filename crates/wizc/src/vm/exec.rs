@@ -614,6 +614,10 @@ impl<'a> Vm<'a> {
 
     pub(crate) fn call_named_fn_with(&mut self, id: FnId, args: Vec<Value>) -> Trap<Value> {
         let info = self.checked.world.fn_info(id);
+        assert!(
+            info.witnesses.is_empty(),
+            "the host enters no function with an interface bound: no call chooses its conformances"
+        );
         let (module, span, name) = (info.module, info.span, info.name.clone());
         let body = self.program.fns[id.0 as usize];
         Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });

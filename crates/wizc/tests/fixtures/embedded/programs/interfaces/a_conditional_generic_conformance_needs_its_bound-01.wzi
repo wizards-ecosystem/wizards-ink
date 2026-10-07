@@ -1,0 +1,44 @@
+interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+struct Pair<T> {
+    first: T
+    second: T
+}
+
+conform Point to Describe {
+    fn describe(point: Point) -> String {
+        "({point.x}, {point.y})"
+    }
+}
+
+conform Int to Describe {
+    fn describe(n: Int) -> String {
+        "#{n}"
+    }
+}
+
+// A pair describes itself when its elements do.
+conform Pair<T: Describe> to Describe {
+    fn describe(pair: Pair<T>) -> String {
+        "<{pair.first.describe()} {pair.second.describe()}>"
+    }
+}
+
+fn describe_all<T: Describe>(values: List<T>) -> String {
+    values.map(fn(value) { value.describe() }).join(", ")
+}
+
+fn main() uses io {
+    let point = Point(x: 1, y: 2)
+    print(Pair(first: point, second: Point(x: 3, y: 4)).describe())
+    print(describe_all([Pair(first: 1, second: 2), Pair(first: 3, second: 4)]))
+    let inner = Pair(first: point, second: point)
+    print(describe_all([Pair(first: inner, second: inner)]))
+}

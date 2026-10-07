@@ -1124,7 +1124,16 @@ fn incomplete_with_request(
     let head = kinds.iter().find(|k| **k != T::Pub).copied();
     if matches!(
         head,
-        Some(T::Fn | T::Test | T::Struct | T::Enum | T::Resource | T::Opaque)
+        Some(
+            T::Fn
+                | T::Test
+                | T::Struct
+                | T::Enum
+                | T::Resource
+                | T::Opaque
+                | T::Interface
+                | T::Conform
+        )
     ) {
         return Ok(!kinds.contains(&T::RBrace));
     }
@@ -1144,6 +1153,8 @@ fn is_item(entry: &str) -> bool {
         "import ",
         "effect ",
         "test ",
+        "interface ",
+        "conform ",
     ] {
         if head.starts_with(keyword) {
             return true;
@@ -2322,6 +2333,27 @@ mod tests {
         assert_eq!(printed(&mut repl, "values"), "[3, 1, 2]\n");
     }
 
+    /// Each entry is a declaration, not a statement inside `main`, and the
+    /// conformance's function is called like any other.
+    #[test]
+    fn an_interface_and_a_conformance_entry_join_the_session() {
+        let mut repl = Repl::new();
+        printed(&mut repl, "struct Point {\n    x: Int\n}");
+        printed(&mut repl, "let p = Point(x: 1)");
+        printed(
+            &mut repl,
+            "interface Measure {\n    fn measure(value: Self) -> Int\n}",
+        );
+        printed(
+            &mut repl,
+            "conform Point to Measure {\n    fn measure(point: Point) -> Int {\n        point.x * 10\n    }\n}",
+        );
+        let source = repl.source().unwrap();
+        assert!(source.contains("interface Measure"), "{source}");
+        assert!(source.contains("conform Point to Measure"), "{source}");
+        assert_eq!(printed(&mut repl, "p.measure()"), "10\n");
+    }
+
     #[test]
     fn a_diagnostic_is_the_compilers_own_words() {
         let mut repl = Repl::new();
@@ -2460,8 +2492,13 @@ mod tests {
         assert!(incomplete("let x = value?.").unwrap());
         // Rule 4, and the body every declaration needs.
         assert!(incomplete("fn f()").unwrap());
+        assert!(incomplete("interface Describe").unwrap());
+        assert!(incomplete("conform Point to Describe").unwrap());
         assert!(incomplete("fn f()\n    -> Int").unwrap());
         assert!(!incomplete("fn f() -> Int {\n    1\n}").unwrap());
+        assert!(
+            !incomplete("interface Describe {\n    fn describe(value: Self) -> String\n}").unwrap()
+        );
         assert!(incomplete("struct P {").unwrap());
         // A brace inside a string is text, not structure.
         assert!(!incomplete("print(\"{n}\")").unwrap());

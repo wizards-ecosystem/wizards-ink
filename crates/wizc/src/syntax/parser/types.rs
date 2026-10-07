@@ -49,7 +49,9 @@ impl Parser<'_, '_, '_> {
                         work.push(Step::Parse(Rule::TypeArguments))?;
                     }
                 }
-                T::Reserved | T::Opaque => work.emit(self.reserved_error()?)?,
+                T::Reserved | T::Opaque | T::Interface | T::Conform => {
+                    work.emit(self.reserved_error()?)?
+                }
                 _ => work.emit(self.advance_with_error(
                     "expected-type",
                     format_args!("{}", "expected a type"),

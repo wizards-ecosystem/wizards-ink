@@ -50,6 +50,8 @@ pub enum TokenKind {
     Scope,
     Resource,
     Opaque,
+    Interface,
+    Conform,
     // Reserved words: lexed as one kind, rejected with guidance at parse time
     Reserved,
 
@@ -141,6 +143,8 @@ impl TokenKind {
                 | Self::Scope
                 | Self::Resource
                 | Self::Opaque
+                | Self::Interface
+                | Self::Conform
                 | Self::Reserved
         )
     }
@@ -179,6 +183,8 @@ pub fn keyword(text: &str) -> Option<TokenKind> {
         "scope" => Scope,
         "resource" => Resource,
         "opaque" => Opaque,
+        "interface" => Interface,
+        "conform" => Conform,
         "trait" | "impl" | "actor" | "shared" | "unsafe" | "extern" | "where" | "defer" | "do"
         | "query" | "requires" | "ensures" | "spec" | "fip" | "component" | "deterministic" => {
             Reserved

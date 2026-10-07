@@ -74,6 +74,16 @@ pub(super) fn check_module(
                     }
                 }
                 ast::Item::Test(_) => {}
+                ast::Item::Interface(def) => {
+                    names.check(&def.name, NameClass::UpperCamel, "interface")?;
+                    names.generics(&def.generics)?;
+                    for requirement in &def.requirements {
+                        budget.work(1)?;
+                        names.check(&requirement.name, NameClass::Snake, "requirement")?;
+                        names.generics(&requirement.generics)?;
+                    }
+                }
+                ast::Item::Conform(def) => names.generics(&def.generics)?,
             }
         }
         for pat in &module.pats {

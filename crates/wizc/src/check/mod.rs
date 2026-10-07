@@ -23,6 +23,8 @@ pub mod world;
 
 #[cfg(test)]
 mod binding_tests;
+#[cfg(test)]
+mod interfaces;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
@@ -159,6 +161,10 @@ pub struct ModuleTables {
     pub(crate) storage_roots: HashMap<ast::ExprId, StorageRoot>,
     pub call_res: HashMap<ast::ExprId, CallRes>,
     pub call_type_args: HashMap<ast::ExprId, Vec<types::Ty>>,
+    /// For a call to a function with interface bounds, how the call's types
+    /// meet each bound, one after another: the dictionaries the call passes
+    /// are built from this.
+    pub dictionaries: HashMap<ast::ExprId, Vec<world::Evidence>>,
     pub field_res: HashMap<ast::ExprId, u32>,
     pub index_kind: HashMap<ast::ExprId, IndexKind>,
     pub pat_res: HashMap<ast::PatId, PatRes>,
@@ -255,6 +261,14 @@ pub enum CallTarget {
     Variant(EnumId, u32),
     /// The callee expression evaluates to a function value.
     Value,
+    /// A requirement called through an interface bound of the enclosing
+    /// function, `bound` indexing its witnesses: the conforming type's
+    /// implementation is what runs.
+    Requirement {
+        interface: types::InterfaceId,
+        requirement: u32,
+        bound: u32,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -414,6 +428,9 @@ fn check_all(
         table_storage.push(budget, storage)?;
         ids.push(budget, id)?;
     }
+    // Every module's bounds may name the prelude's interfaces, and signature
+    // lowering reads them before the prelude's functions are published.
+    world.prelude_module = Some(ids.as_slice()[prelude_index]);
     let by_name = module_names::index(budget, modules, ids.as_slice())?;
     for ((((_, module), id), table), storage) in modules
         .iter()
@@ -483,6 +500,7 @@ fn check_all(
     {
         world.check_overloads_in(budget, *id, &mut table.diagnostics, storage)?;
         world.check_public_signatures_in(budget, *id, &mut table.diagnostics, storage)?;
+        world.check_conformances_in(budget, *id, &mut table.diagnostics, storage)?;
     }
 
     world.publish_prelude_in(budget, ids.as_slice()[prelude_index])?;

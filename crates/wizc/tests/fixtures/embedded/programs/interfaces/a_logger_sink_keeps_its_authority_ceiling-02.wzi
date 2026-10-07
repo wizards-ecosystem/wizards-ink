@@ -1,0 +1,15 @@
+import std.fs as fs
+import sink.Sink as Sink
+
+struct Disk {
+    path: String
+}
+
+// Writing files is more authority than the `Sink` ceiling grants.
+conform Disk to Sink {
+    fn write(disk: inout Disk, line: String) uses fs.write {
+        let _ = fs.write_text(disk.path, line)
+    }
+}
+
+fn main() {}

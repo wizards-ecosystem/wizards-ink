@@ -3,7 +3,8 @@ use std::collections::{HashSet, VecDeque};
 
 use crate::ast::{self, BinOp, ExprId, PatId, StrPart, UnOp};
 use crate::check::linear::Drop;
-use crate::check::types::{BuiltinId, ConstId, FnId, ModuleId, Ty};
+use crate::check::types::{BuiltinId, ConformanceId, ConstId, FnId, ModuleId, Ty};
+use crate::check::world::Evidence;
 use crate::check::{
     ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, ModuleTables, NameRes,
     PatRes,
@@ -59,6 +60,9 @@ struct Frame {
     temps: Vec<u32>,
     cells: HashSet<u32>,
     captures: Vec<Capture>,
+    /// A function's first dictionary slot, after its parameters. A closure
+    /// has none: it carries its function's dictionaries as its first captures.
+    dictionaries: Option<u32>,
     /// Explicit frame unwind owners before body entry or call transfer.
     entry_drops: Option<Vec<machine::OwnedDrop>>,
 }
@@ -155,6 +159,10 @@ impl<'a> Interp<'a> {
 
     pub(crate) fn call_named_fn_with(&mut self, id: FnId, args: Vec<Value>) -> Flow<Value> {
         let info = self.world().fn_info(id);
+        assert!(
+            info.witnesses.is_empty(),
+            "the host enters no function with an interface bound: no call chooses its conformances"
+        );
         let (module, body) = (info.module, info.body);
         let callee = CallableIdentity {
             module,
@@ -167,6 +175,7 @@ impl<'a> Interp<'a> {
             .map(|param| param.pattern)
             .collect::<Vec<_>>();
         let mut frame = self.new_frame(module, body);
+        frame.dictionaries = Some(patterns.len() as u32);
         for (index, value) in args.into_iter().enumerate() {
             self.write_slot(&mut frame, index as u32, value);
         }
@@ -250,6 +259,7 @@ impl<'a> Interp<'a> {
             temps: Vec::new(),
             cells: info.cells.clone(),
             captures: Vec::new(),
+            dictionaries: None,
             entry_drops: None,
         }
     }
@@ -268,6 +278,7 @@ impl<'a> Interp<'a> {
             temps: Vec::new(),
             cells: HashSet::new(),
             captures: Vec::new(),
+            dictionaries: None,
             entry_drops: None,
         }
     }

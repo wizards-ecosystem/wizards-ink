@@ -515,6 +515,26 @@ fn raw_rust_strings_cannot_hide_wizzy_programs() {
 }
 
 #[test]
+fn interface_and_conform_declarations_are_embedded_programs() {
+    for source in [
+        [
+            "interface",
+            " Describe {\n    fn describe(value: Self) -> String\n}\n",
+        ]
+        .concat(),
+        ["pub interface", " Describe {\n}\n"].concat(),
+        ["conform", " Point to Describe {\n}\n"].concat(),
+    ] {
+        let rust = format!("const SOURCE: &str = {source:?};");
+        assert_eq!(
+            embedded_program_offsets(&rust),
+            vec![rust.find('"').unwrap()],
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
 fn resource_headers_are_distinct_from_diagnostic_text() {
     for source in [
         ["resource", " Ledger {\n    name: String\n}\n"].concat(),
@@ -901,6 +921,8 @@ fn wizzy_declaration(word: &str) -> bool {
             | "enum"
             | "trait"
             | "impl"
+            | "interface"
+            | "conform"
             | "effect"
             | "resource"
             | "import"

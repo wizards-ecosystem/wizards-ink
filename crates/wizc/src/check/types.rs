@@ -37,6 +37,12 @@ pub struct BuiltinId(pub u32);
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ModuleId(pub u32);
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct InterfaceId(pub u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ConformanceId(pub u32);
+
 pub enum Ty {
     Int,
     Float,
@@ -95,6 +101,23 @@ impl Ty {
 
     pub(in crate::check) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Ty, M::Error> {
         walk::copy(self, meter)
+    }
+
+    pub(in crate::check) fn equal_for<M: Producer>(
+        &self,
+        other: &Ty,
+        meter: &M,
+    ) -> Result<bool, M::Error> {
+        walk::equal(self, other, meter)
+    }
+
+    /// Equality where an error type matches anything.
+    pub(in crate::check) fn agrees_for<M: Producer>(
+        &self,
+        other: &Ty,
+        meter: &M,
+    ) -> Result<bool, M::Error> {
+        walk::agree(self, other, meter)
     }
 
     pub(in crate::check) fn instantiate_for<M: Producer>(

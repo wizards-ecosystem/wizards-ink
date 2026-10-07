@@ -1,0 +1,33 @@
+import shapes as shapes
+import shapes.Box as Box
+import shapes.Describe as Describe
+import shapes.Into as Into
+import shapes.Point as Point
+
+struct Label {
+    text: String
+}
+
+conform Label to Describe {
+    fn describe(label: Label) -> String {
+        "[{label.text}]"
+    }
+}
+
+// `shapes` conforms `Point` to `Into<String>`; a second interface argument is
+// a second pair.
+conform Point to Into<Int> {
+    fn into(point: Point) -> Int {
+        point.x + point.y
+    }
+}
+
+fn main() uses io {
+    let point = Point(x: 1, y: 2)
+    print(point.describe())
+    print(Label(text: "origin").describe())
+    let sum: Int = point.into()
+    let text: String = shapes.into(point)
+    let kept: String = Box(value: "kept").into()
+    print("{sum} {text} {kept}")
+}

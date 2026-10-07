@@ -7,6 +7,7 @@ use super::retirement::{retire_definition, retire_symbol};
 use super::*;
 use crate::check::effects::EffectSet;
 use crate::check::types::{TypeNames, WithParams, display_for_parent_in as materialize_display};
+use crate::check::world::RequirementNames;
 use crate::compiler_control::materialize::{
     AGGREGATE_RETIREMENT_WORK, Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, RetirementPermit,
     TEXT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth, append_owned_text,
@@ -567,6 +568,23 @@ impl<'session, 'request> Projection<'session, 'request> {
             CallTarget::Builtin(id) => {
                 let signature = world.builtin(id);
                 self.show_signature(&signature.params, &signature.ret, world)?
+            }
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            } => {
+                let info = world.interface_info(interface);
+                let requirement = &info.requirements[requirement as usize];
+                let names = RequirementNames {
+                    world,
+                    interface: info,
+                };
+                self.show_signature(
+                    requirement.params.iter().map(|param| &param.ty),
+                    &requirement.ret,
+                    &names,
+                )?
             }
             CallTarget::Value => return Ok(None),
         };
@@ -2197,6 +2215,17 @@ impl<'session, 'request> Projection<'session, 'request> {
                 let info = world.enum_info(id);
                 (info.module, info.name_span)
             }
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            } => {
+                let info = world.interface_info(interface);
+                (
+                    info.module,
+                    info.requirements[requirement as usize].name_span,
+                )
+            }
             CallTarget::Builtin(_) | CallTarget::Value => return Ok(None),
         };
         self.openable(module, span)
@@ -2372,6 +2401,32 @@ impl<'session, 'request> Projection<'session, 'request> {
                 let docs = copy_owned_text(meter, &info.docs)?;
                 let span = self.openable(info.module, info.span)?;
                 return self.hover_value(what, ty, Vec::new(), docs, span).map(Some);
+            }
+            Some(CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            }) => {
+                let world = &self.session.checked.world;
+                let info = world.interface_info(interface);
+                let requirement = &info.requirements[requirement as usize];
+                let names = RequirementNames {
+                    world,
+                    interface: info,
+                };
+                let what = format_owned_text(
+                    meter,
+                    format_args!("fn {}.{}", info.name, requirement.name),
+                )?;
+                let ty = Some(self.show_signature(
+                    requirement.params.iter().map(|parameter| &parameter.ty),
+                    &requirement.ret,
+                    &names,
+                )?);
+                let effects = self.render_effects(&requirement.declared_effects)?;
+                let docs = copy_owned_text(meter, &requirement.docs)?;
+                let span = self.openable(info.module, requirement.span)?;
+                return self.hover_value(what, ty, effects, docs, span).map(Some);
             }
             _ => {}
         }

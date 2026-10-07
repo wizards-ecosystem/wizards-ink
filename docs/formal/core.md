@@ -43,15 +43,24 @@ printed names do not imply equal identifiers.
 `[G-PROGRAM]` A Core program is:
 
 ```text
-P = (Delta, F, K, B, Close, entry)
+P = (Delta, F, K, B, Close, I, C, entry)
 
 Delta : nominal datatype id -> declaration
 F     : function id -> function body
 K     : constant id -> (initializer, dependency list)
 B     : primitive id -> primitive descriptor
 Close : resource datatype id -> function id
+I     : interface id -> (type parameters, requirements)
+C     : conformance id -> (type parameters and bounds, head, interface id,
+                           interface arguments, requirement -> function id)
 entry : function id
 ```
+
+A requirement has a name, parameter types with their `inout` flags, a result type and an
+authority ceiling, written over the interface's parameters and `Self`. A conformance's
+head is a nominal datatype id or an intrinsic type constructor, applied to the
+conformance's own parameters in order. A type parameter carries structural bounds and
+interface bounds `alpha : i<sigma*>`.
 
 A datatype declaration fixes its type parameters, structural bounds, opacity bit,
 resource bit, and ordered constructors. A one-constructor declaration is a struct. The
@@ -326,6 +335,38 @@ and owner facts.
 no authority. The checker may continue locally, but security, determinism, query-safety,
 and compatibility consumers must report the unknown top.
 
+`[S-CONFORM]` `C` is well formed when, for every conformance `c`:
+
+- ownership: the program declares `c`'s head datatype or `c`'s interface (standard types,
+  intrinsics and prelude interfaces are not program-declared);
+- coherence: no other conformance has `c`'s head and interface and interface arguments
+  that unify with `c`'s once the two are renamed apart;
+- matching: every requirement `r` of `c`'s interface maps to exactly one function `f`
+  whose type parameters are `c`'s and whose parameter names after the receiver, parameter
+  types, `inout` flags and result type equal `r`'s with `Self := head(params(c))` and the
+  interface's parameters `:= args(c)`, and whose inferred authority is a subset of `r`'s
+  ceiling (an absent ceiling is empty); every parameter `r` types as a function is lent
+  for the call, in `r` and in `f` alike;
+- no other function is attached to `c`.
+
+`[S-ENTAIL]` `Gamma |- tau : i<sigma*>` holds by exactly one of:
+
+- (bound) `tau` is a type parameter `alpha` and `(alpha : i<sigma*>)` is in `Gamma`;
+- (conformance) `tau = h(tau_1 .. tau_n)`, `c` is the conformance with head `h` and
+  interface `i` whose arguments instantiate to `sigma*` under
+  `theta = [params(c) := tau_1 .. tau_n]`, every structural bound of `c` holds of its
+  argument under `[S-TRAITS]` judged from `c`'s own module, and
+  `Gamma |- theta(beta) : j<theta(rho*)>` for every interface bound `(beta : j<rho*>)` of
+  `c`. No part of the judgment depends on the module that asks.
+
+Coherence under `[S-CONFORM]` makes the conformance unique. A call to a function with
+interface bounds requires `[S-ENTAIL]` for each instantiated bound, with every type argument
+the bound names settled where the call is written. A function with an interface bound is
+not a value. A requirement call `r(e0, e*)` where `e0 : alpha` and `(alpha : i<sigma*>)` is in
+`Gamma` has `r`'s signature with `Self := alpha` and `i`'s parameters `:= sigma*`; its
+summary is `r`'s ceiling as supplied authority with every behavior facet, because the
+implementation it reaches is chosen by the caller's type argument.
+
 ### 2.3 Total auxiliary functions
 
 `[S-FREE]` `FV` is defined structurally over every term: a place contributes its root and
@@ -436,7 +477,18 @@ not runtime layout. Functions populate `F`; tests become named roots; effects be
 nominal ids; constants populate `K` with the checker's acyclic dependency order. Generic
 calls substitute inferred/explicit type arguments and bounds before Core, so every runtime
 body is a typed instance. Derived traits become `[P-PURE]` operations. No user dispatch
-remains.
+remains. Interfaces populate `I` and conformances populate `C`; both are static and leave
+no runtime value. A `conform` item's functions populate `F` like any function. A call
+through an interface bound elaborates by `[E-REQUIRE]`.
+
+`[E-REQUIRE]` In an instance whose type arguments are closed, a requirement call
+`r(e0, e*)` on a parameter `alpha` bound to `i<sigma*>` elaborates to
+`call(f[theta], E(e0), E(e*))`, where `c` is the conformance `[S-ENTAIL]` selects for
+`theta(alpha) : i<theta(sigma*)>`, `f` is `c`'s function for `r`, and `theta` maps `c`'s
+parameters to the head's arguments. `[S-CONFORM]` makes `c` unique, so no user dispatch
+remains, and the call is an ordinary `[R-CALL]`. How a backend reaches `f` is not part of
+the relation: the backends pass a call's conformances after its arguments and call the
+implementation the conformance names, and must agree with this elaboration.
 
 `[E-TYPE]` A path type becomes its resolved nominal/intrinsic type; `T?` becomes
 `Option<T>`; tuples and structural functions map componentwise; a missing or rejected
@@ -465,7 +517,7 @@ in temporaries are expressions, not places.
 | resolved name | `[E-PLACE]`, constant force, function closure, builtin, or constructor |
 | field / index | `[E-PLACE]` when place-rooted; otherwise `field(E(base), i)` / `index(E(base), E(index))` |
 | optional field/call | one `match` on the receiver: `None => None`, `Some(x) => Some(...)` |
-| method call | the resolved call with receiver inserted as argument zero |
+| method call | the resolved call with receiver inserted as argument zero; a call through an interface bound is `[E-REQUIRE]` |
 | call | `call` or `primitive`; labels/defaults reorder/fill arguments; `&` arguments become places |
 | range | `range(E(start), E(end), inclusive)` |
 | unary / ordinary binary | `unary` / `binary` with left-to-right operands |

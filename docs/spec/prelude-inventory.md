@@ -10,6 +10,7 @@ change until this file is regenerated and reviewed.
 | `prelude` | `Bool` | `type Bool` | type | none | none | allowed |
 | `prelude` | `Caps` | `pub opaque type Caps` | type | none | none | allowed |
 | `prelude` | `Channel` | `type Channel<T: Data>` | type | none | none | allowed |
+| `prelude` | `ConvertsTo` | `interface ConvertsTo<Target> { fn convert(Self) -> Target }` | interface | none | none | allowed |
 | `prelude` | `Deque` | `fn Deque<T>() -> Deque<T>` | primitive | none | none | allowed |
 | `prelude` | `Deque` | `type Deque<T>` | type | none | none | allowed |
 | `prelude` | `Desc` | `fn Desc<T>(T) -> Desc<T>` | variant | none | none | allowed |

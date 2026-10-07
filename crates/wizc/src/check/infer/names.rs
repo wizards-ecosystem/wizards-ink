@@ -204,6 +204,27 @@ impl Checker<'_> {
                 firsts.push(label);
             }
         }
+        for witness in self.witnesses {
+            self.budget.work(1)?;
+            for requirement in &self.world.interface_info(witness.interface).requirements {
+                self.budget.work(1)?;
+                if !text_eq(self.budget, &requirement.name, name)? {
+                    continue;
+                }
+                if let Some(label) = requirement
+                    .params
+                    .first()
+                    .and_then(|param| param.label.as_deref())
+                {
+                    let required = firsts
+                        .len()
+                        .checked_add(1)
+                        .ok_or_else(|| self.budget.overflow_error())?;
+                    reserve_vec(self.budget, &mut firsts, &mut capacity, required)?;
+                    firsts.push(label);
+                }
+            }
+        }
         let mut named = Vec::new();
         let mut named_capacity = 0;
         let mut seen: Vec<&str> = Vec::new();

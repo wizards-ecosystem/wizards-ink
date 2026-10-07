@@ -16,6 +16,8 @@ impl Lowerer<'_, '_, '_> {
                     | N::ConstItem
                     | N::TestItem
                     | N::EffectItem
+                    | N::InterfaceItem
+                    | N::ConformItem
             ) {
                 continue;
             }
@@ -40,12 +42,101 @@ impl Lowerer<'_, '_, '_> {
                 N::ImportItem => self.import_item(child)?,
                 N::StructItem => self.struct_item(child)?,
                 N::EnumItem => self.enum_item(child)?,
-                N::FnItem => self.fn_item(child)?,
+                N::FnItem => self.fn_item(child, None)?,
                 N::ConstItem => self.const_item(child)?,
                 N::TestItem => self.test_item(child)?,
                 N::EffectItem => self.effect_item(child)?,
+                N::InterfaceItem => self.interface_item(child)?,
+                N::ConformItem => self.conform_item(child, &mut next_item)?,
                 _ => unreachable!("only item nodes reach item lowering"),
             }
+        }
+        Ok(())
+    }
+
+    fn interface_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
+        let is_pub = self.item_has_prefix(node, T::Pub)?;
+        let name = self.item_name(node)?;
+        let generics = self.generics(node)?;
+        let mut requirements = Vec::new();
+        let mut capacity = 0;
+        for requirement in self.nodes(node, |kind| kind == N::RequirementItem)? {
+            self.meter.work(1)?;
+            let requirement = self.requirement(requirement)?;
+            push(self.meter, &mut requirements, &mut capacity, requirement)?;
+        }
+        let span = self.span(node)?;
+        let docs = self.docs(node)?;
+        self.meter.nodes(1)?;
+        self.item(Item::Interface(InterfaceDef {
+            docs,
+            name,
+            generics,
+            requirements,
+            is_pub,
+            span,
+        }))
+    }
+
+    fn requirement(&mut self, node: NodeId) -> Result<Requirement, CompilerError> {
+        let name = self.item_name(node)?;
+        let generics = self.generics(node)?;
+        let params = match self.node_of(node, N::ParamList)? {
+            Some(list) => self.fn_params(list)?,
+            None => Vec::new(),
+        };
+        // A body the parser refused is an error tree, not a return type.
+        let ret = if self.has(node, T::Arrow)? {
+            self.type_child(node)?
+                .map(|node| self.lower_type(node))
+                .transpose()?
+        } else {
+            None
+        };
+        let uses = self
+            .node_of(node, N::UsesClause)?
+            .map(|clause| self.uses_clause(clause))
+            .transpose()?;
+        let span = self.span(node)?;
+        let docs = self.docs(node)?;
+        self.meter.nodes(1)?;
+        Ok(Requirement {
+            docs,
+            name,
+            generics,
+            params,
+            ret,
+            uses,
+            span,
+        })
+    }
+
+    /// The conformance is one item and each of its functions another, so a
+    /// function is reached by name and by dot like any other.
+    fn conform_item(&mut self, node: NodeId, next_item: &mut u32) -> Result<(), CompilerError> {
+        let (target, generics) = match self.node_of(node, N::ConformTarget)? {
+            Some(target) => (self.idents(target)?, self.generics(target)?),
+            None => (Vec::new(), Vec::new()),
+        };
+        let interface = self.lower_type_opt(self.type_child(node)?, self.span(node)?)?;
+        let span = self.span(node)?;
+        let conformance =
+            u32::try_from(self.module.items.len()).map_err(|_| self.meter.overflow_error())?;
+        self.meter.nodes(1)?;
+        self.item(Item::Conform(ConformDef {
+            target,
+            generics,
+            interface,
+            span,
+        }))?;
+        for function in self.nodes(node, |kind| kind == N::FnItem)? {
+            self.meter.work(1)?;
+            self.closure_owner = ItemId::Item(*next_item);
+            *next_item = next_item
+                .checked_add(1)
+                .ok_or_else(|| self.meter.overflow_error())?;
+            self.next_closure = 0;
+            self.fn_item(function, Some(conformance))?;
         }
         Ok(())
     }
@@ -114,7 +205,7 @@ impl Lowerer<'_, '_, '_> {
         }))
     }
 
-    pub(super) fn generics(&self, node: NodeId) -> Result<Vec<GenericParam>, CompilerError> {
+    pub(super) fn generics(&mut self, node: NodeId) -> Result<Vec<GenericParam>, CompilerError> {
         let Some(list) = self.node_of(node, N::GenericParamList)? else {
             return Ok(Vec::new());
         };
@@ -122,11 +213,16 @@ impl Lowerer<'_, '_, '_> {
         let mut capacity = 0;
         for param in self.nodes(list, |kind| kind == N::GenericParam)? {
             self.meter.work(1)?;
-            let mut names = self.idents(param)?.into_iter();
-            let Some(name) = names.next() else {
+            let Some(name) = self.first_ident(param)? else {
                 continue;
             };
-            let bounds = collect(self.meter, names)?;
+            let mut bounds = Vec::new();
+            let mut bounds_capacity = 0;
+            for bound in self.nodes(param, is_type_kind)? {
+                self.meter.work(1)?;
+                let bound = self.lower_type(bound)?;
+                push(self.meter, &mut bounds, &mut bounds_capacity, bound)?;
+            }
             self.meter.nodes(1)?;
             push(
                 self.meter,
@@ -213,7 +309,7 @@ impl Lowerer<'_, '_, '_> {
         }))
     }
 
-    fn fn_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
+    fn fn_item(&mut self, node: NodeId, conformance: Option<u32>) -> Result<(), CompilerError> {
         let is_pub = self.item_has_prefix(node, T::Pub)?;
         let name = self.item_name(node)?;
         let generics = self.generics(node)?;
@@ -250,6 +346,7 @@ impl Lowerer<'_, '_, '_> {
             body,
             is_pub,
             span,
+            conformance,
         }))
     }
 

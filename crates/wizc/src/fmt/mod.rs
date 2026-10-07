@@ -598,6 +598,8 @@ impl<'a> Builder<'a> {
                 K::FnItem => self.fn_item(node)?,
                 K::ConstItem => self.const_item(node)?,
                 K::TestItem => self.test_item(node)?,
+                K::InterfaceItem => self.interface_item(node)?,
+                K::ConformItem => self.conform_item(node)?,
                 _ => self.verbatim(node)?,
             }
         })
@@ -675,7 +677,7 @@ impl<'a> Builder<'a> {
                         // Separator commas belong to the members; leaving them
                         // unconsumed keeps the cursor moving forward only.
                         T::Comma => {}
-                        T::Pub | T::Opaque | T::Struct | T::Enum | T::Resource => {
+                        T::Pub | T::Opaque | T::Struct | T::Enum | T::Resource | T::Interface => {
                             let doc = self.tok(index)?;
                             head.push(self.meter, doc)?;
                             let space = self.arena.text(" ")?;
@@ -694,7 +696,73 @@ impl<'a> Builder<'a> {
                 }
             }
             let head = self.arena.concat(head)?;
-            self.braced_block(head, close, &members, emit)?
+            self.braced_block(head, close, &members, emit, false)?
+        })
+    }
+
+    /// `interface Name<Params> {`, then one requirement per line.
+    fn interface_item(&mut self, node: NodeId) -> FResult<DocId> {
+        self.declaration_with_members(node, K::RequirementItem, walk::Emit::Requirement)
+    }
+
+    /// `conform Type<Params> to Interface<Args> {`, then its functions laid out
+    /// as items are: a blank line between each.
+    fn conform_item(&mut self, node: NodeId) -> FResult<DocId> {
+        Ok({
+            let mut head = Buffer::new();
+            let mut members = Buffer::new();
+            let mut close = None;
+            for kid in self.kids(node)? {
+                self.meter.work(1)?;
+                match kid {
+                    Kid::Tok(index) => match self.kind(index) {
+                        T::LBrace => {
+                            let space = self.arena.text(" ")?;
+                            head.push(self.meter, space)?;
+                            let doc = self.tok(index)?;
+                            head.push(self.meter, doc)?;
+                        }
+                        T::RBrace => close = Some(index),
+                        _ => {
+                            let doc = self.tok(index)?;
+                            head.push(self.meter, doc)?;
+                            let space = self.arena.text(" ")?;
+                            head.push(self.meter, space)?;
+                        }
+                    },
+                    Kid::Node(n) => match self.tree.kind(n) {
+                        K::FnItem => members.push(self.meter, n)?,
+                        K::ConformTarget => {
+                            let doc = self.conform_target(n)?;
+                            head.push(self.meter, doc)?;
+                            let space = self.arena.text(" ")?;
+                            head.push(self.meter, space)?;
+                        }
+                        _ => {
+                            let doc = self.type_ref(n)?;
+                            head.push(self.meter, doc)?;
+                        }
+                    },
+                }
+            }
+            let head = self.arena.concat(head)?;
+            self.braced_block(head, close, &members, walk::Emit::Item, true)?
+        })
+    }
+
+    /// `Pair<T: Describe>`: the conforming type's path, flush, and its parameters.
+    fn conform_target(&mut self, node: NodeId) -> FResult<DocId> {
+        Ok({
+            let mut parts = Buffer::new();
+            for kid in self.kids(node)? {
+                self.meter.work(1)?;
+                let doc = match kid {
+                    Kid::Tok(index) => self.tok(index)?,
+                    Kid::Node(n) => self.generic_params(n)?,
+                };
+                parts.push(self.meter, doc)?;
+            }
+            self.arena.concat(parts)?
         })
     }
 
@@ -865,13 +933,20 @@ impl<'a> Builder<'a> {
                         .arena
                         .concat(Buffer::from_iter(self.meter, [line, uses_doc, trailing])?)?;
                     let inner = self.arena.indent(inner)?;
-                    let tail = self.arena.line()?;
+                    // A requirement has no body, so nothing follows the clause
+                    // that a break would have to make room for.
+                    let tail = if body.is_some() {
+                        self.arena.line()?
+                    } else {
+                        self.arena.nil()?
+                    };
                     let group = self.arena.concat(Buffer::from_iter(
                         self.meter,
                         [sig, same_line, inner, tail],
                     )?)?;
                     self.arena.group(group)?
                 }
+                None if body.is_none() => sig,
                 None => {
                     let space = self.arena.text(" ")?;
                     self.arena
@@ -1129,13 +1204,20 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// `T`, or `T: Ord + Hash`.
+    /// `T`, or `T: Ord + Hash`, or `I: Iterator<Int>`.
     fn generic_param(&mut self, node: NodeId) -> FResult<DocId> {
         Ok({
             let mut parts = Buffer::new();
             for kid in self.kids(node)? {
                 self.meter.work(1)?;
-                let Kid::Tok(index) = kid else { continue };
+                let index = match kid {
+                    Kid::Tok(index) => index,
+                    Kid::Node(bound) => {
+                        let doc = self.type_ref(bound)?;
+                        parts.push(self.meter, doc)?;
+                        continue;
+                    }
+                };
                 match self.kind(index) {
                     T::Colon => {
                         let doc = self.tok(index)?;
@@ -1164,15 +1246,17 @@ impl<'a> Builder<'a> {
     // ---- blocks and statements ----
 
     /// `head` + `{ ... }` where the braced part holds a newline-separated
-    /// sequence (struct fields, enum variants).
+    /// sequence (struct fields, enum variants, requirements, or a conformance's
+    /// functions, which take the blank line items take).
     fn braced_block(
         &mut self,
         head: DocId,
         close: Option<usize>,
         elements: &[NodeId],
         emit: walk::Emit,
+        blank_between: bool,
     ) -> FResult<DocId> {
-        self.walk_braced(head, close, elements, emit)
+        self.walk_braced(head, close, elements, emit, blank_between)
     }
 
     /// A block. `inline_allowed` permits `{ expr }` on one line when the block
