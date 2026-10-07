@@ -686,3 +686,44 @@ vector, sort, transfer and retirement use the same request budget. A public Sess
 repeats an imported `answer` return-type change from Int to Str in 24 fresh sessions at
 the measured exact work and storage limits, paired with 24 one-work-short refusals;
 candidate preparation preserves the original published source in both cases.
+
+## 2026-10-07: consumed effect results and recursive components
+
+Effect checking now retains one immutable result per function or test definition:
+its complete authority, capture-origin, effect-parameter, cleanup-parameter, behavior-facet
+and unknown summaries, callable-slot facts, actual resolved call edges and diagnostics.
+Reuse requires the same validated inference and linearity owners, valid consumed binding
+coordinates, and equal complete summaries for every recorded callee. Effect identities
+are rebound through stable declaration identities alongside function and AST coordinates.
+Public result snapshots expose the actual effect-result Arc identity.
+
+The canonical effect checker solves its resolved call graph with an iterative component
+walk. Changed recursive components restart their summaries and callable-slot facts at
+bottom, so removing an effect can shrink the result. Components execute in callee order;
+callers whose complete dependencies remain equal reuse their immutable result. Newly
+discovered dynamic or cleanup call edges and removed edges rebuild the component plan
+before publication. The reporting walk uses the same semantic checker as fixed-point
+inference; clause and ceiling checks still run against the complete assembled result.
+
+`effect_executions` counts distinct bodies whose checker ran, `effect_iterations` counts
+every checker walk, `effect_component_solves` counts actual component solves, and
+`effect_reuses` counts consumed immutable results. They include work subsequently
+discarded. A body-only edit with an unchanged summary executes one effect body and retains
+its callers' identities. A two-function cycle loses its authority effect and rechecks its
+caller; removing the cycle's return edge then rechecks only the changed body. A separate
+control replaces a suspending read with a print under the same authority effect, proving
+that behavior facets invalidate callers and that propagation stops when the complete
+summary stays equal. Each control compares complete tables, diagnostics and summaries
+with fresh checking.
+
+Component discovery handles a 2,048-function chain iteratively. Exact and one-unit-short
+budgets plus every admission and poll cover ordinary failure, cancellation and panic for
+component construction, queue ownership and normal retirement. The immutable global
+result boundary has the same controls for payload construction, dependency growth,
+projection, rebinding and retirement. Repeated independent edits retain at most the active
+and spare inference, linearity and effect owners after client identity snapshots release
+them. Payload retirement remains metered independently of Arc reference counts.
+
+This section records effect-result consumption and recursive summary solving.
+Determinism-result reuse, actual inferred-type sharing and final scale qualification
+remain required; these controls establish no latency bound.

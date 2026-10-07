@@ -621,6 +621,7 @@ mod projection {
                                 Kind::Enum => &keys.enums,
                                 Kind::Interface => &keys.interfaces,
                                 Kind::Conformance => &keys.conformances,
+                                Kind::Effect => &keys.effects,
                             };
                             let key = values
                                 .get(old as usize)
@@ -759,7 +760,7 @@ mod projection {
             coordinates: &Coordinates,
         ) -> Result<Bindings, CompilerError> {
             let mut bindings = Bindings::new(budget)?;
-            let mut capacity = [0_u64; 7];
+            let mut capacity = [0_u64; 8];
             for (index, info) in world.fns.iter().enumerate() {
                 let id = u32::try_from(index).map_err(|_| budget.overflow_error())?;
                 let value = Self::scalar(
@@ -821,6 +822,15 @@ mod projection {
                     Self::scalar(budget, ConformanceId(id))?,
                 )?;
             }
+            for id in world.effects.all() {
+                Self::insert(
+                    budget,
+                    &mut bindings.effects,
+                    &mut capacity[7],
+                    id.0,
+                    Self::scalar(budget, id)?,
+                )?;
+            }
             for (index, module_coordinates) in coordinates.modules.iter().enumerate() {
                 let module =
                     Self::module(budget, &mut bindings, &mut capacity[0], STD_MODULES + index)?;
@@ -877,7 +887,7 @@ mod projection {
             coordinates: &Coordinates,
         ) -> Result<Option<Bindings>, CompilerError> {
             let mut bindings = Bindings::new(budget)?;
-            let mut capacity = [0_u64; 7];
+            let mut capacity = [0_u64; 8];
             let outcome = (|| {
                 for value in &self.uses {
                     budget.work(1)?;
@@ -943,6 +953,16 @@ mod projection {
                                     &mut capacity[6],
                                     *old,
                                     Self::scalar(budget, ConformanceId(version.index))?,
+                                )?,
+                                Kind::Effect => Self::insert(
+                                    budget,
+                                    &mut bindings.effects,
+                                    &mut capacity[7],
+                                    *old,
+                                    Self::scalar(
+                                        budget,
+                                        crate::check::effects::EffectId(version.index),
+                                    )?,
                                 )?,
                                 Kind::Module | Kind::Test => {
                                     return Err(budget.stop_error(CompilerError::Invalidated));

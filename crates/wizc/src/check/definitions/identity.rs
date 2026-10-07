@@ -17,6 +17,7 @@ pub(in crate::check) enum Kind {
     Enum,
     Interface,
     Conformance,
+    Effect,
 }
 
 pub(in crate::check) struct Identity {
@@ -146,6 +147,7 @@ pub(in crate::check) struct DefinitionKeys {
     pub(in crate::check) enums: Vec<Arc<Identity>>,
     pub(in crate::check) interfaces: Vec<Arc<Identity>>,
     pub(in crate::check) conformances: Vec<Arc<Identity>>,
+    pub(in crate::check) effects: Vec<Arc<Identity>>,
 }
 
 pub(in crate::check) fn source_slice<'a>(
@@ -198,6 +200,17 @@ impl DefinitionKeys {
         let owner = RetirementPermit::new(budget, 1)?;
         let modules = make(world.modules.len(), &mut |index| {
             Identity::create(budget, Kind::Module, &world.modules[index].name, "", "", "")
+        })?;
+        let effects = make(world.effects.len(), &mut |index| {
+            budget.lookup(4)?;
+            let id = crate::check::effects::EffectId(
+                u32::try_from(index).map_err(|_| budget.overflow_error())?,
+            );
+            let module = match world.effects.declaration_owner(id) {
+                Some((module, _)) => module_name(module)?,
+                None => "",
+            };
+            Identity::create(budget, Kind::Effect, module, world.effects.path(id), "", "")
         })?;
         let structs = make(world.structs.len(), &mut |index| {
             let info = &world.structs[index];
@@ -310,6 +323,7 @@ impl DefinitionKeys {
                 enums,
                 interfaces,
                 conformances,
+                effects,
             })
             .into_inner())
     }
@@ -328,6 +342,7 @@ impl Retirement for DefinitionKeys {
                 &self.enums,
                 &self.interfaces,
                 &self.conformances,
+                &self.effects,
             ],
         )
     }

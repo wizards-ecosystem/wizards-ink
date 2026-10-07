@@ -55,6 +55,7 @@ pub(in crate::check) struct Bindings {
     pub(in crate::check) enums: HashMap<u32, EnumId>,
     pub(in crate::check) interfaces: HashMap<u32, InterfaceId>,
     pub(in crate::check) conformances: HashMap<u32, ConformanceId>,
+    pub(in crate::check) effects: HashMap<u32, crate::check::effects::EffectId>,
 }
 
 pub(in crate::check) struct Rebinding<'a> {
@@ -66,7 +67,7 @@ pub(in crate::check) struct Rebinding<'a> {
 
 impl Bindings {
     pub(in crate::check) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        budget.nodes(8)?;
+        budget.nodes(9)?;
         let owner = RetirementPermit::new(budget, 1)?;
         let modules = retire::admit(budget, 1, HashMap::new)?;
         let functions = retire::admit(budget, 1, HashMap::new)?;
@@ -75,6 +76,7 @@ impl Bindings {
         let enums = retire::admit(budget, 1, HashMap::new)?;
         let interfaces = retire::admit(budget, 1, HashMap::new)?;
         let conformances = retire::admit(budget, 1, HashMap::new)?;
+        let effects = retire::admit(budget, 1, HashMap::new)?;
         Ok(owner
             .create(|| Self {
                 modules,
@@ -84,6 +86,7 @@ impl Bindings {
                 enums,
                 interfaces,
                 conformances,
+                effects,
             })
             .into_inner())
     }
@@ -139,6 +142,7 @@ impl Retirement for Bindings {
                 &self.enums,
                 &self.interfaces,
                 &self.conformances,
+                &self.effects,
             ],
         )
     }
@@ -574,6 +578,17 @@ impl Rebinding<'_> {
             |id| self.semantic(Kind::Struct, &self.bindings.structs, id.0),
             |id| self.semantic(Kind::Enum, &self.bindings.enums, id.0),
         )
+    }
+
+    pub(in crate::check) fn effect(
+        &self,
+        id: crate::check::effects::EffectId,
+    ) -> Result<crate::check::effects::EffectId, CompilerError> {
+        self.semantic(Kind::Effect, &self.bindings.effects, id.0)
+    }
+
+    pub(in crate::check) fn function_id(&self, id: FnId) -> Result<FnId, CompilerError> {
+        Ok(self.function(id)?.id)
     }
 
     fn function(&self, id: FnId) -> Result<&FunctionBinding, CompilerError> {

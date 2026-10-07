@@ -35,6 +35,22 @@ impl SlotEffects {
         Ok(slots)
     }
 
+    pub(in crate::check) fn rebound(
+        &self,
+        rebind: &crate::check::definitions::rebind::Rebinding<'_>,
+    ) -> Result<Self, CompilerError> {
+        let mut result = Self::new_in(rebind.budget)?;
+        for ((owner, slot), effects) in &self.entries {
+            rebind.budget.work(1)?;
+            let owner = owner.map(|owner| rebind.expr(owner)).transpose()?;
+            let effects = effects.rebound(rebind)?;
+            result.absorb_in(rebind.budget, (owner, *slot), &effects)?;
+            crate::check::transaction::retire::finish(rebind.budget, effects, Ok(()))?;
+        }
+        rebind.budget.poll()?;
+        Ok(result)
+    }
+
     pub(crate) fn get_in(
         &self,
         budget: &dyn Budget,

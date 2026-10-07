@@ -53,7 +53,7 @@ fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries
             .bodies
             .iter()
             .filter(|entry| entry.result.key.kind == identity::Kind::Function)
-            .all(|entry| entry.linearity.is_some())
+            .all(|entry| entry.linearity.is_some() && entry.effects.is_some())
     );
     drop(modules);
     let measured = CompilerControl::new(CompilerProfile::default());
@@ -107,7 +107,7 @@ fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries
 }
 
 #[test]
-fn immutable_linearity_rebinding_has_exact_and_abnormal_owner_boundaries() {
+fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
     use components::{Coordinates, Projection};
     use identity::SourceModule;
     use outline::Catalog;
@@ -168,6 +168,34 @@ fn immutable_linearity_rebinding_has_exact_and_abnormal_owner_boundaries() {
             copied,
         )?;
         retire::finish(budget, assembly, Ok(()))?;
+        retire::finish(budget, stored, Ok(()))?;
+        let effects = &entry.effects.as_ref().unwrap().result;
+        let copied = effects.rebound(&rebinding)?;
+        let mut dependencies = retire::admit(budget, 1, Vec::new)?;
+        reserve_vec(budget, &mut dependencies, &mut 0, effects.calls.len())?;
+        for callee in effects.calls.iter() {
+            budget.work(1)?;
+            budget.nodes(2)?;
+            let summary = checked.effects().fns[callee.0 as usize].copy_in(budget)?;
+            dependencies.push(
+                RetirementPermit::new(budget, 2)?
+                    .create(|| (*callee, summary))
+                    .into_inner(),
+            );
+        }
+        let (assembly, stored) = globals::StoredEffects::prepare(
+            budget,
+            checked.world(),
+            &catalog,
+            &coordinates,
+            &bindings,
+            STD_MODULES,
+            &entry.result.key,
+            entry.span,
+            copied,
+            dependencies,
+        )?;
+        retire::finish(budget, assembly, Ok(()))?;
         retire::finish(budget, stored, Ok(()))
     };
     let measured = CompilerControl::new(CompilerProfile::default());
@@ -209,7 +237,7 @@ fn immutable_linearity_rebinding_has_exact_and_abnormal_owner_boundaries() {
                 (Stop::Error, Ok(Err(CompilerError::Invalidated)))
                 | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
                 | (Stop::Panic, Err(_)) => {}
-                _ => panic!("unexpected linearity rebinding outcome"),
+                _ => panic!("unexpected global rebinding outcome"),
             }
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
         }
@@ -394,6 +422,8 @@ fn repeated_edits_retain_only_active_spare_and_explicit_client_results() {
             .result,
     );
     let mut displaced = Vec::new();
+    let mut displaced_linearity = Vec::new();
+    let mut displaced_effects = Vec::new();
     for edit in 1..=16 {
         let before = session.semantic_query_counts();
         session.edit("main.wzi", source(edit)).unwrap();
@@ -418,8 +448,30 @@ fn repeated_edits_retain_only_active_spare_and_explicit_client_results() {
                 .identity
                 .result,
         ));
+        let changed = current
+            .iter()
+            .find(|result| result.module == "main" && result.name == "change")
+            .unwrap();
+        displaced_linearity.push(Arc::downgrade(
+            &changed.linearity_identity.as_ref().unwrap().result,
+        ));
+        displaced_effects.push(Arc::downgrade(
+            &changed.effect_identity.as_ref().unwrap().result,
+        ));
         drop(current);
         for old in displaced.iter().take(displaced.len().saturating_sub(2)) {
+            assert!(old.upgrade().is_none());
+        }
+        for old in displaced_linearity
+            .iter()
+            .take(displaced_linearity.len().saturating_sub(2))
+        {
+            assert!(old.upgrade().is_none());
+        }
+        for old in displaced_effects
+            .iter()
+            .take(displaced_effects.len().saturating_sub(2))
+        {
             assert!(old.upgrade().is_none());
         }
         assert!(original.upgrade().is_some());
@@ -809,6 +861,9 @@ fn complete_table_rebinding_preserves_batch_facts_at_identity() {
             })
             .collect();
         let bindings = rebind::Bindings {
+            effects: (0..world.effects.len())
+                .map(|id| (id as u32, crate::check::effects::EffectId(id as u32)))
+                .collect(),
             modules: module_bindings,
             functions: world
                 .fns

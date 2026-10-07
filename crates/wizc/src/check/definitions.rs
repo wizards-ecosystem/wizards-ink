@@ -26,6 +26,10 @@ pub(crate) struct InferenceCounters {
     pub(crate) reuses: AtomicU64,
     pub(crate) linearity_executions: AtomicU64,
     pub(crate) linearity_reuses: AtomicU64,
+    pub(crate) effect_executions: AtomicU64,
+    pub(crate) effect_reuses: AtomicU64,
+    pub(crate) effect_iterations: AtomicU64,
+    pub(crate) effect_component_solves: AtomicU64,
 }
 
 pub(crate) struct InferenceRequest<'a> {
@@ -44,13 +48,19 @@ struct BodyEntry {
     result: Arc<body::StoredBody>,
     span: crate::span::Span,
     linearity: Option<Arc<globals::StoredLinear>>,
+    effects: Option<Arc<globals::StoredEffects>>,
 }
 
 impl Retirement for BodyEntry {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         retire::record(
             budget,
-            [&self.result as &dyn Retirement, &self.span, &self.linearity],
+            [
+                &self.result as &dyn Retirement,
+                &self.span,
+                &self.linearity,
+                &self.effects,
+            ],
         )
     }
 }
@@ -68,6 +78,36 @@ pub struct InferenceResultIdentity {
 
 pub struct LinearityResultIdentity {
     result: Arc<globals::StoredLinear>,
+}
+
+pub struct EffectResultIdentity {
+    result: Arc<globals::StoredEffects>,
+}
+
+impl Clone for EffectResultIdentity {
+    fn clone(&self) -> Self {
+        Self {
+            result: Arc::clone(&self.result),
+        }
+    }
+}
+impl PartialEq for EffectResultIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.result, &other.result)
+    }
+}
+impl Eq for EffectResultIdentity {}
+impl std::fmt::Debug for EffectResultIdentity {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EffectResultIdentity")
+            .finish_non_exhaustive()
+    }
+}
+impl Retirement for EffectResultIdentity {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.result])
+    }
 }
 
 impl Clone for LinearityResultIdentity {
@@ -125,6 +165,7 @@ pub struct InferenceResult {
     pub declaration: crate::span::Span,
     pub identity: InferenceResultIdentity,
     pub linearity_identity: Option<LinearityResultIdentity>,
+    pub effect_identity: Option<EffectResultIdentity>,
 }
 
 impl Retirement for InferenceResultIdentity {
@@ -151,6 +192,7 @@ impl Retirement for InferenceResult {
                 &self.declaration,
                 &self.identity,
                 &self.linearity_identity,
+                &self.effect_identity,
             ],
         )
     }
@@ -165,8 +207,8 @@ impl InferenceArchive {
         reserve_vec(budget, &mut results, &mut 0, self.bodies.len())?;
         for entry in &self.bodies {
             budget.work(1)?;
-            budget.nodes(3)?;
-            let record = RetirementPermit::new(budget, 4)?;
+            budget.nodes(4)?;
+            let record = RetirementPermit::new(budget, 5)?;
             let identity_owner = RetirementPermit::new(budget, 1)?;
             let key = &entry.result.key;
             let kind = match key.kind {
@@ -194,6 +236,19 @@ impl InferenceArchive {
                 }
                 None => None,
             };
+            let effect_identity = match &entry.effects {
+                Some(result) => {
+                    budget.nodes(1)?;
+                    let owner = RetirementPermit::new(budget, 1)?;
+                    let result = globals::StoredEffects::share(budget, result)?;
+                    Some(
+                        owner
+                            .create(|| EffectResultIdentity { result })
+                            .into_inner(),
+                    )
+                }
+                None => None,
+            };
             budget.poll()?;
             results.push(
                 record
@@ -204,6 +259,7 @@ impl InferenceArchive {
                         declaration: entry.span,
                         identity,
                         linearity_identity,
+                        effect_identity,
                     })
                     .into_inner(),
             );
@@ -274,13 +330,14 @@ impl InferenceArchive {
         reserve_vec(budget, &mut self.bodies, &mut capacities[0], needed)?;
         let slot = self.bodies.len();
         budget.nodes(1)?;
-        let record = RetirementPermit::new(budget, 3)?;
+        let record = RetirementPermit::new(budget, 4)?;
         self.bodies.push(
             record
                 .create(|| BodyEntry {
                     result: body,
                     span,
                     linearity: None,
+                    effects: None,
                 })
                 .into_inner(),
         );
@@ -518,6 +575,279 @@ pub(super) mod globals {
             Ok(RetirementPermit::new(budget, 2)?
                 .create(|| Arc::clone(value))
                 .into_inner())
+        }
+    }
+
+    pub(super) struct StoredEffects {
+        pub(in crate::check) result: Arc<crate::check::effect_check::BodyEffects>,
+        dependencies: Vec<(
+            crate::check::types::FnId,
+            crate::check::effect_check::FnEffects,
+        )>,
+        projection: components::Projection,
+        module: usize,
+    }
+
+    impl StoredEffects {
+        #[allow(clippy::too_many_arguments)]
+        pub(super) fn prepare(
+            budget: &dyn Budget,
+            world: &World,
+            catalog: &outline::Catalog,
+            coordinates: &components::Coordinates,
+            bindings: &rebind::Bindings,
+            module: usize,
+            key: &Arc<identity::Identity>,
+            span: crate::span::Span,
+            result: crate::check::effect_check::BodyEffects,
+            dependencies: Vec<(
+                crate::check::types::FnId,
+                crate::check::effect_check::FnEffects,
+            )>,
+        ) -> Result<(crate::check::effect_check::BodyEffects, Arc<Self>), CompilerError> {
+            let collector = components::BindingCollector::new(budget)?;
+            let observer = |value| collector.observe(budget, value);
+            let rebinding = rebind::Rebinding {
+                budget,
+                bindings,
+                module,
+                observer: Some(&observer),
+            };
+            let assembly = result.rebound(&rebinding)?;
+            for (callee, summary) in &dependencies {
+                budget.work(1)?;
+                rebinding.function_id(*callee)?;
+                let copied = summary.rebound(&rebinding)?;
+                retire::finish(budget, copied, Ok(()))?;
+            }
+            let projection =
+                collector.finish(budget, world, &catalog.keys, coordinates, key, span)?;
+            budget.nodes(1)?;
+            budget.storage(LOGICAL_SLOT_BYTES)?;
+            let result = RetirementPermit::new(budget, 2)?
+                .create(|| Arc::new(result))
+                .into_inner();
+            budget.nodes(2)?;
+            budget.storage(LOGICAL_SLOT_BYTES)?;
+            let record = RetirementPermit::new(budget, 1)?;
+            let handle = RetirementPermit::new(budget, 2)?;
+            let stored = record
+                .create(|| Self {
+                    result,
+                    dependencies,
+                    projection,
+                    module,
+                })
+                .into_inner();
+            budget.poll()?;
+            Ok((assembly, handle.create(|| Arc::new(stored)).into_inner()))
+        }
+
+        pub(super) fn share(
+            budget: &dyn Budget,
+            value: &Arc<Self>,
+        ) -> Result<Arc<Self>, CompilerError> {
+            budget.nodes(1)?;
+            budget.storage(LOGICAL_SLOT_BYTES)?;
+            Ok(RetirementPermit::new(budget, 2)?
+                .create(|| Arc::clone(value))
+                .into_inner())
+        }
+    }
+
+    impl Retirement for Arc<crate::check::effect_check::BodyEffects> {
+        fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+        }
+    }
+    impl Retirement for StoredEffects {
+        fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            retire::record(
+                budget,
+                [
+                    &self.result as &dyn Retirement,
+                    &self.dependencies,
+                    &self.projection,
+                ],
+            )
+        }
+    }
+    impl Retirement for Arc<StoredEffects> {
+        fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+        }
+    }
+
+    pub(in crate::check) struct EffectReuse {
+        pub(in crate::check) result: crate::check::effect_check::BodyEffects,
+        pub(in crate::check) dependencies: Vec<(
+            crate::check::types::FnId,
+            crate::check::effect_check::FnEffects,
+        )>,
+        stored: Arc<StoredEffects>,
+    }
+
+    impl Retirement for EffectReuse {
+        fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+            retire::record(
+                budget,
+                [
+                    &self.result as &dyn Retirement,
+                    &self.dependencies,
+                    &self.stored,
+                ],
+            )
+        }
+    }
+
+    pub(in crate::check) struct EffectPass<'a> {
+        pub(in crate::check) counters: &'a InferenceCounters,
+        pub(in crate::check) world: &'a World,
+        pub(in crate::check) catalog: &'a outline::Catalog,
+        pub(in crate::check) coordinates: &'a components::Coordinates,
+        pub(in crate::check) bindings: &'a rebind::Bindings,
+        pub(in crate::check) current: &'a mut InferenceArchive,
+        pub(in crate::check) previous: Option<&'a InferenceArchive>,
+    }
+
+    impl EffectPass<'_> {
+        fn key(&self, definition: linear::Definition) -> &Arc<identity::Identity> {
+            match definition {
+                linear::Definition::Function(id) => &self.catalog.keys.functions[id.0 as usize],
+                linear::Definition::Test(index) => &self.catalog.keys.tests[index],
+            }
+        }
+
+        pub(in crate::check) fn load(
+            &self,
+            budget: &dyn Budget,
+            definition: linear::Definition,
+        ) -> Result<Option<EffectReuse>, CompilerError> {
+            let key = self.key(definition);
+            let position = self
+                .current
+                .find_position(budget, key)?
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            let current = &self.current.bodies[position];
+            let Some(previous) = self.previous else {
+                return Ok(None);
+            };
+            let Some(index) = previous.find_position(budget, key)? else {
+                return Ok(None);
+            };
+            let previous = &previous.bodies[index];
+            if !Arc::ptr_eq(&current.result, &previous.result)
+                || !matches!((&current.linearity, &previous.linearity), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+            {
+                return Ok(None);
+            }
+            let Some(stored) = &previous.effects else {
+                return Ok(None);
+            };
+            let Some(bindings) =
+                stored
+                    .projection
+                    .bindings(budget, self.catalog, self.coordinates)?
+            else {
+                return Ok(None);
+            };
+            let copied = (|| {
+                let rebinding = rebind::Rebinding {
+                    budget,
+                    bindings: &bindings,
+                    module: stored.module,
+                    observer: None,
+                };
+                let result = stored.result.rebound(&rebinding)?;
+                let mut dependencies = retire::admit(budget, 1, Vec::new)?;
+                reserve_vec(budget, &mut dependencies, &mut 0, stored.dependencies.len())?;
+                for (callee, summary) in &stored.dependencies {
+                    budget.work(1)?;
+                    budget.nodes(2)?;
+                    let callee = rebinding.function_id(*callee)?;
+                    let summary = summary.rebound(&rebinding)?;
+                    let pair = RetirementPermit::new(budget, 2)?
+                        .create(|| (callee, summary))
+                        .into_inner();
+                    dependencies.push(pair);
+                }
+                let stored = StoredEffects::share(budget, stored)?;
+                budget.nodes(1)?;
+                let record = RetirementPermit::new(budget, 1)?;
+                budget.poll()?;
+                Ok(record
+                    .create(|| EffectReuse {
+                        result,
+                        dependencies,
+                        stored,
+                    })
+                    .into_inner())
+            })();
+            match copied {
+                Ok(result) => {
+                    retire::finish(budget, bindings, Ok(()))?;
+                    Ok(Some(result))
+                }
+                Err(error) => Err(retire::reject_owner(budget, bindings, error)),
+            }
+        }
+
+        pub(in crate::check) fn reuse(
+            &mut self,
+            budget: &dyn Budget,
+            definition: linear::Definition,
+            reuse: EffectReuse,
+        ) -> Result<crate::check::effect_check::BodyEffects, CompilerError> {
+            let position = self
+                .current
+                .find_position(budget, self.key(definition))?
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            budget.work(1)?;
+            budget.poll()?;
+            let EffectReuse {
+                result,
+                dependencies,
+                stored,
+            } = reuse;
+            retire::finish(budget, dependencies, Ok(()))?;
+            self.current.bodies[position].effects = Some(stored);
+            self.counters.effect_reuses.fetch_add(1, Ordering::Relaxed);
+            Ok(result)
+        }
+
+        pub(in crate::check) fn store(
+            &mut self,
+            budget: &dyn Budget,
+            definition: linear::Definition,
+            result: crate::check::effect_check::BodyEffects,
+            dependencies: Vec<(
+                crate::check::types::FnId,
+                crate::check::effect_check::FnEffects,
+            )>,
+        ) -> Result<crate::check::effect_check::BodyEffects, CompilerError> {
+            let key = self.key(definition);
+            let position = self
+                .current
+                .find_position(budget, key)?
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            let module = match definition {
+                linear::Definition::Function(id) => self.world.fn_info(id).module,
+                linear::Definition::Test(index) => self.world.tests[index].module,
+            };
+            let (assembly, stored) = StoredEffects::prepare(
+                budget,
+                self.world,
+                self.catalog,
+                self.coordinates,
+                self.bindings,
+                module.0 as usize,
+                key,
+                self.current.bodies[position].span,
+                result,
+                dependencies,
+            )?;
+            self.current.bodies[position].effects = Some(stored);
+            Ok(assembly)
         }
     }
 
