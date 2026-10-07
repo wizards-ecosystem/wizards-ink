@@ -1,6 +1,7 @@
 # ADR-0147: An abnormal-exit plan follows the frame
 
 - Status: accepted
+- Amended by: [ADR-0151](0151-failed-writeback-cleanup-follows-delivery-ownership.md), return-plan contents and ordered writeback delivery at ADR-0145 step 5
 - Date: 2026-09-14
 - Amends: [ADR-0145](0145-wir-m-states-every-move.md), section 7 in full, the fifth bullet of
   section 8, migration step 1, and Acceptance: a call holds one abnormal-exit plan before it

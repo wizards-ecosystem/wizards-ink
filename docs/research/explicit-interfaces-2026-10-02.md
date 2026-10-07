@@ -461,6 +461,20 @@ with the ownership reading it needs (decision 9), is G-057's.
 
 ## Decisions ADR-0133 leaves open
 
+> **Disposition, 2026-10-07.** The three-stream implementation and integration
+> authorization covers the candidate forms below. Independent checker, backend and
+> authority reviews found no contradiction with accepted language law; the checker
+> retirement findings are assigned to the compiler stream before publication.
+> Accepted forms in decisions 1, 4, 6, 7, 8, 9, 12, 14, 15 and 19 are retained for the
+> integrated implementation. The other decisions describe current refusals and do not
+> freeze a future extension. This resolves the pending disposition below; G-046 itself
+> is not declared held. G-057 still owns implicit error conversion and its ownership rule.
+>
+> Decision 12's authority-free restriction describes a bare stored function under the
+> current function-type rules; it does not prohibit the stored effect rows G-047 accepts.
+> The compiler's hidden witness parameters and captures are execution metadata. They
+> do not add fields to ordinary values or change their value semantics.
+
 ADR-0133 fixes the mechanism and says every spelling in its sketch is reserved, not
 frozen. Where it is silent, the implementation has to choose. Each choice below awaits
 **the owner's sitting**. Under ADR-0122 what freezes is what compiles: the first time a
