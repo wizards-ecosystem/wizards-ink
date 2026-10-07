@@ -809,6 +809,9 @@ controls cover item publication, incompatible retained capture arity, the last s
 registry surviving a runtime panic, and exact/one-under work and storage preparation
 with cancellation. The builtin delivery control distinguishes the declared return plan
 from an empty scope by the held resource's close trace; the successful execution is
-checked alongside it. These controls establish the declaration boundary only. They
+checked alongside it. The integrated builtin-mode control admits canonical `ListPush`
+and `Print` declarations, refuses each with its mode flipped, and admits it after
+restoration; unused declarations are checked too. These controls establish the
+declaration boundary only. They
 do not establish the move-path validator, source-move corpus agreement, or portable
 byte roundtrip required by the later G023 checkpoints.

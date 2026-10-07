@@ -60,6 +60,12 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
         program.cleanups.first() == Some(&CleanupPlan::EMPTY_SCOPE),
         "plan entry zero is the empty scope plan",
     )?;
+    for builtin in &program.builtins {
+        site.require(
+            builtin.first_inout == crate::check::world::builtin_first_inout(builtin.kind),
+            "a builtin declaration matches its canonical parameter mode",
+        )?;
+    }
     for body in program
         .fns
         .iter()

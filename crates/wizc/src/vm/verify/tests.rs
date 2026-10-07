@@ -164,6 +164,28 @@ fn the_default_program_holds_both_entry_zero_invariants() {
 }
 
 #[test]
+fn builtin_modes_cannot_be_changed_by_program_metadata() {
+    for (kind, first_inout) in [(Builtin::ListPush, true), (Builtin::Print, false)] {
+        let mut program = program(vec![Op::Unit(0), Op::Return(0)]);
+        program
+            .builtins
+            .push(crate::vm::code::BuiltinDecl { kind, first_inout });
+        assert_eq!(verify_program(&program), Ok(()));
+        program.builtins[0].first_inout = !first_inout;
+        assert_eq!(
+            verify_program(&program),
+            Err(ExecutionError::InvalidBytecode {
+                body: None,
+                pc: None,
+                invariant: "a builtin declaration matches its canonical parameter mode",
+            })
+        );
+        program.builtins[0].first_inout = first_inout;
+        assert_eq!(verify_program(&program), Ok(()));
+    }
+}
+
+#[test]
 fn refuses_malformed_plan_tables_beside_valid_plans() {
     type Change = fn(&mut Program);
     let cases: &[(Change, &str, Option<u32>, Option<u32>)] = &[

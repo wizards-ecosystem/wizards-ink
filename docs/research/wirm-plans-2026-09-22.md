@@ -496,12 +496,13 @@ observable trace. Normal delivery prints `after delivery` and closes the held re
 This control preserves the existing plan-content law rather than implementing the
 later delivery-state correction.
 
-Review found that the candidate's builtin mode field also needs validation against a
-single checker-owned canonical mode fact. The prerequisite is owned by the spine
-stream and the coupling check by the integration owner. Step 2 is not accepted until
-that integration check and its wrong-mode mutation control pass. Steps 3?5 remain
-required: unified operands, source moves and pointwise ownership, then independent
-move-path disposition and cleanup validation.
+Review found that a program could change its builtin mode declaration independently
+of the checker-owned signature. The integrated validator checks every builtin
+declaration against the canonical checker mode, including unused entries. A control
+admits `ListPush` as `inout` and `Print` as by-value, refuses each after its mode is
+flipped, and admits each after restoration. Steps 3 through 5 remain required:
+unified operands, source moves and pointwise ownership, then independent move-path
+disposition and cleanup validation.
 
 The candidate's full library run passed 1,848 tests. After the final declaration-retirement
 accounting and missing-site controls changed, the focused REPL/verifier filter passed
