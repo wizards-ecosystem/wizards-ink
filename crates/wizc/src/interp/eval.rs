@@ -6,8 +6,8 @@ use crate::check::linear::Drop;
 use crate::check::types::{BuiltinId, ConformanceId, ConstId, FnId, ModuleId, Ty};
 use crate::check::world::Evidence;
 use crate::check::{
-    ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, ModuleTables, NameRes,
-    PatRes,
+    ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, InoutMode, ModuleTables,
+    NameRes, PatRes,
 };
 use crate::execution::{
     CallDepth, CallOwnership, CallableIdentity, ExecutionProfile, FailureCause, FailureSite,
@@ -79,6 +79,20 @@ enum Proj {
     ListIdx(i64),
     Key(MapKey),
     Slice(Value),
+}
+
+enum PlaceValue<'a> {
+    Value(&'a Value),
+    Window(&'a WzList, usize, usize),
+}
+
+impl PlaceValue<'_> {
+    fn owned(self) -> Value {
+        match self {
+            Self::Value(value) => value.clone(),
+            Self::Window(items, start, end) => Value::List(items.slice(start, end)),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -755,43 +769,89 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn place_read(&mut self, frame: &Frame, place: &Place) -> Flow<Value> {
-        let module = frame.module;
-        let mut value = match place.root {
-            NameRes::Local(slot) => self.read_slot(frame, slot),
-            NameRes::Capture(idx) => frame.captures[idx as usize].read(),
-            _ => unreachable!("place root survived checking"),
+    fn place_read(&self, frame: &Frame, place: &Place) -> Flow<Value> {
+        self.with_place(frame, place, |value| value.owned())
+    }
+
+    fn with_place<T>(
+        &self,
+        frame: &Frame,
+        place: &Place,
+        use_value: impl FnOnce(PlaceValue<'_>) -> T,
+    ) -> Flow<T> {
+        let project = |root| {
+            self.project_place(root, &place.projs, frame.module, place.span)
+                .map(use_value)
         };
-        for proj in &place.projs {
-            value = match (proj, &value) {
-                (Proj::Field(idx), Value::Struct { fields, .. }) => fields[*idx as usize].clone(),
-                (Proj::ListIdx(i), Value::List(items)) => {
-                    let idx = usize::try_from(*i).ok().filter(|&i| i < items.len());
-                    match idx {
-                        Some(i) => items[i].clone(),
-                        None => {
-                            return Err(self.panic_at(
-                                module,
-                                place.span,
-                                format!("index {i} is out of bounds (length {})", items.len()),
-                            ));
-                        }
-                    }
+        match place.root {
+            NameRes::Local(slot) => match &frame.slots[slot as usize] {
+                Slot::Direct(value) => project(value),
+                Slot::Cell(cell) => project(&cell.borrow()),
+                Slot::Uninit => unreachable!("checker guarantees definite assignment"),
+            },
+            NameRes::Capture(index) => match &frame.captures[index as usize] {
+                Capture::Snapshot(value) => project(value),
+                Capture::Cell(cell) => project(&cell.borrow()),
+            },
+            _ => unreachable!("place root survived checking"),
+        }
+    }
+
+    fn project_place<'v>(
+        &self,
+        root: &'v Value,
+        projs: &[Proj],
+        module: ModuleId,
+        span: Span,
+    ) -> Flow<PlaceValue<'v>> {
+        let mut value = PlaceValue::Value(root);
+        for proj in projs {
+            value = match (proj, value) {
+                (Proj::Field(index), PlaceValue::Value(Value::Struct { fields, .. })) => {
+                    PlaceValue::Value(&fields[*index as usize])
                 }
-                (Proj::Key(key), Value::Map(map)) => match map.get(key) {
-                    Some(v) => v.clone(),
-                    None => {
-                        return Err(self.panic_at(module, place.span, "no value for this key"));
-                    }
-                },
-                (Proj::Slice(range), Value::List(items)) => {
-                    let (a, b) = self.slice_bounds(range, items.len(), module, place.span)?;
-                    Value::List(items.slice(a, b))
+                (Proj::Key(key), PlaceValue::Value(Value::Map(map))) => PlaceValue::Value(
+                    map.get(key)
+                        .ok_or_else(|| self.panic_at(module, span, "no value for this key"))?,
+                ),
+                (Proj::ListIdx(index), PlaceValue::Value(Value::List(items))) => {
+                    self.project_list(items, 0, items.len(), *index, module, span)?
+                }
+                (Proj::ListIdx(index), PlaceValue::Window(items, start, end)) => {
+                    self.project_list(items, start, end, *index, module, span)?
+                }
+                (Proj::Slice(range), PlaceValue::Value(Value::List(items))) => {
+                    let (start, end) = self.slice_bounds(range, items.len(), module, span)?;
+                    PlaceValue::Window(items, start, end)
+                }
+                (Proj::Slice(range), PlaceValue::Window(items, start, end)) => {
+                    let (a, b) = self.slice_bounds(range, end - start, module, span)?;
+                    PlaceValue::Window(items, start + a, start + b)
                 }
                 _ => unreachable!("place projection survived checking"),
             };
         }
         Ok(value)
+    }
+
+    fn project_list<'v>(
+        &self,
+        items: &'v WzList,
+        start: usize,
+        end: usize,
+        index: i64,
+        module: ModuleId,
+        span: Span,
+    ) -> Flow<PlaceValue<'v>> {
+        let len = end - start;
+        match usize::try_from(index).ok().filter(|&index| index < len) {
+            Some(index) => Ok(PlaceValue::Value(&items[start + index])),
+            None => Err(self.panic_at(
+                module,
+                span,
+                format!("index {index} is out of bounds (length {len})"),
+            )),
+        }
     }
 
     /// Writes through a place, in the place.
@@ -822,12 +882,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    /// Moves a place's value out, leaving `()` behind.
-    ///
-    /// The gap lasts until the call returns and the writeback fills it, and
-    /// nothing can look into it: exclusivity forbids reading a place the same
-    /// call passes inout, and the only exit that skips the writeback is a
-    /// panic, which ends the program.
+    /// Transfers a checked Move place, leaving a hole until successful writeback.
     fn place_take(&mut self, frame: &mut Frame, place: &Place) -> Flow<Value> {
         let module = frame.module;
         let mut new = None;
