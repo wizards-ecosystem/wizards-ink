@@ -92,6 +92,7 @@ impl<'a> Walk<'a> {
             }
             ExprKind::Call { callee, args, .. } => {
                 work.push(|| Frame::Flow(Flow::Normal))?;
+                work.push(|| Frame::Writebacks(expr))?;
                 work.push(|| Frame::Discard(*callee, span))?;
                 work.push(|| Frame::Arguments(expr, args))?;
                 work.push(|| Frame::Expr(*callee, Use::Borrow))?;

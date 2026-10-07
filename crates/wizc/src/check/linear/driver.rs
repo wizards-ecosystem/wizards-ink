@@ -50,6 +50,7 @@ pub(super) enum Frame<'a> {
     Rejoin(State<'a>),
     Arguments(ExprId, &'a [ast::Arg]),
     PreCall(ExprId),
+    Writebacks(ExprId),
     Method {
         expr: ExprId,
         base: ExprId,
@@ -196,6 +197,7 @@ impl<'a> Walk<'a> {
                     let drops = self.live_drops(&[])?;
                     self.pre_call_drops.set(self.budget, expr, drops)?;
                 }
+                Frame::Writebacks(expr) => self.record_writebacks(expr)?,
                 Frame::Arguments(expr, args) => {
                     for arg in args.iter().rev() {
                         self.budget.work(1)?;
@@ -221,6 +223,7 @@ impl<'a> Walk<'a> {
                     optional,
                 } => {
                     work.push(|| Frame::Flow(Flow::Normal))?;
+                    work.push(|| Frame::Writebacks(expr))?;
                     if self.receiver_borrows(expr)? {
                         let span = self.expr_span(expr)?;
                         work.push(|| Frame::Discard(base, span))?;

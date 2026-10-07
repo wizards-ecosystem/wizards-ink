@@ -32,6 +32,7 @@ pub(crate) struct TableStorage {
     pub(in crate::check) drops: MapStorage,
     pub(in crate::check) unwind_drops: MapStorage,
     pub(in crate::check) pre_call_drops: MapStorage,
+    pub(in crate::check) writeback_drops: MapStorage,
     pub(in crate::check) bindings: Cell<u64>,
     pub(in crate::check) holes: Cell<u64>,
     pub(in crate::check) expr_tys: MapStorage,
@@ -66,7 +67,7 @@ impl TableStorage {
         self.map_storages().into_iter().all(MapStorage::settled)
     }
 
-    pub(super) fn map_storages(&self) -> [&MapStorage; 20] {
+    pub(super) fn map_storages(&self) -> [&MapStorage; 21] {
         [
             &self.name_res,
             &self.storage_roots,
@@ -86,6 +87,7 @@ impl TableStorage {
             &self.drops,
             &self.unwind_drops,
             &self.pre_call_drops,
+            &self.writeback_drops,
             &self.expr_tys,
             &self.pat_tys,
         ]
