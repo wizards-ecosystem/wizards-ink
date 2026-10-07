@@ -685,3 +685,18 @@ tuple's moved-field paths, including its final structural residue. Complete tabl
 diagnostics and effect summaries equal a fresh check of the edited source. This tests the
 cached producer facts; the separate WIRM consumer and ownership validator still need their
 own integration evidence.
+
+## 2026-10-07: speculative query counters
+
+Speculative operations sharing the session database preserve the public `QueryCounts`
+contract from ADR-0143: candidate work does not add live-session frontend or program
+query misses. The active operation carries its existing speculation role through those
+counter sites. Actual inference and linearity execution and reuse counters still include
+candidate work, including work whose result the caller discards. No counter is reset or
+subtracted, and the candidate uses the same database and phase ownership rules.
+
+Controls check real cold and warm speculative programs followed by a distinct ordinary
+program. They also check operation restoration after success, ordinary failure,
+cancellation and panic. These counter boundaries are `implemented` and `tested`; the
+completion and rename integration must separately preserve the unchanged public
+speculative-query control.

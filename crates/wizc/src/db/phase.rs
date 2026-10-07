@@ -41,7 +41,9 @@ pub(super) fn phase(
     {
         return active.bound.ledger()?.admit(active.role, node);
     }
-    count(db, key);
+    if !active.speculative {
+        count(db, key);
+    }
     let meter = PhaseMeter::begin(db, key)?;
     let (value, dependencies) = compute(&meter)?;
     meter.finish(value, dependencies)
