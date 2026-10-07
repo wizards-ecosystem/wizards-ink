@@ -241,6 +241,7 @@ fn resolved_poly_call(count: u32) -> (CallRes, Vec<u32>) {
 
     let params = (0..count).collect::<Vec<_>>();
     let resolved = CallRes {
+        inout_sources: Vec::new(),
         target: CallTarget::Fn(FnId(0)),
         args: (0..count).map(crate::check::ArgSource::Given).collect(),
     };
@@ -301,6 +302,7 @@ fn nested_closures_and_blocks_keep_effects_on_an_ordinary_stack() {
         tables.call_res.insert(
             expr,
             CallRes {
+                inout_sources: Vec::new(),
                 target: CallTarget::Builtin(print),
                 args: vec![crate::check::ArgSource::Given(0)],
             },
@@ -377,6 +379,7 @@ fn a_closure_summary_returns_to_its_binding_before_a_later_call() {
     tables.call_res.insert(
         body,
         CallRes {
+            inout_sources: Vec::new(),
             target: CallTarget::Builtin(print),
             args: Vec::new(),
         },
@@ -402,6 +405,7 @@ fn a_closure_summary_returns_to_its_binding_before_a_later_call() {
     tables.call_res.insert(
         call,
         CallRes {
+            inout_sources: Vec::new(),
             target: CallTarget::Value,
             args: Vec::new(),
         },
@@ -939,6 +943,7 @@ fn poly_argument_final_polls_precede_each_return_push_and_disposal() {
         use crate::check::types::FnId;
 
         let resolved = CallRes {
+            inout_sources: Vec::new(),
             target: CallTarget::Fn(FnId(0)),
             args: vec![crate::check::ArgSource::Receiver],
         };
@@ -987,6 +992,7 @@ fn receiver_given_and_default_arguments_keep_original_execution_order() {
     tables.call_res.insert(
         ExprId(9),
         CallRes {
+            inout_sources: Vec::new(),
             target: CallTarget::Fn(FnId(0)),
             args: vec![
                 crate::check::ArgSource::Default(ExprId(3)),

@@ -501,6 +501,47 @@ impl Checker<'_> {
         )
     }
 
+    pub(super) fn publish_inout_source(&mut self, pending: PendingInout) -> CheckResult<()> {
+        let result = (|| {
+            self.budget.work(1)?;
+            let ty = self.resolve(&pending.ty)?;
+            let linear = self
+                .world
+                .is_linear_in(self.budget, self.module_id, &ty, &pending.bounds);
+            let linear = retire::finish(self.budget, ty, linear)?;
+            self.budget.lookup(4)?;
+            let resolution = self
+                .tables
+                .call_res
+                .get(&pending.call)
+                .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+            let mut resolution = resolution.copy_in(self.budget)?;
+            let required = resolution
+                .inout_sources
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| self.budget.overflow_error())?;
+            crate::compiler_control::materialize::reserve_vec(
+                self.budget,
+                &mut resolution.inout_sources,
+                &mut 0,
+                required,
+            )?;
+            let source = retire::admit(self.budget, 1, || InoutSource {
+                param: pending.param,
+                mode: if linear {
+                    InoutMode::Move
+                } else {
+                    InoutMode::Copy
+                },
+            })?;
+            resolution.inout_sources.push(source);
+            self.insert_call_res(pending.call, resolution)?;
+            Ok(())
+        })();
+        retire::finish(self.budget, pending, result)
+    }
+
     pub(super) fn finish(mut self) -> CheckResult<ModuleTables> {
         self.assert_settled();
         self.probes.assert_finished();
@@ -617,6 +658,9 @@ impl Checker<'_> {
                 |old| retire_tys(self.budget, old),
             )?;
             retire_tys(self.budget, &args)?;
+        }
+        for pending in std::mem::take(&mut self.inout_types) {
+            self.publish_inout_source(pending)?;
         }
         for (expr, unresolved) in std::mem::take(&mut self.expr_tys) {
             self.budget.work(1)?;

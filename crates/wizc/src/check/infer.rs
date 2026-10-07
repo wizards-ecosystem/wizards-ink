@@ -51,7 +51,7 @@ use crate::check::world::{
 };
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind,
-    ModuleTables, NameRes, PatRes, StorageRoot,
+    InoutMode, InoutSource, ModuleTables, NameRes, PatRes, StorageRoot,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 type CheckResult<T> = Result<T, CompilerError>;
@@ -557,6 +557,14 @@ macro_rules! inference_checker {
     };
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct PendingInout {
+    call: ExprId,
+    param: u32,
+    ty: Ty,
+    bounds: Vec<TraitSet>,
+}
+
 inference_checker! {
     inputs {
         budget: &'a dyn Budget,
@@ -584,6 +592,7 @@ inference_checker! {
         visible_from: Option<u32> => Cloned,
         bindings_start: usize => Cloned,
         call_type_args: Append<(ExprId, Vec<Ty>)> => Appended,
+        inout_types: Append<PendingInout> => Appended,
         const_mode: bool => Cloned,
         allow_fn_param: bool => Cloned,
         scope_depth: u32 => Cloned,
@@ -638,6 +647,7 @@ impl<'a> Checker<'a> {
             visible_from: None,
             bindings_start,
             call_type_args: Append::default(),
+            inout_types: Append::default(),
             scope_depth: 0,
             const_mode: false,
             allow_fn_param: false,

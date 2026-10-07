@@ -537,3 +537,39 @@ inside its resource when an `inout` call fails, and subtract only actual ownersh
 transfers from failed-writeback plans. Step 3's representation comparison remains
 bound to its earlier source revision; it cannot absorb this semantic change into its
 equivalence claim.
+
+## 2026-10-07: canonical inout source facts
+
+Each resolved call now records its `inout_sources`: parameter identities and `Copy`
+or `Move` source modes in resolved parameter order. The vector is empty for calls
+without inout parameters. `Copy` retains the original place during the call; `Move`
+transfers its value. Defaults and ordinary value arguments add no entries.
+
+Inference stages the actual place type and caller's lexical generic bounds in its
+transactional append state. It resolves and classifies that type after constraints
+settle, including constraints discovered after the call. Staging does not insert a
+reference argument into `expr_tys` or `linear_exprs`: those maps would create a false
+owned temporary. Place classification evaluates no value or index expression.
+The pending types, bound snapshots and published call facts participate in controlled
+copy, admission, retirement and rollback.
+
+The linear writeback producer subtracts only `Move` destinations, restores only their
+successful prefix and counts every inout parameter in failed-delivery ordinals.
+`Copy` fields inside declared resources therefore leave complete original owners in
+caller cleanup. Checked calls require an exact ordered source-fact set; inconsistent
+facts fail with compiler invalidation. Existing source errors remain diagnostics:
+the pipeline runs linear analysis only after name and type checking succeeds.
+
+Source controls cover reordered arguments, defaults, UFCS and direct builtins,
+map and list places, late collection inference and generic bounds inside nested
+closures. Separate controls retain ordinary invalid-argument diagnostics and verify
+that reference places create no expression owners. Transaction controls interrupt
+staging, copying, publication and settlement at every measured charge, retirement
+admission and poll with error, cancellation or panic, preserving the original call
+and freezing usage after a sticky stop. Exact and one-under work and storage limits
+exercise the same transaction; ordinary failure after publication rolls it back too.
+
+This is a checker producer checkpoint. VM and tree-walker seating, delivery-plan
+consumption and independent WIR-M validation still require the subsequent source-move
+and failed-delivery stages. It does not repair runtime behavior by itself or change
+step 3's earlier representation-only comparison.

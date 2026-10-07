@@ -29,7 +29,19 @@ macro_rules! scalars {
     )*};
 }
 
-scalars!(bool, u32, usize, i32, Span, ModuleId, ExprId, PatId, Trait);
+scalars!(
+    crate::check::ArgSource,
+    crate::check::InoutSource,
+    bool,
+    u32,
+    usize,
+    i32,
+    Span,
+    ModuleId,
+    ExprId,
+    PatId,
+    Trait
+);
 
 impl BeforeImage for String {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
@@ -114,5 +126,25 @@ impl<K: Key> BeforeImage for HashSet<K> {
             result.insert(value.copy_in(budget)?);
         }
         Ok(result)
+    }
+}
+
+impl BeforeImage for crate::check::CallRes {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        use crate::check::transaction::retire::Retirement;
+        use crate::compiler_control::materialize::RetirementPermit;
+        let work = self.retirement_work_in(budget)?;
+        let copied = RetirementPermit::new(budget, work)?.try_create(
+            || -> Result<Self, CompilerError> {
+                record(budget)?;
+                Ok(Self {
+                    target: self.target,
+                    args: self.args.copy_in(budget)?,
+                    inout_sources: self.inout_sources.copy_in(budget)?,
+                })
+            },
+        )?;
+        budget.poll()?;
+        Ok(copied.into_inner())
     }
 }

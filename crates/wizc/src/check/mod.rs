@@ -251,9 +251,22 @@ pub enum NameRes {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CallRes {
+    pub inout_sources: Vec<InoutSource>,
     pub target: CallTarget,
     /// One entry per callee parameter, in parameter order.
     pub args: Vec<ArgSource>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InoutMode {
+    Copy,
+    Move,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct InoutSource {
+    pub param: u32,
+    pub mode: InoutMode,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

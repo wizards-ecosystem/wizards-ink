@@ -40,7 +40,7 @@ impl<'a> Walk<'a> {
             }
             let count = args.len();
             walk.next(move |checker, walk| {
-                checker.insert_call_res(expr, CallRes { target: CallTarget::Variant(enm, index), args: materialize::given_args(checker.budget, count)? })?;
+                checker.insert_call_res(expr, CallRes { inout_sources: checker.empty_inout_sources()?, target: CallTarget::Variant(enm, index), args: materialize::given_args(checker.budget, count)? })?;
                 walk.result(materialize::enum_type(checker.budget, enm, generic_args)?)?;
 
 Ok(())
@@ -206,6 +206,7 @@ Ok(())
                 checker.insert_call_res(
                     state.expr,
                     CallRes {
+                        inout_sources: checker.empty_inout_sources()?,
                         target: CallTarget::StructCtor(state.id),
                         args: sources,
                     },

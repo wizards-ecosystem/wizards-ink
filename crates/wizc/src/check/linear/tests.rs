@@ -1352,6 +1352,12 @@ fn writeback_fixture(budget: &dyn Budget, partial: bool) -> Result<ModuleOutput>
     tables.call_res.insert(
         call,
         crate::check::CallRes {
+            inout_sources: (0..4)
+                .map(|param| crate::check::InoutSource {
+                    param,
+                    mode: crate::check::InoutMode::Move,
+                })
+                .collect(),
             target: CallTarget::Value,
             args: [2, 1, 0, 3]
                 .into_iter()
@@ -1573,8 +1579,8 @@ fn main() {
 }
 
 #[test]
-fn scalar_resource_fields_leave_paths_and_indexed_destinations_leave_value_holes() {
-    for (destination, expected) in [("holder.n", vec![vec![0]]), ("bag.values[0].n", Vec::new())] {
+fn copy_resource_fields_retain_complete_original_owners_at_failed_delivery() {
+    for destination in ["holder.n", "bag.values[0].n"] {
         let source = format!(
             r#"
 resource Marker {{ value: Int }}
@@ -1620,7 +1626,14 @@ fn main() {{
             "Bag"
         };
         let destination_drop = drops.iter().find(|drop| matches!(&drop.ty, Ty::Struct(id, _) if checked.world.struct_info(*id).name == name)).unwrap();
-        assert_eq!(destination_drop.moved, expected);
+        assert!(destination_drop.moved.is_empty());
+        assert_eq!(
+            tables.call_res[&call].inout_sources,
+            [crate::check::InoutSource {
+                param: 0,
+                mode: crate::check::InoutMode::Copy
+            }]
+        );
         assert!(
             drops
                 .iter()

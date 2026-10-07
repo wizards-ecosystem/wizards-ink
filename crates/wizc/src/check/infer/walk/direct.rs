@@ -148,7 +148,7 @@ impl<'a> Walk<'a> {
                     }
                     let count = args.len().min(params.len());
                     walk.next(move |checker, walk| {
-                        checker.insert_call_res(expr, CallRes { target: CallTarget::Value, args: materialize::given_args(checker.budget, count)? })?;
+                        checker.insert_call_res(expr, CallRes { inout_sources: checker.empty_inout_sources()?, target: CallTarget::Value, args: materialize::given_args(checker.budget, count)? })?;
                         walk.result(ret)?;
 
 Ok(())

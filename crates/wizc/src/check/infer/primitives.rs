@@ -135,6 +135,39 @@ impl Checker<'_> {
         };
         producer.publish(|| (pat, ty))
     }
+    pub(super) fn empty_inout_sources(&self) -> CheckResult<Vec<InoutSource>> {
+        self.budget.nodes(1)?;
+        crate::check::transaction::retire::admit(self.budget, 1, Vec::new)
+    }
+
+    pub(super) fn push_inout_type(&mut self, call: ExprId, param: u32, ty: Ty) -> CheckResult<()> {
+        let bounds = materialize::sequence(self.budget, &self.param_bounds, |bounds| {
+            bounds.copy_in(self.budget)
+        });
+        let bounds = match bounds {
+            Ok(bounds) => bounds,
+            Err(error) => return finish(self.budget, ty, Err(error)),
+        };
+        let prepared = match self
+            .inout_types
+            .prepare_push_in(self.budget, &mut self.resources.inout_types)
+        {
+            Ok(prepared) => prepared,
+            Err(error) => return finish(self.budget, (ty, bounds), Err(error)),
+        };
+        let producer = match prepared.producer() {
+            Ok(producer) => producer,
+            Err(error) => return finish(self.budget, (ty, bounds), Err(error)),
+        };
+        producer.publish(|| PendingInout {
+            call,
+            param,
+            ty,
+            bounds,
+        })?;
+        Ok(())
+    }
+
     pub(super) fn push_call_type_args(&mut self, expr: ExprId, args: Vec<Ty>) -> CheckResult<()> {
         let prepared = match self
             .call_type_args
