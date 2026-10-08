@@ -421,7 +421,7 @@ fn initial_cancellation_refuses_world_construction_without_a_partial_bill() {
 #[test]
 fn world_construction_and_orderly_retirement_have_exact_aggregate_boundaries() {
     let measured = CompilerControl::new(CompilerProfile::default());
-    let mut world = World::new_in(&measured).unwrap();
+    let world = World::new_in(&measured).unwrap();
     let construction = measured.usage();
     world.prepare_drop(&Controlled(&measured)).unwrap();
     let complete = measured.usage();
@@ -430,7 +430,7 @@ fn world_construction_and_orderly_retirement_have_exact_aggregate_boundaries() {
     assert_eq!(measured.usage(), complete);
 
     let exact = control(complete.work, complete.storage);
-    let mut world = World::new_in(&exact).unwrap();
+    let world = World::new_in(&exact).unwrap();
     assert_eq!(exact.usage(), construction);
     world.prepare_drop(&Controlled(&exact)).unwrap();
     assert_eq!(exact.usage(), complete);
@@ -438,7 +438,7 @@ fn world_construction_and_orderly_retirement_have_exact_aggregate_boundaries() {
     assert_eq!(exact.usage(), complete);
 
     let short_retirement = control(complete.work - 1, complete.storage);
-    let mut world = World::new_in(&short_retirement).unwrap();
+    let world = World::new_in(&short_retirement).unwrap();
     assert!(matches!(
         world.prepare_drop(&Controlled(&short_retirement)),
         Err(CompilerError::BudgetExceeded { .. })

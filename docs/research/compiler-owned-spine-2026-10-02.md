@@ -1048,3 +1048,30 @@ The preceding million-line development run at `2a20010a` exhausted the work budg
 while collecting rename occurrences, before admitting the virtual program. Its
 44.30-second refusal motivated this change; it was measured on a contended host.
 The final scale thresholds remain unqualified.
+
+### 2026-10-07: immutable World retirement prerequisite
+
+World retirement now accepts a shared World reference and still walks every retained
+payload. Its trait memo copies existing table handles into temporary storage bounded by
+the six traits times the settled opaque-module domains. The vector, its maximum entries,
+and the copy work are admitted before taking the memo lock. The lock covers only copying
+keys and shared handles into reserved slots; the existing table payload retirement walk
+and temporary-handle retirement run after unlocking. A poisoned memo still fails clearly.
+No reference-count observation omits payload work.
+
+The empty unsettled cache lifecycle changes from 12 work and 192 storage units to 14
+and 256 for the temporary vector owner. A settled empty cache with six possible keys
+changes from 12 and 240 to 62 and 736: the added vector, six prepaid entry owners,
+reserved slots, and bounded copy account for the difference. Populated-memo controls
+exercise exact and one-under limits, every admission and poll with ordinary failure,
+cancellation, and panic, and preservation of the actual published table handle. Separate
+controls check that budget callbacks run outside the lock and retain poison failure.
+This prerequisite does not yet share a World between compiler versions or qualify scale.
+
+The existing builtin World has one opaque-module domain, giving twelve possible memo
+keys. Its shared retirement adds 98 work and 928 storage units: two vector-shell work
+units, twelve entries prepaid at seven units each, twelve copy units, and storage for
+one vector owner, twelve entry owners, and twelve slots. The temporary Checked and first
+module-registration controls retain this owner-derived increment. Refreshing an empty
+unsettled cache instead adds only the vector shell (two work and 64 storage units) and
+one retirement admission; its every-admission abnormal control includes that new owner.
