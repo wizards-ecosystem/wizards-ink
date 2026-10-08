@@ -218,10 +218,7 @@ impl std::fmt::Debug for ModuleInfo {
 }
 
 impl World {
-    pub(in crate::check) fn prepare_drop<M: Materializer>(
-        &mut self,
-        meter: &M,
-    ) -> Result<(), M::Error> {
+    pub(in crate::check) fn prepare_drop<M: Producer>(&self, meter: &M) -> Result<(), M::Error> {
         meter.work(1)?;
         self.effects.prepare_drop(meter)?;
         meter.work(1)?;

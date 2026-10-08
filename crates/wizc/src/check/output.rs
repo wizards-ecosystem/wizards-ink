@@ -1366,7 +1366,8 @@ mod tests {
             .publish()
     }
 
-    const WORLD_PREPARATION_WORK: u64 = 1_619;
+    const WORLD_PREPARATION_WORK: u64 = 1_619 + 98;
+    const WORLD_PREPARATION_STORAGE: u64 = 928;
     const MODULE_TABLES_FORMULA: (u64, u64, u64) = (1 + 26, 1 + 26, 0);
     const CONST_TYS_FORMULA: (u64, u64, u64) = (2, 5, 160);
     const EFFECTS_FORMULA: (u64, u64, u64) = (3, 3, 0);
@@ -1405,7 +1406,8 @@ mod tests {
         + FIELD_FORMULA_WORK
         + OUTER_RECORD_WORK
         + FIELD_RETIREMENT_WORK;
-    const CHECKED_RETIREMENT_FIXTURE_STORAGE: u64 = FIELD_FORMULA_STORAGE;
+    const CHECKED_RETIREMENT_FIXTURE_STORAGE: u64 =
+        WORLD_PREPARATION_STORAGE + FIELD_FORMULA_STORAGE;
 
     fn assert_retirement_formula(value: &dyn Retirement, expected: (u64, u64, u64)) {
         let budget = CompilerControl::new(CompilerProfile::default());
@@ -1425,13 +1427,14 @@ mod tests {
         let module =
             crate::project::analyze_source("main", "main.wzi", "fn main() {}".to_string()).unwrap();
         let construction = CompilerControl::new(CompilerProfile::default());
-        let mut checked = published_with_execution(&construction, &module);
+        let checked = published_with_execution(&construction, &module);
         let world = CompilerControl::new(CompilerProfile::default());
         checked.world.prepare_drop(&Controlled(&world)).unwrap();
         assert_eq!(
             world.usage(),
             CompilerUsage {
                 work: WORLD_PREPARATION_WORK,
+                storage: WORLD_PREPARATION_STORAGE,
                 ..CompilerUsage::default()
             }
         );
@@ -1445,8 +1448,8 @@ mod tests {
         assert_retirement_formula(&checked.execution_identity, EXECUTION_IDENTITY_FORMULA);
         assert_eq!(FIELD_RETIREMENT_WORK, 48);
         assert_eq!(FIELD_FORMULA_WORK, 51);
-        assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 1_718 + 2);
-        assert_eq!(CHECKED_RETIREMENT_FIXTURE_STORAGE, 160);
+        assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 1_718 + 2 + 98);
+        assert_eq!(CHECKED_RETIREMENT_FIXTURE_STORAGE, 160 + 928);
 
         let cleanup = CompilerControl::new(CompilerProfile::default());
         drop(checked.prepare_temporary(&cleanup).unwrap());
