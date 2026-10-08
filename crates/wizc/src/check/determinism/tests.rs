@@ -244,7 +244,7 @@ fn slice_place_publication_handles_limits_and_every_abnormal_exit() {
 
 struct Fixture {
     modules: Vec<ModuleData>,
-    world: World,
+    world: std::sync::Arc<World>,
     tables: Vec<ModuleTables>,
     storage: Vec<TableStorage>,
     effects: EffectAnalysis,

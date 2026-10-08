@@ -1123,3 +1123,32 @@ resources and diagnostics. Exact and one-under work and storage controls and eve
 admission and poll with failure, cancellation and panic cover construction and retirement;
 invalid expression, pattern, span and module coordinates still refuse. This change does
 not yet share a World or establish a scale threshold.
+
+### 2026-10-07: share a proved unchanged declaration World
+
+The recording checker can retain the actual previous immutable World owner. It requires
+an empty prior diagnostic set, unchanged module order, names, paths, entry and prelude,
+and the actual analyzed owners for unchanged modules. A changed module must keep every
+expression, pattern and type coordinate, function body and item identity, and every byte
+outside function bodies. Its naming check runs again, and the canonical escape analysis
+must reproduce every parameter's nonescaping bit. Any failed proof uses the complete
+existing registration, signature, conformance, resource and inhabitedness path. An
+unchanged prelude is proved by its live analyzed owner, not an AST address or fingerprint.
+
+The World becomes an Arc after mutable signature construction; the public World reference
+and execution-facing types stay unchanged. Its entire immutable payload and memo snapshot
+still undergo normal retirement for every checked owner, regardless of reference counts.
+The new Arc owner admits two nodes and one slot (136 storage units), prepays two retirement
+work units, and charges one construction work unit. Normal retirement adds exactly two
+work units for that owner; the existing temporary-output exact fixture therefore changes
+from 1818 to 1820 work with the same 1088 retirement storage. No nested payload work is
+removed. Body archives, dependency validation, rebinding and global assembly remain
+canonical and execute after this declaration proof.
+
+Controls compare complete fresh tables and effects, prove actual Arc identity for a
+same-coordinate body edit, and refuse signature and coordinate changes. A parameter
+escape-property change at identical coordinates also refuses. Exact and one-under work
+and storage, and every proof admission and poll with failure, cancellation and panic,
+cover the proof and shared-owner retirement while the previous checked result survives.
+This is a conservative declaration reuse boundary; unchanged module tables still undergo
+assembly, and no scale threshold is claimed before measurement.

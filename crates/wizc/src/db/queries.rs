@@ -198,11 +198,7 @@ impl Request {
                 analyze_attached(db, module)?;
             }
             spine::checked_recording(db, program.0, || {
-                check_work_recording(
-                    db,
-                    &inputs,
-                    previous.and_then(|value| value.inference.as_ref()),
-                )
+                check_work_recording(db, &inputs, previous)
             })
         })?;
         Ok((checked, ProgramVersion(program.0)))
@@ -265,7 +261,7 @@ pub(super) fn check_work(
 fn check_work_recording(
     db: &dyn Db,
     inputs: &ProgramInputs,
-    previous: Option<&crate::check::InferenceArchive>,
+    previous: Option<&CheckedProgram>,
 ) -> Result<
     (
         Vec<ModuleData>,
@@ -284,12 +280,15 @@ fn check_work_recording(
     }
     let modules = super::check_output::copy_modules(&request, &sources)?;
     let mut inference = None;
-    let checked = project::check_modules_recording_inner(
+    let checked = project::check_modules_recording_with_world_inner(
         control,
         &modules,
         inputs.entry,
         sources.fallback(),
-        previous,
+        (
+            previous.and_then(|v| v.inference.as_ref()),
+            previous.map(|v| (v.checked.as_ref(), v.modules.as_slice())),
+        ),
         &db.query_counters().inference,
         &mut inference,
     );

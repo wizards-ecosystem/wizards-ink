@@ -2319,3 +2319,172 @@ fn direct_assembly_preserves_nonempty_targets_and_rejects_map_collisions() {
         }
     }
 }
+
+#[test]
+fn previous_world_is_shared_only_after_complete_body_coordinate_proof() {
+    let source = "fn answer() -> Int { 1 }\nfn main() { let _: Int = answer() }\n";
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let counters = InferenceCounters::default();
+    let mut archive = None;
+    let checked = project::check_modules_recording_inner(
+        &budget,
+        &modules,
+        0,
+        None,
+        None,
+        &counters,
+        &mut archive,
+    )
+    .unwrap()
+    .prepare_publish(&budget, Ok(()))
+    .unwrap()
+    .publish();
+    assert!(
+        checked
+            .module_tables()
+            .iter()
+            .all(|table| table.diagnostics.is_empty())
+    );
+    for (replacement, shared) in [
+        (source.replace("{ 1 }", "{ 2 }"), true),
+        (source.replace("{ 1 }", "{ 12 }"), false),
+        (source.replace("-> Int { 1 }", "-> Str { \"x\" }"), false),
+        (source.replace("answer() ->", "renamed() ->"), false),
+    ] {
+        let mut next = modules.clone();
+        next[0] = project::analyze_source("main", "main.wzi", replacement).unwrap();
+        let mut next_archive = None;
+        let reused = project::check_modules_recording_with_world_inner(
+            &budget,
+            &next,
+            0,
+            None,
+            (archive.as_ref(), Some((&checked, &modules))),
+            &counters,
+            &mut next_archive,
+        )
+        .unwrap()
+        .prepare_publish(&budget, Ok(()))
+        .unwrap()
+        .publish();
+        assert_eq!(Arc::ptr_eq(&checked.world, &reused.world), shared);
+        let fresh = project::check_modules(&next, 0).unwrap();
+        assert_eq!(reused.module_tables(), fresh.module_tables());
+        assert_eq!(reused.effects().fns, fresh.effects().fns);
+    }
+}
+
+#[test]
+fn world_reuse_proof_has_exact_and_abnormal_boundaries() {
+    let source = "fn answer() -> Int { 1 }\nfn main() {}\n";
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    let mut next = modules.clone();
+    next[0] =
+        project::analyze_source("main", "main.wzi", source.replace("{ 1 }", "{ 2 }")).unwrap();
+    let previous = WorldReuse {
+        checked: &checked,
+        previous_modules: &modules,
+        modules: &next,
+        fallback: None,
+    };
+    let run = |budget: &dyn Budget| {
+        let world = previous.prepare(budget, 0, modules.len() - 1)?.unwrap();
+        assert!(Arc::ptr_eq(&world, &checked.world));
+        world.prepare_drop(&crate::check::types::materialize::Controlled(budget))?;
+        budget.work(2)?;
+        budget.poll()?;
+        drop(world);
+        Ok::<_, CompilerError>(())
+    };
+    let measured = CompilerControl::new(CompilerProfile::default());
+    run(&measured).unwrap();
+    let usage = measured.usage();
+    for (work, storage, succeeds) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let budget = CompilerControl::new(
+            CompilerLimits {
+                work,
+                storage,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        assert_eq!(run(&budget).is_ok(), succeeds);
+    }
+    let measured = Stops::new(None);
+    run(&measured).unwrap();
+    for admission in 1..=measured.admissions.get() {
+        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = Stops::new(Some((true, admission, stop)));
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&budget)));
+            assert!(outcome.is_err() || outcome.unwrap().is_err());
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+        }
+    }
+    for poll in 1..=measured.polls.get() {
+        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let budget = Stops::new(Some((false, poll, stop)));
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&budget)));
+            assert!(outcome.is_err() || outcome.unwrap().is_err());
+            assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
+        }
+    }
+    assert!(
+        checked
+            .module_tables()
+            .iter()
+            .all(|table| table.diagnostics.is_empty())
+    );
+}
+
+#[test]
+fn changed_parameter_escape_property_refuses_world_reuse_at_identical_coordinates() {
+    let source =
+        "fn keep(f: fn() -> Int) -> fn() -> Int { g }\nfn g() -> Int { 1 }\nfn main() {}\n";
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.into()).unwrap(),
+    ])
+    .unwrap();
+    let old = project::check_modules(&modules, 0).unwrap();
+    assert!(
+        old.module_tables().iter().all(|v| v.diagnostics.is_empty()),
+        "{:?}",
+        old.module_tables()
+            .iter()
+            .flat_map(|v| &v.diagnostics)
+            .collect::<Vec<_>>()
+    );
+    let mut next = modules.clone();
+    next[0] =
+        project::analyze_source("main", "main.wzi", source.replace("{ g }", "{ f }")).unwrap();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let previous = WorldReuse {
+        checked: &old,
+        previous_modules: &modules,
+        modules: &next,
+        fallback: None,
+    };
+    assert!(
+        previous
+            .prepare(&budget, 0, modules.len() - 1)
+            .unwrap()
+            .is_none()
+    );
+    let fresh = project::check_modules(&next, 0).unwrap();
+    let old = old.world().fns.iter().find(|v| v.name == "keep").unwrap();
+    let new = fresh.world().fns.iter().find(|v| v.name == "keep").unwrap();
+    assert!(old.params[0].nonescaping);
+    assert!(!new.params[0].nonescaping);
+}

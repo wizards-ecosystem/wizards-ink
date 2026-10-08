@@ -54,7 +54,7 @@ pub struct MainEntry {
 /// A whole checked program: the entry module plus everything it imports.
 #[derive(Debug)]
 pub struct Checked {
-    pub(crate) world: World,
+    pub(crate) world: Arc<World>,
     pub(crate) module_tables: Vec<ModuleTables>,
     pub(crate) const_tys: Vec<Ty>,
     pub(crate) effects: effect_check::EffectAnalysis,
@@ -416,7 +416,7 @@ pub use definitions::{
     ShapeResultIdentity,
 };
 pub(crate) use definitions::{
-    InferenceArchive, InferenceCounters, InferenceRequest, with_inference_sources,
+    InferenceArchive, InferenceCounters, InferenceRequest, WorldReuse, with_inference_sources,
 };
 
 pub(crate) fn check_loaded_program_recording(
@@ -441,121 +441,152 @@ fn check_all(
         return Err(budget.stop_error(CompilerError::Invalidated));
     }
     let checked_producer = output::prepare_checked(budget)?;
-    let mut world = World::new_in(budget)?;
-    let mut tables = transaction::TransferredVec::new(budget)?;
-    let mut table_storage = transaction::TransferredVec::new(budget)?;
-    let mut ids = transaction::TransferredVec::new(budget)?;
+    let reused = match inference.as_ref().and_then(|v| v.previous_world.as_ref()) {
+        Some(previous) => previous.prepare(budget, entry, prelude_index)?,
+        None => None,
+    };
+    let (world, mut tables, table_storage, ids) = if let Some(world) = reused {
+        let mut tables = transaction::TransferredVec::new(budget)?;
+        let mut storage = transaction::TransferredVec::new(budget)?;
+        let mut ids = transaction::TransferredVec::new(budget)?;
+        for index in 0..modules.len() {
+            budget.work(1)?;
+            tables.push(budget, output::module_table(budget)?)?;
+            storage.push(budget, output::table_storage(budget)?)?;
+            let id =
+                u32::try_from(index + world::STD_MODULES).map_err(|_| budget.overflow_error())?;
+            ids.push(
+                budget,
+                output::module_id(output::prepare_module_id(budget)?, ModuleId(id))?,
+            )?;
+        }
+        (world, tables, storage, ids)
+    } else {
+        let mut world = World::new_in(budget)?;
+        let mut tables = transaction::TransferredVec::new(budget)?;
+        let mut table_storage = transaction::TransferredVec::new(budget)?;
+        let mut ids = transaction::TransferredVec::new(budget)?;
 
-    for (name, module) in modules {
+        for (name, module) in modules {
+            budget.work(1)?;
+            let staged_diags = naming::check_module(budget, module)?;
+            let mut table = output::module_table(budget)?;
+            let storage = output::table_storage(budget)?;
+            let id_producer = output::prepare_module_id(budget)?;
+            let id = world.register_module_after_naming_in(
+                budget,
+                name,
+                module,
+                &mut table.as_mut().diagnostics,
+                storage.as_ref(),
+                staged_diags,
+            )?;
+            let id = output::module_id(id_producer, id)?;
+            tables.push(budget, table)?;
+            table_storage.push(budget, storage)?;
+            ids.push(budget, id)?;
+        }
+        // Every module's bounds may name the prelude's interfaces, and signature
+        // lowering reads them before the prelude's functions are published.
+        world.prelude_module = Some(ids.as_slice()[prelude_index]);
+        let by_name = module_names::index(budget, modules, ids.as_slice())?;
+        for ((((_, module), id), table), storage) in modules
+            .iter()
+            .zip(ids.as_slice())
+            .zip(tables.as_mut_slice())
+            .zip(table_storage.as_slice())
+        {
+            world.resolve_imports_in(
+                budget,
+                *id,
+                module,
+                &by_name,
+                &mut table.diagnostics,
+                storage,
+            )?;
+        }
+        transaction::retire::finish(budget, by_name, Ok(()))?;
+
+        let mut signature_checks = transaction::retire::admit(budget, 1, Vec::new)?;
+        reserve_vec(budget, &mut signature_checks, &mut 0, modules.len())?;
+        for ((((_, module), id), table), storage) in modules
+            .iter()
+            .zip(ids.as_slice())
+            .zip(tables.as_mut_slice())
+            .zip(table_storage.as_slice())
+        {
+            signature_checks.push(world.lower_signatures(
+                budget,
+                *id,
+                module,
+                &mut table.diagnostics,
+                storage,
+            )?);
+        }
+        world.refresh_resource_shapes_in(budget)?;
         budget.work(1)?;
-        let staged_diags = naming::check_module(budget, module)?;
-        let mut table = output::module_table(budget)?;
-        let storage = output::table_storage(budget)?;
-        let id_producer = output::prepare_module_id(budget)?;
-        let id = world.register_module_after_naming_in(
-            budget,
-            name,
-            module,
-            &mut table.as_mut().diagnostics,
-            storage.as_ref(),
-            staged_diags,
-        )?;
-        let id = output::module_id(id_producer, id)?;
-        tables.push(budget, table)?;
-        table_storage.push(budget, storage)?;
-        ids.push(budget, id)?;
-    }
-    // Every module's bounds may name the prelude's interfaces, and signature
-    // lowering reads them before the prelude's functions are published.
-    world.prelude_module = Some(ids.as_slice()[prelude_index]);
-    let by_name = module_names::index(budget, modules, ids.as_slice())?;
-    for ((((_, module), id), table), storage) in modules
-        .iter()
-        .zip(ids.as_slice())
-        .zip(tables.as_mut_slice())
-        .zip(table_storage.as_slice())
-    {
-        world.resolve_imports_in(
-            budget,
-            *id,
-            module,
-            &by_name,
-            &mut table.diagnostics,
-            storage,
-        )?;
-    }
-    transaction::retire::finish(budget, by_name, Ok(()))?;
+        budget.poll()?;
+        for (((checks, module_id), table), storage) in signature_checks
+            .into_iter()
+            .zip(ids.as_slice())
+            .zip(tables.as_mut_slice())
+            .zip(table_storage.as_slice())
+        {
+            world.validate_signature_types_in(
+                budget,
+                *module_id,
+                checks,
+                &mut table.diagnostics,
+                storage,
+            )?;
+        }
+        for ((id, table), storage) in ids
+            .as_slice()
+            .iter()
+            .zip(tables.as_mut_slice())
+            .zip(table_storage.as_slice())
+        {
+            world.validate_opaque_copy_contracts_in(
+                budget,
+                *id,
+                &mut table.diagnostics,
+                storage,
+            )?;
+        }
+        // Whether two functions under one name can be told apart is a question
+        // about their first parameters, so it is asked once those exist.
+        for ((id, table), storage) in ids
+            .as_slice()
+            .iter()
+            .zip(tables.as_mut_slice())
+            .zip(table_storage.as_slice())
+        {
+            world.check_overloads_in(budget, *id, &mut table.diagnostics, storage)?;
+            world.check_public_signatures_in(budget, *id, &mut table.diagnostics, storage)?;
+            world.check_conformances_in(budget, *id, &mut table.diagnostics, storage)?;
+        }
 
-    let mut signature_checks = transaction::retire::admit(budget, 1, Vec::new)?;
-    reserve_vec(budget, &mut signature_checks, &mut 0, modules.len())?;
-    for ((((_, module), id), table), storage) in modules
-        .iter()
-        .zip(ids.as_slice())
-        .zip(tables.as_mut_slice())
-        .zip(table_storage.as_slice())
-    {
-        signature_checks.push(world.lower_signatures(
+        world.publish_prelude_in(budget, ids.as_slice()[prelude_index])?;
+
+        for ((id, table), storage) in ids
+            .as_slice()
+            .iter()
+            .zip(tables.as_mut_slice())
+            .zip(table_storage.as_slice())
+        {
+            world.resolve_resource_cleanups_in(budget, *id, &mut table.diagnostics, storage)?;
+        }
+        inhabited::check_tables_in(
             budget,
-            *id,
-            module,
-            &mut table.diagnostics,
-            storage,
-        )?);
-    }
-    world.refresh_resource_shapes_in(budget)?;
-    budget.work(1)?;
-    budget.poll()?;
-    for (((checks, module_id), table), storage) in signature_checks
-        .into_iter()
-        .zip(ids.as_slice())
-        .zip(tables.as_mut_slice())
-        .zip(table_storage.as_slice())
-    {
-        world.validate_signature_types_in(
-            budget,
-            *module_id,
-            checks,
-            &mut table.diagnostics,
-            storage,
+            &world,
+            tables.as_mut_slice(),
+            table_storage.as_slice(),
         )?;
-    }
-    for ((id, table), storage) in ids
-        .as_slice()
-        .iter()
-        .zip(tables.as_mut_slice())
-        .zip(table_storage.as_slice())
-    {
-        world.validate_opaque_copy_contracts_in(budget, *id, &mut table.diagnostics, storage)?;
-    }
-    // Whether two functions under one name can be told apart is a question
-    // about their first parameters, so it is asked once those exist.
-    for ((id, table), storage) in ids
-        .as_slice()
-        .iter()
-        .zip(tables.as_mut_slice())
-        .zip(table_storage.as_slice())
-    {
-        world.check_overloads_in(budget, *id, &mut table.diagnostics, storage)?;
-        world.check_public_signatures_in(budget, *id, &mut table.diagnostics, storage)?;
-        world.check_conformances_in(budget, *id, &mut table.diagnostics, storage)?;
-    }
 
-    world.publish_prelude_in(budget, ids.as_slice()[prelude_index])?;
+        let world = output::freeze_world(budget, world)?;
 
-    for ((id, table), storage) in ids
-        .as_slice()
-        .iter()
-        .zip(tables.as_mut_slice())
-        .zip(table_storage.as_slice())
-    {
-        world.resolve_resource_cleanups_in(budget, *id, &mut table.diagnostics, storage)?;
-    }
-    inhabited::check_tables_in(
-        budget,
-        &world,
-        tables.as_mut_slice(),
-        table_storage.as_slice(),
-    )?;
+        (world, tables, table_storage, ids)
+    };
 
     let module_of = |id: ModuleId| -> &ast::Module {
         modules[id.0 as usize - crate::check::world::STD_MODULES].1

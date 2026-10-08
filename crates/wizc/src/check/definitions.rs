@@ -42,9 +42,177 @@ pub(crate) struct InferenceCounters {
 
 pub(crate) struct InferenceRequest<'a> {
     pub(crate) sources: &'a [SourceModule<'a>],
+    pub(crate) previous_world: Option<WorldReuse<'a>>,
     pub(crate) previous: Option<&'a InferenceArchive>,
     pub(crate) counters: &'a InferenceCounters,
     pub(crate) output: Option<InferenceArchive>,
+}
+
+pub(crate) struct WorldReuse<'a> {
+    pub(crate) checked: &'a super::Checked,
+    pub(crate) previous_modules: &'a [crate::project::ModuleData],
+    pub(crate) modules: &'a [crate::project::ModuleData],
+    pub(crate) fallback: Option<&'a crate::project::ModuleData>,
+}
+
+impl WorldReuse<'_> {
+    pub(super) fn prepare(
+        &self,
+        budget: &dyn Budget,
+        entry: usize,
+        prelude: usize,
+    ) -> Result<Option<Arc<super::world::World>>, CompilerError> {
+        use crate::compiler_control::materialize::text_eq;
+        budget.work(1)?;
+        let Some(bound) = self.checked.execution_modules() else {
+            return Ok(None);
+        };
+        if self.previous_modules.len() != self.modules.len()
+            || bound.len() != self.modules.len() + usize::from(self.fallback.is_some())
+            || self.checked.entry.0 as usize != entry + super::world::STD_MODULES
+            || self.checked.world.prelude_module.map(|v| v.0 as usize)
+                != Some(prelude + super::world::STD_MODULES)
+        {
+            return Ok(None);
+        }
+        for table in &self.checked.module_tables {
+            budget.work(1)?;
+            if !table.diagnostics.is_empty() {
+                return Ok(None);
+            }
+        }
+        for (index, module) in self.modules.iter().chain(self.fallback).enumerate() {
+            budget.work(1)?;
+            let original = &bound[index];
+            if original.has_syntax_errors
+                || original.is_prelude != module.is_prelude()
+                || !text_eq(budget, &original.name, &module.name)?
+                || !text_eq(budget, &original.path, &module.path)?
+            {
+                return Ok(None);
+            }
+            if original.assembly.as_ptr() == Arc::as_ptr(module.execution_identity()) {
+                budget.poll()?;
+                continue;
+            }
+            let Some(previous) = self.previous_modules.get(index) else {
+                return Ok(None);
+            };
+            if original.assembly.as_ptr() != Arc::as_ptr(previous.execution_identity())
+                || !self.module_body_only(budget, index, previous, module)?
+            {
+                return Ok(None);
+            }
+        }
+        budget.work(1)?;
+        budget.nodes(2)?;
+        budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+        let world = retire::admit(budget, 2, || Arc::clone(&self.checked.world))?;
+        budget.poll()?;
+        Ok(Some(world))
+    }
+
+    fn module_body_only(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        previous: &crate::project::ModuleData,
+        current: &crate::project::ModuleData,
+    ) -> Result<bool, CompilerError> {
+        use crate::ast::Item;
+        use crate::compiler_control::materialize::text_eq;
+        let old = previous.ast();
+        let new = current.ast();
+        budget.work(1)?;
+        if previous.source.len() != current.source.len()
+            || old.items.len() != new.items.len()
+            || old.exprs.len() != new.exprs.len()
+            || old.pats.len() != new.pats.len()
+            || old.types.len() != new.types.len()
+        {
+            return Ok(false);
+        }
+        for (a, b) in old
+            .exprs
+            .iter()
+            .map(|v| v.span)
+            .zip(new.exprs.iter().map(|v| v.span))
+            .chain(
+                old.pats
+                    .iter()
+                    .map(|v| v.span)
+                    .zip(new.pats.iter().map(|v| v.span)),
+            )
+            .chain(
+                old.types
+                    .iter()
+                    .map(|v| v.span)
+                    .zip(new.types.iter().map(|v| v.span)),
+            )
+        {
+            budget.work(1)?;
+            if a != b {
+                return Ok(false);
+            }
+        }
+        let mut cursor = 0;
+        for (a, b) in old.items.iter().zip(&new.items) {
+            budget.work(1)?;
+            let (Item::Fn(a), Item::Fn(b)) = (a, b) else {
+                continue;
+            };
+            if a.body != b.body || a.site != b.site || a.span != b.span {
+                return Ok(false);
+            }
+            let body = old.expr(a.body).span;
+            let start = body.start as usize;
+            let end = body.end as usize;
+            let (Some(before), Some(after)) = (
+                previous.source.get(cursor..start),
+                current.source.get(cursor..start),
+            ) else {
+                return Ok(false);
+            };
+            if end < start || end > current.source.len() || !text_eq(budget, before, after)? {
+                return Ok(false);
+            }
+            let module = super::types::ModuleId((index + super::world::STD_MODULES) as u32);
+            budget.lookup(1)?;
+            let info = self
+                .checked
+                .world
+                .fn_info(self.checked.world.fn_id(module, a.site));
+            let nonescaping = super::escape::nonescaping_params_in(budget, new, b)?;
+            let agrees = (|| {
+                budget.work(1)?;
+                if nonescaping.as_ref().len() != info.params.len() {
+                    return Ok(false);
+                }
+                for (value, param) in nonescaping.as_ref().iter().zip(&info.params) {
+                    budget.work(1)?;
+                    if *value != param.nonescaping {
+                        return Ok(false);
+                    }
+                }
+                budget.poll()?;
+                Ok(true)
+            })();
+            if !retire::finish(budget, nonescaping.into_inner(), agrees)? {
+                return Ok(false);
+            }
+            cursor = end;
+        }
+        let agrees = text_eq(
+            budget,
+            &previous.source[cursor..],
+            &current.source[cursor..],
+        )?;
+        let naming = super::naming::check_module(budget, new)?.finish();
+        let clean = naming.as_ref().is_empty();
+        naming.retire_in(budget)?;
+        budget.poll()?;
+        Ok(agrees && clean)
+    }
 }
 
 pub(crate) struct InferenceArchive {
