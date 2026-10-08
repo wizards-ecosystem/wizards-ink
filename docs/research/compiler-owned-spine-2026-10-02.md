@@ -1180,3 +1180,16 @@ repeated binding retains the existing owner. The existing Arc owner admission re
 separate. Exact and one-under binding controls cover work and storage, sticky refusal
 and immediate root release; existing lease controls cover cancellation, panic,
 reentrancy and concurrency. Performance benefit awaits a source-bound measurement.
+
+
+### 2026-10-07: concrete ledger precharge dispatch
+
+The ledger precharge function now accepts a Sized generic Budget. Both existing
+callers supply CompilerControl; the same function body still polls, validates the
+account brand and index, checks its begun/completed state, computes checked usage,
+charges the request and then publishes the entry usage. Actual boxed-ledger release
+assembly showed indirect poll and charge calls through the former trait object.
+This signature change permits concrete dispatch without adding a second charge path
+or changing accounting, locking or cancellation. Release assembly and a coordinated
+source-bound sample determine its effect; no speed guarantee follows from dispatch
+removal alone.
