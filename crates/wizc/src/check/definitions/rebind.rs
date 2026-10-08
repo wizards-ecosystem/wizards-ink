@@ -327,7 +327,15 @@ impl Rebinding<'_> {
                 args: self.vector(&value.args, |arg| {
                     self.scalar(self.argument(value.target, *arg)?)
                 })?,
-                inout_sources: self.vector(&value.inout_sources, |source| self.scalar(*source))?,
+                inout_sources: self.vector(&value.inout_sources, |source| {
+                    self.owned(|| {
+                        Ok(crate::check::InoutSource {
+                            param: source.param,
+                            mode: source.mode,
+                            ty: self.ty(&source.ty)?,
+                        })
+                    })
+                })?,
             })
         })
     }

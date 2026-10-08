@@ -263,10 +263,11 @@ pub enum InoutMode {
     Move,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct InoutSource {
     pub param: u32,
     pub mode: InoutMode,
+    pub ty: Ty,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

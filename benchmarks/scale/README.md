@@ -39,6 +39,10 @@ projects remain available for hashing and inspection. The generated edit changes
 first numeric literal in `step0` from `0` to `1`; this is a one-token implementation
 change with an unchanged signature. The historical runner inserted `+ 0` at the same
 site. The rehearsal changes one string literal in `samples.all` instead.
+The exported-type edit changes the first record's `label` field from `String` to
+`Bool` and updates its constructor argument, keeping the program well typed so every
+semantic phase runs. An earlier `id: Int` to `Float` edit stopped after its type error
+and therefore could not supply channel-shape change evidence.
 
 Each run reports the following operations and their outcomes:
 
@@ -110,8 +114,8 @@ from the subsequent queue interval. No shared-state lock spans a compiler query.
 
 A refused cold open, diagnostic error, missing answer, process failure or timeout never
 becomes a passing latency. Later operations are absent when opening does not admit the
-project. Exported-type edits deliberately produce diagnostics, which remain beside their
-cost. Only successful operations with actual answers enter the strict regular-shape
+project. Edit-class diagnostics remain beside their cost. Only successful operations
+with actual answers enter the strict regular-shape
 Tier A/B assessment; cancellation must actually return `compiler-cancelled`.
 Tier B also refuses a missing resident-memory sample or an incomplete, duplicated or
 unsuccessful client response set. The known completion site must return the expected

@@ -51,6 +51,69 @@ fn assert_summaries_match_fresh(session: &Session, fresh: &Session) {
 }
 
 #[test]
+fn reused_consuming_cursor_rebinds_exhaustion_cleanup() {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let body = "resource Token { n: Int }\n\
+        fn close(token: Token) { match token { Token(n: _) => {} } }\n\
+        fn main() { for token in [Token(n: 1)] { close(token) } }\n";
+    let first = format!("{body}\nfn independent() -> Int {{ 1 }}\n");
+    let second =
+        format!("struct Padding {{ flag: Bool }}\nfn independent() -> Int {{ 2 }}\n{body}");
+    let mut session = open(&first);
+    assert!(!session.checked.has_errors());
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let old = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let before = session.semantic_query_counts();
+    session.edit("main.wzi", second.clone()).unwrap();
+    let fresh = open(&second);
+    assert!(!fresh.checked.has_errors());
+    assert_eq!(
+        session.checked.module_tables(),
+        fresh.checked.module_tables()
+    );
+    assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+    assert_summaries_match_fresh(&session, &fresh);
+    let after = session.semantic_query_counts();
+    assert_eq!(after.inference_executions - before.inference_executions, 1);
+    assert_eq!(after.linearity_executions - before.linearity_executions, 1);
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let current = session.inference_results_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+    let previous = old
+        .iter()
+        .find(|result| result.module == "main" && result.name == "main")
+        .unwrap();
+    let retained = current
+        .iter()
+        .find(|result| result.module == "main" && result.name == "main")
+        .unwrap();
+    assert_eq!(retained.identity, previous.identity);
+    assert!(retained.linearity_identity.is_some());
+    assert_eq!(retained.linearity_identity, previous.linearity_identity);
+    let ast = session.modules[0].ast();
+    let tables = &session.checked.module_tables()[0];
+    let statement = ast
+        .exprs
+        .iter()
+        .filter_map(|expr| match &expr.kind {
+            wizc::ast::ExprKind::Block(block) => Some(&block.stmts),
+            _ => None,
+        })
+        .flatten()
+        .find(|statement| matches!(statement.kind, wizc::ast::StmtKind::Loop(_)))
+        .unwrap();
+    let wizc::ast::StmtKind::Loop(wizc::ast::LoopKind::Iter { iterable, .. }) = statement.kind
+    else {
+        unreachable!()
+    };
+    let cursor = tables.iter_slots[&iterable];
+    assert_eq!(tables.drops[&statement.span].len(), 1);
+    assert_eq!(tables.drops[&statement.span][0].slot, cursor);
+    assert!(tables.drops[&statement.span][0].moved.is_empty());
+}
+
+#[test]
 fn reused_consuming_slice_rebinds_complete_base_and_residue_cleanup() {
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let body = r#"
@@ -569,6 +632,7 @@ fn nominal_resource_property_invalidates_real_linearity_results() {
 
 #[test]
 fn reused_inout_calls_rebind_source_modes_and_failed_writeback_facts() {
+    use wizc::check::types::{StructId, Ty};
     use wizc::check::{InoutMode, InoutSource};
     use wizc::compiler_control::{CompilerProfile, CompilerRequest};
     let body = r#"
@@ -609,16 +673,37 @@ fn main() {
         .iter()
         .find(|(_, call)| call.inout_sources.len() == 2)
         .unwrap();
+    let marker = StructId(
+        session
+            .checked
+            .world()
+            .structs
+            .iter()
+            .position(|info| info.name == "Marker")
+            .unwrap() as u32,
+    );
+    let prior_marker = StructId(
+        open(&first)
+            .checked
+            .world()
+            .structs
+            .iter()
+            .position(|info| info.name == "Marker")
+            .unwrap() as u32,
+    );
+    assert_ne!(marker, prior_marker);
     assert_eq!(
         resolution.inout_sources,
         [
             InoutSource {
                 param: 0,
-                mode: InoutMode::Copy
+                mode: InoutMode::Copy,
+                ty: Ty::Int,
             },
             InoutSource {
                 param: 1,
-                mode: InoutMode::Move
+                mode: InoutMode::Move,
+                ty: Ty::Struct(marker, Vec::new()),
             },
         ]
     );
