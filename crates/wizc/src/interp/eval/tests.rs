@@ -6,6 +6,77 @@ use crate::runtime::RuntimeDriver;
 mod driver;
 
 #[test]
+fn consuming_cursor_is_disposed_before_its_frame_retires() {
+    for (items, body, expected, panics) in [
+        ("[]", "close(token)", "", false),
+        (
+            "[Token(n: 1), Token(n: 2)]",
+            "close(token)",
+            "closed 1\nclosed 2\n",
+            false,
+        ),
+        (
+            "[Token(n: 1), Token(n: 2)]",
+            "continue",
+            "closed 1\nclosed 2\n",
+            false,
+        ),
+        (
+            "[Token(n: 1), Token(n: 2)]",
+            "break",
+            "closed 1\nclosed 2\n",
+            false,
+        ),
+        (
+            "[Token(n: 1), Token(n: 2)]",
+            "return",
+            "closed 1\nclosed 2\n",
+            false,
+        ),
+        (
+            "[Token(n: 1), Token(n: 2)]",
+            "panic(\"stop\")",
+            "closed 1\nclosed 2\n",
+            true,
+        ),
+    ] {
+        let source = format!(
+            "resource Token {{ n: Int }}\n\
+             fn close(token: Token) uses io {{ match token {{ Token(n: n) => print(\"closed {{n}}\") }} }}\n\
+             fn main() uses io {{\nlet items: List<Token> = {items}\nfor token in items {{ {body} }}\n}}\n"
+        );
+        let (modules, checked) = load(&source);
+        let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+        let info = checked.world.fn_info(named(&checked, "main"));
+        let cursor = *checked.module_tables()[0]
+            .iter_slots
+            .values()
+            .next()
+            .unwrap();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        {
+            let mut driver =
+                crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+            let mut interp =
+                Interp::with_profile(&checked, &units, &mut driver, profile(32)).unwrap();
+            let mut frame = interp.new_frame(info.module, info.body);
+            let result = interp.eval_expr(&mut frame, info.body);
+            assert_eq!(
+                matches!(result, Err(ref signal) if matches!(**signal, Signal::Panic(_))),
+                panics
+            );
+            assert!(
+                matches!(frame.slots[cursor as usize], Slot::Uninit),
+                "{items}: {body}"
+            );
+        }
+        assert_eq!(String::from_utf8(out).unwrap(), expected, "{items}: {body}");
+        assert!(err.is_empty());
+    }
+}
+
+#[test]
 fn mutating_loop_try_return_commits_the_current_element() {
     let source = r#"
 resource Row { xs: List<Int> }

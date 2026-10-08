@@ -1942,28 +1942,81 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
         }
     }
     assert_eq!(slices, 1);
+    let mut cursor = None;
+    for (module_index, (module, tables)) in fixture.modules.iter().zip(&fixture.tables).enumerate()
+    {
+        for expr in &module.ast().exprs {
+            let ExprKind::Block(block) = &expr.kind else {
+                continue;
+            };
+            for statement in &block.stmts {
+                let ast::StmtKind::Loop(ast::LoopKind::Iter {
+                    inout: false,
+                    iterable,
+                    ..
+                }) = statement.kind
+                else {
+                    continue;
+                };
+                if !tables.linear_exprs.contains_key(&iterable) {
+                    continue;
+                }
+                let slot = tables.iter_slots[&iterable];
+                let drops = &tables.drops[&statement.span];
+                assert_eq!(drops.len(), 1);
+                assert_eq!(drops[0].slot, slot);
+                assert_eq!(drops[0].ty, Ty::List(Box::new(Ty::Param(0))));
+                assert!(drops[0].moved.is_empty());
+                assert!(
+                    tables
+                        .unwind_drops
+                        .get(&statement.span)
+                        .is_none_or(|drops| drops.iter().all(|drop| drop.slot != slot))
+                );
+                assert!(cursor.replace((module_index, statement.span)).is_none());
+            }
+        }
+    }
+    let (cursor_module, cursor_span) = cursor.expect("the prelude map cursor");
     let usage = full_pass_phase_usage(&mut fixture);
     let expected = FullPassPhaseUsage {
         outputs_construction: determinism_usage(15, 224, 0),
         workspace_construction: determinism_usage(70, 2_240, 0),
         channel_shapes: determinism_usage(966, 14_784, 0),
         deterministic_reach: determinism_usage(709, 8_864, 0),
-        checker_scan: determinism_usage(56_099, 659_100, 1),
-        workspace_retirement: determinism_usage(10_730, 8_256, 0),
+        checker_scan: determinism_usage(56_236, 660_772, 1),
+        workspace_retirement: determinism_usage(10_747, 8_640, 0),
         output_publication: determinism_usage(19, 32, 0),
     };
     assert_eq!(usage, expected);
-    assert_eq!(expected.total(), determinism_usage(68_608, 693_500, 1));
+    assert_eq!(expected.total(), determinism_usage(68_762, 695_556, 1));
     assert_eq!(
         fixture.diagnostics()[0].code,
         "deterministic-channel-aliased"
     );
+    let mut without_cursor = Fixture::new(ALIASED);
+    assert_eq!(
+        without_cursor.tables[cursor_module]
+            .drops
+            .remove(&cursor_span)
+            .unwrap()
+            .len(),
+        1
+    );
+    let prior = full_pass_phase_usage(&mut without_cursor);
+    let expected_prior = FullPassPhaseUsage {
+        checker_scan: determinism_usage(56_099, 659_100, 1),
+        workspace_retirement: determinism_usage(10_730, 8_256, 0),
+        ..expected
+    };
+    assert_eq!(prior, expected_prior);
+    assert_eq!(prior.total(), determinism_usage(68_608, 693_500, 1));
 }
 
 #[test]
 fn full_pass_has_fixed_exact_and_one_under_resource_boundaries() {
-    const WORK: u64 = 68_608;
-    const STORAGE: u64 = 693_500;
+    const WORK: u64 = 68_762;
+    const STORAGE: u64 = 695_556;
     const DIAGNOSTICS: u64 = 1;
 
     let measured = CompilerControl::new(CompilerProfile::default());

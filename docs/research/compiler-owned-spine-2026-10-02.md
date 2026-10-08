@@ -958,3 +958,17 @@ separately reviewed consuming-slice correction, whose additional 184 / 1,736 mus
 remain in the integrated total of 68,608 / 693,500. No request ceiling or refusal
 assertion is relaxed.
 Final scale qualification remains pending.
+
+### 2026-10-07: Running polls without taking the operation lock
+
+Compiler polls now read an atomic stopped flag before consulting the operation's
+locked state. Both transitions to a stopped state publish that flag before
+returning. The locked state still owns the first error, cumulative usage and the
+publication transition; a stopped poll reads its canonical error there. A running
+poll takes no lock. A poisoned state still reaches the existing failure path.
+
+This change removes no poll or resource charge and defers no limit or publication
+decision. Controls race cancellation, a budget refusal, an ordinary error and
+publication, requiring one winner and the same observed error and usage. Separate
+controls retain poisoned-state behavior before and after a stop. These boundaries
+are `implemented` and `tested`; performance qualification remains separate.

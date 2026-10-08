@@ -167,6 +167,7 @@ enum LoopState {
     Items {
         pat: PatId,
         body: ExprId,
+        span: Span,
         slot: u32,
         next: usize,
         len: usize,
@@ -348,6 +349,7 @@ enum Cont {
     IterStart {
         pat: PatId,
         body: ExprId,
+        span: Span,
         slot: u32,
         linear: bool,
     },
@@ -1314,9 +1316,10 @@ impl Machine<'_, '_> {
             Cont::IterStart {
                 pat,
                 body,
+                span,
                 slot,
                 linear,
-            } => self.start_iter(value, pat, body, slot, linear),
+            } => self.start_iter(value, pat, body, span, slot, linear),
             Cont::WhileCond(state) => {
                 if matches!(value, Value::Bool(true)) {
                     let LoopState::While { body, .. } = &state else {
@@ -1855,6 +1858,7 @@ impl Machine<'_, '_> {
         value: Value,
         pat: PatId,
         body: ExprId,
+        span: Span,
         slot: u32,
         linear: bool,
     ) -> Action {
@@ -1880,6 +1884,7 @@ impl Machine<'_, '_> {
         self.next_loop(LoopState::Items {
             pat,
             body,
+            span,
             slot,
             next: 0,
             len,
@@ -2638,6 +2643,7 @@ impl Machine<'_, '_> {
                     self.conts.push(Cont::IterStart {
                         pat,
                         body,
+                        span: stmt.span,
                         slot,
                         linear,
                     });
@@ -2709,13 +2715,14 @@ impl Machine<'_, '_> {
             LoopState::Items {
                 pat,
                 body,
+                span,
                 slot,
                 next,
                 len,
                 linear,
             } => {
                 if *next == *len {
-                    return Action::Value(Value::unit());
+                    return self.start_cleanup(*span, AfterCleanup::Value(Value::unit()));
                 }
                 let frame = self.frames.last_mut().expect("active frame");
                 // A map's positions are physical, so the cursor steps past the
@@ -2726,7 +2733,7 @@ impl Machine<'_, '_> {
                     Slot::Uninit => unreachable!("the iterator binding is initialized"),
                 };
                 if at >= *len {
-                    return Action::Value(Value::unit());
+                    return self.start_cleanup(*span, AfterCleanup::Value(Value::unit()));
                 }
                 let (pat, body, slot, linear) = (*pat, *body, *slot, *linear);
                 *next = at + 1;

@@ -293,20 +293,7 @@ impl<'a> Walk<'a> {
         before.finish(self.budget)?;
         self.set_state(post)?;
         self.record_unwind(span)?;
-        if let Some(slot) = iterator {
-            let live = matches!(
-                self.state
-                    .get(self.budget, slot)?
-                    .map(|status| &status.ownership),
-                Some(Ownership::Live { .. })
-            );
-            if live {
-                let next = Ownership::moved(self.budget, span)?;
-                self.state
-                    .get_mut(self.budget, slot)?
-                    .expect("known iterator slot")
-                    .replace_ownership(self.budget, next)?;
-            }
+        if iterator.is_some() {
             self.leave_block(Flow::Normal, span, None)?;
         }
         Ok(())

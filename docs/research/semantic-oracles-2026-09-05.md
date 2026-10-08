@@ -934,3 +934,32 @@ Source controls accept composed mutating slices and still reject two task owners
 using a channel introduced through a slice. Exact and one-under work/storage limits,
 plus ordinary failure, cancellation and panic at every admission and poll, preserve
 the previous environment until the complete replacement is published.
+
+## 2026-10-07: explicit consuming-cursor exhaustion cleanup
+
+The canonical linearity producer now records the consuming loop's cursor in the
+loop statement's normal cleanup plan. Exhaustion leaves an aggregate of moved
+elements; that residue still needs explicit disposition under ADR-0145. The old
+producer marked the cursor moved before closing its scope, omitting that plan.
+Existing `break`, return and abnormal-exit plans already own their cursor cleanup.
+The normal cleanup's failure continuation excludes the cursor it is disposing.
+
+The tree walker selects this normal plan on exhaustion, including an empty
+iterable. A `break` keeps its existing cleanup and bypasses the exhaustion path.
+Source controls inspect the still-live frame after empty and complete iteration,
+`continue`, `break`, return and panic: the cursor slot is uninitialized, and each
+resource closes once in the existing order. Canonical-plan controls separately
+retain an outer owner and verify disjoint cleanup and failure-continuation sets.
+Exact and one-under work/storage limits plus ordinary failure, cancellation and
+panic at every producer admission and poll leave the input tables unchanged.
+These producer and walker properties are `implemented` and `tested`; the WIRM
+consumer and final backend cost gate remain separate integration evidence.
+
+The fixed determinism fixture acquires one additional normal cleanup fact: the
+prelude's generic `map` cursor, with type `List<T>` and no constant moved paths.
+The scan now follows that cleanup type and retires its traversal owners. Its bill
+changes from 56,099 / 659,100 to 56,236 / 660,772 work / storage; workspace retirement
+changes from 10,730 / 8,256 to 10,747 / 8,640. The other five phase bills are unchanged.
+A control removes only that cursor fact from copied fixture tables and recovers
+every previous phase bill. The integrated total is now 68,762 / 695,556 with one
+diagnostic, and exact and one-under limits retain their original refusal semantics.
