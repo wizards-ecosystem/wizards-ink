@@ -1167,3 +1167,16 @@ batched. Existing operation and frontend controls cover exact budgets, ordinary 
 cancellation, contention, reentrancy, poisoning and panic with unlocked value disposal.
 This removes actual reference-count operations from a measured frontend hot path; it does
 not establish a scale speedup before a source-bound measurement.
+
+
+### 2026-10-07: boxed request ledger
+
+The request binding now owns its existing ledger through one Box. Ledger leases move
+that pointer while retaining the same Ready, Leased and Poisoned transitions, unlocked
+budget callbacks and disposal. Phase charges, validation and cancellation polls are
+unchanged. Each new database binding admits one logical node (64 storage units), one
+construction work unit and one prepaid retirement work unit before allocating the Box;
+repeated binding retains the existing owner. The existing Arc owner admission remains
+separate. Exact and one-under binding controls cover work and storage, sticky refusal
+and immediate root release; existing lease controls cover cancellation, panic,
+reentrancy and concurrency. Performance benefit awaits a source-bound measurement.
