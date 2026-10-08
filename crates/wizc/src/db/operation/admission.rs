@@ -21,11 +21,11 @@ pub(in crate::db) struct ProgramInputs {
 }
 
 impl Request {
-    fn module_registry(&self) -> Result<RequestLease<module::ModuleRegistry>, CompilerError> {
+    fn module_registry(&self) -> Result<RequestLease<'_, module::ModuleRegistry>, CompilerError> {
         RequestLease::take(&self.control, &self.modules)
     }
 
-    fn target_registry(&self) -> Result<RequestLease<target::TargetRegistry>, CompilerError> {
+    fn target_registry(&self) -> Result<RequestLease<'_, target::TargetRegistry>, CompilerError> {
         RequestLease::take(&self.control, &self.targets)
     }
 

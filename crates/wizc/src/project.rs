@@ -832,12 +832,36 @@ pub(crate) fn check_modules_inner(
     check_modules_inner_with_inference(budget, modules, entry, fallback_prelude, None)
 }
 
+#[cfg(test)]
 pub(crate) fn check_modules_recording_inner(
     budget: &dyn Budget,
     modules: &[ModuleData],
     entry: usize,
     fallback_prelude: Option<&ModuleData>,
     previous: Option<&check::InferenceArchive>,
+    counters: &check::InferenceCounters,
+    output: &mut Option<check::InferenceArchive>,
+) -> Result<check::PreparedChecked, CompilerError> {
+    check_modules_recording_with_world_inner(
+        budget,
+        modules,
+        entry,
+        fallback_prelude,
+        (previous, None),
+        counters,
+        output,
+    )
+}
+
+pub(crate) fn check_modules_recording_with_world_inner(
+    budget: &dyn Budget,
+    modules: &[ModuleData],
+    entry: usize,
+    fallback_prelude: Option<&ModuleData>,
+    previous: (
+        Option<&check::InferenceArchive>,
+        Option<(&check::Checked, &[ModuleData])>,
+    ),
     counters: &check::InferenceCounters,
     output: &mut Option<check::InferenceArchive>,
 ) -> Result<check::PreparedChecked, CompilerError> {
@@ -849,7 +873,15 @@ pub(crate) fn check_modules_recording_inner(
     check::with_inference_sources(budget, modules, fallback, |sources| {
         let mut inference = check::InferenceRequest {
             sources,
-            previous,
+            previous: previous.0,
+            previous_world: previous
+                .1
+                .map(|(checked, previous_modules)| check::WorldReuse {
+                    checked,
+                    previous_modules,
+                    modules,
+                    fallback,
+                }),
             counters,
             output: None,
         };

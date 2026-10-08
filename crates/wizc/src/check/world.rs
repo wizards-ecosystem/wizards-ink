@@ -1402,6 +1402,16 @@ impl TypeNames for World {
     }
 }
 
+impl TypeNames for std::sync::Arc<World> {
+    fn struct_name(&self, id: StructId) -> &str {
+        self.as_ref().struct_name(id)
+    }
+
+    fn enum_name(&self, id: EnumId) -> &str {
+        self.as_ref().enum_name(id)
+    }
+}
+
 impl Default for World {
     fn default() -> Self {
         Self::new()

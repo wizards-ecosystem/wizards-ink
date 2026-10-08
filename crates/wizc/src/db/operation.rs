@@ -54,16 +54,16 @@ enum RequestState<T> {
     Poisoned,
 }
 
-pub(super) struct RequestLease<T> {
-    control: CompilerControl,
-    state: Arc<Mutex<RequestState<T>>>,
+pub(super) struct RequestLease<'a, T> {
+    control: &'a CompilerControl,
+    state: &'a Mutex<RequestState<T>>,
     value: Option<T>,
 }
 
-impl<T> RequestLease<T> {
+impl<'a, T> RequestLease<'a, T> {
     fn take(
-        control: &CompilerControl,
-        state: &Arc<Mutex<RequestState<T>>>,
+        control: &'a CompilerControl,
+        state: &'a Mutex<RequestState<T>>,
     ) -> Result<Self, CompilerError> {
         let value = match state.lock() {
             Ok(mut stored) => {
@@ -93,14 +93,14 @@ impl<T> RequestLease<T> {
             return Err(control.stop_reason().unwrap_or(CompilerError::Invalidated));
         };
         Ok(Self {
-            control: control.clone(),
-            state: state.clone(),
+            control,
+            state,
             value: Some(value),
         })
     }
 }
 
-impl<T> Deref for RequestLease<T> {
+impl<T> Deref for RequestLease<'_, T> {
     type Target = T;
 
     fn deref(&self) -> &Self::Target {
@@ -108,13 +108,13 @@ impl<T> Deref for RequestLease<T> {
     }
 }
 
-impl<T> DerefMut for RequestLease<T> {
+impl<T> DerefMut for RequestLease<'_, T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.value.as_mut().expect("request lease owns its value")
     }
 }
 
-impl<T> Drop for RequestLease<T> {
+impl<T> Drop for RequestLease<'_, T> {
     fn drop(&mut self) {
         let Some(value) = self.value.take() else {
             return;
@@ -165,7 +165,7 @@ pub(in crate::db) struct Bindings {
 struct Binding {
     request: u64,
     root: ScopedRoot,
-    ledger: Arc<Mutex<RequestState<Ledger>>>,
+    ledger: Arc<Mutex<RequestState<Box<Ledger>>>>,
 }
 
 impl Binding {
@@ -196,11 +196,12 @@ impl Bindings {
         let required = next_len(control, self.values.len())?;
         control.reserve_vec(&mut self.values, &mut self.capacity, required)?;
         let root = ScopedRoot::new(Arc::clone(store), control)?;
-        let ledger = RetirementPermit::new(control, 1)?.create(|| {
-            Arc::new(Mutex::new(RequestState::Ready(Ledger::new(
-                control.clone(),
-            ))))
-        });
+        control.nodes(1)?;
+        control.work(1)?;
+        let payload =
+            RetirementPermit::new(control, 1)?.create(|| Box::new(Ledger::new(control.clone())));
+        let ledger = RetirementPermit::new(control, 1)?
+            .create(|| Arc::new(Mutex::new(RequestState::Ready(payload.into_inner()))));
         control.poll()?;
         let binding = Binding {
             request: request.id,
@@ -219,7 +220,7 @@ pub(super) struct Bound {
     control: CompilerControl,
     store: Arc<ArenaStore>,
     root: RootHandle,
-    ledger: Arc<Mutex<RequestState<Ledger>>>,
+    ledger: Arc<Mutex<RequestState<Box<Ledger>>>>,
 }
 
 impl Bound {
@@ -231,7 +232,7 @@ impl Bound {
         self.root
     }
 
-    pub(super) fn ledger(&self) -> Result<RequestLease<Ledger>, CompilerError> {
+    pub(super) fn ledger(&self) -> Result<RequestLease<'_, Box<Ledger>>, CompilerError> {
         self.control.poll()?;
         RequestLease::take(&self.control, &self.ledger)
     }
@@ -820,6 +821,44 @@ mod tests {
                 )
                 .unwrap(),
         )
+    }
+
+    #[test]
+    fn boxed_ledger_admission_is_exact_and_reuses_its_owner() {
+        let measured_db = Database::default();
+        let measured = Request::new(CompilerProfile::default());
+        let bound = measured.bind(&measured_db).unwrap();
+        let usage = measured.usage();
+        let again = measured.bind(&measured_db).unwrap();
+        assert!(Arc::ptr_eq(&bound.ledger, &again.ledger));
+        assert_eq!(measured.usage().storage, usage.storage);
+        for (work, storage, succeeds) in [
+            (usage.work, usage.storage, true),
+            (usage.work - 1, usage.storage, false),
+            (usage.work, usage.storage - 1, false),
+        ] {
+            let db = Database::default();
+            let request = Request::new(
+                CompilerLimits {
+                    work,
+                    storage,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            let result = request.bind(&db);
+            if succeeds {
+                assert!(result.is_ok());
+                assert_eq!(request.usage(), usage);
+            } else {
+                let error = result.err().unwrap();
+                assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+                assert_eq!(request.bind(&db).err(), Some(error.clone()));
+                assert_eq!(request.try_publish(), Err(error));
+                assert_eq!(db.arena_store().counts().roots, 0);
+            }
+        }
     }
 
     #[test]

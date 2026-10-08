@@ -2125,7 +2125,7 @@ impl Ledger {
 
     pub(super) fn precharge_with(
         &mut self,
-        budget: &dyn Budget,
+        budget: &impl Budget,
         account: &PhaseAccount,
         usage: CompilerUsage,
     ) -> Result<CompilerUsage, CompilerError> {

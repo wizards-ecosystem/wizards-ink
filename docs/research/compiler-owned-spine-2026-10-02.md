@@ -1123,3 +1123,73 @@ resources and diagnostics. Exact and one-under work and storage controls and eve
 admission and poll with failure, cancellation and panic cover construction and retirement;
 invalid expression, pattern, span and module coordinates still refuse. This change does
 not yet share a World or establish a scale threshold.
+
+### 2026-10-07: share a proved unchanged declaration World
+
+The recording checker can retain the actual previous immutable World owner. It requires
+an empty prior diagnostic set, unchanged module order, names, paths, entry and prelude,
+and the actual analyzed owners for unchanged modules. A changed module must keep every
+expression, pattern and type coordinate, function body and item identity, and every byte
+outside function bodies. Its naming check runs again, and the canonical escape analysis
+must reproduce every parameter's nonescaping bit. Any failed proof uses the complete
+existing registration, signature, conformance, resource and inhabitedness path. An
+unchanged prelude is proved by its live analyzed owner, not an AST address or fingerprint.
+
+The World becomes an Arc after mutable signature construction; the public World reference
+and execution-facing types stay unchanged. Its entire immutable payload and memo snapshot
+still undergo normal retirement for every checked owner, regardless of reference counts.
+The new Arc owner admits two nodes and one slot (136 storage units), prepays two retirement
+work units, and charges one construction work unit. Normal retirement adds exactly two
+work units for that owner; the existing temporary-output exact fixture therefore changes
+from 1818 to 1820 work with the same 1088 retirement storage. No nested payload work is
+removed. Body archives, dependency validation, rebinding and global assembly remain
+canonical and execute after this declaration proof.
+
+Controls compare complete fresh tables and effects, prove actual Arc identity for a
+same-coordinate body edit, and refuse signature and coordinate changes. A parameter
+escape-property change at identical coordinates also refuses. Exact and one-under work
+and storage, and every proof admission and poll with failure, cancellation and panic,
+cover the proof and shared-owner retirement while the previous checked result survives.
+This is a conservative declaration reuse boundary; unchanged module tables still undergo
+assembly, and no scale threshold is claimed before measurement.
+
+### 2026-10-07: request leases borrow their existing owners
+
+A request lease now borrows its live compiler control and state mutex instead of cloning
+two Arcs on every acquisition and dropping those handles on return. The lease still takes
+the ready value out under the state lock, performs compiler work after unlocking, and
+returns or poisons the value through the same state transitions. Its Rust lifetime keeps
+the Request or Bound owner alive for the entire lease. Concurrent callers retain their
+owned Request or Bound across the thread boundary and borrow the lease inside that scope.
+
+No charge, poll, ledger validation, publication gate or lock operation is removed or
+batched. Existing operation and frontend controls cover exact budgets, ordinary refusal,
+cancellation, contention, reentrancy, poisoning and panic with unlocked value disposal.
+This removes actual reference-count operations from a measured frontend hot path; it does
+not establish a scale speedup before a source-bound measurement.
+
+
+### 2026-10-07: boxed request ledger
+
+The request binding now owns its existing ledger through one Box. Ledger leases move
+that pointer while retaining the same Ready, Leased and Poisoned transitions, unlocked
+budget callbacks and disposal. Phase charges, validation and cancellation polls are
+unchanged. Each new database binding admits one logical node (64 storage units), one
+construction work unit and one prepaid retirement work unit before allocating the Box;
+repeated binding retains the existing owner. The existing Arc owner admission remains
+separate. Exact and one-under binding controls cover work and storage, sticky refusal
+and immediate root release; existing lease controls cover cancellation, panic,
+reentrancy and concurrency. Performance benefit awaits a source-bound measurement.
+
+
+### 2026-10-07: concrete ledger precharge dispatch
+
+The ledger precharge function now accepts a Sized generic Budget. Both existing
+callers supply CompilerControl; the same function body still polls, validates the
+account brand and index, checks its begun/completed state, computes checked usage,
+charges the request and then publishes the entry usage. Actual boxed-ledger release
+assembly showed indirect poll and charge calls through the former trait object.
+This signature change permits concrete dispatch without adding a second charge path
+or changing accounting, locking or cancellation. Release assembly and a coordinated
+source-bound sample determine its effect; no speed guarantee follows from dispatch
+removal alone.

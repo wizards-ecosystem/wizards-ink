@@ -29,7 +29,7 @@ pub(super) struct CheckedProducer<'a> {
 }
 
 pub(super) struct CheckedParts {
-    pub(super) world: super::world::World,
+    pub(super) world: Arc<super::world::World>,
     pub(super) module_tables: Transferred<Vec<ModuleTables>>,
     pub(super) table_storage: Transferred<Vec<TableStorage>>,
     pub(super) const_tys: Transferred<Vec<Ty>>,
@@ -40,7 +40,7 @@ pub(super) struct CheckedParts {
 }
 
 struct PartialChecked {
-    world: super::world::World,
+    world: Arc<super::world::World>,
     module_tables: Vec<ModuleTables>,
     table_storage: Vec<TableStorage>,
     const_tys: Vec<Ty>,
@@ -83,7 +83,7 @@ struct FilenameDiagnostic {
 }
 
 struct ReadyPayload {
-    world: super::world::World,
+    world: Arc<super::world::World>,
     module_tables: Vec<ModuleTables>,
     const_tys: Vec<Ty>,
     effects: EffectAnalysis,
@@ -92,6 +92,16 @@ struct ReadyPayload {
     const_graph: ConstGraph,
     execution_modules: Option<Vec<ExecutionModule>>,
     execution_identity: Arc<()>,
+}
+
+pub(super) fn freeze_world(
+    budget: &dyn Budget,
+    world: super::world::World,
+) -> Result<Arc<super::world::World>, CompilerError> {
+    budget.work(1)?;
+    budget.nodes(2)?;
+    budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+    super::transaction::retire::admit(budget, 2, || Arc::new(world))
 }
 
 pub(super) fn prepare_checked(budget: &dyn Budget) -> Result<CheckedProducer<'_>, CompilerError> {
@@ -333,7 +343,7 @@ impl PartialChecked {
     fn prepare_drop(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
         prepare_checked_drop(
             budget,
-            &mut self.world,
+            &self.world,
             &self.module_tables,
             Some(&self.table_storage),
             &self.const_tys,
@@ -353,7 +363,7 @@ impl PartialChecked {
 )]
 fn prepare_checked_drop(
     budget: &dyn Budget,
-    world: &mut super::world::World,
+    world: &Arc<super::world::World>,
     module_tables: &Vec<ModuleTables>,
     table_storage: Option<&Vec<TableStorage>>,
     const_tys: &Vec<Ty>,
@@ -365,6 +375,7 @@ fn prepare_checked_drop(
     execution_identity: &Arc<()>,
 ) -> Result<(), CompilerError> {
     world.prepare_drop(&Controlled(budget))?;
+    budget.work(2)?;
     budget.work(1)?;
     let mut work = 1;
     work = add(budget, work, module_tables.retirement_work_in(budget)?)?;
@@ -399,7 +410,7 @@ impl Checked {
     fn prepare_drop(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
         prepare_checked_drop(
             budget,
-            &mut self.world,
+            &self.world,
             &self.module_tables,
             None,
             &self.const_tys,
@@ -956,7 +967,7 @@ mod tests {
         table_count: usize,
     ) -> Result<PreparedChecked, CompilerError> {
         let producer = prepare_checked(budget)?;
-        let world = super::super::world::World::new_in(budget)?;
+        let world = freeze_world(budget, super::super::world::World::new_in(budget)?)?;
         let mut tables = TransferredVec::new(budget)?;
         let mut storage = TransferredVec::new(budget)?;
         for _ in 0..table_count {
@@ -1401,7 +1412,8 @@ mod tests {
         + CONST_GRAPH_FORMULA.2
         + EXECUTION_MODULES_FORMULA.2
         + EXECUTION_IDENTITY_FORMULA.2;
-    const CHECKED_RETIREMENT_FIXTURE_WORK: u64 = WORLD_PREPARATION_WORK
+    const CHECKED_RETIREMENT_FIXTURE_WORK: u64 = 2
+        + WORLD_PREPARATION_WORK
         + OUTER_RECORD_WORK
         + FIELD_FORMULA_WORK
         + OUTER_RECORD_WORK
@@ -1448,7 +1460,7 @@ mod tests {
         assert_retirement_formula(&checked.execution_identity, EXECUTION_IDENTITY_FORMULA);
         assert_eq!(FIELD_RETIREMENT_WORK, 48);
         assert_eq!(FIELD_FORMULA_WORK, 51);
-        assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 1_718 + 2 + 98);
+        assert_eq!(CHECKED_RETIREMENT_FIXTURE_WORK, 1_718 + 2 + 98 + 2);
         assert_eq!(CHECKED_RETIREMENT_FIXTURE_STORAGE, 160 + 928);
 
         let cleanup = CompilerControl::new(CompilerProfile::default());
