@@ -147,6 +147,96 @@ struct Occurrences {
     capacity: u64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum DeclarationKind {
+    Struct,
+    Enum,
+    Constant,
+}
+
+struct DeclarationIndex {
+    values: HashMap<(DeclarationKind, ModuleId, Span), u32>,
+    capacity: u64,
+}
+
+impl DeclarationIndex {
+    fn new(meter: &dyn Budget, world: &crate::check::world::World) -> Result<Self, CompilerError> {
+        admit_aggregate_owner(meter)?;
+        let mut index = Self {
+            values: HashMap::new(),
+            capacity: 0,
+        };
+        let declarations =
+            world
+                .structs
+                .iter()
+                .enumerate()
+                .map(|(id, info)| (DeclarationKind::Struct, id, info.module, info.name_span))
+                .chain(
+                    world
+                        .enums
+                        .iter()
+                        .enumerate()
+                        .map(|(id, info)| (DeclarationKind::Enum, id, info.module, info.name_span)),
+                )
+                .chain(world.consts.iter().enumerate().map(|(id, info)| {
+                    (DeclarationKind::Constant, id, info.module, info.name_span)
+                }));
+        for (kind, id, module, span) in declarations {
+            let id = u32::try_from(id).map_err(|_| meter.overflow_error())?;
+            index.insert(meter, (kind, module, span), id)?;
+        }
+        meter.poll()?;
+        Ok(index)
+    }
+
+    fn insert(
+        &mut self,
+        meter: &dyn Budget,
+        key: (DeclarationKind, ModuleId, Span),
+        id: u32,
+    ) -> Result<(), CompilerError> {
+        const KEY_BYTES: u64 = 1 + MODULE_KEY_BYTES + SPAN_KEY_BYTES;
+        meter.lookup(KEY_BYTES)?;
+        if self.values.contains_key(&key) {
+            return meter.poll();
+        }
+        let required = next_len(meter, self.values.len())?;
+        admit_collection_growth(meter, self.capacity, required)?;
+        meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+        if u64_len(meter, required)? > self.capacity {
+            meter.work(
+                u64_len(meter, self.values.len())?
+                    .checked_mul(KEY_BYTES)
+                    .ok_or_else(|| meter.overflow_error())?,
+            )?;
+        }
+        reserve_map(meter, &mut self.values, &mut self.capacity, required)?;
+        meter.nodes(1)?;
+        meter.lookup(KEY_BYTES)?;
+        self.values.insert(key, id);
+        meter.poll()
+    }
+
+    fn get(
+        &self,
+        meter: &dyn Budget,
+        kind: DeclarationKind,
+        module: ModuleId,
+        span: Span,
+    ) -> Result<Option<u32>, CompilerError> {
+        meter.lookup(1 + MODULE_KEY_BYTES + SPAN_KEY_BYTES)?;
+        let id = self.values.get(&(kind, module, span)).copied();
+        meter.poll()?;
+        Ok(id)
+    }
+
+    fn retire(&self, meter: &dyn Budget) -> Result<(), CompilerError> {
+        retire_aggregate_owner(meter)?;
+        charge_collection_retirement_walk(meter, self.capacity, self.values.len())
+    }
+}
+
 struct Bucket<T> {
     values: Vec<T>,
     capacity: u64,
@@ -995,13 +1085,20 @@ impl Session {
     fn semantic_occurrences(&self, meter: &dyn Budget) -> Result<Occurrences, CompilerError> {
         meter.work(1)?;
         let mut out = Occurrences::default();
-        for index in 0..self.modules.len() {
-            meter.work(1)?;
-            if self.modules[index].is_prelude() {
-                continue;
+        let declarations = DeclarationIndex::new(meter, &self.checked.world)?;
+        let collected = (|| {
+            for index in 0..self.modules.len() {
+                meter.work(1)?;
+                if self.modules[index].is_prelude() {
+                    continue;
+                }
+                self.collect_module_occurrences(meter, index, &declarations, &mut out)?;
             }
-            self.collect_module_occurrences(meter, index, &mut out)?;
-        }
+            Ok::<(), CompilerError>(())
+        })();
+        finish_owned(meter, declarations, collected, |meter, declarations| {
+            declarations.retire(meter)
+        })?;
         let mut key_bytes = 0u64;
         for occurrence in &out.values {
             meter.work(1)?;
@@ -1035,6 +1132,7 @@ impl Session {
         &self,
         meter: &dyn Budget,
         index: usize,
+        declarations: &DeclarationIndex,
         out: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         let module_id = module_id(meter, index)?;
@@ -1111,7 +1209,13 @@ impl Session {
                         }
                     }
                     ast::Item::Struct(def) => {
-                        if let Some(id) = self.struct_id(meter, module_id, def.name.span)? {
+                        if let Some(id) = declarations.get(
+                            meter,
+                            DeclarationKind::Struct,
+                            module_id,
+                            def.name.span,
+                        )? {
+                            let id = StructId(id);
                             push(
                                 meter,
                                 out,
@@ -1146,7 +1250,13 @@ impl Session {
                         )?;
                     }
                     ast::Item::Enum(def) => {
-                        if let Some(id) = self.enum_id(meter, module_id, def.name.span)? {
+                        if let Some(id) = declarations.get(
+                            meter,
+                            DeclarationKind::Enum,
+                            module_id,
+                            def.name.span,
+                        )? {
+                            let id = EnumId(id);
                             push(
                                 meter,
                                 out,
@@ -1205,7 +1315,13 @@ impl Session {
                         }
                     }
                     ast::Item::Const(def) => {
-                        if let Some(id) = self.const_id(meter, module_id, def.name.span)? {
+                        if let Some(id) = declarations.get(
+                            meter,
+                            DeclarationKind::Constant,
+                            module_id,
+                            def.name.span,
+                        )? {
+                            let id = ConstId(id);
                             push(
                                 meter,
                                 out,
@@ -2552,57 +2668,6 @@ impl Session {
         };
         meter.poll()?;
         Ok(result)
-    }
-
-    fn struct_id(
-        &self,
-        meter: &dyn Budget,
-        module: ModuleId,
-        span: Span,
-    ) -> Result<Option<StructId>, CompilerError> {
-        for (id, info) in self.checked.world.structs.iter().enumerate() {
-            meter.work(1)?;
-            if info.module == module && info.name_span == span {
-                let id = u32::try_from(id).map_err(|_| meter.overflow_error())?;
-                return Ok(Some(StructId(id)));
-            }
-        }
-        meter.poll()?;
-        Ok(None)
-    }
-
-    fn enum_id(
-        &self,
-        meter: &dyn Budget,
-        module: ModuleId,
-        span: Span,
-    ) -> Result<Option<EnumId>, CompilerError> {
-        for (id, info) in self.checked.world.enums.iter().enumerate() {
-            meter.work(1)?;
-            if info.module == module && info.name_span == span {
-                let id = u32::try_from(id).map_err(|_| meter.overflow_error())?;
-                return Ok(Some(EnumId(id)));
-            }
-        }
-        meter.poll()?;
-        Ok(None)
-    }
-
-    fn const_id(
-        &self,
-        meter: &dyn Budget,
-        module: ModuleId,
-        span: Span,
-    ) -> Result<Option<ConstId>, CompilerError> {
-        for (id, info) in self.checked.world.consts.iter().enumerate() {
-            meter.work(1)?;
-            if info.module == module && info.name_span == span {
-                let id = u32::try_from(id).map_err(|_| meter.overflow_error())?;
-                return Ok(Some(ConstId(id)));
-            }
-        }
-        meter.poll()?;
-        Ok(None)
     }
 
     fn rename_expr_at(
@@ -4866,6 +4931,230 @@ mod tests {
         let mut session = Session::from_modules(modules, 0).unwrap();
         session.complete_project = true;
         session
+    }
+
+    #[test]
+    fn declaration_index_preserves_recovery_and_duplicate_identities() {
+        let source = "struct Token { value: Int }\nstruct Token { other: Int }\nenum Choice { First }\nenum Choice { Second }\nlet token = 1\nlet token = 2\nstruct { value: Int }\nenum { Missing }\nlet = 3\n";
+        let session = session_of(&[("left", source), ("right", source)]);
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let meter = request.control();
+        let world = &session.checked.world;
+        let declarations = DeclarationIndex::new(meter, world).unwrap();
+        let mut recovered = 0;
+        let mut rejected = 0;
+        for (index, module) in session.modules.iter().enumerate() {
+            if module.is_prelude() {
+                continue;
+            }
+            let module_id = module_id(meter, index).unwrap();
+            for item in &module.ast().items {
+                let (kind, name, expected) = match item {
+                    ast::Item::Struct(def) => (
+                        DeclarationKind::Struct,
+                        &def.name,
+                        world.structs.iter().position(|info| {
+                            info.module == module_id && info.name_span == def.name.span
+                        }),
+                    ),
+                    ast::Item::Enum(def) => (
+                        DeclarationKind::Enum,
+                        &def.name,
+                        world.enums.iter().position(|info| {
+                            info.module == module_id && info.name_span == def.name.span
+                        }),
+                    ),
+                    ast::Item::Const(def) => (
+                        DeclarationKind::Constant,
+                        &def.name,
+                        world.consts.iter().position(|info| {
+                            info.module == module_id && info.name_span == def.name.span
+                        }),
+                    ),
+                    _ => continue,
+                };
+                let actual = declarations.get(meter, kind, module_id, name.span).unwrap();
+                assert_eq!(actual, expected.map(|id| u32::try_from(id).unwrap()));
+                recovered += usize::from(name.text.is_empty() && actual.is_some());
+                rejected += usize::from(!name.text.is_empty() && actual.is_none());
+                assert_eq!(
+                    declarations
+                        .get(meter, kind, ModuleId(u32::MAX), name.span)
+                        .unwrap(),
+                    None
+                );
+            }
+        }
+        assert!(recovered >= 6, "recovered declarations: {recovered}");
+        assert!(rejected >= 6, "rejected duplicates: {rejected}");
+        declarations.retire(meter).unwrap();
+        request.try_publish().unwrap();
+    }
+
+    #[test]
+    fn declaration_index_uses_full_keys_and_constant_lookup_work() {
+        let session = session_of(&[("main", "struct Token { value: Int }\n")]);
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let meter = request.control();
+        let mut declarations = DeclarationIndex::new(meter, &session.checked.world).unwrap();
+        let key = (DeclarationKind::Struct, ModuleId(10_000), Span::new(5, 10));
+        declarations.insert(meter, key, 7).unwrap();
+        declarations.insert(meter, key, 8).unwrap();
+        let before = meter.usage();
+        assert_eq!(
+            declarations.get(meter, key.0, key.1, key.2).unwrap(),
+            Some(7)
+        );
+        let lookup_work = meter.usage().work - before.work;
+        for offset in 0..1000 {
+            declarations
+                .insert(
+                    meter,
+                    (
+                        DeclarationKind::Enum,
+                        ModuleId(10_000),
+                        Span::new(5, 10 + offset),
+                    ),
+                    offset,
+                )
+                .unwrap();
+        }
+        let before = meter.usage();
+        assert_eq!(
+            declarations.get(meter, key.0, key.1, key.2).unwrap(),
+            Some(7)
+        );
+        assert_eq!(meter.usage().work - before.work, lookup_work);
+        assert_eq!(
+            declarations
+                .get(meter, DeclarationKind::Enum, key.1, key.2)
+                .unwrap(),
+            Some(0)
+        );
+        assert_eq!(
+            declarations
+                .get(meter, key.0, key.1, Span::new(5, 11))
+                .unwrap(),
+            None
+        );
+        declarations.retire(meter).unwrap();
+        request.try_publish().unwrap();
+    }
+
+    struct DeclarationBoundary {
+        control: CompilerControl,
+        calls: Cell<usize>,
+        stop: Option<(usize, InsertionStop)>,
+    }
+
+    impl DeclarationBoundary {
+        fn step(&self) -> Result<(), CompilerError> {
+            let call = self.calls.get() + 1;
+            self.calls.set(call);
+            if let Some((at, stop)) = self.stop
+                && call == at
+            {
+                match stop {
+                    InsertionStop::Error => {
+                        return Err(self.control.stop_error(CompilerError::Invalidated));
+                    }
+                    InsertionStop::Cancel => {
+                        self.control.cancel_handle().cancel();
+                    }
+                    InsertionStop::Panic => panic!("declaration index boundary"),
+                }
+            }
+            self.control.poll()
+        }
+    }
+
+    impl Budget for DeclarationBoundary {
+        fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+            self.step()?;
+            self.control.charge(usage)
+        }
+
+        fn poll(&self) -> Result<(), CompilerError> {
+            self.step()
+        }
+
+        fn stop_error(&self, error: CompilerError) -> CompilerError {
+            self.control.stop_error(error)
+        }
+
+        fn overflow_error(&self) -> CompilerError {
+            self.control.overflow_error()
+        }
+    }
+
+    #[test]
+    fn declaration_index_owns_partial_construction_and_retirement_on_every_exit() {
+        let session = session_of(&[(
+            "main",
+            "struct Token { value: Int }\nenum Choice { First }\nlet token = 1\n",
+        )]);
+        let world = &session.checked.world;
+        let run = |meter: &dyn Budget| {
+            let declarations = DeclarationIndex::new(meter, world)?;
+            let queried = declarations.get(
+                meter,
+                DeclarationKind::Struct,
+                ModuleId(u32::MAX),
+                Span::new(0, 0),
+            );
+            finish_owned(meter, declarations, queried, |meter, declarations| {
+                declarations.retire(meter)
+            })
+        };
+        let measured = DeclarationBoundary {
+            control: CompilerControl::new(CompilerProfile::default()),
+            calls: Cell::new(0),
+            stop: None,
+        };
+        assert_eq!(run(&measured).unwrap(), None);
+        let usage = measured.control.usage();
+        for (work, storage, succeeds) in [
+            (usage.work, usage.storage, true),
+            (usage.work - 1, usage.storage, false),
+            (usage.work, usage.storage - 1, false),
+        ] {
+            let meter = CompilerControl::new(
+                CompilerLimits {
+                    work,
+                    storage,
+                    ..CompilerLimits::V1
+                }
+                .validate()
+                .unwrap(),
+            );
+            assert_eq!(run(&meter).is_ok(), succeeds);
+        }
+        for at in 1..=measured.calls.get() {
+            for stop in [
+                InsertionStop::Error,
+                InsertionStop::Cancel,
+                InsertionStop::Panic,
+            ] {
+                let meter = DeclarationBoundary {
+                    control: CompilerControl::new(CompilerProfile::default()),
+                    calls: Cell::new(0),
+                    stop: Some((at, stop)),
+                };
+                let result = catch_unwind(AssertUnwindSafe(|| run(&meter)));
+                if matches!(stop, InsertionStop::Panic) {
+                    assert!(result.is_err(), "at {at}");
+                } else {
+                    assert!(result.unwrap().is_err(), "at {at}");
+                    let usage = meter.control.usage();
+                    assert!(meter.control.charge_work(1).is_err());
+                    assert_eq!(meter.control.usage(), usage);
+                }
+            }
+        }
+        assert_eq!(
+            session.modules[0].source,
+            "struct Token { value: Int }\nenum Choice { First }\nlet token = 1\n"
+        );
     }
 
     /// Every file after the rename, in session order.

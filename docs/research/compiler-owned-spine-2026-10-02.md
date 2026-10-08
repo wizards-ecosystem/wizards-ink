@@ -1026,3 +1026,25 @@ panic at every admission and poll. Existing complete-field rebinding and increme
 fresh-batch comparisons remain part of qualification. This change removes duplicate
 assembly work; it does not establish the final scale thresholds or avoid translating
 unchanged modules.
+
+### 2026-10-07: declaration identities during rename
+
+Semantic rename now builds one temporary index from the checker's registered structs,
+enums and constants. Each lookup uses the declaration kind, module and complete name
+span. This replaces a separate scan of the whole declaration list for every source
+declaration. The index preserves the first registered match, including recovered
+missing names; rejected duplicate declarations remain absent. Source traversal still
+produces the occurrences, and the existing complete-project and virtual-program
+validation still decides whether a rename is safe.
+
+The index's construction, growth, rehashing and normal retirement are metered. Its
+partial owners have retirement admitted before insertion. Controls compare actual
+source identities across two modules with duplicates and missing names, distinguish
+every key component, and establish that unrelated declarations do not increase a
+lookup's work. Exact and one-under work and storage limits, plus errors, cancellation
+and panic at every construction, query and retirement boundary, pass.
+
+The preceding million-line development run at `2a20010a` exhausted the work budget
+while collecting rename occurrences, before admitting the virtual program. Its
+44.30-second refusal motivated this change; it was measured on a contended host.
+The final scale thresholds remain unqualified.
